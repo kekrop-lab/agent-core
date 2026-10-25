@@ -288,13 +288,26 @@ const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * changes no currently-tested OUTER tokenization output — it only corrects
  * behaviour that was already wrong in previously-untested territory.
  */
-function consumeParenSubstitution(command, startIdx) {
+function consumeParenSubstitution(command, startIdx, skipComments) {
   let i = startIdx;
   let depth = 1;
+  let braceDepth = 0; // inside `${ ... }` a `#` is pattern text (`${y%% #*}`), never a comment (#911)
   const n = command.length;
   while (i < n && depth > 0) {
     const c = command[i];
     if (c === '\\' && i + 1 < n) { i += 2; continue; }
+    // `$$` is the PID: its second `$` never opens an expansion, so `$${` leaves the counter alone.
+    if (skipComments && c === '$' && command[i + 1] === '$') { i += 2; continue; }
+    if (skipComments && c === '$' && command[i + 1] === '{') { braceDepth++; i += 2; continue; }
+    if (skipComments && c === '}' && braceDepth > 0) { braceDepth--; i++; continue; }
+    // #911 (opt-in, same mode as tokenize()'s `comments`): a `#` opening a word is a comment to the
+    // end of the line, so an apostrophe or paren in it must not open a quote or change the depth.
+    // Word start = the body's start, whitespace or a shell operator before it; `${#x}`, `$#`, `a#b`
+    // have `{`, `$` or a word character before the `#` and stay ordinary text.
+    if (skipComments && braceDepth === 0 && c === '#' && (i === startIdx || /[\s;&|()<>]/.test(command[i - 1]))) {
+      while (i < n && command[i] !== '\n') i++;
+      continue;
+    }
     if (c === '"' || c === "'") {
       const q = c;
       i++;
@@ -386,11 +399,19 @@ function unescapeDoubleQuoteSpan(text) {
  * contributes nothing to the OUTER token stream either way, only to this
  * side list.
  */
-function scanForSubstitutions(command, start, end, substitutions) {
+// A backtick body is never `$(( ))` arithmetic, even when its text starts with `(`: it is recorded
+// on the list as a Set so a caller can tell the two apart (#908). The text alone is ambiguous, so
+// the same text from a `$(...)` is treated as a backtick body too, which is the stricter reading.
+function pushBacktickBody(substitutions, body) {
+  substitutions.push(body);
+  (substitutions.backtickBodies || (substitutions.backtickBodies = new Set())).add(body);
+}
+
+function scanForSubstitutions(command, start, end, substitutions, skipComments) {
   let j = start;
   while (j < end) {
     if (command[j] === '$' && command[j + 1] === '(') {
-      const sub = consumeParenSubstitution(command, j + 2);
+      const sub = consumeParenSubstitution(command, j + 2, skipComments);
       const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
       substitutions.push(command.slice(j + 2, bodyEnd));
       j = sub.end;
@@ -399,7 +420,7 @@ function scanForSubstitutions(command, start, end, substitutions) {
     if (command[j] === '`') {
       const sub = consumeBacktickSubstitution(command, j + 1);
       const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
-      substitutions.push(command.slice(j + 1, bodyEnd));
+      pushBacktickBody(substitutions, command.slice(j + 1, bodyEnd));
       j = sub.end;
       continue;
     }
@@ -482,7 +503,7 @@ function tryParseHeredocStart(command, startIdx) {
  * precedingWords}` record per queued here-doc, terminated or not — see the
  * module header, "Here-doc body SURFACING, whole".
  */
-function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions, heredocsOut) {
+function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions, heredocsOut, skipComments) {
   const n = command.length;
   let i = afterNewlineIdx;
   for (let k = 0; k < pending.length; k++) {
@@ -500,7 +521,7 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions, 
         // header, "Here-doc bodies"). Scanned BEFORE `i` advances past the
         // terminator line, so [bodyStart, i) is exactly the body content,
         // excluding the terminator line itself.
-        if (!quoted) scanForSubstitutions(command, bodyStart, i, substitutions);
+        if (!quoted) scanForSubstitutions(command, bodyStart, i, substitutions, skipComments);
         // #357 — the body TEXT itself, quoted or not (see the module
         // header, "Here-doc body SURFACING, whole").
         heredocsOut.push({ delim, quoted, body: command.slice(bodyStart, i), precedingWords: precedingWords || [] });
@@ -518,7 +539,7 @@ function consumeHeredocBodies(command, afterNewlineIdx, pending, substitutions, 
         // body scanned here (#316) is everything from bodyStart to the end
         // of the string, the same fail-open-toward-checking-more direction
         // as everywhere else in this module.
-        if (!quoted) scanForSubstitutions(command, bodyStart, n, substitutions);
+        if (!quoted) scanForSubstitutions(command, bodyStart, n, substitutions, skipComments);
         heredocsOut.push({ delim, quoted, body: command.slice(bodyStart, n), precedingWords: precedingWords || [] });
         i = n;
         break;
@@ -559,8 +580,14 @@ function wordsSinceLastOpValues(tokens) {
  * Quote-aware, here-doc-aware tokenizer. Returns a flat array of
  * `{type: 'op', value}` / `{type: 'word', value}` entries. See the header
  * comment for the full contract.
+ *
+ * `opts.comments` (opt-in, #908, gitlab-fence only): a `#` that opens a word,
+ * outside quotes, starts a comment to the end of the line, as in a POSIX shell. Its
+ * characters are dropped from the stream (an apostrophe in it no longer flips the
+ * quoting) and the texts are exposed as `tokens.comments`, so a caller can still
+ * scan them. Off by default: every other guard tokenizes exactly as before.
  */
-function tokenize(command) {
+function tokenize(command, opts) {
   const tokens = [];
   let word = null; // string | null — null means "no word currently open"
   let wordStart = null; // index in `command` where the OPEN word began — see
@@ -571,6 +598,9 @@ function tokenize(command) {
   let pendingHeredocs = []; // queued {delim, stripTabs, quoted, precedingWords} entries awaiting their bodies
   const substitutions = []; // #316 — every $(...)/backtick body surfaced at THIS level, in order
   const heredocs = []; // #357 — every here-doc's own {delim, quoted, body, precedingWords}, in order
+  const comments = []; // opts.comments only: the comment texts, in order
+  const skipComments = !!(opts && opts.comments);
+  let braceDepth = 0; // open `${` expansions: a `#` inside one is pattern text, not a comment (#911)
   const n = command.length;
   let i = 0;
 
@@ -608,6 +638,14 @@ function tokenize(command) {
     if (word === null) wordStart = i;
     const c = command[i];
     const c2 = command[i + 1];
+
+    if (skipComments && c === '#' && word === null && braceDepth === 0) {
+      let j = i;
+      while (j < n && command[j] !== '\n') j++;
+      comments.push(command.slice(i, j));
+      i = j;
+      continue;
+    }
 
     if (c === '"' || c === "'") {
       const quote = c;
@@ -675,7 +713,7 @@ function tokenize(command) {
         // empirically while adding this Task's own test case).
         if (quote === '"' && command[i] === '$' && command[i + 1] === '(') {
           const subStart = i + 2;
-          const sub = consumeParenSubstitution(command, subStart);
+          const sub = consumeParenSubstitution(command, subStart, skipComments);
           const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
           const processedBody = unescapeDoubleQuoteSpan(command.slice(subStart, bodyEnd));
           substitutions.push(processedBody);
@@ -688,7 +726,7 @@ function tokenize(command) {
           const sub = consumeBacktickSubstitution(command, subStart);
           const bodyEnd = sub.closed ? sub.end - 1 : sub.end;
           const processedBody = unescapeDoubleQuoteSpan(command.slice(subStart, bodyEnd));
-          substitutions.push(processedBody);
+          pushBacktickBody(substitutions, processedBody);
           content += '`' + processedBody + (sub.closed ? '`' : '');
           i = sub.end;
           continue;
@@ -729,7 +767,7 @@ function tokenize(command) {
     // transition), exactly like a POSIX shell treats it.
     if (c === '\n') {
       if (pendingHeredocs.length) {
-        i = consumeHeredocBodies(command, i + 1, pendingHeredocs, substitutions, heredocs);
+        i = consumeHeredocBodies(command, i + 1, pendingHeredocs, substitutions, heredocs, skipComments);
         pendingHeredocs = [];
         continue;
       }
@@ -749,7 +787,7 @@ function tokenize(command) {
     // at a time (which would still be safe, just not opaque).
     if (c === '$' && c2 === '(') {
       const subStart = i + 2;
-      const sub = consumeParenSubstitution(command, subStart);
+      const sub = consumeParenSubstitution(command, subStart, skipComments);
       const bodyEnd = sub.closed ? sub.end - 1 : sub.end; // #316 — surface the inner body
       substitutions.push(command.slice(subStart, bodyEnd));
       appendToWord(command.slice(i, sub.end));
@@ -760,7 +798,7 @@ function tokenize(command) {
       const subStart = i + 1;
       const sub = consumeBacktickSubstitution(command, subStart);
       const bodyEnd = sub.closed ? sub.end - 1 : sub.end; // #316 — surface the inner body
-      substitutions.push(command.slice(subStart, bodyEnd));
+      pushBacktickBody(substitutions, command.slice(subStart, bodyEnd));
       appendToWord(command.slice(i, sub.end));
       i = sub.end;
       continue;
@@ -817,6 +855,17 @@ function tokenize(command) {
     if (c === '|' && c2 === '|') { pushOp('||', 2); continue; }
     if (c === '|') { pushOp('|', 1); continue; }
 
+    if (skipComments) {
+      // `$$` is the PID: the `{` after it is literal, so consume the pair (a `$$(` is left to the
+      // substitution branch above, which reads the second `$`).
+      if (c === '$' && c2 === '$' && command[i + 2] !== '(') {
+        appendToWord('$$');
+        i += 2;
+        continue;
+      }
+      if (c === '$' && c2 === '{') braceDepth++;
+      else if (c === '}' && braceDepth > 0) braceDepth--;
+    }
     appendToWord(c);
     i++;
   }
@@ -831,6 +880,7 @@ function tokenize(command) {
   // #357 — attach the surfaced here-doc list the same additive way; see
   // this module's own header, "Here-doc body SURFACING, whole".
   tokens.heredocs = heredocs;
+  tokens.comments = comments;
   return tokens;
 }
 
@@ -883,6 +933,12 @@ function commandBasename(token) {
  * accessor, recursively, bounded by the CALLER's own `MAX_RECURSION_DEPTH`
  * (this module has no opinion on that bound — see the header comment).
  */
+/** True when `body` was surfaced from a backtick substitution (see pushBacktickBody). */
+function isBacktickBody(tokens, body) {
+  const set = tokens && tokens.substitutions && tokens.substitutions.backtickBodies;
+  return !!set && set.has(body);
+}
+
 function collectSubstitutions(tokens) {
   return (tokens && tokens.substitutions) || [];
 }
@@ -903,5 +959,6 @@ module.exports = {
   groupSegments,
   commandBasename,
   collectSubstitutions,
+  isBacktickBody,
   collectHeredocs,
 };

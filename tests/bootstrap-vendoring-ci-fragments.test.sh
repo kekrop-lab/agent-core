@@ -27,6 +27,10 @@
 #   TOOL-PHOOK-6  a name a fragment both extends and defines is a hard stop
 #   TOOL-HOOKRT-8 the shipped hooks are wired in settings.json, the two GitLab
 #                 fences are not without a committed .mcp.json
+#   TOOL-PSG-8    six shell guards are wired on Bash|PowerShell (fresh, and widened from
+#                 an older Bash-only entry), bash-host-guard stays on Bash
+#   MCP-FENCE-20  with a committed .mcp.json the gitlab-fence entry is wired on
+#                 Bash|PowerShell, fresh or widened from an older Bash-only entry
 #   TOOL-HOOKRT-9 after-command-hints under PostToolUse and PostToolUseFailure
 #                 on Bash|PowerShell; the stack/docs impact hook follows its
 #                 layer in and out
@@ -117,6 +121,8 @@ cp "$REPO_ROOT/tooling/check-status-transitions.cjs" "$BASE_SRC/tooling/check-st
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
 # policy.cjs also require()s tools/lib/facts-field.cjs at load (the Facts block format).
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
+# And tools/lib/token-types.cjs (the token type table policy.cjs narrows DevOps by).
+cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/token-types.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/token-types.cjs"
 
 # core: a markdown file with frontmatter (header after the closing ---).
 printf -- '---\nname: sample\n---\n# Sample skill\nBody.\n' > "$BASE_SRC/core/sample.md"
@@ -290,9 +296,10 @@ wired() {
   ' "$SETTINGS" "$1" "$2"
 }
 assert_eq "HOOKRT-8: session-hygiene wired on PreToolUse Skill" "Skill" "$(wired PreToolUse session-hygiene.cjs)"
-for h in glab-identity bash-host-guard commit-message-guard commit-identity-guard git-bans-guard script-allowlist-guard push-credential-guard; do
-  assert_eq "HOOKRT-8: $h wired on PreToolUse Bash" "Bash" "$(wired PreToolUse "$h.cjs")"
+for h in glab-identity commit-message-guard commit-identity-guard git-bans-guard script-allowlist-guard push-credential-guard; do
+  assert_eq "PSG-8: $h wired on PreToolUse Bash|PowerShell" "Bash|PowerShell" "$(wired PreToolUse "$h.cjs")"
 done
+assert_eq "PSG-8: bash-host-guard stays wired on PreToolUse Bash only" "Bash" "$(wired PreToolUse bash-host-guard.cjs)"
 assert_eq "HOOKRT-8: the removed worktree-isolation-guard is not wired (#803)" "" "$(wired PreToolUse worktree-isolation-guard.cjs)"
 assert_eq "HOOKRT-8: vendored-file-write-fence wired on Write|Edit" "Write|Edit" "$(wired PreToolUse vendored-file-write-fence.cjs)"
 assert_eq "HOOKRT-8: dispatch-guard wired on Agent" "Agent" "$(wired PreToolUse dispatch-guard.cjs)"
@@ -328,7 +335,7 @@ assert_eq "HOOKRT-8: (setup) the old entry is present before the re-sync" "Bash"
 run_bootstrap "$TARGET" "$BASE_SRC" "$LAYERS_ALL"
 assert_eq "A2: bootstrap exit code" "0" "$RUN_RC"
 assert_eq "HOOKRT-8: a re-sync drops a still-wired worktree-isolation-guard entry (#803)" "" "$(wired PreToolUse worktree-isolation-guard.cjs)"
-assert_eq "HOOKRT-8: the re-sync keeps the other Bash hooks wired (#803)" "Bash" "$(wired PreToolUse git-bans-guard.cjs)"
+assert_eq "HOOKRT-8: the re-sync keeps the other Bash hooks wired (#803)" "Bash|PowerShell" "$(wired PreToolUse git-bans-guard.cjs)"
 assert_contains "HOOKRT-8: the re-sync reports the removal (#803)" "$RUN_OUT" "removed the PreToolUse entry of worktree-isolation-guard.cjs"
 assert_file_eq "PHOOK-4: the second run leaves .gitlab-ci.yml byte-identical" "$WORK_DIR/ci-after-run1.yml" "$CI_FILE"
 assert_contains "PHOOK-4: stage detection still reads 'no consumer content' (stage: verify, not the test fallback)" "$(cat "$CI_FILE")" "  - verify"
@@ -464,8 +471,72 @@ assert_eq "HOOKRT-8: the previously wired gitlab-secrets-file-fence entry is rem
 assert_eq "HOOKRT-8: the unconditional hooks are wired on the same run" "Skill" "$(wired PreToolUse session-hygiene.cjs)"
 
 # ---------------------------------------------------------------------------
+# MCP-FENCE-20: with a committed .mcp.json naming a determinable host the fence
+# is wired on Bash|PowerShell, both on a fresh target and when an older
+# Bash-only entry is re-vendored; the file-tool fence keeps its own matcher.
+# ---------------------------------------------------------------------------
+mk_fence_armed_target() {
+  mkdir -p "$1/.claude"
+  git -C "$1" init -q
+  git -C "$1" config user.email "fixture@example.invalid"
+  git -C "$1" config user.name "fixture"
+  printf '%s\n' '{"mcpServers":{"mcp-gitlab-coder":{"env":{"MCP_GITLAB_HOST":"http://localhost:8929"}}}}' > "$1/.mcp.json"
+  git -C "$1" add .mcp.json
+  git -C "$1" commit -q -m "seed .mcp.json"
+}
+
+TGT_ARMED="$WORK_DIR/tgt-fence-armed"
+mk_fence_armed_target "$TGT_ARMED"
+run_bootstrap "$TGT_ARMED" "$BASE_SRC" "core,tooling"
+assert_eq "fence-armed: bootstrap exit code" "0" "$RUN_RC"
+SETTINGS="$TGT_ARMED/.claude/settings.json"
+assert_eq "MCP-FENCE-20: a fresh target wires gitlab-fence on Bash|PowerShell" "Bash|PowerShell" "$(wired PreToolUse gitlab-fence.cjs)"
+assert_eq "MCP-FENCE-20: the file-tool fence keeps its own matcher" "Read|Write|Edit|Glob|Grep" "$(wired PreToolUse gitlab-secrets-file-fence.cjs)"
+
+TGT_ARMED_OLD="$WORK_DIR/tgt-fence-armed-old"
+mk_fence_armed_target "$TGT_ARMED_OLD"
+cat > "$TGT_ARMED_OLD/.claude/settings.json" <<'JSON'
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-fence.cjs\"" }
+        ]
+      }
+    ]
+  }
+}
+JSON
+run_bootstrap "$TGT_ARMED_OLD" "$BASE_SRC" "core,tooling"
+assert_eq "fence-armed-old: bootstrap exit code" "0" "$RUN_RC"
+SETTINGS="$TGT_ARMED_OLD/.claude/settings.json"
+assert_eq "MCP-FENCE-20: a re-vendor widens an older Bash-only gitlab-fence entry" "Bash|PowerShell" "$(wired PreToolUse gitlab-fence.cjs)"
+
+# ---------------------------------------------------------------------------
+# TOOL-PSG-8: a re-vendor turns an older Bash-only entry of each of the six
+# shell guards into Bash|PowerShell, and leaves bash-host-guard on Bash.
+# ---------------------------------------------------------------------------
+TGT_PSG_OLD="$WORK_DIR/tgt-psg-old"
+mkdir -p "$TGT_PSG_OLD/.claude"
+git -C "$TGT_PSG_OLD" init -q
+node -e '
+  const hooks = ["glab-identity", "bash-host-guard", "commit-message-guard", "commit-identity-guard", "git-bans-guard", "script-allowlist-guard", "push-credential-guard"];
+  const s = { hooks: { PreToolUse: hooks.map((h) => ({ matcher: "Bash", hooks: [{ type: "command", command: "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/" + h + ".cjs\"" }] })) } };
+  require("fs").writeFileSync(process.argv[1], JSON.stringify(s, null, 2) + "\n");
+' "$TGT_PSG_OLD/.claude/settings.json"
+run_bootstrap "$TGT_PSG_OLD" "$BASE_SRC" "core,tooling"
+assert_eq "psg-old: bootstrap exit code" "0" "$RUN_RC"
+SETTINGS="$TGT_PSG_OLD/.claude/settings.json"
+for h in glab-identity commit-message-guard commit-identity-guard git-bans-guard script-allowlist-guard push-credential-guard; do
+  assert_eq "PSG-8: a re-vendor widens an older Bash-only $h entry" "Bash|PowerShell" "$(wired PreToolUse "$h.cjs")"
+done
+assert_eq "PSG-8: a re-vendor leaves bash-host-guard on Bash" "Bash" "$(wired PreToolUse bash-host-guard.cjs)"
+
+# ---------------------------------------------------------------------------
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: bootstrap.sh vendors with a per-extension header (after a shebang/frontmatter, none for json/txt/unknown-with-warning, none ahead of an xml root), carries the executable bit into the index, prunes exactly the dropped files, splices CI fragments in layer/file order verbatim, seeds each project hook once from all three extends shapes and leaves a filled one alone, writes a byte-identical second run, drops a deselected layer's jobs, wires the shipped hooks (both after-command-hints events, the stack/docs hook with its layer), and hard-stops writing nothing on a missing job prefix, a duplicate top-level key, a consumer collision and a hook both extended and defined"
+  echo "OK: bootstrap.sh vendors with a per-extension header (after a shebang/frontmatter, none for json/txt/unknown-with-warning, none ahead of an xml root), carries the executable bit into the index, prunes exactly the dropped files, splices CI fragments in layer/file order verbatim, seeds each project hook once from all three extends shapes and leaves a filled one alone, writes a byte-identical second run, drops a deselected layer's jobs, wires the shipped hooks (the six PowerShell-aware shell guards on Bash|PowerShell, fresh and widened from an older Bash-only entry; both after-command-hints events, the stack/docs hook with its layer), and hard-stops writing nothing on a missing job prefix, a duplicate top-level key, a consumer collision and a hook both extended and defined"
   exit 0
 fi
 

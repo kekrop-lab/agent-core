@@ -179,7 +179,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.16.2   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.17.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -631,14 +631,15 @@ actually git-ignored and refuses outright if not (a warning would not be enough 
 case on gitlab.com — the script proves that up front and prints the identical per-identity recipe by
 hand instead of failing partway through; see its own header for the full account.
 
-**Why not give execution roles a higher project role.** Managing a project's CI/CD variables sits above
-an execution identity's project role (Developer), whatever its token scope; the Architect, with its own
-more-privileged identity, performs it. Provisioning execution roles at a level that clears this wall is
-rejected on purpose: GitLab CE has no "manage CI/CD variables" permission separable from Maintainer, which
-also grants push/merge to protected branches — raising a role would silently turn a platform-enforced
-merge-gate leg back into human discipline, and would grant standing read access to every masked variable
-(the value-read endpoint is gated at the same level; masking only affects job-log output, not API reads).
-Record the project role each user actually has in `project_params.md#agent-identities`.
+**Why only DevOps gets a higher project role.** Managing a project's CI/CD variables sits above a
+Developer's project role, whatever its token scope. GitLab CE has no "manage CI/CD variables" permission
+separable from Maintainer, which also grants push/merge to protected branches. So exactly one execution role,
+DevOps, is provisioned as a project Maintainer, for project-level CI/CD variables: it lists and sets them and
+never reads a value (masking only affects job-log output, not API reads, so the value-read tool stays the
+Architect's). The precondition: the default branch's protected rule allows push to **No one**, so a
+Maintainer token used outside the MCP server cannot reach it directly. Every other execution role stays
+Developer, which keeps the merge-gate leg they cannot cross platform-enforced; group-level operations stay
+the Architect's. Record the project role each user actually has in `project_params.md#agent-identities`.
 
 **Seats are the practical argument for starting solo.** On a hosted GitLab.com free-tier group every
 member counts against the plan's seat limit, so six per-role bot users spend six seats before a line of

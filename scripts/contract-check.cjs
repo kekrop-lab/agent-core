@@ -5392,6 +5392,76 @@ const NOT_COVERED = [
       'existence-probe GET as its own first step, same endpoint, same role floor, same reasoning.',
   },
   {
+    // Task #898 — the group-level variable tools' own fake.
+    file: 'tests/mcp-gitlab-group-variables.test.sh',
+    endpoints:
+      'GET .../groups/:id/variables (group-variable-list.cjs) and GET .../groups/:id/variables/:key ' +
+      '(group-variable-get.cjs, and the existence-probe GET group-variable-set.cjs makes first), POST ' +
+      '.../groups/:id/variables and PUT .../groups/:id/variables/:key (group-variable-set.cjs, mutations ' +
+      'inside this file\'s own "no mutation, ever" boundary). The reads sit behind the Owner role on the ' +
+      'group (even reading needs it), which this script\'s own token does not hold, and a variable endpoint ' +
+      'is the wrong value to probe for a shape check — the same reasoning as the project-level variable ' +
+      'endpoints named in the entry above. The fake is written in the real CE shapes of the project-level ' +
+      'variable endpoints plus the group-only `hidden` flag.',
+  },
+  {
+    // Task #901 — variable_delete / group_variable_delete's own fake. Reader: tools/lib/variable-delete.cjs
+    // (both tools call it; neither reads anything itself).
+    file: 'tests/mcp-gitlab-variable-delete.test.sh',
+    endpoints:
+      'GET .../variables and GET .../groups/:id/variables (variable-delete.cjs, the selection list and the ' +
+      'read-back list), DELETE .../variables/:key and DELETE .../groups/:id/variables/:key with ' +
+      'filter[environment_scope] (variable-delete.cjs, a mutation inside this file\'s own "no mutation, ever" ' +
+      'boundary). The reads are the same list endpoints the entries above already exclude (a Maintainer+ / ' +
+      'group Owner role floor this script\'s own token does not hold, and a variable endpoint is the wrong ' +
+      'value to probe for a shape check); variable-delete.cjs reads only `key` and `environment_scope` from ' +
+      'each row. The fake is written in the real CE shapes (list array, 404 body for a missing key, 204 on delete).',
+  },
+  {
+    // Task #902 — the shared secret sink's own fake.
+    file: 'tests/mcp-gitlab-secret-sink.test.sh',
+    endpoints:
+      'GET .../projects/:id/variables/:key (the existence probe tools/lib/secret-sink.cjs makes before writing a ' +
+      'project-level sink variable), POST .../projects/:id/variables and PUT .../projects/:id/variables/:key (its ' +
+      'writes, mutations inside this file\'s own "no mutation, ever" boundary); the group-level sink goes through ' +
+      'group-variable-set.cjs, named in the entry above. The reads sit behind the Maintainer role floor, and a ' +
+      'variable endpoint is the wrong value to probe for a shape check, as in the entries above. The fake uses the ' +
+      'real CE shapes of the project-level variable endpoints, with the `hidden` flag.',
+  },
+  {
+    // Task #906 — the runner tools' own fake.
+    file: 'tests/mcp-gitlab-runners.test.sh',
+    endpoints:
+      'GET .../projects/:id/runners and GET .../groups/:id/runners (runner-list.cjs), GET .../runners/:id (runner-list.cjs ' +
+      'for each listed runner, and tools/lib/runner-support.cjs for the scope check runner-update.cjs and runner-delete.cjs ' +
+      'make first), GET .../groups/:id (tools/lib/runner-support.cjs, the numeric group id), POST .../user/runners ' +
+      '(runner-create.cjs), PUT .../runners/:id (runner-update.cjs), DELETE .../runners/:id (runner-delete.cjs), POST ' +
+      '.../projects/:id/runners (runner-enable-for-project.cjs) and DELETE .../projects/:id/runners/:runner_id ' +
+      '(runner-disable-for-project.cjs), mutations inside this file\'s own "no mutation, ever" boundary. Runner endpoints ' +
+      'sit behind the Maintainer role on a project (Owner on a group) and POST /user/runners issues a runner ' +
+      'authentication token, which is the wrong value to probe for a shape check. The fake uses the real CE shapes of ' +
+      'the runner endpoints, including the `token` a creation returns once.',
+  },
+  {
+    // Task #905 — the access-token tools' own fake.
+    file: 'tests/mcp-gitlab-tokens.test.sh',
+    endpoints:
+      'GET .../projects/:id/access_tokens and GET .../groups/:id/access_tokens (token-list.cjs), GET ' +
+      '.../access_tokens/:token_id (token-revoke.cjs, which reads the token to name it before the delete), POST ' +
+      '.../access_tokens (token-create.cjs), POST .../access_tokens/:token_id/rotate (token-rotate.cjs) and DELETE ' +
+      '.../access_tokens/:token_id (token-revoke.cjs) — the writes are mutations inside this file\'s own "no ' +
+      'mutation, ever" boundary. The reads sit behind the project Maintainer / group Owner role, which this ' +
+      'script\'s own token does not hold, and an access-token endpoint is the wrong thing to probe for a shape ' +
+      'check (the response that issues a token carries its value). The fake uses the real CE response shapes ' +
+      '(id, name, revoked, created_at, scopes, user_id, last_used_at, active, expires_at, access_level, and ' +
+      '`token` only on create and rotate). Task #907 adds the deploy-token endpoints: GET .../projects/:id/deploy_tokens ' +
+      'and GET .../groups/:id/deploy_tokens (token-list.cjs, and the lookup by id in token-revoke.cjs and the ' +
+      'deploy-token rotate in lib/deploy-token.cjs), POST .../deploy_tokens (create, and the new token of a rotate) and ' +
+      'DELETE .../deploy_tokens/:token_id (revoke) — mutations, behind the same Maintainer / Owner roles, and the ' +
+      'create response carries the value (`token`). The fake uses the real CE shapes (id, name, username, expires_at, ' +
+      'revoked, expired, scopes, and `token` only on create).',
+  },
+  {
     // Task #705 — release_plan's own fake. Reader: tools/lib/release-plan-checks.cjs (the READ half of
     // release_plan; tools/release-plan.cjs itself reads nothing directly).
     file: 'tests/mcp-gitlab-release-plan.test.sh',

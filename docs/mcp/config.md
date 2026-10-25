@@ -68,3 +68,23 @@ At config load, `reviewNotApplicable.logicPaths` is refused when it is an empty 
 - **kind:** req
 
 When the diff leg refuses, its text lists the entries actually applied and states their source: `config` when `reviewNotApplicable.logicPaths` supplied them, `built-in default` otherwise. `mr_merge` and `mr_merge_checks` report the same list and source, as both use the shared evaluator.
+
+### MCP-CONF-15 — The optional `groupWrites` key switches the group-level tools on, defaults to off and is validated at startup
+- **kind:** req
+
+`groupWrites` is a boolean in the project config. Absent means `false`. Any other type (a string, a number, `null`) makes `validateProjectConfig` fail startup, naming the key. Only a consumer that needs the group-level tools sets it to `true`; everywhere else the server stays closed to its group.
+
+### MCP-CONF-16 — The target group of a group-level tool defaults to the parent group of the configured `projectPath`
+- **kind:** req
+
+When the call names no `group`, the target is `projectPath` with its last path segment removed. A `projectPath` with no parent group (a project in a user namespace or at the top level) leaves no default, so a call without `group` is refused. The result is decided from the config alone, before any network call.
+
+### MCP-CONF-17 — An explicit `group` is accepted only when it is an ancestor of the configured `projectPath`
+- **kind:** req
+
+The `group` is a full path. It is accepted when `projectPath` starts with that path followed by `/`, so the parent group and every group above it qualify. A sibling group, a descendant, an unrelated group, the project path itself and a path that merely shares a name prefix are refused, naming the rule. The check runs from the config alone, before any network call, in one shared module that every group-level tool uses.
+
+### MCP-CONF-18 — The optional `secretSinkDirs` key lists the directories a file sink may write into, and is validated at startup
+- **kind:** req
+
+`secretSinkDirs` is an array of absolute paths in the project config. Absent means an empty list, so every file sink is refused. Any other shape makes `validateProjectConfig` fail startup, naming the key: not an array, an entry that is not a non-empty string, an entry that is not an absolute path, or a duplicate entry. The file sink checks its target against this list.

@@ -54,6 +54,15 @@ Generated before release — do not edit this section; edit the role source in a
 * No gate command exists for the content you touch and the Task names no oracle, or an oracle without its clean-success signature: STOP and ask; never invent a gate.
 * One logical change per commit. Re-entering a branch: merge the default branch into it first, then push.
 
+<!-- id: project-variables -->
+## Project CI/CD variables
+* Your identity is a project Maintainer, for project-level CI/CD administration: `variable_list` shows the keys and settings of the project's variables (no values), `variable_set` creates or updates one.
+* Never read a value: you have no `variable_get`, and `variable_set` never echoes what you sent. Set only a value the Task hands you; a secret the user keeps out of agent hands stays a step in the GitLab UI.
+* You act on the project's variables only; the group level is the Architect's. A bare 403 from either tool means your member role was not raised to Maintainer: report it with `handoff_signal` `kind: "question"`, never use another role's token.
+
+## Runner registration
+* Register a runner on the host from the token file `runner_create` wrote: read it inside the command (`gitlab-runner register --token "$(cat <file>)"`) and never print, echo or log the value. Then check with `runner_list` that it is listed and online; remove a duplicate from a failed registration with `runner_delete`. Runner tools reach the pinned project only.
+
 <!-- id: release-and-versioning -->
 ## Release and versioning
 * You have no `tag_create` or `mr_merge` tool. Stop at "the branch builds green at the target version" and report the proof the recipe in `project_patterns.md` demands.

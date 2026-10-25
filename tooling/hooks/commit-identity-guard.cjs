@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 /*
- * commit-identity-guard — a PreToolUse hook on the Bash tool (#376, widened
- * from `git commit` alone to every commit-creating git verb by #673 — see
- * "VERB SET" below). It denies a `git commit` (or other commit-creating verb)
+ * commit-identity-guard — a PreToolUse hook on the Bash and PowerShell tools
+ * (#376, widened from `git commit` alone to every commit-creating git verb by
+ * #673 — see "VERB SET" below; PowerShell since #903: the same rules on the
+ * commands the shared PowerShell tokenizer resolves to `git`, through
+ * `./powershell-guard.cjs`, with the identity read from `$env:NAME = 'value'`
+ * statements earlier in the call; a PowerShell command it cannot analyse is
+ * DENIED, where the Bash path below fails open). It denies a `git commit` (or other commit-creating verb)
  * invocation whose statically-known
  * `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/
  * `GIT_COMMITTER_EMAIL` env vars are missing, or present but not a
@@ -760,6 +764,67 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlag
   }
 }
 
+// ---------------------------------------------------------------------------
+// PowerShell calls (#903). The same identity rules on the commit-creating `git`
+// commands the shared PowerShell tokenizer resolves (`git`, `& git`,
+// `Start-Process git`, `git.exe`). The identity comes from `$env:NAME = 'value'`
+// statements earlier in the same call, which take the place of the Bash
+// `NAME=value` prefix and `export NAME=value`; a name set in any other way
+// (`Set-Item env:`, `[Environment]::SetEnvironmentVariable`), a computed value
+// or a compound `+=` reads as "not set", the deny-leaning direction. A command
+// the tokenizer cannot analyse, a missing shared module and any error on this
+// path are DENIED - the opposite of the Bash path's fail-open.
+// ---------------------------------------------------------------------------
+
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of commit-identity-guard) failed to load, and a PowerShell call is refused ' +
+  'when it cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collects every commit-creating `git` occurrence of a PowerShell command into
+ * `outOccurrences` (same record shape as the Bash walk, plus `shell`). Returns
+ * null, or `{ unanalysable: reason }`.
+ */
+function collectPowerShellOccurrences(psGuard, commandText, outOccurrences, outFlags) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  for (let i = 0; i < analysis.commands.length; i++) {
+    const cmd = analysis.commands[i];
+    if (cmd.base !== 'git') continue;
+    const found = findCommitCreatingVerb(cmd.args);
+    if (!found) continue;
+    const env = psGuard.envBefore(analysis, i, IDENTITY_VARS);
+    if (found.shell !== undefined) {
+      // A git shell alias (`!...`) runs through sh and inherits this env.
+      collectGitCommitOccurrences(found.shell, 1, outOccurrences, outFlags, env);
+      continue;
+    }
+    if (createsNoCommit(found.verb, found.rest)) continue;
+    outOccurrences.push({ env, verb: found.verb, via: found.via, shell: 'powershell' });
+  }
+  // A `bash -c` string inside the PowerShell text: the Bash pipeline.
+  for (const nested of analysis.nested) {
+    if (!shellTokenize || !commandResolve) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
+    collectGitCommitOccurrences(nested.command, 1, outOccurrences, outFlags);
+  }
+  return null;
+}
+
+const PS_IDENTITY_HINT =
+  ' In PowerShell, set the four variables as `$env:GIT_AUTHOR_NAME = \'...\'` statements (likewise ' +
+  '`GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`) earlier in the SAME call, each with a ' +
+  'literal value; a value computed from a variable, `+=`, `Set-Item env:` and ' +
+  '`[Environment]::SetEnvironmentVariable` are not read.';
+
 function denyMessage(problems, occurrence) {
   const g = (name) => occurrence.env.get(name) || '<unset>';
   const verbTag = '`git ' + occurrence.verb + '`' + (occurrence.via ? ' (via git alias `' + occurrence.via + '`)' : '');
@@ -786,9 +851,13 @@ function denyMessage(problems, occurrence) {
     '. Remedy: if a `user.name`/`user.email` problem is listed above, run `git config --unset ' +
     'user.name` and/or `git config --unset user.email` yourself in this checkout — this hook never ' +
     'clears it for you, since doing so would mutate your machine state unasked; then retry with all ' +
-    'four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` vars set to a matching row from §7.'
+    'four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` vars set to a matching row from §7.' +
+    (occurrence.shell === 'powershell' ? PS_IDENTITY_HINT : '')
   );
 }
+
+// Set by main() once the payload is a PowerShell call, so the last-resort catch below denies.
+let onPowerShellPath = false;
 
 function main() {
   let input;
@@ -799,15 +868,25 @@ function main() {
   }
 
   const toolName = input && input.tool_name;
-  if (toolName !== 'Bash') return allow();
+  const isPs = typeof toolName === 'string' && toolName.toLowerCase() === 'powershell';
+  if (toolName !== 'Bash' && !isPs) return allow();
+  onPowerShellPath = isPs;
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
 
+  let psGuard = null;
+  if (isPs) {
+    psGuard = loadPowershellGuard();
+    if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  }
+
   // Module load failure fails OPEN here — see the header comment, "Module
   // load failure", for why this differs from commit-message-guard.cjs's own
-  // narrower fail-CLOSED leg for the identical case.
-  if (!shellTokenize || !commandResolve) return allow();
+  // narrower fail-CLOSED leg for the identical case. (The PowerShell path
+  // needs the Bash modules only for a git alias or a nested `bash -c` string;
+  // a failure there is caught below and denied.)
+  if (!isPs && (!shellTokenize || !commandResolve)) return allow();
 
   const cwdInput =
     (typeof input.cwd === 'string' && input.cwd !== '' && input.cwd) ||
@@ -817,10 +896,27 @@ function main() {
 
   const occurrences = [];
   const recursionFlags = { truncated: false };
-  try {
-    collectGitCommitOccurrences(command, 0, occurrences, recursionFlags);
-  } catch {
-    return allow();
+  if (isPs) {
+    let psVerdict;
+    try {
+      psVerdict = collectPowerShellOccurrences(psGuard, command, occurrences, recursionFlags);
+    } catch {
+      // The PowerShell failure direction is deny, never the outer catch's allow.
+      psVerdict = { unanalysable: 'internal error' };
+    }
+    if (psVerdict !== null) {
+      return deny(
+        psGuard.unanalysableMessage('commit-identity-guard', 'a commit-creating `git` command and the identity it runs under', psVerdict.unanalysable),
+        'powershell-unanalysable',
+        input,
+      );
+    }
+  } else {
+    try {
+      collectGitCommitOccurrences(command, 0, occurrences, recursionFlags);
+    } catch {
+      return allow();
+    }
   }
 
   // Fail CLOSED, not open: a `-c`/`eval` string or a substitution
@@ -879,7 +975,15 @@ function main() {
 try {
   main();
 } catch {
-  // Fail-open on any unexpected error — same discipline as the rest of this
+  // The PowerShell path fails CLOSED (#903): an unexpected error there is a deny.
+  if (onPowerShellPath) {
+    deny(
+      '**Blocked: this PowerShell command could not be checked (internal error in commit-identity-guard).** ' +
+        'Rephrase it as a plain command with literal arguments, or use the Bash tool.',
+      'powershell-unanalysable',
+    );
+  }
+  // Fail-open on any other unexpected error — same discipline as the rest of this
   // hook family: a broken guard must never block every `git commit`.
   allow();
 }

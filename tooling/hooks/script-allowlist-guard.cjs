@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /*
- * script-allowlist-guard — a PreToolUse hook on the Bash tool (Task #438,
- * Issue #433's "allowlist, not denylist" move). Denies an attempt to run a
+ * script-allowlist-guard — a PreToolUse hook on the Bash and PowerShell tools
+ * (Task #438, Issue #433's "allowlist, not denylist" move; PowerShell since
+ * #903 - see the PowerShell section above `mainPowerShell()`: the same
+ * allowlist on the commands the shared PowerShell tokenizer resolves, and a
+ * PowerShell command it cannot analyse is DENIED, where the Bash path fails
+ * open). Denies an attempt to run a
  * script this project has classified as never-run-by-an-agent, and permits
  * the declared session-run set — the reverse of every prior guard in this
  * family, which denies a NAMED shape and allows everything else by default.
@@ -477,10 +481,14 @@ function resolveCdTarget(args) {
  * actually invokes, or `null` when this segment is not shaped like a script
  * invocation at all (see header, "SCRIPT-PATH DETECTION").
  */
-function candidateScriptPath(command, args) {
-  if (looksLikeGovernedExtension(command)) return command;
+function candidateScriptPath(command, args, psBase) {
+  // `psBase` is set only for a PowerShell command: its identity is the
+  // tokenizer's (lower-case, no directory, no `.exe`), and the extension test
+  // is case-insensitive there (see the PowerShell section below).
+  const isPs = psBase !== undefined;
+  if (looksLikeGovernedExtension(isPs ? command.toLowerCase() : command)) return command;
 
-  const base = shellTokenize.commandBasename(command);
+  const base = isPs ? psBase : shellTokenize.commandBasename(command);
 
   if (commandResolve.SHELL_WRAPPERS.has(base)) {
     // A `-c` string is a wrapped COMMAND, not a script file — handled by
@@ -645,9 +653,12 @@ function denyMessageForArchitectOnly(displayPath) {
  * SAME already-native `cwd`/`projectDir` pair this function already
  * resolves for the tooling-root check, never a second resolution.
  */
-function checkGovernedInvocation(command, args, projectDir, cwd) {
-  const candidate = candidateScriptPath(command, args);
+function checkGovernedInvocation(command, args, projectDir, cwd, psBase) {
+  let candidate = candidateScriptPath(command, args, psBase);
   if (candidate === null) return null;
+  // PowerShell accepts both separators on Windows and `pwsh` on POSIX is written
+  // with `/`: read a `\` as a separator so the path resolves the same everywhere.
+  if (psBase !== undefined) candidate = candidate.replace(/\\/g, '/');
 
   let absPath;
   try {
@@ -805,6 +816,165 @@ function evaluateCommandString(commandText, depth, projectDir, cwd) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// PowerShell calls (#903). The same allowlist on the commands the shared
+// PowerShell tokenizer resolves: a command word ending in `.sh`/`.cjs` (plain,
+// `& <path>`, `. <path>`, `Start-Process <path>`) or `sh`/`bash`/`node` (also
+// as `Start-Process node -ArgumentList ...`) with a script operand. Differences
+// from the Bash walk, all on the deny side:
+//   - the extension test is case-insensitive (a Windows file system is);
+//   - the tokenizer drops the operator between commands, so a working
+//     directory change (`cd`, `chdir`, `sl`, `Set-Location`, `pushd`,
+//     `Push-Location`) may have been skipped (`cd x || ...`) or may have
+//     failed: every later relative candidate is checked against EVERY working
+//     directory the call could be in (the start one and each one a `cd` target
+//     adds), and denied when any of them is a governed, non-permitted script;
+//   - `Start-Process ... -WorkingDirectory <dir>` resolves the child's relative
+//     script operand against <dir> too (for that child, and for a launcher
+//     child's own commands, until the next Start-Process - it is not a `cd`); a
+//     <dir> computed at run time is unanalysable and denied;
+//   - a command the tokenizer cannot analyse, a missing shared module and any
+//     error on this path are DENIED - the opposite of the Bash path's fail-open.
+// A `bash -c` string the tokenizer hands back goes through the Bash walk.
+// ---------------------------------------------------------------------------
+
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of script-allowlist-guard) failed to load, and a PowerShell call is refused ' +
+  'when it cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+const PS_CD_COMMANDS = new Set(['cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location']);
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/** The directory a PowerShell `cd`-like command names, or null (`-Path:x`, `-LiteralPath x`, a positional). */
+function powershellCdTarget(args) {
+  let target = null;
+  for (const a of args) {
+    const m = /^-(?:literalpath|path|lp):(.+)$/i.exec(a);
+    if (m) {
+      target = m[1];
+      break;
+    }
+  }
+  if (target === null) target = resolveCdTarget(args);
+  return target === null ? null : target.replace(/\\/g, '/');
+}
+
+const PS_START_PROCESS = new Set(['start-process', 'saps', 'start']);
+const PS_LAUNCHERS_RE = /^(pwsh|powershell|cmd$|bash$|sh$|zsh$|dash$|ksh$)/;
+
+/**
+ * The `-WorkingDirectory` of a Start-Process command's args (`-WorkingDirectory
+ * <dir>`, `-WorkingDirectory:<dir>`, any unambiguous prefix of at least three
+ * letters), as `{ value, computed }`, or null when absent. A value with a `$` or
+ * a parenthesis is computed at run time and cannot be resolved.
+ */
+function startProcessWorkingDirectory(args) {
+  for (let i = 0; i < args.length; i++) {
+    const m = /^-([A-Za-z]{3,})(?::(.*))?$/s.exec(args[i]);
+    if (!m || !'workingdirectory'.startsWith(m[1].toLowerCase())) continue;
+    const value = m[2] !== undefined ? m[2] : args[i + 1];
+    if (value === undefined) return { value: '', computed: true };
+    return { value, computed: /[$(@]/.test(value) };
+  }
+  return null;
+}
+
+/** Returns null (allow), a deny message, or `{ unanalysable: reason }`. */
+function evaluatePowerShell(psGuard, commandText, projectDir, startCwd) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  let cwds = [startCwd];
+  // `Start-Process ... -WorkingDirectory <dir>` starts the child in <dir>, so a
+  // relative script operand resolves there. It is not a `cd`: it lasts for the
+  // Start-Process child (and what that child runs, which the tokenizer reports
+  // as the records that follow it), until the next Start-Process.
+  let startDirs = [];
+  let everStartDirs = [];
+  for (const cmd of analysis.commands) {
+    if (cmd.base === '') continue; // a quoted string in command position: an expression, not a command
+    if (PS_START_PROCESS.has(cmd.base)) {
+      const wd = startProcessWorkingDirectory(cmd.args);
+      if (wd !== null && wd.computed) return { unanalysable: 'a computed Start-Process -WorkingDirectory' };
+      startDirs = [];
+      if (wd !== null) {
+        for (const cwd of cwds) {
+          try {
+            startDirs.push(path.resolve(toNativePath(cwd), toNativePath(wd.value.replace(/\\/g, '/'))));
+          } catch {
+            // "cannot resolve -> don't guess": this cwd contributes no directory
+          }
+        }
+        everStartDirs = everStartDirs.concat(startDirs);
+      }
+    }
+    for (const cwd of cwds.concat(startDirs)) {
+      const verdict = checkGovernedInvocation(cmd.name, cmd.args, projectDir, cwd, cmd.base);
+      if (verdict !== null) return verdict;
+    }
+    // The directory belongs to the Start-Process child. Only a launcher child
+    // (pwsh, cmd, a POSIX shell) has commands of its own after it in the list.
+    if (cmd.via === 'start-process' && !PS_LAUNCHERS_RE.test(cmd.base)) startDirs = [];
+    if (PS_CD_COMMANDS.has(cmd.base)) {
+      const target = powershellCdTarget(cmd.args);
+      if (target !== null) {
+        const added = [];
+        for (const cwd of cwds) {
+          try {
+            added.push(path.resolve(toNativePath(cwd), toNativePath(target)));
+          } catch {
+            // "cannot resolve -> don't guess": this cwd contributes no new one
+          }
+        }
+        cwds = Array.from(new Set(cwds.concat(added)));
+      }
+    }
+  }
+  for (const nested of analysis.nested) {
+    if (!shellTokenize || !commandResolve) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
+    for (const cwd of cwds.concat(everStartDirs)) {
+      const verdict = evaluateCommandString(nested.command, 1, projectDir, cwd);
+      if (verdict !== null) return verdict;
+    }
+  }
+  return null;
+}
+
+function mainPowerShell(input, command) {
+  const psGuard = loadPowershellGuard();
+  if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  let verdict;
+  try {
+    if (!nativePath) throw new Error('native-path.cjs is missing');
+    const projectDir = toNativePath(
+      process.env.CLAUDE_PROJECT_DIR ||
+        (typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : null) ||
+        process.cwd(),
+    );
+    const startCwd = toNativePath(typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : projectDir);
+    verdict = evaluatePowerShell(psGuard, command, projectDir, startCwd);
+  } catch {
+    verdict = { unanalysable: 'internal error' };
+  }
+  if (verdict === null) return allow();
+  if (typeof verdict === 'object') {
+    return deny(
+      psGuard.unanalysableMessage('script-allowlist-guard', 'a `.sh`/`.cjs` script run from `tooling` or `.claude/tooling`', verdict.unanalysable),
+      'powershell-unanalysable',
+      input,
+    );
+  }
+  const leg = commandResolve && verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE ? 'recursion-bound' : lastLeg;
+  return deny(verdict, leg, input);
+}
+
 function main() {
   let input;
   try {
@@ -814,10 +984,13 @@ function main() {
   }
 
   const toolName = input && input.tool_name;
-  if (toolName !== 'Bash') return allow();
+  const isPowerShell = typeof toolName === 'string' && toolName.toLowerCase() === 'powershell';
+  if (toolName !== 'Bash' && !isPowerShell) return allow();
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  if (isPowerShell) return mainPowerShell(input, command);
 
   // Module load failure — fails OPEN (Task #438's own dispatch instruction;
   // see header, "Reused, never restated").

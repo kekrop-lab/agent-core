@@ -423,6 +423,13 @@ function main() {
     return allow();
   }
 
+  // Bash only, on purpose (#903): the guard exists for Git-for-Windows' MSYS
+  // mapping of `/proc/registry*`, which a PowerShell call does not have - there
+  // `/` and `/proc` are ordinary paths of the current drive. It is wired with
+  // the matcher `Bash` and refuses to judge any other tool should it ever be
+  // pointed at one; the six other shell guards cover PowerShell.
+  if (!input || input.tool_name !== 'Bash') return allow();
+
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
 

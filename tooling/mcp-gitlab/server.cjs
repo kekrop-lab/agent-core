@@ -272,7 +272,9 @@ const SERVER_INSTRUCTIONS =
   '(MCP_GITLAB_PROJECT_ID): every tool acts on that project and no other. The ' +
   'one exception is sibling_issue_create, the sole cross-project write — it ' +
   "files a new Issue into a DIFFERENT project's tracker, named explicitly by " +
-  'the caller. Perform every tracker and merge-request mutation through these ' +
+  'the caller. The second exception is the Architect-only group_variable_* ' +
+  "tools, which act on the pinned project's ancestor groups only and only " +
+  'where the config sets groupWrites. Perform every tracker and merge-request mutation through these ' +
   'tools, never through a hand-assembled glab/curl/GraphQL call.';
 
 /**

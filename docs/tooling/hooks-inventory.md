@@ -44,16 +44,19 @@ Not recognized: bundled short flags (`-fn`), a script piped into a shell's stdin
 
 ### TOOL-HOOKS-7 — The git hooks recognize wrapped invocations and fail open when their own library cannot load
 - **kind:** info
+- **depends:** TOOL-PSG-1
 
-`git-bans-guard`, `push-credential-guard`, `commit-identity-guard` and the other Bash guards resolve each segment through `command-resolve.cjs` (env, `nice`/`nohup`/`command`/`xargs`/`timeout`, subshell, `sh -c`, `eval`), recurse into `$(...)`, backticks and here-doc bodies, and fail closed once the shared recursion bound is reached with content uninspected.
+`git-bans-guard`, `push-credential-guard`, `commit-identity-guard` and the other Bash guards resolve each segment of a Bash call through `command-resolve.cjs` (env, `nice`/`nohup`/`command`/`xargs`/`timeout`, subshell, `sh -c`, `eval`), recurse into `$(...)`, backticks and here-doc bodies, and fail closed once the shared recursion bound is reached with content uninspected.
 When `shell-tokenize.cjs` or `command-resolve.cjs` is missing or throws at load, they allow the call: a guard that dies at load would break every Bash call in a session, which is worse than the class of defect it exists to reduce.
+This describes the Bash path; the same guards read a PowerShell call with the PowerShell tokenizer and deny what it cannot analyse (TOOL-PSG-1).
+
 ### TOOL-HOOKS-8 — gitlab-fence denies glab, direct curl or wget to the project's GitLab host, and any reference to the secrets directory in every session
 - **kind:** req
-- **depends:** TOOL-CTX-16
+- **depends:** TOOL-CTX-16, MCP-FENCE-17
 
-`gitlab-fence.cjs` is armed only when the committed `.mcp.json` names a determinable GitLab host. Each refusal names the `mcp__mcp-gitlab-<role>__*` tool to use instead.
+`gitlab-fence.cjs` guards the Bash and PowerShell tools (MCP-FENCE-17) and is armed only when the committed `.mcp.json` names a determinable GitLab host. Each refusal names the `mcp__mcp-gitlab-<role>__*` tool to use instead.
 `git` is the one carve-out, because the MCP does not cover git itself and the credential helper is invoked by git internally.
-The secrets-path check is a literal substring match with no shell-variable expansion: `$SECRETS_DIR/coder.pat` is invisible to it and only a literal `.claude/secrets/...` token is caught. It is session-type-blind on purpose, because a PreToolUse payload carries no field that identifies a sub-session.
+The secrets-path check is a literal substring match with no shell-variable expansion: `$SECRETS_DIR/coder.pat` is invisible to it and only a literal `.claude/secrets/...` token is caught: `cd .claude` followed by a relative path, an 8.3 short name such as `CLAUDE~1`, and a directory held in a variable are not caught either. It is session-type-blind on purpose, because a PreToolUse payload carries no field that identifies a sub-session.
 It catches confusion and drift; the boundary that holds is the credential (TOOL-CTX-16).
 
 ### TOOL-HOOKS-9 — A file-tool call that resolves into the secrets directory is denied, following symlinks and failing closed

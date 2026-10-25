@@ -5,6 +5,7 @@
 #   TOOL-HOOKS-4  commit-message-guard: the run_cm_case groups (closing keyword, non-Latin letter,
 #                 PowerShell here-string, -F -)
 #   TOOL-HOOKS-8  gitlab-fence: the run_fence_case groups (glab, curl/wget, secrets path, git carve-out)
+#   MCP-FENCE-30  gitlab-fence: a glob character in a Bash command word is denied as unanalysable; in an argument it is allowed (the glob-command-word / glob-argument groups)
 #   TOOL-HOOKS-9  gitlab-secrets-file-fence: the run_file_fence_case groups (path fields, symlink, fail closed)
 #   TOOL-HOOKS-11 glab-identity: the run_glab_case groups (inline GITLAB_TOKEN, --version/config get exempt)
 # ---------------------------------------------------------------------------
@@ -1103,6 +1104,112 @@ run_fence_case "nice-old-style-glued-flag-glab-denied" \
 run_fence_case "command-builtin-wrapped-glab-denied" \
   'command glab whoami' \
   deny
+
+# --- #910 (MCP-FENCE-2): the command word after a shell reserved word, a
+# --- one-line `case` arm head or `sudo` is resolved like `env`/`command` are,
+# --- so every command-word leg applies there. A reserved word in an
+# --- ARGUMENT position stays untouched.
+for _w in '{ glab mr list; }' \
+  'if true; then glab mr list; fi' \
+  'for i in 1; do glab mr list; done' \
+  '! glab mr list' \
+  'sudo glab mr list' \
+  'sudo -u root -H glab mr list' \
+  'sudo -E FOO=1 glab mr list' \
+  'if false; then echo x; else glab mr list; fi' \
+  'if false; then echo x; elif true; then glab mr list; fi' \
+  'while glab mr list; do echo x; done' \
+  'until glab mr list; do echo x; done' \
+  'case x in a) glab mr list;; esac' \
+  'case x in a) echo y;; b) glab mr list;; esac' \
+  '! { glab mr list; }' \
+  'sudo env glab mr list' \
+  'if true; then sudo glab mr list; fi' \
+  'echo hi; { /usr/bin/glab mr list; }' \
+  'sudo -Eu root glab mr list' \
+  'sudo -Hu root glab mr list' \
+  'sudo -nu root glab mr list' \
+  'sudo -ur glab mr list' \
+  'sudo -Eu root gitlab-rails runner 1' \
+  'sudo -Eu git gitlab-rails runner x' \
+  'f() { glab mr list; }; f' \
+  'f () { glab mr list; }; f' \
+  'function f { glab mr list; }; f' \
+  'function f() { glab mr list; }; f' \
+  'function f () { glab mr list; }; f' \
+  'f() ( glab mr list ); f' \
+  'f () ( glab mr list ); f' \
+  'function f ( glab mr list ); f' \
+  'f() { echo a; }; g() { glab mr list; }; g' \
+  'f(){ glab mr list; }; f' \
+  'f()( glab mr list ); f' \
+  'f ( ) { glab mr list; }; f' \
+  'function f ( ) { glab mr list; }' \
+  'f(){ sudo -Eu root gitlab-rails runner 1; }' \
+  "sh -c 'f(){ glab mr list; }; f'" \
+  'f( ) { glab mr list; }' \
+  'f( ){ glab mr list; }' \
+  'f (){ glab mr list; }' \
+  'f ( ){ glab mr list; }' \
+  'f(  )  {  glab mr list; }' \
+  'f ()( glab mr list )' \
+  'f ( ) ( glab mr list )' \
+  'f ( )( glab mr list )' \
+  'function f(){ glab mr list; }' \
+  'function f( ) { glab mr list; }' \
+  'function f ( ){ glab mr list; }' \
+  'function f{ glab mr list; }' \
+  'function f()( glab mr list )' \
+  'function f ( ) ( glab mr list )' \
+  'function f { glab mr list; }' \
+  'f(){ glab mr list;}; f' \
+  'f(){ { glab mr list; }; }; f' \
+  '(f(){ glab mr list; }; f)' \
+  '( f(){ glab mr list; }; f )' \
+  '(f() { glab mr list; }; f)' \
+  '(function f { glab mr list; }; f)' \
+  '{ ( f(){ glab mr list; } ) ; }' \
+  '(f(){ sudo -Eu root gitlab-rails runner 1; }; f)' \
+  '(f() ( glab mr list ); f)' \
+  '( ( f(){ glab mr list; } ) )' \
+  '((f(){ glab mr list; }))' \
+  '( ( glab mr list ) )' \
+  '(! f(){ glab mr list; }; f)' \
+  '( then f(){ glab mr list; } )'
+do
+  run_fence_case "reserved-word-910-denied: $_w" "$_w" deny
+done
+for _w in '{ gl*b x; }' \
+  'sudo gl*b x' \
+  'sudo -Eu root gl*b x' \
+  'if a; then /usr/bin/gl* x; fi' \
+  'for ((i=0;i<1;i++)); do gl* x; done' \
+  'f(){ gl* x; }' \
+  'case x in a) gl* x;; esac' \
+  'case x in *) gl* x;; esac' \
+  '{ time gl* x; }' \
+  '{ time -p glab x; }'
+do
+  run_fence_case "reserved-word-910-glob-denied: $_w" "$_w" deny
+done
+run_fence_case "reserved-word-910-glob-case-arm-pattern-allowed" 'case x in *) echo ok;; esac' allow
+run_fence_case "reserved-word-910-glob-case-arm-pattern-two-allowed" 'case x in a*) echo ok;; b?) echo no;; esac' allow
+run_fence_case "reserved-word-910-time-after-brace-allowed" '{ time -p echo ok; }' allow
+run_fence_case "reserved-word-910-admin-binary-after-then-denied" \
+  'if true; then docker exec gitlab gitlab-rails runner 1; fi' \
+  deny
+run_fence_case "reserved-word-910-echo-then-allowed" 'echo then' allow
+run_fence_case "reserved-word-910-commit-message-do-it-allowed" 'git commit -m "do it"' allow
+run_fence_case "reserved-word-910-echo-braces-allowed" 'echo { } !' allow
+run_fence_case "reserved-word-910-sudo-harmless-allowed" 'sudo ls -l' allow
+run_fence_case "reserved-word-910-sudo-cluster-harmless-allowed" 'sudo -Eu root ls' allow
+run_fence_case "reserved-word-910-function-def-harmless-allowed" 'f() { echo ok; }; f' allow
+run_fence_case "reserved-word-910-function-keyword-harmless-allowed" 'function f { echo ok; }; f' allow
+run_fence_case "reserved-word-910-function-glued-brace-harmless-allowed" 'f(){ ls; }' allow
+run_fence_case "reserved-word-910-function-spaced-parens-harmless-allowed" 'f ( ) { echo ok; }' allow
+run_fence_case "reserved-word-910-subshell-function-harmless-allowed" '(f(){ ls; }; f)' allow
+run_fence_case "reserved-word-910-subshell-cd-ls-allowed" '(cd /tmp; ls)' allow
+run_fence_case "reserved-word-910-if-harmless-allowed" 'if true; then echo ok; fi' allow
 
 run_fence_case "xargs-wrapped-glab-denied" \
   'xargs glab whoami' \
@@ -2492,6 +2599,200 @@ run_cm_case "recursion-bound: n=13-one-past-bound-harmless-denied-by-bound-leg" 
 # contain, since this hook can no longer rule out a hidden `git commit`.
 run_cm_case "recursion-bound: n=13-one-past-bound-no-git-at-all-still-denied" \
   "$(nest_subst 13 'echo hi')" "$CM_PROJECT_DIR" "$COMMIT_MSG_HOOK" deny
+
+# --- MCP-FENCE-30: a glob character in a command word is unanalysable, denied
+# --- (the shell expands it to a binary the fence never sees spelled, e.g. glab);
+# --- a glob in an ordinary argument is unaffected. `[` / `[[` are the test builtins.
+run_fence_case "glob-command-word: star-in-path-denied" 'C:/x/gl*.exe mr list' deny
+case "$CASE_OUTPUT" in
+  *"could not be analysed"*) ;;
+  *)
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [fence: glob-command-word-refusal-says-could-not-be-analysed] ($FENCE_HOOK): got: $CASE_OUTPUT"
+    ;;
+esac
+run_fence_case "glob-command-word: question-mark-denied" '/usr/bin/gl?b mr list' deny
+run_fence_case "glob-command-word: bracket-denied" './[g]lab' deny
+run_fence_case "glob-command-word: bash-c-denied" 'bash -c "C:/x/gl*.exe mr list"' deny
+run_fence_case "glob-command-word: env-launcher-denied" 'env C:/x/gl*.exe' deny
+run_fence_case "glob-command-word: command-launcher-denied" 'command C:/x/gl*.exe mr list' deny
+run_fence_case "glob-command-word: after-pipe-denied" 'echo hi | /usr/bin/gl?b mr list' deny
+run_fence_case "glob-argument: ls-star-allowed" 'ls *.md' allow
+run_fence_case "glob-argument: git-add-glob-allowed" 'git add docs/*.md' allow
+run_fence_case "glob-argument: grep-glob-allowed" 'grep foo *.txt' allow
+run_fence_case "glob-argument: git-status-allowed" 'git status' allow
+run_fence_case "glob-command-word: test-builtin-bracket-allowed" '[ -f README.md ] && echo yes' allow
+
+
+# --- MCP-FENCE-30 carve-outs: heredoc body text, arithmetic and array assignment
+# --- are not command words, so a glob character there is not a denial.
+run_fence_case "glob-carveout: commit-message-heredoc-bullets-allowed" \
+  "$(printf "git commit -m \"\$(cat <<'EOF'\ntitle\n\n* bullet one\n* bullet two\nWhy? because\n[x] done\nEOF\n)\"")" \
+  allow
+run_fence_case "glob-carveout: cat-heredoc-star-item-allowed" \
+  "$(printf "cat > /tmp/x <<'EOF'\n* item\nEOF")" \
+  allow
+run_fence_case "glob-carveout: unquoted-heredoc-star-item-allowed" \
+  "$(printf "cat > /tmp/x <<EOF\n* item\nEOF")" \
+  allow
+run_fence_case "glob-carveout: dash-heredoc-star-item-allowed" \
+  "$(printf "cat <<-EOF\n\t* item\n\tEOF")" \
+  allow
+run_fence_case "glob-carveout: plain-dash-m-with-star-allowed" \
+  'git commit -m "feat: add * handling"' \
+  allow
+run_fence_case "glob-carveout: arithmetic-expansion-allowed" 'echo $((2*3))' allow
+run_fence_case "glob-carveout: arithmetic-command-allowed" '(( x = 2*3 ))' allow
+run_fence_case "glob-carveout: array-assignment-allowed" 'a[1]=2' allow
+run_fence_case "glob-carveout: heredoc-into-a-shell-still-denied" \
+  "$(printf "bash <<'EOF'\nC:/x/gl*.exe mr list\nEOF")" \
+  deny
+
+# --- MCP-FENCE-30 / MCP-FENCE-32: `case` pattern words are not command words; `time` and an
+# --- assignment prefix are followed to the real command word.
+run_fence_case "glob-case: single-line-pattern-allowed" 'case $x in a*) echo 1;; esac' allow
+run_fence_case "glob-case: alternatives-allowed" 'case $x in a*|b?) echo 1;; c) :;; esac' allow
+run_fence_case "glob-case: multi-line-bracket-and-default-allowed" \
+  "$(printf 'case $x in\n  [0-9]*) echo n ;;\n  a?|b*) echo m ;;\n  *) echo o ;;\nesac')" \
+  allow
+run_fence_case "glob-case: pattern-line-then-body-lines-allowed" \
+  "$(printf 'case $x in\n  a*|b?)\n    echo n\n    ;;\nesac')" \
+  allow
+run_fence_case "glob-case: glob-command-in-arm-body-denied" 'case $x in a) gl* x;; esac' deny
+run_fence_case "glob-case: glob-command-after-semicolon-in-arm-denied" \
+  "$(printf 'case $x in\n  a*) echo; gl* x ;;\nesac')" \
+  deny
+run_fence_case "glob-case: glab-in-arm-body-denied" 'case $x in a*) glab mr list;; esac' deny
+run_fence_case "glob-prefix: time-denied" 'time gl* x' deny
+run_fence_case "glob-prefix: time-p-denied" 'time -p gl* x' deny
+run_fence_case "glob-prefix: array-assignment-prefix-denied" 'a[1]=2 gl* x' deny
+run_fence_case "glob-prefix: plain-assignment-prefix-denied" 'FOO=1 gl* x' deny
+run_fence_case "glob-prefix: time-plain-command-allowed" 'time ls' allow
+
+# --- MCP-FENCE-31: a heredoc body is exempt from the glob rule only when every stage of its
+# --- pipeline is on the fixed non-executor list (cat, tee, git, grep); else it is shell code.
+run_fence_case "glob-heredoc: source-dev-stdin-denied" \
+  "$(printf '%s\n' "source /dev/stdin <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
+run_fence_case "glob-heredoc: dot-dev-stdin-denied" \
+  "$(printf '%s\n' ". /dev/stdin <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
+run_fence_case "glob-heredoc: sudo-bash-denied" \
+  "$(printf '%s\n' "sudo bash <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
+run_fence_case "glob-heredoc: cat-piped-to-sh-denied" \
+  "$(printf '%s\n' "cat <<'EOF' | sh" 'gl* x' 'EOF')" deny
+run_fence_case "glob-heredoc: unknown-consumer-denied" \
+  "$(printf '%s\n' "mystery-tool <<'EOF'" 'gl* x' 'EOF')" deny
+run_fence_case "glob-heredoc: cat-piped-to-tee-allowed" \
+  "$(printf '%s\n' "cat <<'EOF' | tee f" '* item' 'EOF')" allow
+run_fence_case "glob-heredoc: git-commit-F-stdin-allowed" \
+  "$(printf '%s\n' "git commit -F - <<'EOF'" 'title' '' '* a' '? b' '[x] c' 'EOF')" allow
+GLOB_FX_COMMIT_M=$(cat <<'FIXTURE_EOF'
+git commit -m "$(cat <<'EOF'
+title
+
+* a
+? b
+[x] c
+EOF
+)"
+FIXTURE_EOF
+)
+run_fence_case "glob-heredoc: git-commit-m-substitution-allowed" "$GLOB_FX_COMMIT_M" allow
+
+# --- MCP-FENCE-33: a command substitution nested in arithmetic is checked as a command;
+# --- a `#` comment is skipped (its apostrophe cannot flip the quoting).
+run_fence_case "glob-arith: nested-substitution-denied" 'echo $(( 1 + $(/usr/bin/gl* mr list) ))' deny
+run_fence_case "glob-arith: nested-backtick-denied" 'echo $(( 1 + `/usr/bin/gl* mr list` ))' deny
+run_fence_case "glob-arith: nested-substitution-only-denied" 'echo $(( $(gl* x) ))' deny
+run_fence_case "glob-arith: nested-harmless-substitution-allowed" 'echo $(( $(echo 1) * 2 ))' allow
+GLOB_FX_COMMENT_QUOTE=$(cat <<'FIXTURE_EOF'
+# the user's file
+r=$(node -e '
+  console.log(1);
+' 2>/dev/null)
+[ -n "$r" ] || exit 1
+FIXTURE_EOF
+)
+GLOB_FX_ONBOARD=$(cat <<'FIXTURE_EOF'
+# this project's own GitLab instance
+case "$X" in
+  a*) ID=$(node -e '
+    console.log(1);
+  ' 2>/dev/null) || continue ;;
+esac
+[ -n "$ID" ] || continue
+FIXTURE_EOF
+)
+run_fence_case "glob-comment: apostrophe-comment-then-multiline-quote-allowed" "$GLOB_FX_COMMENT_QUOTE" allow
+run_fence_case "glob-comment: onboard-shape-allowed" "$GLOB_FX_ONBOARD" allow
+run_fence_case "glob-comment: glob-inside-comment-allowed" "$(printf '%s\n' "echo hi # don't *glob" 'ls *.md')" allow
+run_fence_case "glob-comment: command-after-comment-line-denied" "$(printf '%s\n' "echo hi # don't" 'gl* x')" deny
+run_fence_case "glob-comment: secrets-path-in-comment-still-denied" 'echo hi # .claude/secrets/gitlab/x.pat' deny
+run_fence_case "glob-comment: hash-inside-a-word-is-not-a-comment" 'echo a#b ${#x} $#' allow
+
+# --- MCP-FENCE-33: only the contiguous `$((` opener is arithmetic; a subshell in a substitution
+# --- and a backtick body are checked as commands; `(( ))` and the C-style `for ((...))` header are arithmetic.
+run_fence_case "glob-arith: spaced-subshell-denied" 'echo $( (/usr/bin/gl* mr list) )' deny
+run_fence_case "glob-arith: backtick-subshell-denied" 'echo `(/usr/bin/gl* mr list)`' deny
+run_fence_case "glob-arith: spaced-subshell-pipeline-denied" 'echo $( (echo 1) | gl* x )' deny
+run_fence_case "glob-arith: early-closing-group-then-command-denied" 'echo $((echo 1) | gl* x)' deny
+run_fence_case "glob-arith: nested-group-arithmetic-allowed" 'echo $(( (1+2)*3 ))' allow
+run_fence_case "glob-arith: double-paren-command-allowed" '((2*3))' allow
+run_fence_case "glob-arith: c-style-for-allowed" 'for ((i=0;i<3*2;i++)); do echo $i; done' allow
+run_fence_case "glob-arith: c-style-for-spaced-allowed" 'for (( i = 0; i < 3 * 2; i++ )); do echo $i; done' allow
+run_fence_case "glob-arith: substitution-in-double-paren-denied" '(( x = $(gl* a) ))' deny
+run_fence_case "glob-arith: command-after-double-paren-denied" '((1)); gl* x' deny
+
+# --- MCP-FENCE-2 / MCP-FENCE-33 (#911): a `#` comment inside a `$( )` or backtick body is a comment, so
+# --- an apostrophe in it cannot flip the quoting and hide a later command word.
+run_fence_case "subst-comment: apostrophe-then-glab-denied" "$(printf '%s\n' 'echo "$(true # it'"'"'s' ') x "; glab mr list; echo ""')" deny
+run_fence_case "subst-comment: apostrophe-then-glob-command-word-denied" "$(printf '%s\n' 'echo "$(true # it'"'"'s' ') x "; /usr/bin/gl* mr list; echo ""')" deny
+run_fence_case "subst-comment: unquoted-substitution-apostrophe-then-glab-denied" "$(printf '%s\n' 'echo $(true # it'"'"'s' ') x; glab mr list')" deny
+run_fence_case "subst-comment: backtick-apostrophe-then-glab-denied" "$(printf '%s\n' 'echo "`true # it'"'"'s' '` x "; glab mr list; echo ""')" deny
+run_fence_case "subst-comment: backtick-apostrophe-then-glob-denied" "$(printf '%s\n' 'echo "`true # it'"'"'s' '` x "; /usr/bin/gl* mr list; echo ""')" deny
+run_fence_case "subst-comment: glab-after-comment-line-inside-substitution-denied" "$(printf '%s\n' 'echo $(true # it'"'"'s' 'glab mr list)')" deny
+run_fence_case "subst-comment: apostrophe-comment-substitution-allowed" "$(printf '%s\n' 'echo "$(true # it'"'"'s fine' ') x "; echo done')" allow
+run_fence_case "subst-comment: backtick-apostrophe-comment-allowed" "$(printf '%s\n' 'echo "`true # it'"'"'s fine' '` x "; echo done')" allow
+run_fence_case "subst-comment: hash-forms-in-substitution-allowed" 'x=a; echo "$(echo ${#x} $# a#b)" '"'"'it'"'"'s'"'" allow
+run_fence_case "subst-comment: hash-in-word-then-apostrophe-allowed" "$(printf '%s\n' 'echo "$(echo a#b' ') it'"'"'s"')" allow
+
+# --- MCP-FENCE-2 / MCP-FENCE-33 (#911 rework): a `#` after a space inside `${ ... }` is pattern text, not a
+# --- comment (so `glab` after it is still checked); a `((` command is arithmetic only when its first
+# --- `((` closes at the end of the statement, otherwise it is a subshell whose commands are checked.
+run_fence_case "brace-hash: param-pattern-in-substitution-then-glab-denied" 'y=a; x=$(echo ${y%% #*}); glab mr list' deny
+run_fence_case "brace-hash: param-pattern-in-quoted-substitution-then-glab-denied" 'y=a; echo "$(echo ${y%% #*})"; glab mr list' deny
+run_fence_case "brace-hash: param-pattern-top-level-then-glab-denied" 'y=a; echo ${y%% #*}; glab mr list' deny
+run_fence_case "brace-hash: param-pattern-top-level-then-glob-denied" 'y=a; echo ${y%% #*}; /usr/bin/gl* mr list' deny
+run_fence_case "brace-hash: param-pattern-in-substitution-allowed" 'y=a; x=$(echo ${y%% #*}); echo ok' allow
+run_fence_case "brace-hash: param-pattern-top-level-allowed" 'y=a; echo ${y%% #*}; echo ok' allow
+run_fence_case "brace-hash: length-in-substitution-allowed" 'y=a; x=$(echo ${#y} $# a#b); echo ok' allow
+run_fence_case "brace-hash: comment-after-brace-closed-still-comment-allowed" "$(printf '%s\n' 'y=a; echo ${y} # it'"'"'s' 'echo ok')" allow
+run_fence_case "glob-arith: nested-subshell-in-double-paren-denied" '((gl* a); echo hi)' deny
+run_fence_case "glob-arith: nested-subshell-pipeline-in-double-paren-denied" '((gl* a) | cat)' deny
+run_fence_case "glob-arith: spaced-group-double-paren-command-allowed" '(( (1+2)*3 ))' allow
+run_fence_case "glob-arith: double-paren-then-more-allowed" '((2*3)); echo hi' allow
+
+# --- MCP-FENCE-2 / MCP-FENCE-33 (#911 rework 2): a `${` opens an expansion only when its `$` is unescaped and is
+# --- not the second `$` of `$$` (the PID); `\${` and `'${'` never open; an unmatched `}` is inert. A comment
+# --- after such a non-opener is still a comment, so the line after it is checked.
+AP="'"
+run_fence_case "dollar-brace: pid-then-brace-comment-then-glab-denied" "$(printf '%s\n' 'echo $${ # it'"$AP"'s' 'glab mr list')" deny
+run_fence_case "dollar-brace: pid-then-brace-comment-in-substitution-denied" "$(printf '%s\n' 'x=$(echo $${ # it'"$AP"'s' '); glab mr list')" deny
+run_fence_case "dollar-brace: escaped-dollar-brace-comment-then-glab-denied" "$(printf '%s\n' 'echo \${ # it'"$AP"'s' 'glab mr list')" deny
+run_fence_case "dollar-brace: escaped-dollar-brace-comment-in-substitution-denied" "$(printf '%s\n' 'x=$(echo \${ # it'"$AP"'s' '); glab mr list')" deny
+run_fence_case "dollar-brace: two-pids-then-brace-comment-then-glab-denied" "$(printf '%s\n' 'echo $$$${ # it'"$AP"'s' 'glab mr list')" deny
+run_fence_case "dollar-brace: two-pids-then-brace-comment-in-substitution-denied" "$(printf '%s\n' 'x=$(echo $$$${ # it'"$AP"'s' '); glab mr list')" deny
+run_fence_case "dollar-brace: single-quoted-brace-then-comment-then-glab-denied" "$(printf '%s\n' 'echo '"$AP"'${'"$AP"' # it'"$AP"'s' 'glab mr list')" deny
+run_fence_case "dollar-brace: single-quoted-brace-comment-in-substitution-denied" "$(printf '%s\n' 'x=$(echo '"$AP"'${'"$AP"' # it'"$AP"'s' '); glab mr list')" deny
+run_fence_case "dollar-brace: unmatched-close-brace-then-comment-then-glab-denied" "$(printf '%s\n' 'echo } } # it'"$AP"'s' 'glab mr list')" deny
+run_fence_case "dollar-brace: unmatched-close-brace-in-substitution-denied" "$(printf '%s\n' 'x=$(echo } } # it'"$AP"'s' '); glab mr list')" deny
+run_fence_case "dollar-brace: pid-then-real-expansion-pattern-denied" 'echo $$${y%% #*}; glab mr list' deny
+run_fence_case "dollar-brace: pid-then-real-expansion-in-substitution-denied" 'x=$(echo $$${y%% #*}); glab mr list' deny
+run_fence_case "dollar-brace: pid-then-brace-text-allowed" 'echo $${y}; echo ok' allow
+run_fence_case "dollar-brace: pid-then-brace-text-in-substitution-allowed" 'x=$(echo $${y} $$); echo ok' allow
+run_fence_case "dollar-brace: pid-then-real-expansion-allowed" 'echo $$${y%% #*}; echo ok' allow
+run_fence_case "dollar-brace: pid-then-brace-comment-closing-quote-then-glab-denied" "$(printf '%s\n' 'echo "$(echo $${ # it'"$AP"'s' ')"; glab mr list; echo "')" deny
+run_fence_case "dollar-brace: two-pids-then-brace-comment-closing-quote-then-glab-denied" "$(printf '%s\n' 'echo "$(echo $$$${ # it'"$AP"'s' ')"; glab mr list; echo "')" deny
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

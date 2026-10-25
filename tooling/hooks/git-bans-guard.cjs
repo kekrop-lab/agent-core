@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * git-bans-guard — a PreToolUse hook on the Bash tool (Task #381). Denies
+ * git-bans-guard — a PreToolUse hook on the Bash and PowerShell tools (Task
+ * #381; PowerShell since #903, see "POWERSHELL CALLS" below). Denies
  * four `git` invocation shapes that were, before this Task, forbidden ONLY
  * in prose (every role's own agent-def, `.claude/field-notes.md` §7,
  * `manifesto.md` §7) with no mechanism behind any of them — a search of
@@ -227,7 +228,19 @@
  *     was checked and ruled OUT (rework round 2, Reviewer) — real git itself
  *     rejects that shape as an invalid key, so it needs no guard of its own.
  *
- * Fails OPEN on: unparsable stdin JSON, a missing/absent
+ * POWERSHELL CALLS (#903) — a payload whose `tool_name` is `PowerShell` is
+ * split by the shared PowerShell tokenizer (`./powershell-tokenize.cjs`, reached
+ * through `./powershell-guard.cjs` and loaded only for such a payload) and every
+ * command it resolves to `git` — plain, `& git`, `Start-Process git`, `git.exe`
+ * — goes through the same four legs as a Bash `git`, with the same refusals; a
+ * `bash -c` string it hands back goes through the Bash pipeline above. **The
+ * failure direction differs on purpose: a PowerShell command the tokenizer
+ * cannot analyse, a missing shared module and any error on this path are
+ * DENIED**, where the Bash path fails open (PowerShell reaches a command through
+ * variables, aliases and `Invoke-Expression`, so an unreadable command is
+ * exactly where a banned one can sit).
+ *
+ * Fails OPEN on (Bash path): unparsable stdin JSON, a missing/absent
  * `tool_input.command`, and any exception anywhere in this guard's own
  * matching logic — the same discipline every sibling in this hook family
  * already applies.
@@ -600,6 +613,63 @@ function evaluateCommandString(commandText, depth) {
   return null;
 }
 
+// PowerShell calls (#903): the same four legs, on `git` as the PowerShell
+// tokenizer resolves it (`git`, `& git`, `Start-Process git`, `git.exe`). The
+// failure direction differs from the Bash path on purpose, as in
+// gitlab-fence: a command the tokenizer cannot analyse, a missing shared
+// module and any error on this path are DENIED, never allowed.
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of git-bans-guard) failed to load, and a PowerShell call is refused when it ' +
+  'cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/** Returns null (allow), a deny message, or `{ unanalysable: reason }`. */
+function evaluatePowerShell(psGuard, commandText) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  for (const cmd of analysis.commands) {
+    if (cmd.base !== 'git') continue;
+    const verdict = checkGitInvocation(cmd.args);
+    if (verdict !== null) return verdict;
+  }
+  // A `bash -c` string inside the PowerShell text: the Bash pipeline above.
+  for (const nested of analysis.nested) {
+    if (!shellTokenize || !commandResolve) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
+    const verdict = evaluateCommandString(nested.command, 1);
+    if (verdict !== null) return verdict;
+  }
+  return null;
+}
+
+function mainPowerShell(input, command) {
+  const psGuard = loadPowershellGuard();
+  if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  let verdict;
+  try {
+    verdict = evaluatePowerShell(psGuard, command);
+  } catch {
+    verdict = { unanalysable: 'internal error' };
+  }
+  if (verdict === null) return allow();
+  if (typeof verdict === 'object') {
+    return deny(
+      psGuard.unanalysableMessage('git-bans-guard', 'a force-push, a hook-skipping flag, a remote repoint and a credential on a `git` command line', verdict.unanalysable),
+      'powershell-unanalysable',
+      input,
+    );
+  }
+  const leg = verdict === (commandResolve && commandResolve.RECURSION_BOUND_DENY_MESSAGE) ? 'recursion-bound' : lastLeg;
+  return deny(verdict, leg, input);
+}
+
 function main() {
   let input;
   try {
@@ -609,10 +679,13 @@ function main() {
   }
 
   const toolName = input && input.tool_name;
-  if (toolName !== 'Bash') return allow();
+  const isPowerShell = typeof toolName === 'string' && toolName.toLowerCase() === 'powershell';
+  if (toolName !== 'Bash' && !isPowerShell) return allow();
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  if (isPowerShell) return mainPowerShell(input, command);
 
   // Module load failure — fails OPEN, this project's own established
   // default for this hook family; see header comment, "Module load

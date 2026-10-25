@@ -35,8 +35,9 @@ A prose summary can round off a script described as a pure local processor that 
 Structural reasons: a CI-only context with no MCP server reachable, a different GitLab project than the server is pinned to (the public-mirror calls of `scripts/publish-release.sh`), or a standalone CLI that deliberately shares one code path between its CI and manual legs.
 A `no-tool-yet` row is a real open debt until the tool lands; a script keeping its own call after a tool appears is not wrong when it adds classification or exit-code behaviour no tool call reproduces.
 
-### PROC-PARAMS-7 — Commit-message closing keywords are denied by a PreToolUse hook on Bash, not by an MCP tool or a role-text step
+### PROC-PARAMS-7 — Commit-message closing keywords are denied by a PreToolUse hook on Bash and PowerShell, not by an MCP tool or a role-text step
 - **kind:** info
+- **depends:** TOOL-PSG-2
 
 `git` is deliberately outside `tooling/mcp-gitlab/`, so an MCP tool would have to widen the fence carve-out or duplicate `git commit`'s semantics. A prose step in the role text failed four times, because a role composing a commit body writes "fixes #N" without hesitation.
 A hook intercepts the actual tool call mechanically. `tooling/hooks/commit-message-guard.cjs` reuses `shell-tokenize.cjs` and `command-resolve.cjs` for parsing and `closing-keywords.cjs` for the keyword rule, never a second hand-copied vocabulary.

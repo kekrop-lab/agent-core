@@ -549,6 +549,12 @@ async function main() {
     // tag-deletion gap the #280 coverage audit found (the v2.0.0 withdrawal needed it and had none)
     'release_delete', // #288: deletes a project RELEASE object (never the underlying tag — its own header),
     // unrelated to labels — Architect-only, same #280 §5.2 gap as tag_delete above
+    'runner_delete', // #906: deletes one CI RUNNER by id, unrelated to labels — Architect and DevOps, refuses a runner
+    // outside the call's scope (pinned project / named ancestor group) before deleting anything
+    'variable_delete', // #901: deletes one project CI/CD VARIABLE (read-back verified), unrelated to labels —
+    // Architect and DevOps
+    'group_variable_delete', // #901: deletes one group CI/CD VARIABLE (read-back verified), unrelated to labels —
+    // Architect-only, behind groupWrites and the ancestor-group guard
     'work_item_link_remove', // #645: removes one RELATED link between two work items, unrelated to labels —
     // Architect-only, refuses non-relates_to/depends-on-mirrored links before ever deleting anything
   ]);

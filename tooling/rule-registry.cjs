@@ -40,7 +40,7 @@
 
 const HOOK_DENIES = {
   'bash-host-guard': ['unscoped-walk', 'recursion-bound'],
-  'commit-identity-guard': ['identity-mismatch', 'recursion-bound'],
+  'commit-identity-guard': ['identity-mismatch', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
   'commit-message-guard': [
     'module-load-failure',
     'recursion-bound',
@@ -48,14 +48,29 @@ const HOOK_DENIES = {
     'here-string-message',
     'non-latin-message',
     'closing-keyword',
+    'powershell-module-load-failure', 'powershell-unanalysable',
   ],
   'dispatch-guard': ['label-grammar', 'label-role-mismatch', 'isolation', 'mcp-server-down'],
-  'git-bans-guard': ['credential-arg', 'remote-set-url', 'config-remote-url', 'no-verify', 'force-push', 'recursion-bound'],
-  'gitlab-fence': ['glab-direct', 'pat-read', 'curl-host', 'curl-host-unknown', 'module-load-failure', 'recursion-bound'],
+  'git-bans-guard': [
+    'credential-arg',
+    'remote-set-url',
+    'config-remote-url',
+    'no-verify',
+    'force-push',
+    'recursion-bound',
+    'powershell-module-load-failure', 'powershell-unanalysable',
+  ],
+  'gitlab-fence': ['glab-direct', 'gitlab-admin', 'pat-read', 'curl-host', 'curl-host-unknown', 'powershell-unanalysable', 'bash-unanalysable', 'module-load-failure', 'recursion-bound'],
   'gitlab-secrets-file-fence': ['secrets-path', 'path-unresolvable', 'secrets-pattern'],
-  'glab-identity': ['inline-token-missing', 'recursion-bound'],
-  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound'],
-  'script-allowlist-guard': ['no-marker', 'not-agent-facing', 'architect-only', 'recursion-bound'],
+  'glab-identity': ['inline-token-missing', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
+  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
+  'script-allowlist-guard': [
+    'no-marker',
+    'not-agent-facing',
+    'architect-only',
+    'recursion-bound',
+    'powershell-module-load-failure', 'powershell-unanalysable',
+  ],
   'session-hygiene': ['role-conflict'],
   'vendored-file-write-fence': ['vendored-file-write'],
 };
@@ -115,12 +130,20 @@ const TOOL_REFUSALS = {
 // (a consumer's secret scanners included), the same manifesto §7 ban as
 // `force-push` — one reason, one class.
 const PROTECTIVE = {
-  'commit-identity-guard': ['identity-mismatch', 'recursion-bound'],
-  'git-bans-guard': ['credential-arg', 'remote-set-url', 'config-remote-url', 'no-verify', 'force-push', 'recursion-bound'],
-  'gitlab-fence': ['glab-direct', 'pat-read', 'curl-host', 'curl-host-unknown', 'module-load-failure', 'recursion-bound'],
+  'commit-identity-guard': ['identity-mismatch', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
+  'git-bans-guard': [
+    'credential-arg',
+    'remote-set-url',
+    'config-remote-url',
+    'no-verify',
+    'force-push',
+    'recursion-bound',
+    'powershell-module-load-failure', 'powershell-unanalysable',
+  ],
+  'gitlab-fence': ['glab-direct', 'gitlab-admin', 'pat-read', 'curl-host', 'curl-host-unknown', 'powershell-unanalysable', 'bash-unanalysable', 'module-load-failure', 'recursion-bound'],
   'gitlab-secrets-file-fence': ['secrets-path', 'path-unresolvable', 'secrets-pattern'],
-  'glab-identity': ['inline-token-missing', 'recursion-bound'],
-  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound'],
+  'glab-identity': ['inline-token-missing', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
+  'push-credential-guard': ['missing-recipe', 'ownership', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
   'vendored-file-write-fence': ['vendored-file-write'],
   sibling_issue_create: ['target-repo-label-missing', 'sibling-issue-write-permission'],
 };
@@ -135,9 +158,16 @@ const PROCEDURAL = {
     'here-string-message',
     'non-latin-message',
     'closing-keyword',
+    'powershell-module-load-failure', 'powershell-unanalysable',
   ],
   'dispatch-guard': ['label-grammar', 'label-role-mismatch', 'isolation', 'mcp-server-down'],
-  'script-allowlist-guard': ['no-marker', 'not-agent-facing', 'architect-only', 'recursion-bound'],
+  'script-allowlist-guard': [
+    'no-marker',
+    'not-agent-facing',
+    'architect-only',
+    'recursion-bound',
+    'powershell-module-load-failure', 'powershell-unanalysable',
+  ],
   'session-hygiene': ['role-conflict'],
   'after-command-hints': [
     'git-push-access-denied',

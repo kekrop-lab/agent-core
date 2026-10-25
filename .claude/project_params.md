@@ -293,7 +293,11 @@ header.
 * **Architect:** `kekrop-architect` / `kekrop-architect@kekrop.local`, PAT
   `.claude/secrets/gitlab/architect.pat` — the interactive session's identity; listed separately since
   the portable loaders cover only the six execution roles (no `.claude/agents/architect.md`). <!-- check-references: allow -->
-* Project role: `kekrop-architect` is **Owner (50)**; every execution role is **Developer (30)**.
+* Project role: `kekrop-architect` is **Owner (50)**; `kekrop-devops` is **Maintainer (40)** (project CI/CD
+  administration: lists and sets project variables, never reads a value; raised by the user on 2026-10-24);
+  every other execution role is **Developer (30)**.
+* **Default-branch push rule (precondition for the DevOps Maintainer):** `master` allows push to **No one**
+  (merge: Maintainers), so a Maintainer token used outside the MCP server cannot push to it directly.
 * Token scopes: `api` + `write_repository`; one token per PAT file, trailing newline, nothing else.
 * **Token rotation: none** — the GitLab instance is local-only (the user's own docker); only *committed*
   secrets matter here, an honest recorded state, not an aspiration.

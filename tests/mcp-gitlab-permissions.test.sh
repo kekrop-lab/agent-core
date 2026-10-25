@@ -123,6 +123,9 @@
 #
 # Docs facts checked here (docs/mcp):
 #   MCP-ID-10 — the role-to-tool matrix is enforced
+#   MCP-ADM-21 — the DevOps server serves variable_list, variable_set and variable_delete for the project and never variable_get
+#   MCP-ADM-22 — DevOps is the one execution role provisioned as a project Maintainer
+#   MCP-ADM-24 — the DevOps Maintainer role requires the default branch to allow push to No one
 #   MCP-MR-19 — mr_label_verify is add-only: action "remove" is refused for Reviewer and QA
 #   MCP-MR-24 — the Reviewer may add review::no-behaviour-change via mr_label_verify, QA may not
 #   MCP-MR-31 — the Reviewer may add review::bug-confirmed via mr_label_verify, QA may not
@@ -323,6 +326,49 @@ assert_contains "coder: refusal names the default posture" 'default posture is d
 
 run_cli architect mr_label_verify '{"action":"add","label":"review::not-applicable"}'
 assert_contains "architect: allowed adding review::not-applicable (full access, unnarrowed)" '"ok":true' "$CLI_OUT"
+
+# #899 (MCP-ADM-21): the DevOps server serves variable_list and variable_set and never
+# variable_get (it returns a value); no other execution role gains either tool.
+run_cli devops variable_list
+assert_contains "devops: allowed variable_list" '"ok":true' "$CLI_OUT"
+run_cli devops variable_set '{"key":"SOME_KEY","value":"x"}'
+assert_contains "devops: allowed variable_set" '"ok":true' "$CLI_OUT"
+run_cli devops variable_delete '{"key":"SOME_KEY"}'
+assert_contains "devops: allowed variable_delete (MCP-ADM-25)" '"ok":true' "$CLI_OUT"
+run_cli devops group_variable_delete '{"key":"SOME_KEY"}'
+assert_contains "devops: refused group_variable_delete (Architect-only, MCP-ADM-26)" '"ok":false' "$CLI_OUT"
+run_cli devops variable_get '{"key":"SOME_KEY"}'
+assert_contains "devops: refused variable_get (returns a value)" '"ok":false' "$CLI_OUT"
+assert_contains "devops: variable_get refusal names the tool" '"tool":"variable_get"' "$CLI_OUT"
+for ROLE in coder reviewer qa runner tech-writer; do
+  for TOOL in variable_list variable_set variable_get variable_delete group_variable_delete; do
+    run_cli "$ROLE" "$TOOL"
+    assert_contains "$ROLE: refused $TOOL (only DevOps and the Architect reach variables)" '"ok":false' "$CLI_OUT"
+  done
+done
+run_cli architect variable_get
+assert_contains "architect: still allowed variable_get" '"ok":true' "$CLI_OUT"
+run_cli architect variable_delete
+assert_contains "architect: allowed variable_delete" '"ok":true' "$CLI_OUT"
+run_cli architect group_variable_delete
+assert_contains "architect: allowed group_variable_delete" '"ok":true' "$CLI_OUT"
+
+# #899 (MCP-ADM-22, MCP-ADM-24): the shipped contract text states DevOps as the one Maintainer
+# execution role and the default-branch push precondition. Each needle is a phrase of the
+# vendored source, so deleting the sentence turns the case red.
+WF_TEXT="$(cat "$REPO_ROOT/core/workflow.md")"
+assert_contains "contract: workflow.md names DevOps as the one Maintainer execution role" \
+  'DevOps is the one execution role provisioned as a project Maintainer' "$WF_TEXT"
+assert_contains "contract: workflow.md states the push-to-No-one precondition" \
+  'allows push to **No one**' "$WF_TEXT"
+TEMPLATE_TEXT="$(cat "$REPO_ROOT/core/templates/project_params.md")"
+assert_contains "contract: project_params template records Maintainer (40) for DevOps" \
+  'Maintainer (40) for DevOps' "$TEMPLATE_TEXT"
+assert_contains "contract: project_params template records the push-to-No-one precondition" \
+  'allows push to "No one"' "$TEMPLATE_TEXT"
+SKILL_TEXT="$(cat "$REPO_ROOT/core/skills/devops/SKILL.md")"
+assert_contains "contract: devops SKILL says DevOps never reads a variable value" \
+  'Never read a value' "$SKILL_TEXT"
 
 # =====================================================================
 # 6. ENFORCED (#335, replacing #334 rework r1's "not enforced" — see the

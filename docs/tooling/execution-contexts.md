@@ -53,8 +53,9 @@ Filing it CI-only would deny a documented legitimate use; filing it agent-facing
 
 ### TOOL-CTX-8 — The script allowlist hook permits agent-facing and hybrid scripts and denies human-only, ci-only, vendoring-engine and unmarked ones
 - **kind:** req
+- **depends:** TOOL-PSG-5
 
-`script-allowlist-guard.cjs` is a PreToolUse hook on Bash that inverts the other guards: it allows a named shape and denies the rest, including a script it has never heard of.
+`script-allowlist-guard.cjs` is a PreToolUse hook on Bash and PowerShell (TOOL-PSG-5) that inverts the other guards: it allows a named shape and denies the rest, including a script it has never heard of.
 It governs only a `.sh`/`.cjs` file sitting directly in `tooling` or `.claude/tooling`; `tooling/hooks/**`, `tooling/mcp-gitlab/**`, `tooling/commands/**`, `scripts/**`, tests and role scratch scripts pass through unexamined.
 `vendoring-engine` is denied even though legitimate, because it only runs as a subprocess of a permitted script, a call this hook never sees.
 

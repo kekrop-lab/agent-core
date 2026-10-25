@@ -79,3 +79,6 @@ sh tests/bash-host-guard-walkers.test.sh
 sh tests/commit-message-file-advice.test.sh
 sh tests/park-fence-crlf.test.sh
 sh tests/shared-reader-corpus.test.sh
+sh tests/powershell-tokenize.test.sh
+sh tests/gitlab-fence-powershell.test.sh
+sh tests/powershell-guards.test.sh

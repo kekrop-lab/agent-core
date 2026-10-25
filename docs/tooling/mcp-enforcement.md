@@ -44,11 +44,11 @@ Un-drafting happens inside the same call, after the other legs passed. `mr_merge
 `report_append_dispatch` and `report_patch_dispatch` stamp `started`/`ended` from the server's clock and refuse a caller-supplied value. `report_finalize` refuses an omitted or empty `fields`, validates every mined field against the JSON Schema (a prose value in place of a structured one is refused), and accepts an `outcome` only when this call's `code.commits` is exactly 0.
 `tag_create` refuses an existing tag and never moves one. Report behaviour is specified by the report area's facts.
 
-### TOOL-MCPENF-8 — The server is pinned to one project and sibling_issue_create is the only cross-project write
+### TOOL-MCPENF-8 — The server is pinned to one project and sibling_issue_create and the opt-in group-level tools are the only cross-project writes
 - **kind:** info
 
 `MCP_GITLAB_PROJECT_ID` is read once at process start (`requireEnv`, a positive integer) and is never re-read or accepted as a per-call argument, so every REST and GraphQL call is scoped to that one project for the server's lifetime.
-With `gitlab-fence.cjs` denying `glab`, `curl` and `wget`, no cross-project tracker mutation is possible except `sibling_issue_create`, which takes an explicit `targetPath`. A file edit, commit, branch, push or MR in another project's repository is not confined by any mechanism.
+With `gitlab-fence.cjs` denying `glab`, `curl` and `wget`, no cross-project tracker mutation is possible except `sibling_issue_create`, which takes an explicit `targetPath`, and the group-level tools of the second exception (the next fact), which act on an ancestor group only and only where `groupWrites` is on. A file edit, commit, branch, push or MR in another project's repository is not confined by any mechanism.
 
 ### TOOL-MCPENF-9 — The instructions-drift job reports a vendored file whose bytes differ from the manifest and is blind outside .claude
 - **kind:** info
@@ -62,3 +62,8 @@ It is a merge gate only insofar as the project's pipeline-success merge setting 
 `closing-keyword-guard` is a detector for the closing-keyword property (`mr_merge` is the boundary). `check-task-numbers` enforces that vendored `*.md` under `core/`, `stack/` and `tooling/` carry no task-number reference. `check-hooks-wired` verifies every shipped hook file is wired in the vendored `settings.json`: a meta-check on the hooks' deployment, not a prohibition of its own.
 Each `*-test` job is a regression test of one mechanism above, not an enforcement mechanism over ordinary work.
 GitLab branch protection and a PAT scoped below Maintainer are real where a project configures them, but are not code this repository ships or this tree can verify.
+
+### TOOL-MCPENF-11 — The Architect has a second cross-project exception: the group-level tools on ancestor groups of the pinned project
+- **kind:** req
+
+Where the config key `groupWrites` is `true`, the Architect's `group_variable_*` tools act on a group that is the parent or a higher ancestor of the pinned project's `projectPath`, and on no other group. The server's instruction text and the Architect's rule "outside this project read-only" both name this exception next to `sibling_issue_create`. Where `groupWrites` is absent or `false`, the exception does not exist.

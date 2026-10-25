@@ -6,8 +6,11 @@
 # tool that was never written.
 #
 # Facts checked here (docs/mcp/):
-#   MCP-ADM-1 — the CI/CD variable family is exactly variable_list,
-#               variable_get and variable_set: no delete counterpart.
+#   MCP-ADM-1 — the CI/CD variable tools never echo a written value and have a delete
+#               counterpart verified by read-back; the family is exactly variable_list,
+#               variable_get, variable_set and variable_delete
+#               (the DevOps server serves variable_list/variable_set/variable_delete,
+#               covered by tests/mcp-gitlab-permissions.test.sh).
 #   MCP-WI-16 — label_create is the only tool that makes a project label and
 #               there is no tool that deletes or renames one: the label-level
 #               tools are exactly label_add, label_remove, label_create,
@@ -68,7 +71,7 @@ function expectExactly(label, re, want) {
   }
 }
 
-expectExactly('MCP-ADM-1 variable tools', /^variables?_/, ['variable_get', 'variable_list', 'variable_set']);
+expectExactly('MCP-ADM-1 variable tools', /^variables?_/, ['variable_delete', 'variable_get', 'variable_list', 'variable_set']);
 expectExactly('MCP-WI-16 label tools', /^labels?_/, ['label_add', 'label_create', 'label_events', 'label_remove', 'labels_ensure']);
 
 if (failures.length > 0) {
@@ -76,5 +79,5 @@ if (failures.length > 0) {
   console.error('ERROR: ' + failures.length + ' tool-family absence check(s) failed');
   process.exit(1);
 }
-console.log('OK: variable tools are exactly list/get/set (no delete) + label tools are exactly add/remove/create/events/ensure (no project-label delete or rename) over ' + names.length + ' registered tools');
+console.log('OK: variable tools are exactly list/get/set/delete + label tools are exactly add/remove/create/events/ensure (no project-label delete or rename) over ' + names.length + ' registered tools');
 EOF

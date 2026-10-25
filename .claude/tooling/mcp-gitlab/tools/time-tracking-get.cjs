@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
 /*
  * tools/time-tracking-get.cjs — `time_tracking_get` (agent-core Task #675,
  * child of Issue #671, Ask item 2). Reads one Task's billed time: its

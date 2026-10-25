@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/handoff-doc-first-warnings.cjs — the early, NON-BLOCKING doc-first
  * check `handoff_accept` runs (agent-core Task #852; MCP-STAT-11..14).
@@ -14,9 +14,9 @@
  * An input it cannot read yields ONE "could not run" warning, because a check
  * that silently reports nothing would read as "clean".
  *
- * ONLY the two kind/Facts legs are reported: the other doc-first legs
- * (code-needs-docs, author, coverage, ...) stay at the merge gate, as the Task
- * scopes this to checks 10 and 12.
+ * ONLY the two kind/Facts legs and the facts-first leg (check 2, #891) are
+ * reported: the other doc-first legs (code-needs-docs, author, coverage, ...)
+ * stay at the merge gate.
  */
 
 'use strict';
@@ -27,7 +27,7 @@ const docFirst = require('./doc-first-gate.cjs');
 const { fetchAllPages } = require('./mr-support.cjs');
 
 const CHECKED_KINDS = ['kind::change', 'kind::feature'];
-const REPORTED_RULES = [docFirst.RULE.changeFacts, docFirst.RULE.featureAddsFact];
+const REPORTED_RULES = [docFirst.RULE.changeFacts, docFirst.RULE.featureAddsFact, docFirst.RULE.factsFirst];
 const COULD_NOT_RUN_RULE = 'doc-first-check-not-run';
 
 function couldNotRun(reason) {
@@ -70,7 +70,12 @@ async function docFirstWarnings({ client, projectId, iid, labelTitles }) {
     if (broken) return couldNotRun(broken.result.reason);
     return legs
       .filter((l) => l.result.ok === false && REPORTED_RULES.includes(l.result.rule))
-      .map((l) => ({ rule: l.result.rule, factIds: factIdsOf(l.result), reason: l.result.reason }));
+      .map((l) => {
+        const w = { rule: l.result.rule, factIds: factIdsOf(l.result), reason: l.result.reason };
+        // The facts-first leg names commits, not facts (MCP-STAT-12): full shas, as the merge refusal's extras carry them.
+        if (l.result.rule === docFirst.RULE.factsFirst) w.commits = l.result.offendingCommits || [];
+        return w;
+      });
   } catch (err) {
     return couldNotRun(err.message);
   }

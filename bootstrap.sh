@@ -2601,17 +2601,17 @@ if (!data.hooks || typeof data.hooks !== 'object' || Array.isArray(data.hooks)) 
 const hooksBefore = JSON.stringify(data.hooks);
 
 upsert(group(data.hooks, 'PreToolUse'), 'session-hygiene.cjs', PRE_TOOL_USE, 'Skill');
-upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'glab-identity.cjs', GLAB_IDENTITY, 'Bash|PowerShell');
 upsert(group(data.hooks, 'PreToolUse'), 'bash-host-guard.cjs', BASH_HOST_GUARD, 'Bash');
-upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash');
-upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDENTITY_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'commit-message-guard.cjs', COMMIT_MESSAGE_GUARD, 'Bash|PowerShell');
+upsert(group(data.hooks, 'PreToolUse'), 'commit-identity-guard.cjs', COMMIT_IDENTITY_GUARD, 'Bash|PowerShell');
 // worktree-isolation-guard.cjs was removed (#803): it unconditionally allowed since #465. Its wiring, shipped by
 // earlier tags, is dropped on re-sync so no consumer keeps a hook that points at a file no longer vendored.
 const worktreeIsolationGuardRemoved = removeMarker(group(data.hooks, 'PreToolUse'), 'worktree-isolation-guard.cjs');
-upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'git-bans-guard.cjs', GIT_BANS_GUARD, 'Bash|PowerShell');
 upsert(group(data.hooks, 'PreToolUse'), 'vendored-file-write-fence.cjs', VENDORED_FILE_WRITE_FENCE, 'Write|Edit');
-upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash');
-upsert(group(data.hooks, 'PreToolUse'), 'push-credential-guard.cjs', PUSH_CREDENTIAL_GUARD, 'Bash');
+upsert(group(data.hooks, 'PreToolUse'), 'script-allowlist-guard.cjs', SCRIPT_ALLOWLIST_GUARD, 'Bash|PowerShell');
+upsert(group(data.hooks, 'PreToolUse'), 'push-credential-guard.cjs', PUSH_CREDENTIAL_GUARD, 'Bash|PowerShell');
 upsert(group(data.hooks, 'PreToolUse'), 'dispatch-guard.cjs', DISPATCH_GUARD, 'Agent');
 upsert(group(data.hooks, 'SubagentStop'), 'subagent-token-journal.cjs', SUBAGENT_TOKEN_JOURNAL);
 upsert(group(data.hooks, 'PostToolUse'), 'after-command-hints.cjs', AFTER_COMMAND_HINTS, 'Bash|PowerShell');
@@ -2635,7 +2635,7 @@ const mcpJsonResult = mcpJsonCommitted(targetDir);
 const armGitlabFence = mcpJsonResult.armed;
 let gitlabFenceRemoved = false;
 if (armGitlabFence) {
-  upsert(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs', GITLAB_FENCE, 'Bash');
+  upsert(group(data.hooks, 'PreToolUse'), 'gitlab-fence.cjs', GITLAB_FENCE, 'Bash|PowerShell');
   upsert(
     group(data.hooks, 'PreToolUse'),
     'gitlab-secrets-file-fence.cjs',

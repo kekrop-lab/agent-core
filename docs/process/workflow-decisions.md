@@ -23,11 +23,12 @@ Deleting a work item is the same class of act one level up. It also takes the it
 A safe deletion would have to refuse any child, a finalized report, a merged MR attributed to the item and any item that is not already closed.
 An item clearing all of those bars is inert as a closed record, and closing already takes it off every board and dispatch list. The tool would cost an irreversible operation, five hard-refusal branches and its own test suite to hide one closed row.
 
-### PROC-WF-5 — Execution roles are not provisioned above the Developer project role
+### PROC-WF-5 — Only the DevOps execution role is provisioned above the Developer project role
 - **kind:** info
+- **depends:** MCP-ADM-22, MCP-ADM-24
 
-Managing CI/CD variables sits above an execution identity's project role, and GitLab CE has no such permission separable from Maintainer, which also grants push and merge to protected branches.
-Raising an execution role would turn a platform-enforced merge-gate leg back into human discipline and would grant standing read access to every masked variable, since masking affects job-log output only and not API reads. The Architect performs CI/CD variable management.
+Managing CI/CD variables sits above a Developer's project role, and GitLab CE has no such permission separable from Maintainer, which also grants push and merge to protected branches. DevOps is the one execution role provisioned as Maintainer, so that project-level CI/CD administration is a platform-granted capability and the default branch's push rule of No one keeps a Maintainer token from reaching it directly.
+Every other execution role stays Developer, so the merge-gate leg they cannot cross stays platform-enforced. Masking affects job-log output only and not API reads, so DevOps never reads a variable value. Group-level operations stay the Architect's.
 
 ### PROC-WF-6 — No hook denies a dispatched role's branch verbs in the shared checkout, because no signal tells a dispatched session from the Architect
 - **kind:** info

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.16.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
 /*
  * tools/health.cjs — the trivial, GitLab-free tool this Task (#250) ships
  * so `server.cjs`'s own oracle (`tests/mcp-gitlab-server.test.sh`) has one

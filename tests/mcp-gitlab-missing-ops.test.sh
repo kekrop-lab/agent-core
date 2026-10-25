@@ -101,8 +101,9 @@
 # case and exits non-zero.
 #
 # Docs facts checked here (docs/mcp):
-#   MCP-ADM-1 — variable_list omits values; variable_set never echoes the sent value
+#   MCP-ADM-1 — the CI/CD variable tools never echo a written value and have a delete counterpart verified by read-back
 #   MCP-ADM-2 — a bare 403 from a variable tool is rewritten to name the permission floor
+#   MCP-ADM-23 — on the DevOps server a 403 from a variable tool (list, set or delete) names the Maintainer requirement
 #   MCP-PIPE-3 — pipeline_cancel/job_cancel read the status first and refuse a terminal target
 #   MCP-PIPE-4 — job_play plays a manual job, refuses any other status before the POST, and retries only a 400 Unplayable Job
 #   MCP-REL-6 — tag_delete/release_delete report GitLab's own refusal verbatim
@@ -478,6 +479,7 @@ async function main() {
   const secretsDir = path.join(workDir, 'secrets');
   fs.mkdirSync(secretsDir, { recursive: true });
   fs.writeFileSync(path.join(secretsDir, 'architect.pat'), 'test-stub-token-1234567890\n', 'utf8');
+  fs.writeFileSync(path.join(secretsDir, 'devops.pat'), 'test-stub-token-1234567890\n', 'utf8');
 
   process.env.MCP_GITLAB_HOST = 'http://127.0.0.1:' + port;
   process.env.MCP_GITLAB_ROLE = 'architect';
@@ -678,6 +680,24 @@ async function main() {
   if (setPermRes) {
     assertTrue('variable_set-permission-floor-message', setPermRes.content[0].text.indexOf('PERMISSION FLOOR') !== -1, 'variable_set did not rewrite the bare 403 (hit during its own probe GET) with the permission-floor hint: ' + setPermRes.content[0].text);
   }
+
+  // #899 (MCP-ADM-23): on the DevOps server the same bare 403 names the Maintainer
+  // requirement of the DevOps identity instead of pointing at "whoever holds Maintainer+".
+  process.env.MCP_GITLAB_ROLE = 'devops';
+  forceVariableListPermissionDenied = true;
+  const devopsListRes = await callRefused('devops-variable_list-permission-floor', 'variable-list.cjs', {});
+  if (devopsListRes) {
+    const t = devopsListRes.content[0].text;
+    assertTrue('devops-variable_list-maintainer-message', t.indexOf('DevOps identity must be a project Maintainer') !== -1, 'variable_list on the DevOps server did not name the Maintainer requirement: ' + t);
+    assertTrue('devops-variable_list-no-generic-escalation', t.indexOf('whoever holds Maintainer+') === -1, 'the DevOps text must not send the reader to another Maintainer: ' + t);
+  }
+  const devopsSetRes = await callRefused('devops-variable_set-permission-floor', 'variable-set.cjs', { key: 'PERM_DENIED_KEY', value: 'x' });
+  if (devopsSetRes) {
+    const t = devopsSetRes.content[0].text;
+    assertTrue('devops-variable_set-maintainer-message', t.indexOf('DevOps identity must be a project Maintainer') !== -1, 'variable_set on the DevOps server did not name the Maintainer requirement: ' + t);
+    assertTrue('devops-variable_set-value-not-echoed', t.indexOf('"x"') === -1, 'the sent value must not appear in the refusal: ' + t);
+  }
+  process.env.MCP_GITLAB_ROLE = 'architect';
 
   // The rewrite is 403-specific — a 500 at a DIFFERENT key is reported as-is,
   // with NO permission-floor language attached.
