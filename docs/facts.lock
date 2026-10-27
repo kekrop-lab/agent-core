@@ -6880,6 +6880,9 @@
       "VEN-QOD-11": "33720f7efd6ce483",
       "VEN-QOD-6": "4dda0cfb781454e4"
     },
+    "tests/qodana-local-host-paths.test.sh": {
+      "VEN-QOD-14": "957b1c3408bfd2d8"
+    },
     "tests/qodana-local.test.sh": {
       "VEN-QOD-10": "a2fbc24a2117120e",
       "VEN-QOD-11": "33720f7efd6ce483",

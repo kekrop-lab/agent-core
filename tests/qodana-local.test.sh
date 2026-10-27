@@ -170,6 +170,18 @@ assert_contains "missing SARIF: verdict" "$V_OUT" "error"
 # --- full run against a fake docker ------------------------------------------
 BIN="$WORK_DIR/bin"
 mkdir -p "$BIN"
+# Identity cygpath: under Git Bash the script converts host paths with the real
+# `cygpath -w`, which would turn every path this file compares into C:\ form.
+# The conversion itself is covered by tests/qodana-local-host-paths.test.sh;
+# here the path shapes stay the same on every platform.
+ID_CYG="$WORK_DIR/idcyg"
+mkdir -p "$ID_CYG"
+cat >"$ID_CYG/cygpath" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$2"
+EOF
+chmod +x "$ID_CYG/cygpath"
+PATH="$ID_CYG:$PATH"
 cat >"$BIN/docker" <<'EOF'
 #!/bin/sh
 # Fake docker: records the argument line (one per line) and the MSYS variable,

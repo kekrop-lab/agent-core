@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
 /*
  * tools/status-transition.cjs — `status_transition` (#253, one of the
  * "three owned operations" alongside item_block/item_unblock and
@@ -236,6 +236,16 @@ module.exports = {
       const itemType = typeName === 'Task' ? 'task' : typeName === 'Issue' ? 'issue' : null;
       if (!itemType) {
         return ctxLib.refusedResult(`work item #${a.iid} has an unrecognized type "${typeName}" — expected Task or Issue`);
+      }
+
+      // MCP-STAT-17: issue::resolved on an open Issue is a state only item_close produces (together with
+      // the close). The graph keeps the edges into it because item_close validates its own close against
+      // them, so the refusal lives here, before any graph check, whatever the current state.
+      if (itemType === 'issue' && a.to === 'issue::resolved') {
+        return ctxLib.refusedResult(
+          'status_transition does not move an Issue to issue::resolved — closing an Issue (which adds ' +
+            'issue::resolved) is item_close, a separate operation of the work-item family',
+        );
       }
 
       const { labelTitles, description } = wi.parseWidgets(node);

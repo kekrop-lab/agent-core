@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -99,6 +99,7 @@
  *     role,
  *     rest({method, path, query, body, verify}) -> Promise<{statusCode, headers, json, text}>,
  *     graphql({query, variables, verify}) -> Promise<{statusCode, data}>,
+ *     download({path, destFile}) -> Promise<{statusCode, bytes, text}> (streams a 2xx body to destFile),
  *   }
  *   restPaginated(client, reqPath, query, {perPage, maxPages, onExhaustion}) -> Promise<array>
  *     (#327) follows a REST list endpoint's `page`/`per_page` to the end and
@@ -422,6 +423,104 @@ function httpRequestBuffer({ url, method, headers, bodyBuffer, timeoutMs }) {
   });
 }
 
+/**
+ * Streams a GET response body straight to `destFile` (never buffered whole in
+ * memory) and resolves with the byte count. A non-2xx answer is read as text
+ * instead (bounded) and nothing is written. A redirect (GitLab hands artifact
+ * downloads to object storage) is followed up to MAX_REDIRECTS times; the
+ * PRIVATE-TOKEN header is sent only to the origin the call started at, never
+ * to a redirect target on another origin.
+ */
+const MAX_REDIRECTS = 5;
+const MAX_ERROR_BODY_BYTES = 64 * 1024;
+function httpDownload({ url, headers, destFile, timeoutMs, redirects = 0 }) {
+  return new Promise((resolve, reject) => {
+    const lib = url.protocol === 'https:' ? https : http;
+    let out = null;
+    // ONE failure path for every way a download can die (response error, write error, idle timeout, a connection
+    // closed before the body completed): close the write stream and remove the partial file, so neither a file
+    // handle nor a half-written file outlives the call.
+    const fail = (e) => {
+      if (out) {
+        out.destroy();
+        out = null;
+        try {
+          fs.rmSync(destFile, { force: true });
+        } catch (_ignored) {
+          // best effort: the partial file sits in a scratch location the caller cleans up too
+        }
+      }
+      reject(e);
+    };
+    const req = lib.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: url.pathname + (url.search || ''),
+        method: 'GET',
+        headers,
+      },
+      (res) => {
+        const status = res.statusCode;
+        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+          res.resume();
+          if (redirects >= MAX_REDIRECTS) {
+            reject(new GitlabRequestError(`GitLab download exceeded ${MAX_REDIRECTS} redirects: GET ${url.pathname}`));
+            return;
+          }
+          // The Location header is network input: a malformed or non-http(s) target is a refusal, never a throw
+          // out of this event handler (which would end the whole server process).
+          let next;
+          try {
+            next = new URL(res.headers.location, url);
+          } catch (_ignored) {
+            reject(new GitlabRequestError(`GitLab download: invalid redirect Location for GET ${url.pathname}`));
+            return;
+          }
+          if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+            reject(new GitlabRequestError(`GitLab download: redirect to a non-http(s) target refused for GET ${url.pathname}`));
+            return;
+          }
+          const nextHeaders = next.origin === url.origin ? headers : {};
+          resolve(httpDownload({ url: next, headers: nextHeaders, destFile, timeoutMs, redirects: redirects + 1 }));
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          const chunks = [];
+          let size = 0;
+          res.on('data', (c) => {
+            if (size < MAX_ERROR_BODY_BYTES) chunks.push(c);
+            size += c.length;
+          });
+          res.on('end', () => resolve({ statusCode: status, headers: res.headers, bytes: 0, bodyText: Buffer.concat(chunks).toString('utf8') }));
+          res.on('error', reject);
+          return;
+        }
+        out = fs.createWriteStream(destFile);
+        const sink = out;
+        let bytes = 0;
+        res.on('data', (c) => {
+          bytes += c.length;
+        });
+        res.on('error', fail);
+        sink.on('error', fail);
+        sink.on('finish', () => {
+          if (out === sink) resolve({ statusCode: status, headers: res.headers, bytes, bodyText: '' });
+        });
+        res.pipe(sink);
+      },
+    );
+    req.on('error', fail);
+    if (timeoutMs) {
+      req.setTimeout(timeoutMs, () => {
+        req.destroy(new Error(`GitLab request timed out after ${timeoutMs}ms: GET ${url.pathname}`));
+      });
+    }
+    req.end();
+  });
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -637,6 +736,31 @@ async function restRequest(ctx, { method, path: reqPath, query, body, verify } =
   // Unreachable in practice (the loop above always returns or throws), kept
   // only so a future refactor cannot silently fall through to `undefined`.
   throw scrubError(lastErr || new GitlabRequestError('rest() exhausted retries with no captured error'), ctx.token);
+}
+
+/**
+ * GET `reqPath` and stream the body to `destFile`. Resolves with
+ * {statusCode, bytes, text}: `text` is the (bounded) error body for a non-2xx
+ * answer, which the caller classifies — unlike rest(), a non-2xx status is
+ * returned, not thrown, because an artifact 404 has several distinct causes
+ * only the caller can tell apart. The file is written only for a 2xx answer.
+ * Transport failures throw, with the token scrubbed.
+ */
+async function downloadRequest(ctx, { path: reqPath, destFile } = {}) {
+  if (!reqPath || typeof reqPath !== 'string') {
+    throw new GitlabRequestError('download() requires a "path" (e.g. "/projects/3/jobs/9/artifacts")');
+  }
+  if (!destFile || typeof destFile !== 'string') {
+    throw new GitlabRequestError('download() requires a "destFile"');
+  }
+  const normalizedPath = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
+  const target = new URL(`${ctx.baseUrl.origin}/api/v4${normalizedPath}`);
+  try {
+    const res = await httpDownload({ url: target, headers: { 'PRIVATE-TOKEN': ctx.token }, destFile, timeoutMs: ctx.timeoutMs });
+    return scrubDeep({ statusCode: res.statusCode, bytes: res.bytes, text: res.bodyText }, ctx.token);
+  } catch (e) {
+    throw scrubError(e, ctx.token);
+  }
 }
 
 /**
@@ -867,6 +991,7 @@ function createClient({ host, role, secretsDir, timeoutMs } = {}) {
     role,
     rest: (opts) => restRequest(ctx, opts),
     graphql: (opts) => graphqlRequest(ctx, opts),
+    download: (opts) => downloadRequest(ctx, opts),
   });
 }
 

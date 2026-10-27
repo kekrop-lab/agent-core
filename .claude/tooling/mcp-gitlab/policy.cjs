@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -1676,6 +1676,8 @@ const READ_TOOLS = [
   'pipeline_jobs',
   'pipeline_wait',
   'job_log',
+  // job_artifact_get: read-only toward GitLab (it writes only local files under temp_md/artifacts/), so every role gets it like job_log.
+  'job_artifact_get',
   'milestone_list',
   'milestone_get',
   'milestone_items',

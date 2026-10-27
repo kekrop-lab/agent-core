@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash and PowerShell tools (Task
  * #381; PowerShell since #903, see "POWERSHELL CALLS" below). Denies

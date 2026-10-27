@@ -82,3 +82,4 @@ sh tests/shared-reader-corpus.test.sh
 sh tests/powershell-tokenize.test.sh
 sh tests/gitlab-fence-powershell.test.sh
 sh tests/powershell-guards.test.sh
+bash tests/qodana-local-host-paths.test.sh

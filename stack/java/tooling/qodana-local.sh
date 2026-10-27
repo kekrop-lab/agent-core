@@ -125,6 +125,17 @@ die() {
   exit 2
 }
 
+# host_path <path>: the form docker must receive for a host-side path. Under Git
+# Bash (cygpath on PATH) that is the native Windows path; anywhere else the path
+# is returned unchanged, byte for byte. Only a path is ever passed, never a value.
+host_path() {
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # --- SARIF reading ---------------------------------------------------------
 # Tokenizes the JSON (strings, punctuation, scalars) and walks it with a
 # depth/key stack, so only runs[].invocations[].exitCode and runs[].results[]
@@ -434,12 +445,12 @@ rm -rf "$WORK/results/projectStructure"
 # No QODANA_TOKEN: the run stays offline, like the CI job.
 SETTINGS_MOUNT=()
 if [ -n "$MAVEN_SETTINGS" ]; then
-  SETTINGS_MOUNT=(-v "$(cd "$(dirname "$MAVEN_SETTINGS")" && pwd)/$(basename "$MAVEN_SETTINGS"):/root/.m2/settings.xml:ro")
+  SETTINGS_MOUNT=(-v "$(host_path "$(cd "$(dirname "$MAVEN_SETTINGS")" && pwd)/$(basename "$MAVEN_SETTINGS")"):/root/.m2/settings.xml:ro")
 fi
 ENV_FILE_ARG=()
 if [ -n "$ENV_FILE" ]; then
   # Absolute path, as for --maven-settings; only the path reaches docker.
-  ENV_FILE_ARG=(--env-file "$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")")
+  ENV_FILE_ARG=(--env-file "$(host_path "$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")")")
 fi
 SCAN_ARGS=(--results-dir /data/results --cache-dir /data/cache --save-report)
 if [ -n "$BASELINE_ARG" ]; then
@@ -449,16 +460,20 @@ fi
 # MSYS_NO_PATHCONV=1: under Git Bash, MSYS would rewrite POSIX-looking
 # container-side paths in the command line before docker sees them, which
 # makes the linter unpack its JBR SDK into the working tree. It is a no-op
-# elsewhere.
+# elsewhere. With conversion off, docker.exe also receives host paths verbatim,
+# and an MSYS-form one (/tmp/..., /c/...) is wrong for it: --env-file is opened
+# by the docker CLI on the Windows filesystem, and a -v source under an
+# MSYS-only root is resolved inside the Docker Desktop VM (an empty directory).
+# So every host-side path below goes through host_path explicitly.
 DOCKER_EXIT=0
 # No --rm: the stopped container must still exist for docker inspect below. It
 # is named so cleanup() can find and remove it, on every exit path.
 CONTAINER="qodana-local-$$-${RANDOM:-0}"
 MSYS_NO_PATHCONV=1 docker run --name "$CONTAINER" \
-  -v "$COPY:/data/project" \
-  -v "$CACHE_DIR:/data/cache" \
-  -v "$WORK/results:/data/results" \
-  -v "$WORK/jdks:/root/.jdks" \
+  -v "$(host_path "$COPY"):/data/project" \
+  -v "$(host_path "$CACHE_DIR"):/data/cache" \
+  -v "$(host_path "$WORK/results"):/data/results" \
+  -v "$(host_path "$WORK/jdks"):/root/.jdks" \
   ${SETTINGS_MOUNT[@]+"${SETTINGS_MOUNT[@]}"} \
   ${ENV_FILE_ARG[@]+"${ENV_FILE_ARG[@]}"} \
   -e CI_PROJECT_DIR=/data/project \

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -183,12 +183,17 @@ const HANDOFF_LABEL = 'handoff::done';
  * (#468), rather than reimplemented for the sweep.
  */
 async function closeIssueCoupled(client, projectId, iid, currentStatus) {
-  const check = policy.validateStatusTransition('issue', { from: currentStatus, to: 'issue::resolved' });
-  if (!check.ok) return { ok: false, check };
+  // MCP-WI-19: an open Issue already at issue::resolved has nothing to add or remove — the graph has
+  // no resolved -> resolved edge, so validation is skipped for it and only the close is sent.
+  const alreadyResolved = currentStatus === 'issue::resolved';
+  if (!alreadyResolved) {
+    const check = policy.validateStatusTransition('issue', { from: currentStatus, to: 'issue::resolved' });
+    if (!check.ok) return { ok: false, check };
+  }
 
   await wi.patchIssue(client, projectId, iid, {
-    addLabels: ['issue::resolved'],
-    removeLabels: currentStatus && currentStatus !== 'issue::resolved' ? [currentStatus] : [],
+    addLabels: alreadyResolved ? [] : ['issue::resolved'],
+    removeLabels: currentStatus && !alreadyResolved ? [currentStatus] : [],
     stateEvent: 'close',
   });
   return { ok: true };
@@ -382,7 +387,7 @@ module.exports = {
   description:
     'Closes a Task or an Issue in ONE request. A Task\'s current status::* label is removed (with ' +
     'handoff::done, if present) and none is added; an Issue\'s issue::* classifier is removed and ' +
-    'issue::resolved is added and kept. Refused when the item is not open, or when closing is illegal from its ' +
+    'issue::resolved is added and kept (an open Issue already at issue::resolved closes with no label write). Refused when the item is not open, or when closing is illegal from its ' +
     'current status (e.g. the park state). Task arm: also refused, before any mutation, when the Task carries ' +
     'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
     'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
