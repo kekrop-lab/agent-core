@@ -237,6 +237,16 @@ module.exports = {
         return ctxLib.refusedResult(`work item #${a.iid} has an unrecognized type "${typeName}" — expected Task or Issue`);
       }
 
+      // MCP-STAT-17: issue::resolved on an open Issue is a state only item_close produces (together with
+      // the close). The graph keeps the edges into it because item_close validates its own close against
+      // them, so the refusal lives here, before any graph check, whatever the current state.
+      if (itemType === 'issue' && a.to === 'issue::resolved') {
+        return ctxLib.refusedResult(
+          'status_transition does not move an Issue to issue::resolved — closing an Issue (which adds ' +
+            'issue::resolved) is item_close, a separate operation of the work-item family',
+        );
+      }
+
       const { labelTitles, description } = wi.parseWidgets(node);
       const statusRe = itemType === 'task' ? wi.STATUS_LABEL_RE : wi.ISSUE_STATUS_LABEL_RE;
       const currentStatus = labelTitles.find((l) => statusRe.test(l)) || null;

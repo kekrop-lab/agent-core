@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -363,8 +363,9 @@ off the MR's own `review::approved` label, never off the Task's status.
   that moment). A project wanting the old staged-draft ceremony back records that in the `workflow_overrides.md` section numbered by
   `workflow.md#creating-work-items`.
 * **Cross-project tracker boundary.** Outside the project you are working in, every role is read-only
-  except the Architect's one tool, `sibling_issue_create` (a **new** Issue in the sibling tracker; its
-  description states what it sets). Every other role reports a finding in its final message instead of
+  except the Architect's `sibling_issue_create` (a **new** Issue in the sibling tracker; its
+  description states what it sets) and, where the project config sets `groupWrites`, its `group_variable_*`
+  tools on the pinned project's ancestor groups only. Every other role reports a finding in its final message instead of
   creating anything. Parent (if applicable), milestone and any user label on the new item, plus
   every transition **out of** the entry state it already arrives in, are the receiving project's own
   Architect's call, never set from outside. **Receiving-side intake:** such an item arrives with a plain
@@ -526,10 +527,16 @@ project facts (`project_params.md#agent-identities`).
 Identity modes (per-role vs. solo) and provisioning are setup, not run-time rules: the loader falls
 back from the role's own PAT file to the shared `agent.pat` by file presence alone (README Step 7).
 
-**Privileged operations above the execution level** — managing a project's CI/CD variables is the
-measured case (`field-notes.md#token-and-identity-discipline`) — sit above any execution identity's project role, whatever its
-token scope. An execution role that hits such a wall escalates like any other ambiguity (#orchestrated-dispatch); the
-**Architect** performs it, using its own more-privileged identity.
+**Privileged operations above the Developer level** — managing a project's CI/CD variables is the
+measured case (`field-notes.md#token-and-identity-discipline`) — sit above a Developer's project role, whatever its
+token scope. **DevOps is the one execution role provisioned as a project Maintainer**, for project-level CI/CD
+administration (it lists and sets project variables and never reads a value); every other execution role stays
+Developer, so the merge-gate leg they cannot cross stays platform-enforced. The precondition for that
+Maintainer: the default branch's protected rule allows push to **No one** (a change reaches it only through a merge
+request), because a Maintainer token used outside the MCP server could otherwise push to it directly
+(`project_params.md#agent-identities`). An execution role that hits a wall above its own role escalates like any
+other ambiguity (#orchestrated-dispatch); the **Architect** performs it, using its own more-privileged identity,
+and keeps the group level.
 
 **Fail-stop.** No own token (neither the role's PAT nor the shared `agent.pat`) → stop; never use
 another role's token or the shared `glab` config.

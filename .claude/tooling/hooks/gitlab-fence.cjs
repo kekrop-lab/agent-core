@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
- * gitlab-fence — a PreToolUse hook on the Bash tool. It denies, in EVERY
+ * gitlab-fence — a PreToolUse hook on the Bash and PowerShell tools. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
  * three things: a `glab` invocation, a `curl`/`wget` call reaching the
  * project's GitLab host directly, and a command that references a path
@@ -392,9 +392,13 @@
  *     leading token at all — it starts mid-expression, right after the
  *     flag, and runs to a literal `;` or `+` terminator, a shape no
  *     prefix-wrapper resolver can express.
+ *   - `sudo` (with its options) and the shell reserved words `then`, `do`,
+ *     `else`, `elif`, `if`, `while`, `until`, `time`, `{`, `!` plus a
+ *     one-line `case` arm head are resolved (#910) by `resolveFenceCommand()`
+ *     in this file, ahead of the table above.
  *   - **What this still does NOT catch, named rather than implied away:**
  *     any OTHER process launcher — `setsid`, `ionice`, `chrt`, `flock`,
- *     `stdbuf`, `su -c`, `sudo`, `doas`, `script -c`, `unbuffer`, GNU
+ *     `stdbuf`, `su -c`, `doas`, `script -c`, `unbuffer`, GNU
  *     `parallel`, a `watch` invocation, and any wrapper this project has not
  *     yet been shown a live bypass through — passes through unresolved,
  *     exactly like an unlisted binary always has in this hook. `xargs`'s own
@@ -503,6 +507,36 @@
  * `tests/hook-tokenizers.test.sh`) so this claim cannot silently go stale —
  * and named as a Follow-up for a dedicated Task, not left implied or
  * silently "probably fine".
+ *
+ * PowerShell calls, raw-text backstop (#900) — BEFORE and independently of
+ * parsing, a PowerShell call is denied when its raw text (lower-cased, backtick
+ * characters removed) contains a host name of the GitLab host set, a `glab`
+ * word, `.claude/secrets`, or a `gitlab-rails`/`gitlab-rake`/`gitlab-psql`
+ * word. The parser was bypassed repeatedly through forms it did not model
+ * (comments, redirections, wrappers such as env/xargs/forfiles, future
+ * syntax); a text match closes those gaps by construction. The price is
+ * accepted false positives (`echo glab`, a comment naming the host), and the
+ * Bash `git` carve-out does not apply to it: a `git` command that names the
+ * host or the secrets directory is denied on the PowerShell tool (use the Bash
+ * tool for it).
+ *
+ * PowerShell calls (#900) — a payload whose `tool_name` is `PowerShell` goes
+ * through the shared PowerShell tokenizer (`./powershell-tokenize.cjs`, loaded
+ * only for such a payload so the Bash path pays nothing) and the same three
+ * rules: any `glab`; a web command (`Invoke-RestMethod`, `Invoke-WebRequest`,
+ * their aliases, `curl.exe`, `wget.exe`, also behind `Start-Process`) naming the
+ * GitLab host, or any web command while the host is indeterminate; any command
+ * whose words reference the secrets directory. `git` stays the one carve-out.
+ * The tokenizer flattens `&`, `$()`, script blocks, `Invoke-Expression` of a
+ * literal and the `pwsh`/`cmd /c` shells itself; a `bash -c` string it hands
+ * back is evaluated by this file's Bash pipeline. **The failure direction
+ * differs on purpose: a PowerShell command the tokenizer cannot analyse is
+ * DENIED (and a PowerShell call with the tokenizer missing, or any error on
+ * the PowerShell path, is denied; a web command with a computed argument is
+ * denied the same way), where
+ * a Bash command the Bash tokenizer cannot analyse is allowed** - PowerShell
+ * reaches a command through variables, aliases and `Invoke-Expression`, so
+ * an unreadable command is exactly where a fenced one can sit.
  *
  * Deliberately still a heuristic, not a shell parser, and the following are
  * known, accepted gaps rather than oversights: no variable expansion (`curl
@@ -621,6 +655,17 @@ try {
   ({ discoverGitlabHostResult } = require('./gitlab-host-discovery.cjs'));
 } catch {
   discoverGitlabHostResult = () => ({ known: false });
+}
+
+// PowerShell tokenizer (#900): required only when a PowerShell call arrives, so
+// a Bash call never pays for loading it. A load failure is handled by the
+// caller as a DENY (the PowerShell failure direction), never as an allow.
+function loadPowershellTokenize() {
+  try {
+    return require('./powershell-tokenize.cjs');
+  } catch {
+    return null;
+  }
 }
 
 // Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
@@ -801,6 +846,123 @@ const PAT_DENY_MESSAGE =
   'terminal — never paste it back into this session with the `!` prefix, which goes through the Bash ' +
   'tool and is denied by this very hook.';
 
+// The fixed list of commands known not to execute their stdin (MCP-FENCE-31).
+const HEREDOC_TEXT_CONSUMERS = new Set(['cat', 'tee', 'git', 'grep']);
+// True when a `$(` substitution body is `$(( ))` arithmetic: it begins with `(` right away and that
+// paren closes only at the very end (`(1+2)*3` is the body of `$(( (1+2)*3 ))`, whose group closes at
+// the end too). `(echo 1) | gl* x` closes early, so it is a subshell followed by a command.
+function isArithmeticBody(body) {
+  if (!body.startsWith('(') || !body.endsWith(')')) return false;
+  let depth = 0;
+  for (let k = 0; k < body.length; k++) {
+    if (body[k] === '(') depth++;
+    else if (body[k] === ')') {
+      depth--;
+      if (depth === 0 && k !== body.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+// True when the statement text begins with `((` and the paren closing the second `(` is immediately
+// followed by the close of the first (`((2*3))`, `(( (1+2)*3 ))`): arithmetic. `((cmd); other)` closes
+// the inner paren early, so it is a subshell whose commands must be checked (#911, MCP-FENCE-33).
+function isDoubleParenArithmetic(text) {
+  if (!text.startsWith('((')) return false;
+  let depth = 0;
+  let innerClose = -1;
+  for (let k = 0; k < text.length; k++) {
+    if (text[k] === '(') depth++;
+    else if (text[k] === ')') {
+      depth--;
+      // The first time the depth falls back to 1 is the close of the second `(`.
+      if (depth === 1 && innerClose < 0) innerClose = k;
+      if (depth === 0) return innerClose === k - 1;
+    }
+  }
+  return false;
+}
+const BASH_COMMAND_GLOB_RE = /[*?[]/;
+const BASH_ARRAY_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=/;
+const BASH_GLOB_DENY_MESSAGE =
+  '**Blocked: this Bash command could not be analysed (a glob character in a command word).** The gitlab-fence ' +
+  'cannot tell which program a `*`, `?` or `[` in the command name expands to (it may be `glab`), so the call is ' +
+  'refused. Write the command name out literally. For GitLab itself use the `mcp__mcp-gitlab-<role>__*` tools.';
+
+// GitLab container admin back door (#904, MCP-FENCE-24..28). The refusal names the
+// MCP tool family where one exists, otherwise says the step is a maintainer step
+// in the GitLab UI (MCP-FENCE-27); it never suggests another way to the binary.
+const ADMIN_NOTE_TAIL =
+  ' Use the MCP tools instead: `variable_set` / `group_variable_set` for CI variables, `token_*` for tokens, ' +
+  '`runner_*` for runners. Anything else (instance settings such as artifact retention, sign-up or size limits) ' +
+  'is a maintainer step in the GitLab UI; if an agent need appears, it is raised as a missing narrow tool.';
+const ADMIN_RAILS_DENY_MESSAGE =
+  '**Blocked: `gitlab-rails` (any subcommand) reaches the GitLab instance database and configuration outside every MCP tool (#904).**' + ADMIN_NOTE_TAIL;
+const ADMIN_RAKE_DENY_MESSAGE =
+  '**Blocked: `gitlab-rake` is allowed only for the read-only tasks `gitlab:check` and `gitlab:env:info` (#904).**' + ADMIN_NOTE_TAIL;
+const ADMIN_PSQL_DENY_MESSAGE =
+  '**Blocked: `gitlab-psql` opens the GitLab instance database outside every MCP tool (#904).**' + ADMIN_NOTE_TAIL;
+const ADMIN_RESTORE_DENY_MESSAGE =
+  '**Blocked: `gitlab-backup restore` overwrites the whole GitLab instance and is not an agent action (#904).** ' +
+  'It is a maintainer step; `gitlab-backup create` stays allowed.';
+
+const ADMIN_RAKE_ALLOWED_TASKS = new Set(['gitlab:check', 'gitlab:env:info']);
+const CONTAINER_EXEC_LAUNCHERS = new Set(['docker', 'docker-compose', 'podman', 'podman-compose']);
+
+/**
+ * The words after the first `exec` of a container exec segment, or null when
+ * the segment is not one. No attempt is made to split flags from the container
+ * name: combined short flags (`-itu root`) and unknown ones would hide the
+ * command, so the caller scans every following word (MCP-FENCE-24).
+ */
+function containerExecWords(base, args) {
+  if (!CONTAINER_EXEC_LAUNCHERS.has(base)) return null;
+  const execIdx = args.indexOf('exec');
+  return execIdx === -1 ? null : args.slice(execIdx + 1);
+}
+
+/**
+ * The admin-binary rule for ONE resolved command (MCP-FENCE-24/25). Returns
+ * null or a deny message.
+ */
+function adminBinaryVerdict(base, args) {
+  if (base === 'gitlab-rails') return ADMIN_RAILS_DENY_MESSAGE;
+  if (base === 'gitlab-psql') return ADMIN_PSQL_DENY_MESSAGE;
+  if (base === 'gitlab-backup') return args.some((a) => a.toLowerCase() === 'restore') ? ADMIN_RESTORE_DENY_MESSAGE : null;
+  if (base === 'gitlab-rake') {
+    // Every non-assignment word must be an allowed task and at least one must
+    // be present: a flag (`-f Rakefile`), a bare call or a second task is a deny.
+    const words = args.filter((a) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(a));
+    if (words.length === 0 || !words.every((a) => ADMIN_RAKE_ALLOWED_TASKS.has(a))) return ADMIN_RAKE_DENY_MESSAGE;
+  }
+  return null;
+}
+
+/**
+ * The admin-binary leg for one command, shared by the Bash and the PowerShell
+ * path: the binary itself, or the command a container exec runs (re-checked
+ * through checkSegment, so a nested `sh -c` is followed).
+ */
+function checkAdminSegment(base, args, depth, getHostResult) {
+  const direct = adminBinaryVerdict(base, args);
+  if (direct !== null) return direct;
+  const words = containerExecWords(base, args);
+  if (words === null) return null;
+  for (let i = 0; i < words.length; i++) {
+    // A word whose basename is a guarded binary IS the binary, wherever it
+    // sits; the verdict applies to the words after it.
+    const wordBase = shellTokenize.commandBasename(words[i]);
+    const verdict = adminBinaryVerdict(wordBase, words.slice(i + 1));
+    if (verdict !== null) return verdict;
+    // A shell word starts a nested `sh -c '...'` (also `-lc`): follow it.
+    if (SHELL_WRAPPERS.has(wordBase)) {
+      if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
+      const nested = checkSegment(words.slice(i), depth + 1, getHostResult);
+      if (nested !== null) return nested;
+    }
+  }
+  return null;
+}
+
 /**
  * Evaluates ONE already-tokenized segment (a `find -exec` clause's own
  * tokens, or a top-level/`-c`-nested/`eval`-nested segment handed in by
@@ -816,9 +978,21 @@ const PAT_DENY_MESSAGE =
  * is `undefined` for a `find -exec` clause (that leg's own documented,
  * accepted gap).
  */
-function checkSegment(segment, depth, getHostResult, rawSegment) {
-  const { command, args } = resolveCommand(segment);
+function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
+  // The `time` / array-assignment skip of #908 lives in stripReservedPrefix()
+  // now, so it also applies after `{`, `then`, `sudo`, a function header ...
+  const { command, args } = resolveFenceCommand(segment);
   if (command === null) return null;
+
+  // MCP-FENCE-30: the shell expands a glob in a command word to a file the
+  // fence never sees spelled (`C:/x/gl*.exe` -> glab), so the command is
+  // unanalysable and denied. `[` and `[[` are the test builtins, not globs.
+  // Not command words: the body of a heredoc / the inside of `$(( ))` is text
+  // or arithmetic (`globExempt`), and `name[idx]=value` is an array assignment.
+  if (!globExempt && BASH_COMMAND_GLOB_RE.test(command) && command !== '[' && command !== '[[' && !BASH_ARRAY_ASSIGN_RE.test(command)) {
+    return BASH_GLOB_DENY_MESSAGE;
+  }
+
   const base = shellTokenize.commandBasename(command);
 
   // Carve-out: `git`, and only `git` — skip EVERY check below for this
@@ -826,6 +1000,9 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
   if (base === 'git') return null;
 
   if (base === 'glab') return GLAB_DENY_MESSAGE;
+
+  const adminVerdict = checkAdminSegment(base, args, depth, getHostResult);
+  if (adminVerdict !== null) return adminVerdict;
 
   if (SECRETS_PATH_RE.test(command) || args.some((a) => SECRETS_PATH_RE.test(a))) {
     return PAT_DENY_MESSAGE;
@@ -856,7 +1033,7 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
       // recursion checkpoint in this function.
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const inner = args[cIdx + 1];
-      const nested = evaluateCommandString(inner, depth + 1, getHostResult);
+      const nested = evaluateCommandString(inner, depth + 1, getHostResult, globExempt);
       if (nested !== null) return nested;
     }
   }
@@ -868,7 +1045,7 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
     const evalString = commandResolve.evalOperandString(args);
     if (evalString !== null) {
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
-      const nested = evaluateCommandString(evalString, depth + 1, getHostResult);
+      const nested = evaluateCommandString(evalString, depth + 1, getHostResult, globExempt);
       if (nested !== null) return nested;
     }
   }
@@ -878,13 +1055,157 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
     if (execSegments.length > 0) {
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       for (const execArgs of execSegments) {
-        const nested = checkSegment(execArgs, depth + 1, getHostResult);
+        const nested = checkSegment(execArgs, depth + 1, getHostResult, undefined, globExempt);
         if (nested !== null) return nested;
       }
     }
   }
 
   return null;
+}
+
+// #910 (MCP-FENCE-2) — shell reserved words after which the NEXT token is a
+// command word (`{ glab ...; }`, `then glab ...`, `! glab ...`). The shared
+// tokenizer splits on `;`/`&&`/`|` but not on these keywords, so they arrive
+// as the segment's first token and hid the real command word from every
+// command-word leg. Only a LEADING position counts: `echo then` is untouched.
+const FENCE_RESERVED_WORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '{', '!']);
+
+// `sudo` options whose value is a SEPARATE token (`sudo -u root CMD`); every
+// other `-`-prefixed token is boolean or a glued `--opt=value` form.
+const SUDO_VALUE_FLAGS = new Set([
+  '-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '--close-from',
+  '-D', '--chdir', '-R', '--chroot', '-T', '--command-timeout', '-U', '--other-user',
+  '-r', '--role', '-t', '--type',
+]);
+
+const FUNCTION_NAME_PREFIX_RE = /^([A-Za-z_][\w.:+-]*)([\s\S]*)$/;
+
+/**
+ * Recognises a function-definition header by structure, whatever the
+ * whitespace: optional `function`, a NAME, then `(` and `)` in any spacing
+ * (glued to the name, to each other, to the body opener), or `function NAME`
+ * with no parentheses. Works on the text stream after the name, so
+ * `f(){`, `f ( ) {`, `f( ){` and `f()(` all reduce alike. Returns the tokens
+ * of the BODY (a glued leading `{` split off), or null when the tokens do
+ * not start with a function header. Fail closed: a `(` after a word that is
+ * not followed by `)` is not skipped, what follows is checked as commands.
+ */
+function stripFunctionHeader(tokens) {
+  const keyword = tokens[0] === 'function';
+  const k = keyword ? 1 : 0;
+  if (k >= tokens.length) return null;
+  const m = FUNCTION_NAME_PREFIX_RE.exec(tokens[k]);
+  if (!m) return null;
+  const stream = (m[2] === '' ? [] : [m[2]]).concat(tokens.slice(k + 1));
+  if (stream.length === 0 || !stream[0].startsWith('(')) return keyword ? splitGluedBrace(stream) : null;
+  stream[0] = stream[0].slice(1);
+  if (stream[0] === '') stream.shift();
+  if (stream.length > 0 && stream[0].startsWith(')')) {
+    stream[0] = stream[0].slice(1);
+    if (stream[0] === '') stream.shift();
+  }
+  return splitGluedBrace(stream);
+}
+
+// `{glab` is not valid shell, but splitting it is the fail-closed reading.
+function splitGluedBrace(stream) {
+  if (stream.length > 0 && stream[0].length > 1 && stream[0].startsWith('{')) {
+    return ['{', stream[0].slice(1), ...stream.slice(1)];
+  }
+  return stream;
+}
+
+/**
+ * Number of tokens a `sudo` option token at `a[i]` occupies: 2 when it takes
+ * a SEPARATE value token, else 1. A clustered short group (`-Eu`, `-nu`)
+ * is scanned left to right like getopt: the first value letter takes the
+ * rest of the cluster as a glued value (`-ur`), or the next token when it is
+ * the cluster's last letter.
+ */
+function sudoOptionWidth(a, i) {
+  const t = a[i];
+  if (SUDO_VALUE_FLAGS.has(t)) return 2;
+  if (/^-[A-Za-z]{2,}$/.test(t)) {
+    for (let k = 1; k < t.length; k++) {
+      if (SUDO_VALUE_FLAGS.has('-' + t[k])) return k === t.length - 1 ? 2 : 1;
+    }
+  }
+  return 1;
+}
+
+/**
+ * Drops leading reserved words and a one-line `case` arm head (`case x in
+ * a)`, or a bare `b)` arm after `;;`) so the first token is the command word.
+ */
+function stripReservedPrefix(tokensIn) {
+  let tokens = tokensIn;
+  let i = 0;
+  for (;;) {
+    // A leading subshell `(` (any nesting, glued or spaced) opens a group whose
+    // first command word is what follows it, so a function header or reserved
+    // word right after it must still be seen. A complete arm head like `(a)` is
+    // not an opener and is handled by the arm-head rule below.
+    if (i < tokens.length && tokens[i].startsWith('(') && !/^\(?[^()\s]*\)$/.test(tokens[i])) {
+      const rest = tokens[i].replace(/^\(+/, '');
+      tokens = tokens.slice();
+      tokens[i] = rest;
+      if (rest === '') i++;
+      continue;
+    }
+    if (i < tokens.length && FENCE_RESERVED_WORDS.has(tokens[i])) { i++; continue; }
+    // #908: `time [-p] [--]` and an array-element assignment prefix (`a[1]=2 CMD`)
+    // are consumed by the shell before the command word.
+    if (i < tokens.length && BASH_ARRAY_ASSIGN_RE.test(tokens[i])) { i++; continue; }
+    if (i < tokens.length && tokens[i] === 'time') {
+      i++;
+      while (i < tokens.length && (tokens[i] === '-p' || tokens[i] === '--')) i++;
+      continue;
+    }
+    // Function definition header (structural, see stripFunctionHeader()): the
+    // body runs whenever the function is called, so it is checked as commands.
+    if (i < tokens.length) {
+      const afterHeader = stripFunctionHeader(tokens.slice(i));
+      if (afterHeader !== null) { tokens = afterHeader; i = 0; continue; }
+    }
+    // `case WORD in PATTERN) CMD`: the arm head ends at the first token
+    // closing with `)`; a bare arm segment (`PATTERN) CMD`) is the same shape.
+    if (i < tokens.length && tokens[i] === 'case') {
+      const inIdx = tokens.indexOf('in', i);
+      if (inIdx === -1) break;
+      const close = tokens.findIndex((t, k) => k > inIdx && t.endsWith(')'));
+      if (close === -1) break;
+      i = close + 1;
+      continue;
+    }
+    if (i < tokens.length && /^\(?[^()\s]*\)$/.test(tokens[i]) && tokens[i] !== ')') { i++; continue; }
+    break;
+  }
+  return tokens.slice(i);
+}
+
+/**
+ * `resolveCommand()` plus the #910 pre-steps: reserved-word prefixes before
+ * it, and `sudo` (with its options and `NAME=value` assignments) after it,
+ * looped so `sudo env glab`, `! sudo glab` and the like all resolve.
+ */
+function resolveFenceCommand(segment) {
+  let tokens = segment;
+  for (let guard = 0; guard < 32; guard++) {
+    const resolved = resolveCommand(stripReservedPrefix(tokens));
+    if (resolved.command === null || shellTokenize.commandBasename(resolved.command) !== 'sudo') return resolved;
+    let i = 0;
+    const a = resolved.args;
+    while (i < a.length) {
+      if (a[i] === '--') { i++; break; }
+      if (a[i].startsWith('-') && a[i] !== '-') { i += sudoOptionWidth(a, i); continue; }
+      if (shellTokenize.ENV_ASSIGN_RE.test(a[i])) { i++; continue; }
+      break;
+    }
+    if (i >= a.length) return { command: null, args: [] };
+    tokens = a.slice(i);
+  }
+  return { command: null, args: [] };
 }
 
 /**
@@ -903,14 +1224,96 @@ function checkSegment(segment, depth, getHostResult, rawSegment) {
  * on its inner string (`checkSegment()` above), the raw-text leg applies at
  * every recursion level this way, not only at the top of the command line.
  */
-function evaluateCommandString(commandText, depth, getHostResult) {
-  const tokens = shellTokenize.tokenize(commandText);
+function evaluateCommandString(commandText, depth, getHostResult, globExempt) {
+  // MCP-FENCE-33: comments are skipped by the tokenizer, so an apostrophe in one cannot flip the quoting
+  // and its words are never command words. A comment is still scanned for a secrets path, as before.
+  const tokens = shellTokenize.tokenize(commandText, { comments: true });
+  if ((tokens.comments || []).some((c) => SECRETS_PATH_RE.test(c))) return PAT_DENY_MESSAGE;
   const segments = shellTokenize.groupSegments(tokens);
   const rawSegments = shellTokenize.groupSegments(tokens, 'raw');
 
+  // The operators following each segment, to spot the `;;` / `;&` that ends a
+  // `case` arm (groupSegments() drops them).
+  const afterOps = [];
+  {
+    let idx = -1;
+    let started = false;
+    for (const t of tokens) {
+      if (t.type === 'op') {
+        started = false;
+        if (idx >= 0) afterOps[idx] += t.value;
+      } else if (!started) {
+        started = true;
+        idx++;
+        afterOps[idx] = '';
+      }
+    }
+  }
+  // MCP-FENCE-31 (case patterns): the words of a `case` pattern list (`a*)`,
+  // `b?|c)`, `[0-9]*)`) are glob patterns, not command words, so they are exempt
+  // from the glob rule; the arm's body after the `)` is checked as an ordinary segment.
+  let caseDepth = 0;
+  let patternPos = false;
+  let arithOpen = false;
   for (let i = 0; i < segments.length; i++) {
-    const verdict = checkSegment(segments[i], depth, getHostResult, rawSegments[i]);
-    if (verdict !== null) return verdict;
+    let seg = segments[i];
+    let raw = rawSegments[i];
+    let head = null;
+    // `(( ))` as a command and the `for ((a;b;c))` header are arithmetic text (it may span
+    // several segments, split at the `;`): exempt from the glob rule up to the closing `))`.
+    let arithSeg = false;
+    if (arithOpen) {
+      arithSeg = true;
+      if (seg.join(' ').includes('))')) arithOpen = false;
+    } else {
+      const lead = seg[0] === 'for' ? seg[1] : seg[0];
+      if (lead && lead.startsWith('((')) {
+        // The statement text from the lead on, across the `;`-split segments, to test the first paren.
+        let text = seg.slice(seg[0] === 'for' ? 1 : 0).join(' ') + (afterOps[i] || '');
+        for (let j = i + 1; j < segments.length && text.length < 4096; j++) {
+          text += ' ' + segments[j].join(' ') + (afterOps[j] || '');
+        }
+        if (isDoubleParenArithmetic(text)) {
+          arithSeg = true;
+          if (!seg.join(' ').includes('))')) arithOpen = true;
+        }
+      }
+    }
+    if (patternPos) {
+      if (seg[0] === 'esac') {
+        patternPos = false;
+        caseDepth = Math.max(0, caseDepth - 1);
+      } else if (seg[0].endsWith(')')) {
+        patternPos = false;
+        seg = seg.slice(1);
+        raw = raw.slice(1);
+      } else if (seg.length === 1) {
+        // A pattern alternative before a `|` (`b?|c)`): still in the pattern list.
+        continue;
+      } else {
+        patternPos = false;
+      }
+    } else if (seg[0] === 'case' && seg[2] === 'in') {
+      caseDepth++;
+      const rest = seg.slice(3);
+      head = seg.slice(0, 3);
+      if (rest.length === 0 || (rest.length === 1 && !rest[0].endsWith(')'))) {
+        patternPos = true;
+        seg = [];
+      } else if (rest[0].endsWith(')')) {
+        seg = rest.slice(1);
+        raw = raw.slice(4);
+      }
+    }
+    if (head !== null) {
+      const hv = checkSegment(head, depth, getHostResult, raw ? rawSegments[i].slice(0, 3) : undefined, globExempt);
+      if (hv !== null) return hv;
+    }
+    if (seg.length > 0) {
+      const verdict = checkSegment(seg, depth, getHostResult, raw, globExempt || arithSeg);
+      if (verdict !== null) return verdict;
+    }
+    if (caseDepth > 0 && (afterOps[i].includes(';;') || afterOps[i].includes(';&'))) patternPos = true;
   }
 
   // #316 — recursively re-evaluate every $(...)/backtick substitution body
@@ -936,11 +1339,33 @@ function evaluateCommandString(commandText, depth, getHostResult) {
   if (substitutions.length > 0 || heredocs.length > 0) {
     if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
     for (const body of substitutions) {
-      const verdict = evaluateCommandString(body, depth + 1, getHostResult);
+      // A `$(` body that is ONE parenthesised group, opened with no space after `$(`, is the inside of
+      // `$(( ))` arithmetic; `$( (cmd) )`, `$((a) | b)` and a backtick body are subshells, checked as
+      // commands. Its own words
+      // (`*` is a multiplication) are exempt, but a substitution nested in it runs as a
+      // command and is checked with the exemption reset (it is per level, never inherited).
+      const verdict = evaluateCommandString(body, depth + 1, getHostResult, isArithmeticBody(body) && !shellTokenize.isBacktickBody(tokens, body));
       if (verdict !== null) return verdict;
     }
+    // MCP-FENCE-31 (fail closed): a heredoc body is exempt from the glob rule only when every
+    // stage of the pipeline it feeds is a known non-executor of stdin; any other consumer
+    // (a shell, `source`, `.`, `sudo`, a later `| sh`) means the body is checked as shell code.
+    let segPtr = 0;
     for (const heredoc of heredocs) {
-      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult);
+      const pw = heredoc.precedingWords || [];
+      let at = -1;
+      for (let k = segPtr; k < segments.length; k++) {
+        if (pw.length <= segments[k].length && pw.every((w, m) => segments[k][m] === w)) { at = k; break; }
+      }
+      let textOnly = at !== -1 && pw.length > 0;
+      if (textOnly) {
+        segPtr = at;
+        for (let k = at; k < segments.length; k++) {
+          if (!HEREDOC_TEXT_CONSUMERS.has(shellTokenize.commandBasename(segments[k][0]))) { textOnly = false; break; }
+          if (afterOps[k] !== '|' && afterOps[k] !== '|&') break;
+        }
+      }
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult, textOnly);
       if (verdict !== null) return verdict;
     }
   }
@@ -948,12 +1373,110 @@ function evaluateCommandString(commandText, depth, getHostResult) {
   return null;
 }
 
+// Raw-text backstop messages (see the header comment, "raw-text backstop"). Each
+// is a module constant so legOf() identifies the leg by identity.
+const PS_BACKSTOP_NOTE =
+  'The gitlab-fence compares the raw text of a PowerShell call with its guarded markers before parsing it, so a ' +
+  'command that only mentions one is refused too (an accepted false positive): rephrase without the word or path. ';
+const PS_BACKSTOP_GLAB = '**Blocked: this PowerShell command contains the word `glab`.** ' + PS_BACKSTOP_NOTE + GLAB_DENY_MESSAGE;
+const PS_BACKSTOP_PAT = '**Blocked: this PowerShell command contains a path under the secrets directory.** ' + PS_BACKSTOP_NOTE + PAT_DENY_MESSAGE;
+const PS_BACKSTOP_ADMIN =
+  '**Blocked: this PowerShell command contains `gitlab-rails`, `gitlab-rake` or `gitlab-psql`, the GitLab server\'s ' +
+  'admin command line.** ' + PS_BACKSTOP_NOTE + 'The read-only `gitlab-rake gitlab:check` and `gitlab:env:info` run through the Bash tool.' + ADMIN_NOTE_TAIL;
+function psBackstopHostMessage(hostHit) {
+  return '**Blocked: this PowerShell command contains the GitLab host (`' + hostHit + '`).** ' + PS_BACKSTOP_NOTE + curlDenyMessage(hostHit);
+}
+
+/**
+ * The raw-text backstop. Returns null or a deny message. Runs on the command
+ * text as received, lower-cased with backticks removed (a backtick splits a
+ * word without changing what PowerShell runs), before and independently of the
+ * tokenizer.
+ */
+function powershellBackstop(commandText, getHostResult) {
+  const text = commandText.toLowerCase().replace(/`/g, '');
+  if (/\bglab\b/.test(text)) return PS_BACKSTOP_GLAB;
+  if (/\.claude[\\/]+secrets/.test(text)) return PS_BACKSTOP_PAT;
+  if (/\bgitlab-(?:rails|rake|psql)\b/.test(text)) return PS_BACKSTOP_ADMIN;
+  // With no determinable host there is nothing to match here; MCP-FENCE-5
+  // still denies every web call in the parsed pass.
+  const hostResult = getHostResult();
+  if (hostResult.known) {
+    for (const pattern of hostResult.patterns) {
+      if (text.includes(pattern.toLowerCase())) return psBackstopHostMessage(pattern);
+    }
+  }
+  return null;
+}
+
+function powershellUnanalysableMessage(reason) {
+  return (
+    '**Blocked: this PowerShell command could not be analysed (' + reason + ').** The gitlab-fence ' +
+    'checks every PowerShell command for `glab`, a web call to the project\'s GitLab host and a reference ' +
+    'to the secrets directory, and it cannot rule those out in a command it cannot read, so the call is ' +
+    'refused. Rephrase it as a plain command with literal arguments: write the command name out (no ' +
+    '`& $variable`, no `Invoke-Expression` of a variable or of pipeline input) and close every quote and ' +
+    'bracket. For GitLab itself use the `mcp__mcp-gitlab-<role>__*` tools.'
+  );
+}
+
+/**
+ * One command from the PowerShell tokenizer against the three rules (the
+ * PowerShell counterpart of checkSegment() above). Returns null, a deny
+ * message, or { unanalysable: reason } for a computed web argument. Secrets and host matching look at the dequoted tokens AND the raw
+ * source words, since a backtick or a quote can split a word.
+ */
+function checkPowerShellCommand(cmd, getHostResult) {
+  if (cmd.base === 'git') return null;
+  if (cmd.base === 'glab') return GLAB_DENY_MESSAGE;
+  const words = [cmd.name, ...cmd.args, ...cmd.raw];
+  if (words.some((w) => SECRETS_PATH_RE.test(w))) return PAT_DENY_MESSAGE;
+  // MCP-FENCE-26: the raw-text backstop already denied the rails/rake/psql words;
+  // this parsed leg adds `gitlab-backup restore`, direct or through a container exec.
+  const adminVerdict = checkAdminSegment(cmd.base, cmd.args, 1, getHostResult);
+  if (adminVerdict !== null) return adminVerdict;
+  if (cmd.web) {
+    // A URL built at run time (variable, subexpression, concatenation, splat)
+    // hides the host: treated as possibly the GitLab host, like an
+    // indeterminate configuration, whatever host the computation would give.
+    if (cmd.computed) return { unanalysable: 'a web command with a computed argument' };
+    const hostResult = getHostResult();
+    if (!hostResult.known) return CURL_HOST_UNKNOWN_MESSAGE;
+    const hostHit = words.find((w) => argMatchesHost(w, hostResult.patterns));
+    if (hostHit !== undefined) return curlDenyMessage(hostHit);
+  }
+  return null;
+}
+
+/**
+ * Evaluates a PowerShell command line. Returns null on allow, a deny-message
+ * string, or { unanalysable: reason } when the tokenizer cannot read it (the
+ * caller denies - see the header comment, "PowerShell calls").
+ */
+function evaluatePowerShell(commandText, getHostResult, powershellTokenize) {
+  const analysis = powershellTokenize.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  for (const cmd of analysis.commands) {
+    const verdict = checkPowerShellCommand(cmd, getHostResult);
+    if (verdict !== null) return verdict;
+  }
+  // A `bash -c` string inside the PowerShell text: this file's Bash pipeline.
+  for (const nested of analysis.nested) {
+    const verdict = evaluateCommandString(nested.command, 1, getHostResult);
+    if (verdict !== null) return verdict;
+  }
+  return null;
+}
+
 // Which leg of this hook produced `verdict` — the messages are module
 // constants (or, for the curl host leg, the one remaining builder), so the
 // leg is identified by identity, never by matching message text.
 function legOf(verdict) {
-  if (verdict === GLAB_DENY_MESSAGE) return 'glab-direct';
-  if (verdict === PAT_DENY_MESSAGE) return 'pat-read';
+  if (verdict === GLAB_DENY_MESSAGE || verdict === PS_BACKSTOP_GLAB) return 'glab-direct';
+  if (verdict === PS_BACKSTOP_ADMIN || verdict === ADMIN_RAILS_DENY_MESSAGE || verdict === ADMIN_RAKE_DENY_MESSAGE ||
+      verdict === ADMIN_PSQL_DENY_MESSAGE || verdict === ADMIN_RESTORE_DENY_MESSAGE) return 'gitlab-admin';
+  if (verdict === PAT_DENY_MESSAGE || verdict === PS_BACKSTOP_PAT) return 'pat-read';
+  if (verdict === BASH_GLOB_DENY_MESSAGE) return 'bash-unanalysable';
   if (verdict === CURL_HOST_UNKNOWN_MESSAGE) return 'curl-host-unknown';
   if (verdict === MODULE_LOAD_FAILURE_MESSAGE) return 'module-load-failure';
   if (commandResolve && verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE) return 'recursion-bound';
@@ -984,6 +1507,31 @@ function main() {
     if (hostResultCache === undefined) hostResultCache = discoverGitlabHostResult();
     return hostResultCache;
   };
+
+  if (typeof input.tool_name === 'string' && input.tool_name.toLowerCase() === 'powershell') {
+    // The PowerShell path has its OWN catch, and it denies: the outer catch
+    // below is the Bash path's fail-open and must never be reached from here
+    // (a stack overflow on deeply nested quotes, or any unforeseen defect,
+    // would otherwise allow the call).
+    let psVerdict;
+    try {
+      // Raw-text backstop first: it needs neither the tokenizer nor a
+      // successful parse.
+      psVerdict = powershellBackstop(command, getHostResult);
+      if (psVerdict === null) {
+        const powershellTokenize = loadPowershellTokenize();
+        if (!powershellTokenize) return deny(MODULE_LOAD_FAILURE_MESSAGE, 'module-load-failure', input);
+        psVerdict = evaluatePowerShell(command, getHostResult, powershellTokenize);
+      }
+    } catch {
+      psVerdict = { unanalysable: 'internal error' };
+    }
+    if (psVerdict === null) return allow();
+    if (typeof psVerdict === 'object') {
+      return deny(powershellUnanalysableMessage(psVerdict.unanalysable), 'powershell-unanalysable', input);
+    }
+    return deny(psVerdict, legOf(psVerdict), input);
+  }
 
   const verdict = evaluateCommandString(command, 0, getHostResult);
   if (verdict !== null) return deny(verdict, legOf(verdict), input);

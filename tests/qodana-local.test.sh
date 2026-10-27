@@ -41,6 +41,7 @@
 #   VEN-QOD-11 - qodana-local.sh refuses the verdict when the run's Maven project import left a library unresolved
 #   VEN-QOD-12 - When the signal source of the dependency-resolution check is missing or unreadable, qodana-local.sh gives the error verdict
 #   VEN-QOD-13 - The java-qodana CI job fails on a run with an unresolved Maven library by running the same check as qodana-local.sh
+#   VEN-QOD-14 - `qodana-local.sh` passes a consumer's env file to the container as `docker run --env-file <absolute path>`, and never touches its values
 #
 # Task #889 adds the dependency-resolution half: --check-results on fixture
 # results directories (SARIF + projectStructure/Maven.json), the same check in
@@ -399,6 +400,82 @@ assert_eq "baseline outside project: exit" 2 "$R_RC"
 echo "<settings/>" >"$WORK_DIR/settings.xml"
 FAKE_SARIF="$SARIF_DIR/clean.sarif.json" QODANA_MAVEN_SETTINGS="$WORK_DIR/settings.xml" run_full
 assert_contains "maven settings: mounted read-only" "$(read_log)" ":/root/.m2/settings.xml:ro"
+
+# VEN-QOD-14: --env-file / QODANA_ENV_FILE reaches docker as a path only.
+SENTINEL="s3cr3t-sentinel-$$-Zq7"
+ENV_DIR="$WORK_DIR/envdir"
+mkdir -p "$ENV_DIR"
+printf 'REGISTRY_HOST=registry.example.test\nREGISTRY_TOKEN=%s\n' "$SENTINEL" >"$ENV_DIR/reg.env"
+
+# Regression: without the option the docker argv has no --env-file.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run_full
+assert_eq "VEN-QOD-14 no option: exit" 0 "$R_RC"
+assert_not_contains "VEN-QOD-14 no option: argv has no --env-file" "$(read_log)" "env-file"
+LOG_PLAIN="$(read_log)"
+# Per-run container name and run directory differ between runs; mask them for argv comparison.
+norm_argv() { printf '%s\n' "$1" | sed -e 's/qodana-local-[0-9]*-[0-9]*/NAME/' -e 's/run\.[A-Za-z0-9]*/RUN/'; }
+
+# Flag form, with a non-normalised path: docker gets the resolved absolute one.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run_full --env-file "$ENV_DIR/../envdir/reg.env"
+assert_eq "VEN-QOD-14 flag: exit" 0 "$R_RC"
+LOG_FLAG="$(read_log)"
+OUT_FLAG="$R_OUT"
+assert_contains "VEN-QOD-14 flag: --env-file with the absolute path" "$LOG_FLAG" "ARG=--env-file
+ARG=$ENV_DIR/reg.env"
+assert_contains "VEN-QOD-14 flag: MSYS_NO_PATHCONV kept" "$LOG_FLAG" "MSYS_NO_PATHCONV=1"
+assert_not_contains "VEN-QOD-14 flag: sentinel not in docker argv" "$LOG_FLAG" "$SENTINEL"
+assert_not_contains "VEN-QOD-14 flag: sentinel not in script output" "$OUT_FLAG" "$SENTINEL"
+assert_not_contains "VEN-QOD-14 flag: host value not in script output" "$OUT_FLAG" "registry.example.test"
+assert_not_contains "VEN-QOD-14 flag: host value not in docker argv" "$LOG_FLAG" "registry.example.test"
+
+# Variable form: the same docker argv.
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" QODANA_ENV_FILE="$ENV_DIR/reg.env" run_full
+assert_eq "VEN-QOD-14 variable: exit" 0 "$R_RC"
+assert_eq "VEN-QOD-14 variable: same docker argv as the flag" "$(norm_argv "$LOG_FLAG")" "$(norm_argv "$(read_log)")"
+assert_not_contains "VEN-QOD-14 variable: sentinel not in script output" "$R_OUT" "$SENTINEL"
+
+# The flag wins over the variable.
+printf 'OTHER=1\n' >"$ENV_DIR/other.env"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" QODANA_ENV_FILE="$ENV_DIR/other.env" run_full --env-file "$ENV_DIR/reg.env"
+assert_eq "VEN-QOD-14 flag wins: same docker argv as the flag alone" "$(norm_argv "$LOG_FLAG")" "$(norm_argv "$(read_log)")"
+
+# The option only adds the pair: removing it gives the argv without the option.
+case "$LOG_FLAG" in
+  *"ARG=--env-file"*) ;;
+  *) fail "VEN-QOD-14 argv carries the pair" "$LOG_FLAG" ;;
+esac
+assert_eq "VEN-QOD-14 option adds exactly two argv lines" "$(( $(printf '%s\n' "$LOG_PLAIN" | wc -l) + 2 ))" "$(printf '%s\n' "$LOG_FLAG" | wc -l)"
+
+# Missing file: exit 2 before docker, naming the path.
+run_full --env-file "$ENV_DIR/absent.env"
+assert_eq "VEN-QOD-14 missing file: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-14 missing file: names the path" "$R_OUT" "$ENV_DIR/absent.env"
+[ ! -e "$WORK_DIR/docker.log" ] || fail "VEN-QOD-14 missing file: docker not called" "docker was invoked"
+QODANA_ENV_FILE="$ENV_DIR/absent.env" run_full
+assert_eq "VEN-QOD-14 missing file (variable): exit" 2 "$R_RC"
+[ ! -e "$WORK_DIR/docker.log" ] || fail "VEN-QOD-14 missing file (variable): docker not called" "docker was invoked"
+
+# A directory is not a regular file: refused the same way (the -f half).
+run_full --env-file "$ENV_DIR"
+assert_eq "VEN-QOD-14 directory as env file: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-14 directory as env file: names the path" "$R_OUT" "$ENV_DIR"
+[ ! -e "$WORK_DIR/docker.log" ] || fail "VEN-QOD-14 directory as env file: docker not called" "docker was invoked"
+
+# An unreadable file (the -r half). Only meaningful where chmod really removes
+# read access: root reads anyway, and Git Bash on NTFS ignores the mode bits.
+printf 'K=%s\n' "$SENTINEL" >"$ENV_DIR/locked.env"
+chmod 000 "$ENV_DIR/locked.env"
+if [ "$(id -u)" = 0 ]; then
+  echo "SKIP: VEN-QOD-14 unreadable env file (running as root)"
+elif [ -r "$ENV_DIR/locked.env" ]; then
+  echo "SKIP: VEN-QOD-14 unreadable env file (chmod 000 leaves the file readable here)"
+else
+  run_full --env-file "$ENV_DIR/locked.env"
+  assert_eq "VEN-QOD-14 unreadable env file: exit" 2 "$R_RC"
+  assert_contains "VEN-QOD-14 unreadable env file: names the path" "$R_OUT" "$ENV_DIR/locked.env"
+  [ ! -e "$WORK_DIR/docker.log" ] || fail "VEN-QOD-14 unreadable env file: docker not called" "docker was invoked"
+fi
+chmod 600 "$ENV_DIR/locked.env"
 
 
 # --- disposable copy (Task #883) ---------------------------------------------

@@ -51,5 +51,9 @@
     "_comment": "OPTIONAL, but a consumer should set it. The paths holding this project's own executable logic, which the review::not-applicable merge-gate leg refuses to skip review for: each entry is a directory prefix ending in / or an exact file path, relative to the repository root (no absolute path, no .. segment, and not an empty array: an invalid value is refused at startup). Absent, the built-in list applies, which is agent-core's own layout (tooling/, core/, stack/, bootstrap.sh) and matches nothing in an ordinary project. List your own source and build directories, not the vendored .claude/ files. The values below are an example for a project whose code is under src/.",
     "logicPaths": ["src/", "build.gradle"]
   },
-  "noModules": false
+  "noModules": false,
+  "_groupWritesComment": "OPTIONAL. Set \"groupWrites\": true only when this project needs the Architect's group-level CI/CD variable tools (group_variable_list, group_variable_get, group_variable_set). Absent or false (the default) keeps them refused before any network call. They act only on the parent group of projectPath or a group above it, and need the Owner role on that group. A boolean only; any other value stops the server at startup.",
+  "groupWrites": false,
+  "_secretSinkDirsComment": "OPTIONAL. The absolute directories a tool that issues a secret (an access token, a runner authentication token) may write that secret into as a file; the secret goes straight to the file and is never returned. A target is accepted only when its path, with symlinks resolved, lies inside one of these directories. Absent or an empty array (the default) refuses every file sink. An array of absolute paths with no duplicates; any other shape stops the server at startup. On Windows the directory's own access control list is the only protection of the file, so set it to the intended accounts.",
+  "secretSinkDirs": []
 }

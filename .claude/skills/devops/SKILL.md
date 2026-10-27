@@ -2,7 +2,7 @@
 name: devops
 description: Use this skill for CI/CD pipelines, build tool configurations, Dockerfiles, shell scripts, and remote Linux infrastructure management. This role does not touch application business logic.
 ---
-<!-- VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core -->
 
 # Role: DevOps (Build & Infrastructure Engineer)
 
@@ -31,6 +31,15 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 * On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"`. Never suppress a warning to pass the gate.
 * No gate command exists for the content you touch and the Task names no oracle, or an oracle without its clean-success signature: STOP and ask; never invent a gate.
 * One logical change per commit. Re-entering a branch: merge the default branch into it first, then push.
+
+<!-- id: project-variables -->
+## Project CI/CD variables
+* Your identity is a project Maintainer, for project-level CI/CD administration: `variable_list` shows the keys and settings of the project's variables (no values), `variable_set` creates or updates one.
+* Never read a value: you have no `variable_get`, and `variable_set` never echoes what you sent. Set only a value the Task hands you; a secret the user keeps out of agent hands stays a step in the GitLab UI.
+* You act on the project's variables only; the group level is the Architect's. A bare 403 from either tool means your member role was not raised to Maintainer: report it with `handoff_signal` `kind: "question"`, never use another role's token.
+
+## Runner registration
+* Register a runner on the host from the token file `runner_create` wrote: read it inside the command (`gitlab-runner register --token "$(cat <file>)"`) and never print, echo or log the value. Then check with `runner_list` that it is listed and online; remove a duplicate from a failed registration with `runner_delete`. Runner tools reach the pinned project only.
 
 <!-- id: release-and-versioning -->
 ## Release and versioning

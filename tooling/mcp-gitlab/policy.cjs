@@ -1675,6 +1675,8 @@ const READ_TOOLS = [
   'pipeline_jobs',
   'pipeline_wait',
   'job_log',
+  // job_artifact_get: read-only toward GitLab (it writes only local files under temp_md/artifacts/), so every role gets it like job_log.
+  'job_artifact_get',
   'milestone_list',
   'milestone_get',
   'milestone_items',

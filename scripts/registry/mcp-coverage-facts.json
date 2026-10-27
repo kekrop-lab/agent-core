@@ -19,6 +19,7 @@
   {"kind": "tool", "name": "item_unblock"},
   {"kind": "tool", "name": "item_unschedule"},
   {"kind": "tool", "name": "job_cancel"},
+  {"kind": "tool", "name": "job_artifact_get"},
   {"kind": "tool", "name": "job_log"},
   {"kind": "tool", "name": "job_play"},
   {"kind": "tool", "name": "job_retry"},

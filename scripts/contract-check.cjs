@@ -2395,6 +2395,19 @@ function violationsForRestJob(obj) {
   if (!obj || typeof obj.status !== 'string' || !validStatuses.includes(obj.status)) {
     out.push(`job: status vocabulary mismatch — got ${JSON.stringify(obj && obj.status)}`);
   }
+  // job-artifact-get.cjs (TASK #917) classifies a refusal from these two fields. Both keys are tolerated
+  // absent (a job that never had artifacts); when present: artifacts_file is {filename, size}, and
+  // artifacts_expire_at is an ISO string or null.
+  if (obj && obj.artifacts_file !== undefined && obj.artifacts_file !== null) {
+    const af = obj.artifacts_file;
+    if (typeof af !== 'object' || typeof af.filename !== 'string' || typeof af.size !== 'number') {
+      out.push(`job: artifacts_file shape mismatch — expected {filename: string, size: number}, got ${JSON.stringify(af)}`);
+    }
+  }
+  if (obj && obj.artifacts_expire_at !== undefined && obj.artifacts_expire_at !== null &&
+      (typeof obj.artifacts_expire_at !== 'string' || Number.isNaN(Date.parse(obj.artifacts_expire_at)))) {
+    out.push(`job: artifacts_expire_at is neither null nor an ISO timestamp string — got ${JSON.stringify(obj.artifacts_expire_at)}`);
+  }
   return out;
 }
 
@@ -4084,6 +4097,35 @@ const SELF_TEST_CASES = [
     expectClean: true,
   },
   {
+    name: 'restJob-good-artifacts',
+    fn: violationsForRestJob,
+    input: {
+      id: 802, name: 'build', status: 'success', web_url: 'w-job-802',
+      artifacts_file: { filename: 'artifacts.zip', size: 1234 }, artifacts_expire_at: '2026-11-03T05:00:00.000Z',
+    },
+    expectClean: true,
+  },
+  {
+    name: 'restJob-good-artifacts-keys-absent-or-null',
+    fn: violationsForRestJob,
+    input: { id: 803, name: 'build', status: 'success', web_url: 'w-job-803', artifacts_file: null, artifacts_expire_at: null },
+    expectClean: true,
+  },
+  {
+    name: 'restJob-bad-artifacts-file-shape',
+    fn: violationsForRestJob,
+    input: { id: 802, name: 'build', status: 'success', web_url: 'w', artifacts_file: { filename: 'a.zip' } },
+    mustMention: 'artifacts_file shape mismatch',
+    expectClean: false,
+  },
+  {
+    name: 'restJob-bad-artifacts-expire-at-not-iso',
+    fn: violationsForRestJob,
+    input: { id: 802, name: 'build', status: 'success', web_url: 'w', artifacts_expire_at: 'next tuesday' },
+    mustMention: 'artifacts_expire_at',
+    expectClean: false,
+  },
+  {
     name: 'restJob-bad-367-status-vocabulary-mismatch',
     fn: violationsForRestJob,
     input: { id: 800, name: 'build', status: 'GraphQL-shaped-status', web_url: 'w-job-800' },
@@ -4877,7 +4919,10 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       standsFor:
         'job-cancel.cjs\'s own precheck read (tools/job-cancel.cjs: `current.json.status`, the one field it ' +
         'destructures off GET .../jobs/:job_id) — tests/mcp-gitlab-missing-ops.test.sh\'s own single-job-by-id ' +
-        'stub. job_log.cjs reads a DIFFERENT endpoint (.../jobs/:job_id/trace, a plain-text response read off ' +
+        'stub; ALSO the classification read of job-artifact-get.cjs (artifacts_file {filename, size} and ' +
+        'artifacts_expire_at ISO-or-null, both tolerated absent by violationsForRestJob). The live run prefers a job ' +
+        'that carries artifacts_file, so those fields are really compared; when no job in the discovery window has one ' +
+        'it reports SKIPPED naming that gap instead of passing vacuously. job_log.cjs reads a DIFFERENT endpoint (.../jobs/:job_id/trace, a plain-text response read off ' +
         '`res.text`, never `res.json`) and destructures nothing off THIS shape, so it stands for nothing here.',
       run: async (host, token, project) => {
         const pipelines = await restGet(
@@ -4894,17 +4939,35 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
             ],
           };
         }
+        let firstJobId = null;
         for (const pipeline of pipelines) {
           // eslint-disable-next-line no-await-in-loop -- deterministic, bounded discovery walk (see standsFor);
-          // the whole point is to stop at the FIRST pipeline that actually has a job, not to fan out.
+          // stops at the FIRST pipeline holding a job with artifacts_file, not a fan-out.
           const jobs = await restGet(
-            host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=1`,
+            host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=100`,
           );
           if (Array.isArray(jobs) && jobs.length > 0) {
-            // eslint-disable-next-line no-await-in-loop -- see above; fetches the SINGLE-job endpoint under test.
-            const job = await restGet(host, token, `/projects/${encodeURIComponent(project)}/jobs/${jobs[0].id}`);
-            return { evidence: job, violations: violationsForRestJob(job) };
+            if (!firstJobId) firstJobId = jobs[0].id;
+            const withArtifacts = jobs.find((j) => j && j.artifacts_file && typeof j.artifacts_file === 'object');
+            if (withArtifacts) {
+              // eslint-disable-next-line no-await-in-loop -- see above; fetches the SINGLE-job endpoint under test.
+              const job = await restGet(host, token, `/projects/${encodeURIComponent(project)}/jobs/${withArtifacts.id}`);
+              return { evidence: job, violations: violationsForRestJob(job) };
+            }
           }
+        }
+        if (firstJobId) {
+          const job = await restGet(host, token, `/projects/${encodeURIComponent(project)}/jobs/${firstJobId}`);
+          const found = violationsForRestJob(job);
+          if (found.length > 0) return { evidence: job, violations: found };
+          return {
+            evidence: job,
+            violations: [
+              `rest-job: SKIPPED — job ${firstJobId} passed the status check, but none of the ${pipelines.length} most-recent ` +
+                'pipelines had a job carrying artifacts_file, so the artifacts_file / artifacts_expire_at shape ' +
+                'was NOT exercised live this run (see standsFor).',
+            ],
+          };
         }
         return {
           evidence: null,

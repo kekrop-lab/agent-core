@@ -187,3 +187,51 @@ The result lists `derived` (each value and its source), `zeroedSeqs`, `notes`, `
 
 When the project's release configuration records `adoption-notes` in `releasePlan.notApplicable` (the signal `release_plan` reports as `not-applicable`), `adoptionEntryText` may be omitted. An omitted value is stored as a fixed not-applicable marker, distinct from `null` (nobody answered); a supplied value is still accepted and stored as given.
 A project that does not record that entry keeps the argument required: a missing `adoptionEntryText` is refused as in MCPT-34. `followUpsText` stays required in every project.
+
+### MCPT-36 — `job_artifact_get` downloads a CI job's artifacts to local disk for every role and returns only paths and sizes
+- **kind:** req
+- **depends:** MCPT-37, MCPT-38
+
+A tool on every role's server; it is read-only toward GitLab and writes only local files. Input `jobId`, a positive integer (else refused), and an optional `path`. The job is looked up on the pinned project only; a job of any other project is "job not found".
+The result lists each written file's local path and byte size and never the file's content; the agent reads the file with its own tools. Nothing is returned inline whatever the size.
+
+### MCPT-37 — `job_artifact_get` with `path` streams one artifact file and without `path` unpacks the whole archive
+- **kind:** req
+
+With `path`: `GET /jobs/:id/artifacts/*path` is streamed to `temp_md/artifacts/<jobId>/<path>`, and the result carries that one file. A `path` that is absolute, has a `..` segment, has a drive letter or resolves outside `temp_md/artifacts/<jobId>/` is refused as an unsafe path before any request.
+Without `path`: `GET /jobs/:id/artifacts` (the zip) is streamed to disk, then unpacked into `temp_md/artifacts/<jobId>/`; the result lists every file written. A download is never buffered whole in memory.
+The download follows at most 5 redirects (GitLab hands artifacts to object storage) and sends the token only to the origin the call started at. A malformed redirect `Location`, one that is not http(s), more than 5 redirects, a stalled body that times out and a connection dropped mid-body each end the call as a refusal carrying that error text, and the partial file is removed. Any other non-2xx answer to the download is refused under the rule `download-failed` with GitLab's status.
+
+### MCPT-38 — `job_artifact_get` writes under `temp_md/artifacts/<jobId>/` of the server's launch directory and a repeat call overwrites
+- **kind:** req
+- **depends:** MCP-ID-4
+
+The destination is resolved against the directory the server was launched from, the same resolution as MCP-ID-4: the worktree root for a dispatched role, the main checkout for the Architect. A repeat call for the same job replaces the files it writes and leaves no stale copy of them.
+
+### MCPT-39 — `job_artifact_get` unpacks zips with an in-house reader that accepts stored and deflate entries only
+- **kind:** req
+
+The reader uses only Node's built-in `zlib`: no npm dependency and no system `unzip` or `tar`. It accepts stored and deflate entries. Any other entry (encrypted, an unsupported compression method, a zip64 structure the reader does not support, or a symbolic link) is refused under the rule `unsupported-entry` naming the entry and the reason. An archive that is not a readable zip (no end-of-central-directory record, a truncated or malformed record, a bad local header, data past the end of the file, or an entry that inflates to a size other than the one it declares) is refused under the rule `archive-unreadable`.
+
+### MCPT-40 — `job_artifact_get` refuses an archive entry whose path leaves the destination or collides with another and writes nothing from that archive
+- **kind:** req
+
+Every entry path is checked before any entry is written. An absolute path, a `..` segment, a drive letter or a path that resolves outside `temp_md/artifacts/<jobId>/` is refused (zip-slip) naming the entry. The refusal is of the whole archive: no file from it is written.
+A collision is refused the same way, before anything is written, under the rule `conflicting-entry` naming the entry: two entries with the same name, a path used as both a file and a directory, a directory where a file goes, or a file where a directory goes (also against what already exists on disk). In `path` mode a `path` that is an existing directory is refused likewise, before any request.
+A filesystem failure while writing (for example a permission error) is refused under the rule `write-failed` naming the error code and the system call; the files and directories this call created are removed, and a file it was about to replace keeps its old content.
+
+### MCPT-41 — `job_artifact_get` refuses an archive whose inflated bytes exceed 1 GB
+- **kind:** req
+
+The total is counted from the bytes actually inflated, never from the sizes the archive declares. When it passes the cap (1 GB) the call is refused naming the size cap, and the unpacking stops.
+
+### MCPT-42 — `job_artifact_get` removes `temp_md/artifacts/<jobId>/` directories older than 7 days at the start of every call
+- **kind:** req
+
+Before it does anything else, each call removes the job directories directly under `temp_md/artifacts/` whose mtime is older than 7 days; a younger one is kept. It never removes or touches anything outside `temp_md/artifacts/`.
+
+### MCPT-43 — `job_artifact_get` names the cause of every refusal
+- **kind:** req
+- **depends:** MCPT-37, MCPT-39, MCPT-40
+
+Each cause is its own refusal, and the refusal names its rule: `job-not-found` (on the pinned project), `no-artifacts`, `artifacts-expired`, `path-not-in-archive`, `size-cap-exceeded`, `unsafe-entry-path`, `unsupported-entry`, `archive-unreadable`, `conflicting-entry`, `write-failed` and `download-failed` (the last four and the transport failures: MCPT-37, MCPT-39, MCPT-40). A download that fails in transport is refused with its error text and no rule. A refusal is a tool result carrying the cause, not a transport error.

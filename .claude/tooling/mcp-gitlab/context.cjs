@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/context.cjs — small shared helper the branches/tags/pipelines/
  * milestones/label-events tool modules (#257, child of the mcp-gitlab
@@ -306,6 +306,13 @@ async function asToolResult(fn) {
   }
 }
 
+// Shared by the DevOps-reachable variable tools (variable_list, variable_set).
+const DEVOPS_PERMISSION_FLOOR_HINT =
+  'GitLab returned a bare 403 naming no reason. On the DevOps server that means the DevOps identity is not a ' +
+  'project Maintainer: CI/CD variables need a project role above Developer, and the DevOps identity must be ' +
+  'a project Maintainer. Ask the Architect to have its project member role raised; never use another ' +
+  'role\'s PAT to work around this.';
+
 /**
  * Wraps a handler BODY (not the whole `asToolResult` call — see the three
  * `variable-*.cjs` modules for the call shape) so a bare 403 from GitLab is
@@ -321,14 +328,25 @@ async function asToolResult(fn) {
  * never a blanket reinterpretation of what 403 means everywhere in this
  * server. See `tests/mcp-gitlab-missing-ops.test.sh` for the case proving a
  * non-403 error passes through with no rewrite at all.
+ *
+ * @param {Function} fn the handler body.
+ * @param {string} hint appended to a bare 403 on every role's server.
+ * @param {string} [devopsHint] replaces `hint` only when MCP_GITLAB_ROLE is
+ *   `devops` (#899): that identity is a project Maintainer, so a 403 there
+ *   means its member role was never raised. Non-403 errors are untouched.
  */
-function withPermissionFloorHint(fn, hint) {
+function withPermissionFloorHint(fn, hint, devopsHint) {
   return async () => {
     try {
       return await fn();
     } catch (e) {
       if (e instanceof gitlab.GitlabRequestError && e.statusCode === 403) {
-        throw new gitlab.GitlabRequestError(`${e.message} — ${hint}`, { statusCode: e.statusCode });
+        // On the DevOps server (#899) the identity is provisioned as a
+        // project Maintainer, so a bare 403 there means its member role was
+        // never raised; "escalate to whoever holds Maintainer+" would send
+        // the reader in a circle, hence the role-specific text.
+        const chosen = devopsHint && process.env.MCP_GITLAB_ROLE === 'devops' ? devopsHint : hint;
+        throw new gitlab.GitlabRequestError(`${e.message} — ${chosen}`, { statusCode: e.statusCode });
       }
       throw e;
     }
@@ -344,6 +362,7 @@ module.exports = {
   refusedResult,
   asToolResult,
   withPermissionFloorHint,
+  DEVOPS_PERMISSION_FLOOR_HINT,
   loadAndCacheProjectConfig,
   getProjectConfig,
   getProjectConfigRepoPath,

@@ -1,7 +1,11 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
- * glab-identity guard — a PreToolUse hook on the Bash tool. It denies a
+ * glab-identity guard — a PreToolUse hook on the Bash and PowerShell tools
+ * (PowerShell since #903, see "PowerShell calls" at `mainPowerShell()` below:
+ * the token is a `$env:GITLAB_TOKEN = ...` statement earlier in the call, and
+ * a PowerShell command the shared tokenizer cannot analyse is DENIED, where the
+ * Bash path fails open). It denies a
  * `glab` invocation whose command string carries no inline `GITLAB_TOKEN`.
  * As of #283 no agent-def mandates a `glab` invocation at all (agents use
  * the MCP tools exclusively); this guard now enforces the discipline for
@@ -373,6 +377,83 @@ function commandNeedsDenial(commandText, depth) {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// PowerShell calls (#903). A `glab` the shared PowerShell tokenizer resolves
+// (`glab`, `& glab`, `Start-Process glab`, `glab.exe`) needs a
+// `$env:GITLAB_TOKEN = ...` statement earlier in the same call - PowerShell has
+// no per-command `NAME=value` prefix, so this is the counterpart of
+// `export GITLAB_TOKEN=...`. As in Bash, only the syntactic presence of the
+// assignment counts (its value may be computed, e.g. from a file), and the same
+// three arguments need no token. A command the tokenizer cannot analyse, a
+// missing shared module and any error on this path are DENIED - the opposite
+// of the Bash path's fail-open.
+// ---------------------------------------------------------------------------
+
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of glab-identity) failed to load, and a PowerShell call is refused when it ' +
+  'cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+const PS_NO_TOKEN_MESSAGE =
+  '**Blocked: `glab` call with no inline `GITLAB_TOKEN`.** In PowerShell, set the token with a ' +
+  '`$env:GITLAB_TOKEN = ...` statement earlier in the SAME call, before the `glab` command (env vars do ' +
+  'not persist across separate tool calls, and without it the call silently succeeds under the ambient ' +
+  'shared `glab` config, misattributing the mutation). Token-free forms that never reach the API — ' +
+  '`glab --version`, `glab --help`/`-h`, `glab config get ...` — are allowed without one; nothing else is.';
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/** Returns false (allow), 'match', 'bound', or `{ unanalysable: reason }`. */
+function powershellNeedsDenial(psGuard, commandText) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  for (let i = 0; i < analysis.commands.length; i++) {
+    const cmd = analysis.commands[i];
+    if (cmd.base !== 'glab') continue;
+    const args = cmd.args;
+    const allowedWithoutToken =
+      args[0] === '--version' || args[0] === '--help' || args[0] === '-h' || (args[0] === 'config' && args[1] === 'get');
+    if (allowedWithoutToken) continue;
+    const tokenSet = analysis.assignments.some((a) => a.at <= i && /^env:GITLAB_TOKEN$/i.test(a.name));
+    if (!tokenSet) return 'match';
+  }
+  // A `bash -c` string inside the PowerShell text: the Bash pipeline (it does
+  // not see a token set by the PowerShell statements, the safe direction).
+  for (const nested of analysis.nested) {
+    if (!shellTokenize) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
+    const verdict = commandNeedsDenial(nested.command, 1);
+    if (verdict) return verdict;
+  }
+  return false;
+}
+
+function mainPowerShell(input, command) {
+  const psGuard = loadPowershellGuard();
+  if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  let verdict;
+  try {
+    verdict = powershellNeedsDenial(psGuard, command);
+  } catch {
+    verdict = { unanalysable: 'internal error' };
+  }
+  if (!verdict) return allow();
+  if (typeof verdict === 'object') {
+    return deny(
+      psGuard.unanalysableMessage('glab-identity', 'a `glab` call and the token it runs with', verdict.unanalysable),
+      'powershell-unanalysable',
+      input,
+    );
+  }
+  if (verdict === 'bound') return deny(RECURSION_BOUND_DENY_MESSAGE, 'recursion-bound', input);
+  return deny(PS_NO_TOKEN_MESSAGE, 'inline-token-missing', input);
+}
+
 function main() {
   let input;
   try {
@@ -381,8 +462,13 @@ function main() {
     return allow();
   }
 
+  // The tool name is not filtered here for Bash (the hook is wired on the
+  // shell tools only); a PowerShell payload takes its own path.
+  const toolName = input && input.tool_name;
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  if (typeof toolName === 'string' && toolName.toLowerCase() === 'powershell') return mainPowerShell(input, command);
 
   // The shared tokenizer failed to load at require time — fail open rather
   // than crash (see the header comment and #204's scope point 3).

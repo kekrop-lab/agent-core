@@ -1,7 +1,7 @@
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * tools/variable-list.cjs — `variable_list` (#288). Lists this project's
- * CI/CD variables. ARCHITECT-ONLY (see the file-header rationale this Task's
+ * CI/CD variables. Served to the Architect and DevOps, project variables only (see the file-header rationale this Task's
  * three variable-* modules share, restated once here and cross-referenced by
  * the other two): the release path needs these operations, and a bare 403
  * with no reason named is a documented trap on this instance:
@@ -23,12 +23,7 @@
  * may only have wanted to confirm a key's existence or its `protected`/
  * `masked` flags.
  *
- * DELETION IS OUT OF SCOPE FOR THIS WHOLE FAMILY (#288's own Task text: "Scope:
- * list, get, and set"). No `variable_delete` tool exists, and none is
- * planned by this Task — recorded here, in the module's own comment, rather
- * than left as a silent absence (the exact failure mode #288 exists to end).
- * A future Task that genuinely needs it is a fresh, deliberate decision, not
- * an oversight this comment failed to flag.
+ * Deletion is the separate `variable_delete` tool (tools/variable-delete.cjs).
  *
  * PAGINATION (#330): used to be a hardcoded `per_page: 100` with no loop
  * past it — a project with more than 100 CI/CD variables silently lost the
@@ -72,7 +67,7 @@ module.exports = {
   name: 'variable_list',
   description:
     'Lists this project\'s CI/CD variables — key, type, protected/masked/raw flags, environment scope, ' +
-    'description. Values are deliberately omitted (use variable_get for one named key). Architect-only.',
+    'description. Values are deliberately omitted (project variables only; Architect and DevOps). Architect: variable_get reads one value.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -94,7 +89,7 @@ module.exports = {
         if (args && Number.isInteger(args.maxPages) && args.maxPages > 0) opts.maxPages = args.maxPages;
         const list = await restPaginated(client, ctxLib.projectPath(projectId, '/variables'), undefined, opts);
         return ctxLib.textResult({ variables: list.map(shapeVariable) });
-      }, PERMISSION_FLOOR_HINT),
+      }, PERMISSION_FLOOR_HINT, ctxLib.DEVOPS_PERMISSION_FLOOR_HINT),
     );
   },
 };

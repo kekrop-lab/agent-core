@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by
@@ -160,7 +160,11 @@ per-role = one PAT file and one GitLab user per role. Both are permanent, legiti
 The **Architect** is not dispatched as a sub-agent (there is no `agents/architect.md`); the interactive
 session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/architect.pat`.
 
-* Project role each user needs: `<Developer (30) for execution roles, Maintainer (40) for the Architect>`
+* Project role each user needs: `<Developer (30) for every execution role except DevOps, Maintainer (40) for DevOps, Owner (50) or Maintainer (40) for the Architect>`
+  (DevOps administers the project's CI/CD variables: it lists and sets them and never reads a value.)
+* Default-branch push rule: `<the default branch's protected rule allows push to "No one" — verified, with the date>`.
+  This is the precondition for the DevOps Maintainer: a change reaches the default branch only through a
+  merge request, so a Maintainer token used outside the MCP server cannot push to it directly.
 * Token scopes: `api` + `write_repository`
 * Token rotation: `<who rotates, on what cadence, and how a rotation is verified — or an honest "none">`
 * `.claude/secrets/` is git-ignored: `<verified — before the first git add .claude>`

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW
@@ -405,8 +405,8 @@ const WRITE_PERMISSION_DENIED_RE = /permission|not authorized|access denied/i;
 module.exports = {
   name: 'sibling_issue_create',
   description:
-    'Architect-only: creates a NEW Issue in a DIFFERENT project\'s tracker — the one cross-project write ' +
-    'workflow.md §7 grants. Target named by full path (e.g. "group/subgroup/project"); "kind" is a required ' +
+    'Architect-only: creates a NEW Issue in a DIFFERENT project\'s tracker — the first of the two cross-project ' +
+    'exceptions (the second is the opt-in group_variable_* tools, ancestor groups only). Target named by full path (e.g. "group/subgroup/project"); "kind" is a required ' +
     'argument from the portable set; repo::* is read from the target project\'s own committed ".mcp.json" ' +
     'declaration (MCP_GITLAB_REPO_LABEL), never inferred from its label listing and never supplied as an ' +
     'argument (refused on no declaration, disagreeing declarations, or a value absent from the target\'s own ' +

@@ -226,13 +226,16 @@
 #  10. mr_label_verify (#270): happy path — one PUT against the merge
 #      request, add_labels only.
 #  11. status_transition's Issue-intake language-block gate (#323):
-#      non-English project + no block refused on BOTH legal edges out of
-#      issue::backlog, with the refusal naming its own rule and
-#      work_item_update; non-English project + block present allowed;
+#      non-English project + no block refused on the ONE status_transition edge
+#      out of issue::backlog that still reaches the gate (-> issue::planned),
+#      with the refusal naming its own rule and work_item_update (since #915 the
+#      -> issue::resolved edge is refused earlier by MCP-STAT-17: the
+#      stat17-before-language-gate cases pin that ordering, not the gate); non-English project + block present allowed;
 #      English project allowed with no block, through all three fallback
-#      paths (no agent_config.md, empty key, unrecognized value); the gate
-#      is scoped to leaving issue::backlog only (ungated once past it); a
-#      Task's own status::* is never gated by this at all. Rework r1: an
+#      paths (no agent_config.md, empty key, unrecognized value); the gate's
+#      entry-state scoping branch is unreachable via status_transition since
+#      #915 (issue::planned has no remaining exit), so no scoping case remains;
+#      a Task's own status::* is never gated by this at all. Rework r1: an
 #      en-US regional English subtag is allowed, and a plausible-but-fake
 #      language token (zz) is refused (a documented, deliberate departure
 #      from manifesto.md §0). Rework r2: two real locale shapes the r1
@@ -255,6 +258,8 @@
 #   MCP-STAT-3 — a new round closes an open window, report written before the label
 #   MCP-STAT-4 — handoff_signal adds exactly one signal label
 #   MCP-STAT-5 — handoff_accept removes the label and advances in one request
+#   MCP-STAT-17 — status_transition refuses the target issue::resolved on an Issue and names item_close
+#   MCP-WI-19 — item_close on an open Issue already at issue::resolved closes it with no label write
 #   MCPT-9  - item_block adds the blocked label (idempotent, refuses a bad or unknown iid)
 #   MCPT-10 - item_unblock removes blocked only when every internal dependency is closed
 #   MCPT-11 - item_reopen reopens a closed Task or Issue at a legal status in one request
@@ -632,7 +637,14 @@ seed(64, 'Task', 'item_reopen: still open', ['kind::chore', 'status::impl', 'rep
 // close, unlike a Task's removal-only terminal step — these fixtures prove
 // that distinct shape end-to-end, not merely that policy.cjs's graph agrees
 // with itself offline.
-seed(65, 'Issue', 'item_close: Issue already resolved (terminal, no legal edge)', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
+seed(65, 'Issue', 'item_close: open Issue already at issue::resolved (MCP-WI-19)', ['kind::chore', 'issue::resolved', 'repo::agent-core']);
+// Task #915 fixtures: status_transition to issue::resolved is refused from each entry state
+// (MCP-STAT-17); item_close still closes from planned (MCP-WI-19 regression; backlog is fixture 62);
+// one more backlog Issue keeps the status_transition single-PUT coupling case alive on a legal edge.
+seed(950, 'Issue', 'status_transition to issue::resolved refused from backlog (MCP-STAT-17)', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(951, 'Issue', 'status_transition to issue::resolved refused from planned (MCP-STAT-17)', ['kind::chore', 'issue::planned', 'repo::agent-core']);
+seed(952, 'Issue', 'item_close from planned adds issue::resolved (MCP-WI-19 regression)', ['kind::chore', 'issue::planned', 'repo::agent-core']);
+seed(953, 'Issue', 'status_transition coupling: backlog to planned', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
 
 // item_close handoff::done sweep fixture (#302 gap 2): a Task closed while
 // still carrying handoff::done (the state #300 actually hit) must have it
@@ -1348,14 +1360,30 @@ async function main() {
   // 2. status_transition: single-request coupling.
   // =====================================================================
   requestLog.length = 0;
-  const couplingRes = await statusTransition.handler({ iid: 50, to: 'issue::resolved' });
+  const couplingRes = await statusTransition.handler({ iid: 953, to: 'issue::planned' });
   assertTrue('coupling-status-transition-ok', couplingRes.isError === false, JSON.stringify(couplingRes));
-  const couplingPuts = requestsMatching('PUT', /\/issues\/50$/);
+  const couplingPuts = requestsMatching('PUT', /\/issues\/953$/);
   assertEq('coupling-status-transition-exactly-one-put', couplingPuts.length, 1);
   if (couplingPuts.length === 1) {
     const b = couplingPuts[0].body;
-    assertEq('coupling-status-transition-add-labels', b.add_labels, 'issue::resolved');
-    assertEq('coupling-status-transition-remove-labels', b.remove_labels, 'issue::planned');
+    assertEq('coupling-status-transition-add-labels', b.add_labels, 'issue::planned');
+    assertEq('coupling-status-transition-remove-labels', b.remove_labels, 'issue::backlog');
+  }
+
+  // MCP-STAT-17: the target issue::resolved is refused on an Issue from backlog and from planned,
+  // no label write, and the refusal names item_close.
+  const stat17Cases = [
+    { iid: 950, from: 'issue::backlog' },
+    { iid: 951, from: 'issue::planned' },
+  ];
+  for (const c of stat17Cases) {
+    requestLog.length = 0;
+    const refused = await statusTransition.handler({ iid: c.iid, to: 'issue::resolved' });
+    assertTrue('stat17-refused-from-' + c.from, refused.isError === true, JSON.stringify(refused));
+    assertTrue('stat17-names-item_close-from-' + c.from, /item_close/.test(textOf(refused)), textOf(refused));
+    assertEq('stat17-no-write-from-' + c.from, requestLog.filter((r) => r.method === 'PUT').length, 0);
+    assertTrue('stat17-labels-untouched-from-' + c.from, items.get(c.iid).labels.has(c.from) && !items.get(c.iid).labels.has('issue::resolved'), Array.from(items.get(c.iid).labels).join(','));
+    assertTrue('stat17-still-open-from-' + c.from, items.get(c.iid).state === 'opened', items.get(c.iid).state);
   }
 
   // =====================================================================
@@ -2470,13 +2498,32 @@ async function main() {
   assertTrue('item-close-issue-resolved-added', items.get(62).labels.has('issue::resolved'), Array.from(items.get(62).labels).join(','));
   assertTrue('item-close-issue-backlog-gone', !items.get(62).labels.has('issue::backlog'), Array.from(items.get(62).labels).join(','));
 
-  // item_close: refused on an Issue already carrying issue::resolved —
-  // ISSUE_GRAPH has no legal edge FROM its own terminal state, so this
-  // refuses exactly like an illegal Task transition would, nothing mutated.
+  // MCP-WI-19: item_close on an open Issue already carrying issue::resolved closes it; the label
+  // step is a no-op (one PUT, state_event close only, no add_labels, no remove_labels).
   requestLog.length = 0;
   const closeIssueTerminal = await itemClose.handler({ iid: 65 });
-  assertTrue('item-close-issue-terminal-refused', closeIssueTerminal.isError === true, JSON.stringify(closeIssueTerminal));
-  assertEq('item-close-issue-terminal-no-put-sent', requestsMatching('PUT', /\/issues\/65$/).length, 0);
+  assertTrue('item-close-issue-resolved-ok', closeIssueTerminal.isError === false, JSON.stringify(closeIssueTerminal));
+  const closeResolvedPuts = requestsMatching('PUT', /\/issues\/65$/);
+  assertEq('item-close-issue-resolved-exactly-one-put', closeResolvedPuts.length, 1);
+  if (closeResolvedPuts.length === 1) {
+    assertEq('item-close-issue-resolved-state-event', closeResolvedPuts[0].body.state_event, 'close');
+    assertTrue('item-close-issue-resolved-no-label-write', closeResolvedPuts[0].body.add_labels === undefined && closeResolvedPuts[0].body.remove_labels === undefined, JSON.stringify(closeResolvedPuts[0].body));
+  }
+  assertTrue('item-close-issue-resolved-now-closed', items.get(65).state === 'closed', items.get(65).state);
+  assertTrue('item-close-issue-resolved-label-kept', items.get(65).labels.has('issue::resolved'), Array.from(items.get(65).labels).join(','));
+
+  // MCP-WI-19 regression: from issue::planned the close still adds issue::resolved and removes
+  // issue::planned in the one PUT (issue::backlog is covered by the happy path above).
+  requestLog.length = 0;
+  const closeFromPlanned = await itemClose.handler({ iid: 952 });
+  assertTrue('item-close-issue-planned-ok', closeFromPlanned.isError === false, JSON.stringify(closeFromPlanned));
+  const closePlannedPuts = requestsMatching('PUT', /\/issues\/952$/);
+  assertEq('item-close-issue-planned-exactly-one-put', closePlannedPuts.length, 1);
+  if (closePlannedPuts.length === 1) {
+    assertEq('item-close-issue-planned-add-labels', closePlannedPuts[0].body.add_labels, 'issue::resolved');
+    assertEq('item-close-issue-planned-remove-labels', closePlannedPuts[0].body.remove_labels, 'issue::planned');
+    assertEq('item-close-issue-planned-state-event', closePlannedPuts[0].body.state_event, 'close');
+  }
 
   // =====================================================================
   // 8a. item_close (#468): Parent-Issue Closure Sweep — the DETECTION half
@@ -2709,9 +2756,11 @@ async function main() {
   const UNRECOGNIZED_AGENT_CONFIG = path.join(workDir, 'agent-config-unrecognized.md');
   fs.writeFileSync(UNRECOGNIZED_AGENT_CONFIG, '    communication_language: bananas123\n', 'utf8');
 
-  // 11a. Non-English project, no block: refused on BOTH legal edges out of
-  // issue::backlog — and the refusal names its own rule. A refused call
-  // never mutates the item, so the same fixture is reused for both edges.
+  // 11a. Non-English project, no block: refused on the edge out of
+  // issue::backlog that still reaches the gate (-> issue::planned), and the
+  // refusal names its own rule. Since #915 the other edge (-> issue::resolved)
+  // is refused earlier by MCP-STAT-17; that ordering is the stat17-before-
+  // language-gate case right below, which does NOT exercise the gate.
   process.env.MCP_GITLAB_AGENT_CONFIG = RU_AGENT_CONFIG;
   requestLog.length = 0;
   const gateNoBlockToPlanned = await statusTransition.handler({ iid: 90, to: 'issue::planned' });
@@ -2731,8 +2780,10 @@ async function main() {
 
   requestLog.length = 0;
   const gateNoBlockToResolved = await statusTransition.handler({ iid: 90, to: 'issue::resolved' });
-  assertTrue('language-gate-no-block-to-resolved-refused', gateNoBlockToResolved.isError === true, JSON.stringify(gateNoBlockToResolved));
-  assertEq('language-gate-no-block-to-resolved-no-put-sent', requestsMatching('PUT', /\/issues\/90$/).length, 0);
+  // Since #915 the target issue::resolved is refused outright (MCP-STAT-17), before the language gate.
+  assertTrue('stat17-before-language-gate-backlog-refused', gateNoBlockToResolved.isError === true && /item_close/.test(textOf(gateNoBlockToResolved)), JSON.stringify(gateNoBlockToResolved));
+  assertTrue('stat17-before-language-gate-backlog-not-language-gate', !/issue-intake-language-block/.test(textOf(gateNoBlockToResolved)), textOf(gateNoBlockToResolved));
+  assertEq('stat17-before-language-gate-backlog-no-put-sent', requestsMatching('PUT', /\/issues\/90$/).length, 0);
 
   // 11b. Non-English project, block already present: allowed, one PUT.
   requestLog.length = 0;
@@ -2760,14 +2811,19 @@ async function main() {
   assertTrue('language-gate-english-unrecognized-ok', gateEnglishUnrecognized.isError === false, JSON.stringify(gateEnglishUnrecognized));
   assertEq('language-gate-english-unrecognized-exactly-one-put', requestsMatching('PUT', /\/issues\/98$/).length, 1);
 
-  // 11d. Non-English project, no block, but already PAST the entry state
-  // (issue::planned) — the gate is scoped to leaving issue::backlog only;
-  // it must not fire here.
+  // 11d. Non-English project, no block, past the entry state (issue::planned).
+  // Since #915 this is NOT a scoping check any more: planned has no remaining
+  // status_transition exit, so the gate's entry-state scoping branch is
+  // unreachable through the handler. The case only pins the MCP-STAT-17
+  // refusal ordering (before the gate).
   process.env.MCP_GITLAB_AGENT_CONFIG = RU_AGENT_CONFIG;
   requestLog.length = 0;
+  // issue::planned has only the edge into issue::resolved, which status_transition refuses since #915
+  // (MCP-STAT-17): the refusal must be that rule's (names item_close), never the language gate's.
   const gatePastEntryState = await statusTransition.handler({ iid: 99, to: 'issue::resolved' });
-  assertTrue('language-gate-past-entry-state-ok', gatePastEntryState.isError === false, JSON.stringify(gatePastEntryState));
-  assertEq('language-gate-past-entry-state-exactly-one-put', requestsMatching('PUT', /\/issues\/99$/).length, 1);
+  assertTrue('stat17-before-language-gate-planned-refused', gatePastEntryState.isError === true && /item_close/.test(textOf(gatePastEntryState)), JSON.stringify(gatePastEntryState));
+  assertTrue('stat17-before-language-gate-planned-not-language-gate', !/issue-intake-language-block/.test(textOf(gatePastEntryState)), textOf(gatePastEntryState));
+  assertEq('stat17-before-language-gate-planned-no-put-sent', requestsMatching('PUT', /\/issues\/99$/).length, 0);
 
   // 11e. Non-English project, Task's own status::* is never gated.
   requestLog.length = 0;
@@ -2929,8 +2985,10 @@ async function main() {
       '(the latter forced AFTER the child\'s own close PUT already succeeded) are reported distinctly, ' +
       'each leaving the Task\'s own closed:true intact, ' +
       'mr_label_verify happy path and add-only refusal, status_transition\'s Issue-intake ' +
-      'language-block gate (#323) on both edges out of issue::backlog, allowed with a block or in an English ' +
-      'project (all three fallback paths), scoped to the entry state only, and never gating a Task; rework r1 ' +
+      'language-block gate (#323) on its one reachable edge out of issue::backlog (-> issue::planned; since #915 the ' +
+      '-> issue::resolved edge is refused earlier by MCP-STAT-17, pinned by the stat17-before-language-gate cases, and the ' +
+      'entry-state scoping branch is unreachable via status_transition), allowed with a block or in an English ' +
+      'project (all three fallback paths), and never gating a Task; rework r1 ' +
       '(#323): an en-US regional English subtag is allowed and a plausible-but-non-existent language token ' +
       '(zz) is refused, pinning language-config.cjs\'s documented departure from manifesto.md §0; rework r2 ' +
       '(#323): ru_RU (POSIX underscore locale notation) and zh-Hans-CN (three-part BCP-47 language+script+' +

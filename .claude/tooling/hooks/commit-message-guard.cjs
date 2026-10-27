@@ -1,7 +1,11 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
- * commit-message-guard — a PreToolUse hook on the Bash tool (#276). It
+ * commit-message-guard — a PreToolUse hook on the Bash and PowerShell tools
+ * (#276; PowerShell since #903: the same message rules on the commands the
+ * shared PowerShell tokenizer resolves to `git commit`, through
+ * `./powershell-guard.cjs`; a PowerShell command it cannot analyse is DENIED,
+ * where the Bash path below fails open). It
  * denies a `git commit` invocation whose statically-known new message text
  * carries a closing-keyword reference next to an item reference ("Closes
  * #N", "Fixes #N", "Resolves #N", "Implements #N", ...), catching the
@@ -878,7 +882,13 @@ const WRITE_TO_FILE_FIX =
   'remove it after the commit, e.g. ' +
   '`m=$(mktemp); printf \'%s\\n\' \'Subject\' > "$m"; git commit -F "$m"; rm -f "$m"`.';
 
-function nonLatinDenyMessage(hit, source) {
+// The PowerShell tool's own answer (#903): the Bash example above does not run
+// there, and a here-string is exactly what the PowerShell caller reached for.
+const PS_WRITE_TO_FILE_FIX =
+  'Write the commit message in English to a file outside every worktree (the OS temp directory) with the ' +
+  '`Write` tool, run `git commit -F <file>`, then remove the file after the commit.';
+
+function nonLatinDenyMessage(hit, source, fix = WRITE_TO_FILE_FIX) {
   const where =
     source === 'file'
       ? 'the message file passed via `-F`/`--file`'
@@ -889,7 +899,7 @@ function nonLatinDenyMessage(hit, source) {
     '**Blocked: `git commit` message is not English.** Commit messages are English-only ' +
     '(project language contract); found a non-Latin-script letter ' + hit.char + ' (' + hit.codePoint +
     ') on line ' + hit.line + ' of ' + where + ': ' + hit.lineText.trim() + '. Punctuation such as an ' +
-    'em-dash is fine; only letters of another script are refused. ' + WRITE_TO_FILE_FIX
+    'em-dash is fine; only letters of another script are refused. ' + fix
   );
 }
 
@@ -898,9 +908,18 @@ const HERE_STRING_DENY_MESSAGE =
   'Through the POSIX Bash tool the here-string markers are not interpreted and the commit gets a wrong ' +
   'subject (a literal `@` line). ' + WRITE_TO_FILE_FIX;
 
+const PS_HERE_STRING_DENY_MESSAGE =
+  '**Blocked: `git commit` message passed as a PowerShell here-string (an @-quote block).** ' +
+  'This project refuses a here-string as a commit message on every shell; a commit message goes in a file. ' +
+  PS_WRITE_TO_FILE_FIX;
+
 const STDIN_FILE_DENY_MESSAGE =
   '**Blocked: `git commit -F -` (message from stdin).** The form fails in this environment and this ' +
   'check cannot see what would be piped in. ' + WRITE_TO_FILE_FIX;
+
+const PS_STDIN_FILE_DENY_MESSAGE =
+  '**Blocked: `git commit -F -` (message from stdin).** This check cannot see what would be piped in. ' +
+  PS_WRITE_TO_FILE_FIX;
 
 // A here-string value as the tokenizer leaves it: opens with `@` and ends
 // with `@`, each separated from the body by a line break.
@@ -1075,6 +1094,68 @@ function collectGitCommitMessages(commandText, depth, outMessages) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// PowerShell calls (#903). The same message rules as the Bash path, on the
+// `git commit` commands the shared PowerShell tokenizer resolves (`git`,
+// `& git`, `Start-Process git`, `git.exe`); `-m` text arrives with PowerShell
+// quoting already resolved (single quotes, double quotes, backtick escapes).
+// A command the tokenizer cannot analyse, a missing shared module and any
+// error on this path are DENIED - the opposite of the Bash path's fail-open.
+// ---------------------------------------------------------------------------
+
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of commit-message-guard) failed to load, and a PowerShell call is refused when ' +
+  'it cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+// A PowerShell here-string in the SOURCE text of a word: `@'` or `@"` and a line
+// break, at the word start or after the glue that can precede it (`--message=`,
+// `(`, an array comma, `:`), so `--message=@'`, `-m (@'` and an element of an
+// `-ArgumentList` array are all seen.
+const HERE_STRING_SOURCE_RE = /(^|[=(,:\s])@['"‘’“”][ \t]*\r?\n/;
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collects the message fragments of every `git commit` in a PowerShell
+ * command into `outMessages`. Returns null, or `{ message }` for an unanalysable-command deny.
+ */
+function collectPowerShellMessages(psGuard, commandText, outMessages) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) {
+    return {
+      message: psGuard.unanalysableMessage('commit-message-guard', 'a `git commit` message with a closing keyword, a non-Latin letter, a here-string or a stdin source', analysis.reason),
+    };
+  }
+  for (const cmd of analysis.commands) {
+    if (cmd.base !== 'git') continue;
+    const commitArgs = findCommitArgs(cmd.args);
+    if (commitArgs === null) continue;
+    // The tokenizer returns a here-string's BODY; its markers survive only in the source words.
+    if (cmd.raw.some((w) => HERE_STRING_SOURCE_RE.test(w))) outMessages.push({ source: 'here-string', value: null });
+    for (const frag of collectMessageFragments(commitArgs)) outMessages.push(frag);
+  }
+  // A `bash -c` string inside the PowerShell text: the Bash pipeline.
+  for (const nested of analysis.nested) {
+    if (!shellTokenize || !commandResolve) {
+      return {
+        message: psGuard.unanalysableMessage('commit-message-guard', 'a `git commit` message', 'a nested shell string and the Bash tokenizer is missing'),
+      };
+    }
+    collectGitCommitMessages(nested.command, 1, outMessages);
+  }
+  return null;
+}
+
+// Set by main() once the payload is a PowerShell call, so the last-resort catch below denies.
+let onPowerShellPath = false;
+
 function main() {
   let input;
   try {
@@ -1084,10 +1165,18 @@ function main() {
   }
 
   const toolName = input && input.tool_name;
-  if (toolName !== 'Bash') return allow();
+  const isPs = typeof toolName === 'string' && toolName.toLowerCase() === 'powershell';
+  if (toolName !== 'Bash' && !isPs) return allow();
+  onPowerShellPath = isPs;
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  let psGuard = null;
+  if (isPs) {
+    psGuard = loadPowershellGuard();
+    if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  }
 
   // #276 rework r2 — fail CLOSED, not open, when the tokenizer/resolver
   // modules are missing (see the header comment, "Module load failure —
@@ -1108,7 +1197,9 @@ function main() {
   // leaves named, not overstated. A command with no "commit" word at all,
   // even after that strip, stays allowed — this hook was never going to
   // deny it anyway, module or no module.
-  if (!shellTokenize || !commandResolve) {
+  // (The PowerShell path needs the Bash modules only for a nested `bash -c`
+  // string, which it checks itself.)
+  if (!isPs && (!shellTokenize || !commandResolve)) {
     if (/\bcommit\b/.test(stripQuotesForDegradedScan(command))) return deny(MODULE_LOAD_FAILURE_MESSAGE, 'module-load-failure', input);
     return allow();
   }
@@ -1119,7 +1210,23 @@ function main() {
     process.cwd();
 
   const allMessages = [];
-  collectGitCommitMessages(command, 0, allMessages);
+  if (isPs) {
+    let psDeny;
+    try {
+      psDeny = collectPowerShellMessages(psGuard, command, allMessages);
+    } catch {
+      // The PowerShell failure direction is deny, never the outer catch's allow.
+      psDeny = {
+        message: psGuard.unanalysableMessage('commit-message-guard', 'a `git commit` message', 'internal error'),
+      };
+    }
+    if (psDeny !== null) return deny(psDeny.message, 'powershell-unanalysable', input);
+  } else {
+    collectGitCommitMessages(command, 0, allMessages);
+  }
+  const hereStringMessage = isPs ? PS_HERE_STRING_DENY_MESSAGE : HERE_STRING_DENY_MESSAGE;
+  const stdinMessage = isPs ? PS_STDIN_FILE_DENY_MESSAGE : STDIN_FILE_DENY_MESSAGE;
+  const writeFix = isPs ? PS_WRITE_TO_FILE_FIX : WRITE_TO_FILE_FIX;
 
   // Fail CLOSED, not open: a RECURSION_BOUND_FRAGMENT means content
   // this command genuinely carries (a `-c`/`eval` string, or a substitution
@@ -1140,14 +1247,15 @@ function main() {
   // #691 — the three language/form refusals run first and need no
   // closing-keyword machinery (see the header comment).
   for (const frag of allMessages) {
-    if (frag.source === 'file' && frag.value === '-') return deny(STDIN_FILE_DENY_MESSAGE, 'stdin-message-file', input);
-    if (frag.source === 'inline' && isHereStringValue(frag.value)) return deny(HERE_STRING_DENY_MESSAGE, 'here-string-message', input);
+    if (frag.source === 'file' && frag.value === '-') return deny(stdinMessage, 'stdin-message-file', input);
+    if (frag.source === 'here-string') return deny(hereStringMessage, 'here-string-message', input);
+    if (frag.source === 'inline' && isHereStringValue(frag.value)) return deny(hereStringMessage, 'here-string-message', input);
     if (!nonLatinScript) continue;
     const msgText =
       frag.source === 'inline' || frag.source === 'heredoc' ? frag.value : readMessageFile(frag.value, cwdInput);
     if (msgText === null || msgText === undefined) continue;
     const hit = nonLatinScript.findNonLatinLetter(msgText);
-    if (hit) return deny(nonLatinDenyMessage(hit, frag.source), 'non-latin-message', input);
+    if (hit) return deny(nonLatinDenyMessage(hit, frag.source, writeFix), 'non-latin-message', input);
   }
 
   // closingKeywords missing: the closing-keyword leg alone is skipped
@@ -1183,7 +1291,15 @@ function main() {
 try {
   main();
 } catch {
-  // Fail-open on any unexpected error — same discipline as the rest of this
+  // The PowerShell path fails CLOSED (#903): an unexpected error there is a deny.
+  if (onPowerShellPath) {
+    deny(
+      '**Blocked: this PowerShell command could not be checked (internal error in commit-message-guard).** ' +
+        'Rephrase it as a plain command with literal arguments, or use the Bash tool.',
+      'powershell-unanalysable',
+    );
+  }
+  // Fail-open on any other unexpected error — same discipline as the rest of this
   // hook family: a broken guard must never block every `git commit`.
   allow();
 }

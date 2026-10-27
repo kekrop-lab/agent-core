@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * bash-host-guard — a PreToolUse hook on the Bash tool. On a Windows host
  * ONLY, it denies a `find` invocation (and, since #856, every other
@@ -423,6 +423,13 @@ function main() {
   } catch {
     return allow();
   }
+
+  // Bash only, on purpose (#903): the guard exists for Git-for-Windows' MSYS
+  // mapping of `/proc/registry*`, which a PowerShell call does not have - there
+  // `/` and `/proc` are ordinary paths of the current drive. It is wired with
+  // the matcher `Bash` and refuses to judge any other tool should it ever be
+  // pointed at one; the six other shell guards cover PowerShell.
+  if (!input || input.tool_name !== 'Bash') return allow();
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();

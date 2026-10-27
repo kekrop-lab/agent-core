@@ -11,13 +11,13 @@
     "tech-writer": 8346
   },
   "toolPayloads": {
-    "served": 127506,
-    "coder": 25990,
-    "devops": 37419,
-    "tech-writer": 25990,
-    "reviewer": 25664,
-    "qa": 25664,
-    "runner": 20165
+    "served": 128094,
+    "coder": 26508,
+    "devops": 37937,
+    "tech-writer": 26508,
+    "reviewer": 26182,
+    "qa": 26182,
+    "runner": 20683
   },
   "maxToolDescription": 2048,
   "maxHookText": 1000,

@@ -87,3 +87,9 @@ Only `kind::change` and `kind::feature` Tasks are checked. A `kind::bug` or `kin
 - **depends:** MCP-STAT-11
 
 The description the tool publishes says the result may carry `warnings` from the doc-first check and that they never block the accept.
+
+### MCP-STAT-17 — `status_transition` refuses the target `issue::resolved` on an Issue and names `item_close`
+- **kind:** req
+- **depends:** MCP-POL-3, MCP-WI-19
+
+On an Issue, a move whose target is `issue::resolved` is refused whatever the Issue's current state, with no label written. The refusal says that closing is `item_close` and names it, in the same style as the refusal of an empty target. `issue::resolved` on an open Issue is a state only `item_close` produces, and only together with the close. The issue graph itself still lists the edges into `issue::resolved`: `item_close` validates its own close against them, so the refusal belongs to `status_transition` alone.

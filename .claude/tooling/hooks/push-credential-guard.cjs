@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
- * push-credential-guard — a PreToolUse hook on the Bash tool (Task #449).
- * Denies a resolved `git push` invocation unless its own command line
+ * push-credential-guard — a PreToolUse hook on the Bash and PowerShell tools
+ * (Task #449; PowerShell since #903: the same recipe and ownership legs on the
+ * `git push` commands the shared PowerShell tokenizer resolves, through
+ * `./powershell-guard.cjs`; a PowerShell command it cannot analyse is DENIED,
+ * where the Bash path below fails open). Denies a resolved `git push` invocation unless its own command line
  * carries BOTH halves of the read-only credential-helper recipe (the one
  * its own deny message prints): a leading `-c credential.helper=`
  * reset (empty value), THEN a `-c credential.helper='!...'` entry naming a
@@ -432,6 +435,13 @@ const HEREDOC_NOTE =
   'here-doc; with no `Write` tool, create the file empty with a command that carries no push text ' +
   '(`: > path/to/file.md`), then fill it with `Edit`.';
 
+// Printed only for a refused PowerShell push (#903): the recipe above is the
+// same two `-c` entries; what changes is the quoting around the second one.
+const POWERSHELL_NOTE =
+  ' In PowerShell, write the `-c` entries as literal strings (single quotes around the whole ' +
+  '`credential.helper=!...` entry); this guard reads them after PowerShell quoting is resolved, and a ' +
+  'variable or subexpression in the entry hides the `credential.helper=!` text from it.';
+
 function missingRecipeMessage(problem, ctx, pushArgs) {
   const { resolveCmd, pushCmd } = readyToPasteCommand(pushArgs);
   return tag('missing-recipe',
@@ -455,7 +465,8 @@ function missingRecipeMessage(problem, ctx, pushArgs) {
     "`<host>[:<port>]` is the `origin` remote's own host without the scheme; if your own PAT file does " +
     "not exist, retry once with `agent.pat` in the same directory — never another role's file." +
     placeholderBranchNote(pushArgs) +
-    (ctx.inHeredoc ? HEREDOC_NOTE : '')
+    (ctx.inHeredoc ? HEREDOC_NOTE : '') +
+    (ctx.shell === 'powershell' ? POWERSHELL_NOTE : '')
   );
 }
 
@@ -736,6 +747,74 @@ function evaluateCommandString(commandText, depth, ctx) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// PowerShell calls (#903). The same recipe check and ownership leg on the
+// `git push` commands the shared PowerShell tokenizer resolves (`git`,
+// `& git`, `Start-Process git`, `git.exe`); the `-c credential.helper=`
+// entries are read after PowerShell quoting is resolved. A command the
+// tokenizer cannot analyse, a missing shared module and any error on this path
+// are DENIED - the opposite of the Bash path's fail-open.
+// ---------------------------------------------------------------------------
+
+const PS_LOAD_FAILURE_MESSAGE =
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
+  'shared PowerShell support of push-credential-guard) failed to load, and a PowerShell call is refused ' +
+  'when it cannot be analysed. Restore the file and retry, or use the Bash tool.';
+
+// PowerShell moves the working directory with cd/chdir/sl/Set-Location,
+// pushd/Push-Location, or Start-Process -WorkingDirectory: the repository a
+// push targets is then unknowable from the hook's own cwd (the ownership leg
+// fails open, as for Bash).
+const PS_CD_RE = /(^|[\s;&|(`{])(cd|chdir|sl|pushd|set-location|push-location)(\s|$)|-workingdirectory/i;
+
+function loadPowershellGuard() {
+  try {
+    return require('./powershell-guard.cjs');
+  } catch {
+    return null;
+  }
+}
+
+/** Returns null (allow), a deny message, or `{ unanalysable: reason }`. */
+function evaluatePowerShell(psGuard, commandText, ctx) {
+  const analysis = psGuard.analyse(commandText);
+  if (!analysis.ok) return { unanalysable: analysis.reason };
+  for (const cmd of analysis.commands) {
+    if (cmd.base !== 'git') continue;
+    const verdict = checkGitInvocation(cmd.args, ctx);
+    if (verdict !== null) return verdict;
+  }
+  // A `bash -c` string inside the PowerShell text: the Bash pipeline.
+  for (const nested of analysis.nested) {
+    if (!shellTokenize || !commandResolve) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
+    const verdict = evaluateCommandString(nested.command, 1, ctx);
+    if (verdict !== null) return verdict;
+  }
+  return null;
+}
+
+function mainPowerShell(input, command) {
+  const psGuard = loadPowershellGuard();
+  if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  let verdict;
+  try {
+    const ctx = { inHeredoc: false, cwd: input.cwd, cdPresent: PS_CD_RE.test(command), shell: 'powershell' };
+    verdict = evaluatePowerShell(psGuard, command, ctx);
+  } catch {
+    verdict = { unanalysable: 'internal error' };
+  }
+  if (verdict === null) return allow();
+  if (typeof verdict === 'object') {
+    return deny(
+      psGuard.unanalysableMessage('push-credential-guard', 'a `git push` without the read-only credential-helper recipe', verdict.unanalysable),
+      'powershell-unanalysable',
+      input,
+    );
+  }
+  const leg = commandResolve && verdict === commandResolve.RECURSION_BOUND_DENY_MESSAGE ? 'recursion-bound' : lastLeg;
+  return deny(verdict, leg, input);
+}
+
 function main() {
   let input;
   try {
@@ -745,10 +824,13 @@ function main() {
   }
 
   const toolName = input && input.tool_name;
-  if (toolName !== 'Bash') return allow();
+  const isPowerShell = typeof toolName === 'string' && toolName.toLowerCase() === 'powershell';
+  if (toolName !== 'Bash' && !isPowerShell) return allow();
 
   const command = input && input.tool_input && input.tool_input.command;
   if (typeof command !== 'string' || command.trim() === '') return allow();
+
+  if (isPowerShell) return mainPowerShell(input, command);
 
   // Module load failure — fails OPEN, this project's own established
   // default for this hook family; see header comment, "Fails OPEN".

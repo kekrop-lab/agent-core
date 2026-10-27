@@ -320,7 +320,7 @@ async function main() {
   assertTrue('client-has-no-token-property', !('token' in client), 'client keys: ' + Object.keys(client));
   assertTrue(
     'client-only-role-rest-graphql',
-    Object.keys(client).slice().sort().join(',') === ['graphql', 'rest', 'role'].join(','),
+    Object.keys(client).slice().sort().join(',') === ['download', 'graphql', 'rest', 'role'].join(','),
     'unexpected client shape: ' + Object.keys(client),
   );
   assertTrue(

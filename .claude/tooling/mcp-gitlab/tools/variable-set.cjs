@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * tools/variable-set.cjs — `variable_set` (#288). Create-or-update (upsert)
  * ONE CI/CD variable by key: probes with a GET first (the same
@@ -6,7 +6,7 @@
  * use, just inverted — those two REFUSE on an existing name, this one
  * UPDATES it, because "set" is meant as an idempotent upsert, not a
  * refuse-on-collision create); `POST` when the key does not exist yet,
- * `PUT` when it does. Architect-only, same rationale as the whole
+ * `PUT` when it does. Served to the Architect and DevOps, project variables only; same rationale as the whole
  * variable-* family — see `variable-list.cjs`'s own header for the shared
  * bare-403 reasoning `withPermissionFloorHint` rewrites,
  * not repeated in full here. This is the release-path operation #288 itself
@@ -56,9 +56,7 @@
  * narrower, safer assumption of the two either way, since it is a strict
  * subset of what predictStoredValue would additionally strip.
  *
- * DELETION IS OUT OF SCOPE FOR THIS WHOLE FAMILY — see `variable-list.cjs`'s
- * own header for the same note; recorded once per module rather than only
- * once anywhere, since a reader may land on any one of the three first.
+ * Deletion is the separate `variable_delete` tool (tools/variable-delete.cjs).
  */
 
 'use strict';
@@ -141,7 +139,7 @@ module.exports = {
   description:
     'Creates or updates (upsert) one CI/CD variable by key. "key" must match GitLab\'s own accepted key ' +
     'shape (refused otherwise, no network call); "value" is required and never echoed back in the result. ' +
-    'Architect-only. No deletion tool exists in this family — see this module\'s own header.',
+    'Project variables only; Architect and DevOps. Deleting: variable_delete.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -246,7 +244,7 @@ module.exports = {
         } catch (e) {
           throw sanitizeVariableWriteError(e, a.value);
         }
-      }, PERMISSION_FLOOR_HINT),
+      }, PERMISSION_FLOOR_HINT, ctxLib.DEVOPS_PERMISSION_FLOOR_HINT),
     );
   },
 };

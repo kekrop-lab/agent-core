@@ -81,3 +81,17 @@ On a run that produced a SARIF report, a missing or unreadable signal source of 
 
 The `java-qodana` job of `stack/java/ci/qodana.yml` runs the checks of VEN-QOD-11 and VEN-QOD-12 by calling the vendored script under `stack/java/tooling/`, and does not repeat them in its own script, so the CI run and a local run cannot drift apart (the precedent is VEN-DEPCHK-6). On a run that those facts refuse, the job fails with the same diagnosis instead of passing on the raw exit status of `qodana`.
 The report is still relocated and published as for any run: a degraded report is still worth looking at. The outcome of an ordinary run, one with every library resolved, is unchanged.
+
+### VEN-QOD-14 — `qodana-local.sh` passes a consumer's env file to the container as `docker run --env-file <absolute path>`, and never touches its values
+- **kind:** req
+- **depends:** VEN-QOD-4
+
+The script accepts `--env-file <path>`, or the environment variable `QODANA_ENV_FILE` (the flag wins, as for every other input). Registry credentials and the registry host are supplied this way: the host is one more variable in the same file, and the script has no separate registry-host flag.
+When given, the file is passed to `docker run` as `--env-file <absolute path>`; a relative path is resolved to an absolute one first, as for `--maven-settings`, and the docker call keeps the `MSYS_NO_PATHCONV=1` prefix under Git Bash. The script never reads, echoes or logs a value from the file and never puts one on the docker command line: only the path appears there, and none of the script's output carries a value from the file.
+A missing or unreadable file is refused before any docker call, with exit status 2 and a message naming the path. Without the option the docker command line is unchanged.
+
+### VEN-QOD-15 — A consumer whose `qodana.yaml` bootstrap writes `/root/.m2/settings.xml` itself does not pass `--maven-settings`
+- **kind:** info
+- **depends:** VEN-QOD-4, VEN-QOD-14
+
+`--maven-settings` mounts the given file read-only at `/root/.m2/settings.xml`, so a `bootstrap:` step of the consumer's `qodana.yaml` that writes that same path collides with the mount. The supported shape for such a consumer is to omit `--maven-settings` and let its bootstrap write the file, taking registry credentials and host from the variables of the env file of VEN-QOD-14. The mount stays for a consumer whose settings file is ready-made and whose bootstrap does not write that path.

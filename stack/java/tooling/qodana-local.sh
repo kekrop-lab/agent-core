@@ -55,6 +55,22 @@
 #                             as /root/.m2/settings.xml so a consumer's private
 #                             registry credentials/mirrors reach the bootstrap
 #                             step. The file is the consumer's; never vendored.
+#                             Do NOT pass it when the consumer's qodana.yaml
+#                             `bootstrap:` step itself writes
+#                             /root/.m2/settings.xml: the read-only mount would
+#                             collide with that write. Such a consumer omits this
+#                             option and takes its registry credentials and host
+#                             from the env file below.
+#   --env-file <file>         QODANA_ENV_FILE  optional; passed to `docker run`
+#                             as `--env-file <absolute path>` so registry
+#                             credentials reach the container. The script never
+#                             reads, echoes or logs a value from the file and
+#                             never puts one on the command line: only the path
+#                             appears. The registry host is one more variable in
+#                             this same file (there is no separate host flag).
+#                             A missing or unreadable file is refused (exit 2)
+#                             before docker runs. The file is the consumer's;
+#                             never vendored.
 #   --check-sarif <file>      only read a SARIF report and print the verdict;
 #                             no docker, no image needed. Reads the finding
 #                             count only; it does not check dependency
@@ -255,12 +271,13 @@ BASELINE="${QODANA_BASELINE:-}"
 PROJECT_DIR="${QODANA_PROJECT_DIR:-}"
 CACHE_ROOT="${QODANA_LOCAL_CACHE_ROOT:-}"
 MAVEN_SETTINGS="${QODANA_MAVEN_SETTINGS:-}"
+ENV_FILE="${QODANA_ENV_FILE:-}"
 CHECK_ONLY=""
 CHECK_MODE=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --image|--baseline|--project-dir|--cache-root|--maven-settings|--check-sarif|--check-results)
+    --image|--baseline|--project-dir|--cache-root|--maven-settings|--env-file|--check-sarif|--check-results)
       [ $# -ge 2 ] || die "option $1 needs a value"
       case "$1" in
         --image) IMAGE="$2" ;;
@@ -268,6 +285,7 @@ while [ $# -gt 0 ]; do
         --project-dir) PROJECT_DIR="$2" ;;
         --cache-root) CACHE_ROOT="$2" ;;
         --maven-settings) MAVEN_SETTINGS="$2" ;;
+        --env-file) ENV_FILE="$2" ;;
         --check-sarif) CHECK_ONLY="$2"; CHECK_MODE=sarif ;;
         --check-results) CHECK_ONLY="$2"; CHECK_MODE=results ;;
       esac
@@ -315,6 +333,11 @@ esac
 
 if [ -n "$MAVEN_SETTINGS" ]; then
   [ -f "$MAVEN_SETTINGS" ] || die "Maven settings file not found: $MAVEN_SETTINGS"
+fi
+# Readability is tested (-r), the file is never opened here: its values are
+# secrets and nothing of them may reach this script's output.
+if [ -n "$ENV_FILE" ]; then
+  { [ -f "$ENV_FILE" ] && [ -r "$ENV_FILE" ]; } || die "env file not found or not readable: $ENV_FILE"
 fi
 
 # --baseline is a path the container reads; map a project-relative or
@@ -413,6 +436,11 @@ SETTINGS_MOUNT=()
 if [ -n "$MAVEN_SETTINGS" ]; then
   SETTINGS_MOUNT=(-v "$(cd "$(dirname "$MAVEN_SETTINGS")" && pwd)/$(basename "$MAVEN_SETTINGS"):/root/.m2/settings.xml:ro")
 fi
+ENV_FILE_ARG=()
+if [ -n "$ENV_FILE" ]; then
+  # Absolute path, as for --maven-settings; only the path reaches docker.
+  ENV_FILE_ARG=(--env-file "$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")")
+fi
 SCAN_ARGS=(--results-dir /data/results --cache-dir /data/cache --save-report)
 if [ -n "$BASELINE_ARG" ]; then
   SCAN_ARGS+=(--baseline "$BASELINE_ARG")
@@ -432,6 +460,7 @@ MSYS_NO_PATHCONV=1 docker run --name "$CONTAINER" \
   -v "$WORK/results:/data/results" \
   -v "$WORK/jdks:/root/.jdks" \
   ${SETTINGS_MOUNT[@]+"${SETTINGS_MOUNT[@]}"} \
+  ${ENV_FILE_ARG[@]+"${ENV_FILE_ARG[@]}"} \
   -e CI_PROJECT_DIR=/data/project \
   "$IMAGE" \
   "${SCAN_ARGS[@]}" || DOCKER_EXIT=$?

@@ -88,3 +88,9 @@ Both write tools accept an optional `facts` list of fact IDs (format: MCP-POL-10
 - **kind:** req
 
 The layer is active when `.claude/docs-facts.json` exists at the project's default branch; the corpus is the lock file at that config's `lockPath`, read at the default branch, and a fact of either kind (`req` or `info`) is accepted. Every `work_item_create` or `work_item_update` that writes the field, at any status and after `status::ready` too, refuses an ID absent from the corpus, naming that ID. A write that leaves the field untouched is not validated. With the layer absent nothing is validated and no ID is looked up. A config or lock read that fails other than with a 404 fails closed, refusing the write naming the failed read, never reading it as "layer absent". The merge-gate use of the field is not defined here.
+
+### MCP-WI-19 — `item_close` on an open Issue already at `issue::resolved` closes it with no label write
+- **kind:** req
+- **depends:** MCP-POL-3
+
+The Issue arm's label step is a no-op for an open Issue that already carries `issue::resolved`: nothing is added, nothing removed, and the close proceeds instead of being refused as an illegal `issue::resolved` to `issue::resolved` move. An open Issue at `issue::backlog` or `issue::planned` closes as before, with `issue::resolved` added as part of the close.

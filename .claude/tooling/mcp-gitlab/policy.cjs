@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.16.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.17.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -217,6 +217,7 @@ const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cj
 // The Facts field format (Task #817): a pure module with no require of its own, so this file stays free of the
 // GitLab client. The layer checks over the field live in tools/lib/facts-layer.cjs, which the tools require.
 const factsField = require('./tools/lib/facts-field.cjs');
+const { isProjectLevelTokenType } = require('./tools/lib/token-types.cjs');
 
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — every validator below returns one of these
@@ -1316,6 +1317,49 @@ function validateProjectConfig(config) {
       }
     }
   }
+  // "groupWrites" is OPTIONAL and boolean-only (absent = false): it switches
+  // the Architect's group-level tools on (tools/lib/group-guard.cjs). Any
+  // other type is refused, so a string "true" never silently leaves them
+  // closed while the owner believes they are open.
+  if (config.groupWrites !== undefined && typeof config.groupWrites !== 'boolean') {
+    return refuse('project-config', '"groupWrites", when present, must be a boolean (true or false)', {
+      key: 'groupWrites',
+      value: config.groupWrites,
+    });
+  }
+  // "secretSinkDirs" (MCP-CONF-18) is OPTIONAL: the absolute directories a file secret sink may write into
+  // (tools/lib/secret-sink.cjs). Absent = empty = every file sink refused. A wrong shape is refused here so a
+  // typo never silently leaves a sink closed, or opens one on a relative path that means a different place per cwd.
+  if (config.secretSinkDirs !== undefined) {
+    const dirs = config.secretSinkDirs;
+    if (!Array.isArray(dirs)) {
+      return refuse('project-config', '"secretSinkDirs", when present, must be an array of absolute directory paths', {
+        key: 'secretSinkDirs',
+      });
+    }
+    const seenDirs = new Set();
+    for (let i = 0; i < dirs.length; i += 1) {
+      const dir = dirs[i];
+      if (typeof dir !== 'string' || dir.trim() === '') {
+        return refuse('project-config', `"secretSinkDirs[${i}]" must be a non-empty string`, { key: 'secretSinkDirs', index: i });
+      }
+      if (!path.isAbsolute(dir)) {
+        return refuse('project-config', `"secretSinkDirs[${i}]" must be an absolute path: ${JSON.stringify(dir)}`, {
+          key: 'secretSinkDirs',
+          index: i,
+        });
+      }
+      // Compared after normalisation so "/a/b" and "/a/b/" count as the same entry.
+      const normalized = path.resolve(dir);
+      if (seenDirs.has(normalized)) {
+        return refuse('project-config', `"secretSinkDirs" carries a duplicate entry: ${JSON.stringify(dir)}`, {
+          key: 'secretSinkDirs',
+          index: i,
+        });
+      }
+      seenDirs.add(normalized);
+    }
+  }
   // #688: "workItems" is OPTIONAL, exactly like "naming"/"barrier" — absent,
   // null and {} all mean "declares nothing" (milestones not required, the
   // default completion headings). work_item_create/work_item_update read it
@@ -1606,8 +1650,8 @@ const FULL_ACCESS_ROLES = ['architect'];
 // audit): reading a project's protected-ref rules (push/merge/create access
 // levels, allow_force_push) mutates nothing and exposes no credential — the
 // same reasoning as every other name in this list, unlike the genuinely
-// Architect-only variable_list/variable_get in ARCHITECT_ONLY_TOOLS below,
-// which read actual secrets. Deliberately NOT create/update/delete for
+// variable_get in ARCHITECT_ONLY_TOOLS below (which returns an actual
+// secret value; variable_list omits values and is DevOps's, #899). Deliberately NOT create/update/delete for
 // protected refs — that stays out of scope entirely (Task #430's own Scope
 // line): changing who may push to a protected branch is a security-boundary
 // act, its own Task with its own argument if it is ever wanted.
@@ -1827,16 +1871,24 @@ const ARCHITECT_ONLY_TOOLS = [
   // variable_set because the release path needs them and a Developer-role
   // token gets an identical, reason-free 403 on both read and write
   // (field-notes.md §6 — a permission floor, never something an execution
-  // role escalates around on its own); tag_delete/release_delete because
+  // role escalates around on its own). Since #899 only variable_get stays
+  // here: the DevOps identity is a project Maintainer and its own
+  // ROLE_TOOL_MATRIX entry carries variable_list and variable_set (never
+  // variable_get, which returns a value); tag_delete/release_delete because
   // both are destructive, rare, and already the Architect's own act
   // (workflow.md §12, same as tag_create/release_create above);
   // pipeline_retry/job_retry because retrying is the same authority as the
   // status/merge operations already listed here, reserved for the
   // infrastructure-flake case an execution role escalates rather than
   // handling itself.
-  'variable_list',
   'variable_get',
-  'variable_set',
+  // Group-level CI/CD variables: Architect-only like the project ones, and
+  // additionally closed unless the project config opts in with groupWrites
+  // (tools/lib/group-guard.cjs decides that, from the config alone).
+  'group_variable_list',
+  'group_variable_get',
+  'group_variable_set',
+  'group_variable_delete',
   'tag_delete',
   'release_delete',
   'pipeline_retry',
@@ -2015,6 +2067,25 @@ function narrowMrDraftOnly(args) {
 }
 
 /**
+ * Narrowing rule: DevOps may use the runner tools only on the pinned project. A group level, a named group
+ * and a named other project are the Architect's alone (they also need groupWrites and the ancestor guard
+ * in tools/lib/group-guard.cjs, which the tool runs for the Architect). Refused here, from the arguments
+ * alone, so the DevOps server never even reaches the guard with such a call.
+ */
+function narrowPinnedProjectOnly(args) {
+  const a = args || {};
+  if (a.level === 'group' || a.group !== undefined || a.project !== undefined) {
+    return refuse(
+      'permission-narrow',
+      'this role may use the runner tools only on the pinned project: omit "level" (or use "project"), "group" and "project"; ' +
+        'group runners and other projects are the Architect\'s',
+      { args },
+    );
+  }
+  return null;
+}
+
+/**
  * Narrowing rule: Reviewer/QA may resolve only a thread it authored itself
  * ("threads (create/reply/resolve own)" — #262's own Task text).
  *
@@ -2135,6 +2206,23 @@ function narrowApprovalLabelOnly(args, context, role) {
   return null;
 }
 
+/**
+ * Narrowing rule: DevOps may call the token tools only for a project-level token type (the Maintainer
+ * access it holds on the project). A group-level type, an unknown type and a missing type are refused here,
+ * so a type added to token-types.cjs reaches DevOps only when its level is "project".
+ */
+function narrowProjectLevelTokensOnly(args) {
+  const type = args && args.type;
+  if (!isProjectLevelTokenType(type)) {
+    return refuse(
+      'permission-narrow',
+      'this role may manage project-level tokens only (type "project_access" or "project_deploy"); group-level tokens are the Architect\'s',
+      { type },
+    );
+  }
+  return null;
+}
+
 // Baseline matrix (#262's own Task text is the shape; this is its data
 // form). Each non-Architect role's entry names exactly the tools it may
 // call and, where methodology narrows the call further, the narrowing
@@ -2178,6 +2266,24 @@ const ROLE_TOOL_MATRIX = {
       mr_create: narrowMrDraftOnly,
       mr_update: narrowMrDraftOnly,
       mr_thread_reply: null,
+      // #899: the DevOps identity is a project Maintainer for project-level CI/CD
+      // administration. Project variables only (neither tool takes a group), and
+      // never variable_get: it returns a value, and DevOps never reads one.
+      variable_list: null,
+      variable_set: null,
+      variable_delete: null,
+      // Runners of the pinned project only: the group level and other projects are the Architect's.
+      runner_list: narrowPinnedProjectOnly,
+      runner_create: narrowPinnedProjectOnly,
+      runner_update: narrowPinnedProjectOnly,
+      runner_delete: narrowPinnedProjectOnly,
+      runner_enable_for_project: narrowPinnedProjectOnly,
+      runner_disable_for_project: narrowPinnedProjectOnly,
+      // #905: project-level access tokens on the same Maintainer contract; a group type is refused.
+      token_list: narrowProjectLevelTokensOnly,
+      token_create: narrowProjectLevelTokensOnly,
+      token_rotate: narrowProjectLevelTokensOnly,
+      token_revoke: narrowProjectLevelTokensOnly,
     },
   },
   'tech-writer': {
