@@ -2256,6 +2256,33 @@ function violationsForRestPipelineListEntry(obj) {
 }
 
 /**
+ * REST GET /projects/:id/pipelines?ref=&sha=&source= (FILTERED LIST) — the
+ * read tools/lib/merge-gate.cjs's resolveCoveredPipelines() makes (Task #949)
+ * to find the newest `push` pipeline of the MR's source branch for its head
+ * sha. Takes ONE evidence object `{filters: {ref, sha, source}, list}`. Beyond
+ * the per-entry shape violationsForRestPipelineListEntry already checks
+ * (id, status, source, ref, sha, web_url — every field the gate destructures),
+ * it checks that the server HONOURED the three filters: every returned entry
+ * carries the requested ref, sha and source. The gate re-filters locally on
+ * sha and source, so a server that ignored a filter would not make the gate
+ * unsafe, but it would silently turn a one-entry answer into a page of
+ * unrelated pipelines; this live check is what notices that.
+ */
+function violationsForRestPipelineFilteredList(evidence) {
+  const out = [];
+  const list = evidence && evidence.list;
+  const filters = (evidence && evidence.filters) || {};
+  if (!Array.isArray(list)) return ['pipeline(filtered list): response is not a JSON array'];
+  list.forEach((entry, i) => {
+    for (const v of violationsForRestPipelineListEntry(entry)) out.push(`entry ${i}: ${v}`);
+    if (entry && entry.ref !== filters.ref) out.push(`pipeline(filtered list): entry ${i} ref ${JSON.stringify(entry.ref)} ignores the ref filter ${JSON.stringify(filters.ref)}`);
+    if (entry && entry.sha !== filters.sha) out.push(`pipeline(filtered list): entry ${i} sha ${JSON.stringify(entry.sha)} ignores the sha filter ${JSON.stringify(filters.sha)}`);
+    if (entry && entry.source !== filters.source) out.push(`pipeline(filtered list): entry ${i} source ${JSON.stringify(entry.source)} ignores the source filter ${JSON.stringify(filters.source)}`);
+  });
+  return out;
+}
+
+/**
  * REST GET /projects/:id/pipelines/:pipeline_id/jobs (LIST, one entry) —
  * TASK #329, this repository's own scope item 1. `pipeline-jobs.cjs`'s own
  * `shapeJob()` reshapes id/name/stage/status/duration/web_url off every job
@@ -3967,6 +3994,51 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    // Task #949 — the filtered list the merge gate's covered-pipelines
+    // resolution reads: every entry matches the requested ref/sha/source.
+    name: 'restPipelineFilteredList-good',
+    fn: violationsForRestPipelineFilteredList,
+    input: {
+      filters: { ref: 'task/949-x', sha: 'd'.repeat(40), source: 'push' },
+      list: [{
+        id: 100, status: 'success', source: 'push', ref: 'task/949-x', sha: 'd'.repeat(40),
+        created_at: '2026-08-24T09:52:29.501Z', updated_at: '2026-08-24T09:58:28.458Z', web_url: 'http://localhost:8929/x',
+      }],
+    },
+    expectClean: true,
+  },
+  {
+    // A server that ignored the sha filter returns another commit's pipeline.
+    name: 'restPipelineFilteredList-bad-sha-filter-ignored',
+    fn: violationsForRestPipelineFilteredList,
+    input: {
+      filters: { ref: 'task/949-x', sha: 'd'.repeat(40), source: 'push' },
+      list: [{
+        id: 100, status: 'success', source: 'push', ref: 'task/949-x', sha: 'e'.repeat(40),
+        created_at: '2026-08-24T09:52:29.501Z', updated_at: '2026-08-24T09:58:28.458Z', web_url: 'http://localhost:8929/x',
+      }],
+    },
+    expectClean: false,
+  },
+  {
+    name: 'restPipelineFilteredList-bad-source-filter-ignored',
+    fn: violationsForRestPipelineFilteredList,
+    input: {
+      filters: { ref: 'task/949-x', sha: 'd'.repeat(40), source: 'push' },
+      list: [{
+        id: 100, status: 'success', source: 'merge_request_event', ref: 'task/949-x', sha: 'd'.repeat(40),
+        created_at: '2026-08-24T09:52:29.501Z', updated_at: '2026-08-24T09:58:28.458Z', web_url: 'http://localhost:8929/x',
+      }],
+    },
+    expectClean: false,
+  },
+  {
+    name: 'restPipelineFilteredList-bad-not-an-array',
+    fn: violationsForRestPipelineFilteredList,
+    input: { filters: { ref: 'a', sha: 'd'.repeat(40), source: 'push' }, list: { message: 'x' } },
+    expectClean: false,
+  },
+  {
     // TASK #329 — the fixture shape tests/mcp-gitlab-pipeline-jobs.test.sh's
     // own stub server actually returns (its 'build'/success job).
     name: 'restPipelineJob-good',
@@ -4846,6 +4918,31 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
         const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines/${pipelines[0].id}`);
         const singleViolations = violationsForRestPipeline(body);
         return { evidence: { list: pipelines[0], single: body }, violations: [...listViolations, ...singleViolations] };
+      },
+    },
+    {
+      // Task #949 — the merge gate's covered-pipelines read: the newest
+      // `push` pipeline of a branch for one sha. Discovery picks a real push
+      // pipeline (never a hardcoded ref/sha), then re-queries with the exact
+      // query mr_merge sends and requires the server to honour the three
+      // filters and to return the discovered pipeline. SKIPs when the project
+      // has no push pipeline to discover from.
+      name: 'rest-pipelines-filtered',
+      standsFor: 'tests/mcp-gitlab-merge-branch-pipeline.test.sh (its `GET .../pipelines` list stub, filtered by ref/sha/source).',
+      run: async (host, token, project) => {
+        const base = `/projects/${encodeURIComponent(project)}/pipelines`;
+        const seed = await restGet(host, token, `${base}?source=push&per_page=1`);
+        if (!Array.isArray(seed) || seed.length === 0) {
+          return { evidence: null, violations: ['rest-pipelines-filtered: SKIPPED — project has no push pipeline to discover a ref/sha from'] };
+        }
+        const filters = { ref: seed[0].ref, sha: seed[0].sha, source: 'push' };
+        const query = `ref=${encodeURIComponent(filters.ref)}&sha=${encodeURIComponent(filters.sha)}&source=push&order_by=id&sort=desc&per_page=100`;
+        const list = await restGet(host, token, `${base}?${query}`);
+        const violations = violationsForRestPipelineFilteredList({ filters, list });
+        if (Array.isArray(list) && !list.some((p) => p && p.id === seed[0].id)) {
+          violations.push(`pipeline(filtered list): the discovered push pipeline ${seed[0].id} is absent from the filtered answer`);
+        }
+        return { evidence: { filters, list }, violations };
       },
     },
     {
@@ -5732,6 +5829,7 @@ module.exports = {
   violationsForRestMergeRequestListEntry,
   violationsForRestPipeline,
   violationsForRestPipelineListEntry,
+  violationsForRestPipelineFilteredList,
   violationsForRestPipelineJob,
   violationsForRestTestReportSummary,
   violationsForRestMilestone,

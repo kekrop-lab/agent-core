@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * dispatch-guard — a PreToolUse hook on the `Agent` tool (#586, child of
  * #585), modelled directly on `tooling/hooks/vendored-file-write-fence.cjs`:
@@ -38,9 +38,10 @@
  *      ("Dispatch label") now states THREE keys, not one, and why this
  *      hook enforces exactly that widened grammar, never the narrower one.
  *
- * WHAT IT DENIES. A `subagent_type` that is one of the six execution roles
- * (`coder`, `qa`, `reviewer`, `devops`, `runner`, `tech-writer`) AND at
- * least one of:
+ * WHAT IT DENIES. A `subagent_type` that is an execution role — one of the six core ones
+ * (`coder`, `qa`, `reviewer`, `devops`, `runner`, `tech-writer`) or a role of a selected
+ * layer (MCP-LROLE-11; the set is read once per dispatch from the manifests next to this hook, see
+ * executionRoles() below, so no list of layer role names lives here) — AND at least one of:
  *   1. `description` does not match the §11 grammar (below);
  *   2. the role named inside `description` is not identical to
  *      `subagent_type` itself;
@@ -69,7 +70,7 @@
  *   `<role> · #<iid> · <subject>`             — a Task dispatch
  *   `<role> · !<mr> · <subject>`               — an MR-keyed dispatch
  *   `<role> · release vX.Y.Z · <subject>`      — a §12 release-checklist step
- * `<role>` is one of the six execution roles above; `<subject>` is
+ * `<role>` is one of the execution roles above; `<subject>` is
  * non-empty and does not begin with whitespace. Nothing else is
  * admissible — a rework round still names its round INSIDE `<subject>`
  * (`rework r1`), which is not a fourth key, just ordinary subject text.
@@ -95,7 +96,7 @@
  * FAIL-OPEN, ALWAYS, on every unexpected shape — same discipline as the
  * rest of this hook family: a `tool_name` other than `Agent`; malformed or
  * absent stdin; a `tool_input` that is not an object; a `subagent_type`
- * that is not a string, or not one of the six execution roles (every other
+ * that is not a string, or not an execution role (every other
  * value allows outright, per "WHAT IT NEVER TOUCHES" above); or any
  * exception thrown anywhere in this hook's own logic.
  *
@@ -119,10 +120,28 @@ try {
   liveness = null;
 }
 
-// The six execution roles this hook's whole contract is scoped to — every
-// other `subagent_type` is out of scope entirely, allowed untouched (see
-// header, "WHAT IT NEVER TOUCHES").
-const EXECUTION_ROLES = new Set(['coder', 'qa', 'reviewer', 'devops', 'runner', 'tech-writer']);
+// The execution roles this hook's whole contract is scoped to — every other `subagent_type` is out of scope
+// entirely, allowed untouched (see header, "WHAT IT NEVER TOUCHES"). The role set of the project (MCP-LROLE-4)
+// without the Architect, who is dispatched by nobody: the six core execution roles plus the roles of the
+// selected layers. layer-roles.cjs is loaded without the MCP policy on purpose: this hook runs on every
+// Agent call and the policy is a far heavier module. Returns null when the reader is unavailable, which the
+// caller treats as fail-open. A layer manifest that cannot be read leaves the core roles guarded.
+let layerRoles;
+try {
+  layerRoles = require('../layer-roles.cjs');
+} catch {
+  layerRoles = null;
+}
+function executionRoles() {
+  if (!layerRoles) return null;
+  let roles;
+  try {
+    roles = layerRoles.roleNamesAt(path.resolve(__dirname, '..', '..'));
+  } catch {
+    roles = layerRoles.CORE_ROLES;
+  }
+  return new Set(roles.filter((r) => r !== 'architect'));
+}
 
 const MIDDOT = '·';
 
@@ -130,11 +149,11 @@ const MIDDOT = '·';
 // U+00B7 MIDDLE DOT with exactly one space either side. `<key>` is exactly
 // one of the three admissible shapes; `<subject>` is non-empty and does not
 // start with whitespace (`\S.*`). `<role>` is deliberately permissive here
-// (`[a-z-]+`, matches `tech-writer`'s own hyphen) — whether it is actually
-// one of the six roles, and whether it equals `subagent_type`, is leg 2's
+// (`[a-z][a-z0-9-]*`, the shape of a role name) — whether it is actually
+// an execution role, and whether it equals `subagent_type`, is leg 2's
 // own check below, never this regex's job.
 const LABEL_RE = new RegExp(
-  '^([a-z-]+) ' + MIDDOT + ' (#\\d+|!\\d+|release v\\d+\\.\\d+\\.\\d+) ' + MIDDOT + ' (\\S.*)$',
+  '^([a-z][a-z0-9-]*) ' + MIDDOT + ' (#\\d+|!\\d+|release v\\d+\\.\\d+\\.\\d+) ' + MIDDOT + ' (\\S.*)$',
 );
 
 // Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
@@ -282,7 +301,8 @@ function main() {
 
   // Out of scope entirely — this project's §11 conventions bind role
   // dispatches, nothing else (see header, "WHAT IT NEVER TOUCHES").
-  if (!EXECUTION_ROLES.has(subagentType)) return allow();
+  const roles = executionRoles();
+  if (roles === null || !roles.has(subagentType)) return allow();
 
   const description = typeof toolInput.description === 'string' ? toolInput.description : undefined;
   const isolation = toolInput.isolation;

@@ -5,8 +5,9 @@
  * the size-budget and hook-wiring checks use it to enumerate roles, so none of them carries a list
  * of role names of its own.
  *
- * The manifest is one JSON object. This module owns only its `roles` and `kinds` keys (`kinds`, Task #927,
- * declares extra `kind::` values with their route, VEN-KIND-1..12): every other top-level key
+ * The manifest is one JSON object. This module owns only its `roles`, `kinds` and `projectFiles` keys (`kinds`,
+ * Task #927, declares extra `kind::` values with their route, VEN-KIND-1..12; `projectFiles`, Task #947, declares
+ * the project-owned files under .claude/ the layer asks the consumer to create, VEN-PFILE-1..8): every other top-level key
  * and every other key of a role or kind entry is ignored, and the file is only ever read, never rewritten,
  * so a later feature that adds keys to the same manifest keeps working (VEN-ROLE-4).
  *
@@ -35,7 +36,8 @@
  *       to install: `file<TAB><source path in the repo><TAB><destination under the target>`. Exit 1 with
  *       the reason on stderr when anything is invalid. For a role with a `hook` it also verifies that the
  *       layer's own `agent` file carries exactly the frontmatter `PreToolUse` entry of VEN-ROLE-20.
- *       The same run validates every layer's `kinds` block, kind-name collisions and kind routes (VEN-KIND-6/7).
+ *       The same run validates every layer's `kinds` block, kind-name collisions and kind routes (VEN-KIND-6/7), and
+ *       every layer's `projectFiles` (shape, no vendored destination, no duplicate: VEN-PFILE-3..5).
  *   node layer-roles.cjs resolve --source <repo> --tag <tag> --layers <a,b,...> [--current <a,b,...>]
  *       Resolves the requested layers into the effective set (VEN-LREQ-3..9). Prints the effective
  *       set (comma-separated) on the first line, then one `auto<TAB><layer><TAB><required by>` line
@@ -711,11 +713,79 @@ function tagPolicyContext(source, tag) {
   return { provider, cleanup };
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// projectFiles (VEN-PFILE-1..5): the project-owned files under .claude/ a layer asks the consumer to create.
+// bootstrap.sh never writes them. The drift guard (tooling/instructions-drift.sh: plain sh + awk, no node) reads
+// the same key from the vendored manifest and keeps its own copy of the VEN-PFILE-3 shape rule, so a change of
+// the rule here is a change there too (tests/layer-project-files.test.sh pins the two together).
+// ---------------------------------------------------------------------------------------------------------
+const PROJECT_FILE_PREFIX = '.claude/';
+
+/**
+ * The `projectFiles` of one manifest as a list of paths ([] when the key is absent). Throws, naming the layer,
+ * the key and the offending entry, on anything but an array of normalized forward-slash paths under .claude/
+ * with no duplicate (VEN-PFILE-3, VEN-PFILE-4 second sentence).
+ */
+function validateProjectFiles(layer, text) {
+  const label = `${layer}/layer.json`;
+  const doc = parseManifestDoc(label, text);
+  if (doc.projectFiles === undefined) return [];
+  if (!Array.isArray(doc.projectFiles)) throw new Error(`${label}: "projectFiles" must be an array of paths under ${PROJECT_FILE_PREFIX}`);
+  const seen = new Set();
+  doc.projectFiles.forEach((v, i) => {
+    const where = `${label}: "projectFiles" entry #${i + 1} (${JSON.stringify(v)})`;
+    if (typeof v !== 'string' || v === '') throw new Error(`${where} must be a non-empty string`);
+    // A control character (a newline decoded from an escape) cannot be a path the guard's line-based list holds.
+    if (/[\u0000-\u001f]/.test(v)) throw new Error(`${where} must not contain a control character`);
+    if (v.includes('\\')) throw new Error(`${where} must use "/" as its only separator`);
+    if (!v.startsWith(PROJECT_FILE_PREFIX) || v.length === PROJECT_FILE_PREFIX.length) {
+      throw new Error(`${where} must be a relative path that starts with ${PROJECT_FILE_PREFIX} and names a file under it (no absolute path, no other top-level directory)`);
+    }
+    // A segment test, not path.normalize: "." and ".." (a way out of .claude/) and an empty segment (a doubled or trailing "/").
+    if (v.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) {
+      throw new Error(`${where} must be normalized: no ".", ".." or empty segment and no trailing "/"`);
+    }
+    if (seen.has(v)) throw new Error(`${where} is declared twice in the same manifest`);
+    seen.add(v);
+  });
+  return doc.projectFiles.slice();
+}
+
+/**
+ * Refuses a declared path that is the destination of a vendored file, or that two layers declare (VEN-PFILE-4).
+ * `perLayer` is [{ layer, files }]; `vendoredDests` is an iterable of destination paths under the target.
+ */
+function checkProjectFileCollisions(perLayer, vendoredDests) {
+  const vendored = new Set(vendoredDests);
+  const owner = new Map();
+  for (const { layer, files } of perLayer) {
+    for (const f of files) {
+      if (vendored.has(f)) {
+        throw new Error(`${layer}/layer.json: "projectFiles" entry (${JSON.stringify(f)}) is the destination of a vendored file; one path cannot be both hash-guarded and project-owned`);
+      }
+      if (owner.has(f)) {
+        throw new Error(`${layer}/layer.json: "projectFiles" entry (${JSON.stringify(f)}) is already declared by ${owner.get(f)}/layer.json`);
+      }
+      owner.set(f, layer);
+    }
+  }
+}
+
+// Where a source file of the tag lands under the target: the mapping of bootstrap.sh's copy loop, with the
+// installed role files redirected to where a core role's files live (VEN-ROLE-7).
+function destOfSource(src, roleDest) {
+  if (roleDest.has(src)) return roleDest.get(src);
+  if (src.startsWith('core/')) return `.claude/${src.slice('core/'.length)}`;
+  if (src.startsWith('tooling/commands/')) return `.claude/commands/${src.slice('tooling/commands/'.length)}`;
+  return `.claude/${src}`;
+}
+
 // Validates the selected layers' manifests against the tag's tree; returns the install plan lines.
 function preflight(source, tag, layers) {
   const coreRoles = git(source, ['ls-tree', '--name-only', tag, 'core/skills/'])
     .split('\n').filter(Boolean).map((p) => path.posix.basename(p));
   const perLayer = [];
+  const projectFilesPerLayer = [];
   const policyCtx = tagPolicyContext(source, tag);
   try {
     for (const layer of layers) {
@@ -729,11 +799,29 @@ function preflight(source, tag, layers) {
         if (e.hook) checkHookWiring(layer, e, git(source, ['show', `${tag}:${layer}/${e.agent}`]));
       }
       perLayer.push({ layer, entries });
+      projectFilesPerLayer.push({ layer, files: validateProjectFiles(layer, text) });
     }
   } finally {
     policyCtx.cleanup();
   }
   checkCollisions(coreRoles, perLayer);
+  // projectFiles (VEN-PFILE-5): refused before the first byte is written. The vendored destinations are
+  // enumerated only when some layer declares a file; a role file lands where a core role's does, not at its layer path.
+  if (projectFilesPerLayer.some((p) => p.files.length > 0)) {
+    const roleDest = new Map();
+    for (const { layer, entries } of perLayer) {
+      for (const e of entries) {
+        for (const f of ['skill', 'agent', 'patterns']) roleDest.set(`${layer}/${e[f]}`, e.dest[f]);
+      }
+    }
+    const vendoredDests = [];
+    for (const layer of layers) {
+      for (const src of git(source, ['ls-tree', '-r', '--name-only', tag, '--', layer]).split('\n').filter(Boolean)) {
+        vendoredDests.push(destOfSource(src, roleDest));
+      }
+    }
+    checkProjectFileCollisions(projectFilesPerLayer, vendoredDests);
+  }
   // Kinds (VEN-KIND-6/7): judged against the core kinds declared in the TAG's policy module and the
   // roles of every selected layer, before the first byte is written.
   const coreKinds = coreKindsAtTag(source, tag);
@@ -838,6 +926,8 @@ module.exports = {
   parseRequires,
   resolveLayers,
   validateKinds,
+  validateProjectFiles,
+  checkProjectFileCollisions,
   checkKindCollisions,
   checkKindRoutes,
   parseCoreKinds,

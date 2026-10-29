@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/facts-layer.cjs — the checks over the Facts field that read the docs layer at the project's default
  * branch (agent-core Task #817, child of Issue #814). Async and read-only; required by the tools
@@ -19,10 +19,12 @@
 'use strict';
 
 const gate = require('./doc-first-gate.cjs');
+const policy = require('../../policy.cjs');
 const { RULE, refuse, validateFactsList } = require('./facts-field.cjs');
 
-// Kinds whose Task must carry a valid Facts field before it may become ready (the other kinds may carry one).
-const ADMISSION_KINDS = ['kind::bug', 'kind::change'];
+// Core kinds whose Task must carry a valid Facts field before it may become ready (the other kinds may carry one).
+// A layer kind is judged by the core kind it follows (VEN-KIND-4), never listed here.
+const ADMISSION_KINDS = ['bug', 'change'];
 const READY_LABEL = 'status::ready';
 
 // ---------------------------------------------------------------------------
@@ -89,7 +91,16 @@ async function checkWrite(client, projectId, ref, facts, what) {
  * absent) and `factsError` the parse refusal text when the stored block is unreadable.
  */
 async function checkAdmission(client, projectId, ref, { iid, to, kindLabel, facts, factsError }) {
-  if (to !== READY_LABEL || !ADMISSION_KINDS.includes(kindLabel)) return { ok: true, rule: RULE, applies: false };
+  if (to !== READY_LABEL) return { ok: true, rule: RULE, applies: false };
+  const followed = policy.effectiveKindOfLabel(kindLabel);
+  // A kind outside the accepted set fails closed: never guess which core kind it would have followed (VEN-KIND-9).
+  if (followed === null && typeof kindLabel === 'string' && kindLabel.startsWith('kind::')) {
+    return refuse(`Task #${iid} cannot become ready: ${policy.kindRefusalText(kindLabel.slice('kind::'.length), policy.acceptedKinds())}`, {
+      iid,
+      case: 'undeclared-kind',
+    });
+  }
+  if (!ADMISSION_KINDS.includes(followed)) return { ok: true, rule: RULE, applies: false };
   const what = `Task #${iid} cannot become ready`;
   const read = await readCorpus(client, projectId, ref, what);
   if (!read.ok) return read.refusal;

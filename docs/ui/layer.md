@@ -31,3 +31,10 @@ They are of no use on their own: a project with `stack/ui` and no platform layer
 
 After a sync to a tag that has the engine in `stack/ui`, the consumer's `.claude/stack/ui-web/tooling/` no longer holds `ui-web-png.cjs` and `ui-web-browser.cjs`: the vendored set no longer contains them, so the prune of TOOL-VEND-5 deletes them.
 A file of the consumer's own is untouched.
+
+### UI-LAY-6 — The UI layers declare in their manifests every project-owned config file their documentation tells the consumer to create
+- **kind:** req
+- **depends:** UI-LAY-1, UI-WEB-2, UI-RN-2, VEN-PFILE-1, VEN-PFILE-6
+
+`stack/ui/layer.json` declares `.claude/ui-linkage.json`, `.claude/ui-affected.json`, `.claude/ui-locale.json`, `.claude/ui-design.json` and `.claude/ui-translator.json`; `stack/ui-web/layer.json` declares `.claude/ui-web.json`; `stack/ui-react-native/layer.json` declares `.claude/ui-react-native.json`. The two platform layers keep `ui-affected.json` with `stack/ui`, which each of them requires.
+A consumer that selects a UI layer commits these files without the drift guard reporting them; one that has not selected the layer that declares a file is still told about it.

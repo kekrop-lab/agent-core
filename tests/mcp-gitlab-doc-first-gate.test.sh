@@ -254,6 +254,7 @@ const server = http.createServer((req, res) => {
       mergeCalls += 1;
       return json(200, { state: 'merged', merge_commit_sha: 'm', force_remove_source_branch: true });
     }
+    if (p === root + '/pipelines' && method === 'GET') return json(200, [], { 'X-Next-Page': '' }); // #949: no push pipeline in this fixture
     if (p === root + '/pipelines/900/jobs') return json(200, sc.jobs, { 'X-Next-Page': '' });
     const play = p.match(new RegExp('^' + root + '/jobs/(\\d+)/play$'));
     if (play && method === 'POST') {

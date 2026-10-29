@@ -27,8 +27,9 @@ So no execution-role tool path can un-draft an MR; the un-draft and merge action
 
 ### TOOL-MCPENF-5 — mr_merge is Architect-only and checks every leg in one call, un-drafting only after all pass
 - **kind:** info
+- **depends:** MCP-MR-38
 
-Legs, in a fixed order with the first failure refusing before any mutation: state, head pipeline (a running or delayed pipeline is waited on, a manual or blocked one refuses immediately with `pipeline-awaiting-action`), branch currency, declared barrier jobs, approval labels, zero unresolved threads counted from the discussions (never `blocking_discussions_resolved`), no closing keyword in the title, description or any commit in range, and an explicit full 40-character `sha` read from the MR.
+Legs, in a fixed order with the first failure refusing before any mutation: state, the covered pipelines (the head pipeline and the latest branch pipeline for the source sha, MCP-MR-38; a running or delayed pipeline is waited on, a manual or blocked one refuses immediately with `pipeline-awaiting-action`), branch currency, declared barrier jobs, approval labels, zero unresolved threads counted from the discussions (never `blocking_discussions_resolved`), no closing keyword in the title, description or any commit in range, and an explicit full 40-character `sha` read from the MR.
 Un-drafting happens inside the same call, after the other legs passed. `mr_merge_checks` is its read-only dry run.
 
 ### TOOL-MCPENF-6 — The structural label families are refused outside their own coupled tools

@@ -1,4 +1,11 @@
 {
+  "projectFiles": [
+    ".claude/ui-linkage.json",
+    ".claude/ui-affected.json",
+    ".claude/ui-locale.json",
+    ".claude/ui-design.json",
+    ".claude/ui-translator.json"
+  ],
   "roles": [
     {
       "name": "designer",

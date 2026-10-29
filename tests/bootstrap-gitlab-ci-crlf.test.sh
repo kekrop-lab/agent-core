@@ -198,8 +198,10 @@ extract_fn() {
 
 PART_B_FILE="$WORK_DIR/part-b.sh"
 : > "$PART_B_FILE"
+extract_fn 'ci_declared_stages() {' "$PART_B_FILE"
 extract_fn 'detect_ci_stage() {' "$PART_B_FILE"
 extract_fn 'ci_content_without_project_hooks() {' "$PART_B_FILE"
+extract_fn 'plan_ci_stages() {' "$PART_B_FILE"
 extract_fn 'seed_ci_project_hooks() {' "$PART_B_FILE"
 extract_fn 'wire_gitlab_ci() {' "$PART_B_FILE"
 grep -q '^wire_gitlab_ci() {$' "$PART_B_FILE" || {

@@ -45,6 +45,8 @@
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
 #   VEN-SYNC-4 (cases b, c, f: orphan file, no git checkout, hash mismatch)
+#   VEN-PFILE-6 (case g: a declared file of a selected layer is project-owned. This file runs on BusyBox awk in
+#                CI, the awk the guard's manifest reader must work under; the full table is tests/layer-project-files.test.sh)
 # Usage: sh tests/instructions-drift.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case (name, expected vs. actual) and exits non-zero.
@@ -271,6 +273,28 @@ git_commit "$CASE_F_DIR" "hand-edit a vendored file"
 run_guard "$CASE_F_DIR"
 assert_eq "case-f: exit code (vendored file edited, manifest hash stale)" "1" "$GUARD_RC"
 assert_contains "case-f: the edited file is named" "$GUARD_OUT" ".claude/vendored-one.md"
+
+# =====================================================================
+# Case (g): a file a SELECTED layer declares in its manifest (projectFiles) is project-owned; an undeclared
+# sibling is still drift. The fixture layer.json is vendored and listed like the real one.
+# =====================================================================
+CASE_G_DIR="$WORK_DIR/case-g-declared-project-file"
+build_fixture "$CASE_G_DIR"
+mkdir -p "$CASE_G_DIR/.claude/stack/fixlayer"
+printf '{"requires": [], "projectFiles": [".claude/fixlayer-config.json"]}\n' > "$CASE_G_DIR/.claude/stack/fixlayer/layer.json"
+CASE_G_HASH="$(cd "$CASE_G_DIR" && sha256sum .claude/stack/fixlayer/layer.json | awk '{print $1}')"
+printf '%s  .claude/stack/fixlayer/layer.json\n' "$CASE_G_HASH" >> "$CASE_G_DIR/.claude/instructions.yml"
+printf '# layers: core,tooling,stack/fixlayer\n' >> "$CASE_G_DIR/.claude/instructions.yml"
+printf '{}\n' > "$CASE_G_DIR/.claude/fixlayer-config.json"
+git_commit "$CASE_G_DIR" "a selected layer and its declared project file"
+run_guard "$CASE_G_DIR"
+assert_eq "case-g: exit code (declared file of a selected layer)" "0" "$GUARD_RC"
+assert_contains "case-g: success signature" "$GUARD_OUT" "OK: vendored hashes and file list match"
+printf '{}\n' > "$CASE_G_DIR/.claude/fixlayer-undeclared.json"
+git_commit "$CASE_G_DIR" "an undeclared sibling"
+run_guard "$CASE_G_DIR"
+assert_eq "case-g: exit code (undeclared sibling)" "1" "$GUARD_RC"
+assert_contains "case-g: the undeclared file is named" "$GUARD_OUT" "+.claude/fixlayer-undeclared.json"
 
 # =====================================================================
 # Report

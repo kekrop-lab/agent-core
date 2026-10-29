@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * Session-hygiene guard — Layer 3 (the only hard gate) of the "one session = one role"
  * contract (.claude/AGENTS.md Part 1 §8; .claude/workflow.md §10).
@@ -21,8 +21,10 @@
 
 const fs = require('fs');
 
-// The 7 role skills and the exact role name each one stamps into its `[Claude Log | <Role>]`
-// banner. Only these skills are gated; everything else is allowed.
+// The 7 core role skills and the exact role name each one stamps into its `[Claude Log | <Role>]`
+// banner (spellings such as "QA" and "DevOps" cannot be derived from the skill name, hence the table).
+// Only role skills are gated; everything else is allowed. The roles of the selected layers (MCP-LROLE-4) are
+// added below with a banner name derived from the role name.
 const SKILL_TO_ROLE = {
   architect: 'Architect',
   coder: 'Coder',
@@ -33,11 +35,25 @@ const SKILL_TO_ROLE = {
   devops: 'DevOps',
 };
 
+// A layer role stamps the capitalized, hyphen-free form of its name: `ui-designer` -> `UiDesigner`, the rule
+// `tech-writer` -> `TechWriter` already follows. A manifest that cannot be read adds nothing: the core
+// roles stay gated, and the hook stays fail-open like everywhere else in it.
+try {
+  const layerRoles = require('../layer-roles.cjs');
+  for (const name of layerRoles.roleNamesAt(require('path').resolve(__dirname, '..', '..'))) {
+    if (!Object.prototype.hasOwnProperty.call(SKILL_TO_ROLE, name)) {
+      SKILL_TO_ROLE[name] = name.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+    }
+  }
+} catch {
+  // see above
+}
+
 // Matches a banner marker and captures the role token, e.g. `[Claude Log | Architect]`.
 // `<Role>`-style placeholders from the docs never match ([A-Za-z] excludes `<`).
 const BANNER_RE = /\[Claude Log \| ([A-Za-z]+)\]/g;
 
-// Only the 7 real role names count as an active role banner. This rejects placeholder
+// Only real role names count as an active role banner. This rejects placeholder
 // tokens that appear in prose when a session *discusses* the mechanism — e.g. the literal
 // `[Claude Log | X]` from the docs/task text — which would otherwise be a false-positive
 // active role and wrongly block the invocation.

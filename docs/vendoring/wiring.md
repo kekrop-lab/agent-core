@@ -16,11 +16,13 @@ A re-run replaces only the block and never touches the consumer's own jobs; the 
 Each fragment `<layer>/ci/*.yml` of the selected layers follows the two fixed jobs, preceded by `# --- CI fragment from layer '<layer>': <path> (spliced verbatim) ---` and otherwise emitted byte-for-byte, without reformatting or re-indentation. Order is layer order (as `# layers:` records it), then file name.
 A layer with no `ci/` directory contributes nothing; dropping a layer drops its section on the next run because the block is regenerated wholesale. The layer's vendored `ci/*.yml` files are pruned by the ordinary stale-file removal.
 
-### VEN-WIRE-4 — All jobs in the block share one stage chosen from the consumer's stages list
+### VEN-WIRE-4 — The managed block's jobs and the spliced fragments use a declared stage, and a run never writes a file where one is undeclared unless an include may declare it
 - **kind:** req
 
-The stage is `verify` if the consumer's `stages:` has it, else `test`, else the first stage; `test` when there is no `stages:` key (it is in GitLab's default list). When there is no consumer YAML to pick from (file absent or only comments), the stage is `verify` and the block declares `stages:` itself.
-A fragment's own `stage:` line is part of its verbatim content and is left as written.
+A fragment's own `stage:` line is left as written (every fragment uses `verify`). The consumer's content is what is outside the block minus the seeded project hooks; fragments sit inside the block and never count toward it.
+With no `stages:` key there, the block uses `verify` and declares `stages:` itself: `verify` alone when that content is only comments, else `build`, `test`, `verify`, `deploy` (GitLab's defaults plus `verify`). Only the consumer's content decides, so repeated runs write the same file.
+The exception is a top-level `include:` with no `stages:` key: a `stages:` here would override the included list, so none is written, the block uses `test`, and with fragments spliced in one warning line names the fragment stage(s) the included `stages:` must declare.
+With a consumer `stages:` key the block uses `verify` if listed, else `test`, else the first; the key is never edited. A fragment stage missing from it refuses the run before any write, naming the stage and the fix.
 
 ### VEN-WIRE-5 — The managed block never emits an include project ref and the drift guard needs no network
 - **kind:** info

@@ -14,6 +14,7 @@ const { pathToFileURL } = require('url');
 const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { installCases } = require('./ui-install-cases.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-web');
 const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
@@ -27,9 +28,9 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright and the CI image', 'CI image|Node|Playwright|Storybook|Style Dictionary|stylelint', Object.keys(table).sort().join('|'));
+eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, pnpm, Yarn and the CI image', 'CI image|Node|Playwright|Storybook|Style Dictionary|Yarn|pnpm|stylelint', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright']) {
+for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright', 'pnpm', 'Yarn']) {
   check(`UI-WEB-22 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
 eq('UI-WEB-22 the CI image is the official Playwright image of the recorded Playwright version, exact tag', `mcr.microsoft.com/playwright:v${table.Playwright}-noble`, table['CI image']);
@@ -113,7 +114,7 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-screenshots.yml ui-web-style
 function stubs(dir) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
-  for (const name of ['npm', 'npx']) {
+  for (const name of ['npm', 'npx', 'pnpm', 'yarn']) {
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$STUB_LOG"\n`, { mode: 0o755 });
   }
   return bin;
@@ -129,6 +130,8 @@ function jobProject(options) {
   put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
   const origin = tmp('ui-web-origin');
   fx.git(origin, 'init', '-q', '--bare', '-b', 'main');
+  // The install step refuses a repository without exactly one lockfile (UI-WEB-42).
+  put(root, 'package-lock.json', '{}');
   fx.git(root, 'init', '-q', '-b', 'main');
   fx.commitAll(root, 'base');
   fx.git(root, 'remote', 'add', 'origin', origin);
@@ -149,6 +152,7 @@ function job(root, mode, env, extra) {
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
 }
+const NPM_CI = 'npm ci --no-audit --no-fund';
 const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.Playwright} storybook@${table.Storybook}`;
 {
   const { root } = jobProject();
@@ -168,7 +172,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const r = job(root, 'mr');
   eq('UI-WEB-33 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-WEB-33 select printed the element and compare reported it', 'DS-CARD\nMISSING-BASELINE DS-CARD default', r.stdout.trim());
-  eq('UI-WEB-33 the job installed the recorded tools, then built Storybook with the variable\'s command', `${INSTALL}\nbuilt`, r.calls);
+  eq('UI-WEB-33 the job installed the recorded tools, then built Storybook with the variable\'s command', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
   eq('UI-WEB-33 the artifact directory holds the element list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt stories/src/card/card.tsx/DS-CARD/default.png', (() => {
     const out = [];
     const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else out.push(p); } };
@@ -199,13 +203,17 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const noMr = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   eq('UI-WEB-34 the full mode needs no merge request target', 1, noMr.status);
   check('UI-WEB-34 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
-  put(root, 'package-lock.json', '{}');
-  const withLock = job(root, 'full');
-  check('UI-WEB-23 a project with a lock file gets its own dependencies first (npm ci), then the recorded tools', withLock.calls.startsWith(`npm ci --no-audit --no-fund\n${INSTALL}`), withLock.calls);
+  check('UI-WEB-42 UI-WEB-44 the job of a project with a lock file installs its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`${NPM_CI}\n${INSTALL}`));
+  // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));
   put(root, 'package.json', '{}');
-  const withPkg = job(root, 'full');
-  check('UI-WEB-23 a project with a package.json and no lock file gets npm install first', withPkg.calls.startsWith(`npm install --no-audit --no-fund\n${INSTALL}`), withPkg.calls);
+  put(root, 'pnpm-lock.yaml', '');
+  const pnpm = job(root, 'full');
+  check('UI-WEB-42 a pnpm project is installed with pnpm, never with an unlocked npm install', pnpm.calls.includes('pnpm install --frozen-lockfile') && !/^npm install --no-audit --no-fund$/m.test(pnpm.calls), pnpm.calls);
+  fs.rmSync(path.join(root, 'pnpm-lock.yaml'));
+  const none = job(root, 'full');
+  eq('UI-WEB-42 a package.json without a lock file fails the job with exit 2', 2, none.status);
+  eq('UI-WEB-42 the refused job runs no install and no build', '', none.calls);
 }
 {
   const { root } = jobProject();
@@ -229,6 +237,16 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-WEB-33 a shallow clone selects the same set once completed (output starts with the element)', 'DS-CARD', r.stdout.split('\n')[0]);
   eq('UI-WEB-33 the clone is no longer shallow', 'false', fx.git(dir, 'rev-parse', '--is-shallow-repository').trim());
 }
+
+// ---- UI-WEB-42, UI-WEB-43, UI-WEB-44: the install step alone, with stand-ins for npm, pnpm and yarn ---------------------
+const JOB = path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh');
+installCases({
+  check, eq, tmp, put, table, body: fs.readFileSync(JOB, 'utf8'), script: JOB, label: 'ui-web-screenshots', envVar: 'UI_WEB_INSTALL',
+  facts: { lock: 'UI-WEB-42', override: 'UI-WEB-43', pinned: 'UI-WEB-44', overrideTools: 'UI-WEB-45', table: 'UI-WEB-22' },
+  packages: [`playwright@${table.Playwright}`, `storybook@${table.Storybook}`],
+});
+check('UI-WEB-43 the README documents UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(readme) && /replaces the whole install command/.test(readme));
+check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(read('ci/ui-web-screenshots.yml')));
 
 // ---- UI-WEB-16, UI-WEB-17, UI-WEB-18: the Storybook preview template -----------------------------------------------
 {

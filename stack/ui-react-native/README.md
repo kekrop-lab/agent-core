@@ -24,6 +24,8 @@ One table, the only place a version is stated; the CI fragments and the install 
 | Storybook | 10.6.5 |
 | react-native-web | 0.21.4 |
 | Playwright | 1.64.1 |
+| pnpm | 12.16.1 |
+| Yarn | 1.22.22 |
 | Maestro | 2.12.0 |
 | Android system image | system-images;android-36;google_apis;x86_64 |
 | Android emulator | 37.2.12 |
@@ -52,6 +54,7 @@ Node is the image tag `node:26.13.0-alpine` of the tokens and lint jobs; the scr
 4. **Samples and `testID`.** The Designer's samples are `*.sample.tsx` files with a props-free default export; the root element of a sample and of a component carries `testID="<ID>"`.
 5. **Screenshots.** In `.claude/ui-affected.json` list the token directory under `tokens` and the style directory under `roots` (and under `globalBase` the style files every element renders on, and the Storybook configuration directory `.storybook/`, because a preview or main configuration restyles every story); `select` refuses to run otherwise. `node .claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs select --target origin/<branch>` prints the elements of the run. `select` also covers an element whose baseline file changed and every element when `.claude/ui-react-native.json` changed. Baselines come only from the CI image: copy the proposed baselines of the job artifact (`ui-rn-screenshots/<ID>/<state>.png`) into `design/screenshots` and commit them.
 6. **Storybook build command.** The screenshot jobs build Storybook with the variable `UI_RN_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`); the output directory must stay `storybook-static`. They install Playwright 1.64.1, Storybook 10.6.5 and react-native-web 0.21.4 into the job.
+   **Dependency install.** Before that, they install your dependencies from the one lockfile in the repository root, with the frozen flag: `package-lock.json` runs `npm ci`, `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`, `yarn.lock` runs `yarn install --frozen-lockfile`. For pnpm and Yarn the job first installs that tool at the table version (Yarn is a 1.x release), and puts the pinned tools on top with the same tool (`pnpm add -D`, with `-w` when `pnpm-workspace.yaml` exists in the repository root; `yarn add -D -W`); they change `package.json` and the lockfile of the job's disposable checkout only. More than one lockfile, or none (a `package.json` alone is none), fails the job with exit 2 and a message naming the files. The variable `UI_RN_INSTALL`, when set and not empty, replaces the whole install command (no lockfile is looked for, no package manager is installed; the pinned tools still go on with the manager of the one lockfile present, and with `npm install --no-save` only when there is no lockfile or more than one); set it in the project hook of the job. It is independent of `UI_WEB_INSTALL`. The emulator job installs none of your dependencies.
 7. **Locale files.** The i18n checks and the pseudo-locale are those of `stack/ui` (`.claude/stack/ui/locale.md`), run on i18next JSON files in the `namespaced` layout; this layer adds none.
 
 ## The emulator leg and `/dev/kvm`

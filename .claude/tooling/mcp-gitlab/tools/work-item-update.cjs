@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -186,7 +186,7 @@ module.exports = {
     properties: {
       iid: { type: 'integer', description: 'The work item to update.' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
+      kind: { type: 'string', description: policy.kindParamDescription() },
       dependsOn: {
         type: 'array',
         description: 'Required together with summary/summaryLanguage/english when a description update is given. Each entry: {"link": <iid or external ref>, "kind": "task"|"issue"|"external"}.',

@@ -13,8 +13,9 @@
 #     preflight under an empty PATH, the CI stage choice, the seeding guards.
 #   Part C - real end-to-end runs: a consumer that already owns files and wiring (A), the same consumer
 #     re-run without --layers (A2), the same consumer with its stack layers dropped (A4), and a minimal fresh
-#     consumer with the default source URL (B). A real run vendors ~300 files one `git show` at a time, so
-#     only four are made.
+#     consumer with the default source URL (B), and one consumer with a job but no stages: key, run three times (C).
+#     A real run vendors ~300 files one `git show` at a time, so
+#     only a handful are made.
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
 #   VEN-WIRE-9 (run A: merged with node, a non-canonical entry left untouched and reported, own keys kept; the refusal of a non-object file is checked in tests/bootstrap-target-resolution.test.sh)
@@ -37,11 +38,12 @@
 #   VEN-SEED-6 (run A: no seeded file is listed in the manifest)
 #   VEN-WIRE-2 (runs A and B: the managed block, its two fixed jobs, consumer jobs untouched)
 #   VEN-WIRE-3 (runs A and A4: layer fragments spliced verbatim in layer order, dropped with the layer)
-#   VEN-WIRE-4 (Part B and runs A and B: the stage of the block's jobs)
+#   VEN-WIRE-4 (Part A: a fragment stage the consumer's stages: lacks is refused; Part B; runs A, B and C: the stage of the block's jobs, the stages: it declares, repeated runs identical)
 #   VEN-WIRE-6 (run A: the .gitattributes block lines)
 #   VEN-WIRE-7 (run A: the six .gitignore entries)
 #   VEN-WIRE-8 (run A: consumer .gitignore and .gitattributes content kept)
 #   VEN-WIRE-12 (run A: notification and model keys defaulted only when absent)
+#   TOOL-PHOOK-5 (run C: seeded hooks never flip the stage plan, runs 2 and 3 repeat run 1)
 #   VEN-SEAM-11 (runs A, A2 and A4: a missing project-owned CI hook seeded once, never again)
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the tests-core-coreutils CI job.
@@ -168,6 +170,16 @@ run_bs "$D" "$SRC" --layers stack/docs
 assert_eq "VEN-BOOT-13 own fragment key: exit" "1" "$RC"
 assert_has "VEN-BOOT-13 own fragment key: message" "$OUT" "already defines its own top-level 'docs-facts-check' key"
 assert_no_file "VEN-BOOT-13 own fragment key: no .claude written" "$D/.claude"
+# VEN-WIRE-4: the consumer's own stages: list lacks a stage a fragment uses (every fragment is on verify)
+empty_dir a-stage-undeclared
+printf 'stages:\n  - build\n  - test\n\nmy-own-job:\n  stage: build\n  script:\n    - echo mine\n' > "$D/.gitlab-ci.yml"
+cp "$D/.gitlab-ci.yml" "$WORK_DIR/a-stage-undeclared.before"
+run_bs "$D" "$SRC" --layers stack/docs
+assert_eq "VEN-WIRE-4 undeclared fragment stage: exit" "1" "$RC"
+assert_has "VEN-WIRE-4 undeclared fragment stage: names the stage" "$OUT" "uses stage 'verify'"
+assert_has "VEN-WIRE-4 undeclared fragment stage: names the fix" "$OUT" "Add 'verify' to that 'stages:' list"
+assert_no_file "VEN-WIRE-4 undeclared fragment stage: no .claude written" "$D/.claude"
+assert_eq "VEN-WIRE-4 undeclared fragment stage: the consumer file is untouched" "$(cat "$WORK_DIR/a-stage-undeclared.before")" "$(cat "$D/.gitlab-ci.yml")"
 
 # VEN-BOOT-14: fragments refused in the preflight. A second scratch source carries the bad fragments.
 SRC2="$WORK_DIR/src-frag"
@@ -246,13 +258,14 @@ assert_eq "VEN-BOOT-12 nothing missing: silent" "" "$OUT"
 
 # VEN-WIRE-4: the stage the managed block's jobs run in.
 STAGE_FN="$WORK_DIR/stage.sh"
-extract 'detect_ci_stage() {' '}' > "$STAGE_FN"
+{ extract 'ci_declared_stages() {' '}'; extract 'detect_ci_stage() {' '}'; } > "$STAGE_FN"
 [ -s "$STAGE_FN" ] || { echo "ERROR: could not extract detect_ci_stage() from bootstrap.sh" >&2; exit 1; }
 stage_of() { printf '%b' "$1" > "$WORK_DIR/stage-in.yml"; bash -c '. "$1"; detect_ci_stage "$2"' _ "$STAGE_FN" "$WORK_DIR/stage-in.yml"; }
 assert_eq "VEN-WIRE-4 verify wins when the consumer has it" "verify" "$(stage_of 'stages: [build, test, verify]\nx:\n  script: [a]\n')"
 assert_eq "VEN-WIRE-4 test when there is no verify" "test" "$(stage_of 'stages:\n  - build\n  - test\n')"
 assert_eq "VEN-WIRE-4 the first stage when neither is there" "build" "$(stage_of 'stages:\n  - build\n  - deploy\n')"
-assert_eq "VEN-WIRE-4 test when there is no stages key (GitLab default list)" "test" "$(stage_of 'x:\n  script: [a]\n')"
+assert_eq "VEN-WIRE-4 no stages key: the helper falls back to verify, the stage the fragments use" "verify" "$(stage_of 'x:\n  script: [a]\n')"
+assert_eq "VEN-WIRE-4 an inline list is read in full" "build deploy" "$(printf '%b' 'stages: [build, deploy]\n' > "$WORK_DIR/stage-in.yml"; bash -c '. "$1"; ci_declared_stages "$2"' _ "$STAGE_FN" "$WORK_DIR/stage-in.yml" | tr '\n' ' ' | sed 's/ $//')"
 
 # VEN-SEED-3 / VEN-SEED-5: the seeding functions on hand-built targets.
 SEED_FNS="$WORK_DIR/seed-fns.sh"
@@ -477,6 +490,31 @@ assert_eq "VEN-SEED-4 a fresh CLAUDE.md is the fixed two-line import" "$(printf 
 assert_eq "VEN-WIRE-2 the file is created, the block first" "$CI_BEGIN" "$(head -n 1 "$TB/.gitlab-ci.yml")"
 assert_eq "VEN-WIRE-4 no consumer YAML: the block declares the verify stage itself" "1" "$(awk '/^stages:/ { s = 1; next } s && /^  - verify$/ { n++ } s && /^[^ ]/ { s = 0 } END { print n + 0 }' "$TB/.gitlab-ci.yml")"
 assert_eq "VEN-WIRE-4 and both fixed jobs run in it" "2" "$(grep -c '^  stage: verify$' "$TB/.gitlab-ci.yml" || true)"
+
+# --- run C (VEN-WIRE-4, TOOL-PHOOK-5): the consumer owns a job but no stages: key, with fragments on verify.
+# The block must declare stages: (verify among them) so every job stage is declared, and runs 2 and 3 must
+# write the very file run 1 wrote.
+empty_dir run-c
+TC="$D"
+printf 'my-own-job:\n  stage: build\n  script:\n    - echo mine\n' > "$TC/.gitlab-ci.yml"
+run_bs "$TC" "$SRC" "${MCP_FLAGS[@]}" --layers core,tooling,stack/docs,stack/ui-web
+assert_eq "run C: exit" "0" "$RC"
+cp "$TC/.gitlab-ci.yml" "$WORK_DIR/run-c.1"
+CI_C="$TC/.gitlab-ci.yml"
+C_DECLARED="$(awk '/^stages:/ { s = 1; next } s && /^  - / { sub(/^  - /, ""); print; next } s && /^[^ #]/ { s = 0 }' "$CI_C" | sort | tr '\n' ' ')"
+C_USED="$(awk '/^[[:space:]]+stage:[[:space:]]/ { sub(/^[[:space:]]+stage:[[:space:]]*/, ""); print }' "$CI_C" | sort -u)"
+assert_eq "VEN-WIRE-4 own job without stages: the block declares the default list plus verify" "build deploy test verify " "$C_DECLARED"
+assert_has "VEN-WIRE-4 own job without stages: a fragment job is on verify" "$C_USED" "verify"
+assert_eq "VEN-WIRE-4 own job without stages: every job stage is declared" "" "$(printf '%s\n' "$C_USED" | grep -vxF -f <(printf '%s\n' $C_DECLARED) || true)"
+assert_eq "VEN-WIRE-4 own job without stages: a single stages: key" "1" "$(grep -c '^stages:' "$CI_C" || true)"
+# Runs 2 and 3 read the layer set from the manifest (an explicit --layers is the FULL set, and run 1 added
+# stack/ui on its own as the layer stack/ui-web requires).
+run_bs "$TC" "$SRC" "${MCP_FLAGS[@]}"
+assert_eq "run C2: exit ($OUT)" "0" "$RC"
+assert_eq "VEN-WIRE-4 run 2 writes the same .gitlab-ci.yml as run 1" "$(cat "$WORK_DIR/run-c.1")" "$(cat "$CI_C")"
+run_bs "$TC" "$SRC" "${MCP_FLAGS[@]}"
+assert_eq "run C3: exit ($OUT)" "0" "$RC"
+assert_eq "VEN-WIRE-4 run 3 writes the same .gitlab-ci.yml as run 1" "$(cat "$WORK_DIR/run-c.1")" "$(cat "$CI_C")"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "OK: bootstrap.sh refuses a missing argument, an unknown tag or layer, a half-deleted block, a colliding job and a bad CI fragment before writing anything; vendors the effective layer set (core and tooling always, omitted --layers read from the manifest, an explicit set prunes), strips core/, relocates tooling/commands, writes a sha256sum --strict manifest, never records a password, seeds project-owned files once without header or preamble, wires the managed CI block (stages, verbatim fragments in layer order, a seeded no-op hook), .gitattributes, .gitignore and settings.json without touching consumer content, and a re-run at the same tag changes no byte"

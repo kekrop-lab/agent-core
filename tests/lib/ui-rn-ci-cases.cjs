@@ -14,6 +14,7 @@ const vm = require('vm');
 const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-rn-fixture.cjs');
+const { installCases } = require('./ui-install-cases.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-react-native');
 const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
@@ -27,9 +28,9 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, Maestro, the Android system image and both CI images', 'Android emulator|Android platform-tools|Android system image|CI image|ESLint|Emulator CI image|Maestro|Node|Playwright|Storybook|TypeScript|TypeScript parser|react-native-web', Object.keys(table).sort().join('|'));
+eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, pnpm, Yarn, Maestro, the Android system image and both CI images', 'Android emulator|Android platform-tools|Android system image|CI image|ESLint|Emulator CI image|Maestro|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|pnpm|react-native-web', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'Maestro', 'Android emulator', 'Android platform-tools']) {
+for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn', 'Maestro', 'Android emulator', 'Android platform-tools']) {
   check(`UI-RN-35 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
 eq('UI-RN-35 the CI image is the official Playwright image of the recorded Playwright version, exact tag', `mcr.microsoft.com/playwright:v${table.Playwright}-noble`, table['CI image']);
@@ -180,7 +181,7 @@ function releaseRules(label, job) {
 function stubs(dir) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
-  for (const name of ['npm', 'npx']) {
+  for (const name of ['npm', 'npx', 'pnpm', 'yarn']) {
     fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$STUB_LOG"\n`, { mode: 0o755 });
   }
   return bin;
@@ -195,6 +196,8 @@ function jobProject() {
   put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
   const origin = tmp('ui-rn-origin');
   fx.git(origin, 'init', '-q', '--bare', '-b', 'main');
+  // The install step refuses a repository without exactly one lockfile (UI-RN-48).
+  put(root, 'package-lock.json', '{}');
   fx.git(root, 'init', '-q', '-b', 'main');
   fx.commitAll(root, 'base');
   fx.git(root, 'remote', 'add', 'origin', origin);
@@ -216,6 +219,7 @@ function job(root, mode, env) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
 }
 const SAMPLES_LINE = 'ui-rn-samples: wrote .ui-rn-samples/samples.stories.tsx (4 samples)';
+const NPM_CI = 'npm ci --no-audit --no-fund';
 const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.Playwright} storybook@${table.Storybook} react-native-web@${table['react-native-web']}`;
 {
   const { root } = jobProject();
@@ -236,7 +240,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const r = job(root, 'mr');
   eq('UI-RN-25 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-RN-25 select printed the element and compare reported it', `DS-CARD\n${SAMPLES_LINE}\nMISSING-BASELINE DS-CARD default`, r.stdout.trim());
-  eq('UI-RN-25 the job installed the recorded tools, then built Storybook with the variable\'s command', `${INSTALL}\nbuilt`, r.calls);
+  eq('UI-RN-25 the job installed the recorded tools, then built Storybook with the variable\'s command', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
   check('UI-RN-25 the sample stories were written before the build', fs.existsSync(path.join(root, '.ui-rn-samples/samples.stories.tsx')));
   const files = [];
   const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else files.push(p); } };
@@ -264,11 +268,19 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-RN-26 the full mode selects the whole palette', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
   eq('UI-RN-26 the full mode needs no merge request target', 1, job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
   check('UI-RN-26 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
-  put(root, 'package-lock.json', '{}');
-  check('UI-RN-28 a project with a lock file gets its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`npm ci --no-audit --no-fund\n${INSTALL}`));
+  check('UI-RN-48 UI-RN-50 the job of a project with a lock file installs its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`${NPM_CI}\n${INSTALL}`));
+  // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));
   put(root, 'package.json', '{}');
-  check('UI-RN-28 a project with a package.json and no lock file gets npm install first', job(root, 'full').calls.startsWith(`npm install --no-audit --no-fund\n${INSTALL}`));
+  put(root, 'pnpm-lock.yaml', '');
+  const pnpm = job(root, 'full');
+  check('UI-RN-48 a pnpm project is installed with pnpm, never with an unlocked npm install', pnpm.calls.includes('pnpm install --frozen-lockfile') && !/^npm install --no-audit --no-fund$/m.test(pnpm.calls), pnpm.calls);
+  fs.rmSync(path.join(root, 'pnpm-lock.yaml'));
+  fs.rmSync(path.join(root, '.ui-rn-samples'), { recursive: true, force: true });
+  const none = job(root, 'full');
+  eq('UI-RN-48 a package.json without a lock file fails the job with exit 2', 2, none.status);
+  eq('UI-RN-48 the refused job runs no install, no sample stories and no build', '', none.calls);
+  eq('UI-RN-48 the refused job writes no sample stories', false, fs.existsSync(path.join(root, '.ui-rn-samples')));
 }
 {
   const { root } = jobProject();
@@ -278,6 +290,19 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-RN-25 no mode is a usage error', 2, job(root, null).status);
   eq('UI-RN-25 an unknown mode is a usage error', 2, job(root, 'both').status);
 }
+
+// ---- UI-RN-48, UI-RN-49, UI-RN-50: the install step alone, with stand-ins for npm, pnpm and yarn ----------------------
+const JOB = path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh');
+const RN_WEB = `react-native-web@${table['react-native-web']}`;
+installCases({
+  check, eq, tmp, put, table, body: fs.readFileSync(JOB, 'utf8'), script: JOB, label: 'ui-rn-screenshots', envVar: 'UI_RN_INSTALL',
+  facts: { lock: 'UI-RN-48', override: 'UI-RN-49', pinned: 'UI-RN-50', overrideTools: 'UI-RN-51', table: 'UI-RN-35' },
+  packages: [`playwright@${table.Playwright}`, `storybook@${table.Storybook}`, RN_WEB],
+});
+check('UI-RN-50 the pinned package list includes react-native-web at the table version', fs.readFileSync(JOB, 'utf8').includes('"react-native-web@$REACT_NATIVE_WEB_VERSION"') && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(table['react-native-web']));
+check('UI-RN-49 the README documents UI_RN_INSTALL as independent of UI_WEB_INSTALL', /UI_RN_INSTALL/.test(readme) && /replaces the whole install command/.test(readme) && /independent of `UI_WEB_INSTALL`/.test(readme));
+check('UI-RN-49 the fragment header names UI_RN_INSTALL', /UI_RN_INSTALL/.test(read('ci/ui-rn-screenshots.yml')));
+check('UI-RN-48 the emulator job installs none of the consumer\'s dependencies: no lockfile, no pnpm, no yarn, no npm ci', !/pnpm|yarn|npm (?:ci|install)|package-lock/.test(fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-emulator-job.sh'), 'utf8').replace(/^\s*#.*$/gm, '')));
 
 // ---- UI-RN-15, UI-RN-17: the Storybook templates ---------------------------------------------------------------
 {

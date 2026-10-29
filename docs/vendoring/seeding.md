@@ -27,8 +27,10 @@ A template that is absent (its layer not selected, or the pinned tag predates it
 
 ### VEN-SEED-6 — Seeded files are not listed in the manifest and so are outside the drift guard
 - **kind:** req
+- **depends:** VEN-PFILE-6
 
 None of the seeded project-owned files appears in `instructions.yml`; editing them is what they are for.
+A project-owned file that a layer asks the consumer to create, rather than seeding it, is declared in the layer manifest and is likewise unlisted and unguarded (VEN-PFILE-6).
 
 ### VEN-SEED-7 — A worktree needs a .worktreeinclude to get git-ignored files such as agent_config.md
 - **kind:** info

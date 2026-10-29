@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-create.cjs — `work_item_create` (#252). Nothing gets
  * created half-formed: every required field is required at the INPUT layer
@@ -441,7 +441,7 @@ module.exports = {
     properties: {
       type: { type: 'string', description: 'Work-item type: "Issue" or "Task".' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
+      kind: { type: 'string', description: policy.kindParamDescription() },
       status: { type: 'string', description: 'The entry status:: (Task) or issue:: (Issue) label of that type\'s own graph.' },
       dependsOn: {
         type: 'array',

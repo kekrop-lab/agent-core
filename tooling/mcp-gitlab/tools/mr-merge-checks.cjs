@@ -17,6 +17,13 @@
  * merge-gate.cjs's own header for the full design and why this and mr_merge
  * are two ORCHESTRATIONS of one evaluator, not two implementations.
  *
+ * THE PIPELINE ROW COVERS THE HEAD PIPELINE AND THE NEWEST BRANCH (`push`)
+ * PIPELINE FOR THE MR'S HEAD SHA (#949), exactly as mr_merge does (one
+ * evaluator, `tools/lib/merge-gate.cjs`): still ONE row, rule "pipeline"; the
+ * first covered pipeline that is not `success` decides it, naming that
+ * pipeline's id, URL and whether it is the head or the branch pipeline. It
+ * never waits for a running one.
+ *
  * READ-ONLY MEANS READ-ONLY (workflow_overrides.md §6's own doctrine for a
  * measurement-only diagnostic, restated here for a measurement-only READ):
  * no merge, no un-draft, no label, no `job_play`, no note. The one leg that
@@ -93,7 +100,7 @@ module.exports = {
     'mr_merge evaluates and reports pass / fail / not-applicable for EACH, instead of refusing on the first ' +
     'failure. It merges nothing, un-drafts nothing, adds no label, plays no CI job, posts no MR thread, and ' +
     'never waits on a running pipeline. ' +
-    'Legs: MR state/draft; head pipeline status (a manual/blocked pipeline is a fail with rule ' +
+    'Legs: MR state/draft; head pipeline and newest push pipeline (same sha) status (a manual/blocked pipeline is a fail with rule ' +
     '"pipeline-awaiting-action" naming the blocking jobs); branch currency; declared barrier jobs (reported, ' +
     'never played); approval (review::approved / review::not-applicable, and qa::passed when requireQaPassed), ' +
     'both under rule "approval"; the review::not-applicable diff check (the project\'s reviewNotApplicable.logicPaths, else the built-in list; a refusal names the list and its source); unresolved-thread count; closing ' +
@@ -141,11 +148,28 @@ module.exports = {
 
       // ---- leg: head pipeline (exists + status, ONE row — mr_merge's own
       // "pipeline" rule covers both original checks) ----------------------
+      // Covered pipelines (#949): the head pipeline plus the newest push
+      // pipeline of the source branch for the MR's head sha. When the branch
+      // pipelines cannot be read the leg fails (as in mr_merge) and the barrier
+      // leg below still looks at the head pipeline alone.
       const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
-      const pipeline = pipelineExistsResult.ok ? pipelineExistsResult.pipeline : null;
-      const pipelineLegResult = pipelineExistsResult.ok
-        ? await mergeGate.evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid: a.mrIid })
-        : pipelineExistsResult;
+      let covered = [];
+      let pipelineLegResult = pipelineExistsResult;
+      if (pipelineExistsResult.ok) {
+        const coveredResult = await mergeGate.resolveCoveredPipelines({
+          client, projectId, mr, headPipeline: pipelineExistsResult.pipeline, mrIid: a.mrIid,
+        });
+        if (coveredResult.ok) {
+          covered = coveredResult.covered;
+          pipelineLegResult = await mergeGate.evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid: a.mrIid });
+        } else {
+          pipelineLegResult = coveredResult;
+          covered = [{
+            id: pipelineExistsResult.pipeline.id, status: pipelineExistsResult.pipeline.status, kind: 'head',
+            webUrl: pipelineExistsResult.pipeline.web_url || null,
+          }];
+        }
+      }
       legs.push(toLegEntry('pipeline', pipelineLegResult));
 
       // ---- leg: source branch carries the target's current tip (#693) —
@@ -167,7 +191,7 @@ module.exports = {
       const barrierConfig = ctxLib.getProjectConfig().barrier;
       const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
       const barrierResult = await mergeGate.evaluateBarrierLeg({
-        client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: true,
+        client, projectId, pipelines: covered, barrierJobNames, mrIid: a.mrIid, dryRun: true,
       });
       legs.push(toLegEntry('barrier', barrierResult));
 

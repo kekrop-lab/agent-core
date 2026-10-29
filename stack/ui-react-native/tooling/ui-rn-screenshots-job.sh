@@ -6,10 +6,12 @@
 #   sh ui-rn-screenshots-job.sh mr     the elements of the merge request: select --target
 #                                      origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME
 #   sh ui-rn-screenshots-job.sh full   the whole palette: select --full
+#   sh ui-rn-screenshots-job.sh install   only the install step below, in the current directory (for tests)
 #
 # select runs first and costs seconds; when it prints "skipped (no affected element)" the script ends with exit 0
-# before it installs, builds Storybook or starts a browser. Otherwise: install the pinned Playwright, Storybook and
-# react-native-web, write the sample stories (ui-rn-samples.cjs), build Storybook with $UI_RN_STORYBOOK_BUILD
+# before it installs, builds Storybook or starts a browser. Otherwise: install the consumer's dependencies with the tool
+# of its one lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock; two or none is exit 2) or with the whole command of
+# $UI_RN_INSTALL when set, then the pinned Playwright, Storybook and react-native-web with the same tool, write the sample stories (ui-rn-samples.cjs), build Storybook with $UI_RN_STORYBOOK_BUILD
 # (default below), run compare. No emulator is involved. Everything lands in ui-rn-screenshots/ (the job's
 # artifact): the element list, the proposed baselines (<ID>/<state>.png), the story images and the difference images.
 # Exit: the exit status of select or compare (0 clean, 1 findings, 2 bad config or usage).
@@ -20,14 +22,97 @@ set -eu
 PLAYWRIGHT_VERSION=1.64.1
 STORYBOOK_VERSION=10.6.5
 REACT_NATIVE_WEB_VERSION=0.21.4
+PNPM_VERSION=12.16.1
+YARN_VERSION=1.22.22
 
 OUT=ui-rn-screenshots
 TOOL=.claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs
 SAMPLES=.claude/stack/ui-react-native/tooling/ui-rn-samples.cjs
 BUILD="${UI_RN_STORYBOOK_BUILD:-npx storybook build -o storybook-static}"
 
+# The project's own dependencies first (the Storybook framework builder, React Native), then the pinned tools on top, both with
+# the package manager the lockfile names (UI-RN-48, UI-RN-50). PM is the one that wrote the dependency tree.
+install_dependencies() {
+  found=""
+  for lock in package-lock.json pnpm-lock.yaml yarn.lock; do
+    if [ -f "$lock" ]; then
+      found="$found $lock"
+    fi
+  done
+  # shellcheck disable=SC2086  # found is a word list of file names without blanks
+  set -- $found
+  PM=npm
+  if [ -n "${UI_RN_INSTALL:-}" ]; then
+    # The whole command is the consumer's: no lockfile is required, so neither refusal applies, and no package
+    # manager is installed for it (UI-RN-49, UI-RN-51). The pinned tools still go on with the manager of the one lockfile, so
+    # an override never writes npm into a pnpm or Yarn tree; this lookup is quiet and never refuses.
+    if [ "$#" -eq 1 ]; then
+      case "$1" in
+        pnpm-lock.yaml) PM=pnpm ;;
+        yarn.lock) PM=yarn ;;
+      esac
+    fi
+    eval "$UI_RN_INSTALL"
+    return 0
+  fi
+  # Never an unlocked install: two lockfiles do not say which tree is the real one, none (a package.json alone
+  # included) has nothing to freeze.
+  if [ "$#" -gt 1 ]; then
+    echo "ui-rn-screenshots: more than one lockfile in the repository root ($*); keep one, or set UI_RN_INSTALL to the whole install command" >&2
+    exit 2
+  fi
+  if [ "$#" -eq 0 ]; then
+    echo "ui-rn-screenshots: no lockfile in the repository root (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_RN_INSTALL to the whole install command" >&2
+    exit 2
+  fi
+  case "$1" in
+    package-lock.json)
+      npm ci --no-audit --no-fund
+      ;;
+    pnpm-lock.yaml)
+      PM=pnpm
+      # The exact recorded version, never latest; npm is the one of the CI image's Node.
+      npm install --global --no-audit --no-fund "pnpm@$PNPM_VERSION"
+      pnpm install --frozen-lockfile
+      ;;
+    yarn.lock)
+      PM=yarn
+      npm install --global --no-audit --no-fund "yarn@$YARN_VERSION"
+      yarn install --frozen-lockfile
+      ;;
+  esac
+}
+
+# pnpm add and yarn add rewrite package.json and the lockfile of this disposable checkout; nothing commits them.
+install_pinned() {
+  case "$PM" in
+    pnpm)
+      # -w is needed at a workspace root, where a plain add refuses; outside a workspace pnpm refuses -w.
+      if [ -f pnpm-workspace.yaml ]; then
+        pnpm add -D -w "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION"
+      else
+        pnpm add -D "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION"
+      fi
+      ;;
+    # -W is accepted in a workspace and in a plain project alike.
+    yarn) yarn add -D -W "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" ;;
+    *) npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" ;;
+  esac
+}
+
+install_all() {
+  install_dependencies
+  install_pinned
+}
+
 mode="${1:-}"
 case "$mode" in
+  install)
+    # Only the install step, in the current directory; the tests of the layer run it with stand-ins for the
+    # package managers.
+    install_all
+    exit 0
+    ;;
   mr)
     branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
     if [ -z "$branch" ]; then
@@ -47,7 +132,7 @@ case "$mode" in
     select_args="--full"
     ;;
   *)
-    echo "usage: sh ui-rn-screenshots-job.sh mr|full" >&2
+    echo "usage: sh ui-rn-screenshots-job.sh mr|full|install" >&2
     exit 2
     ;;
 esac
@@ -60,13 +145,7 @@ if grep -q '^ui-rn-screenshots: skipped' "$OUT/elements.txt"; then
   exit 0
 fi
 
-# The project's own dependencies first (the Storybook framework builder, React Native), then the pinned tools on top.
-if [ -f package-lock.json ]; then
-  npm ci --no-audit --no-fund
-elif [ -f package.json ]; then
-  npm install --no-audit --no-fund
-fi
-npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION"
+install_all
 node "$SAMPLES"
 eval "$BUILD"
 node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT"

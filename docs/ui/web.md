@@ -148,7 +148,7 @@ It writes nothing inside the `baselines` directory (exit 2), because a baseline 
 - **kind:** req
 - **depends:** UI-WEB-20
 
-The README table lists Node, Style Dictionary, stylelint, Storybook, Playwright and the CI image tag, each with one exact version, never a range or `latest`. They are the current stable releases at the time the layer is written, and the table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there.
+The README table lists Node, Style Dictionary, stylelint, Storybook, Playwright, pnpm, Yarn and the CI image tag, each with one exact version, never a range or `latest`. They are the current stable releases at the time the layer is written, and the table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there.
 Playwright and its browser build are paired: the CI image carries the browser build of the recorded Playwright version.
 
 ### UI-WEB-23 — The CI jobs follow the fragment rules and install the recorded tool versions themselves

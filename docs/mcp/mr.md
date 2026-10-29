@@ -33,15 +33,17 @@ The merge endpoint needs an explicit full `sha`, which `mr_merge` reads off the 
 
 A closing keyword auto-closes through two independent channels (MR title/description, and every commit message in the range) and `mr_merge` checks both. It is the boundary; `commit-message-guard.cjs` at commit time and `tooling/closing-keyword-guard.sh` in CI are detectors.
 
-### MCP-MR-8 — `mr_merge` waits on a running or delayed head pipeline and on running declared barrier jobs within one call-wide budget
+### MCP-MR-8 — `mr_merge` waits on a running or delayed covered pipeline and on running declared barrier jobs within one call-wide budget
 - **kind:** req
+- **depends:** MCP-MR-38
 
-A head pipeline genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
+A covered pipeline (MCP-MR-38: the head pipeline or the latest branch pipeline for the source sha) genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
 
 ### MCP-MR-9 — `mr_merge` refuses at once on a pipeline that is manual or blocked, naming the blocking jobs
 - **kind:** req
+- **depends:** MCP-MR-38
 
-A head pipeline in the `awaiting-action` group (`manual`, `blocked`) is never waited on, because it will not move on its own. The refusal carries the distinct rule `pipeline-awaiting-action` and names the blocking job(s).
+A covered pipeline (MCP-MR-38) in the `awaiting-action` group (`manual`, `blocked`) is never waited on, because it will not move on its own. The refusal carries the distinct rule `pipeline-awaiting-action` and names the blocking job(s).
 
 ### MCP-MR-10 — `mr_merge` refuses a source branch that does not contain the target branch's current tip
 - **kind:** req
@@ -52,18 +54,19 @@ Rule `branch-currency`, read through the repository branches and compare endpoin
 - **kind:** req
 - **depends:** MCP-CONF-8
 
-Each named job's own status in the head pipeline is checked before merging (see MCP-CONF-8). The mechanics are in the header of `tools/mr-merge.cjs`.
+Each named job's own status in the covered pipelines is checked before merging (see MCP-CONF-8). The mechanics are in the header of `tools/mr-merge.cjs`.
 
 ### MCP-MR-12 — `mr_merge_checks` is a read-only dry run of the same gate that reports pass, fail or not-applicable for every leg
 - **kind:** req
-- **depends:** MCP-MR-15, MCP-MR-22, MCP-MR-29
+- **depends:** MCP-MR-15, MCP-MR-22, MCP-MR-29, MCP-MR-38
 
-A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, head pipeline, declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
+A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, the covered pipelines (MCP-MR-38), declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
 
 ### MCP-MR-13 — `mr_merge_checks` never waits for a pipeline
 - **kind:** req
+- **depends:** MCP-MR-38
 
-A non-terminal head pipeline is reported as a failed leg immediately, using the non-waiting siblings of the pipeline-status and barrier-jobs legs, because a read-only call that blocked would no longer be a dry run. When the pipeline sits in the `awaiting-action` group it makes one extra non-mutating jobs-list read, so it reports the same `pipeline-awaiting-action` rule and blocking jobs `mr_merge` would refuse on.
+A non-terminal covered pipeline (MCP-MR-38) is reported as a failed leg immediately, using the non-waiting siblings of the pipeline-status and barrier-jobs legs, because a read-only call that blocked would no longer be a dry run. When the pipeline sits in the `awaiting-action` group it makes one extra non-mutating jobs-list read, so it reports the same `pipeline-awaiting-action` rule and blocking jobs `mr_merge` would refuse on.
 
 ### MCP-MR-14 — GitLab's own mergeability checks appear verbatim in a separate `host` section
 - **kind:** req
@@ -196,3 +199,21 @@ The legs of MCP-MR-28 and MCP-MR-34 read the field from the Task as it is when t
 - **depends:** MCP-MR-24, MCPC-1
 
 The label is in the catalogue of `labels.cjs` and in `tooling/provision-tracker.sh`, which must list the same set (MCPC-1), with the same colour family and a description as the other `review::` sign-off labels. Running `labels_ensure` on a project that lacks it creates only that label and edits none.
+
+### MCP-MR-38 — The pipeline leg of both merge tools covers the MR head pipeline and the latest branch pipeline for the source sha
+- **kind:** req
+
+The covered pipelines of an MR are its head pipeline plus the newest pipeline with source `push` on the MR's source branch whose sha equals the MR's head sha, when one exists (counted once when the head pipeline is itself that pipeline). A pipeline for any other sha is never covered, so a branch pipeline of a superseded commit can neither block nor pass the MR. `mr_merge` and `mr_merge_checks` read the covered set through the shared `tools/lib/merge-gate.cjs`, and the leg passes only when every covered pipeline is `success`.
+This closes the case where a job with `rules: if $CI_PIPELINE_SOURCE == "merge_request_event"` makes a one-job MR pipeline the head pipeline while the jobs without `rules:` run only in the branch pipeline of the same commit: a green head pipeline no longer hides a running or red branch pipeline.
+
+### MCP-MR-39 — A named barrier job is looked up in every covered pipeline, and a covered pipeline lacking it is skipped
+- **kind:** req
+- **depends:** MCP-MR-8, MCP-MR-11, MCP-MR-38, MCP-CONF-8
+
+Each job declared in `barrier.jobs` is looked up by name in each covered pipeline; a pipeline that holds no job of that name is skipped, and the gate fails only when no covered pipeline holds it, as it does today for a head pipeline alone. Every occurrence found must pass: a running one is waited on (MCP-MR-8), an unplayed one is played by `mr_merge` only (never by `mr_merge_checks`), and a failed one is refused with the thread of MCP-MR-11, naming the pipeline it belongs to.
+
+### MCP-MR-40 — A refusal on a covered pipeline names that pipeline's id and URL; with no branch pipeline for the sha the leg behaves as before
+- **kind:** req
+- **depends:** MCP-MR-9, MCP-MR-38
+
+A covered pipeline that is `failed`, `canceled`, `skipped`, `manual` or `blocked` (any terminal or resting status other than `success`) refuses `mr_merge`, and `mr_merge_checks` reports the leg failed; both name that pipeline's id and web URL and say whether it is the head pipeline or the branch pipeline. The manual/blocked refusal keeps the rule `pipeline-awaiting-action` (MCP-MR-9). When no `push` pipeline exists for the source sha, the covered set is the head pipeline alone and every outcome is the one before MCP-MR-38, including for a project whose MR pipelines carry every job. An API failure reading the branch pipelines refuses rather than passes.

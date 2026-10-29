@@ -68,9 +68,9 @@ A consumer lists the Storybook configuration directory `.storybook/` and the sty
 
 ### UI-RN-25 — The job `ui-react-native-screenshots` runs on merge request pipelines only and is blocking
 - **kind:** req
-- **depends:** UI-RN-20, UI-RN-22, UI-RN-27, UI-WEB-33
+- **depends:** UI-RN-20, UI-RN-22, UI-RN-27, UI-RN-48, UI-WEB-33
 
-`.claude/stack/ui-react-native/ci/ui-rn-screenshots.yml` defines `ui-react-native-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the target branch and ends there when the set is empty; otherwise it builds Storybook with the command of the variable `UI_RN_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
+`.claude/stack/ui-react-native/ci/ui-rn-screenshots.yml` defines `ui-react-native-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the target branch and ends there when the set is empty; otherwise it installs the consumer's dependencies (UI-RN-48), then builds Storybook with the command of the variable `UI_RN_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
 It publishes the `--out` directory as a job artifact whether the job passes or fails. It is the only screenshot job that runs on a merge request, and no emulator is involved.
 
 ### UI-RN-26 — The job `ui-react-native-screenshots-release` runs the full react-native-web set on the release checkpoint pipelines, whether or not the emulator ran
@@ -153,7 +153,7 @@ No environment variable selects either, and the jobs of the layer never pass the
 - **kind:** req
 - **depends:** UI-WEB-22
 
-The README table lists Node, ESLint, the TypeScript parser, Storybook, react-native-web, Playwright, Maestro, the Android system image and the CI image tags, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there, as UI-WEB-22 says.
+The README table lists Node, ESLint, the TypeScript parser, Storybook, react-native-web, Playwright, pnpm, Yarn, Maestro, the Android system image and the CI image tags, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there, as UI-WEB-22 says.
 Playwright and its browser build are paired: the CI image carries the browser build of the recorded Playwright version.
 The table also records the versions of the Android `emulator` and `platform-tools` packages, and the emulator job checks the installed ones against it: a different version fails the job with a message naming both, so the emulator build behind the emulator baselines never changes unseen.
 
@@ -225,3 +225,39 @@ Before the first capture the job sets the display size to the `viewport` of the 
 
 The tests of the layer run the real renderer, with its real browser, on a synthetic static page that stands for a built Storybook (its index, a sample, a state story, an error page); the Storybook build with the `react-native` alias and the preview template are not built here, because no consumer app exists in this repository.
 So the first real run of that build is the consumer's, and a defect found there is a defect of the template or the renderer to be fixed in the layer.
+
+### UI-RN-48 — The screenshot jobs install the consumer's dependencies by the lockfile, and refuse two lockfiles or none
+- **kind:** req
+- **depends:** UI-RN-22, UI-RN-25, UI-RN-26, UI-RN-31, UI-RN-35, UI-WEB-42
+
+After `select` found a non-empty set (UI-RN-22) and before the pinned Playwright, Storybook and react-native-web go on top (UI-RN-35), both screenshot jobs install the consumer's dependencies (the Storybook framework builder, React Native) from the one lockfile in the repository root, with the frozen flag, by the rule of UI-WEB-42:
+- `package-lock.json` runs `npm ci --no-audit --no-fund`;
+- `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`;
+- `yarn.lock` runs `yarn install --frozen-lockfile`.
+More than one of the three files, or none of them, is a refusal with exit 2: the message names the lockfiles found, or the three that were looked for, and the job never falls back to an unlocked install. A `package.json` without a lockfile is the "none" case.
+The emulator job installs none of the consumer's dependencies (it installs the SDK packages and Maestro, UI-RN-31), so this rule does not touch it.
+
+### UI-RN-49 — `UI_RN_INSTALL` replaces the whole install command, and the job installs pnpm and Yarn at the recorded version
+- **kind:** req
+- **depends:** UI-RN-35, UI-RN-48, UI-WEB-43
+
+The variable `UI_RN_INSTALL`, when set and not empty, is the whole install command of UI-RN-48, as `UI_RN_STORYBOOK_BUILD` is the whole build command: no lockfile is looked for, so neither refusal of UI-RN-48 applies, and the job installs no package manager for it. A consumer sets it in the project hook of the job, and it is independent of `UI_WEB_INSTALL`.
+When the lockfile chose `pnpm` or `yarn`, the job first installs that tool at the exact version of the README table (UI-RN-35), never `latest`; the recorded Yarn is a 1.x release, the one whose flag is `--frozen-lockfile`. `npm` is the one shipped with the CI image's Node and has no row in the table.
+
+### UI-RN-50 — The pinned Playwright, Storybook and react-native-web are installed with the package manager that installed the dependencies
+- **kind:** req
+- **depends:** UI-RN-35, UI-RN-48, UI-RN-49, UI-WEB-44
+
+After the dependency install of UI-RN-48, the job puts `playwright@<version>`, `storybook@<version>` and `react-native-web@<version>` of UI-RN-35 on top with the tool the lockfile chose, so one package manager only ever writes the dependency tree, by the rule of UI-WEB-44:
+- npm: `npm install --no-save --no-audit --no-fund <packages>`;
+- pnpm: `pnpm add -D -w <packages>` when `pnpm-workspace.yaml` exists in the job's working directory, otherwise `pnpm add -D <packages>`;
+- yarn: `yarn add -D -W <packages>`, always.
+The flag `-w` makes pnpm add at a workspace root, where plain `pnpm add` refuses; outside a workspace pnpm refuses `-w`, so it is not passed there. Yarn accepts `-W` both in a workspace and in a plain project.
+`pnpm add` and `yarn add` change the `package.json` and the lockfile of the job's checkout. The checkout is disposable, so the job never commits or publishes them.
+
+### UI-RN-51 — With `UI_RN_INSTALL` set, the pinned tools still use the package manager of the one lockfile
+- **kind:** req
+- **depends:** UI-RN-48, UI-RN-49, UI-RN-50, UI-WEB-45
+
+When `UI_RN_INSTALL` is set (UI-RN-49), the job still installs the pinned tools of UI-RN-50, and it picks their package manager by the lockfile it would have picked in UI-RN-48 if exactly one of the three lockfiles is present, by the rule of UI-WEB-45: an override never writes npm into a pnpm or Yarn tree. This lookup never refuses and never installs pnpm or Yarn.
+Only when no lockfile or more than one is present are the tools installed with the npm command of UI-RN-50.

@@ -346,6 +346,9 @@ const server = http.createServer((req, res) => {
 
     if (currencyStub(pathname, urlObj, method, json)) return;
 
+    // #949: the pipeline leg lists the source branch's push pipelines; none exist in these fixtures.
+    if (pathname === `/api/v4/projects/${PROJECT_ID}/pipelines` && method === 'GET') return json(200, [], { 'X-Next-Page': '' });
+
     const mergeMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/merge$'));
     if (mergeMatch && method === 'PUT') {
       const iid = Number(mergeMatch[1]);
@@ -1331,6 +1334,9 @@ const server = http.createServer((req, res) => {
 
     if (currencyStub(pathname, urlObj, method, json)) return;
 
+    // #949: the pipeline leg lists the source branch's push pipelines; none exist in these fixtures.
+    if (pathname === `/api/v4/projects/${PROJECT_ID}/pipelines` && method === 'GET') return json(200, [], { 'X-Next-Page': '' });
+
     if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
       return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
     }
@@ -2030,6 +2036,9 @@ const server = http.createServer((req, res) => {
 
     if (currencyStub(pathname, urlObj, method, json)) return;
 
+    // #949: the pipeline leg lists the source branch's push pipelines; none exist in these fixtures.
+    if (pathname === `/api/v4/projects/${PROJECT_ID}/pipelines` && method === 'GET') return json(200, [], { 'X-Next-Page': '' });
+
     if (pathname === '/api/graphql' && method === 'POST') {
       if (graphqlShouldFail) return json(500, { message: 'stub: graphql transport failure' });
       return json(200, { data: { project: { mergeRequest: { mergeabilityChecks: graphqlChecks } } } });
@@ -2207,7 +2216,7 @@ async function main() {
   // =====================================================================
   const mergeGateLib = require(path.join(toolsDir, 'lib', 'merge-gate.cjs'));
   const noBarrierResult = await mergeGateLib.evaluateBarrierLeg({
-    client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: [], mrIid: MR_IID, dryRun: true,
+    client: null, projectId: PROJECT_ID, pipelines: [{ id: 1, status: 'success', kind: 'head' }], barrierJobNames: [], mrIid: MR_IID, dryRun: true,
   });
   assertTrue('no-barrier-not-applicable', noBarrierResult.ok === true && noBarrierResult.notApplicable === true, JSON.stringify(noBarrierResult));
 
@@ -2225,7 +2234,7 @@ async function main() {
   let dryRunOmittedMessage = '';
   try {
     await mergeGateLib.evaluateBarrierLeg({
-      client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: ['barrier-a'], mrIid: MR_IID,
+      client: null, projectId: PROJECT_ID, pipelines: [{ id: 1, status: 'success', kind: 'head' }], barrierJobNames: ['barrier-a'], mrIid: MR_IID,
       // "dryRun" deliberately omitted.
     });
   } catch (e) {
@@ -2238,7 +2247,7 @@ async function main() {
   let dryRunStringThrew = false;
   try {
     await mergeGateLib.evaluateBarrierLeg({
-      client: null, projectId: PROJECT_ID, pipeline: { id: 1, status: 'success' }, barrierJobNames: ['barrier-a'], mrIid: MR_IID,
+      client: null, projectId: PROJECT_ID, pipelines: [{ id: 1, status: 'success', kind: 'head' }], barrierJobNames: ['barrier-a'], mrIid: MR_IID,
       dryRun: 'true', // a truthy STRING, not a boolean — must still throw, never silently treated as true
     });
   } catch (e) {

@@ -2,9 +2,10 @@
 # UI-WEB-25..38). Both jobs run the one script .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh, which
 #   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
 #      element)": no Storybook build, no browser;
-#   2. otherwise installs the Playwright and Storybook versions of the table in
-#      .claude/stack/ui-web/README.md into the job's workspace, builds Storybook with the command of
-#      UI_WEB_STORYBOOK_BUILD, and runs `compare`.
+#   2. otherwise installs the consumer's dependencies with the tool of its one lockfile (package-lock.json,
+#      pnpm-lock.yaml or yarn.lock; two or none is exit 2) or with the whole command of UI_WEB_INSTALL when
+#      set, then the Playwright and Storybook versions of the table in .claude/stack/ui-web/README.md with the
+#      same tool, builds Storybook with the command of UI_WEB_STORYBOOK_BUILD, and runs `compare`.
 # Both publish the output directory (ui-web-screenshots/) as an artifact whether the job passes or fails: it holds the
 # proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
 # or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;

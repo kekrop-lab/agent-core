@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core identity provisioning — the symmetric counterpart of
 # provision-tracker.sh: instead of the label taxonomy, this creates the
@@ -32,7 +32,8 @@
 # there, matching the two real instances of that section seen in this
 # project's own history (the shipped template's placeholder wording, and
 # this project's own filled-in worked example):
-#   * the six execution roles, as a markdown table row each:
+#   * the execution roles, as a markdown table row each (the six core ones, and one per role a selected
+#     layer ships, MCP-LROLE-12):
 #       | Role | GitLab username | Commit email | PAT file |
 #   * the Architect, as a separate prose line elsewhere in the same section,
 #     carrying exactly three backtick-quoted values in order (username,
@@ -151,7 +152,7 @@
 #   README chapter 2 Step 7 and install.sh (best-effort, at the end of its
 #   own run) are its only callers, both addressed to a human operator.
 #
-# Requires: bash, curl, coreutils, git (for the git-ignore refusal). No
+# Requires: bash, curl, coreutils, git (for the git-ignore refusal), node (the role set, MCP-LROLE-12). No
 # jq/python — JSON is picked apart with grep -o, the same discipline
 # provision-tracker.sh already applies.
 # ---------------------------------------------------------------------------
@@ -275,12 +276,44 @@ if [ -z "$SECTION_7" ]; then
 fi
 
 # Table rows: "| Role | `user` | `email` | `pat-file` |" — any row of this
-# exact shape, not a hardcoded role name list, so a project that adds a
-# seventh execution role the same way is picked up without editing this
-# script. The header/separator rows never match (neither carries three
+# exact shape. The header/separator rows never match (neither carries three
 # backtick-quoted cells).
 TABLE_ROWS="$(printf '%s\n' "$SECTION_7" | \
   grep -E '^\| *[^|]+ *\| *`[^`]*` *\| *`[^`]*` *\| *`[^`]*` *\|$' || true)"
+
+# --- layer roles (MCP-LROLE-12) ------------------------------------------------------------------------
+# EVERY table row is provisioned, whatever its first cell says: that cell is a free label ("Coder (backend)",
+# "Technical Writer"), never matched against role names. The role set is asked of layer-roles.cjs (the one reader
+# of the layer manifests; this script keeps no list of role names, MCP-LROLE-4) only to find the roles of the
+# selected LAYERS: such a role is matched to its row by the folded label (lower-cased, spaces to hyphens), and
+# one with no row is reported by name below and counted as a failed identity. A core role without a row stays
+# the project's choice (it may dispatch fewer roles).
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if ! LAYER_ROLE_SET="$(node "$SCRIPT_DIR/layer-roles.cjs" roles --project "$REPO_ROOT" --only layer)"; then
+  echo "ERROR: could not determine the layer roles of '$REPO_ROOT' (node and tooling/layer-roles.cjs are needed," >&2
+  echo "       and every layer manifest of the project must be valid) — refusing to guess which rows are roles." >&2
+  exit 1
+fi
+# Membership by a `case` over newline-delimited text, not by `printf | grep -q`: an early-exiting reader
+# at the end of a pipeline can break the writer under pipefail (tests/pipefail-early-reader.test.sh).
+SEEN_ROLES=" "
+while IFS= read -r ROW; do
+  [ -n "$ROW" ] || continue
+  ROW_LABEL="$(printf '%s\n' "$ROW" | sed -E 's/^\| *([^|]+[^| ]) *\|.*$/\1/')"
+  SEEN_ROLES="$SEEN_ROLES$(printf '%s' "$ROW_LABEL" | tr '[:upper:] ' '[:lower:]-') "
+done <<< "$TABLE_ROWS"
+MISSING_LAYER_ROWS=0
+while IFS= read -r LAYER_ROLE; do
+  [ -n "$LAYER_ROLE" ] || continue
+  case "$SEEN_ROLES" in
+    *" $LAYER_ROLE "*) ;;
+    *)
+      echo "ERROR  : layer role '$LAYER_ROLE' has no row in '$PARAMS_FILE' §7 — no user, membership or token" >&2
+      echo "         can be provisioned for it; add its row (| ${LAYER_ROLE} | \`user\` | \`email\` | \`...${LAYER_ROLE}.pat\` |)." >&2
+      MISSING_LAYER_ROWS=$((MISSING_LAYER_ROWS + 1))
+      ;;
+  esac
+done <<< "$LAYER_ROLE_SET"
 
 # The Architect: a separate prose line, not a table row — and, in both known
 # real phrasings (the shipped template and this project's own filled-in
@@ -447,7 +480,7 @@ CREATED_MEMBERS=0
 CREATED_TOKENS=0
 SKIPPED=0
 SKIPPED_UNFILLED=0
-FAILED=0
+FAILED=$MISSING_LAYER_ROWS
 
 provision_identity() {
   local role="$1" username="$2" email="$3" patfile="$4" access_level="$5" level_name="$6"

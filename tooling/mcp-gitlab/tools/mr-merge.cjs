@@ -19,6 +19,16 @@
  * module") — and deliberately absent from every non-Architect role's own
  * ROLE_TOOL_MATRIX entry.
  *
+ * THE PIPELINE LEG COVERS THE HEAD PIPELINE AND THE NEWEST BRANCH (`push`)
+ * PIPELINE FOR THE MR'S HEAD SHA (#949, child of Issue #946): a consumer whose
+ * layer job runs only in merge-request pipelines makes a one-job MR pipeline
+ * the head pipeline while the rest of CI runs only in the branch pipeline of
+ * the same commit, so the head pipeline alone can be green over a red or
+ * running branch pipeline. Every covered pipeline must be `success`; the wait,
+ * the awaiting-action refusal and the barrier lookup below apply to each. See
+ * `tools/lib/merge-gate.cjs`'s `resolveCoveredPipelines` for the exact
+ * selection (other shas are never covered; none found -> head pipeline alone).
+ *
  * THE PIPELINE WAIT IS MANDATORY, NEVER AN OPT-OUT (agent-core Task #634,
  * child of Issue #632) — BUT ONLY FOR A GENUINELY RUNNING/DELAYED PIPELINE
  * (agent-core Task #638, child of Issue #636, narrows this). Before Task
@@ -242,7 +252,7 @@ module.exports = {
   name: 'mr_merge',
   description:
     'The merge gate as one refusable call (Architect-only). Call with mrIid and requireQaPassed (whether this ' +
-    'project\'s route includes a QA pass; required, never assumed). It checks that the head pipeline is green, ' +
+    'project\'s route includes a QA pass; required, never assumed). It checks that the head pipeline and the newest push pipeline of the source branch for its sha are green, ' +
     'review::approved or review::not-applicable is on the MR (and qa::passed when requireQaPassed is true), no ' +
     'discussion thread is unresolved, no closing keyword is in the MR ' +
     'title/description or any commit message in the range, the MR\'s own full sha is explicit, and the source ' +
@@ -258,7 +268,7 @@ module.exports = {
     'logic (the project\'s reviewNotApplicable.logicPaths, else tooling/, core/, stack/, bootstrap.sh; the refusal ' +
     'names the list and its source) or its diff cannot be confirmed complete. A re-vendor MR ' +
     '(source branch chore/agent-core-vX.Y.Z) skips the review and qa legs. ' +
-    'When the project declares barrier jobs, each is checked individually in the head pipeline: an unplayed one ' +
+    'When the project declares barrier jobs, each is checked individually in each pipeline: an unplayed one ' +
     'is played and the call refuses ("barrier-started") until you call again after it finishes; a failed one ' +
     'posts an MR thread naming it.',
   inputSchema: {
@@ -311,7 +321,15 @@ module.exports = {
       // ---- leg: head pipeline exists --------------------------------------
       const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
       if (!pipelineExistsResult.ok) return refusalFromLeg(pipelineExistsResult);
-      const pipeline = pipelineExistsResult.pipeline;
+
+      // ---- covered pipelines (#949): the head pipeline plus the newest push
+      // pipeline of the source branch for the MR's head sha, when one exists.
+      // Read-only; an API failure reading the branch pipelines refuses.
+      const coveredResult = await mergeGate.resolveCoveredPipelines({
+        client, projectId, mr, headPipeline: pipelineExistsResult.pipeline, mrIid: a.mrIid,
+      });
+      if (!coveredResult.ok) return refusalFromLeg(coveredResult);
+      const covered = coveredResult.covered;
 
       // ---- leg: source branch carries the target's current tip (#693) ----
       // Before the barrier leg on purpose: that leg PLAYS an expensive CI
@@ -362,7 +380,7 @@ module.exports = {
       const barrierConfig = ctxLib.getProjectConfig().barrier;
       const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
       const barrierResult = await mergeGate.evaluateBarrierLeg({
-        client, projectId, pipeline, barrierJobNames, mrIid: a.mrIid, dryRun: false,
+        client, projectId, pipelines: covered, barrierJobNames, mrIid: a.mrIid, dryRun: false,
         deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
       });
       if (!barrierResult.ok) return refusalFromLeg(barrierResult);
@@ -375,8 +393,8 @@ module.exports = {
       // instead of refusing — `evaluatePipelineStatusLegWait`, never the
       // plain synchronous `evaluatePipelineStatusLeg` mr_merge_checks still
       // uses (that dry run must never block — this Task's own §5).
-      const pipelineStatusResult = await mergeGate.evaluatePipelineStatusLegWait({
-        client, projectId, pipeline, mrIid: a.mrIid,
+      const pipelineStatusResult = await mergeGate.evaluateCoveredPipelinesLegWait({
+        client, projectId, covered, mrIid: a.mrIid,
         deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
       });
       if (!pipelineStatusResult.ok) return refusalFromLeg(pipelineStatusResult);

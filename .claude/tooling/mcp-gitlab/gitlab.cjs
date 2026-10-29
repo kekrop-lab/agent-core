@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -440,15 +440,26 @@ function httpDownload({ url, headers, destFile, timeoutMs, redirects = 0 }) {
     // ONE failure path for every way a download can die (response error, write error, idle timeout, a connection
     // closed before the body completed): close the write stream and remove the partial file, so neither a file
     // handle nor a half-written file outlives the call.
+    let failed = false;
     const fail = (e) => {
+      // A dying connection fires several error events (request and response); only the first one drives cleanup.
+      if (failed) return;
+      failed = true;
       if (out) {
-        out.destroy();
+        const dying = out;
         out = null;
-        try {
-          fs.rmSync(destFile, { force: true });
-        } catch (_ignored) {
-          // best effort: the partial file sits in a scratch location the caller cleans up too
-        }
+        // destroy() does not cancel a still-pending open: the file can be created after destroy() returns, so
+        // removing it right away would miss it. Remove only once the stream reports close, then reject.
+        dying.once('close', () => {
+          try {
+            fs.rmSync(destFile, { force: true });
+          } catch (_ignored) {
+            // best effort: the partial file sits in a scratch location the caller cleans up too
+          }
+          reject(e);
+        });
+        dying.destroy();
+        return;
       }
       reject(e);
     };

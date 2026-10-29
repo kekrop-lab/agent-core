@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/rework-cap.cjs — the "may another rework round be opened?" gate
  * (agent-core Task #703, child of Issue #701). The rule it carries used to be
@@ -82,7 +82,12 @@ const closeConfig = require('./close-config.cjs');
 const { extractPark } = require('./park-schema.cjs');
 const { nowIso } = require('./report-schema.cjs');
 
-/** Roles that verify work; their entries are the loop's other half, never counted rounds. */
+/**
+ * Roles that verify work; their entries are the loop's other half, never counted rounds.
+ * Deliberately the two CORE verifiers only, not derived from the role set: a manifest cannot declare a layer
+ * role a verifier, so every layer role is an executor for round counting (its rework entries are counted
+ * rounds). Making a layer role a verifier needs a manifest field and a fact first (Task #926, review thread).
+ */
 const VERIFIER_ROLES = ['reviewer', 'qa'];
 
 /** The shared `overrideCap` input schema, spliced into every tool that opens a round. */

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core apply/sync — the single entry point every consumer-side trampoline
 # calls to (re-)vendor its instructions from a pinned tag of agent-core.
@@ -276,7 +276,7 @@ fi
 
 if [ -z "$LAYERS" ]; then
   if [ -f "$MANIFEST" ]; then
-    LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+    LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
   fi
   if [ -z "$LAYERS" ]; then
     echo "ERROR: --layers is required on a first run (no layer set recorded in $MANIFEST)" >&2
@@ -287,7 +287,7 @@ fi
 
 PREVIOUS_TAG=""
 if [ -f "$MANIFEST" ]; then
-  PREVIOUS_TAG="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+  PREVIOUS_TAG="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
 fi
 
 # --- Adoption notes for the range being applied ---------------------------

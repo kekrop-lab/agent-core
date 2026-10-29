@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 /*
  * tooling/check-hooks-wired.cjs — proves, from the two real artifacts a
  * live Claude Code session actually reads, that every hook path
@@ -186,6 +186,18 @@
  * wired (so a layer whose hook was vendored but never wired — or whose wiring was removed —
  * fails loudly, exactly as an orphan under the main anchor does). A layer that ships no hook
  * contributes nothing; with no `--stack-dir` on disk the check is unchanged.
+ *
+ * LAYER ROLE HOOKS (VEN-ROLE-15). A layer that ships a role (its `layer.json`, read by
+ * `layer-roles.cjs`) may name a write-boundary hook at any path inside the layer. The hook of every
+ * SELECTED layer's role is expected: it must exist in the layer and be named by a command of the
+ * frontmatter `hooks.PreToolUse` of the role's agent definition (`.claude/agents/<name>.md` in a
+ * project, the manifest's `agent` file in source-execution mode), else the same `missing_on_disk` /
+ * `orphan_on_disk` findings follow. It is NEVER wired in settings.json (a settings hook fires in every
+ * session, not only for the role): a settings.json command naming it is the finding
+ * `layer_role_hook_in_settings`. "Selected" is the `# layers:` line of `.claude/instructions.yml` in a
+ * project, and every layer directory with a manifest in source-execution mode; a layer that is not
+ * selected is never read. A role hook under a layer's `tooling/hooks/` is not an orphan of the
+ * stack-layer check above for the same reason.
  *
  * THE GITLAB FENCE HOOKS ARE WIRED CONDITIONALLY, SO "UNWIRED" IS NOT ALWAYS A FINDING (#744).
  * `bootstrap.sh` vendors `gitlab-fence.cjs` and its file-tool sibling
@@ -397,6 +409,8 @@ function formatFinding(f, settingsPath, hooksDirPath) {
       return `missing_on_disk\t${f.file}\treferenced by a "command" string in ${settingsPath}, but no such file exists under ${hooksDirPath} — a hook wired ahead of the vendored payload that carries it, or a stale reference to a removed file`;
     case 'orphan_on_disk':
       return `orphan_on_disk\t${f.file}\tpresent under ${hooksDirPath}, but not directly referenced by any "command" string in ${settingsPath} and not require()d (even transitively) by any file that is — nothing wired ever loads it`;
+    case 'layer_role_hook_in_settings':
+      return `layer_role_hook_in_settings\t${f.file}\ta layer role's write-boundary hook is named by a "command" string in ${settingsPath}; it must be wired only in the frontmatter of the role's agent definition, a settings.json hook binds every session`;
     default:
       return `unknown-finding-kind\t${JSON.stringify(f)}`;
   }
@@ -580,6 +594,28 @@ function main() {
     }
   }
 
+  // The roles the SELECTED layers ship (VEN-ROLE-14): in source-execution mode this repository's own
+  // layer directories with a manifest, otherwise the `# layers:` line of the project's instructions.yml.
+  // Read before the stack-layer check below, which must not take a role hook for an orphan.
+  const sourceMode = sourceRefs.length > 0;
+  let roleEntries = [];
+  let layerRoles = null;
+  try {
+    layerRoles = require('./layer-roles.cjs');
+    roleEntries = sourceMode ? layerRoles.rolesOfSourceTree(projectDirPath) : layerRoles.rolesOfConsumer(projectDirPath);
+  } catch (e) {
+    foundLines.push(`invalid_layer_manifest\t${e.message}`);
+  }
+  // Role hooks standing directly in a layer's tooling/hooks/, by layer directory name: wired in an agent
+  // frontmatter, so legitimately unreferenced by settings.json (the roots of the stack-layer check).
+  const roleHookRoots = {};
+  for (const e of roleEntries) {
+    if (e.hook && path.posix.dirname(e.hook) === 'tooling/hooks') {
+      const key = e.layer.replace(/^stack\//, '');
+      (roleHookRoots[key] = roleHookRoots[key] || []).push(path.posix.basename(e.hook));
+    }
+  }
+
   // Stack-layer hooks (see header, "A THIRD ANCHOR"): every layer that either vendors a hook
   // directory or is referenced by a command is checked in both directions.
   const stackLayers = Array.from(new Set([...layersWithHooks(stackDirPath), ...Object.keys(stackRefs)])).sort();
@@ -590,7 +626,7 @@ function main() {
       for (const ref of refs) foundLines.push(formatFinding({ kind: 'missing_on_disk', file: ref }, settingsPath, dir));
       continue;
     }
-    const res = runDirectionCheck(refs, dir, settingsPath);
+    const res = runDirectionCheck(refs, dir, settingsPath, roleHookRoots[layer]);
     foundLines.push(...res.formatted);
     if (res.formatted.length === 0) {
       okLines.push(
@@ -598,6 +634,39 @@ function main() {
           `${res.diskFileCount} file(s) on disk each reachable from one of them\n`,
       );
     }
+  }
+
+  // Write-boundary hooks of the roles the SELECTED layers ship (VEN-ROLE-15): each must be on disk and
+  // named by a command of the frontmatter hooks.PreToolUse of its role's agent definition, and by no
+  // settings.json command (that would bind every session, not only the role).
+  const allCommands = commandStrings.join('\n');
+  let roleHookCount = 0;
+  for (const e of roleEntries) {
+    if (!e.hook) continue;
+    roleHookCount++;
+    const layerDir = sourceMode
+      ? path.join(projectDirPath, e.layer)
+      : path.join(stackDirPath, e.layer.replace(/^stack\//, ''));
+    const agentFile = sourceMode ? path.join(layerDir, e.agent) : path.join(projectDirPath, e.dest.agent);
+    const onDisk = fs.existsSync(path.join(layerDir, e.hook));
+    let wired = false;
+    try {
+      const want = layerRoles.hookCommand(e);
+      wired =
+        fs.existsSync(agentFile) &&
+        layerRoles.frontmatterPreToolUse(fs.readFileSync(agentFile, 'utf8')).some((item) => item.commands.includes(want));
+    } catch (err) {
+      foundLines.push(`invalid_agent_frontmatter\t${agentFile}: ${err.message}`);
+      continue;
+    }
+    if (!onDisk) foundLines.push(formatFinding({ kind: 'missing_on_disk', file: e.hook }, agentFile, layerDir));
+    else if (!wired) foundLines.push(formatFinding({ kind: 'orphan_on_disk', file: e.hook }, agentFile, layerDir));
+    if (allCommands.includes(`${e.layer}/${e.hook}`)) {
+      foundLines.push(formatFinding({ kind: 'layer_role_hook_in_settings', file: e.hook }, settingsPath, layerDir));
+    }
+  }
+  if (roleHookCount > 0 && foundLines.length === 0) {
+    okLines.push(`OK: ${roleHookCount} layer role hook(s) each exist in their layer and are wired in the frontmatter of their role's agent definition, none in ${settingsPath}\n`);
   }
 
   if (foundLines.length === 0) {

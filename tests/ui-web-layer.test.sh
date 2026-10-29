@@ -53,7 +53,7 @@ for f in $FILES; do
   assert_eq "UI-WEB-23 shipped file stack/ui-web/$f" "yes" "$(exists "$LAYER/$f")"
 done
 MANIFEST="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(m).join(",")+"|"+JSON.stringify(m.requires))' "$LAYER/layer.json")"
-assert_eq "UI-WEB-2 the manifest has the single key requires, with the single entry stack/ui, and no roles" 'requires|["stack/ui"]' "$MANIFEST"
+assert_eq "UI-WEB-2 the manifest has the key requires with the single entry stack/ui, the key projectFiles (UI-LAY-6), and no roles" 'requires,projectFiles|["stack/ui"]' "$MANIFEST"
 README="$(cat "$LAYER/README.md")"
 case "$README" in *"npx playwright install chromium"*) ;; *) fail "UI-WEB-20 the README gives the browser install command" "missing" ;; esac
 case "$README" in *"install-deps chromium"*) ;; *) fail "UI-WEB-20 the README lists what Linux needs beyond the command" "missing" ;; esac

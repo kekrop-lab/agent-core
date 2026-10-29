@@ -40,6 +40,7 @@ sh tests/pipeline-wait.test.sh
 bash tests/bootstrap-target-resolution.test.sh
 bash tests/bootstrap-mcp-json.test.sh
 bash tests/bootstrap-gitattributes-block.test.sh
+bash tests/bootstrap-ci-stage-plan.test.sh
 bash tests/bootstrap-gitlab-ci-crlf.test.sh
 bash tests/bootstrap-gitignore-block.test.sh
 bash tests/bootstrap-output-style.test.sh

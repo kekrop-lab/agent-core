@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by
@@ -361,7 +361,7 @@ MANIFEST=".claude/instructions.yml"
   exit 1
 }
 
-SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
 [ -n "$SOURCE_URL" ] || { echo "ERROR: no '# source:' line found in $MANIFEST" >&2; exit 1; }
 
 # This consumer's OWN layer set and OWN previous pin, read from the manifest
@@ -373,8 +373,8 @@ SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:
 # Either line can legitimately be empty (a manifest predating one of these
 # lines) — that is not an error here, it just leaves the new-layer check with
 # no usable baseline, so it stays silent (see discover_new_layers()).
-LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
-PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST")"
+LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
+PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
 
 # Explicit layer set (--layers <set> flag, else the AGENT_CORE_LAYERS variable —
 # the CI button's only way in, a pipeline variable reaches this script as a

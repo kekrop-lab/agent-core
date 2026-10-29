@@ -55,7 +55,7 @@ for f in $FILES; do
   assert_eq "UI-RN-28 shipped file stack/ui-react-native/$f" "yes" "$(exists "$LAYER/$f")"
 done
 MANIFEST="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(m).join(",")+"|"+JSON.stringify(m.requires))' "$LAYER/layer.json")"
-assert_eq "UI-RN-2 the manifest has the single key requires, with the single entry stack/ui, and no roles" 'requires|["stack/ui"]' "$MANIFEST"
+assert_eq "UI-RN-2 the manifest has the key requires with the single entry stack/ui, the key projectFiles (UI-LAY-6), and no roles" 'requires,projectFiles|["stack/ui"]' "$MANIFEST"
 assert_eq "UI-RN-40 the layer adds no locale check, no locale format and no locale job" "0" "$(find "$LAYER" -iname '*locale*' | wc -l | tr -d ' ')"
 
 # ---- B: selecting the layer pulls stack/ui in ---------------------------------------------

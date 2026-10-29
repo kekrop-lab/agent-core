@@ -28,7 +28,7 @@ A hook that is already present never counts as the consumer's own content, so a 
 ### TOOL-PHOOK-5 — Swapping the order of the three wiring steps reopens a defect, found by the two-run idempotence check
 - **kind:** info
 
-Without the stage filter, the run after the one that first seeds a hook would see it in the content and the "any non-comment line" test would flip `stage: verify` (nothing of the consumer's own yet) to `stage: test` (the fallback when there is no `stages:`): a self-inflicted non-idempotent side effect.
+Without the stage filter, the run after the one that first seeds a hook would see it in the content and the "any non-comment line" test would flip the block from `stages: [verify]` (nothing of the consumer's own yet) to the four-stage default list with `verify` (what own content without `stages:` gets): a self-inflicted non-idempotent side effect.
 Computing `has_content` before seeding would reopen the "nothing printed" case for a consumer who had nothing of their own.
 ### TOOL-PHOOK-6 — A hook name that a fragment both extends and defines as its own top-level key is a hard stop
 - **kind:** req

@@ -56,9 +56,9 @@ When the verdict is `none` and no element file changed and no case of UI-WEB-39 
 
 ### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines only and is blocking
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42
 
-`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it builds Storybook with the command of the variable `UI_WEB_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
+`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command of the variable `UI_WEB_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
 It publishes the `--out` directory as a job artifact whether the job passes or fails.
 
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
@@ -110,4 +110,39 @@ A baseline file `<baselines>/<ID>/<state>.png` (UI-WEB-25) that is added, edited
 
 `compare --renderer <module>` loads the named module in place of the real browser. It exists for the tests of the layer only and is documented as such; a relative path is resolved from the current directory.
 No environment variable selects a renderer, so a variable of a pipeline or of a project hook cannot turn the blocking check into a stub run. The jobs `ui-web-screenshots` and `ui-web-screenshots-release` never pass `--renderer`: a CI run always renders with the real browser.
+
+### UI-WEB-42 — The screenshot jobs install the consumer's dependencies by the lockfile, and refuse two lockfiles or none
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-32, UI-WEB-33, UI-WEB-34
+
+After `select` found a non-empty set (UI-WEB-32) and before the pinned Playwright and Storybook go on top (UI-WEB-22), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the repository root, with the frozen flag so the lockfile is never rewritten:
+- `package-lock.json` runs `npm ci --no-audit --no-fund`;
+- `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`;
+- `yarn.lock` runs `yarn install --frozen-lockfile`.
+More than one of the three files, or none of them, is a refusal with exit 2: the message names the lockfiles found, or the three that were looked for, and the job never falls back to an unlocked install. A `package.json` without a lockfile is the "none" case.
+
+### UI-WEB-43 — `UI_WEB_INSTALL` replaces the whole install command, and the job installs pnpm and Yarn at the recorded version
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-42
+
+The variable `UI_WEB_INSTALL`, when set and not empty, is the whole install command of UI-WEB-42, as `UI_WEB_STORYBOOK_BUILD` is the whole build command: no lockfile is looked for, so neither refusal of UI-WEB-42 applies, and the job installs no package manager for it. A consumer sets it in the project hook of the job, for example for a Yarn version other than the recorded one.
+When the lockfile chose `pnpm` or `yarn`, the job first installs that tool at the exact version of the README table (UI-WEB-22), never `latest`. The recorded Yarn is a 1.x release, the one whose flag is `--frozen-lockfile`. `npm` is the one shipped with the CI image's Node and has no row in the table.
+
+### UI-WEB-44 — The pinned Playwright and Storybook are installed with the package manager that installed the dependencies
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-42, UI-WEB-43
+
+After the dependency install of UI-WEB-42, the job puts `playwright@<version>` and `storybook@<version>` of UI-WEB-22 on top with the tool the lockfile chose, so one package manager only ever writes the dependency tree:
+- npm: `npm install --no-save --no-audit --no-fund <packages>`;
+- pnpm: `pnpm add -D -w <packages>` when `pnpm-workspace.yaml` exists in the job's working directory, otherwise `pnpm add -D <packages>`;
+- yarn: `yarn add -D -W <packages>`, always.
+The flag `-w` makes pnpm add at a workspace root, where plain `pnpm add` refuses; outside a workspace pnpm refuses `-w`, so it is not passed there. Yarn accepts `-W` both in a workspace and in a plain project.
+`pnpm add` and `yarn add` change the `package.json` and the lockfile of the job's checkout. The checkout is disposable, so the job never commits or publishes them.
+
+### UI-WEB-45 — With `UI_WEB_INSTALL` set, the pinned tools still use the package manager of the one lockfile
+- **kind:** req
+- **depends:** UI-WEB-42, UI-WEB-43, UI-WEB-44
+
+When `UI_WEB_INSTALL` is set (UI-WEB-43), the job still installs the pinned tools of UI-WEB-44, and it picks their package manager by the lockfile it would have picked in UI-WEB-42 if exactly one of the three lockfiles is present: an override never writes npm into a pnpm or Yarn tree. This lookup never refuses and never installs pnpm or Yarn (the override command is the consumer's, UI-WEB-43).
+Only when no lockfile or more than one is present are the tools installed with the npm command of UI-WEB-44.
 

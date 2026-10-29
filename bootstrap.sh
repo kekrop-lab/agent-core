@@ -1219,6 +1219,181 @@ preflight_ci_fragment_collisions() {
 preflight_ci_fragment_collisions
 
 # ---------------------------------------------------------------------------
+# Preflight, part 3b — the CI stage the managed block and the spliced fragments
+# share. A job that names a stage the file does not declare makes GitLab create
+# no pipeline at all, so the rule is decided here, before the first byte is
+# written, and wire_gitlab_ci() applies the same decision:
+#   * the consumer's own content (outside the block, minus the seeded project
+#     hooks) has no `stages:` key -> the block uses `verify` and declares
+#     `stages:` itself: only `verify` when that content is just comments, else
+#     GitLab's defaults plus `verify` (jobs without a `stage:` stay valid);
+#   * the consumer has a `stages:` key -> detect_ci_stage() picks the block's
+#     stage, the key is never edited, and a stage a fragment uses that the list
+#     lacks refuses the run with nothing written.
+# Only the consumer's own content decides, never the fragments (they sit inside
+# the block), so a repeated run writes the same file.
+# ---------------------------------------------------------------------------
+
+# Every stage the consumer's `stages:` key declares, one per line (empty when
+# the key is absent or has no entries). $1 = a file with the managed block and
+# the seeded hooks already removed.
+ci_declared_stages() {
+  awk '
+    # Strip a trailing CR first (a CRLF-stored consumer file read on a Linux
+    # runner), so stage names never come back as "build\r".
+    { sub(/\r$/, "") }
+    /^stages:[[:space:]]*\[/ {
+      line = $0
+      sub(/^stages:[[:space:]]*\[/, "", line)
+      sub(/\].*$/, "", line)
+      n = split(line, a, ",")
+      for (i = 1; i <= n; i++) { gsub(/[ \t"\047]/, "", a[i]); if (a[i] != "") print a[i] }
+      exit
+    }
+    /^stages:[[:space:]]*$/ { inb = 1; next }
+    inb && /^[[:space:]]*#/ { next }
+    inb && /^[[:space:]]*-/ {
+      s = $0
+      sub(/^[[:space:]]*-[[:space:]]*/, "", s)
+      sub(/#.*$/, "", s)
+      gsub(/[ \t"\047]/, "", s)
+      if (s != "") print s
+      next
+    }
+    inb && /^[^[:space:]]/ { inb = 0 }
+  ' "$1"
+}
+
+# Pick the stage the managed jobs run in when the consumer declares `stages:`:
+#   * a list that contains `verify`  -> verify;
+#   * else a list that contains `test` -> test;
+#   * else                           -> the list's first stage;
+#   * no entries found               -> `verify` (the caller only asks when the
+#     key exists; the stage-plan refusal then names whatever is missing).
+# Deterministic: the same input file always yields the same block, which is
+# what makes the re-run a no-op.
+detect_ci_stage() {
+  local stages
+  stages="$(ci_declared_stages "$1")"
+
+  if [ -z "$stages" ]; then
+    echo "verify"
+  elif grep -qx 'verify' <<<"$stages"; then
+    echo "verify"
+  elif grep -qx 'test' <<<"$stages"; then
+    echo "test"
+  else
+    head -n1 <<<"$stages"
+  fi
+}
+
+# A copy of $1 with every top-level block belonging to a project-owned hook
+# (CI_PROJECT_HOOKS — whether still the bare stub seed_ci_project_hooks()
+# itself wrote, or since hand-filled by the consumer) removed: the key line
+# and every more-indented line beneath it, up to the next line that starts
+# at column 0. Written to $2. A hook is never a runnable job — GitLab only
+# ever reaches it via `extends:` — so its mere presence must never count as
+# "the consumer has real content of their own" for the stage-detection check
+# below (emit_stages/stage): without this filter, the SECOND bootstrap run
+# against the same target would see the FIRST run's own seeded stub sitting
+# in $remainder and flip the managed block's stage from "verify" (nothing of
+# the consumer's own yet) to the four-stage default list — a
+# self-inflicted, non-idempotent side effect of seeding, not a genuine
+# change in what the consumer wrote. Filtering out exactly the hook
+# blocks (never anything else) keeps that decision identical whether this is
+# the first run (no hook written yet) or the Nth (hook already there).
+ci_content_without_project_hooks() {
+  local src="$1" dest="$2" hook work
+  work="$(mktemp)"
+  cp "$src" "$work"
+
+  for hook in "${CI_PROJECT_HOOKS[@]}"; do
+    [ -n "$hook" ] || continue
+    awk -v key="${hook}:" '
+      { line = $0; sub(/\r$/, "", line) }
+      {
+        if (substr(line, 1, length(key)) == key) { skip = 1; next }
+        if (skip && (line ~ /^[[:space:]]/)) { next }
+        skip = 0
+        print
+      }
+    ' "$work" > "$work.next"
+    mv "$work.next" "$work"
+  done
+
+  mv "$work" "$dest"
+}
+
+# Decide the stage plan from the consumer's own content ($1 = the file with the
+# managed block stripped). Sets CI_STAGE_PLAN to one of
+#   none     the consumer declares `stages:`; the block adds nothing
+#   verify   nothing of the consumer's own: the block declares `stages: verify`
+#   default  own jobs but no `stages:`: the block declares build/test/verify/deploy
+#   include  a top-level `include:` and no `stages:`: the included file may declare the
+#            list, and a `stages:` here would REPLACE it (GitLab does not merge arrays),
+#            so none is written and the jobs run in `test`
+# and CI_STAGE to the stage the block's two jobs run in.
+CI_STAGE_PLAN=""
+CI_STAGE=""
+plan_ci_stages() {
+  local probe
+  probe="$(mktemp)"
+  ci_content_without_project_hooks "$1" "$probe"
+  if grep -qE '^stages:' < <(tr -d '\r' < "$probe"); then
+    CI_STAGE_PLAN="none"
+    CI_STAGE="$(detect_ci_stage "$probe")"
+  elif grep -qE '^include:' < <(tr -d '\r' < "$probe"); then
+    CI_STAGE_PLAN="include"
+    CI_STAGE="test"
+  elif grep -qE '^[[:space:]]*[^[:space:]#]' "$probe"; then
+    CI_STAGE_PLAN="default"
+    CI_STAGE="verify"
+  else
+    CI_STAGE_PLAN="verify"
+    CI_STAGE="verify"
+  fi
+  rm -f "$probe"
+}
+
+# The stages one spliced fragment uses ($1 = its path at the pinned tag), one per line.
+ci_fragment_stages() {
+  git -C "$SOURCE_REPO" show "$TAG:$1" | tr -d '\r' \
+    | awk '/^[[:space:]]+stage:[[:space:]]*/ { s = $0; sub(/^[[:space:]]+stage:[[:space:]]*/, "", s); sub(/[[:space:]]*#.*$/, "", s); gsub(/["\047[:space:]]/, "", s); if (s != "" && !(s in seen)) { seen[s] = 1; print s } }'
+}
+
+# Refuse, before anything is written, a consumer whose own `stages:` list lacks
+# a stage a spliced fragment uses.
+preflight_ci_stages() {
+  local ci_abs="$TARGET/.gitlab-ci.yml" remainder probe declared frag_path stage
+  [ "${#CI_FRAGMENT_PATHS[@]}" -gt 0 ] || return 0
+  [ -f "$ci_abs" ] || return 0
+
+  remainder="$(mktemp)"
+  ci_strip_managed_block "$ci_abs" "$remainder"
+  plan_ci_stages "$remainder"
+  if [ "$CI_STAGE_PLAN" = "none" ]; then
+    probe="$(mktemp)"
+    ci_content_without_project_hooks "$remainder" "$probe"
+    declared="$(ci_declared_stages "$probe")"
+    rm -f "$probe"
+    for frag_path in "${CI_FRAGMENT_PATHS[@]}"; do
+      while IFS= read -r stage; do
+        [ -n "$stage" ] || continue
+        if ! grep -qxF "$stage" <<<"$declared"; then
+          rm -f "$remainder"
+          echo "ERROR: the layer CI fragment $frag_path uses stage '$stage', which the 'stages:' list in" >&2
+          echo "       $ci_abs does not declare — GitLab would create no pipeline at all." >&2
+          echo "       Add '$stage' to that 'stages:' list and re-run; this sync has written nothing." >&2
+          exit 1
+        fi
+      done < <(ci_fragment_stages "$frag_path")
+    done
+  fi
+  rm -f "$remainder"
+}
+preflight_ci_stages
+
+# ---------------------------------------------------------------------------
 # Preflight, part 4 — the roles a selected layer ships (a stack layer's
 # `layer.json` manifest, `roles` key). Validated here, before the first byte
 # is written, like every part above: a malformed manifest, a declared file
@@ -1688,53 +1863,6 @@ echo "Manifest written: $MANIFEST_REL"
 # byte-identical no-op.
 # ---------------------------------------------------------------------------
 
-# Pick the stage the managed job runs in, given the consumer's own file:
-#   * a `stages:` list that contains `verify` (or `test`)  -> that stage;
-#   * some other `stages:` list                            -> its first stage;
-#   * no `stages:` key at all                              -> `test`, which is
-#     part of GitLab's default stage list, so the job is valid as-is;
-#   * no consumer content at all (we are creating the file) -> `verify`, and
-#     the managed block declares that stage itself.
-# Deterministic in every branch: the same input file always yields the same
-# block, which is what makes the re-run a no-op.
-detect_ci_stage() {
-  local remainder="$1" stages
-  stages="$(awk '
-    # Strip a trailing CR first (a CRLF-stored consumer file read on a Linux
-    # runner), so stage names never come back as "build\r".
-    { sub(/\r$/, "") }
-    /^stages:[[:space:]]*\[/ {
-      line = $0
-      sub(/^stages:[[:space:]]*\[/, "", line)
-      sub(/\].*$/, "", line)
-      n = split(line, a, ",")
-      for (i = 1; i <= n; i++) { gsub(/[ \t"\047]/, "", a[i]); if (a[i] != "") print a[i] }
-      exit
-    }
-    /^stages:[[:space:]]*$/ { inb = 1; next }
-    inb && /^[[:space:]]*#/ { next }
-    inb && /^[[:space:]]*-/ {
-      s = $0
-      sub(/^[[:space:]]*-[[:space:]]*/, "", s)
-      sub(/#.*$/, "", s)
-      gsub(/[ \t"\047]/, "", s)
-      if (s != "") print s
-      next
-    }
-    inb && /^[^[:space:]]/ { inb = 0 }
-  ' "$remainder")"
-
-  if [ -z "$stages" ]; then
-    echo "test"
-  elif grep -qx 'verify' <<<"$stages"; then
-    echo "verify"
-  elif grep -qx 'test' <<<"$stages"; then
-    echo "test"
-  else
-    head -n1 <<<"$stages"
-  fi
-}
-
 # Seed every hook named in CI_PROJECT_HOOKS (discovered above, from the
 # spliced fragments' own `extends:` lines) into $1 — the consumer's OWN
 # content, i.e. $TARGET/.gitlab-ci.yml minus the agent-core managed block —
@@ -1750,43 +1878,6 @@ detect_ci_stage() {
 # the resulting duplicate top-level key is a loud GitLab CI lint failure the
 # consumer sees immediately — accepted deliberately rather than this script
 # (or the drift guard) having to keep resolving an include chain forever.
-# A copy of $1 with every top-level block belonging to a project-owned hook
-# (CI_PROJECT_HOOKS — whether still the bare stub seed_ci_project_hooks()
-# itself wrote, or since hand-filled by the consumer) removed: the key line
-# and every more-indented line beneath it, up to the next line that starts
-# at column 0. Written to $2. A hook is never a runnable job — GitLab only
-# ever reaches it via `extends:` — so its mere presence must never count as
-# "the consumer has real content of their own" for the stage-detection check
-# below (emit_stages/stage): without this filter, the SECOND bootstrap run
-# against the same target would see the FIRST run's own seeded stub sitting
-# in $remainder and flip the managed block's stage from "verify" (nothing of
-# the consumer's own yet) to "test" (detect_ci_stage()'s no-`stages:`
-# fallback) — a self-inflicted, non-idempotent side effect of seeding, not a
-# genuine change in what the consumer wrote. Filtering out exactly the hook
-# blocks (never anything else) keeps that decision identical whether this is
-# the first run (no hook written yet) or the Nth (hook already there).
-ci_content_without_project_hooks() {
-  local src="$1" dest="$2" hook work
-  work="$(mktemp)"
-  cp "$src" "$work"
-
-  for hook in "${CI_PROJECT_HOOKS[@]}"; do
-    [ -n "$hook" ] || continue
-    awk -v key="${hook}:" '
-      { line = $0; sub(/\r$/, "", line) }
-      {
-        if (substr(line, 1, length(key)) == key) { skip = 1; next }
-        if (skip && (line ~ /^[[:space:]]/)) { next }
-        skip = 0
-        print
-      }
-    ' "$work" > "$work.next"
-    mv "$work.next" "$work"
-  done
-
-  mv "$work" "$dest"
-}
-
 seed_ci_project_hooks() {
   local remainder="$1" hook
 
@@ -1818,7 +1909,7 @@ seed_ci_project_hooks() {
 
 wire_gitlab_ci() {
   local ci_abs="$TARGET/.gitlab-ci.yml"
-  local remainder new_file has_content stage emit_stages stage_probe
+  local remainder new_file has_content stage emit_stages
   remainder="$(mktemp)"
   new_file="$(mktemp)"
 
@@ -1835,19 +1926,28 @@ wire_gitlab_ci() {
   # "does the consumer have any real content of their own?" decision. Without
   # this filter, the run right after the one that first seeds a hook would
   # see that hook sitting in $remainder and flip stage from "verify" (nothing
-  # of the consumer's own yet) to "test" (detect_ci_stage()'s no-`stages:`
-  # fallback) — a self-inflicted, non-idempotent side effect of seeding, not
-  # a genuine change in what the consumer wrote.
-  stage_probe="$(mktemp)"
-  ci_content_without_project_hooks "$remainder" "$stage_probe"
-  if grep -qE '^[[:space:]]*[^[:space:]#]' "$stage_probe"; then
-    emit_stages=0
-    stage="$(detect_ci_stage "$stage_probe")"
-  else
-    emit_stages=1
-    stage="verify"
+  # of the consumer's own yet) to the four-stage default list — a
+  # self-inflicted, non-idempotent side effect of seeding, not a genuine
+  # change in what the consumer wrote. The decision itself (and the refusal of
+  # a fragment stage the consumer's own `stages:` lacks) lives in
+  # plan_ci_stages() / preflight_ci_stages(), run before the first write.
+  plan_ci_stages "$remainder"
+  stage="$CI_STAGE"
+  emit_stages="$CI_STAGE_PLAN"
+
+  # An `include:` may declare the stage list, which this script cannot read
+  # (the included file may be remote), so it neither writes `stages:` nor
+  # refuses; one warning line names what the included list must contain.
+  if [ "$CI_STAGE_PLAN" = "include" ] && [ "${#CI_FRAGMENT_PATHS[@]}" -gt 0 ]; then
+    local warn_stages="" warn_path warn_stage
+    for warn_path in "${CI_FRAGMENT_PATHS[@]}"; do
+      while IFS= read -r warn_stage; do
+        [ -n "$warn_stage" ] || continue
+        case " $warn_stages " in *" $warn_stage "*) ;; *) warn_stages="${warn_stages:+$warn_stages }$warn_stage" ;; esac
+      done < <(ci_fragment_stages "$warn_path")
+    done
+    echo "WARNING: CI wiring: $ci_abs has an 'include:' and no 'stages:', so none is written; the included 'stages:' must declare: $warn_stages"
   fi
-  rm -f "$stage_probe"
 
   # Seed any project-owned hook a spliced fragment references, THEN decide
   # "is there anything to keep?" — deliberately in that order, so a consumer
@@ -1910,10 +2010,19 @@ wire_gitlab_ci() {
     echo "# when: manual job on this GitLab version anyway (measured empirically —"
     echo "# recorded in stack/java/ci/qodana.yml's own header), so marking it would be a"
     echo "# no-op even if the write concern were set aside."
-    if [ "$emit_stages" -eq 1 ]; then
+    if [ "$emit_stages" = "verify" ] || [ "$emit_stages" = "default" ]; then
       echo ""
       echo "stages:"
-      echo "  - $stage"
+      if [ "$emit_stages" = "default" ]; then
+        # GitLab's default list plus verify (the stage the layer fragments
+        # use): jobs of the consumer's that name no stage keep working.
+        echo "  - build"
+        echo "  - test"
+      fi
+      echo "  - verify"
+      if [ "$emit_stages" = "default" ]; then
+        echo "  - deploy"
+      fi
     fi
     echo ""
     # Task #298: both jobs below install their runtime packages with `apk add`
