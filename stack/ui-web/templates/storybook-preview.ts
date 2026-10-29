@@ -1,0 +1,37 @@
+// storybook-preview.ts — the preview configuration of the coder palette (facts UI-WEB-16..18).
+//
+// Copy this file to `.storybook/preview.ts` (its imports are written for that place; if your `style`
+// directory is not `design/style`, change the two paths). Do not add CSS anywhere else: a story must
+// look as the Designer's samples do, so nothing but the token CSS and the style layer files styles it.
+//
+// 1. The token CSS comes first, then the style layer files in the order the Designer's samples load them
+//    (add one import per file below).
+import '../design/style/tokens.css';
+// import '../design/style/base.css';
+
+// 2. The pseudo-locale of the mockups, from the layer's own copy and not from a copy of yours. A story is
+//    viewed in it through the button the script adds; it is off after load, which is how the screenshot
+//    jobs see every story.
+import '../.claude/stack/ui/tooling/ui-pseudo-locale.js';
+
+// 3. A story that stands for one state of an element names both in its parameters:
+//      export const Disabled = { parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' } };
+//    The decorator copies the two values to the page, where the screenshot job reads them.
+type StoryContext = { parameters: Record<string, unknown> };
+
+export const decorators = [
+  (story: () => unknown, context: StoryContext) => {
+    const { ds, state } = context.parameters;
+    const body = document.body;
+    if (typeof ds === 'string' && typeof state === 'string') {
+      body.setAttribute('data-ui-web-ds', ds);
+      body.setAttribute('data-ui-web-state', state);
+    } else {
+      body.removeAttribute('data-ui-web-ds');
+      body.removeAttribute('data-ui-web-state');
+    }
+    return story();
+  },
+];
+
+export default { decorators };

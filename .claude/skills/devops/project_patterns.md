@@ -14,7 +14,7 @@ file only on reuse — `SKILL.md` stays untouched.
   the drift guard (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually
   runs — see `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
   Before every commit run `sh scripts/cheap-gate.sh` (the drift guard from source plus the light CI
-  checks; clean-success signature `cheap-gate: OK (8/8 checks passed)`).
+  checks; clean-success signature `cheap-gate: OK (9/9 checks passed)`).
 
 ## `instructions-drift` CI job
 * `.gitlab-ci.yml` `instructions-drift` job (mirrors the consumers' own job of the same name):
@@ -43,7 +43,15 @@ file only on reuse — `SKILL.md` stays untouched.
   another package set means a new group job plus a `scripts/registry/ci-job-facts.json` entry). In
   practice this is done about as often by whichever role's Task adds the test file, in the same
   commit, as by DevOps separately. `agent-layers-sync-test` stays its own job (long-running, its own
-  Task). **A new test file also needs the `tests/lib/mark-ran.sh` source line; the group jobs already
+  Task). **Which groups run on a merge request (Task #945):** the `test-selection` job (`.pre`
+  stage, `scripts/ci-select-tests.sh`) picks them from the ONE mapping
+  `scripts/ci-test-groups/selection.map` (group level, not test level; its header holds the model).
+  A path no line claims, `.gitlab-ci.yml`, `scripts/ci-*`, `tests/lib/**`, `tests/fixtures/**` and
+  `bootstrap.sh` run EVERY group, as do the `chore/release-v*` branch and `vX.Y.Z` tag pipelines and
+  any pipeline started with the variable `FORCE_FULL_TESTS=1` ("Run pipeline" on the MR pipelines
+  tab). A skipped group prints `SKIPPED`, leaves `tests/.markers/<test>.skipped` per test (accepted
+  by `check-tests-wired`) and exits 0. A new group, or a new `stack/<layer>/`, needs its
+  `selection.map` lines; until then the layer is unclaimed and costs a full run. **A new test file also needs the `tests/lib/mark-ran.sh` source line; the group jobs already
   carry the `artifacts:` stanza - see the next bullet.**
 * Node (`nodejs` via `apk add`) is installed on the jobs that need it — every `tooling/mcp-gitlab/`
   test and a handful of sibling `tooling/*.cjs` oracles; `git` is installed on the jobs whose oracle

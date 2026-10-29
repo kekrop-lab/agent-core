@@ -14,6 +14,10 @@
 #         TEST_GROUP_TIMEOUT per-test timeout in seconds (default 600): a hung test becomes a
 #                            named failure (exit 124) instead of stalling the whole job.
 #         TEST_GROUP_JUNIT   the JUnit output path (default: test-reports/<group>.xml).
+#         TEST_SELECTION_FILE  the selection written by scripts/ci-select-tests.sh (default
+#                            test-selection.txt): a line "skip <group>" makes this script run nothing,
+#                            write tests/.markers/<test>.skipped for each test and exit 0 (Task #945).
+#         TEST_GROUP_MARKERS_DIR  where those markers go (default tests/.markers).
 # Each test runs in the repository root with a private TMPDIR and RULE_HIT_JOURNAL_DIR (tests
 # that used to be isolated by a container of their own must not share scratch state), its
 # output captured to its own log. When all tests finished - or when the job is interrupted by
@@ -65,6 +69,35 @@ while IFS= read -r line || [ -n "$line" ]; do
   if [ "$matched" -eq 0 ]; then echo "FAIL: '$pat' in $LIST matches no file" >&2; EXPAND_FAIL=1; fi
 done < "$LIST"
 [ "${#PAIRS[@]}" -gt 0 ] || { echo "FAIL: $LIST lists no test" >&2; exit 1; }
+
+# --- Task #945: the test selection (scripts/ci-select-tests.sh, job test-selection) may have decided
+# that the change cannot affect this group. Skip ONLY on an explicit "skip <group>" line: no
+# selection file, an unknown group or an unreadable file all run the group (fail-safe). The list was
+# expanded above first, so a broken list still fails a skipped group. Each test file of the list gets
+# an empty <name>.skipped marker (scripts/check-tests-wired.cjs counts it as accounted for) and a
+# skipped JUnit case.
+SELECTION="${TEST_SELECTION_FILE:-test-selection.txt}"
+if [ -f "$SELECTION" ] && grep -qx "skip $GROUP" "$SELECTION" 2>/dev/null; then
+  if [ "$EXPAND_FAIL" -ne 0 ]; then
+    echo "FAIL: test group $GROUP is skipped by the selection but its list has errors (see above)" >&2
+    exit 1
+  fi
+  MARKERS="${TEST_GROUP_MARKERS_DIR:-tests/.markers}"
+  mkdir -p "$MARKERS" "$(dirname "$JUNIT")"
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    printf '<testsuites>\n  <testsuite name="%s" tests="%s" failures="0" skipped="%s" time="0">\n' "$GROUP" "${#PAIRS[@]}" "${#PAIRS[@]}"
+  } > "$JUNIT"
+  for pair in "${PAIRS[@]}"; do
+    file="${pair#* }"
+    : > "$MARKERS/$(basename "$file").skipped"
+    printf '    <testcase classname="%s" name="%s" time="0"><skipped message="not affected by this change"/></testcase>\n' "$GROUP" "$(printf '%s' "$file" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')" >> "$JUNIT"
+  done
+  printf '  </testsuite>\n</testsuites>\n' >> "$JUNIT"
+  echo "$(head -n 1 "$SELECTION")"
+  echo "SKIPPED: test group $GROUP - ${#PAIRS[@]} test file(s) not run: the change cannot affect them (set FORCE_FULL_TESTS=1 on a pipeline to run every group)"
+  exit 0
+fi
 
 now_us() { local t="${EPOCHREALTIME:-$(date +%s).000000}"; echo "${t/./}"; }
 

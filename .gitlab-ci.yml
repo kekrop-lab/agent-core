@@ -306,6 +306,37 @@ closing-keyword-guard:
     # flags would hard-fail this job on HTTP 404 every run, keyword or not.
     - sh .claude/tooling/closing-keyword-guard.sh --default-branch "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --ref HEAD --commit-channel-only
 
+# --- Test selection (Task #945) ---------------------------------------------------------------
+# test-selection decides, once per pipeline, which of the test groups below run. A merge-request
+# pipeline runs only the groups the change can affect, from the ONE mapping in
+# scripts/ci-test-groups/selection.map (scripts/ci-select-tests.sh; the fail-safe: an unclaimed path,
+# .gitlab-ci.yml, scripts/ci-*, tests/lib/** and bootstrap.sh run EVERYTHING). Every other pipeline -
+# the vX.Y.Z tag, a chore/release-v* branch (or a merge request from one) - and any pipeline started
+# with the variable FORCE_FULL_TESTS=1 ("Run pipeline" on the MR pipelines tab, or an API call) runs
+# the full set. The result is test-selection.txt, an artifact of the .pre stage that every test
+# group job downloads; scripts/ci-run-test-group.sh skips its group only on an explicit
+# "skip <group>" line (a skipped group still starts its container and prints SKIPPED).
+# GIT_DEPTH "0" plus the fetch of the target branch, as closing-keyword-guard does, so the
+# three-dot diff against it exists; if the fetch or the diff fails the selector falls back to
+# the full set.
+test-selection:
+  stage: .pre
+  interruptible: true
+  image: agent-core-ci:1
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+  artifacts:
+    paths:
+      - test-selection.txt
+  script:
+    - if [ -n "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" || true; fi
+    - sh scripts/ci-select-tests.sh --ci > test-selection.txt
+    - cat test-selection.txt
+
 # --- Test groups (Task #858) ---------------------------------------------------------------
 # Every tests/*.test.sh file used to be its own verify-stage job: ~80 containers, each paying
 # its own start-up and clone, on a single shared runner. The tests are now run in a handful of
@@ -319,6 +350,7 @@ closing-keyword-guard:
 #   tests-core-curl       agent-core-ci:1 + curl
 #   tests-alpine          alpine:3.20 + the union of the three former alpine jobs' packages
 #   tests-maven           maven:3.9-eclipse-temurin-17 (agent-layers-sync-test stays its own job, below)
+#   tests-playwright      mcr.microsoft.com/playwright (CI-only, real browser; see its own comment)
 # Which test belongs to which group, and with which interpreter (`sh` or `bash`, as its former
 # job ran it), is scripts/ci-test-groups/<group>.list; adding a tests/*.test.sh file means one
 # line in the right list (tests/mcp-gitlab-*.test.sh stays a glob in tests-core.list).
@@ -327,6 +359,12 @@ closing-keyword-guard:
 # log (passing ones collapsed), writes one JUnit test case per test file (artifacts:reports:junit,
 # GitLab's Tests tab and MR widget) and exits 1 naming every failed test file. Accepted
 # trade-off: retrying a failed test retries its whole group.
+# Selection (Task #945; agent-layers-sync-test below is a sixth group of the same kind): on a merge-request pipeline a group whose watched paths the change does not
+# touch is skipped (see test-selection above and the header of scripts/ci-test-groups/selection.map,
+# where the watched paths of every group are declared); tests-core watches every tree, so it always
+# runs on a change to a known tree. A skipped group writes tests/.markers/<test>.skipped for every
+# test of its list, which check-tests-wired accepts as accounted for. The full set runs on the
+# release branch and the tag, and on any pipeline with FORCE_FULL_TESTS=1.
 # Execution markers (see the #333 note at the top): each group publishes tests/.markers/ as a
 # `when: always` artifact, exactly as every former per-test job did, so check-tests-wired still
 # proves every test file ran - and still goes red for a file that is in no list.
@@ -339,6 +377,8 @@ tests-core:
   image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   artifacts:
     when: always
     paths:
@@ -354,6 +394,8 @@ tests-core-coreutils:
   image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   artifacts:
     when: always
     paths:
@@ -370,6 +412,8 @@ tests-core-curl:
   image: agent-core-ci:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   artifacts:
     when: always
     paths:
@@ -386,6 +430,8 @@ tests-alpine:
   image: alpine:3.20
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   artifacts:
     when: always
     paths:
@@ -396,12 +442,40 @@ tests-alpine:
     - apk add --no-cache bash coreutils git jq nodejs >/dev/null
     - bash scripts/ci-run-test-group.sh tests-alpine scripts/ci-test-groups/alpine.list
 
+# tests-playwright (Task #932, fact UI-RN-47): the one test that needs a REAL browser - the react-native-web renderer of
+# stack/ui-react-native on a synthetic static page (tests/ui-rn-renderer.test.sh). CI-only: it runs in the Playwright
+# image of the version recorded in stack/ui-react-native/README.md, installs that Playwright version into the workspace
+# (the image carries the browsers, not the npm package), and UI_RN_RENDERER_REQUIRE_BROWSER=1 turns a missing browser
+# into a failure instead of the SKIP line the test prints elsewhere. tests/ui-rn-ci.test.sh keeps the tag and the
+# version below equal to that table.
+tests-playwright:
+  stage: verify
+  interruptible: true
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  variables:
+    UI_RN_RENDERER_REQUIRE_BROWSER: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+  artifacts:
+    when: always
+    paths:
+      - tests/.markers/
+    reports:
+      junit: test-reports/tests-playwright.xml
+  script:
+    - npm install --no-save --no-audit --no-fund playwright@1.64.1
+    - bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list
+
 tests-maven:
   stage: verify
   interruptible: true
   image: maven:3.9-eclipse-temurin-17
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   artifacts:
     when: always
     paths:
@@ -786,6 +860,20 @@ check-task-numbers:
   script:
     - sh scripts/check-task-numbers.sh
 
+# check-ci-proven-tests — keeps the `# ci-proven: real-bootstrap` header marker on
+# tests/*.test.sh truthful both ways (an unmarked real bootstrap.sh install, a
+# marker with no real install); roles do not run a marked test locally, this
+# pipeline proves it. The detection rule is in scripts/check-ci-proven-tests.sh's
+# own header. Pure POSIX sh/awk over the working tree; no token, no network.
+check-ci-proven-tests:
+  stage: verify
+  interruptible: true
+  image: agent-core-ci:1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - sh scripts/check-ci-proven-tests.sh
+
 # check-references — fails when a reference in the instructions no longer
 # resolves: a <file>#<slug> anchor, a heading-name or section-number
 # reference, a repository path, a link. Runs the REAL
@@ -822,6 +910,8 @@ agent-layers-sync-test:
   image: maven:3.9-eclipse-temurin-17
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   # Task #859: measured, the one `mvn dependency:list` that runs first
   # downloads the Maven plugin stack from Central (~22 s of ~206 s; every
   # other call is a warm ~2 s JVM launch). The test seeds its throwaway local
@@ -830,6 +920,9 @@ agent-layers-sync-test:
   # contains a fixture artifact. An absent/empty cache is a COLD run and must
   # pass identically. Bump the `-v2` suffix to discard the cache.
   variables:
+    # Task #945: run through the group runner like the test groups (selection, JUnit, markers); this
+    # one test measured 189-424 s under load, so the per-test timeout is raised from the 600 s default.
+    TEST_GROUP_TIMEOUT: "1500"
     AGENT_LAYERS_SYNC_TEST_M2_SEED: "$CI_PROJECT_DIR/.cache/agent-layers-sync-m2"
     # ~54 short-lived mvn JVM launches: C1-only JIT + serial GC measured
     # ~15% faster per call (no warnings, output unchanged).
@@ -843,12 +936,14 @@ agent-layers-sync-test:
     when: always
     paths:
       - tests/.markers/
+    reports:
+      junit: test-reports/agent-layers-sync-test.xml
   script:
-    - bash tests/agent-layers-sync.test.sh
+    - bash scripts/ci-run-test-group.sh agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.18.0). Anything written INSIDE this block is
+# layer (currently agent-core@v2.18.1). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

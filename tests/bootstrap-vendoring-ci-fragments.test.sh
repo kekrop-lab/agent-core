@@ -1,4 +1,5 @@
 #!/bin/bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Facts checked here (docs/tooling/): the vendoring mechanics, the CI-fragment
 # splice and the project-owned CI hooks of bootstrap.sh, driven END TO END
@@ -118,6 +119,8 @@ cp "$REPO_ROOT/tooling/deep-equal.cjs" "$BASE_SRC/tooling/deep-equal.cjs"
 cp "$REPO_ROOT/tooling/hooks/gitlab-host-discovery.cjs" "$BASE_SRC/tooling/hooks/gitlab-host-discovery.cjs"
 cp "$REPO_ROOT/tooling/mcp-gitlab/policy.cjs" "$BASE_SRC/tooling/mcp-gitlab/policy.cjs"
 cp "$REPO_ROOT/tooling/check-status-transitions.cjs" "$BASE_SRC/tooling/check-status-transitions.cjs"
+# policy.cjs builds its role set from layer-roles.cjs (the core roles plus the roles of selected layers).
+cp "$REPO_ROOT/tooling/layer-roles.cjs" "$BASE_SRC/tooling/layer-roles.cjs"
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
 # policy.cjs also require()s tools/lib/facts-field.cjs at load (the Facts block format).
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/facts-field.cjs"

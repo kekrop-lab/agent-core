@@ -294,6 +294,23 @@ function mandatoryLabelSpecs() {
     .map((name) => Object.assign({ name }, LABEL_METADATA[name]));
 }
 
+// Colour of a layer-declared kind label (VEN-KIND-11); its description is the manifest's own.
+const LAYER_KIND_COLOR = '#34495E';
+
+/**
+ * The `kind::<name>` labels of the selected layers' kinds, as {name, color, description}, in
+ * declaration order. They are NOT part of MANDATORY_LABEL_NAMES (the core vocabulary the metadata table
+ * above is checked against): they exist only while their layer is selected, so a layer that is not
+ * selected gets no label and an existing one is never touched (VEN-KIND-11).
+ */
+function layerKindLabelSpecs(projectDir) {
+  return policy.layerKinds(projectDir).map((k) => ({
+    name: `kind::${k.name}`,
+    color: LAYER_KIND_COLOR,
+    description: k.description || `Kind declared by ${k.layer} (follows kind::${k.follows})`,
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Structural-family membership — what `label_create` refuses.
 // ---------------------------------------------------------------------------
@@ -429,14 +446,14 @@ function isLabelNameTakenError(err) {
  * repo::* handling happens at all in this call. Returns
  * `{created: [...names], alreadyExisted: [...names], total}`.
  */
-async function ensureLabels(client, projectId, { repoLabel } = {}) {
+async function ensureLabels(client, projectId, { repoLabel, projectDir } = {}) {
   if (repoLabel !== undefined && repoLabel !== null) {
     if (typeof repoLabel !== 'string' || !REPO_LABEL_PREFIX_RE.test(repoLabel)) {
       throw new LabelsProvisionError(`repoLabel must be a "repo::" label name, got: ${JSON.stringify(repoLabel)}`);
     }
   }
 
-  const specs = mandatoryLabelSpecs();
+  const specs = mandatoryLabelSpecs().concat(layerKindLabelSpecs(projectDir));
   if (repoLabel) {
     specs.push({ name: repoLabel, color: REPO_LABEL_DEFAULT_COLOR, description: REPO_LABEL_DEFAULT_DESCRIPTION });
   }
@@ -538,6 +555,7 @@ async function createUserLabel(client, projectId, { name, color, description } =
 
 module.exports = {
   KIND_LABEL_NAMES,
+  layerKindLabelSpecs,
   TASK_STATUS_LABEL_NAMES,
   ISSUE_STATUS_LABEL_NAMES,
   BLOCKED_LABEL_NAME,
@@ -555,3 +573,15 @@ module.exports = {
   createUserLabel,
   LabelsProvisionError,
 };
+
+// CLI for tooling/provision-tracker.sh (VEN-KIND-11): `node labels.cjs layer-kind-labels [projectDir]` prints one
+// `name|color|description` row per kind of the selected layers, so the script and labels_ensure read the same set.
+if (require.main === module) {
+  if (process.argv[2] !== 'layer-kind-labels') {
+    process.stderr.write('usage: node labels.cjs layer-kind-labels [projectDir]\n');
+    process.exit(2);
+  }
+  // '|' separates the fields of a provisioning row, so it (and a line break) cannot stay in a description.
+  const rows = layerKindLabelSpecs(process.argv[3]).map((s) => `${[s.name, s.color, s.description.replace(/[|\r\n]+/g, ' ')].join('|')}\n`);
+  process.stdout.write(rows.join(''));
+}

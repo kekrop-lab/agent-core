@@ -81,7 +81,12 @@ const closeConfig = require('./close-config.cjs');
 const { extractPark } = require('./park-schema.cjs');
 const { nowIso } = require('./report-schema.cjs');
 
-/** Roles that verify work; their entries are the loop's other half, never counted rounds. */
+/**
+ * Roles that verify work; their entries are the loop's other half, never counted rounds.
+ * Deliberately the two CORE verifiers only, not derived from the role set: a manifest cannot declare a layer
+ * role a verifier, so every layer role is an executor for round counting (its rework entries are counted
+ * rounds). Making a layer role a verifier needs a manifest field and a fact first (Task #926, review thread).
+ */
 const VERIFIER_ROLES = ['reviewer', 'qa'];
 
 /** The shared `overrideCap` input schema, spliced into every tool that opens a round. */

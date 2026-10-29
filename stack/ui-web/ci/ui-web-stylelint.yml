@@ -1,0 +1,23 @@
+# ui-web-stylelint — this layer's blocking CI check that no raw design value (a colour, a sized length,
+# time or angle, a bare number in four properties, an undefined var()) sits in the style layer or in a
+# component's CSS (facts UI-WEB-8..13, UI-WEB-23). Runs the shipped stylelint config
+# (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
+# directory and the component directories, with the project's own stylelint config when it has one. Runs on
+# every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+#
+# The job installs the stylelint version of the table in .claude/stack/ui-web/README.md into its own
+# workspace, so a consumer's package.json need not list it for CI. The version below repeats that table and
+# tests/ui-web-ci.test.sh keeps them equal. The image is Node on alpine; a consumer that needs another
+# image or an npm proxy sets it in the `.ui-web-stylelint-project` hook (extends order: defaults first,
+# hook last, so a value set in the hook wins).
+.ui-web-stylelint-defaults:
+  image: node:26.13.0-alpine
+
+ui-web-stylelint:
+  extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
+  stage: verify
+  # Reads and reports only; a superseded pipeline's run is safe to kill.
+  interruptible: true
+  script:
+    - npm install --no-save --no-audit --no-fund stylelint@17.16.0
+    - node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs

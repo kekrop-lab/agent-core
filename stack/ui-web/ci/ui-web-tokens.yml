@@ -1,0 +1,23 @@
+# ui-web-tokens — this layer's blocking CI check that the committed token CSS is the build of the token
+# sources (facts UI-WEB-6, UI-WEB-7, UI-WEB-23). `<style>/tokens.css` is generated from the JSON sources
+# under `<tokens>` and committed, because a mockup opens from file:// with no build step; when the committed
+# bytes differ from a fresh build, or the file is absent, the pipeline turns red. Nobody edits tokens.css by
+# hand: change a source and run `node .claude/stack/ui-web/tooling/ui-web-tokens.cjs build`.
+# Runs on every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+#
+# The job installs the Style Dictionary version of the table in .claude/stack/ui-web/README.md into its own
+# workspace, so a consumer's package.json need not list it for CI. The versions below repeat that table and
+# tests/ui-web-ci.test.sh keeps them equal. The image is Node on alpine; a consumer that needs another
+# image or an npm proxy sets it in the `.ui-web-tokens-project` hook (extends order: defaults first, hook
+# last, so a value set in the hook wins).
+.ui-web-tokens-defaults:
+  image: node:26.13.0-alpine
+
+ui-web-tokens:
+  extends: [.ui-web-tokens-defaults, .ui-web-tokens-project]
+  stage: verify
+  # Reads and computes only; a superseded pipeline's run is safe to kill.
+  interruptible: true
+  script:
+    - npm install --no-save --no-audit --no-fund style-dictionary@5.7.1
+    - node .claude/stack/ui-web/tooling/ui-web-tokens.cjs check

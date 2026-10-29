@@ -76,3 +76,12 @@ stays untouched.
   size against it, what is being added and why it needs the room, and what could be cut instead, quoted, if anything. The user decides.
 * Splitting an oversized fact into several facts with every sentence kept is the docs layer's prescribed fix (`docs-facts.md#limits`)
   and needs no question; dropping or shortening a fact's content to fit the fact body limit needs the user.
+
+## CI-proven tests — never dispatch a local run of one
+
+* A `tests/*.test.sh` carrying the header line `# ci-proven: real-bootstrap` performs a real `bootstrap.sh` install (3-43 min locally on this
+  machine, under a minute in CI). `scripts/check-ci-proven-tests.sh` (a `cheap-gate` step) keeps the marker truthful; its header states the
+  detection rule. The MR pipeline proves such a test.
+* A dispatch prompt never asks a role to run a marked test locally: ask for the tests the change touches except marked ones, and name the
+  MR pipeline job as the proof. The one exception is a Task whose subject is a marked test's own local behaviour; the prompt then says so,
+  and the role runs it once per hypothesis.

@@ -185,7 +185,7 @@ module.exports = {
     properties: {
       iid: { type: 'integer', description: 'The work item to update.' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
+      kind: { type: 'string', description: policy.kindParamDescription() },
       dependsOn: {
         type: 'array',
         description: 'Required together with summary/summaryLanguage/english when a description update is given. Each entry: {"link": <iid or external ref>, "kind": "task"|"issue"|"external"}.',

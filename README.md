@@ -65,8 +65,10 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   chapters 3 and 4 assumes it.
 * **`stack/<name>/`** — facts that are still project-agnostic but apply only to some projects: a stack
   (`stack/java`), the opt-in module lifecycle (`stack/modules`, for a project whose source tree has
-  modules) or the opt-in documentation contract (`stack/docs`, a checked fact format for `docs/` with a
-  blocking CI job — selecting it means migrating `docs/` in the same merge request). The only layers there is anything to choose: `--layers` selects these and nothing else.
+  modules), the opt-in documentation contract (`stack/docs`, a checked fact format for `docs/` with a
+  blocking CI job — selecting it means migrating `docs/` in the same merge request) or the opt-in UI
+  design layers (`stack/ui`, the stack-neutral part; `stack/ui-web` and `stack/ui-react-native` sit on top of
+  it and require it, so selecting either pulls `stack/ui` in automatically). The only layers there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
   your identities. Those live in files the consumer owns, described below and detailed in
   the layer-seam facts `VEN-SEAM-1` to `VEN-SEAM-14` (`docs/vendoring/`).
@@ -179,7 +181,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.18.1   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.19.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 

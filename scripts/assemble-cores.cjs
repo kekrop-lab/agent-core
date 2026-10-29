@@ -34,7 +34,16 @@ const path = require('path');
 const MARKER = '<!-- ASSEMBLE:ROLE_CORE -->';
 // The Architect's output, named once: scripts/core-texts.cjs keys its budget label off it.
 const ARCHITECT_OUT = 'core/output-styles/architect.md';
-const ROLES = ['coder', 'devops', 'qa', 'reviewer', 'runner', 'tech-writer'];
+// The core execution roles are the heads in scripts/agent-heads/ (the Architect's head is the
+// output-style one); a role added to core/ with its head is assembled with no edit here. A layer
+// role is not assembled at all: its layer ships the finished agent file (see core-texts.cjs).
+function rolesOf(root) {
+  return fs.readdirSync(path.join(root, 'scripts', 'agent-heads'))
+    .filter((f) => f.endsWith('.md') && f !== 'architect-output-style.md')
+    .map((f) => f.slice(0, -3))
+    .sort();
+}
+const ROLES = rolesOf(path.resolve(__dirname, '..'));
 
 function readLf(file) {
   return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
@@ -59,7 +68,7 @@ function assemble(head, body, headFile) {
 function outputs(root) {
   const list = [];
   const heads = path.join(root, 'scripts', 'agent-heads');
-  for (const role of ROLES) {
+  for (const role of rolesOf(root)) {
     list.push({
       out: 'core/agents/' + role + '.md',
       head: path.join(heads, `${role}.md`),

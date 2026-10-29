@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Table-driven oracle for the opt-in `stack/modules` layer (agent-core Task #729) and for the
 # module-lifecycle state check at the very end of bootstrap.sh (warn_modules_layer_state).

@@ -1,7 +1,8 @@
 ### MCP-ID-1 — The server's role comes only from `MCP_GITLAB_ROLE` at launch, with no default and no ambient fallback
 - **kind:** req
+- **depends:** MCP-LROLE-4
 
-An unset `MCP_GITLAB_ROLE` is a fail-stop, never an implicit identity. An unset or unrecognized value never falls through to the shared `glab` config or any other credential: it is validated against `ROLES` in `policy.cjs` (`architect`, `coder`, `devops`, `tech-writer`, `reviewer`, `qa`, `runner`) and refused by name when not a member.
+An unset `MCP_GITLAB_ROLE` is a fail-stop, never an implicit identity. An unset or unrecognized value never falls through to the shared `glab` config or any other credential: it is validated against `ROLES` in `policy.cjs` (the core roles `architect`, `coder`, `devops`, `tech-writer`, `reviewer`, `qa`, `runner`, then the roles of the selected layers, MCP-LROLE-4) and refused by name when not a member.
 
 ### MCP-ID-2 — A GitLab client is built only by two zero-argument resolvers, so a call argument cannot change the role, host, project or secrets directory
 - **kind:** req
@@ -36,7 +37,7 @@ A literal default applied by a resolver would be a non-empty string that `gitlab
 ### MCP-ID-8 — Each role is a separate MCP server with namespaced tools, and a role's session is granted only its own server's tools
 - **kind:** info
 
-Tool names are `mcp__mcp-gitlab-<role>__<tool>`, never a bare name a caller could point at any server. Each `core/agents/<role>.md` loader's `tools:` frontmatter grants the matching `mcp__mcp-gitlab-<role>` prefix only.
+Tool names are `mcp__mcp-gitlab-<role>__<tool>`, never a bare name a caller could point at any server. Each role's agent definition (`core/agents/<role>.md`, or the file a layer role entry names) has a `tools:` frontmatter that grants the matching `mcp__mcp-gitlab-<role>` prefix only.
 Two independent layers point at the same role: the allowlist stops a call from being offered, and the PAT-file fail-stop stops it from authenticating.
 
 ### MCP-ID-9 — The server's own role pinning is the permission boundary, not the harness tool allowlist

@@ -50,6 +50,9 @@ new_fixture() {
   cp "$REPO_ROOT/core/templates/AGENTS.md" "$FX/core/templates/"
   # The tool-text measures (#723) read the tool modules, policy.cjs and the hooks.
   cp -R "$REPO_ROOT/tooling" "$FX/tooling"
+  # The roles a stack layer ships are cores with budgets of their own, so the fixture carries every layer.
+  mkdir -p "$FX/stack"
+  cp -R "$REPO_ROOT/stack/." "$FX/stack/"
 }
 
 # run <script> <root>: sets RC and OUT (stdout+stderr).

@@ -1,0 +1,113 @@
+### UI-WEB-25 — A baseline is the approved rendering of one state sample, stored as `<ID>/<state>.png`
+- **kind:** req
+- **depends:** UI-PAL-6, UI-WEB-3
+
+Under the `baselines` directory each state of each palette element has at most one file `<baselines>/<ID>/<state>.png`, the PNG rendering of the sample that the state names (UI-PAL-6). The Designer's samples are the only source of a baseline; a component is compared with it and never defines it.
+A baseline whose state is not in the element's spec, or whose element is not in the palette, is judged by nothing and is not an error.
+
+### UI-WEB-26 — Baselines are produced only in the CI image, and the checking script never writes one
+- **kind:** req
+- **depends:** UI-WEB-25, UI-WEB-21
+
+`node .claude/stack/ui-web/tooling/ui-web-screenshots.cjs` has no option that writes into the `baselines` directory, and its `compare` command refuses an `--out` inside it (exit 2). `compare` writes to the `--out` directory the rendering of every sample it processed, in the layout of UI-WEB-25 (the proposed baselines), the image of each story it compared, and a difference image for each mismatch.
+A pixel-exact image of one machine differs from another's in fonts and rendering, so a baseline from a local run is never valid; the render command for the Designer's own check is UI-WEB-21.
+
+### UI-WEB-27 — The captured region is the first element tagged with the element ID, in a sample and in a story alike
+- **kind:** req
+- **depends:** UI-MCK-5, UI-WEB-25
+
+The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
+So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; the page margins and the surroundings of the element never count.
+
+### UI-WEB-28 — Rendering is made deterministic, and the comparison allows no differing pixel
+- **kind:** req
+- **depends:** UI-WEB-27, UI-PSL-3
+
+The page is rendered at a device scale factor of 1 with animations and transitions disabled, the text caret hidden and the pseudo-locale off, after the fonts and images have loaded. The pseudo-locale toggle button (UI-PSL-3) is hidden too, so it never lands in an image, whichever pixels the element's box covers. Fonts come from files of the repository and not from the machine, so the same sources give the same pixels in the CI image.
+Two images are equal only when they have the same size and every pixel has the same value; there is no tolerance, no anti-aliasing allowance and no threshold.
+
+### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
+- **kind:** req
+- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31
+
+The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec: the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
+So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against.
+
+### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
+- **kind:** req
+- **depends:** UI-WEB-27, UI-WEB-29
+
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
+All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
+
+### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
+- **kind:** req
+- **depends:** UI-AFF-4, UI-AFF-18, UI-LNK-11, UI-WEB-29, UI-WEB-39
+
+The script's `select` command, given `--target <ref>` or `--full`, prints the elements of the run, one ID per line in byte order. With `--target` it runs `ui-affected.cjs` with that ref. The elements of the run are every element declared by a component the verdict lists, plus every element whose spec file, `styles` file or sample file is among the files that differ from the target, plus those of UI-WEB-39; with a `full run` verdict, and with `--full`, every element of the palette.
+The second part covers a new or restyled element that no component declares yet, whose baselines the Designer needs and the affected selection (which lists components) cannot name.
+
+### UI-WEB-32 — A run with no element ends at once, before Storybook is built and before a browser starts
+- **kind:** req
+- **depends:** UI-AFF-4, UI-WEB-31, UI-WEB-39
+
+When the verdict is `none` and no element file changed and no case of UI-WEB-39 applies, the set of UI-WEB-31 is empty: `select` prints the single line `ui-web-screenshots: skipped (no affected element)` and exits 0, and the job ends green without building Storybook or starting a browser.
+`select` is Node-only and takes seconds; the expensive steps follow it and only run for a non-empty set.
+
+### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines only and is blocking
+- **kind:** req
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32
+
+`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it builds Storybook with the command of the variable `UI_WEB_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
+It publishes the `--out` directory as a job artifact whether the job passes or fails.
+
+### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
+- **kind:** req
+- **depends:** UI-AFF-18, UI-WEB-33
+
+The same fragment defines `ui-web-screenshots-release`, running `select --full` and `compare` on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), and never on a merge request or a task branch. It publishes the same artifact.
+A finding of this run is a defect of the release and is handled by the existing mechanism for a red release run.
+
+### UI-WEB-35 — Both screenshot jobs run in one image, chosen by a variable whose default is the Playwright image of the recorded version
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-30, UI-WEB-33, UI-WEB-34
+
+The image comes from the variable `UI_WEB_IMAGE`, which a consumer sets in the project hook of the job; its default is the official Playwright image for the version recorded in UI-WEB-22, with an exact tag and no `latest`. Both jobs use the same value, because a baseline is valid only for the image that rendered it.
+Changing the image, or the recorded Playwright version, makes baselines stale (UI-WEB-30); the Designer then commits the proposed ones.
+
+### UI-WEB-36 — The job refuses a configuration under which a change would be screenshotted too little
+- **kind:** req
+- **depends:** UI-AFF-8, UI-AFF-13, UI-AFF-15, UI-WEB-3
+
+`select` exits 2 with one message naming the key when the affected config (`.claude/ui-affected.json`) does not cover the `tokens` directory of the web config by an entry of its `tokens` key, or the `style` directory by an entry of its `roots` key.
+So a token change is always a full run, and a style layer file that no element lists is an unclassified path under a root and also a full run, never a silent `none`.
+
+### UI-WEB-37 — Reset and font files of the style layer are declared as the global base by the consumer
+- **kind:** info
+- **depends:** UI-AFF-12, UI-AFF-15, UI-WEB-36
+
+Which style layer files every element renders on (a reset, the fonts) is the project's declaration alone (UI-AFF-12), so the script cannot check it. A consumer lists them under `globalBase` of `.claude/ui-affected.json`; a style layer file not listed there and not named by any element is still a full run, through UI-WEB-36.
+A changed story file is not classified by the selection and also yields a full run (UI-AFF-15).
+The documented setup also lists the Storybook configuration directory `.storybook/` under `globalBase`, because a preview or main configuration restyles every story and lies under no UI root, so nothing else would select anything for it.
+
+### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
+- **kind:** info
+- **depends:** UI-WEB-26, UI-WEB-30
+
+A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying the proposed baselines of the job artifact into the `baselines` directory and committing them. Nothing pushes them automatically and no extra pipeline exists for it.
+A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline.
+
+### UI-WEB-39 — A change to the web config or to a baseline file also selects elements
+- **kind:** req
+- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31
+
+A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport`, `style` or `baselines` can alter every image or move the files compared, and nothing else sees the change.
+A baseline file `<baselines>/<ID>/<state>.png` (UI-WEB-25) that is added, edited or deleted selects the element `<ID>` whatever the other changes, so a commit of baselines is itself verified. Both rules apply to `select --target` and are read from the files that differ from the target.
+
+### UI-WEB-41 — The `--renderer <module>` flag of `compare` replaces the browser for the layer's own tests, and nothing else can
+- **kind:** req
+- **depends:** UI-WEB-30, UI-WEB-33, UI-WEB-34
+
+`compare --renderer <module>` loads the named module in place of the real browser. It exists for the tests of the layer only and is documented as such; a relative path is resolved from the current directory.
+No environment variable selects a renderer, so a variable of a pipeline or of a project hook cannot turn the blocking check into a stub run. The jobs `ui-web-screenshots` and `ui-web-screenshots-release` never pass `--renderer`: a CI run always renders with the real browser.
+

@@ -251,6 +251,8 @@ make_git_target() {
   if [ "$copy_policy" = "yes" ]; then
     cp "$MCP_GITLAB_POLICY_SRC" "$dir/.claude/tooling/mcp-gitlab/policy.cjs"
     cp "$CHECK_STATUS_TRANSITIONS_SRC" "$dir/.claude/tooling/check-status-transitions.cjs"
+    # policy.cjs builds its role set from layer-roles.cjs (the core roles plus the roles of selected layers).
+    cp "$REPO_ROOT/tooling/layer-roles.cjs" "$dir/.claude/tooling/layer-roles.cjs"
     # policy.cjs also require()s tools/lib/release-plan-steps.cjs at load; a real bootstrap run vendors it.
     mkdir -p "$dir/.claude/tooling/mcp-gitlab/tools/lib"
     cp "$RELEASE_PLAN_STEPS_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"

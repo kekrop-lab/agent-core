@@ -80,6 +80,14 @@ file only on reuse — `SKILL.md` stays untouched.
   `workflow_overrides.md#merge-gate-override` — there is no QA verify pass here, so the merge gate is pipeline +
   `review::approved` + zero unresolved threads.
 
+## CI-proven tests — judged from the pipeline, never by a local run
+* A `tests/*.test.sh` carrying the header line `# ci-proven: real-bootstrap` performs a real `bootstrap.sh` install (3-43 min locally, under
+  a minute in CI). Never run one locally: judge it from the MR pipeline's job log for that test (`pipeline_jobs`, `job_log`). A red or
+  missing job is the finding; a marked test with no passing job is not proven. Exception: a Task whose subject is that test's own local
+  behaviour, then once per hypothesis.
+* An unmarked test that performs a real install, or a marked one that does not, is already refused by `scripts/check-ci-proven-tests.sh`
+  (a `cheap-gate` step); a marker added, removed or reworded in the diff is still read against the detection rule in that script's header.
+
 ## Docs layer (`stack/docs`)
 * `docs/` holds governed facts: verify the code against the facts of the Task, never edit a fact file, and
   look facts up with `node .claude/stack/docs/tooling/docs-facts.cjs toc` / `find` / `show`. End each

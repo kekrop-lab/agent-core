@@ -391,6 +391,8 @@ const OLD_LABEL_RE = /^\S+\s+#(\d+)\b\s*(.*)$/;
 // (e.g. "Move #163 back to impl for rework r1"), but never carries one of
 // these `subagent_type` values, so it stays correctly unattributed rather
 // than polluting a Task's dispatch history with a fabricated role.
+// A FROZEN historical set, deliberately not the project's role set: the old-format labels exist only in
+// transcripts written before layer roles did, so a layer role can never appear in them.
 const OLD_FORMAT_ROLES = ['coder', 'devops', 'reviewer', 'qa', 'tech-writer', 'runner'];
 const REWORK_RE = /^rework\s+r\d+/i;
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Oracle for the bootstrap.sh contract documented as facts in docs/vendoring/ (agent-core Task #781, parent
 # Issue #766). Drives the REAL bootstrap.sh against scratch consumers and a scratch clone of this repository

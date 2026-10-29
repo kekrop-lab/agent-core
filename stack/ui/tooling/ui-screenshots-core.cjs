@@ -1,0 +1,298 @@
+// ui-screenshots-core.cjs — the pixel screenshot check of the platform layers that render in a browser: which
+// elements a run covers (`select`) and whether the Designer's samples, the baselines and the components' stories
+// agree (`compare`). One implementation for stack/ui-web (facts UI-WEB-25..38) and stack/ui-react-native (UI-RN-18..23);
+// each layer's `*-screenshots.cjs` is a few lines that pass its profile to `main`. Not a command: it is required.
+// The specification of record is those fact sets; where this file and that contract differ, the contract wins.
+//
+//   <script> select (--target <ref> | --full) [--root <dir>]
+//   <script> compare --elements <file> --out <dir> [--storybook <dir>] [--renderer <module>] [--root <dir>]
+//
+// select   prints the element IDs of the run, one per line in byte order, or the single line
+//          `<name>: skipped (no affected element)` for an empty set. The affected components come from
+//          ui-affected.cjs and the elements from ui-linkage.cjs (no second parser of either).
+// compare  takes the IDs select printed, renders every sample of every state and the story of every
+//          component that declares the element, and compares each with the committed baseline. It writes
+//          into --out only: `<ID>/<state>.png` the rendering of each sample (the proposed baselines),
+//          `stories/<component>/<ID>/<state>.png` each story image compared, `diff/...` a difference
+//          image for each mismatch. It has no option that writes a baseline and refuses an --out inside
+//          the baselines directory (exit 2).
+// Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
+//
+// --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
+// module in the shape described in the layer's renderer module, resolved from the current directory; it exists
+// for the tests of the layer only (no environment variable selects a renderer, the CI jobs never pass the flag).
+//
+// The profile of a layer: { name, configRel, ConfigError, loadConfig(root) -> {tokens, style, baselines, viewport},
+// defaultRenderer() -> module, RunError } — `name` is the script's name (the prefix of every line it prints),
+// `RunError` the class of a failure to carry the run out (a browser that cannot start).
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const cp = require('child_process');
+const linkage = require('./ui-linkage.cjs');
+const affected = require('./ui-affected.cjs');
+const png = require('./ui-png.cjs');
+const { isInside } = require('./ui-files.cjs');
+
+const { UsageError, cmp } = linkage;
+const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
+const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
+
+class FailError extends Error {}
+
+// ---------------------------------------------------------------------------
+// Palette and map
+// ---------------------------------------------------------------------------
+
+// The palette (with states and sample pointers) and the linkage map, read by the reader of stack/ui.
+function loadProject(root) {
+  const built = linkage.buildMap(root);
+  if (built.malformed) throw new FailError(built.malformed.join('\n'));
+  return { lcfg: built.cfg, map: built.map, tsconfig: built.tsconfig, palette: linkage.readPalette(root).elements };
+}
+
+// ---------------------------------------------------------------------------
+// select (UI-WEB-31, UI-WEB-32, UI-WEB-36; UI-RN-21..23)
+// ---------------------------------------------------------------------------
+
+// UI-WEB-36: a token change and a style layer file nobody lists must each be a full run, which holds
+// only when the affected config covers both directories.
+function checkAffectedConfig(root, profile, layerCfg) {
+  const aff = affected.loadConfig(root);
+  if (affected.matchEntry(aff.tokens, layerCfg.tokens) === null) {
+    throw new UsageError(`config: key "tokens" of .claude/ui-affected.json must cover the tokens directory ${JSON.stringify(layerCfg.tokens)} of ${profile.configRel}`);
+  }
+  if (affected.matchEntry(aff.roots, layerCfg.style) === null) {
+    throw new UsageError(`config: key "roots" of .claude/ui-affected.json must cover the style directory ${JSON.stringify(layerCfg.style)} of ${profile.configRel}`);
+  }
+}
+
+// Runs ui-affected.cjs with the target and returns its verdict.
+function runAffected(root, target) {
+  const r = cp.spawnSync(process.execPath, [AFFECTED_SCRIPT, '--target', target, '--root', root, '--json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (r.status === 2) throw new UsageError(r.stderr.trim().replace(/^ui-affected: /, ''));
+  if (r.status !== 0) throw new FailError(r.stderr.trim() || 'ui-affected.cjs reached no verdict');
+  return JSON.parse(r.stdout);
+}
+
+function cmdSelect(profile, o) {
+  const layerCfg = profile.loadConfig(o.root);
+  checkAffectedConfig(o.root, profile, layerCfg);
+  const { lcfg, map, palette } = loadProject(o.root);
+  const ids = new Set();
+  if (o.full) {
+    for (const id of palette.keys()) ids.add(id);
+  } else {
+    const verdict = runAffected(o.root, o.target);
+    if (verdict.verdict === 'full') {
+      for (const id of palette.keys()) ids.add(id);
+    } else {
+      // Every element declared by a component the verdict lists.
+      for (const c of verdict.components) for (const id of Object.keys((map.components[c] || { implements: {} }).implements)) if (palette.has(id)) ids.add(id);
+    }
+    // Plus every element whose own files changed: a new or restyled element no component declares yet.
+    const changed = new Set(affected.changedPaths(o.root, o.target));
+    for (const [id, el] of palette) {
+      const own = [`${lcfg.palette}/${id}.json`, ...el.styles, ...el.states.map((s) => s.sample)];
+      if (own.some((p) => changed.has(p))) ids.add(id);
+    }
+    // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element; a baseline file
+    // that was added, edited or deleted selects its element, so a commit of baselines is itself verified. Only
+    // `<baselines>/<ID>/<state>.png` counts: a deeper path (the emulator baselines under `<baselines>/emulator/`,
+    // UI-RN-41) selects nothing, because the emulator leg runs the full set only.
+    if (changed.has(profile.configRel)) for (const id of palette.keys()) ids.add(id);
+    const prefix = `${layerCfg.baselines}/`;
+    for (const p of changed) {
+      const parts = p.startsWith(prefix) ? p.slice(prefix.length).split('/') : [];
+      if (parts.length === 2 && parts[1].endsWith('.png') && palette.has(parts[0])) ids.add(parts[0]);
+    }
+  }
+  if (ids.size === 0) {
+    process.stdout.write(`${profile.name}: skipped (no affected element)\n`);
+    return 0;
+  }
+  process.stdout.write([...ids].sort(cmp).join('\n') + '\n');
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// compare (UI-WEB-25..30; UI-RN-18..20)
+// ---------------------------------------------------------------------------
+
+function readElements(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new UsageError(`--elements ${JSON.stringify(file)} is unreadable: ${e.message}`); }
+  const ids = [];
+  for (const line of text.split(/\r?\n/)) {
+    const id = line.trim();
+    if (id === '') continue;
+    if (!ID_RE.test(id)) throw new UsageError(`--elements ${JSON.stringify(file)}: ${JSON.stringify(id)} is not an element ID (a file holding the output of select)`);
+    ids.push(id);
+  }
+  return [...new Set(ids)].sort(cmp);
+}
+
+function stripDot(p) {
+  return p.replace(/^\.\//, '');
+}
+
+// The story entries of a built Storybook (index.json, type "story"): [{id, importPath}].
+function readStoryIndex(storybookDir) {
+  const file = path.join(storybookDir, 'index.json');
+  let index;
+  try { index = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    throw new FailError(`the built Storybook has no readable index.json at ${file}: ${e.message}`);
+  }
+  const entries = index && typeof index.entries === 'object' && index.entries !== null ? Object.values(index.entries) : [];
+  return entries
+    .filter((e) => e && e.type === 'story' && typeof e.id === 'string' && typeof e.importPath === 'string')
+    .map((e) => ({ id: e.id, importPath: stripDot(e.importPath) }))
+    .sort((a, b) => cmp(a.id, b.id));
+}
+
+// `dir/stem.stories.ext` belongs to the component `dir/stem.<ext>` (UI-WEB-15).
+function storyFilesOf(component, stories) {
+  const ext = path.posix.extname(component);
+  const stem = component.slice(0, component.length - ext.length);
+  return stories.filter((s) => /\.stories\.[^./]+$/.test(s.importPath) && s.importPath.replace(/\.stories\.[^./]+$/, '') === stem);
+}
+
+function write(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+}
+
+async function cmdCompare(profile, o) {
+  const layerCfg = profile.loadConfig(o.root);
+  const outDir = path.resolve(o.out);
+  const baselinesDir = path.join(o.root, ...layerCfg.baselines.split('/'));
+  if (isInside(baselinesDir, outDir)) {
+    throw new UsageError(`--out ${JSON.stringify(o.out)} is inside the baselines directory ${layerCfg.baselines}; the check never writes a baseline`);
+  }
+  const wanted = readElements(path.resolve(o.elements));
+  const { map, palette } = loadProject(o.root);
+  for (const id of wanted) if (!palette.has(id)) throw new UsageError(`--elements: ${id} is not an element of the palette`);
+
+  const findings = [];
+  let images = 0;
+  const storyCache = new Map();
+  let storyIndex = null;
+  // UI-WEB-41 / UI-RN-34: --renderer is the only seam, for the tests of the layer; a relative path is resolved from the
+  // current directory. No environment variable selects a renderer, and the CI jobs never pass the flag.
+  const rendererModule = o.renderer === null ? profile.defaultRenderer() : require(path.resolve(process.cwd(), o.renderer));
+  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root });
+  try {
+    const storyOf = async (storyId) => {
+      if (!storyCache.has(storyId)) storyCache.set(storyId, await renderer.story(storyId));
+      return storyCache.get(storyId);
+    };
+    for (const id of wanted) {
+      const el = palette.get(id);
+      for (const state of el.states) {
+        const baselineFile = path.join(baselinesDir, id, `${state.name}.png`);
+        const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
+        const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
+        if (sample === null) { findings.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); continue; }
+        write(path.join(outDir, id, `${state.name}.png`), sample);
+        if (baseline === null) {
+          findings.push(`MISSING-BASELINE ${id} ${state.name}`);
+        } else {
+          images++;
+          if (!png.same(sample, baseline)) {
+            findings.push(`STALE-BASELINE ${id} ${state.name}`);
+            const d = png.diff(baseline, sample);
+            if (d !== null) write(path.join(outDir, 'diff', id, `${state.name}.png`), d);
+          }
+        }
+        for (const component of map.elements[id].components) {
+          if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+          const matches = [];
+          for (const story of storyFilesOf(component, storyIndex)) {
+            const info = await storyOf(story.id);
+            if (info.ds === id && info.state === state.name) matches.push({ story, info });
+          }
+          if (matches.length === 0) { findings.push(`MISSING-STORY ${component} ${id} ${state.name}`); continue; }
+          for (const { story, info } of matches) {
+            if (info.png === null) { findings.push(`NO-ROOT ${story.importPath} ${id} ${state.name}`); continue; }
+            write(path.join(outDir, 'stories', ...component.split('/'), id, `${state.name}.png`), info.png);
+            // A state without a baseline compares no story: there is nothing to judge it against.
+            if (baseline === null) continue;
+            images++;
+            if (!png.same(info.png, baseline)) {
+              findings.push(`MISMATCH ${component} ${id} ${state.name}`);
+              const d = png.diff(baseline, info.png);
+              if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    await renderer.close();
+  }
+  const unique = [...new Set(findings)].sort(cmp);
+  if (unique.length > 0) {
+    process.stdout.write(unique.join('\n') + '\n');
+    return 1;
+  }
+  process.stdout.write(`${profile.name}: OK (${images} images)\n`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const o = { command: null, root: process.cwd(), target: null, full: false, elements: null, out: null, storybook: 'storybook-static', renderer: null };
+  const value = (i, name) => {
+    if (i + 1 >= argv.length) throw new UsageError(`option ${name} needs a value`);
+    return argv[i + 1];
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--root') o.root = path.resolve(value(i++, a));
+    else if (a === '--target') o.target = value(i++, a);
+    else if (a === '--full') o.full = true;
+    else if (a === '--elements') o.elements = value(i++, a);
+    else if (a === '--out') o.out = value(i++, a);
+    else if (a === '--storybook') o.storybook = value(i++, a);
+    else if (a === '--renderer') o.renderer = value(i++, a);
+    else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
+    else if (o.command === null) o.command = a;
+    else throw new UsageError(`unexpected argument ${JSON.stringify(a)}`);
+  }
+  if (o.command !== 'select' && o.command !== 'compare') {
+    throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: select, compare)`);
+  }
+  if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  if (o.command === 'select') {
+    if (o.full === (o.target !== null)) throw new UsageError('select needs exactly one of --target <ref> and --full');
+    if (o.target !== null && (o.target === '' || o.target.startsWith('-'))) throw new UsageError(`invalid --target ${JSON.stringify(o.target)}`);
+  } else {
+    if (o.elements === null) throw new UsageError('compare needs --elements <file> (the output of select)');
+    if (o.out === null) throw new UsageError('compare needs --out <dir>');
+  }
+  return o;
+}
+
+async function main(profile) {
+  try {
+    const o = parseArgs(process.argv.slice(2));
+    process.exitCode = o.command === 'select' ? cmdSelect(profile, o) : await cmdCompare(profile, o);
+  } catch (e) {
+    if (e instanceof UsageError || e instanceof profile.ConfigError) {
+      process.stderr.write(`${profile.name}: ${e.message}\n`);
+      process.exitCode = 2;
+    } else if (e instanceof FailError || e instanceof affected.FailError || e instanceof profile.RunError) {
+      process.stderr.write(e.message.split('\n').map((l) => `${profile.name}: ${l}\n`).join(''));
+      process.exitCode = 1;
+    } else {
+      throw e;
+    }
+  }
+}
+
+module.exports = { main };

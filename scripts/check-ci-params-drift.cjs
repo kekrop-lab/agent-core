@@ -39,7 +39,11 @@
  *                      "manual" (`when: manual`, no `rules:` block),
  *                      "tag" (the vX.Y.Z / this-project-only tag rule),
  *                      "tag-or-release-branch" (that tag rule OR the
- *                      chore/release-vX.Y.Z branch rule), or
+ *                      chore/release-vX.Y.Z branch rule),
+ *                      "mr-tag-or-release-branch" (the merge-request rule
+ *                      PLUS both of those two - Task #945: the test groups
+ *                      and test-selection run on every MR and on the full
+ *                      release/tag pipelines), or
  *                      "default" (no job-level `rules:`/`when:` at all —
  *                      runs whenever the pipeline itself is created, per
  *                      the file's top-level `workflow:` rules)
@@ -341,6 +345,20 @@ function classifyRules(rules) {
         e.when === null,
     );
     if (hasTag && hasReleaseBranch) return 'tag-or-release-branch';
+  }
+  if (entries.length === 3) {
+    const hasMr = entries.some((e) => e.if === RULES_MR && e.when === null);
+    const hasTag = entries.some(
+      (e) => /CI_COMMIT_TAG/.test(e.if) && /CI_PROJECT_ID == "3"/.test(e.if) && e.when === null,
+    );
+    const hasReleaseBranch = entries.some(
+      (e) =>
+        /CI_COMMIT_BRANCH/.test(e.if) &&
+        /chore\\\/release-v/.test(e.if) &&
+        /CI_PROJECT_ID == "3"/.test(e.if) &&
+        e.when === null,
+    );
+    if (hasMr && hasTag && hasReleaseBranch) return 'mr-tag-or-release-branch';
   }
   return 'unrecognized:' + JSON.stringify(rules);
 }

@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+// ui-web-screenshots.cjs — the pixel screenshot check of the web layer: which elements a run covers
+// (`select`) and whether the Designer's samples, the baselines and the components' stories agree
+// (`compare`). The specification of record is the fact set UI-WEB-25..38; where this file and that
+// contract differ, the contract wins. The implementation is shared with stack/ui-react-native and lives in
+// stack/ui (ui-screenshots-core.cjs, where the commands and exit codes are described); this file passes the
+// web layer's profile: its config, its default renderer (headless Chromium, ui-web-renderer.cjs) and the
+// class of the failures of that renderer.
+//
+//   node ui-web-screenshots.cjs select (--target <ref> | --full) [--root <dir>]
+//   node ui-web-screenshots.cjs compare --elements <file> --out <dir> [--storybook <dir>]
+//                                       [--renderer <module>] [--root <dir>]
+//
+// --renderer exists for the tests of the layer only (UI-WEB-41): no environment variable selects a renderer
+// and the CI jobs never pass the flag.
+
+'use strict';
+
+const core = require('../../ui/tooling/ui-screenshots-core.cjs');
+const { BrowserError } = require('../../ui/tooling/ui-browser.cjs');
+const { CONFIG_REL, ConfigError, loadConfig } = require('./ui-web-config.cjs');
+
+if (require.main === module) {
+  core.main({
+    name: 'ui-web-screenshots',
+    configRel: CONFIG_REL,
+    ConfigError,
+    loadConfig,
+    defaultRenderer: () => require('./ui-web-renderer.cjs'),
+    RunError: BrowserError,
+  });
+}

@@ -1,0 +1,290 @@
+// tests/lib/ui-web-stylelint-cases.cjs — the cases of tests/ui-web-stylelint.test.sh (facts UI-WEB-8..14):
+// the shipped stylelint config of stack/ui-web and the runner that picks the files. Node core only.
+//
+// The config is data: stylelint's rules `declaration-property-value-disallowed-list`,
+// `declaration-property-value-allowed-list` and `function-disallowed-list` are evaluated here by a
+// faithful copy of their matching semantics (a property key matches when it equals the property or is a
+// /regexp/; a value is rejected when any pattern of a matching disallowed key matches it, or when no
+// pattern of a matching allowed key does). The two rules that judge a colour (`color-no-hex`,
+// `color-named`) are asserted as configured. When the stylelint package is installed on the machine that
+// runs this test, the same corpus is also run through the real thing; CI test images have no npm packages,
+// so there only the first half runs.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+
+const repo = path.resolve(__dirname, '..', '..');
+const TOOLING = path.join(repo, 'stack', 'ui-web', 'tooling');
+const configModule = require(path.join(TOOLING, 'stylelint.config.cjs'));
+const RUNNER = path.join(TOOLING, 'ui-web-stylelint.cjs');
+
+const root = tmp('ui-web-stylelint');
+put(root, 'design/style/tokens.css', ':root {\n  --color-brand-primary: #0055ff;\n  --space-2: 8px;\n  --font-body: Inter, sans-serif;\n  --space-4px: 4px;\n}\n');
+put(root, 'design/style/base.css', '/* --in-comment: 1; */\n:root { --local: var(--space-2); }\n@property --registered { syntax: "<length>"; inherits: false; initial-value: 0; }\n');
+put(root, 'src/comp/own.css', ':root { --component-own: 0; }\n');
+const config = configModule.build(root);
+
+function parseKey(key) {
+  const m = /^\/(.*)\/([a-z]*)$/.exec(key);
+  return m ? new RegExp(m[1], m[2]) : null;
+}
+function keyMatches(key, prop) {
+  const re = parseKey(key);
+  return re ? re.test(prop) : key === prop;
+}
+function rulesFor(file) {
+  const rules = Object.assign({}, config.rules);
+  for (const o of config.overrides) {
+    if (o.files.some((g) => g === '**/*.fonts.css' && file.endsWith('.fonts.css'))) Object.assign(rules, o.rules);
+  }
+  return rules;
+}
+// The reason a declaration is rejected, or null.
+function reject(prop, value, file) {
+  const rules = rulesFor(file || 'src/comp/c.css');
+  const dis = rules['declaration-property-value-disallowed-list'];
+  if (dis) {
+    for (const [key, list] of Object.entries(dis)) {
+      if (keyMatches(key, prop) && list.some((re) => re.test(value))) return 'disallowed-list';
+    }
+  }
+  const allowed = rules['declaration-property-value-allowed-list'];
+  if (allowed) {
+    for (const [key, list] of Object.entries(allowed)) {
+      if (keyMatches(key, prop) && !list.some((re) => re.test(value))) return 'allowed-list';
+    }
+  }
+  const fns = rules['function-disallowed-list'];
+  for (const m of value.matchAll(/([A-Za-z-]+)\(/g)) if (fns.some((re) => re.test(m[1]))) return 'function-disallowed-list';
+  return null;
+}
+
+// [property, value, rejected, label]
+const corpus = [
+  ['margin', '4px', true, 'px (UI-WEB-10)'],
+  ['margin', '-4px', true, 'negative px'],
+  ['margin', '0.5rem', true, 'rem'],
+  ['margin', '1.5em', true, 'em'],
+  ['top', '.5px', true, 'leading dot'],
+  ['width', '10PX', true, 'upper case unit'],
+  ['width', '100vh', true, 'vh'],
+  
+  ['transition', 'opacity 0.2s', true, 's'],
+  ['transition', 'opacity 200ms', true, 'ms'],
+  ['transform', 'rotate(45deg)', true, 'deg'],
+  ['animation', 'spin 1s linear', true, 'animation 1s'],
+  ['border', '1px solid var(--color-brand-primary)', true, 'border 1px'],
+  ['margin', '0', false, 'zero'],
+  ['padding', '0px', false, 'zero with a unit'],
+  ['margin', '00.0px', false, 'zero spelled long'],
+  ['width', '1e1px', true, 'exponent before a unit'],
+  ['width', '1.5E1px', true, 'capital exponent before a unit'],
+  ['width', '1e-1rem', true, 'negative exponent before a unit'],
+  ['width', '1.50E1px', true, 'trailing zero and exponent'],
+  ['width', '0e5px', false, 'zero with an exponent'],
+  ['width', '1em', true, 'em is a unit and raw, not an exponent'],
+  ['z-index', '1e3', true, 'exponent in z-index'],
+  ['opacity', '5e-1', true, 'negative exponent in opacity'],
+  ['opacity', '0e3', false, 'zero with an exponent in opacity'],
+  ['line-height', '1.5E0', true, 'capital exponent in line-height'],
+  ['font-weight', 'bold', false, 'keyword still passes'],
+  ['border', '0 none', false, 'border 0'],
+  ['width', '50%', false, 'percentage (UI-WEB-10)'],
+  ['grid-template-columns', '1fr 2fr', false, 'fr track'],
+  ['flex', '1 1 0', false, 'flex numbers'],
+  ['aspect-ratio', '16 / 9', false, 'aspect ratio'],
+  ['grid-area', '1 / 2', false, 'grid-area'],
+  ['margin', 'var(--space-2)', false, 'token reference (UI-WEB-11)'],
+  ['padding', 'var(--space-4px)', false, 'a token whose name ends in 4px'],
+  ['width', 'calc(var(--space-2) * 2)', false, 'calc over tokens'],
+  ['width', 'calc(var(--space-2) + 4px)', true, 'calc with a raw operand'],
+  ['width', 'min(100%, var(--space-2))', false, 'min over tokens'],
+  ['width', 'clamp(var(--space-2), 50%, 100%)', false, 'clamp over tokens'],
+  ['content', '"10px"', false, 'a string'],
+  ['content', "'10px'", false, 'a single-quoted string'],
+  ['background', 'url(img-10px.png)', false, 'url()'],
+  ['background', 'url("a/10px.png")', false, 'url() with a string'],
+  ['font-weight', '700', true, 'bare number in font-weight (UI-WEB-10)'],
+  ['font-weight', '0', false, 'font-weight zero'],
+  ['font-weight', 'bold', false, 'font-weight keyword'],
+  ['font-weight', 'var(--space-2)', false, 'font-weight token'],
+  ['line-height', '1.5', true, 'bare number in line-height'],
+  ['line-height', 'normal', false, 'line-height keyword'],
+  ['z-index', '10', true, 'bare number in z-index'],
+  ['opacity', '0.5', true, 'bare number in opacity'],
+  ['opacity', '0', false, 'opacity zero'],
+  ['opacity', '50%', false, 'opacity percentage'],
+  ['color', 'var(--nope)', true, 'a var() no file defines (UI-WEB-8)'],
+  ['color', 'var(--local)', false, 'a var() a style layer file defines'],
+  ['color', 'var(--registered)', false, 'a var() a style layer file registers with @property'],
+  ['color', 'var(--color-brand-primary)', false, 'a var() tokens.css defines'],
+  ['color', 'var(--color-brand-primary-x)', true, 'a longer name is not the defined name'],
+  ['color', 'var(--in-comment)', true, 'a definition in a comment does not count'],
+  ['color', 'var(--component-own)', true, 'a definition in a component file does not count'],
+  ['color', 'var(--color-brand-primary, red)', true, 'a raw fallback'],
+  ['color', 'var(--color-brand-primary, var(--space-2))', false, 'a token fallback'],
+  ['--local-gap', '4px', true, 'a raw value hidden in a custom property (UI-WEB-12)'],
+  ['--local-gap', 'var(--space-2)', false, 'a token in a custom property'],
+  ['font-family', '"Inter"', true, 'font-family string (UI-WEB-12)'],
+  ['font-family', 'Inter, sans-serif', true, 'font-family identifiers'],
+  ['font-family', 'var(--font-body)', false, 'font-family token'],
+  ['font-family', 'inherit', false, 'font-family keyword'],
+  ['font-family', 'var(--font-body), sans-serif', false, 'font-family token and keyword'],
+  ['color', 'rgb(0 0 0)', true, 'rgb() (UI-WEB-9)'],
+  ['color', 'rgba(0, 0, 0, 0.5)', true, 'rgba()'],
+  ['color', 'hsl(0 0% 0%)', true, 'hsl()'],
+  ['color', 'hsla(0, 0%, 0%, 1)', true, 'hsla()'],
+  ['color', 'hwb(0 0% 0%)', true, 'hwb()'],
+  ['color', 'lab(50% 0 0)', true, 'lab()'],
+  ['color', 'lch(50% 0 0)', true, 'lch()'],
+  ['color', 'oklab(50% 0 0)', true, 'oklab()'],
+  ['color', 'oklch(50% 0 0)', true, 'oklch()'],
+  ['color', 'color(display-p3 1 0 0)', true, 'color()'],
+  ['color', 'color-mix(in srgb, var(--space-2), var(--space-2))', true, 'color-mix()'],
+  ['color', 'light-dark(var(--space-2), var(--space-2))', true, 'light-dark()'],
+  ['color', 'RGB(0 0 0)', true, 'upper case function name'],
+  ['color', 'transparent', false, 'transparent'],
+  ['background', 'currentColor', false, 'currentColor'],
+];
+for (const [prop, value, expected, label] of corpus) {
+  eq(`UI-WEB-9 UI-WEB-10 UI-WEB-11 UI-WEB-12 ${label}: ${prop}: ${value}`, expected, reject(prop, value) !== null);
+}
+
+// The two colour rules are stylelint's own: hex literals and named colours.
+eq('UI-WEB-9 a hexadecimal colour is rejected by color-no-hex', true, config.rules['color-no-hex']);
+eq('UI-WEB-9 a named colour is rejected by color-named', 'never', config.rules['color-named']);
+
+// UI-WEB-12: the font-face exemption is by file name and keeps the colour and unit rules.
+eq('UI-WEB-12 a font-face descriptor is rejected in an ordinary file', true, reject('font-family', '"Inter"') !== null);
+eq('UI-WEB-12 UI-WEB-40 a quoted font-family passes in a *.fonts.css file', null, reject('font-family', '"Inter"', 'design/style/inter.fonts.css'));
+eq('UI-WEB-12 UI-WEB-40 a numeric font-weight passes in a *.fonts.css file', null, reject('font-weight', '400', 'design/style/inter.fonts.css'));
+eq('UI-WEB-12 UI-WEB-40 a raw size is still rejected in a *.fonts.css file', 'disallowed-list', reject('margin', '4px', 'design/style/inter.fonts.css'));
+for (const [p, v] of [['line-height', '1.5'], ['z-index', '10'], ['opacity', '0.5'], ['font-family', 'Arial']]) {
+  eq(`UI-WEB-40 ${p}: ${v} passes in a *.fonts.css file (the font-family and bare-number rules are off for every declaration)`, null, reject(p, v, 'src/comp/inter.fonts.css'));
+}
+eq('UI-WEB-40 a colour function is still rejected in a *.fonts.css file', 'function-disallowed-list', reject('color', 'rgb(0 0 0)', 'src/comp/inter.fonts.css'));
+eq('UI-WEB-12 UI-WEB-40 a raw variable is still rejected in a *.fonts.css file', 'disallowed-list', reject('color', 'var(--nope)', 'design/style/inter.fonts.css'));
+
+// UI-WEB-12: tokens.css itself is not judged; the conditions of at-rules are not declarations.
+eq('UI-WEB-12 tokens.css of the style directory is ignored', 1, config.ignoreFiles.length);
+check('UI-WEB-12 the ignored file is <root>/design/style/tokens.css', config.ignoreFiles[0].endsWith('/design/style/tokens.css'), config.ignoreFiles);
+eq('UI-WEB-12 no rule judges an at-rule condition', undefined, config.rules['media-feature-name-value-allowed-list']);
+check('UI-WEB-13 the shipped config enables no rule of another family', Object.keys(config.rules).sort().join(' ') === 'color-named color-no-hex declaration-property-value-allowed-list declaration-property-value-disallowed-list function-disallowed-list', Object.keys(config.rules));
+check('UI-WEB-13 the config is built from stylelint rules only (no plugin, no custom syntax)', !('plugins' in config) && !('customSyntax' in config) && !('processors' in config), Object.keys(config));
+check('UI-WEB-13 the config object holds no enumerable key but stylelint\'s own', Object.keys(configModule).sort().join(' ') === 'ignoreFiles overrides rules', Object.keys(configModule));
+
+// UI-WEB-3: the style directory comes from .claude/ui-web.json.
+{
+  const other = tmp('ui-web-stylelint-style');
+  put(other, '.claude/ui-web.json', '{"style": "assets/css"}');
+  put(other, 'assets/css/tokens.css', ':root { --only-here: 1; }');
+  put(other, 'design/style/tokens.css', ':root { --elsewhere: 1; }');
+  const c = configModule.build(other);
+  eq('UI-WEB-13 the style directory of the config decides which file is ignored', true, c.ignoreFiles[0].endsWith('/assets/css/tokens.css'));
+  const re = c.rules['declaration-property-value-disallowed-list']['/.*/'][1];
+  eq('UI-WEB-8 only names defined under that style directory are known (known)', false, re.test('var(--only-here)'));
+  eq('UI-WEB-8 only names defined under that style directory are known (unknown)', true, re.test('var(--elsewhere)'));
+  const empty = configModule.build(tmp('ui-web-stylelint-empty'));
+  eq('UI-WEB-8 with no definition at all every var() is unknown', true, empty.rules['declaration-property-value-disallowed-list']['/.*/'][1].test('var(--a)'));
+}
+
+// The runner picks the files (UI-WEB-13): the style directory and every components directory.
+{
+  const r1 = tmp('ui-web-stylelint-run');
+  const g1 = run(RUNNER, ['--root', r1, 'globs']);
+  eq('UI-WEB-13 default globs: the style layer and the default components directory (exit)', 0, g1.status);
+  eq('UI-WEB-13 default globs: the style layer and the default components directory', 'design/style/**/*.css\nsrc/**/*.css', g1.stdout.trim());
+  put(r1, '.claude/ui-web.json', '{"style": "assets/css"}');
+  put(r1, '.claude/ui-linkage.json', '{"components": ["app", "libs/ui"]}');
+  eq('UI-WEB-13 configured globs', 'assets/css/**/*.css\napp/**/*.css\nlibs/ui/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
+  put(r1, '.claude/ui-web.json', '{"style": "app"}');
+  eq('UI-WEB-13 a directory named twice is listed once', 'app/**/*.css\nlibs/ui/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
+  put(r1, '.claude/ui-web.json', '{"bogus": 1}');
+  const bad = run(RUNNER, ['--root', r1, 'globs']);
+  eq('UI-WEB-3 an unknown key of the web config exits 2', 2, bad.status);
+  check('UI-WEB-3 the message names the key', bad.stderr.includes('"bogus"'), bad.stderr);
+  eq('UI-WEB-13 an unknown command exits 2', 2, run(RUNNER, ['--root', r1, 'fix']).status);
+  const hooks = require(RUNNER);
+  eq('UI-WEB-13 no project stylelint config: the shipped one is used', false, hooks.hasProjectConfig(tmp('ui-web-stylelint-noconf')));
+  const withConf = tmp('ui-web-stylelint-conf');
+  put(withConf, 'stylelint.config.cjs', 'module.exports = {};');
+  eq('UI-WEB-13 a project stylelint config is found', true, hooks.hasProjectConfig(withConf));
+  const withPkg = tmp('ui-web-stylelint-pkg');
+  put(withPkg, 'package.json', '{"stylelint": {}}');
+  eq('UI-WEB-13 a stylelint key of package.json is found', true, hooks.hasProjectConfig(withPkg));
+  const withPkgOther = tmp('ui-web-stylelint-pkg2');
+  put(withPkgOther, 'package.json', '{"name": "x"}');
+  eq('UI-WEB-13 a package.json without the key is not a config', false, hooks.hasProjectConfig(withPkgOther));
+}
+
+// The runner starts stylelint through Node with no shell, so a project path with a space stays one argument.
+{
+  const spaced = tmp('ui-web-stylelint with space');
+  const copy = (from, to) => {
+    fs.mkdirSync(to, { recursive: true });
+    for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+      if (e.isDirectory()) copy(path.join(from, e.name), path.join(to, e.name));
+      else fs.copyFileSync(path.join(from, e.name), path.join(to, e.name));
+    }
+  };
+  copy(path.join(repo, 'stack', 'ui-web'), path.join(spaced, '.claude', 'stack', 'ui-web'));
+  copy(path.join(repo, 'stack', 'ui'), path.join(spaced, '.claude', 'stack', 'ui'));
+  const vendored = path.join(spaced, '.claude/stack/ui-web/tooling/ui-web-stylelint.cjs');
+  // NODE_PATH is cleared: a machine that has stylelint installed globally must not hide the missing case.
+  const none = run(vendored, ['--root', spaced], { env: Object.assign({}, process.env, { NODE_PATH: '' }) });
+  eq('UI-WEB-13 without stylelint installed the runner exits 1', 1, none.status);
+  check('UI-WEB-13 the message points at the version table', none.stderr.includes('not installed') && none.stderr.includes('README.md'), none.stderr);
+  put(spaced, 'node_modules/stylelint/package.json', '{"name":"stylelint","version":"0.0.0","bin":{"stylelint":"bin/fake.js"}}');
+  put(spaced, 'node_modules/stylelint/bin/fake.js', "require('fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(2)));\nprocess.exit(Number(process.env.FAKE_STYLELINT_EXIT || 0));\n");
+  const withEnv = (code) => ({ env: Object.assign({}, process.env, { FAKE_STYLELINT_EXIT: String(code) }) });
+  const ok = run(vendored, ['--root', spaced], withEnv(0));
+  eq('UI-WEB-13 a clean stylelint run exits 0', 0, ok.status);
+  const args = JSON.parse(fs.readFileSync(path.join(spaced, 'args.json'), 'utf8'));
+  eq('UI-WEB-13 a path with a space is one argument: the shipped config, then the empty-input flag, then the globs', ['--config', path.join(spaced, '.claude/stack/ui-web/tooling/stylelint.config.cjs'), '--allow-empty-input', 'design/style/**/*.css', 'src/**/*.css'].join('|'), args.join('|'));
+  eq('UI-WEB-13 stylelint found problems: exit 1', 1, run(vendored, ['--root', spaced], withEnv(2)).status);
+  const broken = run(vendored, ['--root', spaced], withEnv(78));
+  eq('UI-WEB-13 stylelint could not run: exit 1', 1, broken.status);
+  check('UI-WEB-13 stylelint could not run: the message', broken.stderr.includes('could not run (exit 78)'), broken.stderr);
+  put(spaced, 'stylelint.config.cjs', 'module.exports = {};');
+  run(vendored, ['--root', spaced], withEnv(0));
+  eq('UI-WEB-13 with a project config of its own no --config is passed', '--allow-empty-input', JSON.parse(fs.readFileSync(path.join(spaced, 'args.json'), 'utf8'))[0]);
+}
+
+// ---- the real stylelint, when this machine has it ---------------------------------------------------------
+let stylelint = null;
+try { stylelint = require('stylelint'); } catch (_) { stylelint = null; }
+if (stylelint !== null) {
+  const real = tmp('ui-web-stylelint-real');
+  put(real, 'design/style/tokens.css', fs.readFileSync(path.join(root, 'design/style/tokens.css'), 'utf8'));
+  put(real, 'design/style/base.css', fs.readFileSync(path.join(root, 'design/style/base.css'), 'utf8'));
+  put(real, 'stylelint.config.cjs', `module.exports = require(${JSON.stringify(path.join(TOOLING, 'stylelint.config.cjs'))}).build(${JSON.stringify(real)});\n`);
+  const lint = async (file, css) => {
+    put(real, file, css);
+    const r = await stylelint.lint({ files: [path.join(real, file)], configFile: path.join(real, 'stylelint.config.cjs') });
+    return r.results[0].warnings.length > 0;
+  };
+  const realCases = [
+    ['.a { color: #fff; }', true, 'hex'], ['.a { color: red; }', true, 'named'], ['.a { color: Red; }', true, 'named, capital'],
+    ['.a { color: transparent; background: currentColor; }', false, 'transparent and currentColor'],
+    ['.a { color: var(--color-brand-primary); margin: var(--space-2); }', false, 'tokens'],
+    ['@media (min-width: 600px) { .a { margin: var(--space-2); } }', false, 'media condition'],
+    ['@container (min-width: 20rem) { .a { margin: var(--space-2); } }', false, 'container condition'],
+    ['@supports (width: 10px) { .a { margin: var(--space-2); } }', false, 'supports condition'],
+    ['@keyframes k { from { opacity: 0 } to { opacity: var(--space-2) } }', false, 'keyframes'],
+    ['.a { color: rgb(0 0 0); }', true, 'rgb()'], ['.a { margin: 4px; }', true, 'px'], ['.a { font-weight: 700; }', true, 'font-weight'],
+  ];
+  const cases = corpus.map(([p, v, e, l]) => [`.a { ${p}: ${v}; }`, e, l]).concat(realCases);
+  (async () => {
+    for (const [css, expected, label] of cases) eq(`stylelint ${label}: ${css}`, expected, await lint('src/comp/c.css', css));
+    eq('stylelint accepts @font-face descriptors in a *.fonts.css file', false, await lint('design/style/inter.fonts.css', '@font-face { font-family: "Inter"; font-weight: 400; src: url(fonts/inter.woff2) format("woff2"); font-display: swap; unicode-range: U+0000-00FF; }'));
+    eq('stylelint rejects @font-face descriptors in an ordinary file', true, await lint('design/style/inter.css', '@font-face { font-family: "Inter"; src: url(a.woff2); }'));
+    const t = await stylelint.lint({ files: [path.join(real, 'design/style/tokens.css')], configFile: path.join(real, 'stylelint.config.cjs') });
+    eq('stylelint does not judge tokens.css', true, t.results[0].ignored === true);
+    finish('the stylelint config rejects raw colours, sizes, bare numbers, undefined var() and non-token font-family, accepts tokens and keywords, and the runner picks the style and component files (also run through the real stylelint)');
+  })();
+} else {
+  finish('the stylelint config rejects raw colours, sizes, bare numbers, undefined var() and non-token font-family, accepts tokens and keywords, and the runner picks the style and component files (stylelint itself is not installed here, so its own run is skipped)');
+}

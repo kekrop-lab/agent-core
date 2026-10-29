@@ -202,10 +202,23 @@ run_case "non-test-suffixed-marker-entry-ignored" "a.test.sh" "a.test.sh notes.t
   "RE:^OK: 1 tests/\*\.test\.sh file\(s\) each have a matching execution marker, 1 marker\(s\) found, none stale"
 
 # =====================================================================
+# Cases 9-11 (Task #945) — the test selection. A group the selection
+# skipped leaves <name>.test.sh.skipped for each of its tests: accounted for
+# and reported, but a test with neither marker stays unwired, and a skipped
+# marker for a missing test is stale like any other.
+# =====================================================================
+run_case "skipped-marker-accounts-for-a-test" "a.test.sh b.test.sh" "a.test.sh b.test.sh.skipped" "" 0 \
+  "RE:^OK: 2 tests/\*\.test\.sh file\(s\) each have a matching execution marker, 1 marker\(s\) found, none stale, 1 skipped by the test selection"
+run_case "no-marker-and-no-skipped-marker-still-unwired" "a.test.sh b.test.sh c.test.sh" "a.test.sh b.test.sh.skipped" "" 1 \
+  "FOUND: unwired	tests/c.test.sh"
+run_case "skipped-marker-for-missing-file-reported-stale" "a.test.sh" "a.test.sh ghost.test.sh.skipped" "" 1 \
+  "FOUND: stale_marker	tests/ghost.test.sh"
+
+# =====================================================================
 # Summary
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all check-tests-wired.cjs table-driven cases passed (marker-present + marker-absent + marker-for-missing-file + unwired-and-stale-both + mixed-clean-tree + missing-markers-dir + empty-tree + non-test-suffixed-marker-entry-ignored)"
+  echo "OK: all check-tests-wired.cjs table-driven cases passed (marker-present + marker-absent + marker-for-missing-file + unwired-and-stale-both + mixed-clean-tree + missing-markers-dir + empty-tree + non-test-suffixed-marker-entry-ignored + skipped-marker accounted/unwired/stale)"
   exit 0
 fi
 

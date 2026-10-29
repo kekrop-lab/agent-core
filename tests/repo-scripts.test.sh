@@ -4,7 +4,7 @@
 # contract-check.cjs and install.sh.in. Every case runs the REAL script as a child process. Local fake HTTP
 # servers (node, loopback, ephemeral port) stand in for GitLab; nothing here needs a token or the network.
 #
-#   Part A - scripts/cheap-gate.sh: the real script is copied into a scratch tree whose eight checks are stubs
+#   Part A - scripts/cheap-gate.sh: the real script is copied into a scratch tree whose nine checks are stubs
 #     (pass or fail on demand). Asserts the order, PASS/FAIL lines, the sweep continuing after a failure, the
 #     verdict line, the exit code and that the run writes nothing.
 #   Part B - scripts/check-merge-gate-legs.cjs: self-test only; a live run against the fake (match, divergence,
@@ -17,7 +17,7 @@
 #     prerequisite in one pass (curl only warns); -h exits 0 with the usage; an unknown argument exits 1.
 #
 # Docs facts (docs/tooling) checked here:
-#   SCR-1  - cheap-gate.sh runs the eight light checks and prints one verdict line
+#   SCR-1  - cheap-gate.sh runs the nine light checks and prints one verdict line
 #   SCR-9  - check-merge-gate-legs.cjs compares the merge-gate record with the live project settings
 #   SCR-10 - contract-check.cjs compares the MCP server's response-shape assumptions with the live instance
 #   SCR-12 - install.sh.in refuses to run unrendered and reports every missing prerequisite at once
@@ -97,7 +97,7 @@ run() { # <cmd...>: sets RC, OUT (stdout+stderr)
 # ===========================================================================
 # Part A - cheap-gate.sh
 # ===========================================================================
-GATE_NAMES="instructions-drift check-task-numbers check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage"
+GATE_NAMES="instructions-drift check-task-numbers check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage check-ci-proven-tests"
 GT="$WORK_DIR/gate-tree"
 mkdir -p "$GT/scripts" "$GT/tooling"
 cp "$REPO_ROOT/scripts/cheap-gate.sh" "$GT/scripts/cheap-gate.sh"
@@ -116,19 +116,20 @@ EOF
 }
 stub_sh "$GT/tooling/instructions-drift.sh" instructions-drift
 stub_sh "$GT/scripts/check-task-numbers.sh" check-task-numbers
+stub_sh "$GT/scripts/check-ci-proven-tests.sh" check-ci-proven-tests
 for n in check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage; do
   stub_cjs "$GT/scripts/$n.cjs" "$n"
 done
 BEFORE="$(cd "$GT" && find . -type f | sort | xargs cksum)"
 
 STUB_FAIL="" run sh "$GT/scripts/cheap-gate.sh"
-expect "cheap-gate all pass" 0 "cheap-gate: OK (8/8 checks passed)"
-[ "$(printf '%s\n' "$OUT" | tail -1)" = "cheap-gate: OK (8/8 checks passed)" ] || fail "cheap-gate: the verdict is not the last line: $OUT"
+expect "cheap-gate all pass" 0 "cheap-gate: OK (9/9 checks passed)"
+[ "$(printf '%s\n' "$OUT" | tail -1)" = "cheap-gate: OK (9/9 checks passed)" ] || fail "cheap-gate: the verdict is not the last line: $OUT"
 GOT_ORDER="$(printf '%s\n' "$OUT" | sed -n 's/^PASS  //p' | tr '\n' ' ' | sed 's/ $//')"
-[ "$GOT_ORDER" = "$GATE_NAMES" ] || fail "cheap-gate: PASS lines '$GOT_ORDER' are not the eight checks in order '$GATE_NAMES'"
+[ "$GOT_ORDER" = "$GATE_NAMES" ] || fail "cheap-gate: PASS lines '$GOT_ORDER' are not the nine checks in order '$GATE_NAMES'"
 
 STUB_FAIL="instructions-drift check-core-budget" run sh "$GT/scripts/cheap-gate.sh"
-expect "cheap-gate two failures" 1 "cheap-gate: FAILED (2 of 8 checks failed: instructions-drift check-core-budget)"
+expect "cheap-gate two failures" 1 "cheap-gate: FAILED (2 of 9 checks failed: instructions-drift check-core-budget)"
 case "$OUT" in *"FAIL  instructions-drift"*"        boom from instructions-drift"*) ;; *) fail "cheap-gate: a failing check must print FAIL plus its indented output: $OUT" ;; esac
 case "$OUT" in *"FAIL  instructions-drift"*"PASS  check-contract-coverage"*) ;; *) fail "cheap-gate: a failing check must not stop the sweep: $OUT" ;; esac
 AFTER="$(cd "$GT" && find . -type f | sort | xargs cksum)"

@@ -1,0 +1,82 @@
+// ui-rn-renderer.cjs — the default renderer of ui-rn-screenshots.cjs: the images of the samples and of the stories,
+// taken in headless Chromium from the built Storybook, which renders React Native components through
+// react-native-web (facts UI-RN-17, UI-RN-19). Not a command: it is required.
+//
+// A renderer is a module exporting `create({viewport, storybookDir, root})`, which returns (a promise of)
+//   sample(file, id)   the PNG buffer of the first element tagged with the element ID in the sample at the
+//                      absolute path `file`, or null when the page has no such element
+//   story(storyId)     {ds, state, png}: the `ds` and `state` parameters of the story (null when it has none),
+//                      and the PNG buffer of the first element tagged with its `ds` (null when the page has none)
+//   close()
+// `ui-rn-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison logic is
+// run without a browser. The flag is for the layer's own tests only; no environment variable selects a renderer
+// and the CI jobs never pass the flag.
+//
+// A sample is a `*.sample.tsx` component, which a browser cannot open by itself: ui-rn-samples.cjs writes
+// `.ui-rn-samples/samples.stories.tsx`, one story per sample named after the sample's repository path, so the
+// built Storybook renders it and this module finds it by that name. The tag a capture looks for is `data-testid`,
+// the form a `testID` takes in react-native-web. The story parameters reach the page through two attributes of
+// <body>, data-ui-rn-ds and data-ui-rn-state, which the Storybook preview template (templates/storybook-preview.ts)
+// sets for the story on screen.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const browserLib = require('../../ui/tooling/ui-browser.cjs');
+
+const STORY_TIMEOUT_MS = 60000;
+const TESTID = 'data-testid';
+const SAMPLES_FILE = '.ui-rn-samples/samples.stories.tsx';
+
+// The story id of the generated story that renders the sample at `rel` (a repository path), or null.
+function sampleStoryId(storybookDir, rel) {
+  const index = JSON.parse(fs.readFileSync(path.join(storybookDir, 'index.json'), 'utf8'));
+  const entries = index && typeof index.entries === 'object' && index.entries !== null ? Object.values(index.entries) : [];
+  const hit = entries.find((e) => e && e.type === 'story' && e.name === rel && typeof e.importPath === 'string' && e.importPath.replace(/^\.\//, '') === SAMPLES_FILE);
+  return hit ? hit.id : null;
+}
+
+async function create({ viewport, storybookDir, root }) {
+  const browser = await browserLib.launch();
+  let server = null;
+  try {
+    const context = await browserLib.newContext(browser, viewport);
+    const page = await context.newPage();
+    const show = async (storyId) => {
+      if (server === null) server = await browserLib.serveStatic(storybookDir);
+      await page.goto(`${server.url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
+      // Storybook marks the body when the story is shown or when it failed to render.
+      await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
+      if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
+      await browserLib.settle(page, { hideToggle: true });
+    };
+    return {
+      async sample(file, id) {
+        const rel = path.relative(root, file).split(path.sep).join('/');
+        const storyId = sampleStoryId(storybookDir, rel);
+        if (storyId === null) throw new browserLib.BrowserError(`the built Storybook has no story for the sample ${rel}; run ui-rn-samples.cjs before the Storybook build`);
+        await show(storyId);
+        return browserLib.shootRoot(page, id, TESTID);
+      },
+      async story(storyId) {
+        await show(storyId);
+        const params = await page.evaluate(() => ({
+          ds: document.body.getAttribute('data-ui-rn-ds'),
+          state: document.body.getAttribute('data-ui-rn-state'),
+        }));
+        if (!params.ds || !params.state) return { ds: null, state: null, png: null };
+        return { ds: params.ds, state: params.state, png: await browserLib.shootRoot(page, params.ds, TESTID) };
+      },
+      async close() {
+        if (server !== null) await server.close();
+        await browser.close();
+      },
+    };
+  } catch (e) {
+    await browser.close();
+    throw e;
+  }
+}
+
+module.exports = { create, sampleStoryId, SAMPLES_FILE };

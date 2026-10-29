@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Oracle for the opt-in OWASP Dependency-Check of stack/java (agent-core Task #841, parent Issue #840),
 # the facts in docs/vendoring/dependency-check.md. Three parts, none of them touching the network:
@@ -77,7 +78,7 @@ assert_eq() {
 
 assert_has() {
   case "$2" in *"$3"*) return 0 ;; esac
-  fail "$1" "expected to contain [$3], got: $(printf '%s' "$2" | head -c 400)"
+  fail "$1" "expected to contain [$3], got: ${2:0:400}"
 }
 
 assert_lacks() {
@@ -95,7 +96,7 @@ job_body() {
 
 # rules_ifs <job-body-text> - the `- if:` lines of the job's own rules: block, one per line.
 rules_ifs() {
-  printf '%s\n' "$1" | awk '/^  rules:/ { on = 1; next } on && /^  [a-z]/ { exit } on && /^    - if:/ { print }'
+  printf '%s\n' "$1" | awk '/^  rules:/ && !done { on = 1; next } on && /^  [a-z]/ { on = 0; done = 1 } on && /^    - if:/ { print }'
 }
 
 # no_comments <file> - the file without whole-line comments, so a prose mention is never counted as code.
@@ -117,8 +118,8 @@ vendor() {
   BS_OUT="$(bash "$BOOTSTRAP_SH" --target "$1" --layers "$2" --tag HEAD --source "$SRC" 2>&1)" || BS_RC=$?
 }
 
-CI_BEGIN_LINE="$(grep -E '^CI_BEGIN=' "$BOOTSTRAP_SH" | head -1)"
-CI_END_LINE="$(grep -E '^CI_END=' "$BOOTSTRAP_SH" | head -1)"
+CI_BEGIN_LINE="$(grep -m1 -E '^CI_BEGIN=' "$BOOTSTRAP_SH")"
+CI_END_LINE="$(grep -m1 -E '^CI_END=' "$BOOTSTRAP_SH")"
 eval "$CI_BEGIN_LINE"
 eval "$CI_END_LINE"
 [ -n "${CI_BEGIN:-}" ] && [ -n "${CI_END:-}" ] || { echo "ERROR: CI_BEGIN/CI_END not found in bootstrap.sh" >&2; exit 1; }
@@ -166,7 +167,7 @@ assert_has "VEN-DEPCHK-2 case 2 is the tag push" "$(printf '%s\n' "$IFS1" | sed 
 
 # VEN-DEPCHK-3: extends order, and the seeded hook outside the managed block.
 assert_eq "VEN-DEPCHK-3 extends order" "  extends: [.java-dependency-check-defaults, .java-dependency-check-project]" \
-  "$(printf '%s\n' "$JOB1" | grep '^  extends:' | head -1)"
+  "$(grep -m1 '^  extends:' <<<"$JOB1")"
 OUTSIDE="$(printf '%s\n' "$CI1_TEXT" | awk -v b="$CI_BEGIN" -v e="$CI_END" 'index($0, b) { skip = 1 } !skip { print } index($0, e) { skip = 0 }')"
 INSIDE="$(printf '%s\n' "$CI1_TEXT" | awk -v b="$CI_BEGIN" -v e="$CI_END" 'index($0, b) { on = 1 } on { print } index($0, e) { on = 0 }')"
 assert_has "VEN-DEPCHK-3 the hook is seeded outside the managed block" "$OUTSIDE" ".java-dependency-check-project:"
@@ -177,10 +178,10 @@ assert_eq "VEN-DEPCHK-3 the hook is defined once" "1" "$(printf '%s\n' "$CI1_TEX
 
 # VEN-DEPCHK-4: NVD cache and the always-on report artifact.
 assert_has "VEN-DEPCHK-4 the defaults carry a cache of the NVD data" "$(job_body "$CI1" .java-dependency-check-defaults)" ".dependency-check-data"
-DEFAULTS_CACHE="$(job_body "$CI1" .java-dependency-check-defaults | awk '/^  cache:/{on=1;next} on&&/^  [a-z]/{exit} on')"
+DEFAULTS_CACHE="$(job_body "$CI1" .java-dependency-check-defaults | awk '/^  cache:/&&!done{on=1;next} on&&/^  [a-z]/{on=0;done=1} on')"
 assert_has "VEN-DEPCHK-4 the cache is saved when: always (also on a red run)" "$DEFAULTS_CACHE" "when: always"
 assert_has "VEN-DEPCHK-4 the cache holds the Maven repository too" "$DEFAULTS_CACHE" ".m2/repository"
-assert_has "VEN-DEPCHK-4 the report artifact is uploaded when: always" "$(printf '%s\n' "$JOB1" | awk '/^  artifacts:/{on=1;next} on&&/^  [a-z]/{exit} on')" "when: always"
+assert_has "VEN-DEPCHK-4 the report artifact is uploaded when: always" "$(printf '%s\n' "$JOB1" | awk '/^  artifacts:/&&!done{on=1;next} on&&/^  [a-z]/{on=0;done=1} on')" "when: always"
 
 # VEN-DEPCHK-3 (second half): an existing hook is never touched; a re-run neither duplicates nor rewrites it.
 T2="$WORK_DIR/consumer-hooked"
@@ -222,10 +223,10 @@ assert_eq "VEN-DEPCHK-6 the fragment carries no plugin coordinate or gate" "0" "
 assert_eq "VEN-DEPCHK-6 the fragment calls the vendored script" "1" "$(printf '%s\n' "$FRAG_CODE" | grep -c 'bash \.claude/stack/java/tooling/dependency-check\.sh$' || true)"
 
 # VEN-DEPCHK-7: the parent manages the plugin, with the shared values, inside pluginManagement, with no phase.
-PM_START="$(grep -n '<pluginManagement>' "$POM" | head -1 | cut -d: -f1)"
-PM_END="$(grep -n '</pluginManagement>' "$POM" | head -1 | cut -d: -f1)"
+PM_START="$(grep -n -m1 '<pluginManagement>' "$POM" | cut -d: -f1)"
+PM_END="$(grep -n -m1 '</pluginManagement>' "$POM" | cut -d: -f1)"
 ENTRY="$(awk '/<plugin>/ { buf = ""; on = 1 } on { buf = buf $0 "\n" } /<\/plugin>/ { if (on && buf ~ /<artifactId>dependency-check-maven<\/artifactId>/) { printf "%s", buf; exit } on = 0 }' "$POM")"
-ENTRY_LINE="$(grep -n '<artifactId>dependency-check-maven</artifactId>' "$POM" | head -1 | cut -d: -f1)"
+ENTRY_LINE="$(grep -n -m1 '<artifactId>dependency-check-maven</artifactId>' "$POM" | cut -d: -f1)"
 [ -n "$ENTRY" ] || fail "VEN-DEPCHK-7 plugin entry" "no dependency-check-maven <plugin> in pom.xml"
 if [ -n "$ENTRY_LINE" ] && [ -n "$PM_START" ] && [ -n "$PM_END" ]; then
   [ "$ENTRY_LINE" -gt "$PM_START" ] && [ "$ENTRY_LINE" -lt "$PM_END" ] || fail "VEN-DEPCHK-7 plugin entry" "dependency-check-maven is not inside pluginManagement"
@@ -245,8 +246,8 @@ assert_has "VEN-DEPCHK-8 the plugin takes its version from the property" "$ENTRY
 assert_has "VEN-DEPCHK-8 the property comment says why the default is below 13.x" "$(grep -B12 '<dependency-check\.version>' "$POM")" "rejects every NVD call"
 
 # VEN-DEPCHK-12 drift guard: the script's fallback equals the parent's property default.
-POM_DC_VERSION="$(sed -n 's#.*<dependency-check\.version>\([0-9][0-9.]*\)</dependency-check\.version>.*#\1#p' "$POM" | head -1)"
-SCRIPT_DC_VERSION="$(sed -n 's/^DEFAULT_PLUGIN_VERSION=\([0-9][0-9.]*\)$/\1/p' "$DC_SCRIPT" | head -1)"
+POM_DC_VERSION="$(sed -n 's#.*<dependency-check\.version>\([0-9][0-9.]*\)</dependency-check\.version>.*#\1#p' "$POM" | sed -n 1p)"
+SCRIPT_DC_VERSION="$(sed -n 's/^DEFAULT_PLUGIN_VERSION=\([0-9][0-9.]*\)$/\1/p' "$DC_SCRIPT" | sed -n 1p)"
 [ -n "$POM_DC_VERSION" ] || fail "VEN-DEPCHK-12 drift guard" "no dependency-check.version value found in pom.xml"
 assert_eq "VEN-DEPCHK-12 the script's fallback equals the parent's dependency-check.version" "$POM_DC_VERSION" "$SCRIPT_DC_VERSION"
 

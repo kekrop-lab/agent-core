@@ -1,0 +1,23 @@
+# ui-react-native-lint — this layer's blocking CI check that a style file (`*.styles.ts`, `*.styles.ios.ts`,
+# `*.styles.android.ts`) imports the token file only and holds no raw colour, font, weight or size (facts
+# UI-RN-5, UI-RN-10..13, UI-RN-28). Runs ESLint with the shipped config
+# (.claude/stack/ui-react-native/tooling/eslint.config.cjs) over those files under the style directory and the
+# component directories, with the project's own ESLint config when it has one. Runs on every pipeline,
+# merge-request and default branch alike: no rules: filter, no report-only mode.
+#
+# The job installs the ESLint, TypeScript parser and TypeScript versions of the table in
+# .claude/stack/ui-react-native/README.md into its own workspace, so a consumer's package.json need not list them
+# for CI. The versions below repeat that table and tests/ui-rn-ci.test.sh keeps them equal. The image is Node on
+# alpine; a consumer that needs another image or an npm proxy sets it in the `.ui-react-native-lint-project` hook (extends
+# order: defaults first, hook last, so a value set in the hook wins).
+.ui-react-native-lint-defaults:
+  image: node:26.13.0-alpine
+
+ui-react-native-lint:
+  extends: [.ui-react-native-lint-defaults, .ui-react-native-lint-project]
+  stage: verify
+  # Reads and reports only; a superseded pipeline's run is safe to kill.
+  interruptible: true
+  script:
+    - npm install --no-save --no-audit --no-fund eslint@10.13.0 @typescript-eslint/parser@8.72.1 typescript@6.0.3
+    - node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs

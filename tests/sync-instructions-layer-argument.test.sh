@@ -99,7 +99,7 @@ fresh_consumer() {
   printf '# source: file://%s\n# tag: v1.0.0\n# layers: core,tooling\n' "$SRC" > "$dir/.claude/instructions.yml"
   echo "seeded by core" > "$dir/.claude/seed-core.txt"
   echo "seeded by tooling" > "$dir/.claude/seed-tooling.txt"
-  git -C "$dir" add -A
+  git -C "$dir" add -A >/dev/null 2>&1
   git -C "$dir" "${GIT_ID[@]}" commit -q -m seed
   printf '%s' "$dir"
 }
@@ -413,6 +413,32 @@ assert_eq "drift/apply-single-charset-step" 1 "$(printf '%s\n' "$CHARSET_LINES" 
 for f in "$REAL_SYNC" "$REAL_APPLY"; do
   iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1 || fail "drift/utf8" "$f is not valid UTF-8"
 done
+
+# --- CRLF manifest (a Windows checkout with autocrlf): the recorded source, tag and layer set are read without the
+# trailing CR, so the set is reproduced (VEN-LREQ-10, VEN-SYNC-7). Both entry points.
+crlf_consumer() {
+  local dir
+  dir="$(fresh_consumer "$1")"
+  printf '# source: file://%s\r\n# tag: v1.0.0\r\n# layers: core,tooling\r\n' "$SRC" > "$dir/.claude/instructions.yml"
+  git -C "$dir" add -A >/dev/null 2>&1
+  git -C "$dir" "${GIT_ID[@]}" commit -q -m crlf >/dev/null 2>&1 || true
+  printf '%s' "$dir"
+}
+C10="$(crlf_consumer crlf-sync)"
+run_sync "$C10"
+assert_eq "crlf-sync/exit" 0 "$RC"
+assert_contains "crlf-sync/reports-new-layer" "New layer -- stack/extra" "$OUT"
+assert_eq "crlf-sync/layers-line" "core,tooling" "$(layers_line "$C10" | tr -d '\r')"
+C11="$(crlf_consumer crlf-apply)"
+run_apply "$C11"
+assert_eq "crlf-apply/exit" 0 "$RC"
+MSG11="$(git -C "$C11" log -1 --format=%B)"
+assert_eq "crlf-apply/pin-line-exact" 1 "$(printf '%s\n' "$MSG11" | grep -cx 'Pin: v1.0.0 -> v1.1.0')"
+assert_eq "crlf-apply/layers-line-exact" 1 "$(printf '%s\n' "$MSG11" | grep -cx 'Layers: core,tooling')"
+C12="$(crlf_consumer crlf-apply-explicit)"
+run_apply "$C12" --layers core,tooling,stack/extra
+assert_eq "crlf-apply-explicit/exit" 0 "$RC"
+assert_eq "crlf-apply-explicit/layers-line" 1 "$(git -C "$C12" log -1 --format=%B | grep -cx 'Layers: core,tooling,stack/extra')"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES" >&2

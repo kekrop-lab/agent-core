@@ -84,9 +84,9 @@ Why this format was adopted: `docs/process/project-params.md` (PROC-PARAMS-2).
   `sh scripts/cheap-gate.sh`. One line per check, in order: the drift guard (the SOURCE copy,
   `tooling/instructions-drift.sh`; agent-core's own `.claude/` is pinned to the last tag between
   releases), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`,
-  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`. It runs all of them even after a failure and
+  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`, `check-ci-proven-tests`. It runs all of them even after a failure and
   exits non-zero if any failed; no test suites (they stay in the MR pipeline). Clean-success signature
-  (last line): `cheap-gate: OK (8/8 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
+  (last line): `cheap-gate: OK (9/9 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
   failed checks. About 5 s locally, no runner time. CI: the `instructions-drift`
   job runs the vendored copy on every MR pipeline (see `scripts/registry/ci-job-facts.json` for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
@@ -505,3 +505,23 @@ the rules-not-rationale split: PROC-AUTH-1).
   eats the memory headroom. Re-measure before raising it again (new heavy jobs change the per-job figure).
 * The runner configuration may also be mirrored in `kekrop-lab/infra` (`runner/config.toml`, see section 9);
   that copy is not edited by this Task.
+* **KVM for an Android emulator (Task #925, parent #920).** Read-only probe of 2026-10-29: a temporary `kvm-probe`
+  job (`alpine:3.20`, removed again in the next commit) on the MR pipeline of !959, pipeline 9224, job 113688.
+  Nothing on the host or in the runner configuration was changed.
+  * **KVM usable from a CI job: NO.** `ls -l /dev/kvm` -> `ls: /dev/kvm: No such file or directory`; the open
+    check printed `KVM ABSENT`. `ls /dev` in the job lists no `kvm` (it lists `dxg`, `dri`, `vsock`, `hvc*`, `loop*`,
+    `sd[a-e]`, `fuse`, `userfaultfd`, `tty*`).
+  * **Free memory for a job: about 4.0 GB.** `free -m` -> `Mem: total 9948 used 5388 free 806 buff/cache 3754
+    available 4010`, `Swap: 8192 total, 8154 free`; `/proc/meminfo` `MemAvailable: 4108628 kB`. The job cgroup has no
+    limit of its own (`memory.max` = `max`), so a job sees the whole Docker VM; this matches the 4.4-5.0 GB measured
+    above and is shared with the other concurrent jobs. `nproc` -> 8 (the VM has 16 CPUs).
+  * `uname -a` -> `Linux runner-ehncibba5-project-3-concurrent-0 6.18.54.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC
+    Tue Oct  6 19:13:07 UTC 2026 x86_64`: the Docker VM is a WSL2 VM. `grep -c -E "vmx|svm" /proc/cpuinfo` -> 16, so the
+    CPU virtualization flag is visible inside the VM, but no `/dev/kvm` node exists there.
+  * **Why it is missing:** not a job-container issue. The runner's `[runners.docker]` settings (keys `devices`,
+    `privileged`, `volumes` only): one runner has `privileged = true`, `volumes = ["ci_shared_cache:/cache",
+    "qodana_reports:/reports"]` and no `devices`; the other has `privileged = false`, `volumes =
+    ["/var/run/docker.sock:/var/run/docker.sock", "/cache"]`. A privileged container sees the VM's whole `/dev`,
+    and that has no `kvm`, so the WSL2 kernel does not provide the device (nested virtualization / KVM not enabled
+    for the VM). Not fixed here. Consequence for the RN layer: an Android emulator would run without hardware
+    acceleration (boot in tens of minutes), as #925 warned.

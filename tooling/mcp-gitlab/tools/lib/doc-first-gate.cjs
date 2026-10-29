@@ -328,11 +328,13 @@ async function readTaskKind({ client, projectId, branch }) {
   const value = kinds[0].slice('kind::'.length);
   const valid = policy.validateKind(value);
   if (!valid.ok) {
-    return { reason: `Task #${iid}'s label "${kinds[0]}" is not one of the portable kinds (${policy.KIND_VALUES.join('/')})` };
+    return { reason: `Task #${iid}'s label "${kinds[0]}": ${valid.reason}` };
   }
+  // A layer kind selects the legs of the core kind it follows (VEN-KIND-4); a core kind follows itself.
+  const followed = policy.effectiveKind(value);
   // The description rides along: the Facts field (MCP-MR-35) is read from this same response, so it is as fresh as the kind.
   const description = res.json && typeof res.json.description === 'string' ? res.json.description : '';
-  return { kind: value, iid, description };
+  return { kind: followed, label: value, iid, description };
 }
 
 /**
@@ -457,7 +459,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
         result: fail(
           RULE.branch,
           `MR !${mrIid}'s Task kind cannot be resolved (check 6): ${k.reason}. Fix: give the Task exactly one kind:: ` +
-            'label (feature, bug, chore or change); the gate never guesses a kind.',
+            `label from the accepted set (${policy.acceptedKinds().join(', ')}; ${policy.KIND_DECLARED_IN}); the gate never guesses a kind.`,
           { branch },
         ),
       };

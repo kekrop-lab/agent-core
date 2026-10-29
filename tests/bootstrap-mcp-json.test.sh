@@ -300,6 +300,8 @@ make_target() {
   cp "$POLICY_CJS_SRC" "$dir/.claude/tooling/mcp-gitlab/policy.cjs"
   cp "$CHECK_STATUS_TRANSITIONS_SRC" "$dir/.claude/tooling/check-status-transitions.cjs"
   cp "$DEEP_EQUAL_SRC" "$dir/.claude/tooling/deep-equal.cjs"
+  # policy.cjs builds its role set from layer-roles.cjs (the core roles plus the roles of selected layers).
+  cp "$REPO_ROOT/tooling/layer-roles.cjs" "$dir/.claude/tooling/layer-roles.cjs"
   # policy.cjs also require()s tools/lib/release-plan-steps.cjs at load (its releasePlan config validation);
   # a real bootstrap run vendors that file with the rest of tooling/, so the fixture must carry it too.
   mkdir -p "$dir/.claude/tooling/mcp-gitlab/tools/lib"

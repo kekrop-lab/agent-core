@@ -96,8 +96,34 @@ has "term names the running test" "  FAILED: t/hang.test.sh" "$OUT6"
 [ -f "$W/j6.xml" ] || fail "term" "no JUnit written on interrupt"
 has "term junit" 'name="t/hang.test.sh"' "$(cat "$W/j6.xml" 2>/dev/null)"
 
+# 7 (Task #945) the selection: "skip demo" runs nothing (the hanging/red tests never start), writes
+# one .skipped marker and one skipped JUnit case per test, exits 0; any other selection runs the group
+printf 'sh t/bad.test.sh\nsh t/ok.test.sh\n' > "$W/l7"
+printf '# test-selection: demo\nrun other\nskip demo\n' > "$W/sel-skip"
+run "$W/j7.xml" "$W/l7" TEST_SELECTION_FILE="$W/sel-skip" TEST_GROUP_MARKERS_DIR="$W/m7"
+[ "$RC" -eq 0 ] || fail "skip" "rc=$RC (a skipped group must exit 0): $OUT"
+has "skip message" "SKIPPED: test group demo - 2 test file(s) not run" "$OUT"
+hasnt "skip ran nothing" "red-output" "$OUT"
+[ -f "$W/m7/bad.test.sh.skipped" ] && [ -f "$W/m7/ok.test.sh.skipped" ] || fail "skip" "missing .skipped markers: $(ls "$W/m7" 2>&1)"
+[ ! -f "$W/m7/bad.test.sh" ] || fail "skip" "a skipped group must not leave a run marker"
+has "skip junit" 'skipped="2"' "$(cat "$W/j7.xml")"
+has "skip junit case" '<skipped message=' "$(cat "$W/j7.xml")"
+# a skipped group with a broken list still fails (list errors are never hidden by a skip)
+printf 'sh t/ok.test.sh\nsh t/none-*.test.sh\n' > "$W/l7b"
+run "$W/j7b.xml" "$W/l7b" TEST_SELECTION_FILE="$W/sel-skip" TEST_GROUP_MARKERS_DIR="$W/m7b"
+[ "$RC" -eq 1 ] || fail "skip broken list" "rc=$RC"
+# "run demo", no line for the group, and a missing selection file all run the group (fail-safe)
+printf '# test-selection: x\nrun demo\nskip other\n' > "$W/sel-run"
+printf '# test-selection: x\nskip other\n' > "$W/sel-unknown"
+for sel in "$W/sel-run" "$W/sel-unknown" "$W/no-such-selection"; do
+  printf 'sh t/bad.test.sh\n' > "$W/l7c"
+  run "$W/j7c.xml" "$W/l7c" TEST_SELECTION_FILE="$sel" TEST_GROUP_MARKERS_DIR="$W/m7c"
+  [ "$RC" -eq 1 ] || fail "not skipped ($sel)" "rc=$RC: the group must run and its red test fail"
+  has "not skipped runs ($sel)" "red-output" "$OUT"
+done
+
 if [ "$FAILS" -eq 0 ]; then
-  echo "OK: ci-run-test-group.sh - a red test is named in log and JUnit without hiding the green one, a hung test is stopped by the per-test timeout and named, a duplicate list entry and an empty glob are list errors, and a TERM (cancelled job) still reports the finished tests and names the running one"
+  echo "OK: ci-run-test-group.sh - a red test is named in log and JUnit without hiding the green one, a hung test is stopped by the per-test timeout and named, a duplicate list entry and an empty glob are list errors, and a TERM (cancelled job) still reports the finished tests and names the running one, and a group the selection skips runs nothing, leaves .skipped markers and still fails on a broken list (every other selection runs it)"
   exit 0
 fi
 echo "FAILED: $FAILS case(s)"

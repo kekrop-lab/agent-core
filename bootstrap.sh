@@ -17,7 +17,11 @@
 #        core/skills/<role>/SKILL.md -> .claude/skills/<role>/SKILL.md
 #        core/agents/<role>.md    -> .claude/agents/<role>.md
 #        stack/<name>/*           -> .claude/stack/<name>/*
-#        tooling/*                -> .claude/tooling/*
+#        (exception: the skill, agent and project_patterns template of each role
+#        a layer declares in stack/<name>/layer.json land where a core role's
+#        do — .claude/skills/<role>/SKILL.md, .claude/agents/<role>.md,
+#        .claude/templates/project_patterns/<role>.md — and only there)
+#        tooling/*              -> .claude/tooling/*
 #        tooling/commands/*       -> .claude/commands/*
 #      (the "core/" prefix is stripped away — its content lands directly
 #      under .claude/ — while every other layer KEEPS its prefix, so its
@@ -578,8 +582,10 @@ MANIFEST_ABS="$TARGET/$MANIFEST_REL"
 # longer an error, because the two layers that make a consumer work at all are
 # implicit (see below); only a stack selection can be lost that way, and a
 # stack layer is exactly what --layers is for.
+LAYERS_EXPLICIT=0
+if [ -n "$LAYERS" ]; then LAYERS_EXPLICIT=1; fi
 if [ -z "$LAYERS" ] && [ -f "$MANIFEST_ABS" ]; then
-  LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS")"
+  LAYERS="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS" | tr -d '\r')"
   [ -n "$LAYERS" ] && echo "Layer set read from $MANIFEST_REL: $LAYERS"
 fi
 
@@ -598,7 +604,7 @@ fi
 # in, and stays off.
 AGENT_LAYERS_LINE=""
 if [ -f "$MANIFEST_ABS" ]; then
-  AGENT_LAYERS_LINE="$(awk '/^#[[:space:]]*agent-layers:/ { sub(/^#[[:space:]]*agent-layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS")"
+  AGENT_LAYERS_LINE="$(awk '/^#[[:space:]]*agent-layers:/ { sub(/^#[[:space:]]*agent-layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS" | tr -d '\r')"
 fi
 
 # `core` and `tooling` are NOT a choice, and the script no longer pretends they
@@ -833,6 +839,54 @@ git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
 # into a shell variable first and testing that string removes the pipe (and
 # therefore the SIGPIPE race) entirely — the fix, not a workaround for one
 # git behaves differently.
+# ---------------------------------------------------------------------------
+# Preflight, part 3a — the layers a selected layer requires (`requires` key of
+# its `layer.json` manifest, VEN-LREQ-*). The requested set is resolved into
+# the EFFECTIVE set here, before the existence check below, the role plan and
+# every other step that consumes the layer set, so all of them see one set and
+# none can tell how a layer got in. An unknown or malformed requirement, a
+# cycle, or an explicit selection that drops a layer a kept layer requires
+# stops the run with the target untouched. The module reading the manifests is
+# vendored from the tag (one parser); a tag that predates it has no manifests,
+# so there is nothing to resolve and the set is used as given.
+# ---------------------------------------------------------------------------
+resolve_layer_requirements() {
+  local lr_js out line current_args=() current_line="" first=1
+  lr_js="$(mktemp)"
+  if ! git -C "$SOURCE_REPO" show "$TAG:tooling/layer-roles.cjs" > "$lr_js" 2>/dev/null; then
+    rm -f "$lr_js"
+    return 0
+  fi
+  # The orphaning check compares against what the target vendors NOW; read before the manifest is rewritten.
+  if [ "$LAYERS_EXPLICIT" = 1 ]; then
+    if [ -f "$MANIFEST_ABS" ]; then
+      current_line="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST_ABS" | tr -d '\r')"
+    fi
+    current_args=(--current "$current_line")
+  fi
+  if ! out="$(node "$lr_js" resolve --source "$SOURCE_REPO" --tag "$TAG" --layers "$LAYERS" ${current_args[@]+"${current_args[@]}"})"; then
+    rm -f "$lr_js"
+    echo "       Nothing has been written to $TARGET." >&2
+    exit 1
+  fi
+  rm -f "$lr_js"
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if [ "$first" = 1 ]; then
+      LAYERS="$line"
+      first=0
+      continue
+    fi
+    case "$line" in
+      auto$'\t'*)
+        line="${line#auto$'\t'}"
+        echo "Layer ${line%%$'\t'*} auto-included: required by ${line#*$'\t'}"
+        ;;
+    esac
+  done <<< "$out"
+}
+resolve_layer_requirements
+
 IFS=',' read -r -a LAYER_ARR <<< "$LAYERS"
 for LAYER in "${LAYER_ARR[@]}"; do
   [ -n "$LAYER" ] || continue
@@ -1164,6 +1218,64 @@ preflight_ci_fragment_collisions() {
 }
 preflight_ci_fragment_collisions
 
+# ---------------------------------------------------------------------------
+# Preflight, part 4 — the roles a selected layer ships (a stack layer's
+# `layer.json` manifest, `roles` key). Validated here, before the first byte
+# is written, like every part above: a malformed manifest, a declared file
+# that is missing at the tag, or a role name already taken (by a core role,
+# another entry, or another selected layer) stops the run with the target
+# untouched.
+#
+# Populates ROLE_PLAN (a temp file) with one line per file to install:
+#   file<TAB><source path in the repo><TAB><destination under the target>
+# The copy loop below redirects the `file` sources to the destinations a core
+# role's files land at (VEN-ROLE-7). The same run verifies that the layer's own
+# agent file carries the role's frontmatter hook entry (VEN-ROLE-20); the hook
+# is never wired into settings.json (VEN-ROLE-8). The module reading the manifests is itself vendored from
+# the tag, so the validation rules live in exactly one place. It is loaded only
+# when some selected layer actually ships a manifest: a layer set without one
+# is untouched by any of this (VEN-ROLE-16), including a tag that predates the
+# module.
+# ---------------------------------------------------------------------------
+ROLE_PLAN="$(mktemp)"
+ROLE_PREV_HOOKS="$(mktemp)"
+ROLE_PREV_ROLES="$(mktemp)"
+trap 'rm -f "$ROLE_PLAN" "$ROLE_PREV_HOOKS" "$ROLE_PREV_ROLES"' EXIT
+layer_role_preflight() {
+  local layer manifests="" lr_js
+  # The hook entries the PREVIOUS sync wired, read from the manifests still vendored in the target
+  # (they are overwritten below), by the module that sync vendored: a layer deselected on this run
+  # has its entry removed from settings.json (VEN-ROLE-10), even when no selected layer ships a manifest.
+  if [ -f "$TARGET/.claude/tooling/layer-roles.cjs" ]; then
+    node "$TARGET/.claude/tooling/layer-roles.cjs" installed-hooks --target "$TARGET" > "$ROLE_PREV_HOOKS" || : > "$ROLE_PREV_HOOKS"
+    # Likewise the role NAMES: the MCP server entry and pre-approval name of a role whose layer is deselected
+    # on this run are removed (MCP-LROLE-9); an older module without the subcommand yields an empty list.
+    node "$TARGET/.claude/tooling/layer-roles.cjs" installed-roles --target "$TARGET" > "$ROLE_PREV_ROLES" 2>/dev/null || : > "$ROLE_PREV_ROLES"
+  fi
+  for layer in "${LAYER_ARR[@]}"; do
+    case "$layer" in
+      stack/*) ;;
+      *) continue ;;
+    esac
+    # Captured first, never piped to grep -q (the SIGPIPE-under-pipefail race documented above).
+    manifests="$manifests$(git -C "$SOURCE_REPO" ls-tree --name-only "$TAG" -- "$layer/layer.json")"
+  done
+  [ -n "$manifests" ] || return 0
+  lr_js="$(mktemp)"
+  if ! git -C "$SOURCE_REPO" show "$TAG:tooling/layer-roles.cjs" > "$lr_js" 2>/dev/null; then
+    rm -f "$lr_js"
+    echo "ERROR: a selected layer ships a layer.json manifest but tooling/layer-roles.cjs is missing at tag $TAG — nothing has been written" >&2
+    exit 1
+  fi
+  if ! node "$lr_js" preflight --source "$SOURCE_REPO" --tag "$TAG" --layers "$LAYERS" > "$ROLE_PLAN"; then
+    rm -f "$lr_js"
+    echo "       Nothing has been written to $TARGET." >&2
+    exit 1
+  fi
+  rm -f "$lr_js"
+}
+layer_role_preflight
+
 # Deliberately NOT `git -C "$SOURCE_REPO" remote get-url origin`: an `origin`
 # remote can carry embedded credentials or a rewritten in-network host alias,
 # and that must never reach a file a consumer commits. The manifest must
@@ -1232,7 +1344,8 @@ header_for() {
     # not as a comment. `# ` matches this file's own convention (see its own
     # body).
     *.worktreeinclude) printf '# %s' "$HEADER_TEXT" ;;
-    *.js|*.cjs|*.mjs) printf '// %s' "$HEADER_TEXT" ;;
+    # `.ts` (stack/ui-web/templates/storybook-preview.ts, Task #931) takes the same `//` line comment.
+    *.js|*.cjs|*.mjs|*.ts) printf '// %s' "$HEADER_TEXT" ;;
     # `.java` (stack/java/tooling/AgentLayerCheck.java, agent-core Task #657)
     # uses the same `//` line-comment syntax as `.js`/`.cjs` above — a
     # leading `//` line is ordinary, valid Java regardless of what follows
@@ -1277,7 +1390,7 @@ header_for() {
 }
 
 TMP_FILES="$(mktemp)"
-trap 'rm -f "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale" "$TMP_FILES.stylenote"' EXIT
+trap 'rm -f "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale" "$TMP_FILES.stylenote" "$ROLE_PLAN" "$ROLE_PREV_HOOKS" "$ROLE_PREV_ROLES"' EXIT
 
 # The file list recorded by the PREVIOUS sync (empty on a first run). After
 # vendoring, anything listed here that the new set no longer contains is a file
@@ -1310,6 +1423,13 @@ for LAYER in "${LAYER_ARR[@]}"; do
       tooling/commands/*) DEST_REL=".claude/commands/${SRC_PATH#tooling/commands/}" ;;
       *) DEST_REL=".claude/$SRC_PATH" ;;
     esac
+    # A selected layer's role files (skill, agent, patterns template) land where a core role's do and
+    # nowhere else (VEN-ROLE-7); the plan was validated by the role preflight above. The hook and the
+    # manifest keep their layer paths.
+    if [ -s "$ROLE_PLAN" ]; then
+      ROLE_DEST="$(awk -F'\t' -v p="$SRC_PATH" '$1 == "file" && $2 == p { print $3; exit }' "$ROLE_PLAN")"
+      [ -z "$ROLE_DEST" ] || DEST_REL="$ROLE_DEST"
+    fi
     DEST_ABS="$TARGET/$DEST_REL"
     mkdir -p "$(dirname "$DEST_ABS")"
 
@@ -1510,6 +1630,14 @@ while IFS= read -r STALE_REL; do
     # stack/<name> layer); rmdir refuses on a non-empty directory, so this can
     # never take anything else with it.
     rmdir -p "$(dirname "$TARGET/$STALE_REL")" 2>/dev/null || true
+    # A role whose layer was deselected keeps its seeded, project-owned patterns file (VEN-ROLE-10):
+    # it may hold the project's answers, so it is reported, never removed.
+    case "$STALE_REL" in
+      .claude/skills/*/SKILL.md)
+        STALE_PATTERNS="$(dirname "$STALE_REL")/project_patterns.md"
+        [ ! -f "$TARGET/$STALE_PATTERNS" ] || echo "Kept project-owned $STALE_PATTERNS (its role is no longer vendored; delete it by hand if unwanted)"
+        ;;
+    esac
   fi
 done < "$TMP_FILES.stale"
 
@@ -2710,6 +2838,18 @@ if (mcpJsonResult.ran && approvalRolesOk) {
     data.enabledMcpjsonServers = filtered;
     approvalRemoved = changed;
   }
+  // The roles of a layer deselected on this run (MCP-LROLE-9): the previous sync's vendored manifests named
+  // them, the role set no longer does, and the server would refuse such a role at launch. Only names a
+  // previous layer role owned are touched; every other entry stays.
+  const prevRolesFile = process.argv[6] || '';
+  const staleNames = (prevRolesFile && fs.existsSync(prevRolesFile) ? fs.readFileSync(prevRolesFile, 'utf8').split('\n').filter(Boolean) : [])
+    .filter((r) => !MCP_APPROVAL_ROLES.includes(r))
+    .map((r) => 'mcp-gitlab-' + r);
+  const staleRemoved = removeApprovalNames(data.enabledMcpjsonServers, staleNames);
+  if (staleRemoved.changed) {
+    data.enabledMcpjsonServers = staleRemoved.filtered;
+    console.log('MCP server pre-approval: layer no longer selected — removed ' + staleNames.filter((n) => !staleRemoved.filtered.includes(n)).join(', '));
+  }
   // Prune a now-empty array entirely rather than leaving a stray
   // `"enabledMcpjsonServers": []` behind — same "nothing left, nothing to
   // see" discipline as removeMarker() pruning an empty hook group.
@@ -2738,6 +2878,17 @@ if (docsFactsHookVendored) {
   console.log('docs-facts impact hook (stack/docs): wired as a PostToolUse hook on Edit|Write|MultiEdit');
 } else if (docsFactsHookRemoved) {
   console.log('docs-facts impact hook (stack/docs): layer not selected — previously-wired entry removed');
+}
+// Write-boundary hooks of the roles a selected layer ships live in the frontmatter of the role's agent
+// definition, never here (VEN-ROLE-8): a settings.json hook fires in every session. An entry an earlier
+// version wrote for such a hook is removed, matched by the vendored hook path the previous sync's manifests
+// declared (the previous-hooks file, optional); every other entry and key stays.
+const prevRoleHooksFile = process.argv[5] || '';
+const readLines = (f) => (f && fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean) : []);
+for (const prevPath of readLines(prevRoleHooksFile)) {
+  if (removeMarker(group(data.hooks, 'PreToolUse'), prevPath)) {
+    console.log('layer role hook: removed the settings.json PreToolUse entry of ' + prevPath + ' (it now lives in the role agent definition)');
+  }
 }
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 upsert(group(data.hooks, 'SessionStart'), 'parked-tasks.cjs', PARKED_TASKS, 'startup|clear');
@@ -3105,7 +3256,7 @@ if (outputStyleAdded) {
 }
 NODE_EOF
   : > "$TMP_FILES.stylenote"
-  node "$merge_js" "$settings_abs" "$TARGET" "$TMP_FILES.stylenote"
+  node "$merge_js" "$settings_abs" "$TARGET" "$TMP_FILES.stylenote" "$ROLE_PREV_HOOKS" "$ROLE_PREV_ROLES"
   rm -f "$merge_js"
 }
 
@@ -3503,6 +3654,8 @@ const secretsDir = process.argv[7] || '';
 const projectConfig = process.argv[8] || '';
 const serverPath = process.argv[9];
 const coordSource = process.argv[10];
+// Layer role names the PREVIOUS sync's vendored manifests declared (MCP-LROLE-9); empty/absent: none.
+const prevRolesFile = process.argv[11] || '';
 
 if (!host || !projectId) {
   console.log(
@@ -3593,6 +3746,20 @@ for (const role of ROLES) {
   if (!isNew && JSON.stringify(entry.env) !== envBefore) refreshed++;
 }
 
+// A role the previous run's layer set declared and this run's does not loses its server entry, because the
+// server would refuse that role at launch (MCP-LROLE-9). Only an entry named after such a role is removed; an
+// entry no layer role of the previous run owns stays whatever its name.
+const removedRoles = [];
+if (prevRolesFile && fs.existsSync(prevRolesFile)) {
+  for (const r of fs.readFileSync(prevRolesFile, 'utf8').split('\n').filter(Boolean)) {
+    if (ROLES.includes(r)) continue;
+    if (Object.prototype.hasOwnProperty.call(data.mcpServers, 'mcp-gitlab-' + r)) {
+      delete data.mcpServers['mcp-gitlab-' + r];
+      removedRoles.push(r);
+    }
+  }
+}
+
 // Deep-value equality, not JSON.stringify(data, null, 2) === original text.
 // A hand-authored .mcp.json (this repository's own included — single-line
 // `args` arrays, e.g. `["tooling/mcp-gitlab/supervisor.cjs"]`) never matches
@@ -3641,6 +3808,9 @@ if (originalParsed !== null && deepEqual(data, originalParsed)) {
 }
 const out = JSON.stringify(data, null, 2) + '\n';
 fs.writeFileSync(file, out);
+if (removedRoles.length > 0) {
+  console.log('.mcp.json: layer no longer selected — removed the server entry of ' + removedRoles.join(', '));
+}
 if (original === null) {
   console.log('.mcp.json: created with ' + created + ' role entries (coordinates from ' + coordSource + ')');
 } else {
@@ -3661,7 +3831,7 @@ console.log(
     '/sync-instructions) so gitlab-fence.cjs reads it from git HEAD. See MCP-REG-10.',
 );
 MCP_NODE_EOF
-  node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_PROJECT_CONFIG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE"
+  node "$mcp_merge_js" "$mcp_abs" "$TARGET" "$MCP_HOST" "$MCP_PROJECT_ID" "$MCP_REPO_LABEL_ARG" "$MCP_SECRETS_DIR_ARG" "$MCP_PROJECT_CONFIG" "$MCP_SERVER_PATH" "$MCP_COORD_SOURCE" "$ROLE_PREV_ROLES"
   rm -f "$mcp_merge_js"
 }
 

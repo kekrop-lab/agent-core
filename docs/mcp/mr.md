@@ -77,8 +77,9 @@ A non-terminal head pipeline is reported as a failed leg immediately, using the 
 
 ### MCP-MR-16 — The doc-first gate takes the Task kind from the source branch's Task and refuses an undeclared branch
 - **kind:** req
+- **depends:** VEN-KIND-4, VEN-KIND-9
 
-The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch, read at merge time. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::`, is refused.
+The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch, read at merge time. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::` (none, several, or one outside the accepted set of VEN-KIND-9), is refused. A layer kind selects the legs of the core kind it follows (VEN-KIND-4).
 The kind selects the doc-first legs (the numbers are the checks of `stack/docs/docs-facts.md` 15.5):
 - feature: checks 1-4, 10 (`doc-first-change-facts`) and 12 (`doc-first-feature-adds-fact`);
 - change: checks 1-4 and 10 (`doc-first-change-facts`);

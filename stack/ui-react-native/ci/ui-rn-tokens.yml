@@ -1,0 +1,21 @@
+# ui-react-native-tokens — this layer's blocking CI check that the committed token constants are the build of the token
+# sources (facts UI-RN-7, UI-RN-9, UI-RN-28). `<style>/tokens.ts` is generated from the JSON sources under
+# `<tokens>` and committed; when the committed bytes differ from a fresh build, or the file is absent, the
+# pipeline turns red. Nobody edits tokens.ts by hand: change a source and run
+# `node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build`.
+# Runs on every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+#
+# The build needs no package (Node core only), so the job installs nothing: the recorded tool is the Node of the
+# image, the version of the table in .claude/stack/ui-react-native/README.md, which tests/ui-rn-ci.test.sh keeps
+# equal to the tag below. The image is Node on alpine; a consumer that needs another image or an npm proxy sets it
+# in the `.ui-react-native-tokens-project` hook (extends order: defaults first, hook last, so a value set in the hook wins).
+.ui-react-native-tokens-defaults:
+  image: node:26.13.0-alpine
+
+ui-react-native-tokens:
+  extends: [.ui-react-native-tokens-defaults, .ui-react-native-tokens-project]
+  stage: verify
+  # Reads and computes only; a superseded pipeline's run is safe to kill.
+  interruptible: true
+  script:
+    - node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs check

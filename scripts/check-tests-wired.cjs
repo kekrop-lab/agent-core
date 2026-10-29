@@ -90,6 +90,15 @@
  * its artifact declaration — never a false `wired`. Loud and safe, on
  * purpose, not a wart to file down.
  *
+ * SKIPPED MARKERS (Task #945). A merge-request pipeline runs only the test groups the change can
+ * affect (scripts/ci-select-tests.sh); a group the selection skipped writes, for each test file
+ * of its list, an empty tests/.markers/<name>.test.sh.skipped instead of running it
+ * (scripts/ci-run-test-group.sh). A test file with such a marker counts as accounted for - it
+ * is in a list, its group deliberately did not run - and is reported as skipped in the OK line.
+ * A file with neither marker is still `unwired`, so a test in no list stays red on every
+ * pipeline, skipped groups or not; a skipped marker for a missing test file is `stale_marker`.
+ * Full pipelines (tag, release branch, FORCE_FULL_TESTS) write no skipped marker.
+ *
  * Usage:
  *   node scripts/check-tests-wired.cjs
  *     [--tests-dir <path>]    default: tests under the cwd
@@ -133,14 +142,21 @@ function usage() {
  * (tooling/check-status-transitions.cjs's checkTransitions(), the
  * superseded checkWiring() this file used to export).
  */
-function checkWiring(testBasenames, markerBasenames) {
+function checkWiring(testBasenames, markerBasenames, skippedBasenames = []) {
   const testSet = new Set(testBasenames);
   const markerSet = new Set(markerBasenames);
+  const skippedSet = new Set(skippedBasenames);
   const findings = [];
 
   for (const file of testBasenames) {
-    if (!markerSet.has(file)) {
+    if (!markerSet.has(file) && !skippedSet.has(file)) {
       findings.push({ kind: 'unwired', file: `tests/${file}` });
+    }
+  }
+
+  for (const file of skippedBasenames) {
+    if (!testSet.has(file)) {
+      findings.push({ kind: 'stale_marker', file: `tests/${file}` });
     }
   }
 
@@ -154,6 +170,7 @@ function checkWiring(testBasenames, markerBasenames) {
     findings,
     totalCount: testBasenames.length,
     markerCount: markerBasenames.length,
+    skippedCount: testBasenames.filter((f) => !markerSet.has(f) && skippedSet.has(f)).length,
   };
 }
 
@@ -196,6 +213,18 @@ function readMarkerBasenames(markersDir) {
     .sort();
 }
 
+/** The skipped markers (<name>.test.sh.skipped) of groups the test selection skipped, as the test basenames. */
+function readSkippedBasenames(markersDir) {
+  if (!fs.existsSync(markersDir) || !fs.statSync(markersDir).isDirectory()) {
+    return [];
+  }
+  return fs
+    .readdirSync(markersDir)
+    .filter((name) => name.endsWith('.test.sh.skipped'))
+    .map((name) => name.slice(0, -'.skipped'.length))
+    .sort();
+}
+
 function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage();
@@ -217,12 +246,14 @@ function main() {
   const testBasenames = readTestBasenames(testsDir);
   const markerBasenames = readMarkerBasenames(markersDir);
 
-  const result = checkWiring(testBasenames, markerBasenames);
+  const result = checkWiring(testBasenames, markerBasenames, readSkippedBasenames(markersDir));
 
   if (result.findings.length === 0) {
     process.stdout.write(
       `OK: ${result.totalCount} tests/*.test.sh file(s) each have a matching execution marker, ` +
-        `${result.markerCount} marker(s) found, none stale\n`,
+        `${result.markerCount} marker(s) found, none stale` +
+        (result.skippedCount > 0 ? `, ${result.skippedCount} skipped by the test selection` : '') +
+        '\n',
     );
     return;
   }

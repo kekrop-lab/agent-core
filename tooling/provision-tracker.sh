@@ -14,9 +14,10 @@
 # WHAT IS PROVISIONED (23 project-level labels; colors/descriptions baked in
 # from the reference project):
 #   kind::chore, kind::feature, kind::bug, kind::change — the minimal, mandatory kind::
-#           vocabulary. It is not closed: a consumer MAY add its own kind::*
-#           where its domain needs one, with the user's approval and a record
-#           in its own project_params.md §2 (workflow.md §2).
+#           vocabulary. It is not closed: a selected stack layer adds its own
+#           kind::* in the "kinds" key of its stack/<layer>/layer.json
+#           (VEN-KIND-1); those labels are provisioned too, from the layers
+#           recorded in --project-dir's .claude/ (VEN-KIND-11).
 #   status::backlog|planning|ready|impl|tests|review|verify|awaiting-answer
 #           (the eight states of the Task lifecycle — closing is a STATE of the
 #            work item, not a label, so there is no status::closed here, and no
@@ -65,12 +66,17 @@
 #
 # Usage:
 #   GITLAB_TOKEN=<pat> provision-tracker.sh --project <id-or-encoded-path> \
-#                                           --host <base-url> [--dry-run]
+#                                           --host <base-url> [--dry-run] \
+#                                           [--project-dir <dir>]
 #
 #   --project  Numeric project id (e.g. 1234) or the URL-encoded full path
 #              (e.g. my-group%2Fmy-project).
 #   --host     GitLab base URL, e.g. https://gitlab.example.com (no trailing
 #              /api).
+#   --project-dir  The consumer checkout whose selected layers' kind::
+#              labels are added to the set (default: the current directory).
+#              Needs node on PATH only when that checkout vendors a layer
+#              manifest (stack/<layer>/layer.json).
 #   --dry-run  Print what would be created and exit without any write call.
 #              Read-only: with GITLAB_TOKEN set it still queries the existing
 #              labels so the output is the real delta; without a token it just
@@ -112,11 +118,13 @@ usage() {
 PROJECT=""
 HOST=""
 DRY_RUN=0
+PROJECT_DIR="."
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT="$2"; shift 2 ;;
     --host) HOST="$2"; shift 2 ;;
+    --project-dir) PROJECT_DIR="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 1 ;;
@@ -167,6 +175,16 @@ blocked|#D9534F|Visual marker: this task has at least one open dependency (depen
 follow-up|#F39C12|Created directly, mid-run, as a loose end (workflow.md §7): no milestone, status::backlog, depends-on records only a known dependency (never inferred). Filter to review in bulk what was created on your behalf
 EOF
 )
+
+# The kinds of the selected layers (VEN-KIND-11): one name|color|description row each, produced by the
+# same module the MCP tool labels_ensure uses, so the two paths cannot disagree on the accepted set.
+# Only a checkout that vendors a layer manifest needs node; any other keeps the curl-only requirement.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if ls "$PROJECT_DIR"/.claude/stack/*/layer.json > /dev/null 2>&1; then
+  command -v node > /dev/null 2>&1 || { echo "ERROR: node is required to read the layer manifests under $PROJECT_DIR/.claude/stack (their kind:: labels are provisioned too)" >&2; exit 1; }
+  LAYER_KIND_ROWS="$(node "$SCRIPT_DIR/mcp-gitlab/labels.cjs" layer-kind-labels "$PROJECT_DIR")" || exit 1
+  [ -z "$LAYER_KIND_ROWS" ] || LABELS="$LABELS"$'\n'"$LAYER_KIND_ROWS"
+fi
 
 # The PAT is handed to curl through a config read from STDIN, never as an
 # argument: argv is world-readable on the host (`ps -ef`, /proc/<pid>/cmdline),

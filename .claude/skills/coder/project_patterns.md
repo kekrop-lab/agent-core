@@ -159,12 +159,18 @@ rather than with one invented blanket answer.
   lint gate — run `sh scripts/cheap-gate.sh` from the repo root before every commit, whatever tree the
   change touches. It runs the drift guard (source copy) and the light CI checks (`check-task-numbers`,
   the CI-facts / script-API / MCP-matrix drift checks, `check-core-budget`, `check-references`, `check-contract-coverage`), all of them even after a
-  failure. Clean-success signature (last line): `cheap-gate: OK (8/8 checks passed)`.
+  failure. Clean-success signature (last line): `cheap-gate: OK (9/9 checks passed)`.
 * **For a change under `tooling/mcp-gitlab/**` or `tests/**`: run the test file(s) your change touches
-  or that exercise the module you changed** (`sh tests/mcp-gitlab-<module>.test.sh`, or the specific
+  or that exercise the module you changed, except marked ones** (`sh tests/mcp-gitlab-<module>.test.sh`, or the specific
   file(s) your Task added/modified), from the repo root, before handoff — this is this project's
   closest analogue to a per-commit compiler/lint bar for that surface, even though it is not literally
   the drift guard. A red test here is exactly as blocking as a red drift guard.
+* **CI-proven tests are not run locally.** A `tests/*.test.sh` whose header carries the line `# ci-proven: real-bootstrap` performs a real
+  `bootstrap.sh` install (3-43 min locally on this machine, under a minute in CI). Never run one locally; the MR pipeline proves it, and
+  your proof of work cites that pipeline job (name and status) instead of a local output line. A new test of yours that performs a real
+  install carries the marker in its header, or `cheap-gate` goes red (`scripts/check-ci-proven-tests.sh`; its header states the detection
+  rule and where the line is drawn for fixture-only, `--dry-run` and preflight uses). Exception: a Task whose subject is a marked test's
+  own local behaviour (a failure that reproduces only locally) runs it locally, once per hypothesis.
 * Do not invent a shellcheck / markdown-lint / ESLint command — none is wired in this repo, and
   asserting a gate that does not run is worse than admitting there is none.
 * **Known noise on a Windows checkout (pointer, do not restate):** the CRLF caveat — why the guard

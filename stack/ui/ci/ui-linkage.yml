@@ -1,0 +1,19 @@
+# ui-linkage-check — this layer's blocking CI check that every component declares the current
+# version of the palette element it implements.
+# Runs the vendored script's `check` command (stack/ui/palette.md) on every pipeline, merge-request
+# and default branch alike: a stale declaration, a declaration naming an element the palette does not
+# have and a malformed element spec all turn the pipeline red. There is deliberately no report-only
+# mode and no rules: filter.
+#
+# `check` reads only files already in the repository (no git history, no network), so the job needs
+# nothing but Node: a bare alpine image plus its `nodejs` package, installed on every run for the same
+# reason the managed instructions-drift job installs its packages instead of pinning a registry image
+# a consumer may not have. `interruptible: true` because the job only reads and reports — a
+# superseded pipeline's run is safe to kill.
+ui-linkage-check:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  script:
+    - apk add --no-cache nodejs >/dev/null
+    - node .claude/stack/ui/tooling/ui-linkage.cjs check

@@ -266,7 +266,7 @@ async function resolveTargetProject(client, targetPath) {
 }
 
 /** Answers "does the target vendor agent-core?" from its own mandatory kind::* label vocabulary (file header, part 1). repo::* resolution is a SEPARATE step below (part 2) — never derived from this same label listing. */
-async function resolveTargetVocabulary(client, projectId, targetPath) {
+async function resolveTargetVocabulary(client, projectId, targetPath, kind) {
   const existing = await labelsLib.fetchExistingLabelNames(client, projectId);
 
   const missingKind = policy.KIND_VALUES.map((k) => `kind::${k}`).filter((name) => !existing.has(name));
@@ -276,6 +276,17 @@ async function resolveTargetVocabulary(client, projectId, targetPath) {
       `target project "${targetPath}" does not appear to vendor agent-core — missing its mandatory kind::* ` +
         `labels: ${missingKind.join(', ')}`,
       { targetPath, missingKind },
+    );
+  }
+
+  // A layer kind (VEN-KIND-10) is not part of the mandatory vocabulary a target is recognised by, and this
+  // tool never creates a label in the target: the target must already carry `kind::<name>`.
+  if (!policy.KIND_VALUES.includes(kind) && !existing.has(`kind::${kind}`)) {
+    return refuse(
+      'target-kind-label',
+      `target project "${targetPath}" carries no label "kind::${kind}" and this tool never creates a label in ` +
+        'another project; the target must provision it first (it selects the layer that declares the kind)',
+      { targetPath, missingLabel: `kind::${kind}` },
     );
   }
 
@@ -419,7 +430,7 @@ module.exports = {
         type: 'string',
         description: 'Full path of the target project, e.g. "kekrop-lab/dashboards/dashboard" — never a numeric id or a URL.',
       },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
+      kind: { type: 'string', description: policy.kindParamDescription() },
       title: { type: 'string' },
       english: {
         type: 'string',
@@ -473,7 +484,7 @@ module.exports = {
       if (!targetCheck.ok) return ctxLib.refusedResult(targetCheck.reason, targetCheck);
       const { projectId, fullPath, defaultBranch } = targetCheck;
 
-      const vocabCheck = await resolveTargetVocabulary(client, projectId, fullPath);
+      const vocabCheck = await resolveTargetVocabulary(client, projectId, fullPath, a.kind);
       if (!vocabCheck.ok) return ctxLib.refusedResult(vocabCheck.reason, vocabCheck);
       const { existingLabels } = vocabCheck;
 

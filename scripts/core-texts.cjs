@@ -11,6 +11,8 @@
  *                    scripts/assemble-cores.cjs (never the committed file, so a stale output cannot hide
  *                    growth; `assemble-cores --check` separately proves the committed file equals it).
  *   * "architect"  = the output style core/output-styles/architect.md (the main session's system prompt), likewise freshly assembled.
+ *   * one core per role a stack layer ships = that layer's agent file as declared in its layer.json (the layer
+ *                    carries the finished file; nothing is assembled), labelled with the role name.
  * NOT counted: the vendored workflow and field-notes documents (not auto-loaded), a consumer's project_patterns.md or
  * overrides, and every skill/stack file a role reads on demand. They are reference material, not a core.
  *
@@ -20,6 +22,7 @@
 
 const path = require('path');
 const { readLf, skillBody, assemble, outputs, ARCHITECT_OUT } = require('./assemble-cores.cjs');
+const { rolesOfSourceTree } = require('../tooling/layer-roles.cjs');
 
 const UNIVERSAL_FILES = [
   'core/manifesto.md',
@@ -36,6 +39,12 @@ function coreTexts(root) {
     const label = o.out === ARCHITECT_OUT
       ? 'architect' : path.basename(o.out, '.md');
     list.push({ label, files: [o.out], text });
+  }
+  // A role a stack layer ships (its layer.json, VEN-ROLE-13): the layer carries the finished agent
+  // file, so that file IS the role's core; every layer directory with a manifest counts here.
+  for (const e of rolesOfSourceTree(root)) {
+    const file = `${e.layer}/${e.agent}`;
+    list.push({ label: e.name, files: [file], text: readLf(path.join(root, file)) });
   }
   return list;
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Table-driven oracle for the opt-in `stack/docs` layer's bootstrap wiring (agent-core Task #740):
 # REAL `bootstrap.sh --tag HEAD --source <repo>` runs against scratch consumer repositories.

@@ -43,9 +43,9 @@ The **cheap leg is `sh scripts/cheap-gate.sh`**, run before every commit. There 
 lint gate — this repository ships markdown and shell only, and no shellcheck / markdown-lint command is
 wired — so the cheap leg is the set of light checks that otherwise only turn the MR pipeline red: the
 drift guard (source copy), `check-task-numbers`, `check-ci-params-drift`,
-`check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references` and `check-contract-coverage`. It runs all
+`check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage` and `check-ci-proven-tests`. It runs all
 of them, prints one line each and exits non-zero on any failure; clean-success signature, last line:
-`cheap-gate: OK (8/8 checks passed)`. Test suites are not part of it (they stay in the MR pipeline).
+`cheap-gate: OK (9/9 checks passed)`. Test suites are not part of it (they stay in the MR pipeline).
 The command, its signature and the CRLF known noise are recorded in `project_params.md#quality-gate-commands`.
 
 The **expensive leg is N/A for static analysis**: there is no static-analysis / IDE-inspection pass over

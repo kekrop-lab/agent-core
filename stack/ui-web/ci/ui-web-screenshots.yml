@@ -1,0 +1,52 @@
+# ui-web-screenshots / ui-web-screenshots-release — this layer's pixel screenshot checks (facts
+# UI-WEB-25..38). Both jobs run the one script .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh, which
+#   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
+#      element)": no Storybook build, no browser;
+#   2. otherwise installs the Playwright and Storybook versions of the table in
+#      .claude/stack/ui-web/README.md into the job's workspace, builds Storybook with the command of
+#      UI_WEB_STORYBOOK_BUILD, and runs `compare`.
+# Both publish the output directory (ui-web-screenshots/) as an artifact whether the job passes or fails: it holds the
+# proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
+# or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
+# nothing pushes them. No preview of a merge request is hosted: the artifact is the only thing published.
+#
+# - ui-web-screenshots: merge-request pipelines only; covers the elements of the components ui-affected.cjs
+#   selects plus the elements whose own files changed (a full run when the change cannot be limited).
+# - ui-web-screenshots-release: the full set on a push to the release branch (chore/release-vX.Y.Z) and on
+#   the release tag (vX.Y.Z); never on a merge request or a task branch. Not interruptible.
+#
+# One image for both: UI_WEB_IMAGE, whose default is the official Playwright image of the version in the
+# table, with an exact tag. A baseline is valid only for the image that rendered it, so a consumer that
+# changes UI_WEB_IMAGE sets it in BOTH hooks (`.ui-web-screenshots-project` and
+# `.ui-web-screenshots-release-project`), and the baselines are then stale until the Designer commits the
+# proposed ones. The image must carry git and Node. The versions below repeat the table and
+# tests/ui-web-ci.test.sh keeps them equal. Extends order: defaults first, hook last, so a value set in the
+# hook wins.
+.ui-web-screenshots-defaults:
+  image: $UI_WEB_IMAGE
+  variables:
+    UI_WEB_IMAGE: "mcr.microsoft.com/playwright:v1.64.1-noble"
+    UI_WEB_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
+  artifacts:
+    when: always
+    expire_in: "14 days"
+    paths:
+      - ui-web-screenshots/
+
+ui-web-screenshots:
+  extends: [.ui-web-screenshots-defaults, .ui-web-screenshots-project]
+  stage: verify
+  interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh mr
+
+ui-web-screenshots-release:
+  extends: [.ui-web-screenshots-defaults, .ui-web-screenshots-release-project]
+  stage: verify
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh full

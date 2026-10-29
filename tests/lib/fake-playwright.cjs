@@ -1,0 +1,107 @@
+// tests/lib/fake-playwright.cjs — a stand-in for the `playwright` package, installed by
+// tests/lib/ui-web-shot-cases.cjs as <fixture>/node_modules/playwright/index.js (CI test images have no
+// npm packages and no browser; the real Playwright and Chromium were run against the scripts by hand).
+//
+// It records what the layer's scripts ask of a browser, one JSON line per call, to the file named by
+// FAKE_PW_LOG, and answers from the environment:
+//   FAKE_PW_MODE=launch-fails   chromium.launch() rejects (a browser that cannot start)
+//   FAKE_PW_PSEUDO=1            the page has window.pseudoLocale
+//   FAKE_PW_DOM=<file>          JSON array of {dataDs} in document order: the tagged elements of the page
+//   FAKE_PW_PARAMS=<file>       JSON {"<storyId>": {ds, state}}: the body attributes a story page carries
+// `page.evaluate` and `page.evaluateHandle` run the function the script sent against a tiny stub of the
+// browser's `document`, so the in-page code (the root lookup, the waiting for fonts and images) is the code
+// that runs here, not a copy of it.
+
+'use strict';
+
+const fs = require('fs');
+const http = require('http');
+
+function log(entry) {
+  if (process.env.FAKE_PW_LOG) fs.appendFileSync(process.env.FAKE_PW_LOG, `${JSON.stringify(entry)}\n`);
+}
+
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+
+function elements() {
+  const list = process.env.FAKE_PW_DOM ? JSON.parse(fs.readFileSync(process.env.FAKE_PW_DOM, 'utf8')) : [];
+  return list.map((e, index) => ({ index, getAttribute: (name) => (name === 'data-ds' ? e.dataDs : null), dataDs: e.dataDs }));
+}
+
+// Async: an in-page function that awaits (fonts, images) keeps the stub until it settles.
+async function withDocument(fn, arg) {
+  const images = process.env.FAKE_PW_IMAGES ? JSON.parse(process.env.FAKE_PW_IMAGES) : [];
+  const stub = {
+    fonts: { ready: Promise.resolve() },
+    images: images.map((complete) => ({ complete, addEventListener: (ev, cb) => { if (ev === 'load') setTimeout(cb, 5); } })),
+    querySelectorAll: (sel) => (sel === '[data-ds]' ? elements() : []),
+    body: { getAttribute: () => null },
+  };
+  const hadDocument = 'document' in globalThis;
+  const hadWindow = 'window' in globalThis;
+  globalThis.document = stub;
+  globalThis.window = process.env.FAKE_PW_PSEUDO === '1' ? { pseudoLocale: { enable: () => log({ call: 'pseudo.enable' }) } } : {};
+  try {
+    return await fn(arg);
+  } finally {
+    if (!hadDocument) delete globalThis.document;
+    if (!hadWindow) delete globalThis.window;
+  }
+}
+
+class Page {
+  constructor() { this.url = null; }
+  async goto(url) {
+    this.url = url;
+    log({ call: 'goto', url });
+    if (/^http:\/\/127\.0\.0\.1:/.test(url)) {
+      // The story page is served by the layer's own static server: fetch it, as a browser would.
+      const status = await new Promise((resolve) => http.get(url.replace(/\?.*$/, ''), (res) => { res.resume(); resolve(res.statusCode); }));
+      log({ call: 'served', status });
+    }
+  }
+  async addStyleTag(opts) { log({ call: 'addStyleTag', content: opts.content }); }
+  async evaluate(fn, arg) {
+    log({ call: 'evaluate' });
+    if (/body\.getAttribute/.test(String(fn))) {
+      const params = process.env.FAKE_PW_PARAMS ? JSON.parse(fs.readFileSync(process.env.FAKE_PW_PARAMS, 'utf8')) : {};
+      const id = decodeURIComponent(/id=([^&]*)/.exec(this.url)[1]);
+      const p = params[id] || {};
+      return { ds: p.ds === undefined ? null : p.ds, state: p.state === undefined ? null : p.state };
+    }
+    return withDocument(fn, arg);
+  }
+  async evaluateHandle(fn, arg) {
+    log({ call: 'evaluateHandle', arg });
+    const found = await withDocument(fn, arg);
+    return { asElement: () => (found ? { screenshot: async (opts) => { log({ call: 'element.screenshot', opts, dataDs: found.dataDs }); return PNG; } } : null) };
+  }
+  async waitForSelector(sel, opts) { log({ call: 'waitForSelector', sel, opts }); }
+  async $(sel) { log({ call: '$', sel }); return process.env.FAKE_PW_STORY_ERROR === '1' ? {} : null; }
+  async screenshot(opts) { log({ call: 'page.screenshot', opts }); return PNG; }
+}
+
+class Context {
+  constructor(opts) { log({ call: 'newContext', opts }); }
+  async route(pattern, handler) {
+    log({ call: 'route', pattern });
+    const verdicts = {};
+    for (const url of ['file:///x.html', 'http://127.0.0.1:1/x', 'data:text/plain,x', 'blob:x', 'https://example.com/font.woff2', 'http://example.com/x', 'http://127.0.0.10/x']) {
+      let result = null;
+      handler({ request: () => ({ url: () => url }), continue: () => { result = 'continue'; }, abort: () => { result = 'abort'; } });
+      verdicts[url] = result;
+    }
+    log({ call: 'route.verdicts', verdicts });
+  }
+  async newPage() { return new Page(); }
+}
+
+module.exports = {
+  chromium: {
+    async launch(opts) {
+      log({ call: 'launch', opts });
+      if (process.env.FAKE_PW_MODE === 'launch-fails') throw new Error("Executable doesn't exist at /fake/chromium\nrun npx playwright install");
+      return { async newContext(o) { return new Context(o); }, async close() { log({ call: 'browser.close' }); } };
+    },
+  },
+};

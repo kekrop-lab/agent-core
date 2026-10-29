@@ -1,7 +1,7 @@
 ### TOOL-VEND-1 — bootstrap.sh stamps each vendored file with a VENDORED header in that file's own comment syntax
 - **kind:** req
 
-`header_for()` selects by extension: `# ` for `.sh`, `.bash`, `.yml`, `.yaml`, `.conf` and `.worktreeinclude`; `// ` for `.js`, `.cjs`, `.mjs` and `.java`; `<!-- -->` for `.md` and `.xml`.
+`header_for()` selects by extension: `# ` for `.sh`, `.bash`, `.yml`, `.yaml`, `.conf` and `.worktreeinclude`; `// ` for `.js`, `.cjs`, `.mjs`, `.ts` and `.java`; `<!-- -->` for `.md` and `.xml`.
 The header goes after a shebang line or a markdown frontmatter block when there is one, so a vendored script stays executable and a vendored `SKILL.md` keeps its frontmatter first.
 A vendored `.xml` source carries no XML declaration, because a header stamped ahead of one would push the declaration off the first line and make the copy invalid XML.
 

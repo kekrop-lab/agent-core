@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+# Oracle for what the `stack/ui` layer declares for the Designer role and the kind `design`: the manifest
+# (stack/ui/layer.json), the role files it names, the tool set, the banner, the kind and its route, and the
+# routing rows of the layer index. Node-level: the layer's own manifest is read by the one reader the
+# bootstrap and the MCP server use (tooling/layer-roles.cjs, tooling/mcp-gitlab/policy.cjs); the preflight
+# runs against a scratch git copy of the working tree. No bootstrap run (tests/ui-designer-install.test.sh
+# does the one real install), no network.
+#
+#   A  the manifest entry and the files it names; the patterns template leaves the project specifics open
+#   B  installed with the layer, absent without it (the preflight's install list, the consumer role set)
+#   C  the MCP tool set: the Tech-Writer's, plus the reading of a CI job artifact, nothing Architect-only
+#   D  the session banner `[Claude Log | Designer]`
+#   E  the kind `design`: label, followed core kind, route; accepted only while the layer is selected
+#   F  the layer index: Architect rows (routing, cutting) and Designer rows, each pointing at an anchor that exists
+#
+# Lives at the repository ROOT, outside every vendored layer; listed in scripts/ci-test-groups/core.list.
+# Needs bash, git and node on PATH.
+#
+# Usage: bash tests/ui-designer-layer.test.sh
+# Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
+#
+# Docs facts checked here (docs/ui/designer.md):
+#   UI-DSG-2  — the manifest declares the Designer with skill, agent, patterns and hook; project specifics stay placeholders
+#   UI-DSG-3  — the tool set is the Tech-Writer's plus the reading of a CI job artifact
+#   UI-DSG-4  — the skill stamps the banner `[Claude Log | Designer]`
+#   UI-DSG-10 — the kind `design` with the route Designer then Reviewer
+#   UI-DSG-11 — the kind `design` follows `chore`
+#   UI-DSG-24 — a reviewer row routes the merge request of a kind::design Task to the check that its diff stays inside the write set
+#   UI-DSG-9  — the hook judges the file-writing tools only; the role text says so
+#   UI-DSG-23 — the Architect's additions are index rows for the architect role, never core text
+# ---------------------------------------------------------------------------
+. "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+
+set -euo pipefail
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+
+command -v git >/dev/null 2>&1 || { echo "ERROR: git not found on PATH" >&2; exit 1; }
+command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
+
+WORK_DIR="$(mktemp -d 2>/dev/null || echo /tmp/ui-designer-layer-test.$$)"
+[ -d "$WORK_DIR" ] || mkdir -p "$WORK_DIR"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+# The scratch source for the preflight: the working-tree copy of core/, tooling/ and stack/ui, committed.
+SRC="$WORK_DIR/src"
+mkdir -p "$SRC/stack"
+cp -R "$REPO_ROOT/core" "$SRC/core"
+cp -R "$REPO_ROOT/tooling" "$SRC/tooling"
+cp -R "$REPO_ROOT/stack/ui" "$SRC/stack/ui"
+git -C "$SRC" init -q
+git -C "$SRC" config core.autocrlf false
+git -C "$SRC" add -A >/dev/null 2>&1
+GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid \
+  GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid \
+  git -C "$SRC" -c commit.gpgsign=false commit -q -m "fixture source"
+
+cat > "$WORK_DIR/harness.cjs" <<'JS'
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const [, , repoRoot, work, src] = process.argv;
+const lr = require(path.join(repoRoot, 'tooling', 'layer-roles.cjs'));
+const policy = require(path.join(repoRoot, 'tooling', 'mcp-gitlab', 'policy.cjs'));
+const LAYER = path.join(repoRoot, 'stack', 'ui');
+const failures = [];
+let cases = 0;
+function check(label, ok, detail) {
+  cases++;
+  if (!ok) failures.push(`FAIL [${label}]: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+}
+const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+const manifestText = read(LAYER, 'layer.json');
+const manifest = JSON.parse(manifestText);
+
+function preflight(layers) {
+  return execFileSync(process.execPath, [path.join(repoRoot, 'tooling', 'layer-roles.cjs'), 'preflight', '--source', src, '--tag', 'HEAD', '--layers', layers], { encoding: 'utf8' });
+}
+// A consumer project: the recorded layers and, for a selected layer, its vendored manifest.
+function consumer(name, layersLine, withManifest) {
+  const dir = path.join(work, name);
+  fs.mkdirSync(path.join(dir, '.claude', 'stack', 'ui'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude', 'instructions.yml'), `# layers: ${layersLine}\n`);
+  if (withManifest) fs.writeFileSync(path.join(dir, '.claude', 'stack', 'ui', 'layer.json'), manifestText);
+  return dir;
+}
+
+// ---- A: the manifest -----------------------------------------------------------------------
+const entry = (manifest.roles || []).find((e) => e.name === 'designer');
+check('UI-DSG-2 a role entry named designer', !!entry, manifest);
+for (const f of ['skill', 'agent', 'patterns', 'hook']) {
+  check(`UI-DSG-2 the entry names ${f} and the file exists`, entry && typeof entry[f] === 'string' && fs.existsSync(path.join(LAYER, entry[f])), entry && entry[f]);
+}
+// The reader that bootstrap runs accepts the manifest and its frontmatter wiring.
+let entries = [];
+try {
+  entries = lr.validateManifest('stack/ui', manifestText, (rel) => fs.existsSync(path.join(LAYER, rel)));
+  check('UI-DSG-2 the shipped manifest validates', entries.some((e) => e.name === 'designer'), entries);
+  lr.checkHookWiring('stack/ui', entries.find((e) => e.name === 'designer'), read(LAYER, entry.agent));
+  check('UI-DSG-2 the agent file carries the hook entry the manifest requires', true);
+} catch (e) {
+  check('UI-DSG-2 the shipped manifest and its hook wiring validate', false, e.message);
+}
+const patterns = read(LAYER, entry.patterns);
+for (const key of ['Target platforms', 'Brand', 'Locales', 'Breakpoints']) {
+  const line = patterns.split('\n').find((l) => l.startsWith('* ') && l.includes(key));
+  check(`UI-DSG-2 the template leaves "${key}" a placeholder`, !!line && /<[^>]+>/.test(line), line);
+}
+check('UI-DSG-2 the template names the render command as a placeholder', /Render command[\s\S]*<command>/.test(patterns), patterns);
+
+// ---- B: installed with the layer, absent without it -------------------------------------------
+const withLayer = preflight('core,tooling,stack/ui').split('\n').filter(Boolean);
+const dests = withLayer.map((l) => l.split('\t')[2]);
+for (const d of ['.claude/skills/designer/SKILL.md', '.claude/agents/designer.md', '.claude/templates/project_patterns/designer.md']) {
+  check(`UI-DSG-2 installed with the layer: ${d}`, dests.includes(d), dests.filter((x) => /designer|layer\.json/.test(x)));
+}
+const without = preflight('core,tooling').split('\n').filter(Boolean);
+check('UI-DSG-2 absent without the layer: nothing of the Designer is installed', !without.some((l) => /designer/.test(l)), without.filter((l) => /designer/.test(l)));
+check('UI-DSG-2 the role set of a consumer with the layer has the Designer', lr.rolesOfConsumer(consumer('with', 'core,tooling,stack/ui', true)).map((e) => e.name).includes('designer'), 'with');
+check('UI-DSG-2 the role set of a consumer without the layer has none', lr.rolesOfConsumer(consumer('without', 'core,tooling', false)).length === 0, 'without');
+check('UI-DSG-2 a manifest left behind by a deselected layer is never read', lr.rolesOfConsumer(consumer('stale', 'core,tooling', true)).length === 0, 'stale');
+
+// ---- C: the tool set -----------------------------------------------------------------------------
+check('UI-DSG-3 the tools declaration is {"like":"tech-writer"} and nothing else', JSON.stringify(entry.tools) === '{"like":"tech-writer"}', entry.tools);
+const designerTools = policy.permittedToolsFor('designer').slice().sort();
+const writerTools = policy.permittedToolsFor('tech-writer').slice().sort();
+check('UI-DSG-3 the Designer holds exactly the Tech-Writer\'s tools', JSON.stringify(designerTools) === JSON.stringify(writerTools), { designerTools, writerTools });
+check('UI-DSG-3 it holds job_artifact_get', designerTools.includes('job_artifact_get'), designerTools);
+check('UI-DSG-3 it holds no Architect-only tool', policy.ARCHITECT_ONLY_TOOLS.every((t) => !designerTools.includes(t)), designerTools);
+check('UI-DSG-3 the Tech-Writer holds that read tool too, so no add is needed', !('add' in (entry.tools || {})) && policy.READ_TOOLS.includes('job_artifact_get'), 'READ_TOOLS');
+check('UI-DSG-3 a tool outside the set is refused', policy.checkToolPermission('designer', 'mr_merge', {}, {}).ok === false, 'mr_merge');
+const agentFm = read(LAYER, entry.agent).split('\n---\n')[0];
+check('UI-DSG-3 the agent definition grants its own server only', /^tools: .*mcp__mcp-gitlab-designer\s*$/m.test(agentFm) && (agentFm.match(/mcp__mcp-gitlab-/g) || []).length === 1, agentFm.split('\n').filter((l) => /^tools:/.test(l)));
+
+// ---- D: the banner ---------------------------------------------------------------------------------
+const banner = entry.name.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+check('UI-DSG-4 the banner name of the role designer is Designer', banner === 'Designer', banner);
+for (const f of [entry.skill, entry.agent]) {
+  const text = read(LAYER, f);
+  check(`UI-DSG-4 ${f} stamps [Claude Log | Designer] once`, text.split('[Claude Log | Designer]').length === 2, f);
+  check(`UI-DSG-4 ${f} is titled as the role ${banner}`, new RegExp(`^# Role: ${banner}\\b`, 'm').test(text), f);
+  check(`UI-DSG-4 ${f} stamps no other role's banner`, !/\[Claude Log \| (?!Designer\]|<Role>\])/.test(text), f);
+}
+
+// ---- E: the kind -----------------------------------------------------------------------------------------
+// The layer also ships kind::translation (Translator); this file judges the design kind only.
+const kinds = lr.validateKinds('stack/ui', manifestText, policy.KIND_VALUES).filter((k) => k.name === 'design');
+check('UI-DSG-10 one kind entry named design', kinds.length === 1 && kinds[0].name === 'design', kinds);
+check('UI-DSG-10 the route is Designer then Reviewer', JSON.stringify(kinds[0].route) === '["designer","reviewer"]', kinds[0].route);
+check('UI-DSG-10 the label has a description', typeof kinds[0].description === 'string' && kinds[0].description.length > 0, kinds[0]);
+check('UI-DSG-10 the route has no Tech-Writer stage', !kinds[0].route.includes('tech-writer'), kinds[0].route);
+check('UI-DSG-10 every route element is a role of the project', (() => { try { lr.checkKindRoutes(lr.CORE_ROLES.concat('designer'), [{ layer: 'stack/ui', entries: kinds }]); return true; } catch (e) { return false; } })(), 'route');
+check('UI-DSG-10 the route is refused where the layer does not ship the Designer', (() => { try { lr.checkKindRoutes(lr.CORE_ROLES, [{ layer: 'stack/ui', entries: kinds }]); return false; } catch (e) { return /designer/.test(e.message); } })(), 'route');
+check('UI-DSG-10 a project that selects the layer accepts kind::design', lr.kindsOfConsumer(consumer('k-with', 'core,tooling,stack/ui', true), policy.KIND_VALUES).some((k) => k.name === 'design'), 'k-with');
+check('UI-DSG-10 a project that does not select it does not', lr.kindsOfConsumer(consumer('k-without', 'core,tooling', true), policy.KIND_VALUES).length === 0, 'k-without');
+check('UI-DSG-11 the kind follows chore', kinds[0].follows === 'chore', kinds[0]);
+check('UI-DSG-11 the doc-first decisions resolve kind::design as chore', policy.effectiveKindOfLabel('kind::design', consumer('k-eff', 'core,tooling,stack/ui', true)) === 'chore', 'effective');
+check('UI-DSG-11 and not as a kind that needs facts', policy.effectiveKind('design', consumer('k-eff', 'core,tooling,stack/ui', true)) !== 'feature', 'effective');
+
+// ---- F: the layer index -----------------------------------------------------------------------------------
+const rows = read(LAYER, 'index.md').split('\n').filter((l) => /^\|/.test(l)).slice(2).map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+const rowsOf = (role) => rows.filter((r) => r[0] === role);
+check('UI-DSG-23 the architect has an index row', rowsOf('architect').length >= 1, rows);
+check('UI-DSG-23 the architect rows are on-demand', rowsOf('architect').every((r) => r[2].startsWith('on-demand:')), rowsOf('architect'));
+check('UI-DSG-23 an architect row routes kind::design', rowsOf('architect').some((r) => r[2].includes('kind::design') && r[2].includes('design.md#routing')), rowsOf('architect'));
+check('UI-DSG-23 an architect row cuts Tasks from the estimate', rowsOf('architect').some((r) => r[2].includes('design.md#cutting')), rowsOf('architect'));
+check('UI-DSG-23 the designer has rows for the flow and the palette', ['design.md', 'palette.md'].every((f) => rowsOf('designer').some((r) => r[1] === f)), rowsOf('designer'));
+check('UI-DSG-23 the rows of the other roles are kept', rowsOf('coder').some((r) => r[1] === 'palette.md') &&rowsOf('reviewer').some((r) => r[1] === 'palette.md'), rows);
+for (const r of rows.filter((x) => x[0] === 'architect' || x[0] === 'designer' || (x[0] === 'reviewer' && x[1] === 'design.md'))) {
+  const file = path.join(LAYER, r[1]);
+  check(`UI-DSG-23 the file of the ${r[0]} row exists: ${r[1]}`, fs.existsSync(file), r);
+  if (!fs.existsSync(file)) continue;
+  const text = fs.readFileSync(file, 'utf8');
+  for (const m of r[2].matchAll(/([a-z-]+\.md)#([a-z-]+)/g)) {
+    const anchorText = fs.readFileSync(path.join(LAYER, m[1]), 'utf8');
+    check(`UI-DSG-23 the anchor ${m[1]}#${m[2]} exists`, anchorText.includes(`<!-- id: ${m[2]} -->`), r);
+  }
+  check(`UI-DSG-23 ${r[1]} is read for its own role: no tracker number`, !/(^|[^&\w])#\d+\b/.test(text), r[1]);
+}
+// No core text carries the Architect's additions: a project without the layer reads none of them.
+function walk(dir, out) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p, out); else out.push(p);
+  }
+  return out;
+}
+const leaking = walk(path.join(repoRoot, 'core'), []).filter((f) => /kind::design|design\.md#/.test(fs.readFileSync(f, 'utf8')));
+check('UI-DSG-23 no core file names kind::design or the layer\'s design text', leaking.length === 0, leaking);
+
+// UI-DSG-24: one on-demand reviewer row for the merge request of a kind::design Task, routing to the diff check.
+const reviewRows = rowsOf('reviewer').filter((r) => r[1] === 'design.md');
+check('UI-DSG-24 exactly one reviewer row routes to design.md', reviewRows.length === 1, rows);
+check('UI-DSG-24 it is on-demand and triggered by the merge request of a kind::design Task', reviewRows.length === 1 && reviewRows[0][2].startsWith('on-demand:') && reviewRows[0][2].includes('kind::design') && reviewRows[0][2].includes('design.md#review-diff'), reviewRows);
+const designDoc = read(LAYER, 'design.md');
+const para = designDoc.split('<!-- id: review-diff -->')[1] || '';
+check('UI-DSG-24 the paragraph states every diff path lies inside the allowed write set', /every path the merge request touches lies inside the Designer's allowed write set/.test(para), para);
+check('UI-DSG-24 it names the style layer, the design directory and the palette directory', ['style layer', 'design directory', 'palette directory'].every((w) => para.includes(w)), para);
+check('UI-DSG-24 it names the shell writes the hook does not judge', /shell command/.test(para), para);
+// The row lives in the layer's index only: no other layer's index carries it.
+const otherIndexes = fs.readdirSync(path.join(repoRoot, 'stack')).filter((d) => d !== 'ui' && fs.existsSync(path.join(repoRoot, 'stack', d, 'index.md')));
+check('UI-DSG-24 no other layer index carries a design.md row', otherIndexes.every((d) => !/design\.md/.test(read(repoRoot, 'stack', d, 'index.md'))), otherIndexes);
+// The Scope text tells the truth about the hook (UI-DSG-9): the file-writing tools only.
+for (const g of [entry.skill, entry.agent]) {
+  const text = read(LAYER, g);
+  check('UI-DSG-9 ' + g + ' says the hook covers the file-writing tools only', /Write, Edit, MultiEdit and NotebookEdit/.test(text) && /does not catch a write made by a shell command/.test(text), g);
+  check('UI-DSG-9 ' + g + ' no longer claims a shell command is fenced', !/no way around/.test(text), g);
+}
+
+if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
+console.log(`${cases} cases`);
+JS
+
+OUT="$(node "$WORK_DIR/harness.cjs" "$REPO_ROOT" "$WORK_DIR" "$SRC" 2>&1)" && RC=0 || RC=$?
+if [ "$RC" -ne 0 ]; then
+  echo "$OUT"
+  echo "FAIL: ui-designer-layer.test.sh"
+  exit 1
+fi
+echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"

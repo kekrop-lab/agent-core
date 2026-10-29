@@ -82,15 +82,17 @@ It does not tell `glab auth login` from any other subcommand, so on a project wi
 
 ### TOOL-HOOKS-12 — A Skill call is denied when the transcript already carries another role's banner
 - **kind:** req
+- **depends:** MCP-LROLE-17
 
-`session-hygiene.cjs` (PreToolUse on Skill) denies a role skill invoked after a `[Claude Log | <Role>]` banner of a different role, with the canonical one-session-one-role block; any non-role skill passes untouched.
+`session-hygiene.cjs` (PreToolUse on Skill) denies a role skill invoked after a `[Claude Log | <Role>]` banner of a different role, with the canonical one-session-one-role block; any non-role skill passes untouched. The roles it knows are the seven core roles and the roles of the selected layers, whose banner spelling is derived from the role name (MCP-LROLE-17).
 It rests on the banner marker alone, with no extra state, and fails open on any unexpected error, leaving the per-skill instruction as the backstop.
 A dispatched sub-session shares the orchestrating transcript lineage, so its own `Skill` call is denied as a side effect.
 
 ### TOOL-HOOKS-13 — An Agent dispatch of an execution role is denied unless its label, isolation and MCP server pass
 - **kind:** req
+- **depends:** MCP-LROLE-11
 
-`dispatch-guard.cjs` (PreToolUse on Agent) checks only the six execution roles (`coder`, `qa`, `reviewer`, `devops`, `runner`, `tech-writer`); every other `subagent_type` and `model` pass untouched.
+`dispatch-guard.cjs` (PreToolUse on Agent) checks only the execution roles: the six core ones (`coder`, `qa`, `reviewer`, `devops`, `runner`, `tech-writer`) and the roles of the selected layers (MCP-LROLE-11); every other `subagent_type` and `model` pass untouched.
 It denies a `description` that does not match one of three forms with a middle dot and one space either side (`<role> · #<iid> · <subject>`, `<role> · !<mr> · <subject>`, `<role> · release vX.Y.Z · <subject>`), a role in the label that differs from `subagent_type`, an `isolation` that is not exactly `"worktree"`, and a target role whose MCP server is provably dead.
 There is no escape-hatch marker; a deliberate non-isolated spawn means temporarily unwiring the hook. It fails open on any unexpected shape.
 

@@ -59,6 +59,7 @@ The fenced block's info string is the schema tag `kekrop-facts/1` and its body i
 
 ### MCP-POL-9 — `change` is a portable kind: provisioned and accepted in every project, with or without the docs layer
 - **kind:** req
+- **depends:** VEN-KIND-8, VEN-KIND-9
 
-`kind::change` joins `chore`, `feature` and `bug` in the closed kind set. `labels_ensure` creates `kind::change` when absent (a project that already has the other kind labels gets just this one), and `work_item_create`, `work_item_update` and `sibling_issue_create` accept `kind: "change"`; their parameter descriptions list all four kinds. None of this depends on `.claude/docs-facts.json`: the same call succeeds in a project without the docs layer. An unknown kind is still refused, naming the four allowed values.
+`kind::change` joins `chore`, `feature` and `bug` as the four core kinds, which every project accepts; a selected layer may add kinds to the accepted set (VEN-KIND-8). `labels_ensure` creates `kind::change` when absent (a project that already has the other kind labels gets just this one), and `work_item_create`, `work_item_update` and `sibling_issue_create` accept `kind: "change"`; their parameter descriptions list the accepted set, the four core kinds included. None of this depends on `.claude/docs-facts.json`: the same call succeeds in a project without the docs layer. A kind outside the accepted set is refused as VEN-KIND-9 states.
 The label itself carries no rule beyond the set: how a `change` Task is routed and gated under the docs layer is defined elsewhere, not by this fact.

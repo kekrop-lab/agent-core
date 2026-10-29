@@ -1,0 +1,91 @@
+# scripts/ci-test-groups/selection.map - Task #945: the ONE place that says which test groups a
+# change can affect on a merge-request pipeline. Read by scripts/ci-select-tests.sh only.
+#
+# Lines (blank lines and lines starting with # are ignored; patterns are shell `case` patterns,
+# so `*` also matches `/`, i.e. `stack/ui/*` is the whole subtree; no pattern contains a space):
+#   group <name> <list-file>     a test group = the job of that name + its list (as in .gitlab-ci.yml)
+#   all   <pattern>...           a changed path matching one of these runs EVERY group
+#   exempt <pattern>...          paths exempt from `all` (they fall through to the watch lines)
+#   always <name>...             group(s) selected on every merge-request pipeline, whatever changed
+#   watch <name> <pattern>...    a changed path matching one of these runs group <name>
+# A group is also claimed by its own list: a changed path matching a test pattern in
+# <list-file> (e.g. tests/ui-layer.test.sh, tests/mcp-gitlab-*.test.sh) runs that group.
+#
+# FAIL-SAFE (never loosen): a changed path that no `all`/`watch`/list line claims runs EVERY group,
+# and so does an empty change list. A new top-level directory, a new layer under stack/, a new
+# kind of file therefore costs a full run until someone decides which group watches it - the
+# cheap direction. Only a path that a line below claims can be skipped past a group.
+#
+# GROUP-LEVEL, not test-file level (the reasons are in the MR of Task #945): the groups are the
+# unit CI already runs, retries and reports; the heavy selectable ones are tiny lists (maven 2,
+# sync 1, playwright 1), so group == test level there, while tests-core and tests-core-coreutils
+# read the live repository tree broadly (settings.json, hook wiring, every stack/ layer) and
+# ALWAYS run (`always` below). A per-test watch list would be ~130 hand-declared dependency sets,
+# every one of them a silent hole when it drifts. A group is selectable only when its dependency
+# set is narrow AND verified by reading its tests (grep every repository path they read).
+#
+# FULL SET regardless of this file (scripts/ci-select-tests.sh --ci): every pipeline that is not a
+# merge-request pipeline (the vX.Y.Z tag and chore/release-v* branch pipelines), a merge request
+# whose source branch is chore/release-v*, and a pipeline started with FORCE_FULL_TESTS=1 (manual
+# force-full switch: "Run pipeline" on the MR pipelines tab with that variable, or an API/schedule
+# run). The same applies when the diff cannot be computed.
+#
+# Adding a group: add its `group` line here, its job in .gitlab-ci.yml, its list file, and its
+# `watch` lines. A group with a job but no `group` line here is never skipped (the runner skips
+# only on an explicit `skip <name>` line of the selection).
+# Adding a stack/<layer>/: add it to the tests-core watch (that is what claims it; tests-core and
+# tests-core-coreutils always run, and tests/drift-seeded-project-files.test.sh bootstraps EVERY
+# stack/*/ layer), plus to every selectable group whose tests read it. Until it is in a watch line
+# the layer is unclaimed and costs a full run.
+
+group tests-core            scripts/ci-test-groups/core.list
+group tests-core-coreutils  scripts/ci-test-groups/coreutils.list
+group tests-core-curl       scripts/ci-test-groups/curl.list
+group tests-alpine          scripts/ci-test-groups/alpine.list
+group tests-maven           scripts/ci-test-groups/maven.list
+group agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list
+group tests-playwright      scripts/ci-test-groups/playwright.list
+
+# Always selected: they read the live tree broadly (.claude/settings.json and the hook wiring in
+# ui-translator-layer, drift-seeded-project-files over every layer, ...), so no watch set is trusted.
+always tests-core tests-core-coreutils
+
+# The CI definition, EVERY scripts/ci-* (helpers such as ci-run-test-group.sh, ci-select-tests.sh,
+# ci-maven-settings.xml, a future ci-timing.sh - and this map), the shared test libraries, test
+# fixtures and the installer touch every group's environment: run everything. The one exemption is
+# the group list files (data: claimed by their own group, plus tests-core through scripts/*).
+exempt scripts/ci-test-groups/*.list
+all .gitlab-ci.yml scripts/ci-* tests/lib/* tests/fixtures/* bootstrap.sh Dockerfile.ci
+
+# tests-core: the umbrella. It reads the whole tree, so it watches every tree that exists today -
+# the stack/ layers by NAME, never `stack/*`, so a new layer is unclaimed (full run) until someone
+# decides which groups watch it. It is always selected; the watch lines exist to CLAIM paths. (A path outside this list and every other watch - a new top-level
+# entry - is unclaimed too.)
+watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/ui/* stack/ui-web/* stack/ui-react-native/*
+
+# tests-core-coreutils: always selected (see `always`); no watch line of its own. Its tests really install
+# layers with bootstrap.sh into a scratch consumer and also read .claude/settings.json and the hook wiring.
+
+# tests-core-curl: the identity/tracker provisioning scripts (tooling/provision-*.sh) against fakes.
+watch tests-core-curl tooling/*
+
+# tests-alpine: the drift guard, the publish script and the header stamp, on a bare alpine.
+watch tests-alpine tooling/* scripts/publish-release.sh scripts/install.sh.in
+
+# tests-maven: the Java agent-layer check/packaging (stack/java, the parent pom.xml).
+watch tests-maven stack/java/* pom.xml
+
+# agent-layers-sync-test (own job, ~250 s, the single most expensive test job): tests/agent-layers-sync.test.sh
+# drives stack/java/tooling/agent-layers-sync.sh and the shared stack/java/tooling/AgentLayerCheck.java
+# against fixtures it builds itself, and slices bootstrap.sh's header_for() out for a stamping check.
+# Measured by reading the test: those three files are the only repository files it reads (bootstrap.sh
+# is already an `all` path above). Everything else - the zips, poms, consumers - is generated into a
+# scratch directory. Its honest watch set is therefore narrow: the Java tooling directory.
+watch agent-layers-sync-test stack/java/tooling/*
+
+# tests-playwright (#932; one test, CI-only, real Chromium): tests/ui-rn-renderer.test.sh ->
+# tests/lib/ui-rn-renderer-cases.cjs loads exactly four repository files: stack/ui-react-native/tooling/
+# ui-rn-renderer.cjs (and reads ui-rn-screenshots.cjs as text), stack/ui/tooling/ui-browser.cjs and
+# stack/ui/tooling/ui-png.cjs; ui-rn-renderer.cjs requires only ui-browser.cjs. tests/lib/* is an `all` path.
+# The Playwright image/version lives in .gitlab-ci.yml (an `all` path). Watch the react-native tooling dir whole.
+watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs

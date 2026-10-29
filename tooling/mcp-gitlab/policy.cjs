@@ -24,7 +24,7 @@
  *
  * Usage (CLI form — see USAGE below, kept in sync by hand):
  *   node tooling/mcp-gitlab/policy.cjs work-item-type <value>
- *   node tooling/mcp-gitlab/policy.cjs kind <value>
+ *   node tooling/mcp-gitlab/policy.cjs kind <value> [projectDir]
  *   node tooling/mcp-gitlab/policy.cjs estimate-seconds <value>
  *       Bounds work_item_create/work_item_update's optional "estimateSeconds"
  *       field (#570) to a non-negative integer — <value> is parsed with
@@ -218,6 +218,10 @@ const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cj
 const factsField = require('./tools/lib/facts-field.cjs');
 const { isProjectLevelTokenType } = require('./tools/lib/token-types.cjs');
 
+// The core role list and the reader of the roles a selected layer ships (MCP-LROLE-4). Loaded here, once, so
+// the role set below is the one every consumer of this module reads.
+const layerRoles = require('../layer-roles.cjs');
+
 // ---------------------------------------------------------------------------
 // Small refusal-shape helpers — every validator below returns one of these
 // two shapes, never a bare boolean.
@@ -245,18 +249,65 @@ function validateWorkItemType(value) {
   });
 }
 
-// The portable, minimal-and-mandatory `kind::` set this repository owns
-// (workflow.md §2) — a consumer MAY add its own, with the user's approval,
-// recorded in its own project_params.md; that addition is a project VALUE
-// this module cannot see, so it is out of this enum's scope by design, not
-// an oversight.
+// The core `kind::` set — the ONE declaration of kind names in the tools (VEN-KIND-8). A layer adds
+// kinds in the `kinds` key of its manifest (stack/<layer>/layer.json, VEN-KIND-1); the accepted set
+// every reader uses is this array plus the selected layers' kinds, see acceptedKinds(). The
+// declaration stays on ONE line: tooling/layer-roles.cjs reads it as text at bootstrap time.
 const KIND_VALUES = ['chore', 'feature', 'bug', 'change'];
 
-function validateKind(value) {
-  if (KIND_VALUES.includes(value)) return ok('kind', { value });
-  return refuse('kind', `"${value}" is not in the portable kind:: set`, {
+/**
+ * The kinds declared by the selected layers of the project at `projectDir` (default: the working
+ * directory the server runs in): [{ layer, name, follows, route, description }]. Read on every call,
+ * never cached, so a re-vendor is seen at once (a tool description is fixed at server start).
+ */
+function layerKinds(projectDir) {
+  return layerRoles.kindsOfConsumer(projectDir || process.cwd(), KIND_VALUES);
+}
+
+/** Core kinds plus the kinds of the selected layers (VEN-KIND-8). */
+function acceptedKinds(projectDir) {
+  return KIND_VALUES.concat(layerKinds(projectDir).map((k) => k.name));
+}
+
+/**
+ * The core kind a Task of `kind::<name>` is treated as wherever the docs layer decides by kind
+ * (VEN-KIND-4); a core kind follows itself; null for a kind outside the accepted set.
+ */
+function effectiveKind(name, projectDir) {
+  if (KIND_VALUES.includes(name)) return name;
+  const entry = layerKinds(projectDir).find((k) => k.name === name);
+  return entry ? entry.follows : null;
+}
+
+/** `effectiveKind` of a full `kind::<name>` label; null for anything else or an undeclared kind. */
+function effectiveKindOfLabel(label, projectDir) {
+  if (typeof label !== 'string' || !label.startsWith('kind::')) return null;
+  return effectiveKind(label.slice('kind::'.length), projectDir);
+}
+
+// Where kinds are declared — named by every refusal of an undeclared kind (VEN-KIND-9).
+const KIND_DECLARED_IN =
+  `kinds are declared in the core declaration (${KIND_VALUES.join(', ')}) ` +
+  'and in the "kinds" key of a selected layer\'s stack/<layer>/layer.json';
+
+/** The wording of a refusal for a kind outside the accepted set (VEN-KIND-9). */
+function kindRefusalText(value, accepted) {
+  return `"${value}" is not an accepted kind:: value (accepted: ${accepted.join(', ')}); ${KIND_DECLARED_IN}`;
+}
+
+/** The `kind` parameter description of the item tools, generated from the accepted set (VEN-KIND-10/12). */
+function kindParamDescription(projectDir) {
+  const extra = layerKinds(projectDir);
+  if (extra.length === 0) return `One of the portable kind:: values (${KIND_VALUES.join('/')}).`;
+  return `One of the accepted kind:: values (${KIND_VALUES.concat(extra.map((k) => k.name)).join('/')}).`;
+}
+
+function validateKind(value, projectDir) {
+  const accepted = acceptedKinds(projectDir);
+  if (accepted.includes(value)) return ok('kind', { value });
+  return refuse('kind', kindRefusalText(value, accepted), {
     value,
-    allowed: KIND_VALUES,
+    allowed: accepted,
   });
 }
 
@@ -545,7 +596,7 @@ const BLOCKED_LABEL = 'blocked';
  * `blocked` belongs on the item at all, rather than this function silently
  * accepting or rejecting whatever presence a caller happened to pass in.
  */
-function validateLabelSet(itemType, labels) {
+function validateLabelSet(itemType, labels, projectDir) {
   const graph = graphFor(itemType);
   if (!graph) {
     return refuse('label-set', `"${itemType}" is not a recognized item type`, {
@@ -573,6 +624,12 @@ function validateLabelSet(itemType, labels) {
   const kindMatches = list.filter((l) => KIND_LABEL_RE.test(l));
   if (kindMatches.length !== 1) {
     violations.push({ rule: 'exactly-one-kind', detail: `found ${kindMatches.length}: ${JSON.stringify(kindMatches)}` });
+  }
+  // A single kind:: label must also be one the project accepts (VEN-KIND-9); the check fails closed.
+  if (kindMatches.length === 1) {
+    const accepted = acceptedKinds(projectDir);
+    const value = kindMatches[0].slice('kind::'.length);
+    if (!accepted.includes(value)) violations.push({ rule: 'kind-declared', detail: kindRefusalText(value, accepted) });
   }
 
   if (violations.length === 0) return ok('label-set', { itemType, labels: list });
@@ -1589,7 +1646,13 @@ function loadProjectConfig(filePath) {
 // this module only ever consumes a role string it is handed.
 // ---------------------------------------------------------------------------
 
-const ROLES = ['architect', 'coder', 'devops', 'tech-writer', 'reviewer', 'qa', 'runner'];
+// The core roles, then (appended once ROLE_TOOL_MATRIX is defined, see "Roles shipped by selected layers"
+// below) the roles of the selected layers (MCP-LROLE-4). The same array object throughout, so a consumer that
+// destructures it at load time sees the final set.
+// There is exactly one role set: every piece that needs it (.mcp.json generation, the pre-approval list, the launch
+// validation, the report/park schemas, the permission checks) reads this export, and none keeps a list of its own
+// (MCP-LROLE-4). A new consumer of the role list requires this module; it never copies the names.
+const ROLES = layerRoles.CORE_ROLES.slice();
 
 // Roles with blanket access to every tool, present or future — the
 // Architect only (workflow.md §3: the sole role that creates, re-parents,
@@ -2195,6 +2258,10 @@ function narrowApprovalLabelOnly(args, context, role) {
   if (action !== 'add') {
     return refuse('permission-narrow', 'mr_label_verify may only ADD a label, never remove one', { action });
   }
+  if (expected === undefined) {
+    // A layer role granted this tool by its manifest has no verify label: only a core role's sign-off is one.
+    return refuse('permission-narrow', `role "${role}" has no verify label to add via mr_label_verify`, { role, label });
+  }
   const extra = EXTRA_APPROVAL_LABELS_BY_ROLE[role] || [];
   if (label !== expected && !extra.includes(label)) {
     const allowed = [expected].concat(extra);
@@ -2321,6 +2388,49 @@ const ROLE_TOOL_MATRIX = {
     tools: {},
   },
 };
+
+// ---------------------------------------------------------------------------
+// Roles shipped by selected layers (MCP-LROLE-4..6). Read at load from the manifests next to this file: the
+// vendored `.claude/stack/<layer>/layer.json` files of a consumer (the layers its `# layers:` line records),
+// every layer of `stack/` in this repository's source tree. A layer role is a ROLE_TOOL_MATRIX entry like a
+// core role's: the read tools, plus the write tools its manifest declares (`like` / `add` / `remove`), each
+// with the narrowing the core roles apply to it, so every check above and below covers it with no special case.
+// An unreadable or invalid manifest fails this module's load, naming the layer: a server must not start with a
+// role set that silently lost a layer's roles.
+// ---------------------------------------------------------------------------
+const LAYER_ROLES = (function loadLayerRoles() {
+  const coreRoleKeys = Object.keys(ROLE_TOOL_MATRIX);
+  const coreMatrix = {};
+  for (const r of coreRoleKeys) coreMatrix[r] = Object.keys(ROLE_TOOL_MATRIX[r].tools);
+  let entries;
+  try {
+    entries = layerRoles.rolesAt(path.resolve(__dirname, '..', '..'), () => ({
+      matrix: coreMatrix,
+      architectOnlyTools: ARCHITECT_ONLY_TOOLS,
+      readTools: READ_TOOLS,
+      registered: null, // tool modules cannot be listed here (they require this file); the preflight and the consistency checks do
+    }));
+  } catch (e) {
+    throw new Error(`mcp-gitlab misconfiguration: the layer role manifests cannot be read, so the role set is unknown: ${e.message}`);
+  }
+  for (const e of entries) {
+    const tools = {};
+    for (const tool of layerRoles.declaredWriteTools(e.tools, coreMatrix, READ_TOOLS)) {
+      // The narrowing of the base role first, then of the first core role that holds the tool (an added tool).
+      const holders = (e.tools && e.tools.like ? [e.tools.like] : []).concat(coreRoleKeys);
+      const holder = holders.find((r) => Object.prototype.hasOwnProperty.call(ROLE_TOOL_MATRIX[r].tools, tool));
+      if (holder === undefined) {
+        // Fail closed: a tool no core role holds is neither read, Architect-only nor reachable by any role, so
+        // granting it (unnarrowed) would mask the consistency check that flags exactly that tool.
+        throw new Error(`mcp-gitlab misconfiguration: layer role "${e.name}" declares "${tool}", which no core role holds`);
+      }
+      tools[tool] = ROLE_TOOL_MATRIX[holder].tools[tool];
+    }
+    ROLE_TOOL_MATRIX[e.name] = { reads: true, tools, layer: e.layer };
+    ROLES.push(e.name);
+  }
+  return entries.map((e) => ({ name: e.name, layer: e.layer }));
+})();
 
 // Named tool names for the "what you should have called instead" half of a
 // refusal (see the file header's "Design notes" bullet). `status_transition`
@@ -2457,6 +2567,14 @@ function checkToolPermission(role, tool, args, context) {
  * exercises the call path itself rather than inferring something about it
  * from source text.
  */
+/** " (held by layer role x, y)" when a layer role's declared set holds `tool`, else "" (MCP-LROLE-7). */
+function layerRoleHoldersNote(tool, roleToolMatrix) {
+  const holders = Object.keys(roleToolMatrix).filter(
+    (r) => roleToolMatrix[r].layer && Object.prototype.hasOwnProperty.call(roleToolMatrix[r].tools || {}, tool),
+  );
+  return holders.length === 0 ? '' : ` (held by layer role ${holders.join(', ')})`;
+}
+
 function checkArchitectOnlyToolsConsistency(options) {
   const opts = options || {};
   const toolNames = Array.isArray(opts.toolNames) ? opts.toolNames : [];
@@ -2476,7 +2594,8 @@ function checkArchitectOnlyToolsConsistency(options) {
   for (const tool of architectOnlyTools) {
     if (reachableByNonArchitect.has(tool)) {
       violations.push(
-        `"${tool}" is listed in ARCHITECT_ONLY_TOOLS but is reachable by a non-Architect role (via READ_TOOLS or a role's own matrix entry)`,
+        `"${tool}" is listed in ARCHITECT_ONLY_TOOLS but is reachable by a non-Architect role (via READ_TOOLS or a role's own matrix entry)` +
+          layerRoleHoldersNote(tool, roleToolMatrix),
       );
     }
   }
@@ -2556,7 +2675,7 @@ function checkToolModulesRegistered(options) {
     return refuse(
       'tool-modules-registered',
       `named in policy.cjs (READ_TOOLS/ARCHITECT_ONLY_TOOLS/ROLE_TOOL_MATRIX) but no registered tools/*.cjs ` +
-        `module exports this name: ${missing.join(', ')}`,
+        `module exports this name: ${missing.map((t) => t + layerRoleHoldersNote(t, roleToolMatrix)).join(', ')}`,
       { missing },
     );
   }
@@ -2608,7 +2727,7 @@ function main() {
     case 'work-item-type':
       return printJson(validateWorkItemType(rest[0]));
     case 'kind':
-      return printJson(validateKind(rest[0]));
+      return printJson(validateKind(rest[0], rest[1]));
     case 'estimate-seconds':
       return printJson(validateEstimateSeconds(Number(rest[0])));
     case 'model':
@@ -2766,6 +2885,13 @@ module.exports = {
   WORK_ITEM_TYPES,
   validateWorkItemType,
   KIND_VALUES,
+  KIND_DECLARED_IN,
+  layerKinds,
+  acceptedKinds,
+  effectiveKind,
+  effectiveKindOfLabel,
+  kindRefusalText,
+  kindParamDescription,
   validateKind,
   validateEstimateSeconds,
   MODEL_FAMILIES,
@@ -2808,6 +2934,7 @@ module.exports = {
   DISPATCHABLE_TASK_STATUSES,
   isDispatchableTaskStatus,
   ROLES,
+  LAYER_ROLES,
   FULL_ACCESS_ROLES,
   READ_TOOLS,
   ARCHITECT_ONLY_TOOLS,

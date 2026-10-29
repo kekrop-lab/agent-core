@@ -6,8 +6,9 @@
 
 ### VEN-PROV-2 — provision-identities creates the missing user, membership and token per role and is idempotent per user
 - **kind:** req
+- **depends:** MCP-LROLE-12
 
-`GITLAB_ADMIN_TOKEN=<admin-pat> tooling/provision-identities.sh --project <id-or-encoded-path> --host <base-url> [--dry-run]` reads the per-role table from `project_params.md` section 7 and creates what is missing: a GitLab user, its project membership, and a personal access token written to `.claude/secrets/gitlab/<role>.pat`.
+`GITLAB_ADMIN_TOKEN=<admin-pat> tooling/provision-identities.sh --project <id-or-encoded-path> --host <base-url> [--dry-run]` reads the per-role table from `project_params.md` section 7 (one row per role of the project's role set, layer roles included, MCP-LROLE-12) and creates what is missing: a GitLab user, its project membership, and a personal access token written to `.claude/secrets/gitlab/<role>.pat`.
 A user whose `.pat` file is missing gets a fresh token (a token is shown once and never read back); a user whose `.pat` exists is left untouched. Before writing the first token it refuses unless `/.claude/secrets/` is git-ignored.
 
 ### VEN-PROV-9 — provision-identities computes the token expiry date portably, with no extra package

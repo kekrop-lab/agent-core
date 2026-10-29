@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Class oracle (agent-core Task #762, Issue #760): every project-owned file bootstrap.sh seeds into
 # a consumer must be classified project-owned by tooling/instructions-drift.sh (is_project_owned()),

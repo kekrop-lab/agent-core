@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Table-driven oracle for agent-core Task #622 (Issue #619's Proposal 2):
 # proves the vendored OUTPUT bootstrap.sh actually writes still parses as

@@ -15,8 +15,9 @@ Registering the server tells Claude Code the launch command and its environment;
 Each entry is derived from the role list the target's own vendored `.claude/tooling/mcp-gitlab/policy.cjs` exports as `ROLES`, never from a second hand-typed list. It launches the consumer's own vendored `.claude/tooling/mcp-gitlab/supervisor.cjs` (`--mcp-server-path` overrides this for a newly created entry only), which launches `server.cjs` next to it.
 Why: a hand-copied entry can point at agent-core's own source-tree path instead of the consumer's vendored one.
 
-### MCP-REG-4 — bootstrap.sh writes an entry for all seven roles whether or not the project dispatches them
+### MCP-REG-4 — bootstrap.sh writes an entry for every role of the project's role set whether or not the project dispatches them
 - **kind:** req
+- **depends:** MCP-LROLE-4
 
 An entry for a role the project never dispatches sits unused: no session's `tools:` frontmatter grants its tools, and no PAT file for it needs to exist. Which roles a project dispatches is the project's own routing choice and is not read by this step.
 

@@ -119,6 +119,28 @@ try {
   }
 } catch (e) { /* no manifest: nothing is vendored */ }
 
+// A role a stack layer ships lands in a consumer at the path a core role's files do
+// (.claude/skills/<role>/SKILL.md, .claude/agents/<role>.md, .claude/templates/project_patterns/<role>.md),
+// while its source sits in the layer: a reference to the installed path resolves to the layer source.
+// Read inline, not through tooling/layer-roles.cjs: this script is run from copies by its own oracle, and
+// the manifests are validated by the size-budget and install paths; a malformed one is skipped here.
+const layerRoleSource = new Map();
+for (const f of allFiles.filter((p) => /^stack\/[^/]+\/layer\.json$/.test(p))) {
+  const layer = path.posix.dirname(f);
+  let roles = [];
+  try { roles = JSON.parse(fs.readFileSync(path.join(REPO, f), 'utf8')).roles || []; } catch (e) { continue; }
+  if (!Array.isArray(roles)) continue;
+  for (const r of roles) {
+    if (!r || typeof r.name !== 'string') continue;
+    const dests = {
+      skill: `.claude/skills/${r.name}/SKILL.md`,
+      agent: `.claude/agents/${r.name}.md`,
+      patterns: `.claude/templates/project_patterns/${r.name}.md`,
+    };
+    for (const k of Object.keys(dests)) if (typeof r[k] === 'string') layerRoleSource.set(dests[k], `${layer}/${r[k]}`);
+  }
+}
+
 // --- anchors ---------------------------------------------------------------
 const anchorCache = new Map();
 const lineCache = new Map();
@@ -174,6 +196,7 @@ function resolveFile(token, fromRel) {
     add('core/' + p);
     if (p.startsWith('tooling/') || p.startsWith('stack/')) add(p);
     if (p.startsWith('commands/')) add('tooling/' + p);
+    if (layerRoleSource.has(t)) add(layerRoleSource.get(t));
     // Project-owned file (not in the manifest): the literal path is the source.
     if (fileSet.has(t) && !vendored.has(t)) out.add(t);
     return [...out];
@@ -222,7 +245,8 @@ function consumerOrLocal(p, shipped) {
 }
 function dirExists(p) {
   const t = p.replace(/^\.claude\//, '');
-  return dirSet.has(p) || (p.startsWith('.claude/') && (dirSet.has('core/' + t) || dirSet.has(t) || dirSet.has('tooling/' + t)));
+  return dirSet.has(p) || (p.startsWith('.claude/') && (dirSet.has('core/' + t) || dirSet.has(t) || dirSet.has('tooling/' + t) ||
+    [...layerRoleSource.keys()].some((k) => k.startsWith(p + '/'))));
 }
 function pathResolves(p, rel) {
   if (p.startsWith('.claude/')) return resolveFile(p, rel).length > 0 || dirExists(p);

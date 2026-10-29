@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Table-driven oracle for agent-core Task #652's item 4: proves, against the
 # REAL bootstrap.sh (never a reimplementation of its own vendoring/prune

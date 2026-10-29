@@ -45,6 +45,8 @@ const GIT_CONFIG_TIMEOUT_MS = 5000;
  * entries. Returns `[]` when the heading is absent or nothing parses as a real
  * identity — the caller treats that as a data-source failure and fails open.
  */
+// No list of role names lives here or in the two guards that read this table: a role's identity is whatever
+// row the project's section 7 holds for it, so a layer role is accepted exactly like a core role (MCP-LROLE-14).
 function parseIdentityTable(text) {
   const headingMatch = /^##\s+7\./m.exec(text);
   if (!headingMatch) return [];

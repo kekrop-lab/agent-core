@@ -1,0 +1,59 @@
+// ui-web-config.cjs — the web layer's project config reader, shared by the other ui-web scripts
+// (fact UI-WEB-3). Not a command: it is required, never run.
+//
+// Config file `.claude/ui-web.json`, all keys optional:
+//   style      directory of the style layer (CSS the Designer owns)     default "design/style"
+//   tokens     directory of the design token sources (*.json)           default "design/tokens"
+//   baselines  directory of the screenshot baselines                    default "design/screenshots"
+//   viewport   "<width>x<height>" in whole pixels, every screenshot     default "1280x800"
+// Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
+// the wrong type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { normalizeRel } = require('../../ui/tooling/ui-linkage.cjs');
+// The file helpers are shared with stack/ui-react-native, so they live in stack/ui; re-exported here.
+const { isInside, listFiles } = require('../../ui/tooling/ui-files.cjs');
+
+const CONFIG_REL = '.claude/ui-web.json';
+const PATH_KEYS = ['style', 'tokens', 'baselines'];
+const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
+
+class ConfigError extends Error {}
+
+function parseViewport(value, what) {
+  const m = typeof value === 'string' ? VIEWPORT_RE.exec(value) : null;
+  if (m === null) throw new ConfigError(`${what} must be "<width>x<height>" in whole pixels, got ${JSON.stringify(value)}`);
+  return { width: Number(m[1]), height: Number(m[2]) };
+}
+
+function loadConfig(root) {
+  const cfg = { style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', viewport: { width: 1280, height: 800 } };
+  const file = path.join(root, CONFIG_REL);
+  if (!fs.existsSync(file)) return cfg;
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new ConfigError(`config: ${CONFIG_REL} is unreadable: ${e.message}`);
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ConfigError(`config: ${CONFIG_REL} must be a JSON object`);
+  }
+  for (const key of Object.keys(raw)) {
+    if (PATH_KEYS.includes(key)) {
+      const r = normalizeRel(raw[key]);
+      if (r.error) throw new ConfigError(`config: key "${key}" ${r.error}, got ${JSON.stringify(raw[key])}`);
+      cfg[key] = r.path;
+    } else if (key === 'viewport') {
+      cfg.viewport = parseViewport(raw.viewport, 'config: key "viewport"');
+    } else {
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport'].join(', ')})`);
+    }
+  }
+  return cfg;
+}
+
+module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, isInside, listFiles };

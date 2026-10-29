@@ -16,7 +16,7 @@ The declared `installs` list must equal, as a set (order is irrelevant), the pac
 ### CI-REG-4 — Each registry entry declares the job's trigger as one canonical class
 - **kind:** req
 
-The declared `rules` must equal the class the checker derives from the job's own `rules:`/`when:` block (`rules_mismatch`). Classes: `mr` (every merge-request pipeline), `mr-always` (same, plus `when: always`), `manual` (`when: manual`, no `rules:`), `tag` (the vX.Y.Z tag rule), `tag-or-release-branch` (that tag rule or the chore/release-vX.Y.Z branch rule), `default` (no job-level `rules:`/`when:`).
+The declared `rules` must equal the class the checker derives from the job's own `rules:`/`when:` block (`rules_mismatch`). Classes: `mr` (every merge-request pipeline), `mr-always` (same, plus `when: always`), `manual` (`when: manual`, no `rules:`), `tag` (the vX.Y.Z tag rule), `tag-or-release-branch` (that tag rule or the chore/release-vX.Y.Z branch rule), `mr-tag-or-release-branch` (the merge-request rule plus both of those two rules, as the test jobs and `test-selection` declare), `default` (no job-level `rules:`/`when:`).
 
 ### CI-REG-5 — A job whose trigger shape has no class is reported, never guessed
 - **kind:** req

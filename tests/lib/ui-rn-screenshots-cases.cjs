@@ -1,0 +1,291 @@
+// tests/lib/ui-rn-screenshots-cases.cjs — the cases of tests/ui-rn-screenshots.test.sh (facts UI-RN-16, UI-RN-18..23,
+// UI-RN-34, UI-RN-41): `select` (which elements a run covers) and `compare` (samples, baselines and stories) of
+// stack/ui-react-native, run against throwaway git repositories and the browser-free renderer of
+// tests/lib/fake-rn-renderer.cjs. The comparison engine and the PNG reader are those of stack/ui that stack/ui-web
+// shares; their own cases are in tests/lib/ui-web-screenshots-cases.cjs. Node core only.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const fx = require('./ui-rn-fixture.cjs');
+
+const SCRIPT = path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-screenshots.cjs');
+const png = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
+const FAKE = path.join(__dirname, 'fake-rn-renderer.cjs');
+const SKIPPED = 'ui-rn-screenshots: skipped (no affected element)';
+const ALL = 'DS-BTN\nDS-CARD\nDS-LONE';
+
+function shots(root, args, env) { return run(SCRIPT, ['--root', root].concat(args), { env: Object.assign({}, process.env, env || {}) }); }
+const out = (r) => r.stdout.trim();
+
+// ---- UI-RN-21, UI-RN-22: select ---------------------------------------------------------------------------------
+function repoProject() {
+  const root = fx.project({ layer: false });
+  fx.git(root, 'init', '-q', '-b', 'main');
+  fx.commitAll(root, 'base');
+  fx.git(root, 'checkout', '-q', '-b', 'feature');
+  return root;
+}
+function change(root, rel, text) {
+  put(root, rel, text);
+  fx.commitAll(root, `change ${rel}`);
+}
+{
+  const root = repoProject();
+  eq('UI-RN-22 no change: the single skipped line', SKIPPED, out(shots(root, ['select', '--target', 'main'])));
+  eq('UI-RN-22 the skipped line exits 0', 0, shots(root, ['select', '--target', 'main']).status);
+  change(root, 'README.md', 'changed\n');
+  eq('UI-RN-22 a change outside every UI root is no element: skipped', SKIPPED, out(shots(root, ['select', '--target', 'main'])));
+  change(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
+  eq('UI-RN-21 a changed component selects the elements it declares, one ID per line', 'DS-CARD', out(shots(root, ['select', '--target', 'main'])));
+  change(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 2;\n');
+  eq('UI-RN-21 the closure over composition adds the elements of the composing component, in byte order', 'DS-BTN\nDS-CARD', out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const root = repoProject();
+  change(root, 'design/style/lone.styles.ts', 'export const x = { color: 1 };\n');
+  eq('UI-RN-21 a changed *.styles.ts file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const root = repoProject();
+  change(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View testID="DS-LONE@1" data-fake="9,9,9" />;\n');
+  eq('UI-RN-21 a changed *.sample.tsx file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const root = repoProject();
+  change(root, '.claude/ui-react-native.json', '{"viewport":"800x600"}\n');
+  eq('UI-RN-21 a changed React Native config selects every element', ALL, out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const withBaselines = () => {
+    const root = fx.project({ layer: false });
+    put(root, 'design/screenshots/DS-LONE/default.png', 'old');
+    put(root, 'design/screenshots/emulator/DS-LONE/default.png', 'old emulator');
+    fx.git(root, 'init', '-q', '-b', 'main');
+    fx.commitAll(root, 'base');
+    fx.git(root, 'checkout', '-q', '-b', 'feature');
+    return root;
+  };
+  const edited = withBaselines();
+  change(edited, 'design/screenshots/DS-LONE/default.png', 'new');
+  eq('UI-RN-21 an edited baseline selects its element though nothing else changed', 'DS-LONE', out(shots(edited, ['select', '--target', 'main'])));
+  const added = withBaselines();
+  change(added, 'design/screenshots/DS-BTN/hover.png', 'x');
+  eq('UI-RN-21 an added baseline selects its element', 'DS-BTN', out(shots(added, ['select', '--target', 'main'])));
+  const deleted = withBaselines();
+  fs.rmSync(path.join(deleted, 'design/screenshots/DS-LONE/default.png'));
+  fx.commitAll(deleted, 'delete');
+  eq('UI-RN-21 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
+  // UI-RN-41: the emulator baselines are the emulator leg's, and the emulator runs the full set only
+  const emulatorEdit = withBaselines();
+  change(emulatorEdit, 'design/screenshots/emulator/DS-LONE/default.png', 'new emulator');
+  eq('UI-RN-21 UI-RN-41 an edited emulator baseline selects nothing', SKIPPED, out(shots(emulatorEdit, ['select', '--target', 'main'])));
+  const emulatorAdd = withBaselines();
+  change(emulatorAdd, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
+  eq('UI-RN-21 UI-RN-41 an added emulator baseline selects nothing', SKIPPED, out(shots(emulatorAdd, ['select', '--target', 'main'])));
+  const both = withBaselines();
+  put(both, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
+  put(both, 'design/screenshots/DS-CARD/default.png', 'y');
+  fx.commitAll(both, 'both sets');
+  eq('UI-RN-21 UI-RN-41 with both sets changed only the react-native-web baseline selects', 'DS-CARD', out(shots(both, ['select', '--target', 'main'])));
+  const moved = withBaselines();
+  put(moved, '.claude/ui-react-native.json', { baselines: 'shots' });
+  fx.commitAll(moved, 'config');
+  eq('UI-RN-21 the baselines directory of the config decides which files count (the config change itself is a full run)', ALL, out(shots(moved, ['select', '--target', 'main'])));
+}
+for (const [label, rel, text] of [
+  ['a token change', 'design/tokens/t.json', '{"a":{"$value":"2","$type":"number"}}'],
+  ['a global base file', 'design/style/reset.styles.ts', 'export const reset = { x: 1 };\n'],
+  ['a style file no element lists', 'design/style/unlisted.styles.ts', 'export const x = { y: 1 };\n'],
+  ['a changed story file', 'src/btn/btn.stories.tsx', 'export default { changed: true };\n'],
+]) {
+  const root = repoProject();
+  change(root, rel, text);
+  eq(`UI-RN-21 UI-RN-24 ${label} is a full run: every element of the palette`, ALL, out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const root = repoProject();
+  eq('UI-RN-21 --full selects every element of the palette', ALL, out(shots(root, ['select', '--full'])));
+  const noGit = fx.project({ layer: false });
+  eq('UI-RN-21 --full needs no git history', ALL, out(shots(noGit, ['select', '--full'])));
+  const emptyPalette = tmp('ui-rn-empty');
+  put(emptyPalette, '.claude/ui-affected.json', { tokens: ['design/tokens'], roots: ['design/style'] });
+  eq('UI-RN-22 an empty palette is an empty set: skipped', SKIPPED, out(shots(emptyPalette, ['select', '--full'])));
+  eq('UI-RN-21 select needs --target or --full', 2, shots(root, ['select']).status);
+  eq('UI-RN-21 an unknown command is a usage error', 2, shots(root, ['review']).status);
+}
+
+// UI-RN-23: the affected config must cover the tokens and the style directories of the React Native config
+{
+  const cases = [
+    ['no affected config', null, 'tokens'],
+    ['tokens missing', { roots: ['design/style'] }, 'tokens'],
+    ['tokens entry too deep', { tokens: ['design/tokens/colors'], roots: ['design/style'] }, 'tokens'],
+    ['roots missing', { tokens: ['design/tokens'] }, 'roots'],
+    ['roots entry elsewhere', { tokens: ['design/tokens'], roots: ['design/styles'] }, 'roots'],
+  ];
+  for (const [label, conf, key] of cases) {
+    const root = fx.project({ layer: false });
+    fs.rmSync(path.join(root, '.claude/ui-affected.json'));
+    if (conf !== null) put(root, '.claude/ui-affected.json', conf);
+    for (const args of [['select', '--full'], ['select', '--target', 'main']]) {
+      const r = shots(root, args);
+      eq(`UI-RN-23 ${label} exits 2 (${args[1]})`, 2, r.status);
+      check(`UI-RN-23 ${label} names the key and the React Native config (${args[1]})`, r.stderr.includes(`key "${key}"`) && r.stderr.includes('.claude/ui-react-native.json') && r.stderr.trim().split('\n').length === 1, r.stderr);
+    }
+  }
+  const moved = fx.project({ layer: false });
+  put(moved, '.claude/ui-react-native.json', { style: 'assets/style', tokens: 'assets/tokens' });
+  eq('UI-RN-23 the directories come from the React Native config', 2, shots(moved, ['select', '--full']).status);
+  put(moved, '.claude/ui-affected.json', { tokens: ['assets/tokens'], roots: ['assets/style'] });
+  eq('UI-RN-23 covering the configured directories passes', ALL, out(shots(moved, ['select', '--full'])));
+}
+
+// Reuse, not a second implementation (UI-RN-20, UI-RN-21): the script is a profile over the engine shared with the web layer.
+{
+  const src = fs.readFileSync(SCRIPT, 'utf8');
+  check('UI-RN-20 the script is the shared engine of stack/ui with the React Native profile', src.includes("require('../../ui/tooling/ui-screenshots-core.cjs')") && src.split('\n').length < 40, src.split('\n').length);
+  const web = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots.cjs'), 'utf8');
+  check('UI-RN-20 the web script uses the same engine', web.includes("require('../../ui/tooling/ui-screenshots-core.cjs')"));
+  check('UI-RN-21 the layer holds no PNG reader, no selection and no linkage reader of its own', fs.readdirSync(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling')).every((f) => !/png|affected|linkage/.test(f)));
+}
+
+// ---- compare ---------------------------------------------------------------------------------------------------------
+function compareProject(sb) {
+  const root = fx.project({ layer: false });
+  fx.storybook(root, sb);
+  return root;
+}
+function allElements(root) {
+  const file = path.join(root, 'elements.txt');
+  fs.writeFileSync(file, 'DS-BTN\nDS-CARD\nDS-LONE\n');
+  return file;
+}
+function compare(root, args, env) {
+  return shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'result'), '--renderer', FAKE].concat(args || []), env);
+}
+function listing(dir) {
+  const files = [];
+  const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), r); else files.push(r); } };
+  if (fs.existsSync(dir)) walk(dir, '');
+  return files.sort().join(' ');
+}
+const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].subarray(0, 3)).join(',');
+const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'design/screenshots');
+
+{
+  const root = compareProject();
+  const first = compare(root, [], { UI_WEB_FAKE_LOG: path.join(root, 'fake.log') });
+  eq('UI-RN-20 no baseline: every state is a MISSING-BASELINE line, in byte order', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default', out(first));
+  eq('UI-RN-20 findings exit 1', 1, first.status);
+  eq('UI-RN-18 the proposed baselines are written to --out as <ID>/<state>.png', 'DS-BTN/default.png DS-BTN/hover.png DS-CARD/default.png DS-LONE/default.png stories/src/btn/btn.tsx/DS-BTN/default.png stories/src/btn/btn.tsx/DS-BTN/hover.png stories/src/card/card.tsx/DS-CARD/default.png', listing(path.join(root, 'result')));
+  eq('UI-RN-18 a proposed baseline is the rendering of its sample', '255,0,0', pixel(path.join(root, 'result/DS-BTN/default.png')));
+  eq('UI-RN-18 the baselines directory is untouched by the run', '', listing(path.join(root, 'design/screenshots')));
+  check('UI-RN-19 the renderer got the viewport of the React Native config', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').startsWith('viewport 640x480\n'), fs.readFileSync(path.join(root, 'fake.log'), 'utf8'));
+  check('UI-RN-19 the sample is found by its testID: the renderer was asked for each sample file', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').includes('sample btn-default.sample.tsx DS-BTN'));
+
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  const clean = compare(root);
+  eq('UI-RN-20 a clean run prints one OK line with the number of images compared: 4 samples, 3 stories', 'ui-rn-screenshots: OK (7 images)', out(clean));
+  eq('UI-RN-20 a clean run exits 0', 0, clean.status);
+}
+{
+  // UI-RN-41: the emulator baselines are not part of this set; neither read nor written
+  const root = compareProject();
+  put(root, 'design/screenshots/emulator/DS-BTN/default.png', 'not a png, and not the react-native-web set');
+  put(root, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
+  const r = compare(root);
+  eq('UI-RN-18 UI-RN-41 emulator baselines are not react-native-web baselines: every state is still missing', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default', out(r));
+  eq('UI-RN-41 the emulator baselines are untouched by the run', 'DS-BTN/default.png DS-BTN/hover.png', listing(path.join(root, 'design/screenshots/emulator')));
+}
+{
+  // STALE-BASELINE and MISMATCH
+  const root = compareProject();
+  compare(root);
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  put(root, 'design/samples/btn-hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="201,0,0" />;\n');
+  eq('UI-RN-20 a sample that differs from its baseline is STALE-BASELINE', 'STALE-BASELINE DS-BTN hover', out(compare(root)));
+  eq('UI-RN-18 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
+  eq('UI-RN-18 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'design/screenshots/DS-BTN/hover.png')));
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  eq('UI-RN-20 the component that no longer equals the new baseline is a MISMATCH', 'MISMATCH src/btn/btn.tsx DS-BTN hover', out(compare(root)));
+  fx.storybook(root, { 'btn--hover': { color: '201,0,0' } });
+  eq('UI-RN-20 a MISMATCH is cleared by changing the component', 'ui-rn-screenshots: OK (7 images)', out(compare(root)));
+}
+{
+  // MISSING-STORY and NO-ROOT, sorted together
+  const root = compareProject({ 'btn--hover': null });
+  compare(root);
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  eq('UI-RN-20 UI-RN-15 a state without a story of the component is MISSING-STORY', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(compare(root)));
+  fx.storybook(root, { 'btn--hover': null, 'card--default': { color: null } });
+  eq('UI-RN-19 a story page without the tagged element is NO-ROOT naming the story file, sorted with the missing story', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover\nNO-ROOT src/card/card.stories.tsx DS-CARD default', out(compare(root)));
+  fx.storybook(root, {});
+  put(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View data-fake="1,1,1" />;\n');
+  eq('UI-RN-19 a sample page without the tagged element is NO-ROOT naming the sample file', 'NO-ROOT design/samples/lone-default.sample.tsx DS-LONE default', out(compare(root)));
+  put(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View testID="DS-LONER" data-fake="1,1,1" />;\n');
+  eq('UI-RN-19 an ID that only starts with the element ID is another element', 'NO-ROOT design/samples/lone-default.sample.tsx DS-LONE default', out(compare(root)));
+}
+
+// UI-RN-18: no option writes into the baselines directory, and --out inside it is refused
+{
+  const root = compareProject();
+  for (const dir of ['design/screenshots', 'design/screenshots/DS-BTN', 'design/screenshots/emulator']) {
+    const r = shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, dir), '--renderer', FAKE]);
+    eq(`UI-RN-18 --out inside the baselines directory (${dir}) exits 2`, 2, r.status);
+    check(`UI-RN-18 the refusal names the baselines directory (${dir})`, r.stderr.includes('inside the baselines directory'), r.stderr);
+  }
+  eq('UI-RN-18 the refused run wrote nothing', '', listing(path.join(root, 'design/screenshots')));
+  const moved = compareProject();
+  put(moved, '.claude/ui-react-native.json', { baselines: 'shots', viewport: '640x480' });
+  eq('UI-RN-18 the baselines directory comes from the React Native config', 2, shots(moved, ['compare', '--elements', allElements(moved), '--out', path.join(moved, 'shots'), '--renderer', FAKE]).status);
+  const script = fs.readFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-screenshots-core.cjs'), 'utf8');
+  check('UI-RN-18 the engine has no option that names a baseline to write', !/--baseline|--update|--accept|--approve/.test(script));
+  eq('UI-RN-18 compare without --out is a usage error', 2, shots(root, ['compare', '--elements', allElements(root)]).status);
+}
+
+// UI-RN-34: --renderer is the only seam, and no environment variable selects a renderer
+{
+  const root = compareProject();
+  const noFlag = shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'result')], { UI_RN_RENDERER: FAKE, UI_WEB_RENDERER: FAKE, RENDERER: FAKE, UI_RN_FAKE_RENDERER: FAKE });
+  check('UI-RN-34 without the flag the real browser is used whatever the environment says: the run needs Playwright and fails or finds no stub', noFlag.status === 1 && /Playwright is not installed|browser cannot start/.test(noFlag.stderr), noFlag.stderr + noFlag.stdout);
+  const core = fs.readFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-screenshots-core.cjs'), 'utf8');
+  const layerSources = fs.readdirSync(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling')).map((f) => fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', f), 'utf8')).join('\n') + core;
+  check('UI-RN-34 no source of the layer reads an environment variable that names a renderer', !/process\.env\.[A-Z_]*RENDERER/.test(layerSources));
+  const rel = path.relative(root, FAKE);
+  const relative = run(SCRIPT, ['--root', root, 'compare', '--elements', allElements(root), '--out', path.join(root, 'result'), '--renderer', rel], { cwd: root });
+  eq('UI-RN-34 a relative --renderer path is resolved from the current directory', 1, relative.status);
+  check('UI-RN-34 and the module it names is the one loaded', relative.stdout.includes('MISSING-BASELINE DS-BTN default'), relative.stdout + relative.stderr);
+}
+
+// The sample stories (UI-RN-16, UI-RN-19): ui-rn-samples.cjs writes one story per sample, named after its path
+{
+  const root = fx.project({ layer: false });
+  const r = run(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-samples.cjs'), ['--root', root]);
+  eq('UI-RN-19 the samples command succeeds', 0, r.status);
+  eq('UI-RN-19 it reports the number of samples', 'ui-rn-samples: wrote .ui-rn-samples/samples.stories.tsx (4 samples)', r.stdout.trim());
+  const text = fs.readFileSync(path.join(root, '.ui-rn-samples/samples.stories.tsx'), 'utf8');
+  check('UI-RN-16 each sample is imported by a path relative to the generated directory and rendered without props', text.includes('import Sample0 from "../design/samples/btn-default.sample";') && text.includes('render: () => <Sample0 />'));
+  check('UI-RN-19 each story is named after the sample\'s repository path, which the renderer looks up', text.includes('name: "design/samples/btn-default.sample.tsx"') && text.includes('name: "design/samples/lone-default.sample.tsx"'));
+  eq('UI-RN-19 the output is the same every run', text, (() => { run(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-samples.cjs'), ['--root', root]); return fs.readFileSync(path.join(root, '.ui-rn-samples/samples.stories.tsx'), 'utf8'); })());
+  put(root, 'design/palette/DS-BAD.json', '{ nope');
+  eq('UI-RN-19 a malformed palette is not turned into stories', 2, run(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-samples.cjs'), ['--root', root]).status);
+}
+{
+  const { sampleStoryId } = require(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-renderer.cjs'));
+  const root = tmp('ui-rn-index');
+  put(root, 'sb/index.json', { v: 5, entries: {
+    'ui-rn-samples--sample0': { type: 'story', id: 'ui-rn-samples--sample0', name: 'design/samples/btn-default.sample.tsx', importPath: './.ui-rn-samples/samples.stories.tsx' },
+    'other--x': { type: 'story', id: 'other--x', name: 'design/samples/btn-default.sample.tsx', importPath: './src/x.stories.tsx' },
+  } });
+  eq('UI-RN-19 the renderer finds a sample story by name inside the generated file only', 'ui-rn-samples--sample0', sampleStoryId(path.join(root, 'sb'), 'design/samples/btn-default.sample.tsx'));
+  eq('UI-RN-19 a sample with no generated story is not found', null, sampleStoryId(path.join(root, 'sb'), 'design/samples/none.sample.tsx'));
+}
+
+finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines; an emulator baseline selects nothing) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

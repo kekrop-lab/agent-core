@@ -19,6 +19,11 @@
 #      ends in an early-exiting reader (grep -q, sed -q, head) as a condition
 #      or `!` operand. The scanner is itself mutation-checked on fixtures.
 #
+#   3. Tests sweep (Task #937, not a docs fact): the same defect class inside
+#      tests/*.test.sh that set pipefail -- a head / awk-exit / sed-q reader fed
+#      by a printf, echo, cat, tail or function stage (the CI flake of
+#      java-dependency-check.test.sh, exit 141). Mutation-checked on fixtures.
+#
 # Lives at the repository root, outside every vendored layer. Needs bash, git,
 # grep, awk, sed. CI job: tests-core (.gitlab-ci.yml).
 #
@@ -212,9 +217,100 @@ if [ -n "$(printf '%s' "$FINDINGS" | tr -d '[:space:]')" ]; then
 $FINDINGS"
 fi
 
+# ===== Tests sweep (Task #937): the same defect inside tests/*.test.sh ========
+# A test under pipefail died with exit 141 when `printf '%s' "$big" | head -c 400`
+# (and `printf ... | awk '... { exit }'`) closed the pipe before the writer was
+# done. TLS-20 does not reach tests/, so this leg scans every tests/*.test.sh
+# that sets pipefail for a pipeline whose early-exiting reader (head, awk with
+# exit, sed with q) is fed by a stage that can write more than one pipe write:
+# printf, echo, cat, tail, a function, a sed/awk program -- anything except
+# `grep` and `ls`. A grep/ls feeding `head` is left alone on purpose: those tests
+# match a fixed line in a file and the whole output is one small write, so there
+# is no write left to be cut off. Reads from a file (`awk ... exit file`) have no
+# writer at all and are never flagged. Bars inside single quotes and `||` are
+# not pipes; a first word that is no command (JSON fixture text) is skipped.
+scan_test_file() {
+  awk -v f="$1" '
+    /^[[:space:]]*#/ { next }
+    {
+      line = $0
+      out = ""; q = 0
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (c == "\047") q = !q
+        if (c == "|" && q) c = "\002"
+        out = out c
+      }
+      gsub(/\|\|/, "\001", out)
+      n = split(out, st, "|")
+      for (i = 2; i <= n; i++) {
+        if (st[i] !~ /^[[:space:]]*(head([[:space:]]|$)|awk[[:space:]].*exit|sed[[:space:]].*[;{}\/$0-9\047"[:space:]][qQ][0-9]*([;})`\047"[:space:]]|$))/) continue
+        prev = st[i - 1]
+        while (match(prev, /\$\(/)) prev = substr(prev, RSTART + RLENGTH)
+        sub(/^.*(;|&&)[[:space:]]*/, "", prev)
+        sub(/^.*\)[[:space:]]*\{[[:space:]]+/, "", prev)
+        sub(/^[[:space:]"{(]*((if|elif|while|until|then|do|!)[[:space:]]+)*/, "", prev)
+        sub(/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+/, "", prev)
+        split(prev, w, /[[:space:]]+/)
+        if (w[1] !~ /^[A-Za-z_.\/][A-Za-z0-9_.\/-]*$/) continue
+        if (w[1] == "grep" || w[1] == "ls") continue
+        printf "%s:%d: %s\n", f, NR, $0
+        break
+      }
+    }' "$1"
+}
+
+cat > "$WORK_DIR/tbad.sh" <<'FIX'
+set -euo pipefail
+fail "$1" "got: $(printf '%s' "$2" | head -c 400)"
+printf '%s\n' "$1" | awk '/^  rules:/ { on = 1; next } on && /^  [a-z]/ { exit } on { print }'
+x="$(job_body "$f" k | awk '/^  cache:/{on=1;next} on&&/^  [a-z]/{exit} on')"
+first_line() { printf '%s\n' "$1" | head -n 1; }
+v="$(sed -n 's/^V=\(.*\)$/\1/p' "$f" | head -1)"
+y="$(cat "$f" | sed -n '1{p;q}')"
+a="$(printf '%s\n' "$o" | sed 1q)"
+b="$(printf '%s\n' "$o" | sed '2q')"
+c="$(cat "$f" | sed '/x/q')"
+d="$(cat "$f" | sed -n '/x/{p;q}')"
+e="$(cat "$f" | sed '/x/Q')"
+g="$(cat "$f" | sed -n '3q5')"
+FIX
+cat > "$WORK_DIR/tgood.sh" <<'FIX'
+set -euo pipefail
+# printf '%s' "$2" | head -c 400
+fail "$1" "got: ${2:0:400}"
+printf '%s\n' "$1" | awk '/^  rules:/ && !done { on = 1; next } on && /^  [a-z]/ { on = 0; done = 1 } on { print }'
+x="$(awk '/^  cache:/{on=1;next} on&&/^  [a-z]/{exit} on' "$f")"
+first_line() { printf '%s\n' "$1" | sed -n 1p; }
+n="$(grep -n -F -x "$m" "$f" | head -1 | cut -d: -f1 || true)"
+l="$(grep -m1 -E 'a|b' "$f")"
+k="$(printf '%s\n' "$o" | grep -E 'a|b' | head -1)"
+r="$(printf x | tr 'a|b' 'c' || true)"
+s1="$(printf '%s\n' "$o" | sed -n 1p)"
+s2="$(printf '%s\n' "$o" | sed 's/q/x/')"
+s3="$(printf '%s\n' "$o" | sed -n '/q/p')"
+s4="$(printf '%s\n' "$o" | sed -n '/q$/p')"
+s5="$(printf '%s\n' "$o" | sed --quiet 's/^q/Q/p')"
+FIX
+assert_eq "tests-scanner/flags-bad-fixture" 12 "$(scan_test_file "$WORK_DIR/tbad.sh" | wc -l | tr -d ' ')"
+assert_eq "tests-scanner/passes-good-fixture" 0 "$(scan_test_file "$WORK_DIR/tgood.sh" | wc -l | tr -d ' ')"
+
+# This file is skipped: its fixtures above are deliberately the bad shape.
+TFINDINGS=""
+for f in tests/*.test.sh; do
+  [ "$f" = "tests/pipefail-early-reader.test.sh" ] && continue
+  grep -Eq '^[[:space:]]*set[[:space:]].*pipefail' "$f" || continue
+  TFINDINGS="$TFINDINGS$(scan_test_file "$f")
+"
+done
+if [ -n "$(printf '%s' "$TFINDINGS" | tr -d '[:space:]')" ]; then
+  fail "tests-sweep" "early-exiting reader fed by a multi-write stage in a pipefail test:
+$TFINDINGS"
+fi
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   printf 'FAILED: %d case(s)\n' "$FAIL_COUNT" >&2
   exit 1
 fi
-echo "OK: shipped layers accepted under a 100 KB list (apply.sh, sync-instructions.sh layer argument and previous-pin comparison), absent layer still refused, no early-exiting reader in a pipefail condition"
+echo "OK: shipped layers accepted under a 100 KB list (apply.sh, sync-instructions.sh layer argument and previous-pin comparison), absent layer still refused, no early-exiting reader in a pipefail condition, no early-exiting reader fed by a multi-write stage in a pipefail test"

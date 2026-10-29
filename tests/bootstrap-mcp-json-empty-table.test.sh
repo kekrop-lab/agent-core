@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # End-to-end oracle for Task #787: bootstrap.sh's step 6 (.mcp.json) must SKIP
 # with an explanation, and let the run finish with exit 0, when the target's

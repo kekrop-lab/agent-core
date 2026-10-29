@@ -1522,6 +1522,61 @@ async function main() {
     JSON.stringify(unknownKindRes),
   );
 
+  // ===== Case 9a3: VEN-KIND-10 — a layer kind is accepted only while its layer is selected ===
+  // The tools read the selected layers from the working directory they run in, so the case switches into
+  // a fixture project that records stack/ui and vendors its manifest, then into one that does not.
+  {
+    const mkLayerProject = (name, layersLine) => {
+      const dir = path.join(workDir, name);
+      fs.mkdirSync(path.join(dir, '.claude', 'stack', 'ui'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude', 'instructions.yml'), '# layers: ' + layersLine + '\n');
+      fs.writeFileSync(
+        path.join(dir, '.claude', 'stack', 'ui', 'layer.json'),
+        JSON.stringify({ kinds: [{ name: 'design', follows: 'feature', route: ['coder'] }] }),
+      );
+      return dir;
+    };
+    const selectedProject = mkLayerProject('layer-kind-selected', 'core,tooling,stack/ui');
+    const unselectedProject = mkLayerProject('layer-kind-unselected', 'core,tooling');
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(selectedProject);
+      const layerCreate = await workItemCreate.handler(validCreateArgs({ title: 'A design Task', kind: 'design' }));
+      assertTrue(
+        'VEN-KIND-10: create-layer-kind-ok',
+        layerCreate.isError === false && jsonOf(layerCreate).labels.kind === 'kind::design',
+        JSON.stringify(layerCreate),
+      );
+      const layerUpdate = await workItemUpdate.handler({ iid: created.iid, kind: 'design' });
+      assertTrue(
+        'VEN-KIND-10: update-layer-kind-ok',
+        layerUpdate.isError === false && jsonOf(layerUpdate).labels.kind === 'kind::design',
+        JSON.stringify(layerUpdate),
+      );
+      await workItemUpdate.handler({ iid: created.iid, kind: 'bug' });
+
+      process.chdir(unselectedProject);
+      const beforeLayerKind = items.size;
+      const layerCreateRefused = await workItemCreate.handler(validCreateArgs({ title: 'A design Task', kind: 'design' }));
+      assertTrue(
+        'VEN-KIND-10: create-layer-kind-refused-when-not-selected',
+        layerCreateRefused.isError === true &&
+          /core declaration/.test(textOf(layerCreateRefused)) &&
+          /layer\.json/.test(textOf(layerCreateRefused)) &&
+          items.size === beforeLayerKind,
+        JSON.stringify(layerCreateRefused),
+      );
+      const layerUpdateRefused = await workItemUpdate.handler({ iid: created.iid, kind: 'design' });
+      assertTrue(
+        'VEN-KIND-10: update-layer-kind-refused-when-not-selected',
+        layerUpdateRefused.isError === true && /core declaration/.test(textOf(layerUpdateRefused)),
+        JSON.stringify(layerUpdateRefused),
+      );
+    } finally {
+      process.chdir(originalCwd);
+    }
+  }
+
   // ===== Case 9b: status/repo/blocked are not accepted input on update ===
   const statusUpdateAttempt = await workItemUpdate.handler({ iid: created.iid, status: 'status::review' });
   assertTrue(
@@ -1872,7 +1927,7 @@ async function main() {
   const invalidKind = await workItemCreate.handler(validCreateArgs({ kind: 'not-a-real-kind' }));
   assertTrue(
     'create-invalid-kind-refused',
-    invalidKind.isError === true && /not in the portable kind:: set/.test(textOf(invalidKind)),
+    invalidKind.isError === true && /not an accepted kind:: value/.test(textOf(invalidKind)),
     JSON.stringify(invalidKind),
   );
 

@@ -21,13 +21,16 @@
 'use strict';
 
 const ctxLib = require('../../context.cjs');
+const policy = require('../../policy.cjs');
 const mergeGate = require('./merge-gate.cjs');
 const docFirst = require('./doc-first-gate.cjs');
 const { fetchAllPages } = require('./mr-support.cjs');
 
-const CHECKED_KINDS = ['kind::change', 'kind::feature'];
+// Core kinds checked early; a layer kind is judged by the core kind it follows (VEN-KIND-4).
+const CHECKED_KINDS = ['change', 'feature'];
 const REPORTED_RULES = [docFirst.RULE.changeFacts, docFirst.RULE.featureAddsFact, docFirst.RULE.factsFirst];
 const COULD_NOT_RUN_RULE = 'doc-first-check-not-run';
+const UNDECLARED_KIND_RULE = 'kind-declared';
 
 function couldNotRun(reason) {
   return [{ rule: COULD_NOT_RUN_RULE, reason: `the early doc-first check could not run: ${reason}` }];
@@ -48,7 +51,15 @@ function factIdsOf(result) {
  * entry. `labelTitles` are the Task's labels as the caller already read them.
  */
 async function docFirstWarnings({ client, projectId, iid, labelTitles }) {
-  if (!labelTitles.some((l) => CHECKED_KINDS.includes(l))) return [];
+  // A kind outside the accepted set cannot be judged; fail closed rather than read it as "not checked" (VEN-KIND-9).
+  const undeclared = labelTitles.find((l) => typeof l === 'string' && l.startsWith('kind::') && policy.effectiveKindOfLabel(l) === null);
+  if (undeclared) {
+    return [{
+      rule: UNDECLARED_KIND_RULE,
+      reason: `the early doc-first check could not run: ${policy.kindRefusalText(undeclared.slice('kind::'.length), policy.acceptedKinds())}`,
+    }];
+  }
+  if (!labelTitles.some((l) => CHECKED_KINDS.includes(policy.effectiveKindOfLabel(l)))) return [];
   try {
     const mrs = await fetchAllPages(client, ctxLib.projectPath(projectId, '/merge_requests'), { state: 'opened' });
     const prefix = `task/${iid}-`;

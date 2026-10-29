@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.18.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.18.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema.cjs — validation, rendering and parsing for the
  * `kekrop-task-report/1` execution report (#254), whose

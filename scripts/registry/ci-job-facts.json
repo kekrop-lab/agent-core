@@ -79,11 +79,24 @@
     "successSignature": "OK: no closing-keyword references found in $COMMIT_COUNT commit(s) in $RANGE — MR title/description was NOT scanned (--commit-channel-only given)"
   },
   {
+    "job": "test-selection",
+    "stage": ".pre",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr-tag-or-release-branch",
+    "command": [
+      "if [ -n \"$CI_MERGE_REQUEST_TARGET_BRANCH_NAME\" ]; then git fetch origin \"$CI_MERGE_REQUEST_TARGET_BRANCH_NAME\" || true; fi",
+      "sh scripts/ci-select-tests.sh --ci > test-selection.txt",
+      "cat test-selection.txt"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "tests-core",
     "stage": "verify",
     "image": "agent-core-ci:1",
     "installs": [],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
       "bash scripts/ci-run-test-group.sh tests-core scripts/ci-test-groups/core.list"
     ],
@@ -96,7 +109,7 @@
     "installs": [
       "coreutils"
     ],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
       "apk add --no-cache coreutils >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-core-coreutils scripts/ci-test-groups/coreutils.list"
@@ -110,7 +123,7 @@
     "installs": [
       "curl"
     ],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
       "apk add --no-cache curl >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-core-curl scripts/ci-test-groups/curl.list"
@@ -128,7 +141,7 @@
       "jq",
       "nodejs"
     ],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
       "apk add --no-cache bash coreutils git jq nodejs >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-alpine scripts/ci-test-groups/alpine.list"
@@ -140,9 +153,21 @@
     "stage": "verify",
     "image": "maven:3.9-eclipse-temurin-17",
     "installs": [],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
       "bash scripts/ci-run-test-group.sh tests-maven scripts/ci-test-groups/maven.list"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "tests-playwright",
+    "stage": "verify",
+    "image": "mcr.microsoft.com/playwright:v1.64.1-noble",
+    "installs": [],
+    "rules": "mr-tag-or-release-branch",
+    "command": [
+      "npm install --no-save --no-audit --no-fund playwright@1.64.1",
+      "bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list"
     ],
     "successSignature": null
   },
@@ -348,6 +373,17 @@
     "successSignature": null
   },
   {
+    "job": "check-ci-proven-tests",
+    "stage": "verify",
+    "image": "agent-core-ci:1",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "sh scripts/check-ci-proven-tests.sh"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "check-references",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -363,10 +399,10 @@
     "stage": "verify",
     "image": "maven:3.9-eclipse-temurin-17",
     "installs": [],
-    "rules": "mr",
+    "rules": "mr-tag-or-release-branch",
     "command": [
-      "bash tests/agent-layers-sync.test.sh"
+      "bash scripts/ci-run-test-group.sh agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list"
     ],
-    "successSignature": "OK: all agent-layers-sync.sh table-driven cases passed (absent/empty-list no-op, version resolved via dependency management never a pom.xml text grep, stale file removed on version bump, missing agent-layer zip is a named hard error while a sibling artifact still syncs, name collision with an agent-core stack/<name> layer refused before any resolution, --check red on drift and green in step and never writes, a REAL multi-module reactor resolves a dependency declared only in a non-last module, conflicting versions across two reactor modules is a named hard error citing both versions and modules, an artifact absent from every <dependency> at all is the named 'not a dependency of the build' hard error, resolution stays correct under a consumer's own .mvn/maven.config carrying -q and under forced -Dstyle.color=always, Maven producing no resolution data at all is its own distinct 'could not resolve dependencies' hard error never collapsed into 'not a dependency', a module with its own <build><directory> overridden to an absolute path OUTSIDE the reactor's own tree still resolves correctly with nothing leaked into that external directory, and every layer validation (agent-core Task #658) now runs against a REAL, ACTUALLY-STAMPED copy of the shared AgentLayerCheck.java -- the same program the producer's own build runs, never a second hand-ported bash re-implementation -- checked before any write in both sync and --check modes: full structural completeness (a role table naming a file the zip does not actually contain is a newly-rejected named hard error) AND the agent-core-min-version marker, satisfied at an equal consumer tag, satisfied and blocked respectively at a numeric-vs-lexical v2.10.0-vs-v2.9.0 pair proving the comparison stays numeric never lexical, a malformed marker missing its leading 'v', a manifest with no parsable '# tag:' line, a marker declared at/after the role table's own header row, a marker declared more than once, a version bump whose new marker the consumer no longer satisfies leaves the previously-synced directory completely untouched, --check itself goes red on a below-minimum tag and stays green once already in sync, ordinary prose merely mentioning the marker's own term is accepted as no marker at all, and a tight differently-spaced role-table header still marks the boundary so a marker declared after it is still rejected)"
+    "successSignature": null
   }
 ]

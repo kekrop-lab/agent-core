@@ -3,3 +3,11 @@ bash tests/bootstrap-docs-layer.test.sh
 bash tests/vendoring-bootstrap.test.sh
 bash tests/vendoring-sync-provision.test.sh
 bash tests/drift-seeded-project-files.test.sh
+bash tests/layer-roles-bootstrap.test.sh
+bash tests/layer-kinds.test.sh
+bash tests/ui-layer.test.sh
+bash tests/ui-designer-install.test.sh
+bash tests/layer-requires-bootstrap.test.sh
+bash tests/ui-web-layer.test.sh
+bash tests/ui-rn-layer.test.sh
+bash tests/ui-translator-layer.test.sh

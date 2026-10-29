@@ -8,13 +8,14 @@
 #
 # Runs, in order: the drift guard (SOURCE copy, as project_params.md §4 says),
 # check-task-numbers, check-ci-params-drift, check-script-api-facts-drift,
-# check-mcp-coverage-matrix-drift, check-core-budget, check-references, check-contract-coverage. Every check runs even
+# check-mcp-coverage-matrix-drift, check-core-budget, check-references, check-contract-coverage,
+# check-ci-proven-tests. Every check runs even
 # after an earlier failure, so one run lists all findings; no test suites here
 # (they stay in the MR pipeline).
 #
 # Usage: sh scripts/cheap-gate.sh   (any cwd; it moves to the repo root)
 # Exit : 0 when every check passed, 1 otherwise.
-# Clean-success signature (last line): cheap-gate: OK (8/8 checks passed)
+# Clean-success signature (last line): cheap-gate: OK (9/9 checks passed)
 # ---------------------------------------------------------------------------
 set -eu
 
@@ -52,6 +53,7 @@ run_check check-mcp-coverage-matrix-drift node scripts/check-mcp-coverage-matrix
 run_check check-core-budget node scripts/check-core-budget.cjs
 run_check check-references node scripts/check-references.cjs
 run_check check-contract-coverage node scripts/check-contract-coverage.cjs
+run_check check-ci-proven-tests sh scripts/check-ci-proven-tests.sh
 
 if [ "$FAILED" -eq 0 ]; then
   echo "cheap-gate: OK ($TOTAL/$TOTAL checks passed)"

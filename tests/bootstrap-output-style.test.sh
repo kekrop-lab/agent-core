@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ci-proven: real-bootstrap
 # ---------------------------------------------------------------------------
 # Oracle for agent-core Task #728 — the Architect core reaches the main session as an OUTPUT STYLE, and
 # bootstrap.sh wires that choice into a consumer's .claude/settings.json without ever overriding the

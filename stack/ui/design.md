@@ -1,0 +1,66 @@
+# UI Layer — Design-First Flow
+
+How a screen goes from requirements to implementation Tasks, and what the Architect and the Designer each do in it. The palette format is `palette.md`; the Designer's own rules are its role contract.
+
+<!-- id: flow -->
+## 1. The flow
+
+1. The screen's functional requirements are recorded as `docs/` facts by the Tech-Writer, like any feature.
+2. A Task of kind `design` goes to the Designer, who draws the mockup and the new or changed palette elements against those facts and iterates with the user through the merge request and the artifact.
+3. Approval is the closing of the design Task. The design directory then holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup.
+4. Only then are the implementation Tasks cut.
+
+A feature is always an Issue; the design Task is one of its Tasks. A purely visual change of an existing element (restyling only; no change of states, events, text slots or screen behaviour) needs no facts and no implementation Tasks: it is a design Task alone.
+
+<!-- id: routing -->
+## 2. Routing a design Task (Architect)
+
+* Label it `kind::design`; the route is Designer, then Reviewer. It has no Tech-Writer stage: the facts it draws against are written before it exists, and the Task itself adds and edits no fact.
+* Name the facts it draws against in the Task. A design Task whose work needs a new or changed fact is not a design Task: write the fact first.
+* The files of a design Task (mockup, screenshots, estimate, palette and style files) are never listed as assets of a fact.
+* Baselines change only in a design Task; the Designer fetches them from the CI job artifact and commits them.
+
+<!-- id: cutting -->
+## 3. Cutting implementation Tasks (Architect)
+
+After the design Task is closed, run `ui-estimate.cjs` on the approved mockup (or read the committed output) and cut from its groups:
+
+| estimate group | Task |
+|---|---|
+| new and extended palette elements | palette element work, to the Designer |
+| components | the Coder |
+| translations | the Translator, where the project has one |
+| wiring and screens | the Coder, from the mockup's layout |
+| tests | QA |
+
+The Designer cuts nothing. A layout the mockup does not show is a question to the Architect, not a Coder decision.
+
+<!-- id: mockup -->
+## 4. The Designer's tools and config (Designer)
+
+* Palette impact estimate: `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json]`. Pseudo-locale toggle: copy `.claude/stack/ui/tooling/ui-pseudo-locale.js` into the mockup folder and include it with `<script src="ui-pseudo-locale.js"></script>`. Linkage check: `node .claude/stack/ui/tooling/ui-linkage.cjs check`.
+* The write boundary reads `.claude/ui-design.json`, every key optional; an absent file means the defaults. The palette directory is read from `.claude/ui-linkage.json` and is writable too.
+
+| key | type | default | meaning |
+|---|---|---|---|
+| `styleLayer` | array of strings | none | repo-relative files or directories of the style layer |
+| `designDir` | string | `design` | repo-relative directory of mockups, estimates and baselines |
+
+An unreadable file, an unknown key or a value of the wrong type makes the hook refuse every write.
+
+<!-- id: review-diff -->
+## 5. Reviewing a design merge request (Reviewer)
+
+The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own. Go through every item.
+
+1. **Write set.** The hook does not judge a write made by a shell command, so the diff is the check: every path the merge request touches lies inside the Designer's allowed write set, that is the style layer and the design directory from `.claude/ui-design.json` and the palette directory from `.claude/ui-linkage.json` (defaults in section 4). A path outside that set is a finding, whatever it contains.
+2. **State matrix.** The mockup shows the state matrix complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project. A missing cell is a failed item.
+3. **Tokens.** Every colour, size, spacing and font in a style is a design token; a raw value is a failed item.
+4. **Accessibility.** Check each accessibility rule in every state of the state matrix, not in one state or one palette only: contrast meets WCAG AA in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it. A rule that fails in any state or palette is a failed item.
+5. **Element tags.** Every mockup element that is an instance of a palette element carries `data-ds`.
+6. **Estimate.** The output of `ui-estimate.cjs` for the mockup is committed in the design directory and is current: it was produced from the mockup as it stands in the diff.
+7. **Screen coverage.** The mockup covers every screen fact the Task names.
+8. **Version linkage.** Each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`) in the merge request.
+9. **Baselines.** A baseline screenshot changes only in the design Task, and the changed files are the ones the CI job published as its job artifact, not a screenshot rendered on the Designer's machine. A baseline changed in a Task of another kind, or differing from the artifact, is a failed item.
+
+A failed item is an ordinary inline finding of the merge request, reported and cleared like any other review finding.

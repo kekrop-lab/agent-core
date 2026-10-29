@@ -1,0 +1,53 @@
+# ui-react-native-screenshots / ui-react-native-screenshots-release — this layer's pixel screenshot checks through react-native-web
+# (facts UI-RN-18..23, UI-RN-25..27). Both jobs run the one script
+# .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh, which
+#   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
+#      element)": no Storybook build, no browser;
+#   2. otherwise installs the Playwright, Storybook and react-native-web versions of the table in
+#      .claude/stack/ui-react-native/README.md into the job's workspace, writes the sample stories, builds
+#      Storybook with the command of UI_RN_STORYBOOK_BUILD, and runs `compare`.
+# Both publish the output directory (ui-react-native-screenshots/) as an artifact whether the job passes or fails: it holds
+# the proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
+# or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
+# nothing pushes them. No emulator is involved in these jobs.
+#
+# - ui-rn-screenshots: merge-request pipelines only; covers the elements of the components ui-affected.cjs
+#   selects plus the elements whose own files changed (a full run when the change cannot be limited).
+# - ui-rn-screenshots-release: the full react-native-web set on a push to the release branch
+#   (chore/release-vX.Y.Z) and on the release tag (vX.Y.Z); never on a merge request or a task branch, and
+#   independent of the emulator job (ci/ui-rn-emulator.yml), which may be skipped. Not interruptible.
+#
+# One image for both: UI_RN_IMAGE, whose default is the official Playwright image of the version in the table,
+# with an exact tag. A baseline is valid only for the image that rendered it, so a consumer that changes
+# UI_RN_IMAGE sets it in BOTH hooks (`.ui-react-native-screenshots-project` and `.ui-react-native-screenshots-release-project`), and
+# the baselines are then stale until the Designer commits the proposed ones. The image must carry git and Node.
+# The versions below repeat the table and tests/ui-rn-ci.test.sh keeps them equal. Extends order: defaults
+# first, hook last, so a value set in the hook wins.
+.ui-react-native-screenshots-defaults:
+  image: $UI_RN_IMAGE
+  variables:
+    UI_RN_IMAGE: "mcr.microsoft.com/playwright:v1.64.1-noble"
+    UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
+  artifacts:
+    when: always
+    expire_in: "14 days"
+    paths:
+      - ui-rn-screenshots/
+
+ui-react-native-screenshots:
+  extends: [.ui-react-native-screenshots-defaults, .ui-react-native-screenshots-project]
+  stage: verify
+  interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh mr
+
+ui-react-native-screenshots-release:
+  extends: [.ui-react-native-screenshots-defaults, .ui-react-native-screenshots-release-project]
+  stage: verify
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh full

@@ -440,7 +440,7 @@ module.exports = {
     properties: {
       type: { type: 'string', description: 'Work-item type: "Issue" or "Task".' },
       title: { type: 'string' },
-      kind: { type: 'string', description: 'One of the portable kind:: values (chore/feature/bug/change).' },
+      kind: { type: 'string', description: policy.kindParamDescription() },
       status: { type: 'string', description: 'The entry status:: (Task) or issue:: (Issue) label of that type\'s own graph.' },
       dependsOn: {
         type: 'array',

@@ -1,0 +1,34 @@
+{
+  "roles": [
+    {
+      "name": "designer",
+      "skill": "roles/designer/SKILL.md",
+      "agent": "roles/designer/agent.md",
+      "patterns": "roles/designer/patterns.md",
+      "hook": "hooks/designer-write-boundary.cjs",
+      "tools": { "like": "tech-writer" }
+    },
+    {
+      "name": "translator",
+      "skill": "roles/translator/SKILL.md",
+      "agent": "roles/translator/agent.md",
+      "patterns": "roles/translator/patterns.md",
+      "hook": "tooling/ui-translator-guard.cjs",
+      "tools": { "like": "tech-writer" }
+    }
+  ],
+  "kinds": [
+    {
+      "name": "design",
+      "description": "UI design work: a mockup, palette elements and the style layer, drawn by the Designer",
+      "follows": "chore",
+      "route": ["designer", "reviewer"]
+    },
+    {
+      "name": "translation",
+      "follows": "chore",
+      "route": ["translator", "reviewer"],
+      "description": "Interface text in the locale files: keys, terminology, plural forms; adds no fact"
+    }
+  ]
+}

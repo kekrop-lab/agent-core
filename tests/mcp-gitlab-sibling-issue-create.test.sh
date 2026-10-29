@@ -544,7 +544,7 @@ async function main() {
   const invalidKind = await tool.handler(baseArgs({ targetPath: MISSING_PATH, kind: 'not-a-real-kind' }));
   assertTrue(
     'invalid-kind-refused-before-network',
-    invalidKind.isError === true && /not in the portable kind:: set/.test(textOf(invalidKind)),
+    invalidKind.isError === true && /not an accepted kind:: value/.test(textOf(invalidKind)),
     JSON.stringify(invalidKind),
   );
 
@@ -705,6 +705,46 @@ async function main() {
         'the rendered body must carry no language header at all — english-only, per this tool\'s own scope',
       );
     }
+  }
+
+  // ===== Case 14 (VEN-KIND-10): a layer kind of the CALLING project's selected layers is accepted, and the
+  // target must already carry its kind:: label — the tool never creates a label in the target.
+  const layerDir = path.join(workDir, 'layer-kind-project');
+  fs.mkdirSync(path.join(layerDir, '.claude', 'stack', 'ui'), { recursive: true });
+  fs.writeFileSync(path.join(layerDir, '.claude', 'instructions.yml'), '# layers: core,tooling,stack/ui\n');
+  fs.writeFileSync(
+    path.join(layerDir, '.claude', 'stack', 'ui', 'layer.json'),
+    JSON.stringify({ kinds: [{ name: 'design', follows: 'feature', route: ['coder'] }] }),
+  );
+  const startCwd = process.cwd();
+  try {
+    process.chdir(layerDir);
+    const itemsBefore = PROJECT_BY_ID[PROJECTS[GOOD_PATH].id].items.size;
+    const noLabel = await tool.handler(baseArgs({ kind: 'design', title: 'Design the card', english: 'A design Issue for the card.' }));
+    assertTrue(
+      'VEN-KIND-10: layer-kind-refused-without-target-label',
+      noLabel.isError === true &&
+        /"rule":"target-kind-label"/.test(textOf(noLabel)) &&
+        /kind::design/.test(textOf(noLabel)) &&
+        PROJECT_BY_ID[PROJECTS[GOOD_PATH].id].items.size === itemsBefore,
+      JSON.stringify(noLabel),
+    );
+    PROJECTS[GOOD_PATH].labels.push('kind::design');
+    const withLabel = await tool.handler(baseArgs({ kind: 'design', title: 'Design the card', english: 'A design Issue for the card.' }));
+    assertTrue(
+      'VEN-KIND-10: layer-kind-accepted-with-target-label',
+      withLabel.isError === false && jsonOf(withLabel).kind === 'kind::design',
+      JSON.stringify(withLabel),
+    );
+    process.chdir(workDir);
+    const notSelected = await tool.handler(baseArgs({ kind: 'design', title: 'Design the card', english: 'A design Issue for the card.' }));
+    assertTrue(
+      'VEN-KIND-10: layer-kind-refused-when-layer-not-selected',
+      notSelected.isError === true && /core declaration/.test(textOf(notSelected)),
+      JSON.stringify(notSelected),
+    );
+  } finally {
+    process.chdir(startCwd);
   }
 
   server.close();

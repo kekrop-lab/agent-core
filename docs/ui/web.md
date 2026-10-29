@@ -1,0 +1,173 @@
+### UI-WEB-1 — The `stack/ui-web` layer holds the web specifics of the UI design process
+- **kind:** info
+- **depends:** UI-LAY-1
+
+It sits on top of `stack/ui` and adds only what depends on the web: CSS as the style layer, design tokens, a lint that bans raw values, Storybook for the coder palette, pixel screenshot checks, and the headless browser the Designer renders with.
+Everything stack-neutral (the palette format, the linkage, the affected-component selection, the mockup tools, the locale check) stays in `stack/ui` and is used as it is.
+
+### UI-WEB-2 — The layer requires `stack/ui` through its manifest
+- **kind:** req
+- **depends:** UI-WEB-1, VEN-LREQ-1, VEN-LREQ-3, VEN-LREQ-4, VEN-LREQ-6
+
+`stack/ui-web/layer.json` has the top-level key `requires` with the single entry `stack/ui`. Selecting `stack/ui-web` therefore selects `stack/ui`, announced on one line, and a selection that keeps `stack/ui-web` and drops `stack/ui` is refused.
+The layer ships no role, so its manifest has no `roles` key.
+
+### UI-WEB-3 — The config is `.claude/ui-web.json` with four optional keys
+- **kind:** req
+- **depends:** UI-WEB-1
+
+`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `baselines` is the directory of the screenshot baselines (default `design/screenshots`); `viewport` is `<width>x<height>` in whole pixels, the size of the browser window every screenshot is taken in (default `1280x800`).
+Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type or shape is a usage error: exit 2 with one message naming the key.
+
+### UI-WEB-4 — The style layer is CSS that the Designer owns, and a component renders its markup and classes
+- **kind:** info
+- **depends:** UI-LAY-2, UI-PAL-9, UI-WEB-3, UI-WEB-13
+
+The `styles` pointers of an element spec (UI-PAL-9) name `.css` files inside the `style` directory, and a sample is an HTML file that uses them.
+The Designer writes the CSS; the Coder writes the component, which renders the markup and the class names the Designer's samples use and carries no CSS of its own. The lint of UI-WEB-13 applies to both, so a component can reach a colour or a size only through a token.
+
+### UI-WEB-5 — Design tokens are JSON files in the W3C design token format under the `tokens` directory
+- **kind:** req
+- **depends:** UI-WEB-3
+
+Every `*.json` file under `tokens` (nested directories included) is a token source in the design token format (`$value`, `$type`, groups by nesting); together they are one token set. The tokens are the only place a colour, size, duration or font of the design is written down as a value.
+A token's name is the names along its path in the groups, lowercase `[a-z0-9]` segments joined with `-`; two tokens with one name are an error of the build.
+
+### UI-WEB-6 — Style Dictionary builds the token set into one CSS file of custom properties
+- **kind:** req
+- **depends:** UI-WEB-5
+
+The build writes `<style>/tokens.css`: one rule on `:root` holding one custom property `--<token name>` per token, in token-name order, so the same sources give the same bytes. A token that refers to another keeps the reference as `var(--<other name>)`.
+The build needs no network and is run by `node .claude/stack/ui-web/tooling/ui-web-tokens.cjs build`, which exits 1 when a source is invalid and 2 on a usage error.
+
+### UI-WEB-7 — `tokens.css` is committed, and CI fails when it differs from a fresh build
+- **kind:** req
+- **depends:** UI-WEB-6, UI-MCK-2
+
+The generated file stays in the repository, because a mockup opens from `file://` with no build step. `ui-web-tokens.cjs check` builds the set again and fails with exit 1 and one line naming the file when the committed bytes differ or the file is absent, and prints `ui-web-tokens: OK (<N> tokens)` otherwise.
+Nobody edits `tokens.css` by hand: a change is made in the sources and rebuilt.
+
+### UI-WEB-8 — A token is used in CSS as `var(--<token name>)`, and a name the style layer does not define is rejected
+- **kind:** req
+- **depends:** UI-WEB-6
+
+The reference form is `var(--color-brand-primary)` for the token `color.brand.primary`. A `var()` naming a custom property that neither `tokens.css` nor a style layer file defines is a lint failure, so a mistyped token name cannot pass as a fallback to the browser's initial value.
+A fallback in `var(--name, ...)` is allowed only when it is itself a token reference.
+
+### UI-WEB-9 — A colour literal is a raw value
+- **kind:** req
+- **depends:** UI-WEB-8, UI-WEB-5
+
+A hexadecimal colour, a colour function (`rgb`, `rgba`, `hsl`, `hsla`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color`, `color-mix`, `light-dark`) and a colour keyword other than `transparent` and `currentColor` are raw values in a declaration; the lint rejects each.
+A colour that the design needs is a token (UI-WEB-5), and the declaration refers to it.
+
+### UI-WEB-10 — A length, time or angle with a unit, and a bare number in four properties, is a raw value
+- **kind:** req
+- **depends:** UI-WEB-8
+
+A number with a length, time or angle unit (`px`, `rem`, `em`, `ch`, `ex`, `vw`, `vh`, `vmin`, `vmax`, `pt`, `pc`, `cm`, `mm`, `in`, `s`, `ms`, `deg`, `rad`, `turn`) is a raw value unless the number is zero. A bare number is raw in `font-weight`, `line-height`, `z-index` and `opacity`, unless it is zero.
+A percentage and a `fr` track are not raw: they state a proportion of the surroundings and not a design size.
+
+### UI-WEB-11 — Token references, keywords, zero, proportions, `url()` and `calc()` over tokens are accepted
+- **kind:** req
+- **depends:** UI-WEB-8, UI-WEB-9, UI-WEB-10
+
+A declaration value passes when every part of it is a token reference (UI-WEB-8), a CSS keyword, `0`, a percentage, a `fr` track, a string, `url()`, or a `calc()`, `min()`, `max()` or `clamp()` whose operands are token references, unitless numbers or percentages.
+`calc(var(--space-2) * 2)` passes and `calc(var(--space-2) + 4px)` is rejected because of `4px`.
+
+### UI-WEB-12 — The rules apply to every declaration, custom properties and `font-family` included
+- **kind:** req
+- **depends:** UI-WEB-8, UI-WEB-9, UI-WEB-10, UI-WEB-40
+
+A custom property declared in a CSS file other than `tokens.css` is checked like any property, so a raw value cannot be hidden in `--local-gap`. `font-family` must be a token reference or a keyword such as `inherit`.
+Not checked: `tokens.css` itself, the conditions of `@media`, `@container` and `@supports` (a condition cannot use `var()`), the declarations of a `*.fonts.css` file where the `@font-face` descriptors live (UI-WEB-40), and comments.
+
+### UI-WEB-13 — A shipped stylelint config applies the rules to the style layer and to every component CSS file
+- **kind:** req
+- **depends:** UI-WEB-3, UI-WEB-12, UI-LNK-1
+
+The layer ships `.claude/stack/ui-web/tooling/stylelint.config.cjs`; a consumer extends it from its own stylelint config and sets no rule of this layer to off. The check covers `*.css` under `style` and under every `components` directory of the linkage config.
+The config uses only rules built into stylelint, so a consumer installs stylelint and nothing else. The rejected value of a failing declaration is named in stylelint's own report, with file and line.
+
+### UI-WEB-14 — The lint bans raw values and does not prove that a component has no styles of its own
+- **kind:** info
+- **depends:** UI-WEB-4, UI-WEB-13, UI-WEB-12
+
+A style kept elsewhere than in a CSS file (a framework's inline style binding, a style written in script, CSS-in-JS) is outside the lint. That a component carries no style of its own beyond the Designer's classes is therefore a review judgement and not a check.
+A media-query width is a raw value the lint accepts (UI-WEB-12).
+
+### UI-WEB-15 — A component has its stories in a file named after it, in the framework-neutral story format
+- **kind:** req
+- **depends:** UI-LNK-14
+
+The coder palette is the Storybook of the components. The stories of a component sit in `<stem>.stories.<ext>` beside the component file `<stem>.<ext>`, written in the component story format, which every Storybook framework reads.
+Such a file declares no element and is no component: the scan of the linkage skips it (UI-LNK-14).
+
+### UI-WEB-16 — The Storybook preview loads the token CSS and the style layer, and nothing else styles a story
+- **kind:** req
+- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22
+
+The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the style layer files, so a story looks as the Designer's samples do.
+The framework builder (Angular, React, others) and Storybook itself are the consumer's own dependencies, at the version recorded by UI-WEB-22.
+
+### UI-WEB-17 — The pseudo-locale of the mockups is available in Storybook and in the render command
+- **kind:** req
+- **depends:** UI-PSL-1, UI-PSL-2, UI-WEB-16, UI-WEB-21
+
+The preview configuration loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, and a story is viewed in the pseudo-locale through the button that script adds. The render command of UI-WEB-21 enables it with `--pseudo`.
+The screenshots of the CI jobs are always taken with the pseudo-locale off.
+
+### UI-WEB-18 — A story that stands for an element state names the element and the state in its parameters
+- **kind:** req
+- **depends:** UI-WEB-15, UI-PAL-6
+
+The story parameters `ds` (an element ID) and `state` (a state name of that element) mark a story as the component in that state. A story without both is not a state story and is never compared with a baseline.
+A component implementing an element must have one such story per state of the element's current spec; a missing one is reported by the screenshot job.
+
+### UI-WEB-19 — No preview of a merge request is hosted
+- **kind:** info
+- **depends:** UI-WEB-1, UI-MCK-3
+
+The layer ships no job that publishes a mockup, a Storybook or a catalogue of a merge request, and no environment. The approval view is a viewer the Designer publishes elsewhere (UI-MCK-3); the only thing a job of this layer publishes is the artifact of the screenshot jobs.
+
+### UI-WEB-20 — The headless browser is a documented dependency of the layer, installable on a consumer machine
+- **kind:** req
+- **depends:** UI-WEB-1, UI-WEB-22
+
+The browser the Designer renders its own mockups with is a headless Chromium driven by Playwright. The layer's README gives the install command, which downloads that browser for the machine it runs on, and the same version pairing as the CI image uses (UI-WEB-22).
+The documented install works on Windows, macOS and Linux and needs no administrator rights on the first two; the README lists what Linux needs beyond the command.
+
+### UI-WEB-21 — `ui-web-shot.cjs` renders an HTML file to a PNG for the Designer's self-check
+- **kind:** req
+- **depends:** UI-WEB-3, UI-WEB-17, UI-WEB-20, UI-MCK-2
+
+`node .claude/stack/ui-web/tooling/ui-web-shot.cjs <file.html> --out <dir>` opens the file from `file://` at the `viewport` size, waits for fonts and images, and writes `<dir>/<name>.png` for the full page. Options: `--viewport <WxH>`, `--pseudo`.
+It writes nothing inside the `baselines` directory (exit 2), because a baseline from a local machine is never valid. Exit 1 when the browser cannot start, the message naming the install command of UI-WEB-20.
+
+### UI-WEB-22 — The tool versions are exact, current stable, and recorded in one table of the layer's README
+- **kind:** req
+- **depends:** UI-WEB-20
+
+The README table lists Node, Style Dictionary, stylelint, Storybook, Playwright and the CI image tag, each with one exact version, never a range or `latest`. They are the current stable releases at the time the layer is written, and the table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there.
+Playwright and its browser build are paired: the CI image carries the browser build of the recorded Playwright version.
+
+### UI-WEB-23 — The CI jobs follow the fragment rules and install the recorded tool versions themselves
+- **kind:** req
+- **depends:** UI-WEB-22, VEN-SEAM-9, VEN-SEAM-10
+
+The fragments are `ui-web-tokens.yml` (job `ui-web-tokens`), `ui-web-stylelint.yml` (job `ui-web-stylelint`) and `ui-web-screenshots.yml` with the per-merge-request and release screenshot jobs, under `.claude/stack/ui-web/ci/`. Each job extends the hook `.<job>-project`.
+A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens` and `ui-web-stylelint` run on every pipeline, are blocking and carry no `rules:` filter.
+
+### UI-WEB-24 — The i18n checks of a web project are those of `stack/ui`
+- **kind:** info
+- **depends:** UI-WEB-1, UI-LOC-1, UI-LOC-12
+
+The layer adds no locale check, no locale file format and no CI job for locales: missing and unused keys and locale parity are checked by `ui-locale.cjs` and its job `ui-locale-check`, which `stack/ui` ships and the web layer receives with it.
+
+### UI-WEB-40 — The `@font-face` descriptors live in files named `*.fonts.css`, where the font-family and bare-number rules are off
+- **kind:** req
+- **depends:** UI-WEB-10, UI-WEB-12, UI-WEB-13
+
+A CSS file whose name ends in `.fonts.css`, in any directory the lint covers (UI-WEB-13), is the place for `@font-face` blocks; the Designer keeps nothing else there. No built-in stylelint rule can skip one at-rule, so the exemption is by file name and applies to every declaration of the file.
+In such a file two rules are off: the requirement that `font-family` be a token reference or a keyword, and the bare-number rule for `font-weight`, `line-height`, `z-index` and `opacity` (UI-WEB-10). All others stay on: colour literals and functions, a length, time or angle with a unit, a `var()` naming an undefined property, and a raw fallback.
+That the file holds only `@font-face` blocks is not checked; it is a review judgement.

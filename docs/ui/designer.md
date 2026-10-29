@@ -1,0 +1,198 @@
+### UI-DSG-1 — The Designer is a role of the `stack/ui` layer and draws screens and palette elements
+- **kind:** info
+- **depends:** UI-LAY-1, UI-LAY-2
+
+The Designer is shipped by `stack/ui`, not by the core: a project that does not select the layer has no Designer. It draws a screen as a mockup against the requirements recorded as facts, and it owns the palette element specs, the style layer and the screen layout.
+It never writes component logic; the Coder never writes styles.
+
+### UI-DSG-2 — The layer manifest declares the Designer as a role entry with a skill, an agent, a patterns template and a hook
+- **kind:** req
+- **depends:** VEN-ROLE-1, VEN-ROLE-3, VEN-ROLE-7, UI-DSG-1
+
+`stack/ui/layer.json` has a `roles` entry named `designer` with all of `skill`, `agent`, `patterns` and `hook`, each naming a file of the layer; the agent file carries the hook entry and nothing of the hook is wired in settings. A project that selects `stack/ui` gets the Designer's skill, agent definition and `project_patterns.md` template installed where a core role's are; a project that does not select it gets none of them.
+The template leaves the project specifics (target platforms, brand, locales, breakpoints) as placeholders for the consumer's own `project_patterns.md`; the layer fixes none of them.
+
+### UI-DSG-3 — The Designer's MCP tool set is the Tech-Writer's plus the reading of a CI job artifact
+- **kind:** req
+- **depends:** MCP-LROLE-1, MCP-LROLE-2, UI-DSG-2
+
+The `tools` declaration of the entry is `{"like": "tech-writer"}`: the Designer holds every write tool the policy grants the Tech-Writer and the read tools of every role. It holds `job_artifact_get`, which every role's read tools include, so the entry needs no `add` for it.
+It holds no tool reserved to the Architect and no write tool the Tech-Writer lacks. The set follows the policy by reference: a tool the policy grants the Tech-Writer is granted to the Designer without editing the manifest.
+
+### UI-DSG-4 — The Designer's skill stamps the banner `[Claude Log | Designer]`
+- **kind:** req
+- **depends:** MCP-LROLE-17, UI-DSG-2
+
+The banner name of the role `designer` is `Designer`, so the skill stamps exactly `[Claude Log | Designer]` once on receiving a task, and the one-session-one-role gate recognises that spelling.
+
+### UI-DSG-5 — The write-boundary hook reads its paths from `.claude/ui-design.json`
+- **kind:** req
+- **depends:** UI-LNK-1, UI-DSG-2
+
+The file has two optional keys: `styleLayer`, an array of repo-relative paths (a file, or a directory that covers everything below it) naming the style layer, default none; and `designDir`, one repo-relative directory, default `design`.
+The palette directory of `.claude/ui-linkage.json` is allowed too, so the palette stays writable when it lies outside `designDir`. An absent file means the defaults.
+An unreadable file, an unknown key, a value of the wrong type, or a configured path that equals the repo root (`.`), is absolute or escapes the repo, makes the hook refuse every write, with a message naming the file and the key: a boundary that opens on a configuration error is no boundary.
+
+### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory or the palette directory
+- **kind:** req
+- **depends:** UI-DSG-5
+
+For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory). A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
+A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
+
+### UI-DSG-7 — The hook refuses every other write with a message naming the path and the allowed set
+- **kind:** req
+- **depends:** UI-DSG-6
+
+A call whose target is outside the allowed set, or whose target the hook cannot resolve to a real ancestor, is denied before the tool runs. The message names the refused path and the allowed paths, and says that component logic belongs to the Coder.
+A call by a tool outside the file-writing tools its matcher names, or with an unexpected payload, is not judged.
+
+### UI-DSG-8 — The hook is wired in the Designer agent definition and binds the Designer subagent alone
+- **kind:** req
+- **depends:** VEN-ROLE-8, VEN-ROLE-19, VEN-ROLE-20, VEN-ROLE-21, UI-DSG-2, UI-DSG-6
+
+The hook is the single `hooks.PreToolUse` entry in the frontmatter of the layer's Designer agent file, written in block style, with the matcher `Write|Edit|MultiEdit|NotebookEdit`; nothing of it is wired in `.claude/settings.json`. Claude Code runs it only while the Designer subagent is active, so a write by the main session or by another role is never seen by it.
+The entry runs only in a workspace that has accepted the Claude Code workspace trust dialog; without that acceptance the boundary is not enforced.
+
+### UI-DSG-9 — The hook judges the file-writing tools only, so a shell command is not fenced
+- **kind:** info
+- **depends:** UI-DSG-6
+
+The hook covers the calls of the file-writing tools its matcher names (Write, Edit, MultiEdit and NotebookEdit) and nothing else. A write made by a shell command the Designer runs, such as the render command or git, is not judged by it and not blocked; the role's rule forbids such a write outside the allowed set, and a Reviewer check of the merge request's diff catches it.
+
+### UI-DSG-10 — The layer declares the kind `design` with the route Designer then Reviewer
+- **kind:** req
+- **depends:** VEN-KIND-1, VEN-KIND-2, VEN-KIND-3, UI-DSG-2
+
+The `kinds` key of `stack/ui/layer.json` has an entry named `design` with a `description` for its label, `follows` set to `chore`, and the `route` `["designer", "reviewer"]`. A project that selects `stack/ui` can label a Task `kind::design`; one that does not select it cannot.
+The route has no Tech-Writer stage: the requirements a design Task draws against are facts written before it exists.
+
+### UI-DSG-11 — The kind `design` follows `chore`, because a design Task adds and edits no fact
+- **kind:** req
+- **depends:** VEN-KIND-4, UI-DSG-10
+
+A design Task produces a mockup, screenshots, an estimate and palette and style files, none of which is a requirement. By the rule that a layer kind which produces no fact follows `chore`, its `follows` is `chore`: the doc-first legs treat it as a chore, with no Facts field, no new fact and no edit of an existing fact.
+A Task whose design work needs a new or changed fact is not a design Task: the fact is written first, in the feature or change work that asks for it.
+
+### UI-DSG-12 — The files of a design Task are never fact assets
+- **kind:** info
+- **depends:** UI-DSG-11
+
+A chore may change a fact file or an asset file of a fact only in a Tech-Writer commit. The mockup, the screenshots and the estimate are therefore not listed in the `assets` of any fact, so that the Designer commits them in its own commits.
+
+### UI-DSG-13 — The design-first flow starts from requirements recorded as facts and ends at approval
+- **kind:** info
+- **depends:** UI-DSG-10, UI-DSG-11
+
+1. The Tech-Writer records the screen's functional requirements as facts, like any feature.
+2. A design Task (`kind::design`) goes to the Designer, who draws the mockup and the new or changed palette elements against those facts, and iterates with the user through the merge request and the approval viewer.
+3. Approval is the closing of the design Task.
+4. Only then are implementation Tasks cut.
+A feature is always an Issue; the design Task is one of its Tasks.
+
+### UI-DSG-14 — The repository keeps the mockup, the screenshots of the approved state and the palette impact estimate
+- **kind:** info
+- **depends:** UI-MCK-1, UI-EST-1, UI-DSG-13
+
+When the design Task is closed, the design directory holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup. The repository files are the record; the approval viewer is not.
+
+### UI-DSG-15 — The Architect cuts the implementation Tasks from the estimate
+- **kind:** info
+- **depends:** UI-EST-1, UI-DSG-14
+
+From the estimate's groups the Architect cuts: palette element work for the new and extended elements (Designer), components (Coder), translations (Translator), wiring and screens (Coder) and tests (QA). The Designer cuts nothing and starts no implementation Task.
+The cutting and the routing of `kind::design` are carried to the Architect by rows of the layer's `index.md`.
+
+### UI-DSG-16 — A purely visual change of an existing element is a design Task alone
+- **kind:** info
+- **depends:** UI-DSG-11, UI-DSG-13
+
+A change that only restyles an existing palette element needs no requirements facts and no implementation Tasks: the Designer changes the element and the style layer in one design Task, and the Task's closing is its approval.
+A change that alters an element's states, events or text slots, or the behaviour of a screen, is not purely visual and starts from the facts.
+
+### UI-DSG-17 — Screen layout belongs to the Designer and is delivered in the mockup
+- **kind:** info
+- **depends:** UI-LAY-2, UI-DSG-1
+
+How the elements of a screen are arranged is drawn by the Designer in the mockup. The Coder implements the layout from the mockup and writes no style of its own; a layout the mockup does not show is a question to the Architect, not a Coder decision.
+
+### UI-DSG-18 — The mockup covers a state matrix and uses tokens only
+- **kind:** info
+- **depends:** UI-MCK-1, UI-DSG-1
+
+The Designer shows, for every screen and element it draws, the states of the element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project.
+Every colour, size, spacing and font in a style is a design token; a raw value is not used.
+
+### UI-DSG-19 — The Designer designs for accessibility
+- **kind:** info
+- **depends:** UI-DSG-18
+
+Text and controls meet WCAG AA contrast in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it.
+
+### UI-DSG-20 — The Designer must render and view its own screenshots before it hands off
+- **kind:** info
+- **depends:** UI-DSG-18
+
+The self-check is mandatory: the Designer renders its mockup with the platform layer's render command, looks at the resulting screenshots of every cell of the state matrix, fixes what is wrong and only then hands off. A handoff without that check is incomplete.
+These local screenshots are for the check only and are never committed as baselines.
+
+### UI-DSG-21 — Baselines change only in a design Task, are produced by CI and are committed by the Designer
+- **kind:** info
+- **depends:** UI-DSG-14, UI-DSG-20
+
+A baseline screenshot is produced in the CI image, because a pixel-exact comparison across machines is impossible. A CI job publishes the new screenshots as a job artifact; the Designer fetches them with `job_artifact_get` and commits them in its design Task. No bot pushes, and no other Task kind changes a baseline.
+
+### UI-DSG-22 — Approval is viewed in a Claude artifact the Designer publishes, with no CI preview hosting
+- **kind:** info
+- **depends:** UI-MCK-3, UI-DSG-13
+
+For approval the Designer publishes the mockup as a Claude artifact with the palette CSS and the fonts bundled into it, so that it opens on a phone and on a desktop. The artifact is only a viewer of the repository files.
+The pipeline hosts no per-merge-request preview of a mockup.
+
+### UI-DSG-23 — The Architect's additions are rows of the layer's index for the architect role, never core text
+- **kind:** req
+- **depends:** VEN-ROLE-17, UI-DSG-15, UI-DSG-2
+
+`stack/ui/index.md` carries rows for the role `architect`, on-demand, that route the Architect to the text on cutting implementation Tasks from an estimate and on routing a `kind::design` Task, and rows for the role `designer` that route it to the palette and mockup contracts.
+No core file is edited for them, so a project without the layer reads none of them.
+
+### UI-DSG-24 — One reviewer row of the layer's index routes a design merge request to the design checklist, which keeps the write-set check
+- **kind:** req
+- **depends:** VEN-ROLE-17, UI-DSG-6, UI-DSG-9, UI-DSG-23
+
+`stack/ui/index.md` carries one on-demand row for the role `reviewer`, triggered by a merge request of a `kind::design` Task. It routes the Reviewer to the section `review-diff` of the layer's design document, which holds the design checklist stated by the facts that follow; the checklist extends this row and adds no parallel one.
+The checklist keeps the first check of the row: every path the diff touches lies inside the Designer's allowed write set, that is the style layer, the design directory and the palette directory of the project configuration. It is the backstop for the shell writes the hook does not judge.
+The row and the section are installed with the layer and absent without it. No core file is edited for them.
+
+### UI-DSG-25 — The checklist checks the state matrix and the tokens of the mockup
+- **kind:** req
+- **depends:** UI-DSG-18, UI-DSG-19, UI-PSL-1, UI-DSG-24
+
+The Reviewer checks that the mockup shows the state matrix of UI-DSG-18 complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale of UI-PSL-1 included) and each breakpoint of the project. A missing cell is a failed item.
+It checks that every colour, size, spacing and font in a style is a design token and no raw value is used.
+
+### UI-DSG-26 — The checklist checks the element tags, the estimate, the screen coverage and the version linkage
+- **kind:** req
+- **depends:** UI-MCK-5, UI-EST-1, UI-DSG-14, UI-LNK-2, UI-DSG-24
+
+The Reviewer checks that every mockup element that is an instance of a palette element carries `data-ds` (UI-MCK-5), and that the output of `ui-estimate.cjs` (UI-EST-1) for the mockup is committed in the design directory (UI-DSG-14) and is current: it was produced from the mockup as it stands in the diff.
+It checks that the mockup covers every screen fact the Task names, and that each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`, UI-LNK-2) in the merge request.
+
+### UI-DSG-27 — The checklist checks that baselines change only in the design Task and come from the CI artifact
+- **kind:** req
+- **depends:** UI-DSG-21, UI-WEB-26, UI-WEB-38, UI-DSG-24
+
+The Reviewer checks that a baseline screenshot changes only in the design Task and that the changed files are the ones the CI job published as its job artifact (UI-DSG-21, UI-WEB-38), not a screenshot rendered on the Designer's machine (UI-WEB-26). A baseline changed in a Task of another kind, or differing from the artifact, is a failed item.
+
+### UI-DSG-28 — A failed checklist item is an ordinary inline finding of the merge request
+- **kind:** req
+- **depends:** UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-29
+
+Each checklist item that fails is reported as an inline finding of the merge request, like any other review finding, and is cleared the same way. The checklist adds no verdict, label or step of its own.
+
+### UI-DSG-29 — The checklist checks the accessibility rules of the mockup as UI-DSG-19 states them
+- **kind:** req
+- **depends:** UI-DSG-19, UI-DSG-24, UI-DSG-25
+
+The Reviewer checks each rule of UI-DSG-19 on the mockup as stated there, not in one state or one palette only: contrast meets WCAG AA in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it.
+The states are those of the state matrix checked by UI-DSG-25, so a state missing from the matrix is also a state not checked here. A rule that fails in any state or palette is a failed item.

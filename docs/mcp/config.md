@@ -25,8 +25,9 @@ The variable defaults to `.claude/mcp-gitlab-config.json`, the path the blank te
 
 ### MCP-CONF-6 — The config carries required connection fields and a role map whose optional `email` is read only by the doc-first merge gate
 - **kind:** info
+- **depends:** MCP-LROLE-10
 
-Required: `schema` (equal to the tag), `host`, `projectPath` and `defaultBranch` (non-empty strings), `projectId` (a positive integer), `labels` (object) and `roles` (object, `role -> {username, patFile}`).
+Required: `schema` (equal to the tag), `host`, `projectPath` and `defaultBranch` (non-empty strings), `projectId` (a positive integer), `labels` (object) and `roles` (object, `role -> {username, patFile}`; a layer role's key has the same shape, MCP-LROLE-10).
 Optional `roles[<role>].email` is the role's commit email; only the doc-first merge gate reads it, for `roles["tech-writer"]`.
 
 ### MCP-CONF-7 — Every optional config block is optional, and the loader only checks shape for most of them

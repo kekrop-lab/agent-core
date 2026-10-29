@@ -1,8 +1,8 @@
-### SCR-1 — `scripts/cheap-gate.sh` runs the eight light CI checks in one command and prints one verdict line
+### SCR-1 — `scripts/cheap-gate.sh` runs the nine light CI checks in one command and prints one verdict line
 - **kind:** req
 
-Agent-facing, run by an implementer before every commit; it writes nothing and needs no token or network. It runs, in order, `instructions-drift` (source copy), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references` and `check-contract-coverage`, each printing `PASS <name>` or `FAIL <name>` followed by the indented output of the failure. A failing check never stops the sweep.
-Exit 0 and the last line `cheap-gate: OK (8/8 checks passed)`, or exit 1 and `cheap-gate: FAILED (<n> of 8 checks failed: <names>)`. No test suite runs here, and `check-core-reads`, `check-default-output-paths` and `check-tests-wired` are not part of it (they run only in their own CI jobs).
+Agent-facing, run by an implementer before every commit; it writes nothing and needs no token or network. It runs, in order, `instructions-drift` (source copy), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage` and `check-ci-proven-tests`, each printing `PASS <name>` or `FAIL <name>` followed by the indented output of the failure. A failing check never stops the sweep.
+Exit 0 and the last line `cheap-gate: OK (9/9 checks passed)`, or exit 1 and `cheap-gate: FAILED (<n> of 9 checks failed: <names>)`. No test suite runs here, and `check-core-reads`, `check-default-output-paths` and `check-tests-wired` are not part of it (they run only in their own CI jobs).
 
 ### SCR-2 — `scripts/check-core-budget.cjs` fails when a core or a tool text outgrows its character budget
 - **kind:** req
@@ -44,7 +44,7 @@ Exit 0 and one `OK` line (plus `NOTE` lines for declared exemptions), or one `FO
 - **kind:** req
 
 CI job `check-tests-wired`, run after the test jobs. Each test file sources the suite's shared helper, which writes an empty marker into `tests/.markers/` when the file starts, and every test job publishes that directory as an artifact. The script compares the two sets and reads no YAML or shell.
-`FOUND: unwired` names a test file with no marker (it did not run, or its job lacks the artifact declaration); `FOUND: stale_marker` names a marker without a test file. Exit 0 and one `OK` line when the sets are equal, exit 1 otherwise. Options `--tests-dir`, `--markers-dir`. A wiring mistake gives a false `unwired`, never a false pass.
+A merge-request pipeline runs only the test groups its change can affect; a skipped group publishes an empty `<test>.test.sh.skipped` marker for each test of its list instead, and such a test counts as accounted for (the `OK` line then ends with the skipped count). `FOUND: unwired` names a test file with neither marker (it did not run and its group did not skip it, or its job lacks the artifact declaration); `FOUND: stale_marker` names a marker, run or skipped, without a test file. Exit 0 and one `OK` line when every test file has a marker and none is stale, exit 1 otherwise. Options `--tests-dir`, `--markers-dir`. A wiring mistake gives a false `unwired`, never a false pass.
 
 ### SCR-9 — `scripts/check-merge-gate-legs.cjs` compares the merge-gate record in `project_params.md` with the live project settings
 - **kind:** req
@@ -70,3 +70,18 @@ Idempotent: an existing public tag makes the publish a no-op and an attached ass
 
 What the rendered `install.sh` does is VEN-SYNC-16. The template itself is never run: `publish-release.sh` substitutes `@AGENT_CORE_TAG@`, `@AGENT_CORE_CLONE_URL@` and `@AGENT_CORE_WEB_URL@`. Run unrendered it exits 1 with `ERROR: this is the install.sh TEMPLATE`.
 The rendered script lists all missing prerequisites in one pass (git, bash, sha256sum, node stop it; a missing curl only warns). `-h` prints the usage and exits 0; an unknown argument prints the usage and exits 1. Options `--target`, `--layers`, `--source-url`.
+
+### SCR-13 — `scripts/check-ci-proven-tests.sh` keeps the header marker `# ci-proven: real-bootstrap` of a shell test truthful both ways
+- **kind:** req
+- **depends:** SCR-1, SCR-14
+
+CI job `check-ci-proven-tests` on merge-request pipelines, and the ninth step of `scripts/cheap-gate.sh` (SCR-1); pure POSIX sh and awk, no token and no network. The marker counts only inside the leading comment block of a `tests/*.test.sh` file.
+What counts as a real install is SCR-14. Roles do not run a marked test locally: the merge-request pipeline proves it.
+`FOUND:` names a file with a real install and no marker (`unmarked real install`) or with the marker and no real install (`marker without a real install`). Exit 0 and a last line `check-ci-proven-tests: OK (<n> marked, <m> files)`, exit 1 on any `FOUND:`, exit 2 on a bad option or a missing directory. Option `--tests-dir`, default `tests`.
+
+### SCR-14 — `scripts/check-ci-proven-tests.sh` detects a real install by one command line that runs `bootstrap.sh` with `--target` and `--tag`
+- **kind:** req
+
+A real install is one command line, outside a trailing comment, that runs a `bootstrap.sh` of any path (`$BOOTSTRAP_SH`, `$BOOTSTRAP`, `$REPO_ROOT/bootstrap.sh`, `$ROOT/bootstrap.sh`, `./bootstrap.sh`, a bare `bootstrap.sh`) with `sh` or `bash` (by name or by absolute path such as `/bin/bash`, with or without options) and carries both `--target` and `--tag` and no `--dry-run`.
+A refusal or usage probe, a `--dry-run`, reading text out of `bootstrap.sh` and a stub `bootstrap.sh` in a fixture are not installs.
+It does NOT detect an install made through a shell function or wrapper defined elsewhere; such a test carries the marker by hand.
