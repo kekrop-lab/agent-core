@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/admissibility.cjs — the "may this Task be started?" gate
  * (agent-core Task #704, child of Issue #701), called by `status-transition.cjs`

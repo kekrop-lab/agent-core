@@ -5,10 +5,10 @@ How a screen goes from requirements to implementation Tasks, and what the Archit
 <!-- id: flow -->
 ## 1. The flow
 
-1. The screen's functional requirements are recorded as `docs/` facts by the Tech-Writer, like any feature.
-2. A Task of kind `design` goes to the Designer, who draws the mockup and the new or changed palette elements against those facts and iterates with the user through the merge request and the artifact.
+1. The screen's functional requirements are recorded as `docs/` facts by the Tech-Writer, like any feature. Where `stack/requirements` is selected, the Analyst writes them as `draft` in a `requirements` Task instead.
+2. A Task of kind `design` goes to the Designer, who draws the mockup and the new or changed palette elements against those facts (where `stack/requirements` is selected, against those draft requirements) and iterates with the user through the merge request and the artifact.
 3. Approval is the closing of the design Task. The design directory then holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup.
-4. Only then are the implementation Tasks cut.
+4. Only then are the implementation Tasks cut (where `stack/requirements` is selected, after the owner's approval is recorded on the Issue and a `requirements` Task sets `approved`).
 
 A feature is always an Issue; the design Task is one of its Tasks. A purely visual change of an existing element (restyling only; no change of states, events, text slots or screen behaviour) needs no facts and no implementation Tasks: it is a design Task alone.
 
@@ -16,9 +16,10 @@ A feature is always an Issue; the design Task is one of its Tasks. A purely visu
 ## 2. Routing a design Task (Architect)
 
 * Label it `kind::design`; the route is Designer, then Reviewer. It has no Tech-Writer stage: the facts it draws against are written before it exists, and the Task itself adds and edits no fact.
-* Name the facts it draws against in the Task. A design Task whose work needs a new or changed fact is not a design Task: write the fact first.
+* Name the facts it draws against in the Task. Where `stack/requirements` is selected, the facts it draws against are the draft requirements the Task names, written by the earlier `requirements` Task. A design Task whose work needs a new or changed fact is not a design Task: write the fact first.
 * The files of a design Task (mockup, screenshots, estimate, palette and style files) are never listed as assets of a fact.
 * Baselines change only in a design Task; the Designer fetches them from the CI job artifact and commits them.
+* The user compares design options through the link of the artifact the Designer publishes. When the Designer reports it could not publish (a `Warning:` line with local file paths), show the user the files it named. Write no request for screenshots attached to the merge request or committed in it into a design Task.
 
 <!-- id: cutting -->
 ## 3. Cutting implementation Tasks (Architect)

@@ -1,0 +1,32 @@
+# requirements-change-gate — the change notification gate of the requirements package
+# (stack/requirements/requirements.md, section 4.1). It runs in a merge-request pipeline of the repository
+# that keeps the package and fails when the merge request changes or removes an approved requirement
+# and its description does not reference an Issue in every affected implementing repository
+# (`<project path>#<iid>`, one per affected project).
+#
+# The job exists only when the CI/CD variable REQUIREMENTS_CHANGE_GATE equals "true"; with the variable
+# unset or any other value a consumer gets no such job. `docs-facts.cjs check` fails in a CI job when the
+# variable and the config key `requirements.implementers` disagree, so the gate cannot silently
+# disappear.
+#
+# Nothing is fetched and no token is used: the description is read from the predefined variable
+# CI_MERGE_REQUEST_DESCRIPTION (GitLab truncates it to 2700 characters and then sets
+# CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED to "true", which the failure message mentions), the
+# merge-base commit from CI_MERGE_REQUEST_DIFF_BASE_SHA, and the affected repositories from the lock
+# copies already committed in the repository. Whether a referenced Issue exists is left to the Reviewer.
+#
+# Needs Node and the version-control client: a bare alpine image plus their packages, installed on every
+# run for the same reason docs-facts-check does. The base commit has to be in the clone, hence the full
+# history.
+requirements-change-gate:
+  stage: verify
+  interruptible: true
+  image: alpine:3.20
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$REQUIREMENTS_CHANGE_GATE == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - apk add --no-cache nodejs git >/dev/null
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - node .claude/stack/docs/tooling/docs-facts.cjs requirements-gate

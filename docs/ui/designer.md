@@ -14,10 +14,11 @@ The template leaves the project specifics (target platforms, brand, locales, bre
 
 ### UI-DSG-3 — The Designer's MCP tool set is the Tech-Writer's plus the reading of a CI job artifact
 - **kind:** req
-- **depends:** MCP-LROLE-1, MCP-LROLE-2, UI-DSG-2
+- **depends:** MCP-ID-8, MCP-LROLE-1, MCP-LROLE-2, MCP-LROLE-16, UI-DSG-2, UI-DSG-30
 
 The `tools` declaration of the entry is `{"like": "tech-writer"}`: the Designer holds every write tool the policy grants the Tech-Writer and the read tools of every role. It holds `job_artifact_get`, which every role's read tools include, so the entry needs no `add` for it.
 It holds no tool reserved to the Architect and no write tool the Tech-Writer lacks. The set follows the policy by reference: a tool the policy grants the Tech-Writer is granted to the Designer without editing the manifest.
+The harness tool `Artifact` of UI-DSG-30 is not a tool of this set: it belongs to no GitLab MCP server, so the single `mcp__mcp-gitlab-designer` prefix of MCP-ID-8 and MCP-LROLE-16 stays the only MCP grant.
 
 ### UI-DSG-4 — The Designer's skill stamps the banner `[Claude Log | Designer]`
 - **kind:** req
@@ -84,11 +85,22 @@ A chore may change a fact file or an asset file of a fact only in a Tech-Writer 
 - **kind:** info
 - **depends:** UI-DSG-10, UI-DSG-11
 
+In a project that does not select `stack/requirements`:
 1. The Tech-Writer records the screen's functional requirements as facts, like any feature.
 2. A design Task (`kind::design`) goes to the Designer, who draws the mockup and the new or changed palette elements against those facts, and iterates with the user through the merge request and the approval viewer.
 3. Approval is the closing of the design Task.
 4. Only then are implementation Tasks cut.
 A feature is always an Issue; the design Task is one of its Tasks.
+
+### UI-DSG-34 — In a project that selects `stack/requirements` the Analyst's drafts replace the Tech-Writer's facts as what the design draws against
+- **kind:** info
+- **depends:** UI-DSG-13, REQ-LIFE-3, REQ-LIFE-4, REQ-LIFE-6, REQ-LIFE-7, REQ-LIFE-8
+
+The flow of UI-DSG-13 then runs in this sequence:
+1. The Analyst writes the requirements as `draft` in a `requirements` Task (REQ-LIFE-3); the Tech-Writer does not.
+2. A design Task draws against those draft requirements (REQ-LIFE-6); its outcome is accept, rework or reject (REQ-LIFE-4).
+3. The owner's approval is recorded on the Issue and a `requirements` Task sets `approved` (REQ-LIFE-7).
+4. Implementation Tasks follow (REQ-LIFE-8).
 
 ### UI-DSG-14 — The repository keeps the mockup, the screenshots of the approved state and the palette impact estimate
 - **kind:** info
@@ -144,10 +156,39 @@ A baseline screenshot is produced in the CI image, because a pixel-exact compari
 
 ### UI-DSG-22 — Approval is viewed in a Claude artifact the Designer publishes, with no CI preview hosting
 - **kind:** info
-- **depends:** UI-MCK-3, UI-DSG-13
+- **depends:** UI-MCK-3, UI-DSG-13, UI-DSG-30, UI-DSG-31, UI-DSG-32
 
-For approval the Designer publishes the mockup as a Claude artifact with the palette CSS and the fonts bundled into it, so that it opens on a phone and on a desktop. The artifact is only a viewer of the repository files.
+For approval the Designer publishes the mockup as a Claude artifact with the palette CSS and the fonts bundled into it, so that it opens on a phone and on a desktop. It publishes it with its own `Artifact` tool (UI-DSG-30), once per design Task (UI-DSG-31). The artifact is only a viewer of the repository files.
+Where the tool is absent or the publish fails, the hand-off carries the local files instead (UI-DSG-32).
 The pipeline hosts no per-merge-request preview of a mockup.
+
+### UI-DSG-30 — The Designer's agent definition grants the harness tool `Artifact` besides its own MCP server
+- **kind:** req
+- **depends:** MCP-ID-8, MCP-LROLE-16, UI-DSG-2, UI-DSG-22
+
+The `tools:` line of the Designer's agent file names `Artifact` and exactly one `mcp__mcp-gitlab-` prefix, `mcp__mcp-gitlab-designer`. `Artifact` is a tool of the Claude Code harness, not of a GitLab MCP server, so MCP-ID-8 and MCP-LROLE-16 keep their meaning.
+The Designer publishes without calling the Skill tool: the page contract the `Artifact` tool's own description carries is enough.
+
+### UI-DSG-31 — One artifact per design Task, republished to the same URL in every further round
+- **kind:** req
+- **depends:** UI-DSG-22, UI-DSG-30
+
+The first round of a design Task publishes the mockup as an artifact. Each further round of the same Task republishes to the same URL, so the URL gets a new version and never a second artifact.
+The Designer records the URL in the description of the Task's merge request, where the next round finds it, and gives the URL in its final message.
+
+### UI-DSG-32 — Without the `Artifact` tool or on a failed publish, the Designer hands back local paths with a `Warning:` line and commits nothing extra
+- **kind:** req
+- **depends:** UI-DSG-21, UI-DSG-22, UI-DSG-30
+
+When the `Artifact` tool is absent or the publish fails, the Designer still completes the hand-off and commits nothing extra. Its final message carries a `Warning:` line naming the failure, with the error verbatim when there is one, and the absolute paths of the mockup's entry HTML file and of the rendered screenshots.
+The rendered screenshots stay outside the repository or in a git-ignored directory. A screenshot is committed only as an approved-state baseline fetched from the CI job artifact (UI-DSG-21).
+
+### UI-DSG-33 — The Architect is told how option comparison reaches the user: the artifact link, or the local files the Designer named
+- **kind:** req
+- **depends:** UI-DSG-13, UI-DSG-22, UI-DSG-32
+
+The routing text of `kind::design` tells the Architect that the user compares design options through the Designer's artifact link, or, on the fallback of UI-DSG-32, by the Architect showing the local files the Designer named.
+A design Task's text never asks for screenshots attached to the merge request or committed in it.
 
 ### UI-DSG-23 — The Architect's additions are rows of the layer's index for the architect role, never core text
 - **kind:** req

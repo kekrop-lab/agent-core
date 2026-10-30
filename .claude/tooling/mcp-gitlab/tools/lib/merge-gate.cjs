@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
@@ -104,6 +104,89 @@ function evaluatePipelineExistsLeg(mr, mrIid) {
   return ok('pipeline', { pipeline });
 }
 
+/*
+ * COVERED PIPELINES (#949, child of Issue #946). The pipeline leg does not
+ * read the MR head pipeline alone: a consumer whose layer job carries
+ * `rules: if $CI_PIPELINE_SOURCE == "merge_request_event"` gets a one-job MR
+ * pipeline as head pipeline while every job without `rules:` runs only in the
+ * branch (`push`) pipeline of the same commit, so a green head pipeline can
+ * hide a running or red branch pipeline. The covered set is the head pipeline
+ * plus the NEWEST `push` pipeline on the source branch whose sha equals the
+ * MR's head sha (counted once when the head pipeline is itself that
+ * pipeline). A pipeline of any other sha is never covered: a branch pipeline
+ * of a superseded commit must neither block nor pass the MR. No push pipeline
+ * for the sha -> the covered set is the head pipeline alone and every outcome
+ * is the one this leg always produced. A covered entry is the normalized
+ * `{ id, status, kind: 'head'|'branch', webUrl }`.
+ */
+
+function normalizePipeline(raw, kind) {
+  return { id: raw.id, status: raw.status, kind, webUrl: raw.web_url || raw.webUrl || null };
+}
+
+function pipelineLabel(pipeline) {
+  return pipeline && pipeline.kind === 'branch' ? 'branch pipeline' : 'head pipeline';
+}
+
+function urlSuffix(pipeline) {
+  return pipeline && pipeline.webUrl ? ` (${pipeline.webUrl})` : '';
+}
+
+/** The fields every refusal on a covered pipeline carries, so the caller can name id, URL and which pipeline it is. */
+function pipelineExtra(pipeline, status) {
+  return { pipelineId: pipeline.id, status, pipelineKind: pipeline.kind || 'head', webUrl: pipeline.webUrl || null };
+}
+
+/**
+ * Resolves the covered pipelines of one MR. Read-only. An API failure reading
+ * the branch pipelines REFUSES (rule `"pipeline"`) rather than passing: an
+ * unreadable branch pipeline is not a green one. `headPipeline` is the raw
+ * `mr.head_pipeline` object.
+ */
+async function resolveCoveredPipelines({ client, projectId, mr, headPipeline, mrIid }) {
+  const head = normalizePipeline(headPipeline, 'head');
+  const headSha = typeof mr.sha === 'string' && mr.sha !== '' ? mr.sha : null;
+  const branch = typeof mr.source_branch === 'string' && mr.source_branch !== '' ? mr.source_branch : null;
+  // No head sha or source branch to ask about: the sha leg refuses such an MR
+  // on its own, so the covered set stays the head pipeline.
+  if (!headSha || !branch) return ok('pipeline', { covered: [head] });
+
+  let listed;
+  try {
+    const res = await client.rest({
+      method: 'GET',
+      path: ctxLib.projectPath(projectId, '/pipelines'),
+      query: { ref: branch, sha: headSha, source: 'push', order_by: 'id', sort: 'desc', per_page: 100 },
+    });
+    listed = res.json;
+  } catch (err) {
+    return fail(
+      'pipeline',
+      `could not read the branch pipelines of MR !${mrIid}'s source branch "${branch}" at ${headSha}: ${err.message} — ` +
+        'refusing rather than treating an unreadable branch pipeline as green.',
+      { pipelineId: head.id, status: head.status, pipelineKind: 'branch' },
+    );
+  }
+  if (!Array.isArray(listed)) {
+    return fail(
+      'pipeline',
+      `the branch pipelines of MR !${mrIid}'s source branch "${branch}" came back in an unexpected shape (not a list) — ` +
+        'refusing rather than treating them as green.',
+      { pipelineId: head.id, status: head.status, pipelineKind: 'branch' },
+    );
+  }
+  // Filtered again here whatever the query asked for: the leg's correctness
+  // must not rest on the server honouring every filter.
+  let newest = null;
+  for (const p of listed) {
+    if (!p || typeof p !== 'object' || !Number.isInteger(p.id)) continue;
+    if (p.sha !== headSha || p.source !== 'push') continue;
+    if (!newest || p.id > newest.id) newest = p;
+  }
+  if (!newest || newest.id === head.id) return ok('pipeline', { covered: [head] });
+  return ok('pipeline', { covered: [head, normalizePipeline(newest, 'branch')] });
+}
+
 /**
  * ONE shared refusal shape for the `awaiting-action` group (`manual`/
  * `blocked`, agent-core Task #638, child of Issue #636) — built by BOTH the
@@ -116,17 +199,25 @@ function evaluatePipelineExistsLeg(mr, mrIid) {
  * the extra jobs read failed or could not be attempted — the reason text
  * degrades gracefully rather than claiming a job list it does not have.
  */
-function awaitingActionFail(mrIid, pipelineId, status, waitingJobs) {
+function awaitingActionFail(mrIid, pipeline, status, waitingJobs) {
   const jobsText =
     Array.isArray(waitingJobs) && waitingJobs.length > 0
       ? `job(s) ${waitingJobs.map((j) => JSON.stringify(j.name)).join(', ')}`
       : 'one or more jobs (could not be enumerated)';
   return fail(
     'pipeline-awaiting-action',
-    `MR !${mrIid}'s head pipeline #${pipelineId} is "${status}" — awaiting a deliberate action, not "still ` +
-      `running": play the blocking ${jobsText}, or declare them in this project's own barrier.jobs config, ` +
-      'before calling mr_merge again.',
-    { pipelineId, status, waitingJobs },
+    `MR !${mrIid}'s ${pipelineLabel(pipeline)} #${pipeline.id} is "${status}"${urlSuffix(pipeline)} — awaiting a deliberate ` +
+      `action, not "still running": play the blocking ${jobsText}, or declare them in this project's own barrier.jobs ` +
+      'config, before calling mr_merge again.',
+    Object.assign(pipelineExtra(pipeline, status), { waitingJobs }),
+  );
+}
+
+function notSuccessFail(mrIid, pipeline, status) {
+  return fail(
+    'pipeline',
+    `MR !${mrIid}'s ${pipelineLabel(pipeline)} #${pipeline.id} status is "${status}", not "success"${urlSuffix(pipeline)}.`,
+    pipelineExtra(pipeline, status),
   );
 }
 
@@ -137,6 +228,7 @@ function awaitingActionFail(mrIid, pipelineId, status, waitingJobs) {
  * `awaiting-action` group (`manual`/`blocked`): the same job list the
  * waiting variant below fetches, so a dry run reports the SAME blocking
  * job(s) a real `mr_merge` call would refuse on, never merely "manual".
+ * Judges ONE pipeline; `evaluateCoveredPipelinesLeg` applies it to each.
  */
 async function evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid }) {
   const status = pipeline.status;
@@ -146,20 +238,34 @@ async function evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid })
   }
   if (group === 'awaiting-action') {
     const waitingJobs = await pipelinePoll.fetchAwaitingActionJobs({ client, projectId, pipelineId: pipeline.id });
-    return awaitingActionFail(mrIid, pipeline.id, status, waitingJobs);
+    return awaitingActionFail(mrIid, pipeline, status, waitingJobs);
   }
-  return fail(
-    'pipeline',
-    `MR !${mrIid}'s head pipeline status is "${status}", not "success".`,
-    { pipelineId: pipeline.id, status },
-  );
+  return notSuccessFail(mrIid, pipeline, status);
+}
+
+/**
+ * The pipeline leg over every covered pipeline, head first: the leg passes
+ * only when each is `success`, and the first one that is not decides the
+ * refusal. Never waits (the dry run's path).
+ */
+async function evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid }) {
+  for (const pipeline of covered) {
+    // eslint-disable-next-line no-await-in-loop -- at most two pipelines, judged in order.
+    const result = await evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid });
+    if (!result.ok) return result;
+  }
+  return ok('pipeline', {
+    pipelineId: covered[0].id,
+    status: covered[0].status,
+    coveredPipelines: covered.map((p) => ({ id: p.id, status: p.status, kind: p.kind, webUrl: p.webUrl })),
+  });
 }
 
 /**
  * WAITING variant of the leg above — `mr_merge`'s OWN caller (agent-core
  * Task #634), never `mr_merge_checks`'s (that dry run keeps calling the
  * plain synchronous `evaluatePipelineStatusLeg` above, unchanged, so it
- * never blocks). A head pipeline in a NON-TERMINAL status (`created`,
+ * never blocks). A pipeline in a NON-TERMINAL status (`created`,
  * `waiting_for_resource`, `preparing`, `pending`, `running`, `scheduled` —
  * i.e. anything that is neither `success` nor one of
  * `pipelinePoll.TERMINAL_NON_SUCCESS`) is no longer refused on sight: this
@@ -173,9 +279,9 @@ async function evaluatePipelineStatusLeg({ client, projectId, pipeline, mrIid })
  * FOUR OUTCOMES now (agent-core Task #638 adds the third, never collapsed
  * into the second or the fourth): terminal `success` -> `ok`; terminal,
  * genuinely `failed`/`canceled`/`skipped` -> `fail` with rule `"pipeline"`,
- * message and shape byte-for-byte what `evaluatePipelineStatusLeg` above
- * always produced (a repeat call against a genuinely failed pipeline must
- * refuse exactly as it always has); terminal-for-waiting but
+ * the same shape `evaluatePipelineStatusLeg` above produces (a repeat call
+ * against a genuinely failed pipeline must refuse exactly as it always
+ * has); terminal-for-waiting but
  * `manual`/`blocked` (the `awaiting-action` group) -> `fail` with the SAME
  * DISTINCT rule `"pipeline-awaiting-action"` `evaluatePipelineStatusLeg`
  * produces, via the shared `awaitingActionFail()` above — never
@@ -194,44 +300,62 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
     return ok('pipeline', { pipelineId: pipeline.id, status });
   }
   if (group === 'failed') {
-    return fail('pipeline', `MR !${mrIid}'s head pipeline status is "${status}", not "success".`, { pipelineId: pipeline.id, status });
+    return notSuccessFail(mrIid, pipeline, status);
   }
   if (group === 'awaiting-action') {
     const waitingJobs = await pipelinePoll.fetchAwaitingActionJobs({ client, projectId, pipelineId: pipeline.id });
-    return awaitingActionFail(mrIid, pipeline.id, status, waitingJobs);
+    return awaitingActionFail(mrIid, pipeline, status, waitingJobs);
   }
 
   const waited = await pipelinePoll.waitForPipelineTerminal({
     client, projectId, pipelineId: pipeline.id, deadlineMs, pollIntervalSeconds,
   });
+  // The polled resource names its own URL; keep the listed one when it omits it.
+  const polled = Object.assign({}, pipeline, { id: waited.pipelineId, webUrl: waited.webUrl || pipeline.webUrl || null });
 
   if (waited.outcome === 'success') {
     return ok('pipeline', { pipelineId: waited.pipelineId, status: waited.status });
   }
   if (waited.outcome === 'non-success') {
-    return fail(
-      'pipeline',
-      `MR !${mrIid}'s head pipeline status is "${waited.status}", not "success".`,
-      { pipelineId: waited.pipelineId, status: waited.status },
-    );
+    return notSuccessFail(mrIid, polled, waited.status);
   }
   if (waited.outcome === 'awaiting-action') {
-    return awaitingActionFail(mrIid, waited.pipelineId, waited.status, waited.waitingJobs);
+    return awaitingActionFail(mrIid, polled, waited.status, waited.waitingJobs);
   }
   // waited.outcome === 'timeout' — not a failure, not yet a pass.
   return fail(
     'pipeline-running',
-    `MR !${mrIid}'s head pipeline #${waited.pipelineId} is still "${waited.status}" after waiting ${waited.elapsedSeconds}s ` +
-      `(${waited.pollCount} poll(s)) — not finished yet, not a failure; call mr_merge again.`,
+    `MR !${mrIid}'s ${pipelineLabel(pipeline)} #${waited.pipelineId} is still "${waited.status}" after waiting ` +
+      `${waited.elapsedSeconds}s (${waited.pollCount} poll(s)) — not finished yet, not a failure; call mr_merge again.`,
     {
       pipelineId: waited.pipelineId,
       status: waited.status,
+      pipelineKind: pipeline.kind || 'head',
       statusGroup: waited.statusGroup,
       elapsedSeconds: waited.elapsedSeconds,
       pollCount: waited.pollCount,
       webUrl: waited.webUrl,
     },
   );
+}
+
+/**
+ * The waiting pipeline leg over every covered pipeline, head first, on the
+ * ONE call-wide `deadlineMs` (a wait on the head pipeline leaves the branch
+ * pipeline only the remainder). The first covered pipeline that does not end
+ * `success` decides the refusal.
+ */
+async function evaluateCoveredPipelinesLegWait({ client, projectId, covered, mrIid, deadlineMs, pollIntervalSeconds }) {
+  for (const pipeline of covered) {
+    // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one shared wait budget.
+    const result = await evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds });
+    if (!result.ok) return result;
+  }
+  return ok('pipeline', {
+    pipelineId: covered[0].id,
+    status: 'success',
+    coveredPipelines: covered.map((p) => ({ id: p.id, kind: p.kind, webUrl: p.webUrl })),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +406,7 @@ const BARRIER_FAILED_STATUSES = ['failed', 'canceled', 'skipped'];
  * fail CLOSED and SAY SO, not fail silently toward whichever side happens
  * to be safer for the omission that triggered it.
  */
-async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames, mrIid, dryRun, deadlineMs, pollIntervalSeconds }) {
+async function evaluateBarrierLeg({ client, projectId, pipelines, barrierJobNames, mrIid, dryRun, deadlineMs, pollIntervalSeconds }) {
   if (typeof dryRun !== 'boolean') {
     throw new Error(
       `evaluateBarrierLeg(): "dryRun" is required and must be an explicit boolean (got ${JSON.stringify(dryRun)}) — ` +
@@ -294,7 +418,8 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
   if (!Array.isArray(barrierJobNames) || barrierJobNames.length === 0) {
     return notApplicable('barrier', 'no barrier.jobs declared for this project (project config carries no "barrier" key, or an empty "jobs" list)');
   }
-  if (!pipeline || typeof pipeline !== 'object' || !pipeline.id) {
+  const covered = Array.isArray(pipelines) ? pipelines.filter((p) => p && typeof p === 'object' && p.id) : [];
+  if (covered.length === 0) {
     return fail('barrier', `cannot evaluate declared barrier job(s) — MR !${mrIid} has no head pipeline reported.`);
   }
 
@@ -308,27 +433,106 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
    * happen here, exactly as before, gated on `dryRun` exactly as before.
    */
   async function attempt() {
-    let jobs;
-    try {
-      jobs = await restPaginated(client, ctxLib.projectPath(projectId, `/pipelines/${pipeline.id}/jobs`));
-    } catch (err) {
+    // Read every covered pipeline's jobs BEFORE deciding or mutating anything:
+    // a declared job is "missing" only when NO covered pipeline holds it, and
+    // that verdict (which precedes every other) needs all the lists.
+    const listings = [];
+    for (const pipeline of covered) {
+      let jobs;
+      try {
+        // eslint-disable-next-line no-await-in-loop -- at most two pipelines, read in order.
+        jobs = await restPaginated(client, ctxLib.projectPath(projectId, `/pipelines/${pipeline.id}/jobs`));
+      } catch (err) {
+        return fail(
+          'barrier-broken',
+          `could not list MR !${mrIid}'s own pipeline #${pipeline.id} jobs to check the declared barrier: ${err.message}`,
+          { pipelineId: pipeline.id },
+        );
+      }
+
+      // Multiple job entries can share a name (a retried job) — the one with
+      // the HIGHEST id is the one actually representing this pipeline run
+      // right now.
+      const byName = new Map();
+      for (const j of jobs) {
+        if (!j || typeof j.name !== 'string') continue;
+        const prev = byName.get(j.name);
+        if (!prev || (typeof j.id === 'number' && typeof prev.id === 'number' && j.id > prev.id)) byName.set(j.name, j);
+      }
+      listings.push({ pipeline, byName });
+    }
+
+    const missingEverywhere = barrierJobNames.filter((name) => !listings.some((l) => l.byName.has(name)));
+    if (missingEverywhere.length > 0) {
+      const ids = covered.map((p) => `#${p.id}`).join(', ');
       return fail(
         'barrier-broken',
-        `could not list MR !${mrIid}'s own pipeline #${pipeline.id} jobs to check the declared barrier: ${err.message}`,
-        { pipelineId: pipeline.id },
+        `MR !${mrIid}'s ${covered.length === 1 ? 'pipeline' : 'covered pipelines'} ${ids} never created declared barrier.jobs entry(ies) ` +
+          `${missingEverywhere.map((n) => JSON.stringify(n)).join(', ')} — never treated as a pass. A barrier job must be ` +
+          'UNCONDITIONALLY created; scoping belongs inside the job itself (decide at run time whether there is ' +
+          'anything to do, exit green when there is not), never in "rules:"/"changes:", which can remove the job ' +
+          'from the pipeline entirely — "never created" and "created, ran, passed" are indistinguishable from ' +
+          'outside the job.',
+        { pipelineId: covered[0].id, pipelineIds: covered.map((p) => p.id), missing: missingEverywhere },
       );
     }
 
-    // Multiple job entries can share a name (a retried job) — the one with
-    // the HIGHEST id is the one actually representing this pipeline run
-    // right now.
-    const byName = new Map();
-    for (const j of jobs) {
-      if (!j || typeof j.name !== 'string') continue;
-      const prev = byName.get(j.name);
-      if (!prev || (typeof j.id === 'number' && typeof prev.id === 'number' && j.id > prev.id)) byName.set(j.name, j);
+    // A pipeline holding none of the declared names is skipped (the job lives
+    // in another covered pipeline); every occurrence found must pass, the
+    // first non-pass in head-then-branch order decides.
+    // Never spend a barrier run on an MR that is already known red: when any
+    // declared job is still unplayed in one covered pipeline, a failure ANYWHERE
+    // in the covered set (a failed declared job, or a covered pipeline that
+    // ended failed/canceled/skipped) is settled first, before the in-order loop
+    // below could reach the unplayed job and play it. Listing order alone would
+    // play the head pipeline's job while a red branch pipeline sits behind it.
+    const occurrences = [];
+    for (const { pipeline, byName } of listings) {
+      for (const name of barrierJobNames) {
+        if (byName.has(name)) occurrences.push({ pipeline, job: byName.get(name) });
+      }
+    }
+    const hasUnplayed = occurrences.some((o) => BARRIER_PLAYABLE_STATUSES.includes(o.job.status));
+    if (hasUnplayed) {
+      const failedOccurrence = occurrences.find((o) => BARRIER_FAILED_STATUSES.includes(o.job.status));
+      if (failedOccurrence) {
+        const failedListing = listings.find((l) => l.pipeline === failedOccurrence.pipeline);
+        const verdict = await decideOnePipeline(
+          failedListing.pipeline, failedListing.byName, barrierJobNames.filter((name) => failedListing.byName.has(name)),
+        );
+        if (verdict) return verdict;
+      }
+      const redPipeline = covered.find((p) => pipelinePoll.classifyPipelineStatus(p.status) === 'failed');
+      if (redPipeline) {
+        // Name the failed ordinary job(s) when the listing shows them, so the refusal points at the real offender.
+        const redListing = listings.find((l) => l.pipeline === redPipeline);
+        const offenders = [...redListing.byName.values()]
+          .filter((j) => j && !barrierJobNames.includes(j.name) && j.status === 'failed' && j.allow_failure !== true)
+          .map((j) => JSON.stringify(j.name));
+        return fail(
+          'pipeline',
+          `MR !${mrIid}'s ${pipelineLabel(redPipeline)} #${redPipeline.id} status is "${redPipeline.status}", not "success"` +
+            `${urlSuffix(redPipeline)} — refusing before playing any declared barrier job` +
+            `${offenders.length > 0 ? `, since ${offenders.join(', ')} in that pipeline already failed` : ', since a covered pipeline has already failed'}` +
+            ' — a branch that is not otherwise ready earns no expensive barrier run.',
+          pipelineExtra(redPipeline, redPipeline.status),
+        );
+      }
     }
 
+    for (const { pipeline, byName } of listings) {
+      const names = barrierJobNames.filter((name) => byName.has(name));
+      if (names.length === 0) continue;
+      // eslint-disable-next-line no-await-in-loop -- sequential: a decision may play a job or post a thread.
+      const verdict = await decideOnePipeline(pipeline, byName, names);
+      if (verdict) return verdict;
+    }
+    return ok('barrier'); // every declared job is green — the caller still checks aggregate pipeline status separately.
+  }
+
+  /** The precedence chain for ONE covered pipeline over the declared jobs it holds; undefined when all of them are green. */
+  async function decideOnePipeline(pipeline, byName, names) {
+    // (the body below is the precedence chain this leg has always applied)
     // Every OTHER (non-declared) job that is genuinely, terminally failed —
     // `allow_failure: true` excluded. Consulted ONLY at the one point this
     // leg is about to spend anything (the `playable` branch below, gate
@@ -343,18 +547,13 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
       }
     }
 
-    const missing = [];
     const failed = [];
     const playable = [];
     const running = [];
     const unexpected = [];
 
-    for (const name of barrierJobNames) {
+    for (const name of names) {
       const job = byName.get(name);
-      if (!job) {
-        missing.push(name);
-        continue;
-      }
       const status = job.status;
       if (BARRIER_FAILED_STATUSES.includes(status)) {
         failed.push({ name, status, id: job.id, webUrl: job.web_url });
@@ -366,19 +565,6 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
         unexpected.push({ name, status, id: job.id });
       }
       // status === 'success': no bucket, no action — this declared job passes.
-    }
-
-    if (missing.length > 0) {
-      return fail(
-        'barrier-broken',
-        `MR !${mrIid}'s pipeline #${pipeline.id} never created declared barrier.jobs entry(ies) ` +
-          `${missing.map((n) => JSON.stringify(n)).join(', ')} — never treated as a pass. A barrier job must be ` +
-          'UNCONDITIONALLY created; scoping belongs inside the job itself (decide at run time whether there is ' +
-          'anything to do, exit green when there is not), never in "rules:"/"changes:", which can remove the job ' +
-          'from the pipeline entirely — "never created" and "created, ran, passed" are indistinguishable from ' +
-          'outside the job.',
-        { pipelineId: pipeline.id, missing },
-      );
     }
 
     if (failed.length > 0) {
@@ -423,7 +609,7 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
       // worth the expensive run. Never plays, dry run or not.
       return fail(
         'pipeline',
-        `MR !${mrIid}'s head pipeline status is "${pipeline.status}", not "success" — refusing before playing any ` +
+        `MR !${mrIid}'s ${pipelineLabel(pipeline)} status is "${pipeline.status}", not "success" — refusing before playing any ` +
           `declared barrier job(s) (${playable.map((p) => JSON.stringify(p.name)).join(', ')}), since ` +
           `${otherFailedJobs.map((j) => JSON.stringify(j.name)).join(', ')} in this same pipeline already failed ` +
           '(and is not allow_failure:true) — a branch that is not otherwise ready earns no expensive barrier run.',
@@ -487,7 +673,7 @@ async function evaluateBarrierLeg({ client, projectId, pipeline, barrierJobNames
       );
     }
 
-    return ok('barrier'); // every declared job is green — the caller still checks aggregate pipeline status separately.
+    return undefined;
   }
 
   let result = await attempt();
@@ -834,6 +1020,9 @@ module.exports = {
   evaluatePipelineExistsLeg,
   evaluatePipelineStatusLeg,
   evaluatePipelineStatusLegWait,
+  resolveCoveredPipelines,
+  evaluateCoveredPipelinesLeg,
+  evaluateCoveredPipelinesLegWait,
   evaluateBarrierLeg,
   evaluateApprovalLeg,
   evaluateNotApplicableDiffLeg,

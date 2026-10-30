@@ -468,7 +468,7 @@ async function main() {
   reset();
   branchPipelines = [pipe(BRANCH_ID, 'success')];
   const rep9 = await checks();
-  assertTrue('one-pipeline-row', rep9.legs.filter((l) => l.rule === 'pipeline').length === 1 && rep9.legs.length === 21, 'legs: ' + rep9.legs.length);
+  assertTrue('one-pipeline-row', rep9.legs.filter((l) => l.rule === 'pipeline').length === 1 && rep9.legs.length === 23, 'legs: ' + rep9.legs.length);
   const leg9 = legOf(rep9, 'pipeline');
   assertTrue('covered-listed-on-pass', leg9.status === 'pass' && ((leg9.extra || {}).coveredPipelines || []).map((c) => c.id).join(',') === '100,101', JSON.stringify(leg9));
 

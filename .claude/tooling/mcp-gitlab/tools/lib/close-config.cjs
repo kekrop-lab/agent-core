@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/close-config.cjs — everything the Task-close tools (report_finalize, item_close) take from
  * this project's own machine-readable config file (MCP_GITLAB_PROJECT_CONFIG, `.claude/mcp-gitlab-config.json`)

@@ -2,7 +2,7 @@
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test
-// coverage, limits, and the commands `check`, `impact`, `accept`, `init`, `scopes`, `pack`, and the bounded search commands
+// coverage, limits, and the commands `check`, `impact`, `accept`, `init`, `baseline`, `scopes`, `pack`, and the bounded search commands
 // `toc`, `find`, `show` (§9). The specification of
 // record is stack/docs/docs-facts.md; section numbers cited below (§N) refer to it, and where this
 // file and that contract differ, the contract wins.
@@ -13,15 +13,25 @@
 // Translation (§14) adds `translate-plan` and `translate-apply`, self-contained in the section
 // banner "Translation"; neither touches the lock, and `check` never reads the translation tree.
 //
+// Linked repositories (§8, §18): an optional `linkedRepositories` config list names other repositories
+// whose lock files are committed here as copies. `check` and `accept` read only those copies (offline);
+// the two network commands `linked-fetch` and `linked-compare` are self-contained in the section banner
+// "Linked repositories" and are the only code that touches the network.
+//
+// Requirements layer (stack/requirements): the opt-in `requirements` config (`path` or `linked`,
+// `implementers`) adds the implements/implemented-by checks to `check`; the command `requirements-gate`
+// (section banner "Requirements change gate") is the offline job body of the merge-request gate.
+//
 // Deliberately NOT here: any hook wiring, CI wiring or bootstrap seeding (separate pieces), and any
 // command beyond those listed above. New commands are added to the COMMANDS table at the bottom, each
 // reusing the shared model builders (loadConfig / buildModel / loadLock / ...), so a later command
 // never needs to touch the existing ones.
 //
 // Node core only (no third-party dependency), no build step. Run from the repository root:
-//   node docs-facts.cjs [--root <dir>] check | impact | accept <ID...> | init
+//   node docs-facts.cjs [--root <dir>] check | impact | accept <ID...> | init | baseline
 //     | scopes | pack <scope> [--part N] | toc [<area>] | find <words...> | show <ID> [--deps N]
-//     | translate-plan <lang> | translate-apply <lang> <file>
+//     | translate-plan <lang> | translate-apply <lang> <file> | linked-fetch [--out <dir>] | linked-compare
+//     | requirements-gate
 // `--root` overrides the working directory as the repository root (used by tests).
 // Exit: 0 success; 1 the command found failures or refused; 2 usage error.
 
@@ -31,6 +41,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const childProcess = require('child_process');
+const http = require('http');
+const https = require('https');
 
 const ID_RE = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-[0-9]+$/;
 const FP_RE = /^[0-9a-f]{16}$/;
@@ -53,6 +65,8 @@ function defaultConfig() {
     translationChunk: 40,
     consistency: { maxFactsPerPack: 200, maxContextFacts: 50 },
     search: { maxTocLines: 500, maxResults: 20, maxDepth: 3 },
+    linkedRepositories: [],
+    requirements: null, // {path, linked, implementers} when the opt-in requirements check is active (path xor linked)
   };
 }
 
@@ -75,6 +89,109 @@ function normalizeRelPath(value, key, errors) {
   return n;
 }
 
+// The optional `linkedRepositories` list (docs-facts.md section 18). Each entry names the producer's
+// GitLab project path, the branch whose head holds the lock, where the committed copy lives here and,
+// optionally, where the lock lives in the producer. A project or copy path named twice is refused: one
+// copy file cannot hold two repositories, and one repository has one copy.
+function parseLinkedRepositories(v, errors) {
+  const key = 'linkedRepositories';
+  if (!Array.isArray(v)) { errors.push(`config: ${key} must be an array of linked-repository entries`); return []; }
+  const out = [];
+  const seenProject = new Set();
+  const seenCopy = new Set();
+  v.forEach((e, i) => {
+    const at = `${key}[${i}]`;
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) { errors.push(`config: ${at} must be an object`); return; }
+    const known = ['project', 'branch', 'copyPath', 'lockPath'];
+    for (const k of Object.keys(e)) if (!known.includes(k)) errors.push(`config: unknown key "${at}.${k}" (known: ${known.join(', ')})`);
+    const before = errors.length;
+    const entry = { project: null, branch: null, copyPath: null, lockPath: 'docs/facts.lock' };
+    if (typeof e.project !== 'string' || !/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/.test(e.project)) {
+      errors.push(`config: ${at}.project must be a GitLab project path such as "group/project", got ${JSON.stringify(e.project)}`);
+    } else entry.project = e.project;
+    if (typeof e.branch !== 'string' || !/^[^\s-]\S*$/.test(e.branch)) {
+      errors.push(`config: ${at}.branch must be a non-empty branch name without whitespace, got ${JSON.stringify(e.branch)}`);
+    } else entry.branch = e.branch;
+    const cp = normalizeRelPath(e.copyPath, `${at}.copyPath`, errors);
+    if (cp !== null) entry.copyPath = cp;
+    if ('lockPath' in e) {
+      const lp = normalizeRelPath(e.lockPath, `${at}.lockPath`, errors);
+      if (lp !== null) entry.lockPath = lp;
+    }
+    if (errors.length !== before) return;
+    if (seenProject.has(entry.project)) { errors.push(`config: ${at}.project ${JSON.stringify(entry.project)} is named twice`); return; }
+    if (seenCopy.has(entry.copyPath)) { errors.push(`config: ${at}.copyPath ${JSON.stringify(entry.copyPath)} is named twice`); return; }
+    seenProject.add(entry.project);
+    seenCopy.add(entry.copyPath);
+    out.push(entry);
+  });
+  return out;
+}
+
+// The optional `requirements` object (stack/requirements; REQ-CHK-1, REQ-XR-1, REQ-XR-9): the package is
+// either a local directory (`path`) or the facts of a linked repository's lock copy (`linked`), never both.
+// `implementers` (package side only) lists the repositories that implement the package. Returns the
+// normalized {path, linked, implementers} or null after pushing every error that was found.
+const IMPLEMENTER_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+function parseRequirements(r, cfg, errors) {
+  if (r === null || typeof r !== 'object' || Array.isArray(r)) { errors.push('config: requirements must be an object'); return null; }
+  const before = errors.length;
+  for (const k of Object.keys(r)) {
+    if (!['path', 'linked', 'implementers', 'baseline'].includes(k)) errors.push(`config: unknown key "requirements.${k}" (known: path, linked, implementers, baseline)`);
+  }
+  const out = { path: null, linked: null, implementers: null };
+  if ('path' in r && 'linked' in r) errors.push('config: requirements.path and requirements.linked are both set; exactly one of them is allowed');
+  else if (!('path' in r) && !('linked' in r)) errors.push('config: requirements needs the key "path" (the requirements package directory) or the key "linked" (a linked repository that holds the package)');
+  else if ('path' in r) out.path = normalizeRelPath(r.path, 'requirements.path', errors);
+  else if (typeof r.linked !== 'string') errors.push(`config: requirements.linked must be the project path of a linkedRepositories entry, got ${JSON.stringify(r.linked)}`);
+  else if (!cfg.linkedRepositories.some((e) => e.project === r.linked)) {
+    errors.push(`config: requirements.linked ${JSON.stringify(r.linked)} names no entry of linkedRepositories`);
+  } else out.linked = r.linked;
+  // The adoption baseline file (opt-in, REQ-BASE-1, REQ-XR-28): allowed with `path` and with `linked` alike.
+  if ('baseline' in r) {
+    const b = normalizeRelPath(r.baseline, 'requirements.baseline', errors);
+    if (b !== null) out.baseline = b;
+  }
+  if ('implementers' in r) {
+    const key = 'requirements.implementers';
+    if ('linked' in r) errors.push(`config: ${key} cannot be set together with requirements.linked; only the repository that keeps the package lists its implementers`);
+    if (!Array.isArray(r.implementers) || r.implementers.length === 0) {
+      errors.push(`config: ${key} must be a non-empty array of implementing-repository entries`);
+    } else {
+      const list = [];
+      const names = new Set();
+      const projects = new Set();
+      let selfSeen = false;
+      r.implementers.forEach((e, i) => {
+        const at = `${key}[${i}]`;
+        if (e === null || typeof e !== 'object' || Array.isArray(e)) { errors.push(`config: ${at} must be an object`); return; }
+        for (const k of Object.keys(e)) if (!['name', 'project', 'self'].includes(k)) errors.push(`config: unknown key "${at}.${k}" (known: name, project, self)`);
+        const entry = { name: null, project: null, self: false };
+        let ok = true;
+        if (typeof e.name !== 'string' || !IMPLEMENTER_NAME_RE.test(e.name)) {
+          errors.push(`config: ${at}.name must match [a-z0-9]+(-[a-z0-9]+)*, got ${JSON.stringify(e.name)}`); ok = false;
+        } else if (names.has(e.name)) { errors.push(`config: ${at}.name ${JSON.stringify(e.name)} is used twice`); ok = false; }
+        else entry.name = e.name;
+        if (('project' in e) === ('self' in e)) { errors.push(`config: ${at} needs exactly one of "project" and "self"`); ok = false; }
+        else if ('self' in e) {
+          if (e.self !== true) { errors.push(`config: ${at}.self must be true, got ${JSON.stringify(e.self)}`); ok = false; }
+          else if (selfSeen) { errors.push(`config: ${at}.self is used twice`); ok = false; }
+          else entry.self = true;
+        } else if (typeof e.project !== 'string' || !cfg.linkedRepositories.some((x) => x.project === e.project)) {
+          errors.push(`config: ${at}.project ${JSON.stringify(e.project)} names no entry of linkedRepositories`); ok = false;
+        } else if (projects.has(e.project)) { errors.push(`config: ${at}.project ${JSON.stringify(e.project)} is used twice`); ok = false; }
+        else entry.project = e.project;
+        if (!ok) return;
+        names.add(entry.name);
+        if (entry.self) selfSeen = true; else projects.add(entry.project);
+        list.push(entry);
+      });
+      out.implementers = list;
+    }
+  }
+  return errors.length === before ? out : null;
+}
+
 function isDirectory(p) {
   try { return fs.statSync(p).isDirectory(); } catch (_) { return false; }
 }
@@ -93,7 +210,7 @@ function loadConfig(root) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
       return { cfg, errors: [`config: ${CONFIG_REL} must be one JSON object`] };
     }
-    const known = ['docsPaths', 'testPaths', 'lockPath', 'baseRef', 'limits', 'coverageThreshold', 'consistency', 'search', 'translationPath', 'translationChunk'];
+    const known = ['docsPaths', 'testPaths', 'lockPath', 'baseRef', 'limits', 'coverageThreshold', 'consistency', 'search', 'translationPath', 'translationChunk', 'linkedRepositories', 'requirements'];
     for (const k of Object.keys(raw)) {
       if (!known.includes(k)) errors.push(`config: unknown key ${JSON.stringify(k)} (known: ${known.join(', ')})`);
     }
@@ -182,6 +299,9 @@ function loadConfig(root) {
       if (n === '.') errors.push('config: translationPath must be a directory below the repository root, not the root itself');
       else if (n !== null) cfg.translationPath = n;
     }
+    if ('linkedRepositories' in raw) cfg.linkedRepositories = parseLinkedRepositories(raw.linkedRepositories, errors);
+    // After linkedRepositories: `linked` and `implementers` refer to its entries.
+    if ('requirements' in raw) cfg.requirements = parseRequirements(raw.requirements, cfg, errors);
     if ('translationChunk' in raw) {
       const c = raw.translationChunk;
       if (!Number.isInteger(c) || c < 1) errors.push(`config: translationChunk must be an integer >= 1, got ${JSON.stringify(c)}`);
@@ -192,6 +312,25 @@ function loadConfig(root) {
   for (const key of ['docsPaths', 'testPaths']) {
     for (const p of cfg[key]) {
       if (!isDirectory(path.join(root, p))) errors.push(`config: ${key} directory ${JSON.stringify(p)} does not exist`);
+    }
+  }
+  // The package must be a real directory inside the governed docs, or "everything under it is a
+  // requirement" would silently cover nothing or something no check reads.
+  if (cfg.requirements && cfg.requirements.path !== null) {
+    const rp = cfg.requirements.path;
+    if (!isDirectory(path.join(root, rp))) errors.push(`config: requirements.path directory ${JSON.stringify(rp)} does not exist`);
+    else if (!cfg.docsPaths.some((d) => d === '.' || rp === d || rp.startsWith(d + '/'))) {
+      errors.push(`config: requirements.path ${JSON.stringify(rp)} lies outside every docsPaths directory`);
+    }
+  }
+  // The baseline file must not be a directory, lie under a local package, or be governed as a docs file.
+  if (cfg.requirements && cfg.requirements.baseline !== undefined) {
+    const bl = cfg.requirements.baseline;
+    const rp = cfg.requirements.path;
+    if (isDirectory(path.join(root, bl))) errors.push(`config: requirements.baseline ${JSON.stringify(bl)} is a directory, not a file`);
+    else if (rp !== null && (bl === rp || bl.startsWith(rp + '/') || rp === '.')) errors.push(`config: requirements.baseline ${JSON.stringify(bl)} lies under the requirements package ${JSON.stringify(rp)}`);
+    else if (/\.md$/i.test(bl) && cfg.docsPaths.some((d) => d === '.' || bl.startsWith(d + '/')) && !underTranslation(cfg, bl)) {
+      errors.push(`config: requirements.baseline ${JSON.stringify(bl)} would be governed as a docs file (a *.md under docsPaths); give it another extension`);
     }
   }
   if (isDirectory(path.join(root, cfg.lockPath))) errors.push(`config: lockPath ${JSON.stringify(cfg.lockPath)} is a directory, not a file`);
@@ -263,11 +402,25 @@ function classifyAsset(e) {
 // The old bare "kind:" / "depends:" / "assets:" lines are refused with a message naming the new shape.
 const META_RE = /^- \*\*(kind|depends|assets):\*\*(.*)$/;
 const OLD_META_RE = /^(kind|depends|assets):/;
+// With the requirements check active (opts given to parseDocument) a `status` item exists as well,
+// then the optional `implemented-by` item (REQ-XR-11); without the check these lines stay ordinary text,
+// exactly as before.
+const META_RE_REQ = /^- \*\*(kind|depends|assets|status|implemented-by):\*\*(.*)$/;
+const IMPLEMENTS_RE = /^implements:(.*)$/;
 const NEW_SHAPE_HINT = 'write the metadata as a bold-key list ("- **kind:** req", optional "- **depends:** <IDs>", optional "- **assets:** <entries>") followed by one blank line, not as bare "kind:" lines';
 
 // Parses one file's text. `err(line, msg, cls)` receives every violation; a caller that only wants
-// the facts (before-text lookup in an old revision) passes a no-op.
-function parseDocument(text, file, err) {
+// the facts (before-text lookup in an old revision) passes a no-op. `opts` is given only when the
+// requirements check is active: {isRequirementFile, out}; the file-level `implements:` line is
+// returned through `opts.out.implements` ({line, ids}) so the array result keeps its shape.
+// `opts.implementers` is the Set of names the package config lists (null when it lists none).
+function parseDocument(text, file, err, opts) {
+  const layer = !!opts;
+  const metaRe = layer ? META_RE_REQ : META_RE;
+  const isReqFile = layer && !!opts.isRequirementFile;
+  const implementerNames = layer && opts.implementers ? opts.implementers : null;
+  let seenText = false;
+  let implementsSeen = false;
   const facts = [];
   if (text.charCodeAt(0) === 0xFEFF) {
     err(1, 'file starts with a byte-order mark', 'structure');
@@ -290,9 +443,15 @@ function parseDocument(text, file, err) {
     const bodyLines = c.body.slice(a, b);
     const body = bodyLines.map((l) => l.text).join('\n');
     if (bodyLines.length === 0) err(c.line, `fact ${c.id} has an empty body`, 'structure');
+    if (isReqFile && implementerNames && c.status === 'approved' && c.implLine === null) {
+      err(c.line, `approved requirement ${c.id} has no implemented-by item; name the implementing repositories with "- **implemented-by:** <names>" after the status item`, 'structure');
+    }
+    if (isReqFile && c.statusLine === null) {
+      err(c.line, `requirement ${c.id} has no status item; add "- **status:** draft" or "- **status:** approved" after its other metadata items`, 'structure');
+    }
     facts.push({
       id: c.id, title: c.title, kind: c.kind, depends: c.depends, dependsLine: c.dependsLine,
-      assets: c.assets, assetsLine: c.assetsLine,
+      assets: c.assets, assetsLine: c.assetsLine, status: c.status || null, implementedBy: c.implementedBy, implLine: c.implLine,
       file, line: c.line, bodyLine: bodyLines.length ? bodyLines[0].n : c.line + 1,
       body, bodyLineCount: bodyLines.length, bodyChars: [...body].length, fp: fingerprint(body),
     });
@@ -315,6 +474,53 @@ function parseDocument(text, file, err) {
       else if (seen.has(e)) err(n, `depends: lists ${e} more than once`, 'structure');
       else { seen.add(e); c.depends.push(e); }
     }
+  };
+
+  const parseStatus = (c, n, v) => {
+    c.statusLine = n;
+    const s = v.trim();
+    if (!isReqFile) err(n, `fact ${c.id} is not a requirement (its file lies outside the requirements package) and must not carry a status item`, 'structure');
+    else if (s === 'draft' || s === 'approved') c.status = s;
+    else err(n, `status of requirement ${c.id} must be exactly "draft" or "approved", got ${JSON.stringify(s)}`, 'structure');
+  };
+
+  // The `implemented-by` item (REQ-XR-11): names from the package config's `implementers`, only on a
+  // requirement and only when the config lists implementers. Every error is a structure error.
+  const parseImplementedBy = (c, n, v) => {
+    c.implLine = n;
+    if (!isReqFile) { err(n, `fact ${c.id} is not a requirement (its file lies outside the requirements package) and must not carry an implemented-by item`, 'structure'); return; }
+    if (!implementerNames) { err(n, `requirement ${c.id} carries an implemented-by item but .claude/docs-facts.json lists no requirements.implementers; configure them or drop the item`, 'structure'); return; }
+    if (v.trim() === '') { err(n, `implemented-by of requirement ${c.id} has an empty value`, 'structure'); return; }
+    const seen = new Set();
+    for (const raw of v.split(',')) {
+      const e = raw.trim();
+      if (e === '') err(n, `implemented-by of requirement ${c.id} has an empty entry`, 'structure');
+      else if (seen.has(e)) err(n, `implemented-by of requirement ${c.id} lists ${e} more than once`, 'structure');
+      else if (!implementerNames.has(e)) err(n, `implemented-by of requirement ${c.id} names ${JSON.stringify(e)}, which requirements.implementers does not list (known: ${[...implementerNames].join(', ')})`, 'structure');
+      else { seen.add(e); c.implementedBy.push(e); }
+    }
+  };
+
+  // The file-level `implements:` line (requirements check only): the first non-blank line of an
+  // implementation fact file, a comma-separated list of requirement IDs.
+  const parseImplements = (n, v) => {
+    if (isReqFile) { err(n, 'a file under the requirements package holds requirements and must not carry an implements: line', 'structure'); return; }
+    if (implementsSeen) { err(n, 'a second implements: line; a file carries exactly one', 'structure'); return; }
+    if (seenText) { err(n, 'the implements: line must be the first non-blank line of the file, before the first fact heading', 'structure'); return; }
+    implementsSeen = true;
+    const ids = [];
+    if (v.trim() === '') err(n, 'implements: has an empty value', 'structure');
+    else {
+      const seen = new Set();
+      for (const raw of v.split(',')) {
+        const e = raw.trim();
+        if (e === '') err(n, 'implements: has an empty entry', 'structure');
+        else if (!ID_RE.test(e)) err(n, `implements: entry ${JSON.stringify(e)} is not a valid ID`, 'structure');
+        else if (seen.has(e)) err(n, `implements: lists ${e} more than once`, 'structure');
+        else { seen.add(e); ids.push(e); }
+      }
+    }
+    opts.out.implements = { line: n, ids };
   };
 
   const parseAssets = (c, n, v) => {
@@ -342,7 +548,7 @@ function parseDocument(text, file, err) {
         err(n, `malformed fact heading ${JSON.stringify(line)}: expected "### <ID> — <title>" with a valid ID and a non-empty title`, 'structure');
         cur = { invalid: true };
       } else {
-        cur = { id: m[1], title: m[2].trim(), kind: null, depends: [], dependsLine: null, assets: [], assetsLine: null, line: n, body: [], stage: 'kind' };
+        cur = { id: m[1], title: m[2].trim(), kind: null, depends: [], dependsLine: null, assets: [], assetsLine: null, status: null, statusLine: null, implementedBy: [], implLine: null, line: n, body: [], stage: 'kind' };
       }
       continue;
     }
@@ -354,11 +560,21 @@ function parseDocument(text, file, err) {
       continue;
     }
     if (!cur) {
-      if (line.trim() !== '') err(n, 'content outside a fact block (only blank lines are allowed before the first fact heading)', 'structure');
+      if (line.trim() === '') continue;
+      if (layer) {
+        const im = IMPLEMENTS_RE.exec(line);
+        if (im) { parseImplements(n, im[1]); seenText = true; continue; }
+        seenText = true;
+      }
+      err(n, 'content outside a fact block (only blank lines are allowed before the first fact heading)', 'structure');
       continue;
     }
     if (cur.invalid) continue;
-    const mm = META_RE.exec(line);
+    if (layer && IMPLEMENTS_RE.test(line)) {
+      err(n, 'an implements: line is only allowed as the first non-blank line of a file, before the first fact heading', 'structure');
+      continue;
+    }
+    const mm = metaRe.exec(line);
     const isMeta = mm !== null || OLD_META_RE.test(line);
     if (cur.stage === 'kind') {
       if (mm && mm[1] === 'kind') {
@@ -373,17 +589,25 @@ function parseDocument(text, file, err) {
     } else if (cur.stage === 'depends') {
       // After kind: the optional depends item, then the optional assets item.
       if (mm && mm[1] === 'depends') { cur.stage = 'assets'; parseDepends(cur, n, mm[2]); continue; }
-      if (mm && mm[1] === 'assets') { cur.stage = 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      if (mm && mm[1] === 'assets') { cur.stage = layer ? 'status' : 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      if (layer && mm && mm[1] === 'status') { cur.stage = 'impl'; parseStatus(cur, n, mm[2]); continue; }
       cur.stage = 'sep';
     } else if (cur.stage === 'assets') {
-      if (mm && mm[1] === 'assets') { cur.stage = 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      if (mm && mm[1] === 'assets') { cur.stage = layer ? 'status' : 'sep'; parseAssets(cur, n, mm[2]); continue; }
+      if (layer && mm && mm[1] === 'status') { cur.stage = 'impl'; parseStatus(cur, n, mm[2]); continue; }
+      cur.stage = 'sep';
+    } else if (cur.stage === 'status') {
+      if (mm && mm[1] === 'status') { cur.stage = 'impl'; parseStatus(cur, n, mm[2]); continue; }
+      cur.stage = 'sep';
+    } else if (cur.stage === 'impl') {
+      if (mm && mm[1] === 'implemented-by') { cur.stage = 'sep'; parseImplementedBy(cur, n, mm[2]); continue; }
       cur.stage = 'sep';
     }
     if (cur.stage === 'sep') {
       // Exactly one blank line separates the metadata list from the body.
       if (line.trim() === '') { cur.stage = 'gap'; continue; }
       if (isMeta) {
-        err(n, `metadata item out of position in ${cur.id} (kind first, then depends, then assets, each once); ${NEW_SHAPE_HINT}`, 'structure');
+        err(n, `metadata item out of position in ${cur.id} (kind first, then depends, then assets${layer ? `, then status${implementerNames ? ', then implemented-by' : ''}` : ''}, each once); ${NEW_SHAPE_HINT}`, 'structure');
         continue;
       }
       err(n, `fact ${cur.id} needs exactly one blank line between its metadata list and its body`, 'structure');
@@ -548,6 +772,79 @@ function checkFactContent(fact, testNames, addErr) {
 
 const loc = (file, line) => (line ? `${file}:${line}` : file);
 
+// The facts of the committed lock copies (docs-facts.md section 18): id -> [{id, project, file, stamp}]
+// in config order. A copy is read as a repository file, never fetched. Each unusable copy is one
+// structure error naming its file; a fact ID held by two corpora is reported by the caller.
+function loadLinkedCopies(root, cfg, addErr) {
+  const found = new Map();
+  const copies = new Map(); // project -> {entry, lock} of every usable copy
+  for (const e of cfg.linkedRepositories) {
+    const abs = path.join(root, e.copyPath);
+    const who = `linked repository ${e.project}`;
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      addErr(e.copyPath, 0, `${who}: lock copy is missing; run the linked-fetch CI job and commit its artifact unchanged`, 'structure');
+      continue;
+    }
+    // A producer's requirementPins and requirementIds are tolerated; they are read only for the copies the
+    // requirements config names (REQ-XR-3, REQ-XR-14), see buildModel.
+    const res = parseLockText(fs.readFileSync(abs, 'utf8'), true, true, true);
+    if (res.status !== 'ok') {
+      addErr(e.copyPath, 0, `${who}: lock copy is unusable: ${res.problem}`, 'structure');
+      continue;
+    }
+    copies.set(e.project, { entry: e, lock: res.lock });
+    for (const [id, entry] of Object.entries(res.lock.facts)) {
+      if (!found.has(id)) found.set(id, []);
+      found.get(id).push({ id, project: e.project, file: e.copyPath, stamp: stampOf(entry.fingerprint, entry.assets) });
+    }
+  }
+  return { found, copies };
+}
+
+// Requirements check (opt-in through the config key requirements.path or requirements.linked): the kind of a fact follows
+// from its file. A file under the package path holds requirements, every other governed file holds
+// implementation facts.
+function isRequirementPath(cfg, file) {
+  if (!cfg.requirements || cfg.requirements.path === null) return false;
+  const p = cfg.requirements.path;
+  return p === '.' || file === p || file.startsWith(p + '/');
+}
+
+// The options of parseDocument for one governed file; undefined when the requirements check is off.
+function parseOptsFor(cfg, file) {
+  if (!cfg.requirements) return undefined;
+  const impl = cfg.requirements.implementers;
+  return { isRequirementFile: isRequirementPath(cfg, file), out: {}, implementers: impl ? new Set(impl.map((e) => e.name)) : null };
+}
+
+// The adoption baseline: {files:[...]} in the file named by requirements.baseline. Returns
+// {entries:[...]} or {problem}. A missing file is an empty baseline (the key may be set before the
+// recording); text that is not the exact shape is a problem naming the key.
+function parseBaselineText(text) {
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return { problem: `not valid JSON (${e.message})` }; }
+  if (j === null || typeof j !== "object" || Array.isArray(j)) return { problem: "must be one JSON object with the single key \"files\"" };
+  const keys = Object.keys(j);
+  if (keys.length !== 1 || keys[0] !== "files") return { problem: `must hold the single key "files", got ${keys.map((k) => JSON.stringify(k)).join(", ") || "none"}` };
+  if (!Array.isArray(j.files) || j.files.some((x) => typeof x !== "string" || x === "")) return { problem: "\"files\" must be an array of non-empty path strings" };
+  const seen = new Set();
+  for (const x of j.files) {
+    if (seen.has(x)) return { problem: `holds the entry ${x} twice` };
+    seen.add(x);
+  }
+  return { entries: j.files.slice() };
+}
+
+function loadBaseline(root, cfg) {
+  const rel = cfg.requirements && cfg.requirements.baseline;
+  if (rel === undefined) return null;
+  const abs = path.join(root, rel);
+  if (!fs.existsSync(abs)) return { path: rel, entries: [], exists: false };
+  const r = parseBaselineText(fs.readFileSync(abs, "utf8"));
+  if (r.problem) return { path: rel, entries: [], exists: true, problem: r.problem };
+  return { path: rel, entries: r.entries, exists: true };
+}
+
 function buildModel(root, cfg) {
   const errors = []; // {loc, msg, cls}
   const addErr = (file, line, msg, cls) => errors.push({ loc: loc(file, line), msg, cls });
@@ -559,11 +856,24 @@ function buildModel(root, cfg) {
   const facts = new Map();
   const factList = [];
   const filesFactCount = new Map();
+  const reqActive = !!cfg.requirements;
+  const pathActive = reqActive && cfg.requirements.path !== null;
+  const linkedProject = reqActive ? cfg.requirements.linked : null;
+  const implementers = reqActive ? cfg.requirements.implementers : null;
+  const implementsByFile = new Map(); // implementation fact file -> {line, ids}
+  let baseline = null; // {path, entries, exists, problem?} when requirements.baseline is set
+  const unlinkedReqFiles = []; // implementation fact files with a req fact and no implements line
+  const parsedByFile = new Map();
   for (const f of docFiles) {
     const text = fs.readFileSync(path.join(root, f), 'utf8');
-    const parsed = parseDocument(text, f, (line, msg, cls) => addErr(f, line, msg, cls));
+    const isRequirementFile = isRequirementPath(cfg, f);
+    const popts = parseOptsFor(cfg, f);
+    const parsed = parseDocument(text, f, (line, msg, cls) => addErr(f, line, msg, cls), popts);
     filesFactCount.set(f, parsed.length);
+    parsedByFile.set(f, parsed);
+    if (popts && popts.out.implements) implementsByFile.set(f, popts.out.implements);
     for (const fact of parsed) {
+      fact.isRequirement = isRequirementFile;
       if (facts.has(fact.id)) {
         const first = facts.get(fact.id);
         addErr(f, fact.line, `duplicate ID ${fact.id} (first defined at ${loc(first.file, first.line)})`, 'structure');
@@ -576,6 +886,47 @@ function buildModel(root, cfg) {
       addErr(f, 0, `${parsed.length} facts exceed the limit of ${cfg.limits.factsPerFile} per file; split the file`, 'limit');
     }
   }
+  // Lock copies: the further corpora. An ID in more than one corpus is a structure error naming each
+  // place; the own fact then wins the lookup, the first copy wins among copies.
+  const ext = new Map(); // id -> {id, project, file, stamp}
+  const linkedNames = cfg.linkedRepositories.map((e) => e.project).join(', ');
+  let copies = new Map();
+  if (cfg.linkedRepositories.length) {
+    const loaded = loadLinkedCopies(root, cfg, addErr);
+    copies = loaded.copies;
+    for (const [id, holders] of loaded.found) {
+      const places = [];
+      if (facts.has(id)) places.push(loc(facts.get(id).file, facts.get(id).line));
+      for (const h of holders) places.push(`${h.file} (linked repository ${h.project})`);
+      if (places.length > 1) addErr(holders[0].file, 0, `duplicate ID ${id} across corpora: found in ${places.join(' and ')}`, 'structure');
+      ext.set(id, holders[0]);
+    }
+  }
+
+  // requirements.linked (REQ-XR-3): the requirements are the facts of that copy listed in its
+  // requirementIds, id -> stamp. A copy that lacks the key, or lists an ID its facts do not hold, is a
+  // structure error naming the copy; its other facts stay implementation facts of the other repository.
+  const linkedReqs = new Map();
+  const linkedUsable = !!(linkedProject && copies.has(linkedProject));
+  if (linkedUsable) {
+    const { entry, lock } = copies.get(linkedProject);
+    if (!Array.isArray(lock.requirementIds)) {
+      addErr(entry.copyPath, 0, `linked repository ${linkedProject}: lock copy has no requirementIds, so no fact of it is a requirement; the repository must set requirements.path and run init, then the copy is refreshed`, 'structure');
+    } else {
+      for (const id of lock.requirementIds) {
+        if (!(id in lock.facts)) addErr(entry.copyPath, 0, `linked repository ${linkedProject}: requirementIds names ${id}, which its facts do not hold`, 'structure');
+        else linkedReqs.set(id, stampOf(lock.facts[id].fingerprint, lock.facts[id].assets));
+      }
+    }
+  }
+  // The stamp of a requirement by its plain ID, null when the ID is none (an own requirement under
+  // requirements.path, or a requirement of the linked copy under requirements.linked).
+  const requirementStamp = (id) => {
+    const own = facts.get(id);
+    if (own) return own.isRequirement ? own.stamp : null;
+    return linkedReqs.has(id) ? linkedReqs.get(id) : null;
+  };
+
   for (const fact of factList) {
     if (fact.bodyLineCount > cfg.limits.bodyLines || fact.bodyChars > cfg.limits.bodyChars) {
       addErr(fact.file, fact.line,
@@ -583,7 +934,11 @@ function buildModel(root, cfg) {
     }
     for (const dep of fact.depends) {
       if (dep === fact.id) addErr(fact.file, fact.dependsLine, `fact ${fact.id} depends on itself`, 'self-dependency');
-      else if (!facts.has(dep)) addErr(fact.file, fact.dependsLine, `fact ${fact.id} depends on ${dep}, which names no fact`, 'structure');
+      else if (!facts.has(dep) && !ext.has(dep)) {
+        addErr(fact.file, fact.dependsLine, cfg.linkedRepositories.length
+          ? `fact ${fact.id} depends on ${dep}, which names no fact in the own docs or in the lock copies of the linked repositories (${linkedNames})`
+          : `fact ${fact.id} depends on ${dep}, which names no fact`, 'structure');
+      }
     }
     // Mention implies depends: a body token that is exactly the ID of another existing fact must be
     // listed in this fact's depends, so a change of the mentioned fact reaches this one. Tokens are
@@ -597,7 +952,7 @@ function buildModel(root, cfg) {
     const bodyLines = fact.body.split('\n');
     for (let i = 0; i < bodyLines.length; i++) {
       for (const tok of bodyLines[i].match(/[A-Za-z0-9-]+/g) || []) {
-        if (tok === fact.id || listed.has(tok) || reported.has(tok) || !facts.has(tok)) continue;
+        if (tok === fact.id || listed.has(tok) || reported.has(tok) || (!facts.has(tok) && !ext.has(tok))) continue;
         reported.add(tok);
         addErr(fact.file, fact.bodyLine + i, `fact ${fact.id} mentions ${tok} in its body but does not list it in depends; add ${tok} to the depends of ${fact.id}`, 'mention');
       }
@@ -615,6 +970,12 @@ function buildModel(root, cfg) {
       if (a.type !== 'path') continue;
       assetPaths.add(a.ref);
       const where = (msg) => addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} ${msg}`, 'asset');
+      // Requirements check: the stamp of a requirement covers its assets, and the package is written by one role,
+      // so a repo-file asset outside the package could not be changed without a second role.
+      if (reqActive && isRequirementPath(cfg, fact.file) && !isRequirementPath(cfg, a.ref)) {
+        addErr(fact.file, fact.assetsLine, `requirement ${fact.id}: asset ${a.ref} lies outside the requirements package ${cfg.requirements.path}; keep a requirement's repo-file assets inside the package`, 'structure');
+        continue;
+      }
       if (docSetForAssets.has(a.ref) || a.ref === cfg.lockPath) { where('is a governed docs file or the lock, not a mockup; keep assets outside the docs it governs'); continue; }
       if (!hashCache.has(a.ref)) {
         let h = null;
@@ -637,12 +998,13 @@ function buildModel(root, cfg) {
   // Test references (§5, §8).
   const docSet = new Set(docFiles);
   const factIds = new Set(facts.keys());
+  for (const id of linkedReqs.keys()) factIds.add(id); // a test must not name a requirement of the copy either (REQ-XR-7)
   const testFiles = [];
   for (const d of cfg.testPaths) walkFiles(root, d, testFiles);
   const refs = new Map(); // test file -> Map(id -> [{line,text}])
   const scannedTestFiles = [];
   for (const f of [...new Set(testFiles)].sort()) {
-    if (docSet.has(f) || f === cfg.lockPath || underTranslation(cfg, f) || assetPaths.has(f)) continue;
+    if (docSet.has(f) || f === cfg.lockPath || underTranslation(cfg, f) || assetPaths.has(f) || cfg.linkedRepositories.some((e) => e.copyPath === f)) continue;
     if (f.split('/').some((s) => SEARCH_EXCLUDED_SEGMENTS.includes(s))) continue;
     const buf = fs.readFileSync(path.join(root, f));
     if (isBinary(buf)) continue;
@@ -651,34 +1013,133 @@ function buildModel(root, cfg) {
     if (found.size) refs.set(f, found);
   }
 
+  // Requirements check. A test never references a requirement (it is covered through the
+  // implementation facts that name it): each such reference is reported and dropped, so it is neither
+  // recorded in the lock nor counted by coverage.
+  if (reqActive) {
+    for (const [file, found] of [...refs.entries()]) {
+      for (const id of [...found.keys()]) {
+        if (facts.has(id) ? !facts.get(id).isRequirement : !linkedReqs.has(id)) continue;
+        addErr(file, found.get(id)[0].line, `test file ${file} references requirement ${id} directly; a requirement is covered through the implementation facts that name it, so reference those facts in the test instead`, 'requirements');
+        found.delete(id);
+      }
+      if (found.size === 0) refs.delete(file);
+    }
+    const named = new Set();
+    for (const imp of implementsByFile.values()) for (const id of imp.ids) named.add(id);
+    // The adoption baseline exempts the files it lists (never by hand beyond removal; see the base
+    // comparison in check). unlinked = every file the recording command writes.
+    baseline = loadBaseline(root, cfg);
+    if (baseline && baseline.problem) addErr(baseline.path, 0, `requirements.baseline: the file ${baseline.problem}`, 'requirements');
+    const listed = new Set(baseline ? baseline.entries : []);
+    for (const [file, parsed] of parsedByFile) {
+      if (isRequirementPath(cfg, file)) continue;
+      const firstReq = parsed.find((x) => x.kind === 'req');
+      if (firstReq && !implementsByFile.has(file)) unlinkedReqFiles.push(file);
+      if (firstReq && !implementsByFile.has(file) && !listed.has(file)) {
+        addErr(file, firstReq.line, `implementation fact file ${file} holds req fact ${firstReq.id} but has no "implements:" line; add one as its first non-blank line naming the requirement(s) it implements`, 'requirements');
+      }
+    }
+    // A stale entry: the file left the corpus (or is a requirement file), or it is linked now.
+    if (baseline) {
+      for (const entry of baseline.entries) {
+        const parsed = parsedByFile.get(entry);
+        const why = !parsed || isRequirementPath(cfg, entry) ? "names no implementation fact file of the corpus"
+          : implementsByFile.has(entry) ? "now carries an implements: line" : null;
+        if (why) addErr(baseline.path, 0, `stale baseline entry ${entry} ${why}; remove it from the baseline`, 'requirements');
+      }
+    }
+    for (const fact of factList) {
+      if (!implementers && fact.isRequirement && fact.status === 'approved' && !named.has(fact.id)) {
+        addErr(fact.file, fact.line, `approved requirement ${fact.id} is named by no implementation fact file; add it to the "implements:" line of the file that implements it`, 'requirements');
+      }
+    }
+  }
+
+  // Cross-repository coverage of the package (REQ-XR-14 to REQ-XR-17). What an implementing repository
+  // names comes from the requirementPins of its committed lock copy (every pinned file counts); the
+  // entry with `self` names what the own implementation fact files list. An implementer whose copy is
+  // unusable is skipped here: the copy's own error is already reported. A draft is never red.
+  const implementerNamed = new Map(); // implementer name -> {entry, named: Set, usable}
+  if (implementers) {
+    for (const e of implementers) {
+      const named = new Set();
+      let usable = true;
+      if (e.self) {
+        for (const imp of implementsByFile.values()) for (const id of imp.ids) named.add(id);
+      } else if (copies.has(e.project)) {
+        const pins = copies.get(e.project).lock.requirementPins || {};
+        for (const m of Object.values(pins)) for (const id of Object.keys(m)) named.add(id);
+      } else usable = false;
+      implementerNamed.set(e.name, { entry: e, named, usable });
+    }
+    for (const fact of factList) {
+      if (!fact.isRequirement || fact.status !== 'approved') continue;
+      const listed = new Set(fact.implementedBy);
+      for (const e of implementers) {
+        const st = implementerNamed.get(e.name);
+        if (!st.usable) continue;
+        const names = st.named.has(fact.id);
+        const who = `implementing repository ${e.name} (${e.self ? 'this repository' : e.project})`;
+        if (listed.has(e.name) && !names) {
+          addErr(fact.file, fact.line, `approved requirement ${fact.id} lists ${who} in implemented-by, but that repository does not name it (no implements line of it lists ${fact.id}, as far as its committed lock copy shows)`, 'requirements');
+        } else if (!listed.has(e.name) && names) {
+          addErr(fact.file, fact.line, `${who} names approved requirement ${fact.id}, but its implemented-by does not list ${e.name}; add it or remove the implements entry there`, 'requirements');
+        }
+      }
+    }
+  }
+
   // Fact content (docs-facts.md#fact-content): tracker references, dates and test-file names. Class
   // 'content' blocks nothing but check, like 'mention': the docs stay readable.
   const testNames = testNameSet(scannedTestFiles);
   for (const fact of factList) checkFactContent(fact, testNames, addErr);
 
   // Coverage (§5): info facts are in neither count; zero req facts passes.
-  const reqIds = factList.filter((f) => f.kind === 'req').map((f) => f.id).sort();
+  // A requirement is covered through implementation, never by a test, so it is in neither count.
+  const reqIds = factList.filter((f) => f.kind === 'req' && !f.isRequirement).map((f) => f.id).sort();
   const covered = new Set();
   for (const m of refs.values()) for (const id of m.keys()) covered.add(id);
   const uncovered = reqIds.filter((id) => !covered.has(id));
   const coverage = { total: reqIds.length, covered: reqIds.length - uncovered.length, uncovered };
 
-  return { errors, docFiles, facts, factList, refs, coverage };
+  return {
+    errors, docFiles, facts, factList, refs, coverage, requirementsActive: reqActive, implementsByFile, baseline, unlinkedReqFiles: unlinkedReqFiles.sort(byteCompare), ext, linked: cfg.linkedRepositories,
+    pathActive, linkedProject, linkedUsable, requirementStamp, implementerNamed,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // Lock (§4.2)
 // ---------------------------------------------------------------------------
 
-function loadLock(root, lockRel) {
+function loadLock(root, lockRel, reqActive, idsActive) {
   const file = path.join(root, lockRel);
   if (!fs.existsSync(file)) return { status: 'missing' };
+  return parseLockText(fs.readFileSync(file, 'utf8'), false, reqActive, idsActive);
+}
+
+// Which optional lock keys the own lock may carry: requirementPins under requirements.path or .linked,
+// requirementIds under requirements.path only (REQ-XR-2).
+const lockKeys = (cfg) => [!!cfg.requirements, !!(cfg.requirements && cfg.requirements.path !== null)];
+
+// Validates lock text; shared by the own lock, the committed copies and the fetched locks, so all
+// three accept exactly the same format. For a copy or a fetched lock (forCopy) an unknown version is reported first and flagged
+// (`unknownVersion`): a producer on a newer tag may add keys, and "unknown key" would then hide
+// the real reason (docs-facts.md section 18).
+function parseLockText(text, forCopy, reqActive, idsActive) {
   const bad = (problem) => ({ status: 'malformed', problem });
   let lock;
-  try { lock = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return bad(`not valid JSON: ${e.message}`); }
+  try { lock = JSON.parse(text); } catch (e) { return bad(`not valid JSON: ${e.message}`); }
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   if (!isObj(lock)) return bad('top level is not an object');
-  for (const k of Object.keys(lock)) if (!['version', 'facts', 'tests'].includes(k)) return bad(`unknown key ${JSON.stringify(k)}`);
+  if (forCopy && 'version' in lock && lock.version !== 1) {
+    return { status: 'malformed', unknownVersion: true, problem: `unknown format version ${JSON.stringify(lock.version)} (this tool reads version 1)` };
+  }
+  const topKeys = ['version', 'facts', 'tests'];
+  if (reqActive) topKeys.push('requirementPins');
+  if (idsActive) topKeys.push('requirementIds');
+  for (const k of Object.keys(lock)) if (!topKeys.includes(k)) return bad(`unknown key ${JSON.stringify(k)}`);
   if (lock.version !== 1) return bad(`version must be the integer 1, got ${JSON.stringify(lock.version)}`);
   if (!isObj(lock.facts)) return bad('"facts" must be an object');
   if (!isObj(lock.tests)) return bad('"tests" must be an object');
@@ -713,6 +1174,26 @@ function loadLock(root, lockRel) {
       if (r) return r;
     }
   }
+  if ('requirementPins' in lock) {
+    if (!isObj(lock.requirementPins)) return bad('"requirementPins" must be an object');
+    for (const [file, m] of Object.entries(lock.requirementPins)) {
+      if (!isObj(m)) return bad(`requirementPins.${file} must be an object`);
+      for (const [id, fp] of Object.entries(m)) {
+        if (!ID_RE.test(id)) return bad(`requirementPins.${file} key ${JSON.stringify(id)} is not a valid ID`);
+        const r = checkFp(fp, `requirementPins.${file}.${id}`);
+        if (r) return r;
+      }
+    }
+  }
+  if ('requirementIds' in lock) {
+    if (!Array.isArray(lock.requirementIds)) return bad('"requirementIds" must be an array');
+    let prev = null;
+    for (const id of lock.requirementIds) {
+      if (typeof id !== 'string' || !ID_RE.test(id)) return bad(`requirementIds entry ${JSON.stringify(id)} is not a valid ID`);
+      if (prev !== null && byteCompare(prev, id) >= 0) return bad('"requirementIds" must be sorted and without duplicates');
+      prev = id;
+    }
+  }
   return { status: 'ok', lock };
 }
 
@@ -722,6 +1203,11 @@ const byteCompare = (a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from
 // keys (a test file named "2024") ahead of the rest and break the stable-diff guarantee.
 function serializeLock(v, indent) {
   indent = indent || '';
+  if (Array.isArray(v)) {
+    if (v.length === 0) return '[]';
+    const inner = indent + '  ';
+    return '[\n' + v.map((x) => inner + serializeLock(x, inner)).join(',\n') + '\n' + indent + ']';
+  }
   if (v !== null && typeof v === 'object') {
     const keys = Object.keys(v).sort(byteCompare);
     if (keys.length === 0) return '{}';
@@ -735,14 +1221,41 @@ function serializeLock(v, indent) {
 // corpus without assets is byte-identical to one written before assets existed.
 function factLockEntry(f, model) {
   const depends = {};
-  for (const d of f.depends) depends[d] = model.facts.get(d).stamp;
+  // An external dependency is pinned with the stamp its lock copy gives, in the same map as an internal one.
+  for (const d of f.depends) depends[d] = (model.facts.has(d) ? model.facts.get(d) : model.ext.get(d)).stamp;
   const entry = { fingerprint: f.fp, depends, kind: f.kind };
   if (Object.keys(f.assetHashes).length) entry.assets = Object.assign({}, f.assetHashes);
   return entry;
 }
 
+// The pins of one implementation fact file: the current fingerprint of each requirement its
+// `implements` names. A name that is no requirement is skipped (check reports it) and a file
+// without the line has no pins. The fingerprint is the body hash only, so a status change never
+// moves a pin.
+function pinsOfFile(model, file) {
+  const imp = model.implementsByFile.get(file);
+  const pins = {};
+  if (!imp) return pins;
+  for (const id of imp.ids) {
+    const stamp = model.requirementStamp(id);
+    if (stamp !== null) pins[id] = stamp;
+  }
+  return pins;
+}
+
+// The sorted IDs of the requirements under the package path: the lock key requirementIds (REQ-XR-2).
+const requirementIdsOf = (model) => model.factList.filter((f) => f.isRequirement).map((f) => f.id).sort(byteCompare);
+
 function lockFromModel(model) {
   const lock = { version: 1, facts: {}, tests: {} };
+  if (model.pathActive) lock.requirementIds = requirementIdsOf(model);
+  if (model.requirementsActive) {
+    lock.requirementPins = {};
+    for (const file of model.implementsByFile.keys()) {
+      const pins = pinsOfFile(model, file);
+      if (Object.keys(pins).length) lock.requirementPins[file] = pins;
+    }
+  }
   for (const f of model.factList) lock.facts[f.id] = factLockEntry(f, model);
   for (const [file, m] of model.refs) {
     lock.tests[file] = {};
@@ -769,6 +1282,8 @@ function computeStaleness(model, lock) {
   const dependents = []; // {fact, reasons[]}
   const testRefs = []; // {file, id, why, occ}
   const orphans = []; // {id} or {id, file}
+  const pins = []; // {file, line, id, why, pinned?, current?}: implementation file vs requirement pin
+  const pinOrphans = []; // {file, id}
 
   // Why a fact's asset set or asset content differs from the lock (§4.3), with path and old/new hash.
   const assetReasons = (f, e) => {
@@ -792,13 +1307,22 @@ function computeStaleness(model, lock) {
     // lock's kind is therefore always current when check is green.
     if (e.kind !== f.kind) { changed.push({ fact: f, why: 'kind changed', lockedKind: e.kind, assetReasons: assetReasons(f, e) }); continue; }
     const reasons = assetReasons(f, e);
-    const cur = new Set(f.depends.filter((d) => model.facts.has(d)));
+    const cur = new Set(f.depends.filter((d) => model.facts.has(d) || model.ext.has(d)));
+    const listed = new Set(f.depends);
+    const linkedNames = model.linked.map((x) => x.project).join(', ');
     for (const d of [...cur].sort()) {
-      if (!(d in e.depends)) reasons.push(`dependency ${d} was added`);
-      else if (e.depends[d] !== model.facts.get(d).stamp) reasons.push(`dependency ${d} changed`);
+      // Only an external dependency carries a repository suffix, so the text for an internal one is unchanged.
+      const own = model.facts.has(d);
+      const stamp = own ? model.facts.get(d).stamp : model.ext.get(d).stamp;
+      const where = own ? '' : ` (linked repository ${model.ext.get(d).project})`;
+      if (!(d in e.depends)) reasons.push(`dependency ${d}${where} was added`);
+      else if (e.depends[d] !== stamp) reasons.push(`dependency ${d}${where} changed`);
     }
     for (const d of Object.keys(e.depends).sort()) {
-      if (!cur.has(d)) reasons.push(`dependency ${d} was removed`);
+      if (cur.has(d)) continue;
+      // Still listed in depends but held by no corpus: the pinned fact was deleted from its copy.
+      if (model.linked.length && listed.has(d)) reasons.push(`pinned external fact ${d} is absent from the lock copies of the linked repositories (${linkedNames})`);
+      else reasons.push(`dependency ${d} was removed`);
     }
     if (reasons.length) dependents.push({ fact: f, reasons });
   }
@@ -822,10 +1346,30 @@ function computeStaleness(model, lock) {
       if (!m || !m.has(id)) orphans.push({ id, file });
     }
   }
-  return { changed, dependents, testRefs, orphans };
+  if (model.requirementsActive) {
+    const lp = lock.requirementPins || {};
+    for (const file of [...model.implementsByFile.keys()].sort(byteCompare)) {
+      const imp = model.implementsByFile.get(file);
+      const pinned = lp[file] || {};
+      for (const id of imp.ids) {
+        const stamp = model.requirementStamp(id);
+        if (stamp === null) continue; // an unusable name is reported by check itself
+        if (!(id in pinned)) pins.push({ file, line: imp.line, id, why: 'not pinned yet' });
+        else if (pinned[id] !== stamp) pins.push({ file, line: imp.line, id, why: 'pinned requirement stamp differs from the current one', pinned: pinned[id], current: stamp });
+      }
+    }
+    for (const file of Object.keys(lp).sort(byteCompare)) {
+      const imp = model.implementsByFile.get(file);
+      for (const id of Object.keys(lp[file]).sort(byteCompare)) {
+        if (!imp || !imp.ids.includes(id)) pinOrphans.push({ file, id });
+      }
+    }
+  }
+  return { changed, dependents, testRefs, orphans, pins, pinOrphans };
 }
 
-const isClean = (s) => !s.changed.length && !s.dependents.length && !s.testRefs.length && !s.orphans.length;
+const isClean = (s) => !s.changed.length && !s.dependents.length && !s.testRefs.length && !s.orphans.length
+  && !s.pins.length && !s.pinOrphans.length;
 
 // ---------------------------------------------------------------------------
 // Before text (§9) — git only supplies the text shown beside a lock-defined change
@@ -854,7 +1398,8 @@ function makeBeforeLookup(root, cfg) {
     for (const p of listing.split('\0').filter((x) => /\.md$/i.test(x) && !underTranslation(cfg, x)).sort()) {
       const text = git(root, ['show', `${rev}:./${p}`]);
       if (text === null) continue;
-      for (const f of parseDocument(text, p, () => {})) if (!index.has(f.id)) index.set(f.id, f.body);
+      const popts = parseOptsFor(cfg, p);
+      for (const f of parseDocument(text, p, () => {}, popts)) if (!index.has(f.id)) index.set(f.id, f.body);
     }
   };
   return (id) => {
@@ -884,6 +1429,14 @@ function staleLines(s, model) {
   for (const c of s.changed) lines.push(`${loc(c.fact.file, c.fact.line)}: stale: ${c.fact.id} is a ${c.why} fact${c.assetReasons && c.assetReasons.length ? ` (${c.assetReasons.join('; ')})` : ''}; review it, then accept ${c.fact.id}`);
   for (const d of s.dependents) lines.push(`${loc(d.fact.file, d.fact.line)}: stale: ${d.fact.id}: ${d.reasons.join('; ')}; review it, then accept ${d.fact.id}`);
   for (const t of s.testRefs) lines.push(`${t.file}:${t.occ[0].line}: stale: test reference to ${t.id} (${t.why}); review it, then accept ${t.id}`);
+  // With requirements.linked the message names the repository the requirement comes from (REQ-XR-5).
+  const from = model && model.linkedProject ? ` of linked repository ${model.linkedProject}` : '';
+  for (const p of s.pins) {
+    lines.push(`${loc(p.file, p.line)}: stale: ${p.file} implements ${p.id}${from} (${p.why}${p.pinned ? `: ${p.pinned} -> ${p.current}` : ''}); review the file against ${p.id}, then accept a fact of ${p.file}`);
+  }
+  for (const o of s.pinOrphans) {
+    lines.push(`${o.file}: orphan: lock pins ${o.id} for this file, which no longer lists it in implements; accept a fact of the file or run init`);
+  }
   for (const o of s.orphans) {
     lines.push(o.file ? `${o.file}: orphan: lock records a test reference to ${o.id} that no longer exists; accept ${o.id} or run init`
       : `orphan: lock has an entry for ${o.id}, which no longer exists; accept ${o.id} or run init`);
@@ -895,6 +1448,126 @@ function staleLines(s, model) {
 // Commands
 // ---------------------------------------------------------------------------
 
+// One rule for "this runs in a CI job", shared by every check that behaves differently there: the
+// environment variable CI is set and non-empty (GitLab sets it to "true", other runners to other values).
+function inCiJob(env) {
+  return Boolean(env && env.CI);
+}
+
+// A name in an `implements` line must be an existing requirement. Only `check` reports this, so
+// init and accept still run while a name is being fixed. When the lock still pins a name that no
+// fact bears any more, the message says the requirement is gone.
+function implementsNameLines(model, lock) {
+  const lines = [];
+  for (const file of [...model.implementsByFile.keys()].sort(byteCompare)) {
+    const imp = model.implementsByFile.get(file);
+    for (const id of imp.ids) {
+      const r = model.facts.get(id);
+      if (model.requirementStamp(id) !== null) continue;
+      const where = loc(file, imp.line);
+      const pinned = !!(lock && lock.requirementPins && lock.requirementPins[file] && id in lock.requirementPins[file]);
+      if (model.linkedProject) {
+        // REQ-XR-4, REQ-XR-6: the name is looked up in the requirements of the linked copy only. An
+        // unusable copy is reported once by its own error, not once per name.
+        const p = model.linkedProject;
+        if (!model.linkedUsable) continue;
+        if (r) lines.push(`${where}: ${file} implements ${id}, which is an own fact of this repository, not a requirement of linked repository ${p}`);
+        else if (pinned) lines.push(`${where}: ${file} implements ${id}, but that requirement is gone from linked repository ${p} (the copy does not list it any more after the lock pinned it); drop it from the implements line`);
+        else if (model.ext.has(id)) lines.push(`${where}: ${file} implements ${id}, which is a fact of linked repository ${p} but no requirement (the copy does not list it in requirementIds)`);
+        else lines.push(`${where}: ${file} implements ${id}, which names no requirement of linked repository ${p}`);
+        continue;
+      }
+      if (r) lines.push(`${where}: ${file} implements ${id}, which is an implementation fact, not a requirement`);
+      else if (pinned) {
+        lines.push(`${where}: ${file} implements ${id}, but that requirement is gone (it was removed after the lock pinned it); drop it from the implements line`);
+      } else lines.push(`${where}: ${file} implements ${id}, which names no fact`);
+    }
+  }
+  return lines;
+}
+
+// Shrink-only comparison: the head baseline against the baseline the BASE names. The path is read from
+// the config at the merge base of the base ref and HEAD, never taken from the
+// head config: a head that moves the configured path would otherwise find no file at the new path
+// and look like the recording. Returns {problems, notes}. Nothing is compared when the base config
+// is absent or has no requirements.baseline key (that commit records the baseline); a named file
+// that is absent at the base is an empty baseline, so every head entry is growth. An unresolvable
+// merge base, an unreadable or unparsable base config or an unreadable base baseline fails in a CI
+// job (CI set and not empty) and is skipped with one note elsewhere, so a shallow clone cannot make
+// the comparison silently pass in the one place that enforces it.
+function compareBaselineWithBase(root, cfg, baseline, env) {
+  const problems = [];
+  const notes = [];
+  const inCi = inCiJob(env);
+  // In a merge-request pipeline the base is the target branch, never the config's baseRef: the head
+  // config is the merge request's own text, so a merge request could otherwise set baseRef to HEAD
+  // and compare the baseline with itself.
+  const target = inCi && env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ? env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME : '';
+  // The git argument is the full remote-tracking ref: a short name `origin/<target>` resolves a tag or a
+  // local branch of that name first, so a merge request that pushes such a tag on its head would compare
+  // the head with itself. Messages show the readable short form.
+  const baseRef = target ? `origin/${target}` : cfg.baseRef;
+  const gitRef = target ? `refs/remotes/origin/${target}` : cfg.baseRef;
+  const refLabel = target ? 'the base ref (the merge-request target branch)' : 'baseRef';
+  const cannot = (why) => {
+    if (inCi) problems.push(`requirements.baseline: cannot compare with the base: ${why}; ${refLabel} is ${JSON.stringify(baseRef)}, so fetch enough history for it to be reachable`);
+    else notes.push(`baseline: comparison with the base did not run (${why}; ${refLabel} is ${JSON.stringify(baseRef)})`);
+    return { problems, notes };
+  };
+  const mb = git(root, ['merge-base', gitRef, 'HEAD']);
+  const rev = mb && mb.trim() ? mb.trim() : null;
+  if (!rev) return cannot('no merge base of the base ref and HEAD could be resolved');
+  const cfgListing = git(root, ['ls-tree', '-z', rev, '--', CONFIG_REL]);
+  if (cfgListing === null) return cannot(`the tree of ${rev} could not be read`);
+  if (cfgListing === '') return { problems, notes }; // no config at the base: this is the recording
+  const cfgText = git(root, ['show', `${rev}:./${CONFIG_REL}`]);
+  if (cfgText === null) return cannot('the config at the base could not be read or parsed');
+  let baseCfg = null;
+  try { baseCfg = JSON.parse(cfgText); } catch (_) { return cannot(`the config at the base could not be read or parsed`); }
+  const req = baseCfg && typeof baseCfg === 'object' ? baseCfg.requirements : undefined;
+  if (req === undefined || req === null || typeof req !== 'object' || !('baseline' in req)) return { problems, notes }; // the base does not name a baseline: the recording
+  const errs = [];
+  const basePath = normalizeRelPath(req.baseline, 'requirements.baseline', errs);
+  if (basePath === null) return cannot('the config at the base names no usable requirements.baseline');
+  const listing = git(root, ['ls-tree', '-z', rev, '--', basePath]);
+  if (listing === null) return cannot(`the tree of ${rev} could not be read`);
+  let baseEntries = []; // a file absent at the base is an empty baseline
+  if (listing !== '') {
+    const text = git(root, ['show', `${rev}:./${basePath}`]);
+    const base = text === null ? { problem: 'unreadable' } : parseBaselineText(text);
+    if (base.problem) return cannot(`the baseline ${basePath} at the base could not be read (${base.problem})`);
+    baseEntries = base.entries;
+  }
+  const had = new Set(baseEntries);
+  for (const e of baseline.entries) {
+    if (!had.has(e)) problems.push(`${baseline.path}: baseline entry ${e} is not in the baseline ${basePath} at the base of ${JSON.stringify(baseRef)}; the baseline only shrinks, so remove the entry and link the file with an implements: line`);
+  }
+  return { problems, notes };
+}
+
+function cmdBaseline(ctx, args) {
+  if (args.length) return usage(ctx, 'baseline takes no arguments');
+  const l = load(ctx);
+  if (l.fail) return failWith(ctx, l.fail);
+  const { cfg, model } = l;
+  if (!cfg.requirements || cfg.requirements.baseline === undefined) {
+    return failWith(ctx, ['baseline: the config key requirements.baseline is not set; set it to the path of the baseline file first']);
+  }
+  const rel = cfg.requirements.baseline;
+  if (fs.existsSync(path.join(ctx.root, rel))) {
+    return failWith(ctx, [`baseline: ${rel} exists already; the baseline is recorded once and entries are only removed, by editing the file`]);
+  }
+  const structural = model.errors.filter(blocksLock);
+  if (structural.length) {
+    return failWith(ctx, ['baseline not written; the docs cannot be read reliably, fix these first:', ...structural.map((e) => `  ${fmtErr(e)}`)]);
+  }
+  const abs = path.join(ctx.root, rel);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, JSON.stringify({ files: model.unlinkedReqFiles }, null, 2) + '\n', 'utf8');
+  ctx.out(`baseline: wrote ${rel} (${model.unlinkedReqFiles.length} file(s))`);
+  return 0;
+}
+
 function cmdCheck(ctx, args) {
   if (args.length) return usage(ctx, 'check takes no arguments');
   const l = load(ctx);
@@ -902,10 +1575,56 @@ function cmdCheck(ctx, args) {
   const { cfg, model } = l;
   const problems = model.errors.map(fmtErr);
 
-  const lockRes = loadLock(ctx.root, cfg.lockPath);
+  const notes = [];
+  if (model.baseline) {
+    notes.push(`baseline: ${model.baseline.entries.length} file(s) still without implements`);
+    if (!model.baseline.problem) {
+      const cmp = compareBaselineWithBase(ctx.root, cfg, model.baseline, ctx.env);
+      problems.push(...cmp.problems);
+      notes.push(...cmp.notes);
+    }
+  }
+
+  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
+  if (model.requirementsActive) problems.push(...implementsNameLines(model, lockRes.status === 'ok' ? lockRes.lock : null));
   if (lockRes.status === 'missing') problems.push(`${cfg.lockPath}: lock file is missing; run "init" to create it`);
   else if (lockRes.status === 'malformed') problems.push(`${cfg.lockPath}: lock file is malformed (${lockRes.problem}); run "init" to start over`);
-  else problems.push(...staleLines(computeStaleness(model, lockRes.lock), model));
+  else {
+    problems.push(...staleLines(computeStaleness(model, lockRes.lock), model));
+    // REQ-XR-2: the copy a repository that implements the package reads learns which facts are
+    // requirements from this key, so a stale one is red until init or any accept rewrites it.
+    if (model.pathActive) {
+      const want = requirementIdsOf(model);
+      const have = lockRes.lock.requirementIds;
+      if (!Array.isArray(have) || have.length !== want.length || have.some((x, i) => x !== want[i])) {
+        problems.push(`${cfg.lockPath}: requirementIds ${Array.isArray(have) ? 'differs from' : 'is missing and must list'} the IDs under the package path ${cfg.requirements.path}; run init, or accept any fact, to rewrite it`);
+      }
+    }
+  }
+
+  // In a CI job the config and the DOCS_LINKED_REPOSITORIES gate of the docs-linked-* jobs must agree, so
+  // the strict release comparison cannot silently disappear (or run with nothing to compare). CI is
+  // detected by inCiJob; outside CI the variable is not read.
+  if (inCiJob(ctx.env)) {
+    const gate = ctx.env.DOCS_LINKED_REPOSITORIES === 'true';
+    if (cfg.linkedRepositories.length && !gate) {
+      problems.push('config: linkedRepositories lists linked repositories but the CI/CD variable DOCS_LINKED_REPOSITORIES is not "true", so the docs-linked-* jobs are not created; set DOCS_LINKED_REPOSITORIES to "true"');
+    } else if (!cfg.linkedRepositories.length && gate) {
+      problems.push('config: the CI/CD variable DOCS_LINKED_REPOSITORIES is "true" but .claude/docs-facts.json lists no linkedRepositories; configure them or unset DOCS_LINKED_REPOSITORIES');
+    }
+  }
+
+  // REQ-XR-20: the same agreement for the change gate of the requirements package.
+  if (inCiJob(ctx.env) && cfg.requirements) {
+    const gate = ctx.env.REQUIREMENTS_CHANGE_GATE === 'true';
+    if (cfg.requirements.implementers && !gate) {
+      problems.push('config: requirements.implementers lists implementing repositories but the CI/CD variable REQUIREMENTS_CHANGE_GATE is not "true", so the job requirements-change-gate is not created; set REQUIREMENTS_CHANGE_GATE to "true"');
+    } else if (!cfg.requirements.implementers && gate) {
+      problems.push('config: the CI/CD variable REQUIREMENTS_CHANGE_GATE is "true" but .claude/docs-facts.json lists no requirements.implementers; configure them or unset REQUIREMENTS_CHANGE_GATE');
+    }
+  } else if (inCiJob(ctx.env) && !cfg.requirements && ctx.env.REQUIREMENTS_CHANGE_GATE === 'true') {
+    problems.push('config: the CI/CD variable REQUIREMENTS_CHANGE_GATE is "true" but .claude/docs-facts.json lists no requirements.implementers; configure them or unset REQUIREMENTS_CHANGE_GATE');
+  }
 
   const cov = model.coverage;
   const pct = cov.total === 0 ? 100 : (cov.covered / cov.total) * 100;
@@ -920,11 +1639,13 @@ function cmdCheck(ctx, args) {
     ctx.out(`FAIL: ${problems.length} problem(s)`);
     for (const p of problems) ctx.out(`  ${p}`);
     ctx.out(covLine);
+    for (const n of notes) ctx.out(n);
     if (cov.uncovered.length) ctx.out(`uncovered req facts: ${cov.uncovered.join(', ')}`);
     return 1;
   }
   ctx.out(`OK: ${model.factList.length} facts in ${model.docFiles.length} file(s)`);
   ctx.out(covLine);
+  for (const n of notes) ctx.out(n);
   return 0;
 }
 
@@ -937,7 +1658,7 @@ function cmdImpact(ctx, args) {
   if (structural.length) {
     return failWith(ctx, ['the docs cannot be read reliably; fix these first:', ...structural.map((e) => `  ${fmtErr(e)}`)]);
   }
-  const lockRes = loadLock(ctx.root, cfg.lockPath);
+  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
   if (lockRes.status === 'missing') return failWith(ctx, [`${cfg.lockPath}: lock file is missing; run "init" to create it`]);
   if (lockRes.status === 'malformed') return failWith(ctx, [`${cfg.lockPath}: lock file is malformed (${lockRes.problem}); run "init" to start over`]);
 
@@ -945,7 +1666,7 @@ function cmdImpact(ctx, args) {
   if (isClean(s)) return 0;
   const before = makeBeforeLookup(ctx.root, cfg);
   const out = [];
-  out.push(`IMPACT: ${s.changed.length} changed/new fact(s), ${s.dependents.length + s.testRefs.length} other stale item(s), ${s.orphans.length} orphan(s)`);
+  out.push(`IMPACT: ${s.changed.length} changed/new fact(s), ${s.dependents.length + s.testRefs.length + s.pins.length} other stale item(s), ${s.orphans.length + s.pinOrphans.length} orphan(s)`);
 
   if (s.changed.length) {
     out.push('', 'CHANGED FACTS');
@@ -975,6 +1696,14 @@ function cmdImpact(ctx, args) {
       out.push(indentBlock(model.facts.get(t.id).body, '    '));
     }
   }
+  if (s.pins.length) {
+    out.push('', 'STALE REQUIREMENT PINS (review the implementation file against the requirement, then accept a fact of the file)');
+    for (const p of s.pins) out.push(`${p.file}: ${p.id} (${p.why}${p.pinned ? `: ${p.pinned} -> ${p.current}` : ''})`);
+  }
+  if (s.pinOrphans.length) {
+    out.push('', 'ORPHAN REQUIREMENT PINS (accept a fact of the file or run init to drop them)');
+    for (const o of s.pinOrphans) out.push(`${o.file}: ${o.id} (no longer listed in implements)`);
+  }
   if (s.orphans.length) {
     out.push('', 'ORPHANS (lock entries naming something that no longer exists; accept the ID to drop them)');
     for (const o of s.orphans) out.push(o.file ? `${o.file}: ${o.id} (test reference gone)` : `${o.id} (fact gone)`);
@@ -992,7 +1721,7 @@ function cmdAccept(ctx, args) {
   if (structural.length) {
     return failWith(ctx, ['nothing accepted; the docs cannot be read reliably, fix these first:', ...structural.map((e) => `  ${fmtErr(e)}`)]);
   }
-  const lockRes = loadLock(ctx.root, cfg.lockPath);
+  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
   if (lockRes.status === 'missing') return failWith(ctx, [`${cfg.lockPath}: lock file is missing; run "init" to create it`]);
   if (lockRes.status === 'malformed') return failWith(ctx, [`${cfg.lockPath}: lock file is malformed (${lockRes.problem}); run "init" to start over`]);
 
@@ -1026,12 +1755,22 @@ function cmdAccept(ctx, args) {
         }
       }
     }
+    // Accepting a fact of an implementation file re-records that whole file's requirement pins (an
+    // orphan pin included); accepting a requirement writes none.
+    if (f && model.requirementsActive && !f.isRequirement) {
+      lock.requirementPins = lock.requirementPins || {};
+      const pins = pinsOfFile(model, f.file);
+      if (Object.keys(pins).length) lock.requirementPins[f.file] = pins;
+      else delete lock.requirementPins[f.file];
+    }
     if (!f && !touchedOrphan) unknown.push(id);
   }
   if (unknown.length) {
     return failWith(ctx, [`nothing accepted; unknown ID(s): ${unknown.join(', ')} (no such fact and no orphan lock entry)`]);
   }
   for (const file of Object.keys(lock.tests)) if (Object.keys(lock.tests[file]).length === 0) delete lock.tests[file];
+  if (model.requirementsActive) lock.requirementPins = lock.requirementPins || {};
+  if (model.pathActive) lock.requirementIds = requirementIdsOf(model);
   const wrote = writeLock(ctx.root, cfg.lockPath, lock);
   ctx.out(`accepted: ${ids.join(', ')} (${wrote ? `${cfg.lockPath} updated` : 'already up to date, no change'})`);
   return 0;
@@ -1048,6 +1787,302 @@ function cmdInit(ctx, args) {
   }
   writeLock(ctx.root, cfg.lockPath, lockFromModel(model));
   ctx.out(`init: wrote ${cfg.lockPath} (${model.factList.length} facts, ${[...model.refs.values()].reduce((n, m) => n + m.size, 0)} test references)`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Requirements change gate (REQ-XR-19 to REQ-XR-25, REQ-XR-29) — the command behind the CI job
+// requirements-change-gate. Offline: it reads the working tree (the merge request's head) and the base
+// commit through git (configuration, requirements and lock copies at BOTH, so a merge request cannot
+// hide an affected repository by editing the files the gate would otherwise trust), and the predefined
+// merge-request variables. It makes no API request and uses no token.
+// ---------------------------------------------------------------------------
+
+const escapeRegExp = (x) => x.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+
+// The approved requirements of the package path at the base commit: id -> stamp (REQ-XR-21). Assets are
+// hashed from the base tree too, so a changed mockup counts as a change like a changed body. Returns
+// null when the base cannot be read.
+function approvedRequirementsAt(root, cfg, base) {
+  // A base without a local package (no requirements config, or a linked package) has no approved requirements.
+  if (!cfg.requirements || cfg.requirements.path === null) return new Map();
+  const listing = git(root, ['ls-tree', '-r', '--name-only', '-z', base, '--', cfg.requirements.path]);
+  if (listing === null) return null;
+  const out = new Map();
+  for (const p of listing.split('\0').filter((x) => /\.md$/i.test(x) && !underTranslation(cfg, x)).sort()) {
+    if (!isRequirementPath(cfg, p)) continue;
+    const text = git(root, ['show', `${base}:./${p}`]);
+    if (text === null) continue;
+    for (const fact of parseDocument(text, p, () => {}, parseOptsFor(cfg, p))) {
+      if (fact.status !== 'approved') continue;
+      const hashes = {};
+      for (const a of fact.assets) {
+        if (a.type !== 'path') continue;
+        let buf = null;
+        try {
+          buf = childProcess.execFileSync('git', ['-C', root, 'show', `${base}:./${a.ref}`], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+        } catch (_) { /* absent at the base: hashed as absent, so it differs from any real file */ }
+        hashes[a.ref] = buf === null ? 'absent' : fileHash(buf);
+      }
+      out.set(fact.id, stampOf(fact.fp, hashes));
+    }
+  }
+  return out;
+}
+
+// The configuration the base commit holds (REQ-XR-21, REQ-XR-22): only the keys the gate needs, parsed
+// with the same validators as the head's. No file at the base is no configuration; an unparsable or
+// invalid one is a problem (fail closed: it cannot be reasoned about).
+function configAtBase(root, base) {
+  const cfg = defaultConfig();
+  const text = git(root, ['show', `${base}:./${CONFIG_REL}`]);
+  if (text === null) return { cfg };
+  let raw;
+  try { raw = JSON.parse(text.replace(/^\uFEFF/, '')); } catch (e) { return { problem: `${CONFIG_REL} at the base is not valid JSON: ${e.message}` }; }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { problem: `${CONFIG_REL} at the base is not one JSON object` };
+  const errors = [];
+  if ('linkedRepositories' in raw) cfg.linkedRepositories = parseLinkedRepositories(raw.linkedRepositories, errors);
+  if ('translationPath' in raw) {
+    const n = normalizeRelPath(raw.translationPath, 'translationPath', errors);
+    if (n !== null) cfg.translationPath = n;
+  }
+  if ('requirements' in raw) cfg.requirements = parseRequirements(raw.requirements, cfg, errors);
+  if (errors.length) return { problem: `${CONFIG_REL} at the base is unusable: ${errors.join('; ')}` };
+  return { cfg };
+}
+
+// The requirement IDs each implementing repository (project) names at the base: the requirementPins of
+// its lock copy at the copyPath of the BASE configuration. A copy that is absent or unusable at the base
+// names nothing there (the head's own copy is read separately).
+function namedAtBase(root, base, bcfg) {
+  const out = new Map();
+  const impl = bcfg.requirements && bcfg.requirements.implementers;
+  if (!impl) return out;
+  for (const e of impl) {
+    if (e.self) continue;
+    const entry = bcfg.linkedRepositories.find((x) => x.project === e.project);
+    const ids = new Set();
+    const text = entry ? git(root, ['show', `${base}:./${entry.copyPath}`]) : null;
+    const res = text === null ? null : parseLockText(text, true, true, true);
+    if (res && res.status === 'ok') for (const m of Object.values(res.lock.requirementPins || {})) for (const id of Object.keys(m)) ids.add(id);
+    out.set(e.project, ids);
+  }
+  return out;
+}
+
+function cmdRequirementsGate(ctx, args) {
+  if (args.length) return usage(ctx, 'requirements-gate takes no arguments');
+  // REQ-XR-29: the base first and always, so a head that deleted its configuration still fails closed.
+  const base = (ctx.env.CI_MERGE_REQUEST_DIFF_BASE_SHA || '').trim();
+  if (!/^[0-9a-f]{7,64}$/.test(base)) {
+    return failWith(ctx, ['CI_MERGE_REQUEST_DIFF_BASE_SHA is not set to a commit id; the gate runs only in a merge-request pipeline and needs that variable to read the base']);
+  }
+  if (git(ctx.root, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]) === null) {
+    return failWith(ctx, [`the base commit ${base} named by CI_MERGE_REQUEST_DIFF_BASE_SHA is not in this clone; enough history has to be fetched (GIT_DEPTH: 0)`]);
+  }
+  const l = load(ctx);
+  if (l.fail) return failWith(ctx, l.fail);
+  const { cfg, model } = l;
+  const structural = model.errors.filter(blocksLock);
+  if (structural.length) {
+    return failWith(ctx, ['the docs cannot be read reliably; fix these first:', ...structural.map((e) => `  ${fmtErr(e)}`)]);
+  }
+  const bc = configAtBase(ctx.root, base);
+  if (bc.problem) return failWith(ctx, [bc.problem]);
+  const bcfg = bc.cfg;
+  const headImpl = cfg.requirements && cfg.requirements.implementers;
+  const baseImpl = bcfg.requirements && bcfg.requirements.implementers;
+  if (!headImpl && !baseImpl) { ctx.out('requirements-gate: no requirements.implementers configured at the base or the head; nothing to do'); return 0; }
+
+  // REQ-XR-21: the approved requirements under the BASE's package path, against those under the HEAD's, by ID.
+  const before = approvedRequirementsAt(ctx.root, bcfg, base);
+  if (before === null) return failWith(ctx, [`the requirements under ${bcfg.requirements.path} at the base commit ${base} cannot be listed`]);
+  const head = new Map(model.factList.filter((x) => x.isRequirement).map((x) => [x.id, x.stamp]));
+  const changed = [];
+  for (const id of [...before.keys()].sort(byteCompare)) {
+    if (!head.has(id)) changed.push({ id, why: 'removed' });
+    else if (head.get(id) !== before.get(id)) changed.push({ id, why: 'edited' });
+  }
+
+  // REQ-XR-22: the union over base and head, each from its own configuration, of the implementing
+  // repositories (never the package itself) whose lock copy names a changed requirement.
+  const named = new Map(); // project -> Set of IDs named at the base or the head
+  for (const [project, ids] of namedAtBase(ctx.root, base, bcfg)) named.set(project, new Set(ids));
+  for (const e of headImpl || []) {
+    if (e.self) continue;
+    if (!named.has(e.project)) named.set(e.project, new Set());
+    for (const id of model.implementerNamed.get(e.name).named) named.get(e.project).add(id);
+  }
+  const affected = new Map(); // project -> [ids]
+  for (const [project, ids] of named) {
+    const hit = changed.map((c) => c.id).filter((id) => ids.has(id));
+    if (hit.length) affected.set(project, hit);
+  }
+
+  // REQ-XR-23, REQ-XR-24: the description comes from a predefined variable; a reference is the project path,
+  // "#", digits, as a whole token. Whether the Issue exists is not checked (REQ-XR-25).
+  const description = ctx.env.CI_MERGE_REQUEST_DESCRIPTION || '';
+  const truncated = ctx.env.CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED === 'true';
+  const problems = [];
+  for (const [project, ids] of [...affected.entries()].sort((a, b) => byteCompare(a[0], b[0]))) {
+    const re = new RegExp(`(?<![A-Za-z0-9_./-])${escapeRegExp(project)}#[0-9]+(?![A-Za-z0-9_])`);
+    if (re.test(description)) continue;
+    problems.push(`affected implementing repository ${project} has no Issue reference ${project}#<iid> in the merge request description; it names the changed approved requirement(s) ${ids.join(', ')}` +
+      (truncated ? '; the description was cut by GitLab (CI_MERGE_REQUEST_DESCRIPTION_IS_TRUNCATED is "true"), so the references have to stand early in it' : ''));
+  }
+  if (problems.length) {
+    ctx.out(`FAIL: ${problems.length} problem(s)`);
+    for (const p of problems) ctx.out(`  ${p}`);
+    return 1;
+  }
+  ctx.out(`OK: ${changed.length} changed approved requirement(s), ${affected.size} affected implementing repositor${affected.size === 1 ? 'y' : 'ies'}, each referenced in the merge request description`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Linked repositories (§18) — the only code that touches the network. `check` and `accept` never call
+// into this section; they read the committed lock copies as repository files.
+// ---------------------------------------------------------------------------
+
+const LINKED_TIMEOUT_MS = 30000;
+
+// The API base of the fetch: the optional AGENT_CORE_CI_SERVER_URL (a bare scheme://host[:port]) wins,
+// because CI_API_V4_URL may name a host that does not resolve inside a job container.
+function linkedApiBase(env) {
+  const o = env.AGENT_CORE_CI_SERVER_URL;
+  if (o !== undefined && o !== '') {
+    if (!/^https?:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?$/.test(o)) {
+      throw new Error(`AGENT_CORE_CI_SERVER_URL ${JSON.stringify(o)} is malformed; it must be a bare scheme://host[:port]: no path, no user information, a numeric port`);
+    }
+    return `${o}/api/v4`;
+  }
+  const c = env.CI_API_V4_URL;
+  if (c === undefined || c === '') throw new Error('neither AGENT_CORE_CI_SERVER_URL nor CI_API_V4_URL is set; the fetch has no API base');
+  return c.replace(/\/+$/, '');
+}
+
+function httpGet(url, headers) {
+  return new Promise((resolve, reject) => {
+    const lib = url.startsWith('https:') ? https : http;
+    const req = lib.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+      res.on('error', reject);
+    });
+    req.setTimeout(LINKED_TIMEOUT_MS, () => req.destroy(new Error(`no answer within ${LINKED_TIMEOUT_MS / 1000} s`)));
+    req.on('error', reject);
+  });
+}
+
+// One linked repository's lock at the head of the configured branch. The branch is used as written:
+// project metadata of another project is not readable with a job token, so no default branch is looked up.
+async function fetchLinkedLock(base, token, e) {
+  const url = `${base}/projects/${encodeURIComponent(e.project)}/repository/files/${encodeURIComponent(e.lockPath)}/raw?ref=${encodeURIComponent(e.branch)}`;
+  let res;
+  try {
+    res = await httpGet(url, { 'JOB-TOKEN': token });
+  } catch (err) {
+    throw new Error(`linked repository ${e.project}: the request failed: ${err.message}`);
+  }
+  if (res.status !== 200) {
+    const hint = res.status === 401 || res.status === 403 || res.status === 404
+      ? '; check that the CI/CD job token allowlist of that repository names this project, and that its lock path and branch exist' : '';
+    throw new Error(`linked repository ${e.project}: HTTP ${res.status} for ${e.lockPath} at ${e.branch}${hint}`);
+  }
+  const parsed = parseLockText(res.body.toString('utf8'), true, true, true);
+  if (parsed.status !== 'ok') throw new Error(`linked repository ${e.project}: the fetched file is not a usable lock: ${parsed.problem}`);
+  return { entry: e, buf: res.body, lock: parsed.lock };
+}
+
+// Fetches every configured lock; returns {results, problems}. Nothing is written by the caller unless
+// problems is empty, so a failed run leaves no partial artifact.
+async function fetchAllLinked(ctx, cfg) {
+  const base = linkedApiBase(ctx.env);
+  const token = ctx.env.CI_JOB_TOKEN;
+  if (token === undefined || token === '') throw new Error('CI_JOB_TOKEN is not set; the fetch authenticates with the job token');
+  const results = [];
+  const problems = [];
+  for (const e of cfg.linkedRepositories) {
+    try { results.push(await fetchLinkedLock(base, token, e)); } catch (err) { problems.push(err.message); }
+  }
+  return { results, problems };
+}
+
+// Shared prologue of the two network commands; returns {cfg} or {code}.
+function linkedPrologue(ctx, name) {
+  const { cfg, errors } = loadConfig(ctx.root);
+  if (errors.length) return { code: failWith(ctx, errors) };
+  if (cfg.linkedRepositories.length === 0) {
+    ctx.out(`${name}: no linked repositories configured; nothing to do`);
+    return { code: 0 };
+  }
+  return { cfg };
+}
+
+async function cmdLinkedFetch(ctx, args) {
+  let outDir = 'linked-locks';
+  if (args.length === 2 && args[0] === '--out') outDir = args[1];
+  else if (args.length) return usage(ctx, 'linked-fetch takes only --out <dir>');
+  const outProblems = [];
+  const out = normalizeRelPath(outDir, '--out', outProblems);
+  if (out === null) return failWith(ctx, outProblems);
+  const pro = linkedPrologue(ctx, 'linked-fetch');
+  if (pro.cfg === undefined) return pro.code;
+  let fetched;
+  try { fetched = await fetchAllLinked(ctx, pro.cfg); } catch (err) { return failWith(ctx, [err.message]); }
+  if (fetched.problems.length) return failWith(ctx, ['nothing written, so no partial artifact exists; the requests failed:', ...fetched.problems.map((p) => `  ${p}`)]);
+  for (const r of fetched.results) {
+    const target = path.join(ctx.root, out, r.entry.copyPath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, r.buf);
+    const committed = path.join(ctx.root, r.entry.copyPath);
+    const state = !fs.existsSync(committed) ? 'no committed copy yet' : Buffer.compare(fs.readFileSync(committed), r.buf) === 0 ? 'identical to the committed copy' : 'differs from the committed copy';
+    ctx.out(`linked-fetch: ${r.entry.project}@${r.entry.branch} -> ${out}/${r.entry.copyPath} (${r.buf.length} bytes, ${state})`);
+  }
+  return 0;
+}
+
+// Compares the pins of the own lock with the live locks, in memory. A pin is a dependency entry of an
+// own lock fact whose ID is not itself an own fact.
+async function cmdLinkedCompare(ctx, args) {
+  if (args.length) return usage(ctx, 'linked-compare takes no arguments');
+  const pro = linkedPrologue(ctx, 'linked-compare');
+  if (pro.cfg === undefined) return pro.code;
+  const cfg = pro.cfg;
+  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
+  if (lockRes.status === 'missing') return failWith(ctx, [`${cfg.lockPath}: lock file is missing; run "init" to create it`]);
+  if (lockRes.status === 'malformed') return failWith(ctx, [`${cfg.lockPath}: lock file is malformed (${lockRes.problem}); run "init" to start over`]);
+  let fetched;
+  try { fetched = await fetchAllLinked(ctx, cfg); } catch (err) { return failWith(ctx, [err.message]); }
+  if (fetched.problems.length) return failWith(ctx, fetched.problems);
+
+  const names = cfg.linkedRepositories.map((e) => e.project).join(', ');
+  const problems = [];
+  let pins = 0;
+  for (const ownId of Object.keys(lockRes.lock.facts).sort()) {
+    const deps = lockRes.lock.facts[ownId].depends;
+    for (const extId of Object.keys(deps).sort()) {
+      if (extId in lockRes.lock.facts) continue;
+      pins++;
+      const holder = fetched.results.find((r) => extId in r.lock.facts);
+      if (!holder) {
+        problems.push(`${ownId}: pinned external fact ${extId} is absent from the live locks of the linked repositories (${names})`);
+        continue;
+      }
+      const live = holder.lock.facts[extId];
+      const stamp = stampOf(live.fingerprint, live.assets);
+      if (stamp !== deps[extId]) {
+        problems.push(`${ownId}: external fact ${extId} of linked repository ${holder.entry.project} differs from its pin (pinned ${deps[extId]}, live ${stamp}); review it, then accept ${ownId}`);
+      }
+    }
+  }
+  if (problems.length) {
+    ctx.out(`FAIL: ${problems.length} problem(s)`);
+    for (const p of problems) ctx.out(`  ${p}`);
+    return 1;
+  }
+  ctx.out(`OK: ${pins} pinned external fact(s) match the live locks of ${cfg.linkedRepositories.length} linked repositor${cfg.linkedRepositories.length === 1 ? 'y' : 'ies'}`);
   return 0;
 }
 
@@ -1342,7 +2377,7 @@ function cmdPack(ctx, args) {
   const note = (id, why) => { if (!context.has(id)) context.set(id, []); context.get(id).push(why); };
   for (const fact of r.model.factList) {
     if (inPack.has(fact.id)) {
-      for (const d of fact.depends) if (!inPack.has(d)) note(d, `dependency of ${fact.id}`);
+      for (const d of fact.depends) if (!inPack.has(d) && r.model.facts.has(d)) note(d, `dependency of ${fact.id}`);
     } else {
       for (const d of fact.depends) if (inPack.has(d)) note(fact.id, `depends on ${d}`);
     }
@@ -1358,6 +2393,8 @@ function cmdPack(ctx, args) {
   const emit = (f, extra) => {
     out.push('', `### ${f.id} — ${f.title}`, `- **kind:** ${f.kind}`);
     if (f.depends.length) out.push(`- **depends:** ${f.depends.join(', ')}`);
+    if (f.status) out.push(`- **status:** ${f.status}`);
+    if (f.implementedBy && f.implementedBy.length) out.push(`- **implemented-by:** ${f.implementedBy.join(', ')}`);
     if (extra) out.push(`- **context:** ${extra}`);
     out.push('', f.body);
   };
@@ -1478,6 +2515,8 @@ function cmdShow(ctx, args) {
     ctx.out(`- **kind:** ${x.kind}`);
     if (x.depends.length) ctx.out(`- **depends:** ${x.depends.join(', ')}`);
     if (x.assets.length) ctx.out(`- **assets:** ${x.assets.map((a) => a.ref).join(', ')}`);
+    if (x.status) ctx.out(`- **status:** ${x.status}`);
+    if (x.implementedBy && x.implementedBy.length) ctx.out(`- **implemented-by:** ${x.implementedBy.join(', ')}`);
     ctx.out('');
     ctx.out(x.body);
   };
@@ -1489,7 +2528,7 @@ function cmdShow(ctx, args) {
   const found = []; // {fact, depth}
   for (let d = 1; d <= depth; d++) {
     const next = [];
-    for (const cur of level) for (const dep of r.model.facts.get(cur).depends) if (!seen.has(dep)) { seen.add(dep); next.push(dep); }
+    for (const cur of level) for (const dep of r.model.facts.get(cur).depends) if (!seen.has(dep) && r.model.facts.has(dep)) { seen.add(dep); next.push(dep); }
     next.sort(byteCompare);
     for (const n of next) found.push({ fact: r.model.facts.get(n), depth: d });
     level = next;
@@ -1510,19 +2549,21 @@ function failWith(ctx, lines) {
 
 function usage(ctx, msg) {
   if (msg) ctx.err(`ERROR: ${msg}`);
-  ctx.err('usage: docs-facts.cjs [--root <dir>] check | impact | accept <ID...> | init | scopes | pack <scope> [--part N] | toc [<area>] | find <words...> | show <ID> [--deps N] | translate-plan <lang> | translate-apply <lang> <file>');
+  ctx.err('usage: docs-facts.cjs [--root <dir>] check | impact | accept <ID...> | init | baseline | scopes | pack <scope> [--part N] | toc [<area>] | find <words...> | show <ID> [--deps N] | translate-plan <lang> | translate-apply <lang> <file> | linked-fetch [--out <dir>] | linked-compare | requirements-gate');
   return 2;
 }
 
 // Extension point: a later command is one more entry here, taking (ctx, args) and returning an
 // exit code; ctx carries {root, out, err}.
-const COMMANDS = { check: cmdCheck, impact: cmdImpact, accept: cmdAccept, init: cmdInit, scopes: cmdScopes, pack: cmdPack,
+const COMMANDS = { check: cmdCheck, impact: cmdImpact, accept: cmdAccept, init: cmdInit, baseline: cmdBaseline, scopes: cmdScopes, pack: cmdPack,
   toc: cmdToc, find: cmdFind, show: cmdShow,
   'translate-plan': cmdTranslatePlan, 'translate-apply': cmdTranslateApply,
+  'linked-fetch': cmdLinkedFetch, 'linked-compare': cmdLinkedCompare,
+  'requirements-gate': cmdRequirementsGate,
 };
 
 function main(argv, io) {
-  const ctx = { root: process.cwd(), out: io.out, err: io.err };
+  const ctx = { root: process.cwd(), out: io.out, err: io.err, env: io.env || process.env };
   const args = argv.slice();
   if (args[0] === '--root') {
     if (args.length < 2) return usage(ctx, '--root needs a directory');
@@ -1542,9 +2583,12 @@ module.exports = {
 };
 
 if (require.main === module) {
-  const code = main(process.argv.slice(2), {
+  // The two network commands are asynchronous and return a promise; every other command returns its exit code.
+  Promise.resolve(main(process.argv.slice(2), {
     out: (s) => process.stdout.write(s + '\n'),
     err: (s) => process.stderr.write(s + '\n'),
+  })).then((code) => { process.exitCode = code; }, (e) => {
+    process.stderr.write(`ERROR: ${e && e.message ? e.message : e}\n`);
+    process.exitCode = 1;
   });
-  process.exitCode = code;
 }

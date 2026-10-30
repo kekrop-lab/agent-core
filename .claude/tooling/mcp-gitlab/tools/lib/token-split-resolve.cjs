@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-resolve.cjs — `report_finalize`'s own token-split
  * resolution (Task #540, the consuming half of Issue #537's SETTLED

@@ -1,0 +1,21 @@
+{
+  "requires": ["stack/docs"],
+  "roles": [
+    {
+      "name": "analyst",
+      "skill": "roles/analyst/SKILL.md",
+      "agent": "roles/analyst/agent.md",
+      "patterns": "roles/analyst/patterns.md",
+      "hook": "hooks/analyst-write-boundary.cjs",
+      "tools": { "like": "tech-writer" }
+    }
+  ],
+  "kinds": [
+    {
+      "name": "requirements",
+      "description": "Requirements work: functional and non-functional requirements of the package, elicited from the owner and written by the Analyst",
+      "follows": "chore",
+      "route": ["analyst", "reviewer"]
+    }
+  ]
+}

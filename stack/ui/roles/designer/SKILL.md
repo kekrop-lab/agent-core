@@ -37,7 +37,9 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 
 <!-- id: approval -->
 ## Approval
-* Publish the mockup as a Claude artifact with the palette CSS and fonts bundled, and give its link in your final message. The artifact is only a viewer; the repository files are the record. When no artifact tool is available, STOP and ask.
+* Publish the mockup as a Claude artifact with the palette CSS and fonts bundled, using your own `Artifact` tool. Do not call the Skill tool for it: the page contract in the tool's description is enough. The artifact is only a viewer; the repository files are the record.
+* One artifact per design Task. The first round publishes it; every later round of the same Task republishes to the same URL (a new version, never a new artifact). Record the URL in the description of the Task's merge request so the next round finds it, and give it in your final message.
+* When the `Artifact` tool is absent or the publish fails, do not stop the hand-off and commit nothing extra. Your final message carries a `Warning:` line naming the failure (the error verbatim when there is one) and the absolute paths of the mockup's entry HTML file and of the rendered screenshots. Keep the screenshots outside the repository or in a git-ignored directory; a screenshot is committed only as an approved-state baseline fetched from the CI job artifact.
 * At the close of the Task the design directory holds the mockup, the screenshots of the approved state and the estimate. Approval is the Architect closing the Task; you close nothing.
 
 ## Gate and commits
@@ -52,4 +54,4 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 ## Handoff
 * Push, then verify the Draft MR the Architect opened still exists. Create one with `mr_create` only when it is genuinely absent; never open a second, never mark it ready, never merge.
 * Add `handoff::done` to your own Task with `handoff_signal`.
-* Your final message: 1-2 sentences naming the files changed and the self-check result, the artifact link, plus the gate result line, MR iid, pipeline id and status, then any Warning or Follow-up lines.
+* Your final message: 1-2 sentences naming the files changed and the self-check result, the artifact link (on the fallback, the `Warning:` line with the local paths instead), plus the gate result line, MR iid, pipeline id and status, then any Warning or Follow-up lines.

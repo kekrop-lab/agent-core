@@ -28,7 +28,17 @@
  *   doc-first-feature-adds-fact (Task #827) — feature: at least one fact added
  *   chore-no-behaviour-change (Task #801) — chore: the Reviewer's no-behaviour-change verdict label
  *   bug-confirmed             check 8 (Task #818) — bug: the Reviewer's bug verdict label
+ *   requirements-package-author   (Task #961, REQ-ANL-16) — every MR: a commit touching a file of the requirements package is authored by the Analyst
+ *   requirements-edit-returns-draft (Task #961, REQ-ANL-18) — every MR: an approved requirement whose stamp changed is no longer approved at head
  *   doc-first-inputs          not a contract check: an input could not be read/parsed
+ *
+ * REQUIREMENTS PACKAGE (Task #961). The two requirements-* legs and the exceptions of checks 3, 4 and 9 apply only
+ * where the package path `requirements.path` is set (REQ-ANL-17): it is read from `.claude/docs-facts.json` at the
+ * tip of the TARGET branch, and from the MR head only when the target tip has no such file, so an MR cannot move
+ * the package by editing the key. Absent -> both legs are `not-applicable` and nothing of checks 3, 4 and 9 changes.
+ * The Analyst's commit email is `roles.analyst.email`, read from the project config at the same ref as the
+ * Tech-Writer's (MCP-MR-17). The status of a requirement lives in its fact file, not in the lock, so the draft leg
+ * reads the package files at base and head (only when a stamp changed, or for a `kind::requirements` Task).
  *
  * TECH-WRITER IDENTITY (MCP-MR-17). The commit email is `roles["tech-writer"].email`
  * (policy.cjs validates the optional `email` key); it is never hardcoded here and
@@ -67,6 +77,7 @@
 
 'use strict';
 
+const crypto = require('crypto');
 const path = require('path');
 
 const ctxLib = require('../../context.cjs');
@@ -95,10 +106,13 @@ const RULE = {
   featureAddsFact: 'doc-first-feature-adds-fact',
   choreVerdict: 'chore-no-behaviour-change',
   bugVerdict: 'bug-confirmed',
+  packageAuthor: 'requirements-package-author',
+  editReturnsDraft: 'requirements-edit-returns-draft',
   inputs: 'doc-first-inputs',
 };
 
-// Which checks (by rule) apply to which resolved mode — §15.5 check 6.
+// Which checks (by rule) apply to which resolved mode — §15.5 check 6. The two requirements legs apply to
+// every MR (they are not-applicable on their own where the package path is not set).
 const APPLICABLE = {
   feature: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.changeFacts, RULE.featureAddsFact],
   change: [RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.changeFacts],
@@ -110,7 +124,12 @@ const APPLICABLE = {
 const LEG_ORDER = [
   RULE.branch, RULE.codeNeedsDocs, RULE.factsFirst, RULE.author, RULE.reqCoverage, RULE.bugEvidence,
   RULE.bugFactsKept, RULE.existingFactsKept, RULE.changeFacts, RULE.featureAddsFact, RULE.choreVerdict, RULE.bugVerdict,
+  RULE.packageAuthor, RULE.editReturnsDraft,
 ];
+
+const ANALYST_ROLE = 'analyst';
+// The layer kind of a Task that edits the requirements package; it follows chore (REQ-ANL-14, REQ-ANL-19).
+const REQUIREMENTS_KIND_LABEL = 'requirements';
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -361,15 +380,14 @@ function listText(items, max) {
 }
 
 /**
- * Resolves the Tech-Writer commit email for one MR (MCP-MR-17). Resolves
- * `{email}` (a string, or undefined when the chosen source declares none);
- * throws on a non-404 read error or an unparseable config (the caller fails
- * closed as doc-first-inputs).
+ * Resolves the tip of the MR's target branch and whether it holds the docs config (MCP-MR-17): the one place the
+ * commit emails (resolveRoleEmail) and the package path (resolveRequirementsPath) take their ref from. Throws on
+ * a non-404 read error (the caller fails closed as doc-first-inputs).
  */
-async function resolveTechWriterEmail({ client, projectId, mr, headRef }) {
+async function resolveTarget({ client, projectId, mr }) {
   const target = mr.target_branch;
   if (typeof target !== 'string' || target === '') {
-    throw new Error('the MR reports no "target_branch" to read the Tech-Writer email at');
+    throw new Error('the MR reports no "target_branch" to read the project config and the docs config at');
   }
   // Resolve the target's CURRENT tip once and read both the marker and the config at that sha, so a tip that
   // moves between the two reads cannot mix two commits into one decision.
@@ -380,8 +398,13 @@ async function resolveTechWriterEmail({ client, projectId, mr, headRef }) {
   const tipSha = branchRes && branchRes.json && branchRes.json.commit && branchRes.json.commit.id;
   if (typeof tipSha !== 'string' || tipSha === '') throw new Error(`the tip of target branch "${target}" could not be resolved`);
   const layerAtTarget = await readRaw(client, projectId, DOCS_FACTS_CONFIG_PATH, tipSha);
-  // Adoption: the target has no docs layer yet, so the MR head is the only config that can name the Tech-Writer.
-  const ref = layerAtTarget.absent ? headRef : tipSha;
+  return { tipSha, layerAtTarget };
+}
+
+/** The commit email a role declares in the project config (`roles.<role>.email`), at the ref MCP-MR-17 names. */
+async function resolveRoleEmail({ client, projectId, target, headRef, role }) {
+  // Adoption: the target has no docs layer yet, so the MR head is the only config that can name the role.
+  const ref = target.layerAtTarget.absent ? headRef : target.tipSha;
   const configPath = ctxLib.getProjectConfigRepoPath();
   const raw = await readRaw(client, projectId, configPath, ref);
   if (raw.absent) return { email: undefined };
@@ -391,8 +414,102 @@ async function resolveTechWriterEmail({ client, projectId, mr, headRef }) {
   } catch (err) {
     throw new Error(`${configPath} at ${ref} is not valid JSON: ${err.message}`);
   }
-  const role = parsed && parsed.roles && parsed.roles[TECH_WRITER_ROLE];
-  return { email: role && typeof role.email === 'string' ? role.email : undefined };
+  const entry = parsed && parsed.roles && parsed.roles[role];
+  return { email: entry && typeof entry.email === 'string' ? entry.email : undefined };
+}
+
+/**
+ * The normalized package path of the requirements layer (REQ-ANL-17): `requirements.path` of the docs config at
+ * the target tip, or of the MR head's config only when the target tip has none. null = the key is absent (layer
+ * not selected). Throws on a malformed key: "could not tell" must never read as "off".
+ */
+function resolveRequirementsPath(target, headConfigText) {
+  const text = target.layerAtTarget.absent ? headConfigText : target.layerAtTarget.text;
+  let cfg;
+  try {
+    cfg = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${DOCS_FACTS_CONFIG_PATH} on the target branch is not valid JSON: ${err.message}`);
+  }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error(`${DOCS_FACTS_CONFIG_PATH} must be a JSON object`);
+  if (cfg.requirements === undefined) return null;
+  const r = cfg.requirements;
+  if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.path !== 'string' || r.path.trim() === '') {
+    throw new Error(`${DOCS_FACTS_CONFIG_PATH} "requirements" must be an object with a non-empty string "path"`);
+  }
+  return normDir(r.path);
+}
+
+/** The stamp of a lock fact entry (docs-facts.cjs stampOf): the fingerprint, or a digest of it and the asset hashes. */
+function stampOfEntry(entry) {
+  const assets = assetsOf(entry);
+  const paths = Object.keys(assets).sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+  if (paths.length === 0) return entry.fingerprint;
+  const text = [entry.fingerprint, ...paths.map((p) => `${p} ${assets[p]}`)].join('\n');
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** `{id -> status word or null}` of every fact heading of one fact file's text; the status item sits in the metadata block under the heading. */
+function statusesOfText(text) {
+  const out = new Map();
+  const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const h = /^### (\S+) — /.exec(lines[i]);
+    if (!h) continue;
+    let status = null;
+    for (let j = i + 1; j < lines.length && lines[j].trim() !== '' && !lines[j].startsWith('### '); j += 1) {
+      const m = /^- \*\*status:\*\*\s*(\S+)\s*$/.exec(lines[j]);
+      if (m) status = m[1];
+    }
+    out.set(h[1], status);
+  }
+  return out;
+}
+
+/** The .md blobs under the package path at one ref; a missing directory is an empty list. */
+async function listPackageFiles({ client, projectId, reqPath, ref }) {
+  const query = { ref, recursive: 'true' };
+  if (reqPath !== '.') query.path = reqPath;
+  let entries;
+  try {
+    entries = await restPaginated(client, ctxLib.projectPath(projectId, '/repository/tree'), query);
+  } catch (err) {
+    if (err && err.statusCode === 404) return [];
+    throw err;
+  }
+  return entries
+    .filter((e) => e && e.type === 'blob' && typeof e.path === 'string' && /\.md$/i.test(e.path))
+    .map((e) => normFile(e.path));
+}
+
+/**
+ * The status of every requirement at the base and at the head of the MR, read from the fact files of the package
+ * (the lock does not hold it). A file the MR did not touch has one text at both refs, so it is read once.
+ * Returns `{baseStatus, headStatus}` (Map id -> status word or null); every ID in the package is a key.
+ */
+async function readPackageStatuses({ client, projectId, reqPath, baseRef, headRef, diffPaths }) {
+  const headFiles = await listPackageFiles({ client, projectId, reqPath, ref: headRef });
+  const baseFiles = typeof baseRef === 'string' && baseRef !== '' ? await listPackageFiles({ client, projectId, reqPath, ref: baseRef }) : [];
+  const touched = new Set(diffPaths);
+  const files = [...new Set([...headFiles, ...baseFiles])];
+  const headStatus = new Map();
+  const baseStatus = new Map();
+  const readAll = async (list, fn) => {
+    // A bounded fan-out: a package of hundreds of files must not open hundreds of requests at once.
+    for (let i = 0; i < list.length; i += 8) {
+      // eslint-disable-next-line no-await-in-loop -- one batch of eight at a time
+      await Promise.all(list.slice(i, i + 8).map(fn));
+    }
+  };
+  await readAll(files, async (file) => {
+    const head = headFiles.includes(file) ? await readRaw(client, projectId, file, headRef) : { absent: true };
+    const inBase = baseFiles.includes(file);
+    // A touched file is read at base too; an untouched one is identical at both refs.
+    const base = !inBase ? { absent: true } : touched.has(file) ? await readRaw(client, projectId, file, baseRef) : head;
+    if (!head.absent) for (const [id, st] of statusesOfText(head.text)) headStatus.set(id, st);
+    if (!base.absent) for (const [id, st] of statusesOfText(base.text)) baseStatus.set(id, st);
+  });
+  return { baseStatus, headStatus };
 }
 
 /**
@@ -450,6 +567,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   let branchOk;
   let taskDescription = '';
   let taskIid = null;
+  let taskLabel = null;
   if (branchCheck.matched === 'task-branch') {
     const k = await readTaskKind({ client, projectId, branch });
     if (!k.kind) {
@@ -468,6 +586,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     mode = k.kind;
     taskDescription = k.description;
     taskIid = k.iid;
+    taskLabel = k.label;
     branchOk = ok(RULE.branch, { branch, mode, taskIid: k.iid });
   } else {
     mode = 'declared';
@@ -514,7 +633,42 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   }
 
   const cls = classifier(config, assetPathsOf(headLock, baseLock));
-  const factCommits = commits.filter((c) => c.paths.some(cls.isFactFile));
+
+  // ---- the requirements package (REQ-ANL-16..19): its path, and the statuses the draft leg and the
+  // requirements-Task exceptions need. Resolved once; every ref comes from resolveTarget.
+  let target;
+  let reqPath = null;
+  let pkg = null;
+  // A requirements Task edits the package on purpose: checks 4 and 9 leave the package facts out for it (REQ-ANL-19).
+  const reqTask = mode === 'chore' && taskLabel === REQUIREMENTS_KIND_LABEL;
+  // An approved requirement whose stamp changed between the two locks; the fact files then say whether it is still approved.
+  const editCandidates = Object.keys(baseLock.facts).filter(
+    (id) => headLock.facts[id] && stampOfEntry(baseLock.facts[id]) !== stampOfEntry(headLock.facts[id]),
+  );
+  try {
+    target = await resolveTarget({ client, projectId, mr });
+    reqPath = resolveRequirementsPath(target, configRaw.text);
+    if (reqPath !== null && (reqTask || editCandidates.length > 0)) {
+      const paths = diffPaths !== null ? diffPaths : await readMrDiffPaths({ client, projectId, mr, mrIid });
+      // An edit of a requirement always changes a file of the package or one of its assets, both in the MR diff; an MR
+      // touching neither cannot have edited one, so the package is not read (a cost saving, not a weaker check).
+      const inPkg = (p) => p !== config.lockPath && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
+      const candidateAssets = new Set();
+      for (const id of editCandidates) {
+        for (const lk of [baseLock, headLock]) for (const p of Object.keys(assetsOf(lk.facts[id]))) candidateAssets.add(normFile(p));
+      }
+      if (paths.some((p) => inPkg(p) || candidateAssets.has(p))) {
+        pkg = await readPackageStatuses({ client, projectId, reqPath, baseRef, headRef, diffPaths: paths });
+      }
+    }
+  } catch (err) {
+    return inputsFailure(`MR !${mrIid}: the requirements package inputs could not be read (REQ-ANL-17): ${err.message}`);
+  }
+  // A file of the package (the lock is never one, even where the package path covers it).
+  const inPackage = (p) => reqPath !== null && p !== config.lockPath && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
+  // Check 3 judges the fact files outside the package; a commit touching only the package is the Analyst leg's.
+  const factCommits = commits.filter((c) => c.paths.some((p) => cls.isFactFile(p) && !inPackage(p)));
+  const inPackageId = (id) => pkg !== null && (pkg.baseStatus.has(id) || pkg.headStatus.has(id));
   const results = [{ leg: RULE.branch, result: branchOk }];
 
   // ---- check 1: code needs docs (feature) -----------------------------------
@@ -570,7 +724,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   let techWriterEmail;
   if (active.has(RULE.author) && factCommits.length > 0) {
     try {
-      ({ email: techWriterEmail } = await resolveTechWriterEmail({ client, projectId, mr, headRef }));
+      ({ email: techWriterEmail } = await resolveRoleEmail({ client, projectId, target, headRef, role: TECH_WRITER_ROLE }));
     } catch (err) {
       return inputsFailure(`could not read the Tech-Writer commit email (check 3, MCP-MR-17): ${err.message}`);
     }
@@ -622,6 +776,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
       const h = headLock.facts[id] || {};
       if (h.kind !== 'req') continue;
       const b = baseLock.facts[id];
+      if (reqTask && inPackageId(id)) continue; // REQ-ANL-19: a requirement is not covered by a test
       if (!b || b.fingerprint !== h.fingerprint || b.kind !== h.kind || !sameAssets(assetsOf(b), assetsOf(h))) changedReq.push(id);
     }
     const uncovered = changedReq.filter((id) => !covered.has(id)).sort();
@@ -704,14 +859,20 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   if (!active.has(RULE.existingFactsKept)) {
     results.push({ leg: RULE.existingFactsKept, result: skip(RULE.existingFactsKept) });
   } else {
+    // REQ-ANL-19: a requirements Task adds, edits and removes requirements, so the facts of the package are left out;
+    // an implementation fact edited in the same MR is still named.
+    const outside = (id) => !(reqTask && inPackageId(id));
+    const choreTouched = reqTask
+      ? [...changes.edited.filter(outside).map((id) => `${id} (edited)`), ...changes.removed.filter(outside).map((id) => `${id} (removed)`)]
+      : touchedFacts;
     results.push({
       leg: RULE.existingFactsKept,
       result:
-        touchedFacts.length === 0
+        choreTouched.length === 0
           ? ok(RULE.existingFactsKept)
           : fail(
               RULE.existingFactsKept,
-              `MR !${mrIid} (${mode}) edits or removes existing fact(s) (check 9): ${touchedFacts.join(', ')}. Only a kind::change or kind::feature Task may. ` +
+              `MR !${mrIid} (${mode}) edits or removes existing fact(s) (check 9): ${choreTouched.join(', ')}. Only a kind::change or kind::feature Task may. ` +
                 'Fix: make the Task a kind::change (or a kind::feature when the MR also adds a fact) listing these facts in its Facts field, or split the edit out.',
               { editedFacts: changes.edited, removedFacts: changes.removed },
             ),
@@ -805,6 +966,81 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
       "The Reviewer adds it after confirming the new test asserts what the Task's named facts say and the code now matches them; otherwise the Task is not a bug.",
     ),
   });
+
+  // ---- requirements-package-author (REQ-ANL-16): every commit touching a file of the package is the Analyst's.
+  if (reqPath === null) {
+    results.push({ leg: RULE.packageAuthor, result: notApplicable(RULE.packageAuthor, 'the project config sets no requirements.path, so no requirements package is selected') });
+  } else {
+    const pkgCommits = commits.filter((c) => c.paths.some(inPackage));
+    let analystEmail;
+    if (pkgCommits.length > 0) {
+      try {
+        ({ email: analystEmail } = await resolveRoleEmail({ client, projectId, target, headRef, role: ANALYST_ROLE }));
+      } catch (err) {
+        return inputsFailure(`could not read the Analyst commit email (${RULE.packageAuthor}, REQ-ANL-16): ${err.message}`);
+      }
+    }
+    const first = (c) => c.paths.find(inPackage);
+    if (pkgCommits.length === 0) {
+      results.push({ leg: RULE.packageAuthor, result: ok(RULE.packageAuthor, { packageCommits: 0 }) });
+    } else if (typeof analystEmail !== 'string' || analystEmail.trim() === '') {
+      results.push({
+        leg: RULE.packageAuthor,
+        result: fail(
+          RULE.packageAuthor,
+          `MR !${mrIid} has commit(s) touching the requirements package (${pkgCommits.map((c) => `${c.short}: ${first(c)}`).join(', ')}) but the project config ` +
+            `declares no Analyst commit email (${RULE.packageAuthor}). Fix: add "email" to roles["${ANALYST_ROLE}"] in the project config ` +
+            '(the commit email recorded for that role in project_params.md).',
+          { packageCommits: pkgCommits.map((c) => c.sha) },
+        ),
+      });
+    } else {
+      const want = analystEmail.trim().toLowerCase();
+      const wrongAuthor = pkgCommits.filter((c) => c.authorEmail.toLowerCase() !== want);
+      // A package file and another fact file in one commit cannot be judged against one identity (REQ-ANL-16).
+      const mixed = pkgCommits.filter((c) => c.paths.some((p) => cls.isFactFile(p) && !inPackage(p)));
+      const problems = [
+        ...wrongAuthor.map((c) => `${c.short} (author ${JSON.stringify(c.authorEmail)}) touches ${c.paths.filter(inPackage).join(', ')}`),
+        ...mixed
+          .filter((c) => !wrongAuthor.includes(c))
+          .map((c) => `${c.short} touches both ${c.paths.filter(inPackage).join(', ')} and ${c.paths.filter((p) => cls.isFactFile(p) && !inPackage(p)).join(', ')}`),
+      ];
+      results.push({
+        leg: RULE.packageAuthor,
+        result:
+          problems.length === 0
+            ? ok(RULE.packageAuthor, { packageCommits: pkgCommits.length })
+            : fail(
+                RULE.packageAuthor,
+                `MR !${mrIid} has commit(s) that break the author rule of the requirements package (${RULE.packageAuthor}): ${problems.join('; ')}; ` +
+                  `expected author email ${JSON.stringify(analystEmail)}, and no commit mixing a package file with another fact file. ` +
+                  'Fix: only the Analyst edits the package, in commits of their own; drop those changes from the commit(s) and hand them to the Analyst.',
+                { offendingCommits: [...new Set([...wrongAuthor, ...mixed].map((c) => c.sha))], expectedEmail: analystEmail },
+              ),
+      });
+    }
+  }
+
+  // ---- requirements-edit-returns-draft (REQ-ANL-18): the status comes from the fact files, never from the lock.
+  if (reqPath === null) {
+    results.push({ leg: RULE.editReturnsDraft, result: notApplicable(RULE.editReturnsDraft, 'the project config sets no requirements.path, so no requirements package is selected') });
+  } else {
+    const stillApproved = editCandidates
+      .filter((id) => pkg !== null && pkg.baseStatus.get(id) === 'approved' && pkg.headStatus.get(id) === 'approved')
+      .sort();
+    results.push({
+      leg: RULE.editReturnsDraft,
+      result:
+        stillApproved.length === 0
+          ? ok(RULE.editReturnsDraft, { editedApproved: 0 })
+          : fail(
+              RULE.editReturnsDraft,
+              `MR !${mrIid} edits approved requirement(s) that are still approved at head (${RULE.editReturnsDraft}): ${listText(stillApproved)}. ` +
+                'Fix: an edited requirement returns to "- **status:** draft"; the owner approves the new wording again (REQ-ANL-9).',
+              { editedApproved: stillApproved },
+            ),
+    });
+  }
 
   return results;
 }

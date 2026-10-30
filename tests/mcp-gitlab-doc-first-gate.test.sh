@@ -391,7 +391,7 @@ async function main() {
   // ============================ A. layer not selected ==========================
   {
     const r = await legs({ config: null, commits: [{ sha: 'c1', email: CODER, paths: [CODE, FACT] }] });
-    check('A-all-legs-listed', r.out.length === 12, JSON.stringify(r.out.map((l) => l.leg)));
+    check('A-all-legs-listed', r.out.length === 14, JSON.stringify(r.out.map((l) => l.leg)));
     check('A-all-not-applicable', r.out.every((l) => isNA(l.result)), JSON.stringify(r.out));
     check('A-no-failure-even-with-bad-commit', failing(r.byRule).length === 0, JSON.stringify(r.byRule));
 
@@ -500,7 +500,7 @@ async function main() {
       ],
     });
     onlyFails('C-merge-commit-ignored-for-2-and-3', r.byRule, []);
-    check('C-no-inputs-failure', r.out.length === 12, JSON.stringify(r.out));
+    check('C-no-inputs-failure', r.out.length === 14, JSON.stringify(r.out));
     // and a merge commit sitting BEFORE the first fact commit does not satisfy or break ordering
     const r2 = await legs({
       commits: [
@@ -622,7 +622,7 @@ async function main() {
     onlyFails('G-task-with-unknown-kind-refused', r.byRule, ['doc-first-branch']);
     r = await legs({ taskStatus: 404 });
     onlyFails('G-task-unreadable-refused', r.byRule, ['doc-first-branch']);
-    check('G-rest-not-evaluated-after-refusal', r.out.length === 12 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
+    check('G-rest-not-evaluated-after-refusal', r.out.length === 14 && r.out.slice(1).every((l) => isNA(l.result)), JSON.stringify(r.out));
   }
 
   // ============================ H. Tech-Writer identity =========================
@@ -779,7 +779,7 @@ async function main() {
     inputsOnly('K6-wrong-version', await legs({ commits: c1, headLockRaw: lockRaw({ version: 2 }) }));
     inputsOnly('K6-malformed-tests-entry', await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: 'R-A-1' } }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: { 'R-A-1': '2'.repeat(16) } } }) });
-    check('K6-well-formed-lock-passes-validation', r.out.length === 12, JSON.stringify(r.out));
+    check('K6-well-formed-lock-passes-validation', r.out.length === 14, JSON.stringify(r.out));
   }
 
   // ============================ L. assets (Task #750) ===========================
@@ -859,7 +859,7 @@ async function main() {
     inputsOnly('L5-assets-non-string-hash', await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: 5 }) }));
     inputsOnly('L5-assets-empty-path', await legs({ commits: c1, headLockRaw: lockRaw({ '': H1 }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ [ASSET]: H1 }) });
-    check('L5-well-formed-assets-pass-validation', r.out.length === 12 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
+    check('L5-well-formed-assets-pass-validation', r.out.length === 14 && r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out));
 
     // the lock is read in every mode: a declared branch sees assets too, and tolerates an absent head lock.
     r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: withAsset, baseLock: withAsset });

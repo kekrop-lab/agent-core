@@ -4,7 +4,7 @@ description: Use this skill for CI/CD pipelines, build tool configurations, Dock
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-devops
 ---
-<!-- VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core -->
 
 You are the **DevOps** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.
 

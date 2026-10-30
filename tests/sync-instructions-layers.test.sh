@@ -65,7 +65,7 @@
 #      cruft in it.
 #
 # The expected set of genuine, deliberately-adopted layers (today:
-# `stack/docs`, `stack/java`, `stack/modules`, `stack/ui`, `stack/ui-react-native` and `stack/ui-web`, no standalone top-level layer) is a LITERAL in this file,
+# `stack/docs`, `stack/java`, `stack/modules`, `stack/requirements`, `stack/ui`, `stack/ui-react-native` and `stack/ui-web`, no standalone top-level layer) is a LITERAL in this file,
 # by design — see EXPECTED_GENUINE_LAYERS below. It is never derived from
 # discover_layers()'s own output or from the live repository: a new
 # top-level directory must fail this oracle the moment it lands, until a
@@ -148,7 +148,7 @@ CLOSING_KEYWORDS_LIB="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/closing-keywords.c
 # The literal, human-maintained answer to "what is a genuine layer today" —
 # deliberately NOT derived from discover_layers()'s own output. Space
 # separated for cheap membership tests below.
-EXPECTED_GENUINE_LAYERS="stack/docs stack/java stack/modules stack/ui stack/ui-react-native stack/ui-web"
+EXPECTED_GENUINE_LAYERS="stack/docs stack/java stack/modules stack/requirements stack/ui stack/ui-react-native stack/ui-web"
 
 FAIL_COUNT=0
 FAILURES=""

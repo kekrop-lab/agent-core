@@ -23,6 +23,10 @@
 # Docs facts checked here (docs/ui/designer.md):
 #   UI-DSG-2  — the manifest declares the Designer with skill, agent, patterns and hook; project specifics stay placeholders
 #   UI-DSG-3  — the tool set is the Tech-Writer's plus the reading of a CI job artifact
+#   UI-DSG-30 — the agent definition grants the harness tool Artifact and exactly one mcp__mcp-gitlab- prefix; no Skill call to publish
+#   UI-DSG-31 — one artifact per design Task, republished to the same URL, the URL recorded in the merge request description
+#   UI-DSG-32 — without the tool or on a failed publish: a Warning line with local paths, nothing extra committed
+#   UI-DSG-33 — the routing text tells the Architect how option comparison reaches the user
 #   UI-DSG-4  — the skill stamps the banner `[Claude Log | Designer]`
 #   UI-DSG-10 — the kind `design` with the route Designer then Reviewer
 #   UI-DSG-11 — the kind `design` follows `chore`
@@ -136,6 +140,32 @@ check('UI-DSG-3 a tool outside the set is refused', policy.checkToolPermission('
 const agentFm = read(LAYER, entry.agent).split('\n---\n')[0];
 check('UI-DSG-3 the agent definition grants its own server only', /^tools: .*mcp__mcp-gitlab-designer\s*$/m.test(agentFm) && (agentFm.match(/mcp__mcp-gitlab-/g) || []).length === 1, agentFm.split('\n').filter((l) => /^tools:/.test(l)));
 
+// UI-DSG-30: the harness tool Artifact is granted besides the one MCP prefix.
+const toolsLine = agentFm.split('\n').find((l) => /^tools:/.test(l)) || '';
+const toolItems = toolsLine.replace(/^tools:\s*/, '').split(',').map((s) => s.trim());
+check('UI-DSG-30 the tools line names Artifact', toolItems.includes('Artifact'), toolsLine);
+check('UI-DSG-30 it still names exactly one mcp__mcp-gitlab- prefix, its own', toolItems.filter((s) => s.startsWith('mcp__mcp-gitlab-')).join() === 'mcp__mcp-gitlab-designer' && (agentFm.match(/mcp__mcp-gitlab-/g) || []).length === 1, toolsLine);
+const skillText = read(LAYER, entry.skill);
+const approval = (skillText.split('<!-- id: approval -->')[1] || '').split('\n## Gate and commits')[0];
+check('UI-DSG-30 the approval rule names the Artifact tool and no Skill call', approval.includes('your own `Artifact` tool') && /Do not call the Skill tool/.test(approval), approval);
+// UI-DSG-31: one artifact per design Task.
+check('UI-DSG-31 one artifact per design Task, republished to the same URL', /One artifact per design Task/.test(approval) && /republishes to the same URL \(a new version, never a new artifact\)/.test(approval), approval);
+check('UI-DSG-31 the URL is recorded in the merge request description and given in the final message', /Record the URL in the description of the Task's merge request/.test(approval) && /give it in your final message/.test(approval), approval);
+// UI-DSG-32: the fallback hands back local paths and commits nothing extra.
+check('UI-DSG-32 without the tool or on a failed publish the hand-off goes on and nothing extra is committed', /When the `Artifact` tool is absent or the publish fails, do not stop the hand-off and commit nothing extra/.test(approval), approval);
+check('UI-DSG-32 the Warning line names the failure, the error verbatim, and the absolute paths', /`Warning:` line naming the failure/.test(approval) && /error verbatim/.test(approval) && /absolute paths of the mockup's entry HTML file and of the rendered screenshots/.test(approval), approval);
+check('UI-DSG-32 screenshots stay outside the repository; only an approved-state baseline is committed', /outside the repository or in a git-ignored directory/.test(approval) && /approved-state baseline fetched from the CI job artifact/.test(approval), approval);
+check('UI-DSG-32 a missing artifact tool is no longer a STOP-and-ask', !/STOP and ask/.test(approval), approval);
+// The agent file's generated contract is the skill's body, as the Translator's layer checks.
+const skillBody = skillText.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^\n+/, '');
+const agentContract = read(LAYER, entry.agent).split('\n## Role contract\n')[1] || '';
+check('UI-DSG-30 the agent\'s generated contract section is the skill\'s body', agentContract.replace(/^\n+/, '').endsWith(skillBody.replace(/\n+$/, '') + '\n'), 'contract differs from SKILL.md');
+// UI-DSG-33: the Architect's routing text.
+const routing = (read(LAYER, 'design.md').split('<!-- id: routing -->')[1] || '').split('<!-- id: cutting -->')[0];
+check('UI-DSG-33 the routing names the artifact link as the way options reach the user', /compares design options through the link of the artifact the Designer publishes/.test(routing), routing);
+check('UI-DSG-33 on the fallback the Architect shows the local files the Designer named', /show the user the files it named/.test(routing) && /`Warning:` line with local file paths/.test(routing), routing);
+check('UI-DSG-33 a design Task never asks for screenshots attached to the merge request or committed', /Write no request for screenshots attached to the merge request or committed in it/.test(routing), routing);
+
 // ---- D: the banner ---------------------------------------------------------------------------------
 const banner = entry.name.split('-').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
 check('UI-DSG-4 the banner name of the role designer is Designer', banner === 'Designer', banner);
@@ -221,4 +251,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-designer-layer.test.sh"
   exit 1
 fi
-echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"
+echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-30, UI-DSG-31, UI-DSG-32, UI-DSG-33, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"

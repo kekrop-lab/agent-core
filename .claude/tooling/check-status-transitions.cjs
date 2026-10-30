@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * check-status-transitions — the mechanical audit of a Task's status history
  * against the status graph this file's own ALLOWED_TRANSITIONS table carries

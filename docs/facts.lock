@@ -75,17 +75,173 @@
       "fingerprint": "e8f10324f0f91f12",
       "kind": "req"
     },
+    "DFL-1": {
+      "depends": {},
+      "fingerprint": "5f9beca0236b853e",
+      "kind": "req"
+    },
+    "DFL-10": {
+      "depends": {
+        "DFL-4": "d86bfe77ddbb7de8"
+      },
+      "fingerprint": "1ae9d44b7d361a31",
+      "kind": "req"
+    },
+    "DFL-11": {
+      "depends": {
+        "DFL-10": "1ae9d44b7d361a31",
+        "DFL-3": "7ddb7e8578eca1f3"
+      },
+      "fingerprint": "8d95a931fd0b1382",
+      "kind": "req"
+    },
+    "DFL-12": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382"
+      },
+      "fingerprint": "a016b36f4dcb535a",
+      "kind": "req"
+    },
+    "DFL-13": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382"
+      },
+      "fingerprint": "71a797acabec11b8",
+      "kind": "req"
+    },
+    "DFL-14": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382"
+      },
+      "fingerprint": "4b591df73788fd56",
+      "kind": "req"
+    },
+    "DFL-15": {
+      "depends": {
+        "DFL-14": "4b591df73788fd56"
+      },
+      "fingerprint": "f0f40521676cccfc",
+      "kind": "req"
+    },
+    "DFL-16": {
+      "depends": {
+        "DFL-14": "4b591df73788fd56"
+      },
+      "fingerprint": "a428d14b2abcf296",
+      "kind": "req"
+    },
+    "DFL-17": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382"
+      },
+      "fingerprint": "635ffc7c293462b6",
+      "kind": "req"
+    },
+    "DFL-18": {
+      "depends": {
+        "DFL-14": "4b591df73788fd56",
+        "DFL-6": "e19a2b1749868896"
+      },
+      "fingerprint": "6c3a965c94694e7e",
+      "kind": "req"
+    },
+    "DFL-19": {
+      "depends": {
+        "DFL-18": "6c3a965c94694e7e"
+      },
+      "fingerprint": "f3f6aac2405b5e17",
+      "kind": "req"
+    },
+    "DFL-2": {
+      "depends": {},
+      "fingerprint": "6ada479a21bea90b",
+      "kind": "req"
+    },
+    "DFL-20": {
+      "depends": {},
+      "fingerprint": "a7439332b2463b5b",
+      "kind": "info"
+    },
+    "DFL-21": {
+      "depends": {
+        "DFL-18": "6c3a965c94694e7e",
+        "DFL-19": "f3f6aac2405b5e17",
+        "DFL-6": "e19a2b1749868896"
+      },
+      "fingerprint": "7dcc533fb3c16a53",
+      "kind": "req"
+    },
+    "DFL-22": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e",
+        "DFL-21": "7dcc533fb3c16a53"
+      },
+      "fingerprint": "4b895bdfb927a41c",
+      "kind": "req"
+    },
+    "DFL-23": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e",
+        "DFL-21": "7dcc533fb3c16a53",
+        "DFL-7": "2f3e4a3b16fb7abb"
+      },
+      "fingerprint": "e9c73870d8b0efbd",
+      "kind": "info"
+    },
+    "DFL-3": {
+      "depends": {},
+      "fingerprint": "7ddb7e8578eca1f3",
+      "kind": "req"
+    },
+    "DFL-4": {
+      "depends": {},
+      "fingerprint": "d86bfe77ddbb7de8",
+      "kind": "req"
+    },
+    "DFL-5": {
+      "depends": {},
+      "fingerprint": "39e6f6defe6eb90d",
+      "kind": "req"
+    },
+    "DFL-6": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e"
+      },
+      "fingerprint": "e19a2b1749868896",
+      "kind": "req"
+    },
+    "DFL-7": {
+      "depends": {
+        "DFL-6": "e19a2b1749868896"
+      },
+      "fingerprint": "2f3e4a3b16fb7abb",
+      "kind": "req"
+    },
+    "DFL-8": {
+      "depends": {
+        "DFL-6": "e19a2b1749868896"
+      },
+      "fingerprint": "0d9fe06e3f715e7f",
+      "kind": "req"
+    },
+    "DFL-9": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e"
+      },
+      "fingerprint": "c29f2d69b1876753",
+      "kind": "req"
+    },
     "MAP-LAY-1": {
       "depends": {
         "MAP-LOC-1": "a3b657f36970fd8a",
         "MAP-LOC-10": "d3e72e32e64dc17a",
         "MAP-STK-1": "49c4094fd0e14ed4",
-        "MAP-STK-7": "2454846eec36007c",
+        "MAP-STK-7": "76b649f9a55f0dad",
         "SCR-8": "d6a7600a9d2a5216",
         "VEN-BOOT-1": "96061bffb1676eec",
         "VEN-SEAM-12": "827210df658f8b91"
       },
-      "fingerprint": "9771ab3edd271d10",
+      "fingerprint": "9025321fcd354aa3",
       "kind": "info"
     },
     "MAP-LAY-2": {
@@ -250,7 +406,7 @@
         "VEN-SEAM-5": "56d6f3e6fded3f35",
         "VEN-SEAM-9": "c44b28d14783075a"
       },
-      "fingerprint": "2454846eec36007c",
+      "fingerprint": "76b649f9a55f0dad",
       "kind": "info"
     },
     "MCP-ADM-1": {
@@ -1242,8 +1398,10 @@
       "kind": "req"
     },
     "MCP-MR-17": {
-      "depends": {},
-      "fingerprint": "b81f84814bdaf7a8",
+      "depends": {
+        "REQ-ANL-16": "1e10535b52c9394d"
+      },
+      "fingerprint": "4c11ece9b070347b",
       "kind": "req"
     },
     "MCP-MR-18": {
@@ -1348,7 +1506,7 @@
       "depends": {
         "MCP-MR-15": "dc41909ec943cdeb",
         "MCP-MR-27": "0319cc579dd241a5",
-        "MCP-MR-33": "2a18438eef537ab0",
+        "MCP-MR-33": "f26a1237d2e6973c",
         "MCP-MR-34": "0180218c3515b0eb"
       },
       "fingerprint": "2757a0daf7e4e60d",
@@ -1358,9 +1516,10 @@
       "depends": {
         "MCP-MR-16": "12534eb5ffb19349",
         "MCP-MR-32": "2757a0daf7e4e60d",
-        "MCP-MR-34": "0180218c3515b0eb"
+        "MCP-MR-34": "0180218c3515b0eb",
+        "REQ-ANL-19": "bae6cff39e064b62"
       },
-      "fingerprint": "2a18438eef537ab0",
+      "fingerprint": "f26a1237d2e6973c",
       "kind": "req"
     },
     "MCP-MR-34": {
@@ -1388,7 +1547,7 @@
         "MCP-MR-12": "1fe97db566248af7",
         "MCP-MR-27": "0319cc579dd241a5",
         "MCP-MR-29": "d477856ceab2300c",
-        "MCP-MR-33": "2a18438eef537ab0",
+        "MCP-MR-33": "f26a1237d2e6973c",
         "MCP-MR-34": "0180218c3515b0eb"
       },
       "fingerprint": "334b01487c3ca9b2",
@@ -4027,6 +4186,926 @@
       "fingerprint": "8ea637bf19dac3b3",
       "kind": "req"
     },
+    "REQ-ANL-1": {
+      "depends": {
+        "REQ-CHK-3": "b6cdb76a8bb6d823",
+        "REQ-LAY-1": "008580148c6f0365",
+        "REQ-LAY-5": "497cf3df3bbc3aaf",
+        "REQ-LAY-6": "e1e1299c2abc6754"
+      },
+      "fingerprint": "0ce8244f26ce1bd1",
+      "kind": "info"
+    },
+    "REQ-ANL-10": {
+      "depends": {
+        "REQ-ANL-2": "253d7502a9429b94",
+        "REQ-CHK-1": "a53a76261d00eefc"
+      },
+      "fingerprint": "ec807ccc2d8ba199",
+      "kind": "req"
+    },
+    "REQ-ANL-11": {
+      "depends": {
+        "REQ-ANL-10": "ec807ccc2d8ba199"
+      },
+      "fingerprint": "db82dc88409e6d87",
+      "kind": "req"
+    },
+    "REQ-ANL-12": {
+      "depends": {
+        "REQ-ANL-11": "db82dc88409e6d87",
+        "REQ-ANL-2": "253d7502a9429b94",
+        "VEN-ROLE-19": "114594ed18a6880e",
+        "VEN-ROLE-20": "2eec704ea1d3bdc4",
+        "VEN-ROLE-21": "7fb92b8775ab83a1",
+        "VEN-ROLE-8": "1c1eb32a3b7cad46"
+      },
+      "fingerprint": "482b6b5b8b30da98",
+      "kind": "req"
+    },
+    "REQ-ANL-13": {
+      "depends": {
+        "REQ-ANL-11": "db82dc88409e6d87",
+        "REQ-ANL-16": "1e10535b52c9394d",
+        "REQ-CHK-10": "63a852f5a3b86124"
+      },
+      "fingerprint": "844ffaa114366a63",
+      "kind": "info"
+    },
+    "REQ-ANL-14": {
+      "depends": {
+        "REQ-ANL-2": "253d7502a9429b94",
+        "VEN-KIND-1": "06702a25fa0cb277",
+        "VEN-KIND-2": "6855d0309b4030fa",
+        "VEN-KIND-3": "9cfe6497675e4519",
+        "VEN-KIND-4": "4620a1e34d12ff58"
+      },
+      "fingerprint": "7633e96a8c5480ef",
+      "kind": "req"
+    },
+    "REQ-ANL-15": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-7": "76f85e0a3fa4ce38",
+        "REQ-ANL-9": "9697bf06dee1984f",
+        "REQ-CHK-4": "8cdc0a27808812a9"
+      },
+      "fingerprint": "1a92597d8cb927f1",
+      "kind": "req"
+    },
+    "REQ-ANL-16": {
+      "depends": {
+        "MCP-MR-12": "1fe97db566248af7",
+        "MCP-MR-17": "4c11ece9b070347b",
+        "REQ-ANL-4": "fd356eda115ab920",
+        "REQ-CHK-3": "b6cdb76a8bb6d823"
+      },
+      "fingerprint": "1e10535b52c9394d",
+      "kind": "req"
+    },
+    "REQ-ANL-17": {
+      "depends": {
+        "REQ-ANL-16": "1e10535b52c9394d",
+        "REQ-ANL-18": "44d393a06fc6688d",
+        "REQ-CHK-1": "a53a76261d00eefc"
+      },
+      "fingerprint": "f4c25745581200a6",
+      "kind": "req"
+    },
+    "REQ-ANL-18": {
+      "depends": {
+        "MCP-MR-32": "2757a0daf7e4e60d",
+        "REQ-ANL-17": "f4c25745581200a6",
+        "REQ-CHK-5": "57536cc88b2d9a16",
+        "REQ-CHK-9": "ad85df531e7de965"
+      },
+      "fingerprint": "44d393a06fc6688d",
+      "kind": "req"
+    },
+    "REQ-ANL-19": {
+      "depends": {
+        "MCP-MR-16": "12534eb5ffb19349",
+        "MCP-MR-33": "f26a1237d2e6973c",
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-CHK-16": "fc2a2dac9cc6fe96",
+        "VEN-KIND-4": "4620a1e34d12ff58"
+      },
+      "fingerprint": "bae6cff39e064b62",
+      "kind": "req"
+    },
+    "REQ-ANL-2": {
+      "depends": {
+        "REQ-ANL-1": "0ce8244f26ce1bd1",
+        "VEN-ROLE-1": "a2a9268f6f77ae94",
+        "VEN-ROLE-3": "b69c9dcf235f6624",
+        "VEN-ROLE-7": "faa04592ed1d1654"
+      },
+      "fingerprint": "253d7502a9429b94",
+      "kind": "req"
+    },
+    "REQ-ANL-20": {
+      "depends": {
+        "REQ-ANL-2": "253d7502a9429b94",
+        "SCR-2": "131f0bd0f01cc4d5"
+      },
+      "fingerprint": "bc1db256b02ce39c",
+      "kind": "req"
+    },
+    "REQ-ANL-21": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-15": "1a92597d8cb927f1",
+        "VEN-ROLE-17": "b8e5c92be467a463"
+      },
+      "fingerprint": "4d13812de9f6af4e",
+      "kind": "req"
+    },
+    "REQ-ANL-22": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-15": "1a92597d8cb927f1",
+        "REQ-ANL-8": "85b0066f65554db9",
+        "REQ-ANL-9": "9697bf06dee1984f"
+      },
+      "fingerprint": "f0a7c844bdfddff9",
+      "kind": "req"
+    },
+    "REQ-ANL-3": {
+      "depends": {
+        "MCP-ID-8": "12a2ea4a60fb737d",
+        "MCP-LROLE-1": "c6f923e3d5dddaff",
+        "MCP-LROLE-16": "1732a9d4688fbdb0",
+        "MCP-LROLE-2": "79d783f1ba7f2617",
+        "REQ-ANL-2": "253d7502a9429b94"
+      },
+      "fingerprint": "d75f72325c5e20d9",
+      "kind": "req"
+    },
+    "REQ-ANL-4": {
+      "depends": {
+        "MCP-LROLE-10": "88c844427d8d86b1",
+        "MCP-LROLE-12": "7683f44fd383a33b",
+        "MCP-LROLE-14": "b74cfc9a14d48e41",
+        "MCP-LROLE-5": "48d02e817a4db0d6",
+        "REQ-ANL-2": "253d7502a9429b94"
+      },
+      "fingerprint": "fd356eda115ab920",
+      "kind": "req"
+    },
+    "REQ-ANL-5": {
+      "depends": {
+        "MCP-LROLE-17": "fe31958ffbfba7ba",
+        "REQ-ANL-2": "253d7502a9429b94"
+      },
+      "fingerprint": "1484e300b8bade4a",
+      "kind": "req"
+    },
+    "REQ-ANL-6": {
+      "depends": {
+        "REQ-ANL-2": "253d7502a9429b94",
+        "VEN-ROLE-7": "faa04592ed1d1654"
+      },
+      "fingerprint": "4ba824e5a7c1a1a7",
+      "kind": "req"
+    },
+    "REQ-ANL-7": {
+      "depends": {
+        "REQ-ANL-1": "0ce8244f26ce1bd1",
+        "REQ-LAY-6": "e1e1299c2abc6754"
+      },
+      "fingerprint": "76f85e0a3fa4ce38",
+      "kind": "req"
+    },
+    "REQ-ANL-8": {
+      "depends": {
+        "REQ-ANL-7": "76f85e0a3fa4ce38",
+        "REQ-CHK-4": "8cdc0a27808812a9"
+      },
+      "fingerprint": "85b0066f65554db9",
+      "kind": "req"
+    },
+    "REQ-ANL-9": {
+      "depends": {
+        "REQ-ANL-18": "44d393a06fc6688d",
+        "REQ-ANL-8": "85b0066f65554db9"
+      },
+      "fingerprint": "9697bf06dee1984f",
+      "kind": "req"
+    },
+    "REQ-BASE-1": {
+      "depends": {
+        "REQ-CHK-1": "a53a76261d00eefc"
+      },
+      "fingerprint": "79c37cf9cbbaeed7",
+      "kind": "req"
+    },
+    "REQ-BASE-10": {
+      "depends": {
+        "REQ-BASE-11": "73b9a56e4ce0a101",
+        "REQ-BASE-9": "4bb7044c4cd10d20",
+        "REQ-LAY-8": "b7a8414e69573b27"
+      },
+      "fingerprint": "933f137fa629f83e",
+      "kind": "req"
+    },
+    "REQ-BASE-11": {
+      "depends": {
+        "REQ-BASE-3": "dec1947188a6696d"
+      },
+      "fingerprint": "73b9a56e4ce0a101",
+      "kind": "req"
+    },
+    "REQ-BASE-2": {
+      "depends": {
+        "REQ-BASE-1": "79c37cf9cbbaeed7",
+        "REQ-CHK-8": "5282178418663285"
+      },
+      "fingerprint": "643fb6f3f5df706a",
+      "kind": "req"
+    },
+    "REQ-BASE-3": {
+      "depends": {
+        "REQ-BASE-1": "79c37cf9cbbaeed7"
+      },
+      "fingerprint": "dec1947188a6696d",
+      "kind": "req"
+    },
+    "REQ-BASE-4": {
+      "depends": {
+        "REQ-BASE-3": "dec1947188a6696d"
+      },
+      "fingerprint": "5fd55655caa1ed39",
+      "kind": "req"
+    },
+    "REQ-BASE-5": {
+      "depends": {
+        "REQ-BASE-3": "dec1947188a6696d"
+      },
+      "fingerprint": "3f880e3029446137",
+      "kind": "req"
+    },
+    "REQ-BASE-6": {
+      "depends": {
+        "REQ-BASE-11": "73b9a56e4ce0a101",
+        "REQ-BASE-3": "dec1947188a6696d"
+      },
+      "fingerprint": "bb91079e2e2b36d3",
+      "kind": "req"
+    },
+    "REQ-BASE-7": {
+      "depends": {
+        "REQ-BASE-4": "5fd55655caa1ed39",
+        "REQ-BASE-6": "bb91079e2e2b36d3"
+      },
+      "fingerprint": "59018ae2882a152b",
+      "kind": "req"
+    },
+    "REQ-BASE-8": {
+      "depends": {
+        "REQ-BASE-2": "643fb6f3f5df706a",
+        "REQ-BASE-4": "5fd55655caa1ed39",
+        "REQ-BASE-5": "3f880e3029446137",
+        "REQ-BASE-6": "bb91079e2e2b36d3",
+        "REQ-BASE-7": "59018ae2882a152b",
+        "REQ-LAY-8": "b7a8414e69573b27"
+      },
+      "fingerprint": "706247fa67dc08a2",
+      "kind": "req"
+    },
+    "REQ-BASE-9": {
+      "depends": {
+        "REQ-BASE-11": "73b9a56e4ce0a101",
+        "REQ-BASE-6": "bb91079e2e2b36d3"
+      },
+      "fingerprint": "4bb7044c4cd10d20",
+      "kind": "req"
+    },
+    "REQ-CHK-1": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365",
+        "REQ-XR-1": "cffa14d28cf56b1d",
+        "REQ-XR-3": "905665fd01000c5e",
+        "REQ-XR-8": "6804d95853e336d2",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "a53a76261d00eefc",
+      "kind": "req"
+    },
+    "REQ-CHK-10": {
+      "depends": {
+        "REQ-CHK-9": "ad85df531e7de965"
+      },
+      "fingerprint": "63a852f5a3b86124",
+      "kind": "req"
+    },
+    "REQ-CHK-11": {
+      "depends": {
+        "REQ-CHK-9": "ad85df531e7de965"
+      },
+      "fingerprint": "f7a2861c05b9f68e",
+      "kind": "req"
+    },
+    "REQ-CHK-12": {
+      "depends": {
+        "REQ-CHK-7": "5bb0aaadc6f934a1",
+        "REQ-CHK-9": "ad85df531e7de965"
+      },
+      "fingerprint": "0b6b0dbd395d5f35",
+      "kind": "req"
+    },
+    "REQ-CHK-13": {
+      "depends": {
+        "REQ-CHK-3": "b6cdb76a8bb6d823"
+      },
+      "fingerprint": "cc264e35c029a4bc",
+      "kind": "req"
+    },
+    "REQ-CHK-14": {
+      "depends": {
+        "REQ-CHK-4": "8cdc0a27808812a9",
+        "REQ-CHK-6": "fcc6e5b42a67c909",
+        "REQ-XR-15": "d1eac3fcc8eee523"
+      },
+      "fingerprint": "8e59b0710a2fc562",
+      "kind": "req"
+    },
+    "REQ-CHK-15": {
+      "depends": {
+        "REQ-CHK-4": "8cdc0a27808812a9"
+      },
+      "fingerprint": "bb0da5d82c04572e",
+      "kind": "req"
+    },
+    "REQ-CHK-16": {
+      "depends": {
+        "REQ-CHK-3": "b6cdb76a8bb6d823"
+      },
+      "fingerprint": "fc2a2dac9cc6fe96",
+      "kind": "req"
+    },
+    "REQ-CHK-17": {
+      "depends": {
+        "REQ-CHK-1": "a53a76261d00eefc",
+        "REQ-CHK-13": "cc264e35c029a4bc",
+        "REQ-CHK-15": "bb0da5d82c04572e",
+        "REQ-CHK-19": "fe4973daaadd42c2",
+        "REQ-CHK-4": "8cdc0a27808812a9",
+        "REQ-LAY-8": "b7a8414e69573b27"
+      },
+      "fingerprint": "5c66fce5abb29ea8",
+      "kind": "req"
+    },
+    "REQ-CHK-18": {
+      "depends": {
+        "REQ-CHK-10": "63a852f5a3b86124",
+        "REQ-CHK-12": "0b6b0dbd395d5f35",
+        "REQ-CHK-6": "fcc6e5b42a67c909",
+        "REQ-CHK-8": "5282178418663285",
+        "REQ-LAY-8": "b7a8414e69573b27"
+      },
+      "fingerprint": "063081a9ff4f3dfa",
+      "kind": "req"
+    },
+    "REQ-CHK-19": {
+      "depends": {
+        "REQ-ANL-16": "1e10535b52c9394d",
+        "REQ-ANL-18": "44d393a06fc6688d",
+        "REQ-CHK-3": "b6cdb76a8bb6d823",
+        "REQ-CHK-5": "57536cc88b2d9a16"
+      },
+      "fingerprint": "fe4973daaadd42c2",
+      "kind": "req"
+    },
+    "REQ-CHK-2": {
+      "depends": {
+        "REQ-CHK-1": "a53a76261d00eefc"
+      },
+      "fingerprint": "3eb818ca9717f158",
+      "kind": "req"
+    },
+    "REQ-CHK-3": {
+      "depends": {
+        "REQ-CHK-1": "a53a76261d00eefc"
+      },
+      "fingerprint": "b6cdb76a8bb6d823",
+      "kind": "req"
+    },
+    "REQ-CHK-4": {
+      "depends": {
+        "REQ-CHK-3": "b6cdb76a8bb6d823"
+      },
+      "fingerprint": "8cdc0a27808812a9",
+      "kind": "req"
+    },
+    "REQ-CHK-5": {
+      "depends": {
+        "REQ-CHK-4": "8cdc0a27808812a9"
+      },
+      "fingerprint": "57536cc88b2d9a16",
+      "kind": "req"
+    },
+    "REQ-CHK-6": {
+      "depends": {
+        "REQ-CHK-3": "b6cdb76a8bb6d823"
+      },
+      "fingerprint": "fcc6e5b42a67c909",
+      "kind": "req"
+    },
+    "REQ-CHK-7": {
+      "depends": {
+        "REQ-CHK-6": "fcc6e5b42a67c909"
+      },
+      "fingerprint": "5bb0aaadc6f934a1",
+      "kind": "req"
+    },
+    "REQ-CHK-8": {
+      "depends": {
+        "REQ-BASE-4": "5fd55655caa1ed39",
+        "REQ-CHK-6": "fcc6e5b42a67c909"
+      },
+      "fingerprint": "5282178418663285",
+      "kind": "req"
+    },
+    "REQ-CHK-9": {
+      "depends": {
+        "REQ-CHK-6": "fcc6e5b42a67c909"
+      },
+      "fingerprint": "ad85df531e7de965",
+      "kind": "req"
+    },
+    "REQ-LAY-1": {
+      "depends": {
+        "VEN-BOOT-4": "10cc31b3416c06aa"
+      },
+      "fingerprint": "008580148c6f0365",
+      "kind": "info"
+    },
+    "REQ-LAY-2": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365"
+      },
+      "fingerprint": "8c602dad5403c2c5",
+      "kind": "info"
+    },
+    "REQ-LAY-3": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365",
+        "VEN-LREQ-1": "e7cf88e3c8cbf84e",
+        "VEN-LREQ-3": "3512c9713c6e3855",
+        "VEN-LREQ-4": "e2fbd1b6d0a68c7c",
+        "VEN-LREQ-6": "bef50fcc738fc82a"
+      },
+      "fingerprint": "2623697a71744b56",
+      "kind": "req"
+    },
+    "REQ-LAY-4": {
+      "depends": {
+        "REQ-LAY-3": "2623697a71744b56",
+        "VEN-BOOT-4": "10cc31b3416c06aa",
+        "VEN-LREQ-3": "3512c9713c6e3855",
+        "VEN-LREQ-5": "d2702a5ccf1364d8"
+      },
+      "fingerprint": "7a56a7f7aaafea1d",
+      "kind": "req"
+    },
+    "REQ-LAY-5": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365"
+      },
+      "fingerprint": "497cf3df3bbc3aaf",
+      "kind": "info"
+    },
+    "REQ-LAY-6": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365",
+        "REQ-LAY-5": "497cf3df3bbc3aaf"
+      },
+      "fingerprint": "e1e1299c2abc6754",
+      "kind": "info"
+    },
+    "REQ-LAY-7": {
+      "depends": {
+        "REQ-LAY-5": "497cf3df3bbc3aaf",
+        "REQ-LAY-6": "e1e1299c2abc6754"
+      },
+      "fingerprint": "6635dd1b04435512",
+      "kind": "info"
+    },
+    "REQ-LAY-8": {
+      "depends": {
+        "REQ-LAY-1": "008580148c6f0365"
+      },
+      "fingerprint": "b7a8414e69573b27",
+      "kind": "req"
+    },
+    "REQ-LAY-9": {
+      "depends": {
+        "MAP-STK-7": "76b649f9a55f0dad",
+        "REQ-LAY-1": "008580148c6f0365"
+      },
+      "fingerprint": "7451b9a93c9a2ba9",
+      "kind": "req"
+    },
+    "REQ-LIFE-1": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-22": "f0a7c844bdfddff9",
+        "REQ-LAY-8": "b7a8414e69573b27",
+        "REQ-XR-11": "32d4b2d832ccfdac"
+      },
+      "fingerprint": "2d3c1563ec2b5a0b",
+      "kind": "req"
+    },
+    "REQ-LIFE-10": {
+      "depends": {
+        "REQ-CHK-14": "8e59b0710a2fc562",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+        "REQ-XR-15": "d1eac3fcc8eee523",
+        "REQ-XR-16": "cac3e383e952bab3"
+      },
+      "fingerprint": "958b2350c6fa7449",
+      "kind": "req"
+    },
+    "REQ-LIFE-11": {
+      "depends": {
+        "REQ-LAY-7": "6635dd1b04435512",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b"
+      },
+      "fingerprint": "81d0bbbd6c81dfe3",
+      "kind": "req"
+    },
+    "REQ-LIFE-12": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-18": "44d393a06fc6688d",
+        "REQ-ANL-9": "9697bf06dee1984f",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+        "REQ-LIFE-7": "146838b43c47981a"
+      },
+      "fingerprint": "1d73ec853cd643f9",
+      "kind": "req"
+    },
+    "REQ-LIFE-13": {
+      "depends": {
+        "REQ-CHK-12": "0b6b0dbd395d5f35",
+        "REQ-LIFE-12": "1d73ec853cd643f9",
+        "REQ-XR-5": "5b7075997c1214de"
+      },
+      "fingerprint": "e0e2df87fae6fdd6",
+      "kind": "req"
+    },
+    "REQ-LIFE-14": {
+      "depends": {
+        "REQ-ANL-16": "1e10535b52c9394d",
+        "REQ-BASE-8": "706247fa67dc08a2",
+        "REQ-CHK-8": "5282178418663285",
+        "REQ-LAY-8": "b7a8414e69573b27"
+      },
+      "fingerprint": "7d83ac3a18faa50f",
+      "kind": "req"
+    },
+    "REQ-LIFE-2": {
+      "depends": {
+        "REQ-ANL-21": "4d13812de9f6af4e",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+        "VEN-ROLE-17": "b8e5c92be467a463"
+      },
+      "fingerprint": "44cac6c0a01be2e2",
+      "kind": "req"
+    },
+    "REQ-LIFE-3": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-22": "f0a7c844bdfddff9",
+        "REQ-ANL-8": "85b0066f65554db9",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b"
+      },
+      "fingerprint": "4b675635b3efcb9b",
+      "kind": "req"
+    },
+    "REQ-LIFE-4": {
+      "depends": {
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+        "REQ-LIFE-5": "0a140eb4d4058743",
+        "REQ-LIFE-6": "25bc6f9232e4adb2",
+        "UI-DSG-10": "ce1b6e630243d694",
+        "UI-DSG-13": "d4fca8e924c76703"
+      },
+      "fingerprint": "86e19019bcb8189d",
+      "kind": "req"
+    },
+    "REQ-LIFE-5": {
+      "depends": {
+        "REQ-ANL-14": "7633e96a8c5480ef",
+        "REQ-ANL-16": "1e10535b52c9394d",
+        "REQ-LIFE-4": "86e19019bcb8189d"
+      },
+      "fingerprint": "0a140eb4d4058743",
+      "kind": "req"
+    },
+    "REQ-LIFE-6": {
+      "depends": {
+        "REQ-LIFE-3": "4b675635b3efcb9b",
+        "REQ-LIFE-4": "86e19019bcb8189d",
+        "UI-DSG-11": "f445093845ad7a42",
+        "UI-DSG-13": "d4fca8e924c76703",
+        "UI-DSG-34": "9330a5e7cf52af39"
+      },
+      "fingerprint": "25bc6f9232e4adb2",
+      "kind": "req"
+    },
+    "REQ-LIFE-7": {
+      "depends": {
+        "REQ-ANL-22": "f0a7c844bdfddff9",
+        "REQ-ANL-8": "85b0066f65554db9",
+        "REQ-ANL-9": "9697bf06dee1984f",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b"
+      },
+      "fingerprint": "146838b43c47981a",
+      "kind": "req"
+    },
+    "REQ-LIFE-8": {
+      "depends": {
+        "MCP-STAT-7": "ceaf025f220967c4",
+        "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+        "REQ-XR-11": "32d4b2d832ccfdac",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "37366fe3b7d14246",
+      "kind": "req"
+    },
+    "REQ-LIFE-9": {
+      "depends": {
+        "REQ-LIFE-8": "37366fe3b7d14246",
+        "REQ-XR-24": "af88cead78fae196",
+        "REQ-XR-25": "fe1e5ac38fcd0f59"
+      },
+      "fingerprint": "7985605d4e1bbe31",
+      "kind": "req"
+    },
+    "REQ-XR-1": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e",
+        "REQ-CHK-1": "a53a76261d00eefc",
+        "REQ-XR-3": "905665fd01000c5e"
+      },
+      "fingerprint": "cffa14d28cf56b1d",
+      "kind": "req"
+    },
+    "REQ-XR-10": {
+      "depends": {
+        "REQ-CHK-14": "8e59b0710a2fc562",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "8a97e74b963a2d98",
+      "kind": "req"
+    },
+    "REQ-XR-11": {
+      "depends": {
+        "REQ-CHK-4": "8cdc0a27808812a9",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "32d4b2d832ccfdac",
+      "kind": "req"
+    },
+    "REQ-XR-12": {
+      "depends": {
+        "REQ-XR-11": "32d4b2d832ccfdac"
+      },
+      "fingerprint": "13394b4d5b83ec0e",
+      "kind": "req"
+    },
+    "REQ-XR-13": {
+      "depends": {
+        "REQ-CHK-5": "57536cc88b2d9a16",
+        "REQ-XR-11": "32d4b2d832ccfdac"
+      },
+      "fingerprint": "cf9f628b64a7da2a",
+      "kind": "req"
+    },
+    "REQ-XR-14": {
+      "depends": {
+        "DFL-10": "1ae9d44b7d361a31",
+        "DFL-4": "d86bfe77ddbb7de8",
+        "REQ-CHK-9": "ad85df531e7de965",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "b9b274ae1d8deae6",
+      "kind": "req"
+    },
+    "REQ-XR-15": {
+      "depends": {
+        "REQ-CHK-14": "8e59b0710a2fc562",
+        "REQ-XR-12": "13394b4d5b83ec0e",
+        "REQ-XR-14": "b9b274ae1d8deae6"
+      },
+      "fingerprint": "d1eac3fcc8eee523",
+      "kind": "req"
+    },
+    "REQ-XR-16": {
+      "depends": {
+        "REQ-XR-12": "13394b4d5b83ec0e",
+        "REQ-XR-14": "b9b274ae1d8deae6"
+      },
+      "fingerprint": "cac3e383e952bab3",
+      "kind": "req"
+    },
+    "REQ-XR-17": {
+      "depends": {
+        "REQ-CHK-15": "bb0da5d82c04572e",
+        "REQ-XR-15": "d1eac3fcc8eee523",
+        "REQ-XR-16": "cac3e383e952bab3"
+      },
+      "fingerprint": "f8a53d31f3c305d2",
+      "kind": "req"
+    },
+    "REQ-XR-18": {
+      "depends": {
+        "DFL-5": "39e6f6defe6eb90d",
+        "REQ-XR-14": "b9b274ae1d8deae6"
+      },
+      "fingerprint": "217bed3a948bd370",
+      "kind": "info"
+    },
+    "REQ-XR-19": {
+      "depends": {
+        "REQ-XR-9": "8c8bba17395922ed",
+        "VEN-SEAM-9": "c44b28d14783075a"
+      },
+      "fingerprint": "c0360522500edf46",
+      "kind": "req"
+    },
+    "REQ-XR-2": {
+      "depends": {
+        "REQ-CHK-1": "a53a76261d00eefc",
+        "REQ-CHK-2": "3eb818ca9717f158",
+        "REQ-CHK-9": "ad85df531e7de965"
+      },
+      "fingerprint": "4b07ad9c28b33837",
+      "kind": "req"
+    },
+    "REQ-XR-20": {
+      "depends": {
+        "DFL-22": "4b895bdfb927a41c",
+        "REQ-XR-19": "c0360522500edf46",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "c5b6e32f1857bc41",
+      "kind": "req"
+    },
+    "REQ-XR-21": {
+      "depends": {
+        "REQ-CHK-5": "57536cc88b2d9a16",
+        "REQ-XR-19": "c0360522500edf46"
+      },
+      "fingerprint": "75f745c0a12505e0",
+      "kind": "req"
+    },
+    "REQ-XR-22": {
+      "depends": {
+        "REQ-XR-14": "b9b274ae1d8deae6",
+        "REQ-XR-21": "75f745c0a12505e0",
+        "REQ-XR-29": "6d36eba710e4cdb4"
+      },
+      "fingerprint": "c51b06ab65074fe2",
+      "kind": "req"
+    },
+    "REQ-XR-23": {
+      "depends": {
+        "REQ-XR-19": "c0360522500edf46"
+      },
+      "fingerprint": "a797095d5ba4020b",
+      "kind": "req"
+    },
+    "REQ-XR-24": {
+      "depends": {
+        "REQ-XR-22": "c51b06ab65074fe2",
+        "REQ-XR-23": "a797095d5ba4020b"
+      },
+      "fingerprint": "af88cead78fae196",
+      "kind": "req"
+    },
+    "REQ-XR-25": {
+      "depends": {
+        "REQ-XR-23": "a797095d5ba4020b",
+        "REQ-XR-24": "af88cead78fae196"
+      },
+      "fingerprint": "fe1e5ac38fcd0f59",
+      "kind": "info"
+    },
+    "REQ-XR-26": {
+      "depends": {
+        "REQ-LAY-8": "b7a8414e69573b27",
+        "REQ-XR-12": "13394b4d5b83ec0e",
+        "REQ-XR-15": "d1eac3fcc8eee523",
+        "REQ-XR-16": "cac3e383e952bab3",
+        "REQ-XR-19": "c0360522500edf46",
+        "REQ-XR-24": "af88cead78fae196",
+        "REQ-XR-9": "8c8bba17395922ed"
+      },
+      "fingerprint": "26b39d343f7881d4",
+      "kind": "req"
+    },
+    "REQ-XR-27": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e",
+        "DFL-5": "39e6f6defe6eb90d",
+        "DFL-7": "2f3e4a3b16fb7abb",
+        "REQ-LAY-8": "b7a8414e69573b27",
+        "REQ-XR-1": "cffa14d28cf56b1d",
+        "REQ-XR-4": "66a9d41cb0777b99",
+        "REQ-XR-5": "5b7075997c1214de",
+        "REQ-XR-7": "ae6924c2270488ee"
+      },
+      "fingerprint": "f25f25d3f6fdc85e",
+      "kind": "req"
+    },
+    "REQ-XR-28": {
+      "depends": {
+        "REQ-BASE-1": "79c37cf9cbbaeed7",
+        "REQ-BASE-4": "5fd55655caa1ed39",
+        "REQ-BASE-6": "bb91079e2e2b36d3",
+        "REQ-CHK-8": "5282178418663285",
+        "REQ-XR-1": "cffa14d28cf56b1d",
+        "REQ-XR-4": "66a9d41cb0777b99"
+      },
+      "fingerprint": "02283c6da97d6594",
+      "kind": "req"
+    },
+    "REQ-XR-29": {
+      "depends": {
+        "REQ-XR-21": "75f745c0a12505e0",
+        "REQ-XR-22": "c51b06ab65074fe2"
+      },
+      "fingerprint": "6d36eba710e4cdb4",
+      "kind": "req"
+    },
+    "REQ-XR-3": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382",
+        "REQ-CHK-3": "b6cdb76a8bb6d823",
+        "REQ-CHK-5": "57536cc88b2d9a16",
+        "REQ-XR-1": "cffa14d28cf56b1d",
+        "REQ-XR-2": "4b07ad9c28b33837"
+      },
+      "fingerprint": "905665fd01000c5e",
+      "kind": "req"
+    },
+    "REQ-XR-4": {
+      "depends": {
+        "REQ-CHK-10": "63a852f5a3b86124",
+        "REQ-CHK-6": "fcc6e5b42a67c909",
+        "REQ-CHK-7": "5bb0aaadc6f934a1",
+        "REQ-CHK-8": "5282178418663285",
+        "REQ-CHK-9": "ad85df531e7de965",
+        "REQ-XR-3": "905665fd01000c5e"
+      },
+      "fingerprint": "66a9d41cb0777b99",
+      "kind": "req"
+    },
+    "REQ-XR-5": {
+      "depends": {
+        "REQ-CHK-12": "0b6b0dbd395d5f35",
+        "REQ-XR-4": "66a9d41cb0777b99"
+      },
+      "fingerprint": "5b7075997c1214de",
+      "kind": "req"
+    },
+    "REQ-XR-6": {
+      "depends": {
+        "REQ-CHK-7": "5bb0aaadc6f934a1",
+        "REQ-XR-4": "66a9d41cb0777b99"
+      },
+      "fingerprint": "d309a828195cf6c3",
+      "kind": "req"
+    },
+    "REQ-XR-7": {
+      "depends": {
+        "DFL-11": "8d95a931fd0b1382",
+        "REQ-CHK-13": "cc264e35c029a4bc",
+        "REQ-XR-3": "905665fd01000c5e"
+      },
+      "fingerprint": "ae6924c2270488ee",
+      "kind": "req"
+    },
+    "REQ-XR-8": {
+      "depends": {
+        "REQ-CHK-14": "8e59b0710a2fc562",
+        "REQ-XR-15": "d1eac3fcc8eee523",
+        "REQ-XR-3": "905665fd01000c5e"
+      },
+      "fingerprint": "6804d95853e336d2",
+      "kind": "req"
+    },
+    "REQ-XR-9": {
+      "depends": {
+        "DFL-1": "5f9beca0236b853e",
+        "REQ-CHK-1": "a53a76261d00eefc",
+        "REQ-XR-1": "cffa14d28cf56b1d"
+      },
+      "fingerprint": "8c8bba17395922ed",
+      "kind": "req"
+    },
     "SCR-1": {
       "depends": {},
       "fingerprint": "e9a96f2f0da0c3a7",
@@ -5408,12 +6487,12 @@
         "UI-DSG-10": "ce1b6e630243d694",
         "UI-DSG-11": "f445093845ad7a42"
       },
-      "fingerprint": "b1155321b9000c47",
+      "fingerprint": "d4fca8e924c76703",
       "kind": "info"
     },
     "UI-DSG-14": {
       "depends": {
-        "UI-DSG-13": "b1155321b9000c47",
+        "UI-DSG-13": "d4fca8e924c76703",
         "UI-EST-1": "edb2fb1fcd3f7ecc",
         "UI-MCK-1": "08dff9e55e61c643"
       },
@@ -5431,7 +6510,7 @@
     "UI-DSG-16": {
       "depends": {
         "UI-DSG-11": "f445093845ad7a42",
-        "UI-DSG-13": "b1155321b9000c47"
+        "UI-DSG-13": "d4fca8e924c76703"
       },
       "fingerprint": "cdd25713765ced95",
       "kind": "info"
@@ -5486,10 +6565,13 @@
     },
     "UI-DSG-22": {
       "depends": {
-        "UI-DSG-13": "b1155321b9000c47",
-        "UI-MCK-3": "bb251c5001b93cde"
+        "UI-DSG-13": "d4fca8e924c76703",
+        "UI-DSG-30": "eb1cd9789c7bb77d",
+        "UI-DSG-31": "57bed68f15cd9143",
+        "UI-DSG-32": "849fc9b76306e713",
+        "UI-MCK-3": "34bd905a1ce55649"
       },
-      "fingerprint": "effe59927503f25e",
+      "fingerprint": "355bf14f9c82593b",
       "kind": "info"
     },
     "UI-DSG-23": {
@@ -5564,12 +6646,63 @@
     },
     "UI-DSG-3": {
       "depends": {
+        "MCP-ID-8": "12a2ea4a60fb737d",
         "MCP-LROLE-1": "c6f923e3d5dddaff",
+        "MCP-LROLE-16": "1732a9d4688fbdb0",
         "MCP-LROLE-2": "79d783f1ba7f2617",
-        "UI-DSG-2": "695f81a9658cdf82"
+        "UI-DSG-2": "695f81a9658cdf82",
+        "UI-DSG-30": "eb1cd9789c7bb77d"
       },
-      "fingerprint": "842eeb0da9165653",
+      "fingerprint": "06ad6fe5a8bbbdcc",
       "kind": "req"
+    },
+    "UI-DSG-30": {
+      "depends": {
+        "MCP-ID-8": "12a2ea4a60fb737d",
+        "MCP-LROLE-16": "1732a9d4688fbdb0",
+        "UI-DSG-2": "695f81a9658cdf82",
+        "UI-DSG-22": "355bf14f9c82593b"
+      },
+      "fingerprint": "eb1cd9789c7bb77d",
+      "kind": "req"
+    },
+    "UI-DSG-31": {
+      "depends": {
+        "UI-DSG-22": "355bf14f9c82593b",
+        "UI-DSG-30": "eb1cd9789c7bb77d"
+      },
+      "fingerprint": "57bed68f15cd9143",
+      "kind": "req"
+    },
+    "UI-DSG-32": {
+      "depends": {
+        "UI-DSG-21": "a3d190868dbecd4a",
+        "UI-DSG-22": "355bf14f9c82593b",
+        "UI-DSG-30": "eb1cd9789c7bb77d"
+      },
+      "fingerprint": "849fc9b76306e713",
+      "kind": "req"
+    },
+    "UI-DSG-33": {
+      "depends": {
+        "UI-DSG-13": "d4fca8e924c76703",
+        "UI-DSG-22": "355bf14f9c82593b",
+        "UI-DSG-32": "849fc9b76306e713"
+      },
+      "fingerprint": "de58e6378a1cdff8",
+      "kind": "req"
+    },
+    "UI-DSG-34": {
+      "depends": {
+        "REQ-LIFE-3": "4b675635b3efcb9b",
+        "REQ-LIFE-4": "86e19019bcb8189d",
+        "REQ-LIFE-6": "25bc6f9232e4adb2",
+        "REQ-LIFE-7": "146838b43c47981a",
+        "REQ-LIFE-8": "37366fe3b7d14246",
+        "UI-DSG-13": "d4fca8e924c76703"
+      },
+      "fingerprint": "9330a5e7cf52af39",
+      "kind": "info"
     },
     "UI-DSG-4": {
       "depends": {
@@ -6372,9 +7505,10 @@
     },
     "UI-MCK-3": {
       "depends": {
+        "UI-DSG-31": "57bed68f15cd9143",
         "UI-MCK-2": "6ac246a83b6e9725"
       },
-      "fingerprint": "bb251c5001b93cde",
+      "fingerprint": "34bd905a1ce55649",
       "kind": "info"
     },
     "UI-MCK-4": {
@@ -7307,7 +8441,7 @@
     },
     "UI-WEB-19": {
       "depends": {
-        "UI-MCK-3": "bb251c5001b93cde",
+        "UI-MCK-3": "34bd905a1ce55649",
         "UI-WEB-1": "4b216ba649e0d8b0"
       },
       "fingerprint": "b8d998dc3e2501c1",
@@ -9139,6 +10273,31 @@
       "VEN-STK-17": "0fddd98882f77282",
       "VEN-STK-2": "e5c8919f3457d83b"
     },
+    "tests/docs-facts-linked.test.sh": {
+      "DFL-1": "5f9beca0236b853e",
+      "DFL-10": "1ae9d44b7d361a31",
+      "DFL-11": "8d95a931fd0b1382",
+      "DFL-12": "a016b36f4dcb535a",
+      "DFL-13": "71a797acabec11b8",
+      "DFL-14": "4b591df73788fd56",
+      "DFL-15": "f0f40521676cccfc",
+      "DFL-16": "a428d14b2abcf296",
+      "DFL-17": "635ffc7c293462b6",
+      "DFL-18": "6c3a965c94694e7e",
+      "DFL-19": "f3f6aac2405b5e17",
+      "DFL-2": "6ada479a21bea90b",
+      "DFL-20": "a7439332b2463b5b",
+      "DFL-21": "7dcc533fb3c16a53",
+      "DFL-22": "4b895bdfb927a41c",
+      "DFL-23": "e9c73870d8b0efbd",
+      "DFL-3": "7ddb7e8578eca1f3",
+      "DFL-4": "d86bfe77ddbb7de8",
+      "DFL-5": "39e6f6defe6eb90d",
+      "DFL-6": "e19a2b1749868896",
+      "DFL-7": "2f3e4a3b16fb7abb",
+      "DFL-8": "0d9fe06e3f715e7f",
+      "DFL-9": "c29f2d69b1876753"
+    },
     "tests/docs-facts.test.sh": {
       "VEN-STK-1": "82d34f6c312e453d",
       "VEN-STK-10": "1b78b150b243593d",
@@ -9375,6 +10534,15 @@
     "tests/lib/description-crlf-cases.cjs": {
       "MCP-POL-10": "30d62e48cef8ee4e",
       "MCP-POL-8": "4743f9fce87c4715"
+    },
+    "tests/lib/docs-facts-linked-cases.cjs": {
+      "DFL-10": "1ae9d44b7d361a31",
+      "DFL-18": "6c3a965c94694e7e",
+      "DFL-2": "6ada479a21bea90b",
+      "DFL-6": "e19a2b1749868896",
+      "DFL-7": "2f3e4a3b16fb7abb",
+      "DFL-8": "0d9fe06e3f715e7f",
+      "DFL-9": "c29f2d69b1876753"
     },
     "tests/lib/hook-child-timeouts-scan.cjs": {
       "TOOL-HOOKS-26": "113b88ba7a0e0276"
@@ -9618,7 +10786,7 @@
       "MCP-MR-12": "1fe97db566248af7",
       "MCP-MR-15": "dc41909ec943cdeb",
       "MCP-MR-16": "12534eb5ffb19349",
-      "MCP-MR-17": "b81f84814bdaf7a8",
+      "MCP-MR-17": "4c11ece9b070347b",
       "MCP-MR-22": "6c8bfde3419e6166",
       "MCP-MR-23": "34c0701c3b3b64cc",
       "MCP-MR-24": "6e4a9ec20f6e57a9",
@@ -9628,7 +10796,7 @@
       "MCP-MR-30": "d749b8ba791ce5aa",
       "MCP-MR-31": "8ad45ffffbe74158",
       "MCP-MR-32": "2757a0daf7e4e60d",
-      "MCP-MR-33": "2a18438eef537ab0",
+      "MCP-MR-33": "f26a1237d2e6973c",
       "MCP-MR-34": "0180218c3515b0eb",
       "MCP-MR-35": "cde545acc1e0d228",
       "MCP-MR-36": "334b01487c3ca9b2"
@@ -10002,6 +11170,14 @@
       "REP-TIME-12": "066d7fa1d1813906",
       "REP-TOKEN-1": "f727af5a8dc4507a"
     },
+    "tests/mcp-gitlab-requirements-gate.test.sh": {
+      "MCP-MR-17": "4c11ece9b070347b",
+      "MCP-MR-33": "f26a1237d2e6973c",
+      "REQ-ANL-16": "1e10535b52c9394d",
+      "REQ-ANL-17": "f4c25745581200a6",
+      "REQ-ANL-18": "44d393a06fc6688d",
+      "REQ-ANL-19": "bae6cff39e064b62"
+    },
     "tests/mcp-gitlab-rework-cap.test.sh": {
       "MCP-CLOSE-2": "3b3e2af124f666c7",
       "REP-DISP-17": "9a4691123f5940b7",
@@ -10326,6 +11502,124 @@
       "SCR-12": "74d5cc272c8c6d2c",
       "SCR-9": "6f6e39b5452cd01d"
     },
+    "tests/requirements-analyst-hook.test.sh": {
+      "REQ-ANL-10": "ec807ccc2d8ba199",
+      "REQ-ANL-11": "db82dc88409e6d87",
+      "REQ-ANL-12": "482b6b5b8b30da98",
+      "REQ-ANL-13": "844ffaa114366a63"
+    },
+    "tests/requirements-analyst-layer.test.sh": {
+      "REQ-ANL-10": "ec807ccc2d8ba199",
+      "REQ-ANL-11": "db82dc88409e6d87",
+      "REQ-ANL-12": "482b6b5b8b30da98",
+      "REQ-ANL-14": "7633e96a8c5480ef",
+      "REQ-ANL-15": "1a92597d8cb927f1",
+      "REQ-ANL-2": "253d7502a9429b94",
+      "REQ-ANL-20": "bc1db256b02ce39c",
+      "REQ-ANL-21": "4d13812de9f6af4e",
+      "REQ-ANL-22": "f0a7c844bdfddff9",
+      "REQ-ANL-3": "d75f72325c5e20d9",
+      "REQ-ANL-4": "fd356eda115ab920",
+      "REQ-ANL-5": "1484e300b8bade4a",
+      "REQ-ANL-6": "4ba824e5a7c1a1a7",
+      "REQ-ANL-7": "76f85e0a3fa4ce38",
+      "REQ-ANL-8": "85b0066f65554db9",
+      "REQ-ANL-9": "9697bf06dee1984f"
+    },
+    "tests/requirements-analyst-provision.test.sh": {
+      "REQ-ANL-4": "fd356eda115ab920"
+    },
+    "tests/requirements-baseline.test.sh": {
+      "REQ-BASE-1": "79c37cf9cbbaeed7",
+      "REQ-BASE-10": "933f137fa629f83e",
+      "REQ-BASE-11": "73b9a56e4ce0a101",
+      "REQ-BASE-2": "643fb6f3f5df706a",
+      "REQ-BASE-3": "dec1947188a6696d",
+      "REQ-BASE-4": "5fd55655caa1ed39",
+      "REQ-BASE-5": "3f880e3029446137",
+      "REQ-BASE-6": "bb91079e2e2b36d3",
+      "REQ-BASE-7": "59018ae2882a152b",
+      "REQ-BASE-8": "706247fa67dc08a2",
+      "REQ-BASE-9": "4bb7044c4cd10d20",
+      "REQ-CHK-8": "5282178418663285"
+    },
+    "tests/requirements-check.test.sh": {
+      "REQ-CHK-1": "a53a76261d00eefc",
+      "REQ-CHK-10": "63a852f5a3b86124",
+      "REQ-CHK-11": "f7a2861c05b9f68e",
+      "REQ-CHK-12": "0b6b0dbd395d5f35",
+      "REQ-CHK-13": "cc264e35c029a4bc",
+      "REQ-CHK-14": "8e59b0710a2fc562",
+      "REQ-CHK-15": "bb0da5d82c04572e",
+      "REQ-CHK-16": "fc2a2dac9cc6fe96",
+      "REQ-CHK-17": "5c66fce5abb29ea8",
+      "REQ-CHK-18": "063081a9ff4f3dfa",
+      "REQ-CHK-19": "fe4973daaadd42c2",
+      "REQ-CHK-2": "3eb818ca9717f158",
+      "REQ-CHK-3": "b6cdb76a8bb6d823",
+      "REQ-CHK-4": "8cdc0a27808812a9",
+      "REQ-CHK-5": "57536cc88b2d9a16",
+      "REQ-CHK-6": "fcc6e5b42a67c909",
+      "REQ-CHK-7": "5bb0aaadc6f934a1",
+      "REQ-CHK-8": "5282178418663285",
+      "REQ-CHK-9": "ad85df531e7de965"
+    },
+    "tests/requirements-layer.test.sh": {
+      "MAP-STK-7": "76b649f9a55f0dad",
+      "REQ-LAY-3": "2623697a71744b56",
+      "REQ-LAY-4": "7a56a7f7aaafea1d",
+      "REQ-LAY-8": "b7a8414e69573b27",
+      "REQ-LAY-9": "7451b9a93c9a2ba9"
+    },
+    "tests/requirements-lifecycle.test.sh": {
+      "REQ-LIFE-1": "2d3c1563ec2b5a0b",
+      "REQ-LIFE-10": "958b2350c6fa7449",
+      "REQ-LIFE-11": "81d0bbbd6c81dfe3",
+      "REQ-LIFE-12": "1d73ec853cd643f9",
+      "REQ-LIFE-13": "e0e2df87fae6fdd6",
+      "REQ-LIFE-14": "7d83ac3a18faa50f",
+      "REQ-LIFE-2": "44cac6c0a01be2e2",
+      "REQ-LIFE-3": "4b675635b3efcb9b",
+      "REQ-LIFE-4": "86e19019bcb8189d",
+      "REQ-LIFE-5": "0a140eb4d4058743",
+      "REQ-LIFE-6": "25bc6f9232e4adb2",
+      "REQ-LIFE-7": "146838b43c47981a",
+      "REQ-LIFE-8": "37366fe3b7d14246",
+      "REQ-LIFE-9": "7985605d4e1bbe31",
+      "UI-DSG-13": "d4fca8e924c76703",
+      "UI-DSG-34": "9330a5e7cf52af39"
+    },
+    "tests/requirements-xrepo.test.sh": {
+      "REQ-XR-1": "cffa14d28cf56b1d",
+      "REQ-XR-10": "8a97e74b963a2d98",
+      "REQ-XR-11": "32d4b2d832ccfdac",
+      "REQ-XR-12": "13394b4d5b83ec0e",
+      "REQ-XR-13": "cf9f628b64a7da2a",
+      "REQ-XR-14": "b9b274ae1d8deae6",
+      "REQ-XR-15": "d1eac3fcc8eee523",
+      "REQ-XR-16": "cac3e383e952bab3",
+      "REQ-XR-17": "f8a53d31f3c305d2",
+      "REQ-XR-18": "217bed3a948bd370",
+      "REQ-XR-19": "c0360522500edf46",
+      "REQ-XR-2": "4b07ad9c28b33837",
+      "REQ-XR-20": "c5b6e32f1857bc41",
+      "REQ-XR-21": "75f745c0a12505e0",
+      "REQ-XR-22": "c51b06ab65074fe2",
+      "REQ-XR-23": "a797095d5ba4020b",
+      "REQ-XR-24": "af88cead78fae196",
+      "REQ-XR-25": "fe1e5ac38fcd0f59",
+      "REQ-XR-26": "26b39d343f7881d4",
+      "REQ-XR-27": "f25f25d3f6fdc85e",
+      "REQ-XR-28": "02283c6da97d6594",
+      "REQ-XR-29": "6d36eba710e4cdb4",
+      "REQ-XR-3": "905665fd01000c5e",
+      "REQ-XR-4": "66a9d41cb0777b99",
+      "REQ-XR-5": "5b7075997c1214de",
+      "REQ-XR-6": "d309a828195cf6c3",
+      "REQ-XR-7": "ae6924c2270488ee",
+      "REQ-XR-8": "6804d95853e336d2",
+      "REQ-XR-9": "8c8bba17395922ed"
+    },
     "tests/rule-hit-journal.test.sh": {
       "MCP-DIAG-19": "875ef6a867eea7e2",
       "MCP-DIAG-20": "07f2d2d3cf67e665",
@@ -10442,7 +11736,11 @@
       "UI-DSG-2": "695f81a9658cdf82",
       "UI-DSG-23": "af59ebff534c1b2a",
       "UI-DSG-24": "3f1e2cf93325acaf",
-      "UI-DSG-3": "842eeb0da9165653",
+      "UI-DSG-3": "06ad6fe5a8bbbdcc",
+      "UI-DSG-30": "eb1cd9789c7bb77d",
+      "UI-DSG-31": "57bed68f15cd9143",
+      "UI-DSG-32": "849fc9b76306e713",
+      "UI-DSG-33": "de58e6378a1cdff8",
       "UI-DSG-4": "5050683043bf1092",
       "UI-DSG-9": "7ef4cc54baf8e733"
     },

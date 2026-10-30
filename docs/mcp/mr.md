@@ -91,9 +91,11 @@ The kind selects the doc-first legs (the numbers are the checks of `stack/docs/d
 
 ### MCP-MR-17 — The doc-first author check reads the Tech-Writer's commit email from the project config, never a hardcoded value
 - **kind:** req
+- **depends:** REQ-ANL-16
 
 The email is `roles["tech-writer"].email`, read at check time from the project config file at the tip of the MR's target branch, never from the config the server loaded at start. Only when `.claude/docs-facts.json` is absent at the target-branch tip (the MR introduces the docs layer) is it read from the project config at the MR head. When the target branch has the docs layer, the MR head's config is never consulted, so an MR cannot name its own author as the Tech-Writer. A target-branch config that cannot be read other than with a 404, or does not parse, fails closed as `doc-first-inputs`.
 When the email is absent in the chosen source while a fact-file commit exists, the gate refuses naming that key.
+A commit that touches only files of a selected requirements package is judged by REQ-ANL-16 instead.
 
 ### MCP-MR-18 — `mr_close` closes an MR that must never be merged, in one request
 - **kind:** req
@@ -172,8 +174,9 @@ Edited: the ID is present in both locks with a different body fingerprint, or wi
 
 ### MCP-MR-33 — A chore MR that edits or removes an existing fact is refused under `doc-first-existing-facts-kept`
 - **kind:** req
-- **depends:** MCP-MR-16, MCP-MR-32, MCP-MR-34
+- **depends:** MCP-MR-16, MCP-MR-32, MCP-MR-34, REQ-ANL-19
 
+The facts of a selected requirements package are left out of the leg for a requirements Task (REQ-ANL-19).
 Every edited or removed fact (MCP-MR-32) is named by its ID in the refusal; a needed edit makes the item a `kind::change`, or a `kind::feature` when the MR also adds a fact. Adding a fact and the metadata changes of MCP-MR-32 are not refused by this leg (the author check of a chore is separate). The leg applies to `kind::chore` task branches only; a feature MR may edit existing facts when it lists them (MCP-MR-34).
 
 ### MCP-MR-34 — A change or feature MR must list every fact it edits or removes in the Task's Facts field, else it is refused under `doc-first-change-facts`

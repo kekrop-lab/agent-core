@@ -26,6 +26,10 @@ bash tests/sync-restart-notice.test.sh
 bash tests/pipefail-early-reader.test.sh
 bash tests/text-match-helpers.test.sh
 sh tests/docs-facts.test.sh
+sh tests/docs-facts-linked.test.sh
+sh tests/requirements-baseline.test.sh
+sh tests/requirements-check.test.sh
+sh tests/requirements-xrepo.test.sh
 sh tests/docs-facts-impact-hook.test.sh
 sh tests/repo-layout-conventions.test.sh
 sh tests/shipped-commands-vs-hooks.test.sh
@@ -114,3 +118,7 @@ sh tests/ui-rn-emulator.test.sh
 sh tests/ui-rn-locale.test.sh
 sh tests/ui-translator-guard.test.sh
 sh tests/ci-select-tests.test.sh
+bash tests/requirements-layer.test.sh
+bash tests/requirements-lifecycle.test.sh
+bash tests/requirements-analyst-layer.test.sh
+bash tests/requirements-analyst-hook.test.sh

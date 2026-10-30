@@ -61,7 +61,7 @@ all .gitlab-ci.yml scripts/ci-* tests/lib/* tests/fixtures/* bootstrap.sh Docker
 # the stack/ layers by NAME, never `stack/*`, so a new layer is unclaimed (full run) until someone
 # decides which groups watch it. It is always selected; the watch lines exist to CLAIM paths. (A path outside this list and every other watch - a new top-level
 # entry - is unclaimed too.)
-watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/ui/* stack/ui-web/* stack/ui-react-native/*
+watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/requirements/* stack/ui/* stack/ui-web/* stack/ui-react-native/*
 
 # tests-core-coreutils: always selected (see `always`); no watch line of its own. Its tests really install
 # layers with bootstrap.sh into a scratch consumer and also read .claude/settings.json and the hook wiring.

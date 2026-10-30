@@ -2,7 +2,7 @@
 - **kind:** info
 - **depends:** MAP-LOC-1, MAP-LOC-10, MAP-STK-1, MAP-STK-7, SCR-8, VEN-BOOT-1, VEN-SEAM-12
 
-Ships (vendored by `bootstrap.sh`, VEN-BOOT-1): `core/` (the portable behavioural contract: role contracts, agent definitions, commands, templates, manifesto, workflow), `tooling/` (the executable layer: hooks, MCP server, scripts, sync commands) and `stack/<name>/` (opt-in layers: `java`, `docs`, `modules`). Where each kind of entity lives inside them: MAP-LOC-1 to MAP-LOC-10; how a stack layer is laid out: MAP-STK-1, MAP-STK-7.
+Ships (vendored by `bootstrap.sh`, VEN-BOOT-1): `core/` (the portable behavioural contract: role contracts, agent definitions, commands, templates, manifesto, workflow), `tooling/` (the executable layer: hooks, MCP server, scripts, sync commands) and `stack/<name>/` (opt-in layers: `java`, `docs`, `modules`, `ui`, `ui-web`, `ui-react-native`, `requirements`). Where each kind of entity lives inside them: MAP-LOC-1 to MAP-LOC-10; how a stack layer is laid out: MAP-STK-1, MAP-STK-7.
 Stays here: `scripts/` (this repository's own CI checks, registries and release publishing; never vendored) and `adoption/` (per-release notes read from the tag's tree, never vendored, VEN-SEAM-12).
 Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the shell test suite, with its shared helpers, checked to run in CI by SCR-8) and `.claude/` (this repository's own vendored copy plus its project-owned files, a consumer of itself).
 

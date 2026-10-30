@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/secret-sink.cjs — the shared SECRET SINK: where a secret GitLab
  * has just issued (an access-token value, a runner authentication token) is

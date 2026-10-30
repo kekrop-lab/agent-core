@@ -376,8 +376,10 @@ async function docsCases() {
     check('F7 an undeclared kind is a visible warning, not silence', w.length === 1 && w[0].rule === 'kind-declared' && /core declaration/.test(w[0].reason), w);
 
     // merge gate: MCP-MR-16 — the legs of the followed kind
-    const mr = { source_branch: 'task/5-x', sha: 'h1', changes_count: '0', diff_refs: { head_sha: 'h1', base_sha: 'b1' } };
+    const mr = { source_branch: 'task/5-x', target_branch: 'main', sha: 'h1', changes_count: '0', diff_refs: { head_sha: 'h1', base_sha: 'b1' } };
     const gateClient = (labelsOfTask) => recordingClient([
+      // The gate resolves the target tip (the docs config there names the requirements package; this one has none).
+      [/repository\/branches\/main$/, () => ({ json: { name: 'main', commit: { id: 't1' } } })],
       [/docs-facts\.json/, () => docsCfg],
       [/facts\.lock/, () => lockTxt],
       [/\/issues\/5$/, () => ({ json: { labels: labelsOfTask, description: '' } })],

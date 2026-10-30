@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/notes.cjs — the small, shared GitLab-notes primitives every
  * report/park/comment tool in this family (#254) is built on: list, create,

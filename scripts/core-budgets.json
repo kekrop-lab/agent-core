@@ -10,7 +10,8 @@
     "runner": 4750,
     "tech-writer": 8346,
     "translator": 9317,
-    "designer": 9458
+    "analyst": 10141,
+    "designer": 10327
   },
   "toolPayloads": {
     "served": 128189,
@@ -21,7 +22,8 @@
     "reviewer": 26218,
     "qa": 26218,
     "runner": 20719,
-    "translator": 26544
+    "translator": 26544,
+    "analyst": 26544
   },
   "maxToolDescription": 2048,
   "maxHookText": 1000,

@@ -1,0 +1,102 @@
+== init
+init: wrote docs/facts.lock (2 facts, 2 test references)
+rc=0
+== check
+OK: 2 facts in 1 file(s)
+coverage: 2/2 req facts (100.0%), threshold 100%
+rc=0
+== show R-A-2 --deps 1
+FACT R-A-2 — Second (docs/a.md:6)
+- **kind:** req
+- **depends:** R-A-1
+
+Second rule text.
+
+DEPENDENCY (depth 1) R-A-1 — First (docs/a.md:1)
+- **kind:** req
+
+First rule text.
+
+DEPENDENTS (direct): none
+rc=0
+== toc
+AREA docs (1 file(s), 2 fact(s))
+  FILE docs/a.md
+    R-A-1 — First
+    R-A-2 — Second
+rc=0
+== find rule
+FIND "rule": 2 match(es), 2 shown
+R-A-1 — First (docs/a.md:1)
+R-A-2 — Second (docs/a.md:6)
+rc=0
+== pack docs
+PACK docs: 2 fact(s), 0 context fact(s)
+
+FILE docs/a.md
+
+### R-A-1 — First
+- **kind:** req
+
+First rule text.
+
+### R-A-2 — Second
+- **kind:** req
+- **depends:** R-A-1
+
+Second rule text.
+rc=0
+== check stale
+FAIL: 3 problem(s)
+  docs/a.md:1: stale: R-A-1 is a changed fact; review it, then accept R-A-1
+  docs/a.md:6: stale: R-A-2: dependency R-A-1 changed; review it, then accept R-A-2
+  tests/t.test.txt:1: stale: test reference to R-A-1 (fact changed since the reference was accepted); review it, then accept R-A-1
+coverage: 2/2 req facts (100.0%), threshold 100%
+rc=1
+== impact
+IMPACT: 1 changed/new fact(s), 2 other stale item(s), 0 orphan(s)
+
+CHANGED FACTS
+R-A-1 (docs/a.md:1) [changed]
+  before:
+    (no before text)
+  after:
+    First rule text changed.
+
+STALE DEPENDENTS (review whether the changed dependency alters their meaning)
+R-A-2 (docs/a.md:6): dependency R-A-1 changed
+    Second rule text.
+
+STALE TEST REFERENCES (review whether the test still matches the fact)
+tests/t.test.txt: R-A-1 (fact changed since the reference was accepted)
+    tests/t.test.txt:1: covers R-A-1 and R-A-2
+  fact R-A-1 (docs/a.md:1):
+    First rule text changed.
+rc=0
+== accept
+accepted: R-A-1, R-A-2 (docs/facts.lock updated)
+rc=0
+== lock
+{
+  "facts": {
+    "R-A-1": {
+      "depends": {},
+      "fingerprint": "8fb773073c9daaf2",
+      "kind": "req"
+    },
+    "R-A-2": {
+      "depends": {
+        "R-A-1": "8fb773073c9daaf2"
+      },
+      "fingerprint": "f1836abfbf7e8a75",
+      "kind": "req"
+    }
+  },
+  "tests": {
+    "tests/t.test.txt": {
+      "R-A-1": "8fb773073c9daaf2",
+      "R-A-2": "f1836abfbf7e8a75"
+    }
+  },
+  "version": 1
+}

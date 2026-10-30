@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.19.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -90,7 +90,8 @@
 #      an EXCLUSION, not an inclusion: every file `git ls-files` reports
 #      under .claude/ counts as vendored EXCEPT an explicit, commented set
 #      of project-owned paths (see is_project_owned() in check 2's own code
-#      below). The previous
+#      below) plus the files the SELECTED layers declare in the `projectFiles`
+#      key of their vendored manifests (Task #947). The previous
 #      shape did the opposite — a hand-enumerated destination set (named
 #      `echo` lines for the top-level .claude/*.md files, plus `find` over
 #      exactly five directories: skills, agents, stack, tooling, templates)
@@ -324,6 +325,79 @@ awk '!/^#/ && NF >= 2 { print $2 }' "$MANIFEST_NOCR" | sort > "$DRIFT_TMP"/instr
 grep '^\.claude/stack/' "$DRIFT_TMP"/instructions-drift-manifest.txt \
   | awk -F/ '{ print $3 }' | sort -u > "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt
 
+# The project-owned files the SELECTED layers declare (Task #947): the `projectFiles` key of each selected
+# layer's vendored manifest .claude/stack/<name>/layer.json, one repo-relative path per line. Read from the
+# manifests, never from a name list here: a layer that declares a new file is covered with no edit to this
+# guard. "Selected" is the `# layers:` line of the manifest (a layer not on it is never read, so a file only
+# an unselected layer declares stays an extra file), and a manifest counts only when the vendored manifest
+# lists it (hash-checked above), so a hand-dropped layer.json exempts nothing. The reader is plain awk (this
+# guard has no node/yq/python): it takes the top-level `projectFiles` array of strings and applies the same
+# shape rule as tooling/layer-roles.cjs validateProjectFiles() -- an entry that breaks it is skipped, never
+# half-trusted; a manifest that repeats the key exempts nothing.
+DECLARED_PROJECT_FILES="$DRIFT_TMP"/instructions-drift-declared-project-files.txt
+: > "$DECLARED_PROJECT_FILES"
+awk '/^#[ \t]*layers:/ { sub(/^#[ \t]*layers:[ \t]*/, ""); print; exit }' "$MANIFEST_NOCR" \
+  | tr ',' '\n' | tr -d ' \t' > "$DRIFT_TMP"/instructions-drift-selected-layers.txt
+while IFS= read -r sel_layer; do
+  case "$sel_layer" in
+    stack/*) ;;
+    *) continue ;;
+  esac
+  sel_name="${sel_layer#stack/}"
+  case "$sel_name" in
+    ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) continue ;; # one directory level, spelled like a --layers entry
+  esac
+  sel_manifest=".claude/stack/$sel_name/layer.json"
+  [ -f "$sel_manifest" ] || continue
+  grep -qxF "$sel_manifest" "$DRIFT_TMP"/instructions-drift-manifest.txt || continue
+  awk '
+    { s = s $0 "\n" }
+    # One state machine over the characters: depth counts open { and [, `last` is the previous significant
+    # token, so a string is a KEY only when it directly follows { or , at depth 1, and an array ELEMENT only
+    # at depth 2 inside the projectFiles array.
+    function ok(p,   k, m, seg) {
+      if (index(p, "\n") || substr(p, 1, 8) != ".claude/" || length(p) == 8) return 0
+      m = split(p, seg, "/")
+      for (k = 1; k <= m; k++) if (seg[k] == "" || seg[k] == "." || seg[k] == "..") return 0
+      return 1
+    }
+    END {
+      n = length(s); depth = 0; last = ""; key = ""; inarr = 0; keys = 0; cnt = 0; i = 1
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\"") {
+          j = i + 1; str = ""; bad = 0
+          while (j <= n) {
+            d = substr(s, j, 1)
+            if (d == "\\") { bad = 1; str = str d substr(s, j + 1, 1); j += 2; continue }
+            if (d == "\"") break
+            str = str d; j++
+          }
+          i = j + 1
+          if (depth == 1 && (last == "{" || last == ",")) { key = str; last = "k" }
+          else {
+            if (inarr && depth == 2 && (last == "[" || last == ",") && !bad && ok(str)) out[++cnt] = str
+            last = "v"
+          }
+          continue
+        }
+        if (c == "{" || c == "[") {
+          if (c == "[" && depth == 1 && last == ":" && key == "projectFiles") { inarr = 1; keys++ }
+          depth++; last = c; i++; continue
+        }
+        if (c == "}" || c == "]") {
+          if (c == "]" && depth == 2) inarr = 0
+          depth--; last = c; i++; continue
+        }
+        if (c == ":" || c == ",") { last = c; i++; continue }
+        if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+        last = "v"; i++ # a bare literal (number, true, false, null)
+      }
+      if (keys == 1) for (k = 1; k <= cnt; k++) print out[k]
+    }
+  ' "$sel_manifest" >> "$DECLARED_PROJECT_FILES"
+done < "$DRIFT_TMP"/instructions-drift-selected-layers.txt
+
 # Paths under .claude/ that must NEVER be reported as vendored, however the
 # `git ls-files` walk below enumerates the TRACKED tree. This is the "once
 # a year" side of the inversion described in the header comment above.
@@ -334,6 +408,13 @@ grep '^\.claude/stack/' "$DRIFT_TMP"/instructions-drift-manifest.txt \
 # path is here and collapsing them invites a later reader to "simplify" one
 # category's reasoning into another's:
 is_project_owned() {
+  # --- 0. Files a selected layer declares as project-owned (Task #947) ----
+  # Asked first, before the fixed set below, because a declared path can sit anywhere under .claude/ --
+  # including under a vendored .claude/stack/<layer>/ directory, where the inclusion branch of category 5
+  # would otherwise claim it. Read from the selected layers' manifests above; this function names none.
+  if grep -qxF -- "$1" "$DECLARED_PROJECT_FILES"; then
+    return 0
+  fi
   case "$1" in
     # --- 1. Project-owned instances of the two vendored seams ------------
     # Seeded ONCE by bootstrap.sh (Step 5) and then owned by the consumer;
