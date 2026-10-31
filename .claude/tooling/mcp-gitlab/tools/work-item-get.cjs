@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-get.cjs — `work_item_get` (#252). Returns PARSED
  * structure, never a raw GitLab payload for a caller to parse by hand

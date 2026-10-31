@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
 /*
  * tools/token-revoke.cjs — `token_revoke`. Revokes exactly one project or
  * group access token by id. No sink (nothing is issued). The token is read

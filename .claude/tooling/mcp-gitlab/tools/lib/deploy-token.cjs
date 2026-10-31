@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/deploy-token.cjs — what is specific to DEPLOY tokens in the four
  * token tools: finding one token by id, and the rotate that GitLab does not

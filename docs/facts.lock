@@ -2,26 +2,26 @@
   "facts": {
     "CI-REG-1": {
       "depends": {},
-      "fingerprint": "609cbc91c6e17d06",
+      "fingerprint": "fb8052b50c51755c",
       "kind": "req"
     },
     "CI-REG-10": {
       "depends": {
-        "CI-REG-9": "e8f10324f0f91f12"
+        "CI-REG-9": "7bc397c6715b65f1"
       },
       "fingerprint": "b1c9688d8aaebda8",
       "kind": "req"
     },
     "CI-REG-11": {
       "depends": {
-        "CI-REG-9": "e8f10324f0f91f12"
+        "CI-REG-9": "7bc397c6715b65f1"
       },
       "fingerprint": "0fad029e99e86636",
       "kind": "info"
     },
     "CI-REG-12": {
       "depends": {},
-      "fingerprint": "22a63610dd2bc5db",
+      "fingerprint": "731306480b1c6ef0",
       "kind": "info"
     },
     "CI-REG-13": {
@@ -79,7 +79,7 @@
     },
     "CI-REG-9": {
       "depends": {},
-      "fingerprint": "e8f10324f0f91f12",
+      "fingerprint": "7bc397c6715b65f1",
       "kind": "req"
     },
     "DFL-1": {
@@ -274,7 +274,7 @@
     },
     "MAP-LAY-5": {
       "depends": {
-        "CI-REG-1": "609cbc91c6e17d06",
+        "CI-REG-1": "fb8052b50c51755c",
         "MCP-REG-2": "cbdfa65a73e9eb1c",
         "TOOL-LCI-1": "a9a5ec070459642f",
         "TOOL-LCI-3": "33468f1ff0334ff9",
@@ -355,7 +355,7 @@
     },
     "MAP-LOC-6": {
       "depends": {
-        "CI-REG-1": "609cbc91c6e17d06",
+        "CI-REG-1": "fb8052b50c51755c",
         "MCP-COV-8": "73c4888fb08d98cc",
         "PROC-AUTH-2": "db0950a82e5b2ef7",
         "PROC-AUTH-6": "da8d894381cebf8f",
@@ -10209,9 +10209,10 @@
       "VEN-SEED-7": "72a4ee86cf5b71a2"
     },
     "tests/check-ci-params-drift.test.sh": {
-      "CI-REG-1": "609cbc91c6e17d06",
+      "CI-REG-1": "fb8052b50c51755c",
       "CI-REG-10": "b1c9688d8aaebda8",
       "CI-REG-11": "0fad029e99e86636",
+      "CI-REG-12": "731306480b1c6ef0",
       "CI-REG-14": "72ef2244b4ef90d1",
       "CI-REG-2": "9c8a5c5a9729f77d",
       "CI-REG-3": "1e981115211cd983",
@@ -10220,7 +10221,7 @@
       "CI-REG-6": "d87f69b8e1ffbbb7",
       "CI-REG-7": "8475b4d01cd02126",
       "CI-REG-8": "e91bfa2314d142c2",
-      "CI-REG-9": "e8f10324f0f91f12"
+      "CI-REG-9": "7bc397c6715b65f1"
     },
     "tests/check-ci-proven-tests.test.sh": {
       "SCR-13": "16f7df4e65299610",
@@ -11209,6 +11210,9 @@
       "REQ-ANL-17": "f4c25745581200a6",
       "REQ-ANL-18": "44d393a06fc6688d",
       "REQ-ANL-19": "bae6cff39e064b62"
+    },
+    "tests/mcp-gitlab-requirements-linked.test.sh": {
+      "REQ-ANL-17": "f4c25745581200a6"
     },
     "tests/mcp-gitlab-rework-cap.test.sh": {
       "MCP-CLOSE-2": "3b3e2af124f666c7",

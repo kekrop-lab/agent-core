@@ -1058,10 +1058,127 @@ assert_contains "flow-style rules: is not default (CI-REG-4)" "$RUN_OUT" "rules_
 assert_contains "unparsed rules entry is not default (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	other-entry-job"
 
 # ---------------------------------------------------------------------------
+
+# Managed block (Task #969; CI-REG-1, CI-REG-9, CI-REG-12): the jobs between
+# bootstrap's begin/end marker lines are out of scope.
+BEGIN_LINE="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
+END_LINE="# <<< agent-core managed block (bootstrap.sh) <<<"
+
+# The checker's hardcoded markers must stay byte for byte bootstrap.sh's own.
+assert_contains "checker begin marker equals bootstrap.sh CI_BEGIN (CI-REG-1)" \
+  "$(grep '^CI_BEGIN=' "$REPO_ROOT/bootstrap.sh")" "CI_BEGIN=\"$BEGIN_LINE\""
+assert_contains "checker end marker equals bootstrap.sh CI_END (CI-REG-1)" \
+  "$(grep '^CI_END=' "$REPO_ROOT/bootstrap.sh")" "CI_END=\"$END_LINE\""
+
+# write_managed_case <dir> <managed-script-line>: an own job plus a managed job
+write_managed_case() {
+  WM_DIR="$1"
+  mkdir -p "$WM_DIR"
+  {
+    printf 'stages:\n  - verify\n\nown-job:\n  stage: verify\n  image: agent-core-ci:1\n  script:\n    - echo own\n\n'
+    printf '%s\n' "$BEGIN_LINE"
+    printf 'vendored-job:\n  stage: verify\n  image: agent-core-ci:1\n  script:\n    - %s\n' "$2"
+    printf '%s\n' "$END_LINE"
+  } > "$WM_DIR/.gitlab-ci.yml"
+  cat > "$WM_DIR/ci-job-facts.json" <<'JSON'
+[
+  { "job": "own-job", "stage": "verify", "image": "agent-core-ci:1", "installs": [], "rules": "default", "command": ["echo own"], "successSignature": null }
+]
+JSON
+}
+
+# (a) a managed job without an entry is clean
+write_managed_case "$WORK_DIR/managed_no_entry" "echo one"
+run_checker "$WORK_DIR/managed_no_entry"
+assert_eq "managed_no_entry: exit code (CI-REG-1)" "0" "$RUN_RC"
+assert_not_contains "managed_no_entry: no job_no_entry (CI-REG-1)" "$RUN_OUT" "job_no_entry"
+
+# (b) a changed script line of a managed job, registry untouched, is clean
+write_managed_case "$WORK_DIR/managed_changed" "echo two"
+run_checker "$WORK_DIR/managed_changed"
+assert_eq "managed_changed: exit code (CI-REG-12)" "0" "$RUN_RC"
+
+# (c) an entry naming a managed job is entry_managed_job, not entry_no_job
+write_managed_case "$WORK_DIR/managed_entry" "echo one"
+cat > "$WORK_DIR/managed_entry/ci-job-facts.json" <<'JSON'
+[
+  { "job": "own-job", "stage": "verify", "image": "agent-core-ci:1", "installs": [], "rules": "default", "command": ["echo own"], "successSignature": null },
+  { "job": "vendored-job", "stage": "verify", "image": "agent-core-ci:1", "installs": [], "rules": "default", "command": ["echo one"], "successSignature": null }
+]
+JSON
+run_checker "$WORK_DIR/managed_entry"
+assert_eq "managed_entry: exit code (CI-REG-1)" "1" "$RUN_RC"
+assert_contains "managed_entry: entry_managed_job names the job (CI-REG-1)" "$RUN_OUT" "FOUND: entry_managed_job	vendored-job"
+assert_not_contains "managed_entry: not entry_no_job (CI-REG-1)" "$RUN_OUT" "entry_no_job"
+
+# (d) a job outside the block without an entry is still job_no_entry
+write_managed_case "$WORK_DIR/outside_no_entry" "echo one"
+printf 'extra-job:\n  stage: verify\n  image: agent-core-ci:1\n  script:\n    - echo x\n' >> "$WORK_DIR/outside_no_entry/.gitlab-ci.yml"
+run_checker "$WORK_DIR/outside_no_entry"
+assert_eq "outside_no_entry: exit code (CI-REG-1)" "1" "$RUN_RC"
+assert_contains "outside_no_entry: job_no_entry (CI-REG-1)" "$RUN_OUT" "FOUND: job_no_entry	extra-job"
+assert_not_contains "outside_no_entry: managed job not reported (CI-REG-1)" "$RUN_OUT" "vendored-job"
+
+# (e) malformed markers are a fatal refusal
+# write_malformed <case-name> <marker-lines>: own job followed by the given lines
+write_malformed() {
+  WF_DIR="$WORK_DIR/$1"
+  write_managed_case "$WF_DIR" "echo one"
+  {
+    printf 'stages:\n  - verify\n\nown-job:\n  stage: verify\n  image: agent-core-ci:1\n  script:\n    - echo own\n\n'
+    printf '%s\n' "$2"
+  } > "$WF_DIR/.gitlab-ci.yml"
+  run_checker "$WF_DIR"
+}
+write_malformed begin_no_end "$BEGIN_LINE"
+assert_eq "begin_no_end: exit code (CI-REG-9)" "2" "$RUN_RC"
+assert_contains "begin_no_end: names the problem (CI-REG-9)" "$RUN_OUT" "begin marker line without a following end"
+write_malformed end_no_begin "$END_LINE"
+assert_eq "end_no_begin: exit code (CI-REG-9)" "2" "$RUN_RC"
+assert_contains "end_no_begin: names the problem (CI-REG-9)" "$RUN_OUT" "end marker line without a preceding begin"
+write_malformed two_begins "$BEGIN_LINE
+$BEGIN_LINE
+$END_LINE"
+assert_eq "two_begins: exit code (CI-REG-9)" "2" "$RUN_RC"
+assert_contains "two_begins: names the problem (CI-REG-9)" "$RUN_OUT" "2 begin marker lines"
+write_malformed end_before_begin "$END_LINE
+$BEGIN_LINE"
+assert_eq "end_before_begin: exit code (CI-REG-9)" "2" "$RUN_RC"
+
+# A marker text that is only part of a line is not a marker (whole-line match).
+CASE_DIR="$WORK_DIR/substring_marker"
+mkdir -p "$CASE_DIR"
+cat > "$CASE_DIR/.gitlab-ci.yml" <<EOF2
+stages:
+  - verify
+
+own-job:
+  stage: verify
+  image: agent-core-ci:1
+  script:
+    - echo "$BEGIN_LINE"
+EOF2
+cat > "$CASE_DIR/ci-job-facts.json" <<'JSON'
+[
+  { "job": "own-job", "stage": "verify", "image": "agent-core-ci:1", "installs": [], "rules": "default", "command": ["echo \"# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>\""], "successSignature": null }
+]
+JSON
+run_checker "$CASE_DIR"
+assert_eq "substring_marker: no fatal for a non-line marker (CI-REG-1)" "0" "$RUN_RC"
+
+# (f) no managed block at all: every job in scope, as before
+CASE_DIR="$WORK_DIR/no_block"
+mkdir -p "$CASE_DIR"
+printf 'stages:\n  - verify\n\nown-job:\n  stage: verify\n  image: agent-core-ci:1\n  script:\n    - echo own\n' > "$CASE_DIR/.gitlab-ci.yml"
+echo '[]' > "$CASE_DIR/ci-job-facts.json"
+run_checker "$CASE_DIR"
+assert_eq "no_block: exit code (CI-REG-1)" "1" "$RUN_RC"
+assert_contains "no_block: job_no_entry (CI-REG-1)" "$RUN_OUT" "FOUND: job_no_entry	own-job"
+
 if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILURES:$FAILURES" >&2
   echo "ERROR: $FAIL_COUNT case(s) failed" >&2
   exit 1
 fi
 
-echo "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + rules_unrecognized + variable-gated rules classes + fatal registry-missing/invalid-json/non-array/prose-as-registry)"
+echo "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + rules_unrecognized + variable-gated rules classes + fatal registry-missing/invalid-json/non-array/prose-as-registry + managed-block scope/entry_managed_job/malformed markers)"

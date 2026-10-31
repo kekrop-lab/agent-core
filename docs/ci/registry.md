@@ -1,7 +1,7 @@
-### CI-REG-1 — Every CI job has exactly one registry entry and every entry names a real job
+### CI-REG-1 — Every project-owned CI job has exactly one registry entry and every entry names such a job
 - **kind:** req
 
-`scripts/check-ci-params-drift.cjs` compares the CI job registry (a JSON array, one object per job) with the jobs `.gitlab-ci.yml` defines, in both directions. A job without an entry is `job_no_entry`, an entry naming no real job is `entry_no_job`, a job named twice is `duplicate_entry`.
+`scripts/check-ci-params-drift.cjs` compares the CI job registry (a JSON array, one object per job) with the jobs `.gitlab-ci.yml` defines outside bootstrap's managed block, in both directions. The managed block is the lines between the begin and end marker lines `bootstrap.sh` writes (each matched as a whole line); a job inside it needs no entry and is never reported as `job_no_entry`. A file without a managed block keeps every job in scope. A job outside the block without an entry is `job_no_entry`, an entry naming no real job is `entry_no_job`, an entry naming a managed-block job is `entry_managed_job` (the entry must go), a job named twice is `duplicate_entry`.
 
 ### CI-REG-2 — Each registry entry declares the job's real stage and image
 - **kind:** req
@@ -55,7 +55,7 @@ A non-null `successSignature` is the job's clean-run `echo` text. Its exact text
 ### CI-REG-9 — The drift check reads the declared registry fields and never any prose
 - **kind:** req
 
-The registry is the whole of one JSON file; any other text can never move the verdict, and there is no fallback reader. A missing registry file, invalid JSON, or JSON that is not an array is a fatal refusal (exit 2), never a silent "nothing to check".
+The registry is the whole of one JSON file; any other text can never move the verdict, and there is no fallback reader. A missing registry file, invalid JSON, or JSON that is not an array is a fatal refusal (exit 2), never a silent "nothing to check". So are malformed managed-block markers in `.gitlab-ci.yml`: a begin line without a following end line, an end line without a preceding begin line, or more than one begin line. The refusal names the problem and never falls back to "every job in scope" or "nothing in scope".
 
 ### CI-REG-10 — The drift check reports one line per finding and signals by exit code
 - **kind:** req
@@ -72,7 +72,7 @@ The registry does not classify `apk add` or image mentions in free prose: a clas
 ### CI-REG-12 — The drift check leaves some job properties trusted and unverified
 - **kind:** info
 
-Not verified: any clean-success text of a job declaring `successSignature: null`; every `.gitlab-ci.yml` key outside the registry schema (`variables:`, `artifacts:`, `interruptible:`, `needs:`/`dependencies:`, job order, stage order); whether a declared `command` is itself correct, since registry and pipeline are only shown to agree; and where in the signature's source file the text sits (not whether it is in an `echo` or on the clean-run path).
+Not verified: the jobs inside bootstrap's managed block (the byte-for-byte `instructions-drift` job guards that vendored content, so the registry holds project-owned jobs only); any clean-success text of a job declaring `successSignature: null`; every `.gitlab-ci.yml` key outside the registry schema (`variables:`, `artifacts:`, `interruptible:`, `needs:`/`dependencies:`, job order, stage order); whether a declared `command` is itself correct, since registry and pipeline are only shown to agree; and where in the signature's source file the text sits (not whether it is in an `echo` or on the clean-run path).
 
 ### CI-REG-13 — The registry is project-owned and read by no role or consumer
 - **kind:** info

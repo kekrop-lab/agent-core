@@ -194,53 +194,6 @@
     "successSignature": null
   },
   {
-    "job": "instructions-drift",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "coreutils",
-      "git"
-    ],
-    "rules": "default",
-    "command": [
-      "apk add --no-cache coreutils git >/dev/null",
-      "sh .claude/tooling/instructions-drift.sh"
-    ],
-    "successSignature": "OK: vendored hashes and file list match $MANIFEST"
-  },
-  {
-    "job": "docs-facts-check",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
-    "rules": "default",
-    "command": [
-      "apk add --no-cache nodejs >/dev/null",
-      "node .claude/stack/docs/tooling/docs-facts.cjs check"
-    ],
-    "successSignature": null
-  },
-  {
-    "job": "sync-instructions",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "bash",
-      "git",
-      "coreutils",
-      "nodejs",
-      "curl"
-    ],
-    "rules": "manual",
-    "command": [
-      "apk add --no-cache bash git coreutils nodejs curl >/dev/null",
-      "bash .claude/tooling/sync-instructions.sh"
-    ],
-    "successSignature": null
-  },
-  {
     "job": "check-ci-params-drift",
     "stage": "verify",
     "image": "agent-core-ci:1",
@@ -402,48 +355,6 @@
     "rules": "mr-tag-or-release-branch",
     "command": [
       "bash scripts/ci-run-test-group.sh agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list"
-    ],
-    "successSignature": null
-  },
-  {
-    "job": "docs-linked-fetch",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
-    "rules": "linked-mr-or-default-branch",
-    "command": [
-      "apk add --no-cache nodejs >/dev/null",
-      "node .claude/stack/docs/tooling/docs-facts.cjs linked-fetch --out linked-locks"
-    ],
-    "successSignature": null
-  },
-  {
-    "job": "docs-linked-compare",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
-    "rules": "linked-mr-not-release-branch",
-    "command": [
-      "apk add --no-cache nodejs >/dev/null",
-      "node .claude/stack/docs/tooling/docs-facts.cjs linked-compare"
-    ],
-    "successSignature": null
-  },
-  {
-    "job": "docs-linked-compare-release",
-    "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
-    "rules": "linked-release-checkpoint",
-    "command": [
-      "apk add --no-cache nodejs >/dev/null",
-      "node .claude/stack/docs/tooling/docs-facts.cjs linked-compare"
     ],
     "successSignature": null
   }

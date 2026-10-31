@@ -84,10 +84,24 @@
  * case in tests/check-ci-params-drift.test.sh: a markdown document passed
  * as the registry is refused, never mined for a block.
  *
+ * SCOPE: PROJECT-OWNED JOBS ONLY (Task #969). The jobs inside bootstrap's
+ * managed block of .gitlab-ci.yml (the lines between the begin and end marker
+ * lines bootstrap.sh writes, each matched as a WHOLE line) are out of scope:
+ * that content is vendored, changes only at the self re-vendor after a tag,
+ * and is already guarded byte for byte by the `instructions-drift` job. A
+ * registry entry for such a job would only duplicate the vendored fragment and
+ * break the re-vendor MR whenever a fragment changed. So a managed-block job
+ * needs no entry (never `job_no_entry`), and an entry naming one is
+ * `entry_managed_job` (the entry must go). A file with no managed block keeps
+ * every job in scope. Malformed markers (a begin line without a following end
+ * line, an end line without a preceding begin line, more than one begin or end
+ * line) are a fatal refusal (exit 2), never a silent fallback (CI-REG-9).
+ *
  * WHAT THIS SCRIPT MECHANICALLY VERIFIES, PER JOB:
  *   1. EXISTENCE, BOTH DIRECTIONS — every real job in .gitlab-ci.yml has
  *      exactly one `ci-job-facts` entry (`job_no_entry` otherwise), and
- *      every entry names a real job (`entry_no_job` otherwise); a job named
+ *      every entry names a real job (`entry_no_job` otherwise; an entry
+ *      naming a managed-block job is `entry_managed_job`); a job named
  *      twice in the registry is `duplicate_entry`.
  *   2. stage / image — the declared value equals the job's real `stage:`/
  *      `image:` value, exactly (`stage_mismatch` / `image_mismatch`).
@@ -172,7 +186,8 @@
  * job has a matching, agreeing entry and vice versa; one FOUND: line per
  * finding (a malformed entry included: `malformed_entry`) and exit 1
  * otherwise; exit 2 only on a fatal problem that makes comparison impossible
- * at all: a missing registry file, invalid JSON, or JSON that is not an array.
+ * at all: a missing registry file, invalid JSON, JSON that is not an array,
+ * or malformed managed-block markers in .gitlab-ci.yml.
  */
 
 'use strict';
@@ -235,6 +250,50 @@ function entriesAreExactly(entries, ifTexts) {
  */
 function normalizeNewlines(text) {
   return text.replace(/\r\n/g, '\n');
+}
+
+// The managed-block marker lines, byte for byte the CI_BEGIN / CI_END values in
+// bootstrap.sh (tests/check-ci-params-drift.test.sh asserts they still match).
+const CI_BEGIN = "# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>";
+const CI_END = "# <<< agent-core managed block (bootstrap.sh) <<<";
+
+class FatalInput extends Error {}
+
+/**
+ * Splits the text into the part outside bootstrap's managed block and the part
+ * inside it. Markers match as WHOLE lines (a substring inside a comment or
+ * script line is not a marker). Malformed markers throw FatalInput: falling
+ * back to either "everything in scope" or "nothing in scope" would hide drift
+ * silently.
+ */
+function splitManagedBlock(lines) {
+  const begins = [];
+  const ends = [];
+  lines.forEach((l, i) => {
+    if (l === CI_BEGIN) begins.push(i);
+    else if (l === CI_END) ends.push(i);
+  });
+  if (begins.length === 0 && ends.length === 0) return { outside: lines, inside: [] };
+  if (begins.length > 1) {
+    throw new FatalInput(`managed block: ${begins.length} begin marker lines in .gitlab-ci.yml, expected at most one`);
+  }
+  if (ends.length > 1) {
+    throw new FatalInput(`managed block: ${ends.length} end marker lines in .gitlab-ci.yml, expected at most one`);
+  }
+  if (begins.length === 0) {
+    throw new FatalInput('managed block: end marker line without a preceding begin marker line in .gitlab-ci.yml');
+  }
+  if (ends.length === 0 || ends[0] < begins[0]) {
+    throw new FatalInput(
+      ends.length === 0
+        ? 'managed block: begin marker line without a following end marker line in .gitlab-ci.yml'
+        : 'managed block: end marker line without a preceding begin marker line in .gitlab-ci.yml',
+    );
+  }
+  return {
+    outside: lines.slice(0, begins[0]).concat(lines.slice(ends[0] + 1)),
+    inside: lines.slice(begins[0] + 1, ends[0]),
+  };
 }
 
 /* ---------------------------------------------------------------------- *
@@ -503,7 +562,9 @@ function extractInstalls(scriptItems) {
 
 function parseGitlabCi(rawText) {
   const text = normalizeNewlines(rawText);
-  const blocks = splitTopLevelBlocks(text);
+  const { outside, inside } = splitManagedBlock(text.split('\n'));
+  const managed = new Set(splitTopLevelBlocks(inside.join('\n')).keys());
+  const blocks = splitTopLevelBlocks(outside.join('\n'));
   const jobs = new Map();
   for (const [name, body] of blocks) {
     const stage = findField(body, 'stage');
@@ -519,7 +580,7 @@ function parseGitlabCi(rawText) {
       installs: extractInstalls(script),
     });
   }
-  return jobs;
+  return { jobs, managed };
 }
 
 /* ---------------------------------------------------------------------- *
@@ -603,7 +664,7 @@ function singleInvocationPath(command) {
   return m ? m[2] : null;
 }
 
-function compare(manifestEntries, realJobs, repoRoot) {
+function compare(manifestEntries, realJobs, managedJobs, repoRoot) {
   const findings = [];
   const byJob = new Map();
 
@@ -614,6 +675,14 @@ function compare(manifestEntries, realJobs, repoRoot) {
         kind: 'malformed_entry',
         job: entry && entry.job ? entry.job : '(unnamed)',
         detail: problems.join('; '),
+      });
+      continue;
+    }
+    if (managedJobs.has(entry.job)) {
+      findings.push({
+        kind: 'entry_managed_job',
+        job: entry.job,
+        detail: "job is inside bootstrap's managed block, which the registry does not cover; remove the entry",
       });
       continue;
     }
@@ -735,7 +804,16 @@ function main() {
     process.exit(2);
   }
 
-  const realJobs = parseGitlabCi(fs.readFileSync(gitlabCiPath, 'utf8'));
+  let parsedCi;
+  try {
+    parsedCi = parseGitlabCi(fs.readFileSync(gitlabCiPath, 'utf8'));
+  } catch (e) {
+    if (!(e instanceof FatalInput)) throw e;
+    process.stderr.write(`ERROR: ${e.message}
+`);
+    process.exit(2);
+  }
+  const realJobs = parsedCi.jobs;
   const manifest = parseManifest(fs.readFileSync(registryPath, 'utf8'));
 
   if (!manifest.ok) {
@@ -743,7 +821,7 @@ function main() {
     process.exit(2);
   }
 
-  const findings = compare(manifest.entries, realJobs, repoRoot);
+  const findings = compare(manifest.entries, realJobs, parsedCi.managed, repoRoot);
 
   process.stdout.write(
     'NOTE: not mechanically checked — successSignature:null jobs (node scripts/*.cjs invocations, ' +
