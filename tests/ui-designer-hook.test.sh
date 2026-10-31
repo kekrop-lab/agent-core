@@ -8,6 +8,7 @@
 #      palette directory (default and from .claude/ui-linkage.json); refused for a component logic path,
 #      a `..` escape, a symlink out, a sibling that only shares a prefix; case-insensitive; the refusal
 #      names the path and the allowed set and says component logic belongs to the Coder
+#   A2 a linked git worktree: the root is the worktree top found from the payload cwd, not CLAUDE_PROJECT_DIR
 #   B  the configuration: an unreadable file, an unknown key or a value of the wrong type refuses every
 #      write, naming the file and the key
 #   C  what is not judged: a tool outside the file-writing set, an unparsable payload, a payload without a
@@ -30,6 +31,7 @@
 #   UI-DSG-8 — the hook is the single block-style frontmatter entry of the Designer agent and binds that
 #              subagent alone
 #   UI-DSG-9 — a shell command is not a file-writing tool, so it is not fenced
+#   UI-DSG-35 — the project root is the git top of the payload cwd (a linked worktree included), else CLAUDE_PROJECT_DIR, else the process cwd
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -147,6 +149,29 @@ if (process.platform === 'win32') {
   denies('UI-DSG-7 a path with no resolvable ancestor', write(r, 'Q:\\nowhere\\x.css'), 'Q:');
 }
 
+// ---- A2: a role dispatched into a linked worktree (CLAUDE_PROJECT_DIR is the MAIN checkout) -------------------
+{
+  const git = (cwd, ...args) => {
+    const res = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+    if (res.status !== 0) fail('worktree setup', `git ${args.join(' ')}: ${res.stderr}`);
+  };
+  // A committed config so the worktree carries it; a non-default design directory so a wrong root shows.
+  const main = root({ '.claude/ui-design.json': JSON.stringify({ designDir: 'mockups' }), 'README.md': 'x' });
+  const wt = path.join(work, 'linked-wt');
+  git(main, 'init', '-q');
+  git(main, 'add', '-A');
+  git(main, 'commit', '-q', '-m', 'init');
+  git(main, 'worktree', 'add', '-q', wt, '-b', 'wt-branch');
+  fs.mkdirSync(path.join(wt, 'mockups', 'login'), { recursive: true });
+  const inWt = (cwd, file) => run(main, { tool_name: 'Write', cwd, tool_input: { file_path: file } });
+  allows('UI-DSG-35 worktree: the design directory of the worktree is allowed', inWt(wt, path.join(wt, 'mockups', 'login', 'index.html')));
+  allows('UI-DSG-35 worktree: a relative path resolves against the worktree top', inWt(wt, 'mockups/login/a.css'));
+  allows('UI-DSG-35 worktree: cwd in a subdirectory still roots at the worktree top', inWt(path.join(wt, 'mockups', 'login'), path.join(wt, 'mockups', 'login', 'index.html')));
+  denies('UI-DSG-35 worktree: outside the allowed area of the worktree is refused', inWt(wt, path.join(wt, 'src', 'field.ts')), 'src', 'mockups');
+  denies('UI-DSG-35 worktree: the design directory of the main checkout is refused', inWt(wt, path.join(main, 'mockups', 'index.html')), 'mockups');
+  denies('UI-DSG-35 worktree: the root is never derived from the target', inWt(path.join(wt, 'mockups'), path.join(main, 'mockups', 'index.html')), 'mockups');
+}
+
 // ---- B: the configuration --------------------------------------------------------------------
 const badConfigs = [
   ['ui-design.json not JSON', { '.claude/ui-design.json': '{ nope' }, 'ui-design.json'],
@@ -204,7 +229,8 @@ for (const [label, files, fragment] of badConfigs) {
   }
   denies('UI-DSG-7 NotebookEdit is judged by its notebook path', run(r, { tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(r, 'src', 'n.ipynb') } }), 'n.ipynb');
   allows('UI-DSG-6 NotebookEdit inside the design directory', run(r, { tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(r, 'design', 'n.ipynb') } }));
-  // Without CLAUDE_PROJECT_DIR the payload's cwd is the project root, then the process cwd.
+  // The root is the git top of the payload cwd (the cwd itself when it has no .git ancestor); a payload without a cwd
+  // falls back to CLAUDE_PROJECT_DIR, then the process cwd.
   const viaCwd = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ tool_name: 'Write', cwd: r, tool_input: { file_path: 'src/field.ts' } }),
     encoding: 'utf8',
@@ -279,4 +305,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-designer-hook.test.sh"
   exit 1
 fi
-echo "OK: ui-designer-hook.test.sh -- $OUT (UI-DSG-5, UI-DSG-6, UI-DSG-7, UI-DSG-8, UI-DSG-9)"
+echo "OK: ui-designer-hook.test.sh -- $OUT (UI-DSG-5, UI-DSG-6, UI-DSG-7, UI-DSG-8, UI-DSG-9, UI-DSG-35)"

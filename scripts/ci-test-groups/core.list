@@ -5,6 +5,7 @@ sh tests/parked-tasks.test.sh
 sh tests/git-bans-guard.test.sh
 sh tests/commit-identity-guard.test.sh
 sh tests/vendored-file-write-fence.test.sh
+sh tests/vendored-file-write-fence-worktree.test.sh
 sh tests/dispatch-guard.test.sh
 sh tests/script-allowlist-guard.test.sh
 sh tests/mine-severity.test.sh

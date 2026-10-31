@@ -11,7 +11,7 @@
 // the `glossary` key of `.claude/ui-translator.json`. Everything else is refused, and so is every write while a
 // config cannot be read (fail closed): an unreadable boundary must never become an open one.
 //
-// Node core only; no network, no git. The comparison is lexical (resolution against the project root, `.` and
+// Node core only; no network, no git subprocess. The comparison is lexical (resolution against the project root, `.` and
 // `..` folded): a symbolic link inside the locale directory that points elsewhere is not followed.
 
 'use strict';
@@ -113,6 +113,21 @@ function targetOf(payload) {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+// The project root is the checkout the role works in: the nearest ancestor of the payload cwd (the cwd itself included)
+// that holds a `.git` entry (a directory in the main checkout, a file in a linked worktree). CLAUDE_PROJECT_DIR is the
+// MAIN checkout for a role dispatched into a worktree, so it is no root there; it is only the fallback when the payload
+// has no usable cwd, then the process cwd. Never derived from the write target.
+function projectRoot(payloadCwd, env, processCwd) {
+  if (typeof payloadCwd !== 'string' || payloadCwd === '') return path.resolve(env.CLAUDE_PROJECT_DIR || processCwd);
+  const start = path.resolve(payloadCwd);
+  for (let dir = start; ; ) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) return start; // no .git ancestor: the cwd itself; a missing config then fails closed
+    dir = up;
+  }
+}
+
 function decide(stdinText, env, cwd) {
   let payload;
   try {
@@ -123,8 +138,7 @@ function decide(stdinText, env, cwd) {
   const target = targetOf(payload);
   if (target === null) throw new Refusal('the hook payload names no write target (tool_input.file_path / notebook_path)');
 
-  const payloadCwd = payload && typeof payload.cwd === 'string' && payload.cwd !== '' ? payload.cwd : cwd;
-  const root = path.resolve(env.CLAUDE_PROJECT_DIR || payloadCwd);
+  const root = projectRoot(payload && payload.cwd, env, cwd);
   const localeDir = loadLocaleDir(root);
   const glossary = loadGlossary(root);
 

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core -->
 # Docs Layer — README (human-facing)
 
 **Not auto-read.** This file is for the person deciding whether to vendor `stack/docs` into a consumer. A role reads `index.md` (the machine-facing routing table) and the file it points at.
@@ -33,6 +33,10 @@ Two further steps are optional, later, and on demand; neither is required to sel
 * **Consistency check** (docs-facts.md#consistency-check): an advisory pass that hunts for contradicting facts. The Architect runs `scopes`, then dispatches one Reviewer per scope and part; each Reviewer reads one `pack` and reports contradictions as comments on a carrier Task. Run any subset on demand, or all scopes before a release — adding that run to your own release plan is your choice, the layer never forces it. Config keys (both optional, defaults in the seeded file): `consistency.maxFactsPerPack` (200) and `consistency.maxContextFacts` (50).
 * **Translation** (docs-facts.md#translation): an optional generated copy of the facts in another language, for humans only, refreshed incrementally by the Tech-Writer with `translate-plan <lang>` and `translate-apply <lang> <file>`. `check` and the hook ignore the translation tree, and agents never read it as a source. Run it on demand, or add it to your own release plan. Config keys (both optional, defaults in the seeded file): `translationPath` (`"docs-translated"`) and `translationChunk` (`40`, facts per planning run).
 
+## Linked repositories (optional)
+
+A project can depend on facts of another repository: list it under `linkedRepositories` in `.claude/docs-facts.json`, commit the lock copy that the `docs-linked-fetch` job produces, and reference its facts by plain ID (docs-facts.md#linked-repositories). `check` stays offline and fails when a pinned external fact changed in the copy. Setup is three things: the `linkedRepositories` entries, the CI/CD variable `DOCS_LINKED_REPOSITORIES` set to `"true"`, and one entry per linked repository in its CI/CD job token allowlist naming the fetching project. Without the variable the three `docs-linked-*` jobs are not created (no job, container or network access), and `check` in a CI job fails when the variable and the config disagree. With the key absent nothing changes.
+
 ## Design mockups
 
 A fact may list its mockups in an optional `- **assets:**` item (contract section 1.1): a repository file (an image or any other file) is hashed into the lock, so changing it makes the fact and everything that depends on it stale until reviewed and accepted; an external link (for example Figma) is only recorded and printed by `show`, never fetched or checked, so a change made in the external tool is not detected. Asset files are never governed docs and never searched as tests; `docs/assets/` is a good place for them. The merge gate treats a changed asset like a changed fact.
@@ -49,5 +53,6 @@ The contract (`docs-facts.md` sections 15-17) also fixes how work flows: a featu
 | `tooling/docs-facts.cjs` | — | the checker script (Node core only): `check`, `impact`, `accept`, `init`, plus the on-demand `scopes`/`pack` (consistency) and `translate-plan`/`translate-apply` (translation) |
 | `tooling/hooks/docs-facts-impact.cjs` | — | the `PostToolUse` hook: after an edit of a governed docs file or of an asset file recorded in the lock it delivers the `impact` parcel to the agent; never blocks |
 | `ci/docs-facts.yml` | — | the CI job fragment `docs-facts-check`, spliced into the managed block of `.gitlab-ci.yml` |
+| `ci/docs-linked.yml` | — | the CI job fragment of the optional linked repositories (docs-facts.md#linked-repositories): `docs-linked-fetch`, `docs-linked-compare` and `docs-linked-compare-release`; all three are created only when `DOCS_LINKED_REPOSITORIES` is `"true"` |
 | `templates/docs-facts.json` | — | the seed of `.claude/docs-facts.json` |
 | `index.md` | — | the machine-facing routing table |

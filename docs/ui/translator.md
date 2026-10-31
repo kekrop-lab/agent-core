@@ -53,9 +53,10 @@ A refused write blocks the tool call (exit code 2) with one line on standard err
 
 ### UI-TRN-9 — A target path is compared after resolution against the project root, so a spelling trick does not pass
 - **kind:** req
-- **depends:** UI-TRN-6
+- **depends:** UI-TRN-6, UI-TRN-25
 
-The target is resolved to an absolute path against the project root (`CLAUDE_PROJECT_DIR`, else the working directory of the payload), with `.` and `..` segments folded and, on a case-insensitive file system, compared without regard to case. A relative target and an absolute target of the same file are the same target.
+The target is resolved to an absolute path against the project root, with `.` and `..` segments folded and, on a case-insensitive file system, compared without regard to case. A relative target and an absolute target of the same file are the same target.
+The project root is the one defined by UI-TRN-25.
 A target that resolves outside `localeDir` and outside every glossary path is refused even if its spelling starts with an allowed one (`locales/../src/app.ts`, a sibling directory `locales-old/`).
 
 ### UI-TRN-10 — `.claude/ui-translator.json` is project-owned and has one required key, `glossary`
@@ -158,3 +159,9 @@ A boundary that opens on a configuration error is no boundary: a root-equal or e
 - **depends:** UI-TRN-7, UI-TRN-6
 
 The `tools` list of the Translator's agent definition names `Read`, `Write`, `Edit`, `Bash`, `Grep`, `Glob` and the MCP server of the role. `Write` is in it so that the role can create a new locale file; every call of `Write` and `Edit` passes through the hook of the write boundary.
+
+### UI-TRN-25 — The write-boundary project root is the top of the role's own git working tree, found from the payload cwd
+- **kind:** req
+- **depends:** UI-TRN-6
+
+The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and the Translator's layer configuration is read from that same root: a target in another checkout (the main checkout, for a Translator dispatched into a worktree) is outside the boundary and refused.

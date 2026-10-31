@@ -209,6 +209,27 @@ function matchesManifestEntry(candidatePath, manifestPaths, projectDir) {
   return false;
 }
 
+/**
+ * Nearest ancestor of `startDir` (itself included) holding a `.git` entry — a
+ * directory (main checkout) or a file (linked worktree). Pure `fs.existsSync`,
+ * no git subprocess. Returns null when none is found or on any error. A
+ * worktree-dispatched role's CLAUDE_PROJECT_DIR is the MAIN checkout, so its
+ * own checkout can only be found from the payload cwd.
+ */
+function findCheckoutRoot(startDir) {
+  try {
+    let dir = path.resolve(startDir);
+    for (;;) {
+      if (fs.existsSync(path.join(dir, '.git'))) return dir;
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  } catch {
+    return null;
+  }
+}
+
 function denyMessage(toolName, filePath) {
   return (
     '**Blocked: this `' + toolName + "` call's `file_path` names a file `.claude/instructions.yml` " +
@@ -239,16 +260,32 @@ function main() {
   const filePath = typeof toolInput.file_path === 'string' ? toolInput.file_path : null;
   if (filePath === null || filePath === '') return allow();
 
-  const projectDir =
-    process.env.CLAUDE_PROJECT_DIR ||
-    (typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : null) ||
-    process.cwd();
+  const envDir = process.env.CLAUDE_PROJECT_DIR || null;
+  const cwd = typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : null;
+  const ownRoot = findCheckoutRoot(cwd || process.cwd());
 
-  const manifestPaths = loadManifestPaths(projectDir);
+  // Roots to test, in manifest-read order: the role's own checkout first, then
+  // CLAUDE_PROJECT_DIR (the main checkout for a worktree-dispatched role, whose
+  // vendored files it must not hand-edit either). With neither a checkout root
+  // nor the env var, fall back to the bare cwd as before.
+  const roots = [];
+  for (const r of [ownRoot, envDir]) {
+    if (r && !roots.some((x) => x.toLowerCase() === r.toLowerCase())) roots.push(r);
+  }
+  if (roots.length === 0) roots.push(cwd || process.cwd());
+
+  // Manifest comes from the role's own checkout, falling back to the next root's.
+  let manifestPaths = [];
+  for (const r of roots) {
+    manifestPaths = loadManifestPaths(r);
+    if (manifestPaths.length > 0) break;
+  }
   if (manifestPaths.length === 0) return allow(); // absent/unreadable/malformed manifest — fail open
 
-  if (matchesManifestEntry(filePath, manifestPaths, projectDir)) {
-    return deny(denyMessage(toolName, filePath), 'vendored-file-write', input);
+  for (const r of roots) {
+    if (matchesManifestEntry(filePath, manifestPaths, r)) {
+      return deny(denyMessage(toolName, filePath), 'vendored-file-write', input);
+    }
   }
   return allow();
 }

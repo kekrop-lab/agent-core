@@ -15,8 +15,19 @@ The declared `installs` list must equal, as a set (order is irrelevant), the pac
 
 ### CI-REG-4 — Each registry entry declares the job's trigger as one canonical class
 - **kind:** req
+- **depends:** CI-REG-14
 
-The declared `rules` must equal the class the checker derives from the job's own `rules:`/`when:` block (`rules_mismatch`). Classes: `mr` (every merge-request pipeline), `mr-always` (same, plus `when: always`), `manual` (`when: manual`, no `rules:`), `tag` (the vX.Y.Z tag rule), `tag-or-release-branch` (that tag rule or the chore/release-vX.Y.Z branch rule), `mr-tag-or-release-branch` (the merge-request rule plus both of those two rules, as the test jobs and `test-selection` declare), `default` (no job-level `rules:`/`when:`).
+The declared `rules` must equal the class the checker derives from the job's own `rules:`/`when:` block (`rules_mismatch`). Classes: `mr` (every merge-request pipeline), `mr-always` (same, plus `when: always`), `manual` (`when: manual`, no `rules:`), `tag` (the vX.Y.Z tag rule), `tag-or-release-branch` (that tag rule or the chore/release-vX.Y.Z branch rule), `mr-tag-or-release-branch` (the merge-request rule plus both of those two rules, as the test jobs and `test-selection` declare), `default` (no job-level `rules:`/`when:`), and the three variable-gated classes of CI-REG-14. `default` is claimed only by a job with no `rules:` at all; a job whose rules are gated on a CI/CD variable is never `default`.
+
+### CI-REG-14 — A job whose every rule is gated on the linked-repositories variable has one of three variable-gated classes
+- **kind:** req
+
+Every `rules:` entry of such a job starts with the condition `$DOCS_LINKED_REPOSITORIES == "true"` and carries no `when:`, so the job runs only where that variable equals `true`. One class per shape says which pipelines:
+- `linked-mr-or-default-branch`: two entries, a merge-request pipeline and a default-branch pipeline (`$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH`).
+- `linked-mr-not-release-branch`: one entry, a merge-request pipeline whose source branch does not match `chore/release-vX.Y.Z`.
+- `linked-release-checkpoint`: three entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch, and a `vX.Y.Z` tag pipeline.
+
+Any other entry set, or one with an entry lacking the variable gate, is unrecognized, never one of these classes.
 
 ### CI-REG-5 — A job whose trigger shape has no class is reported, never guessed
 - **kind:** req

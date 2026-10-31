@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/facts-layer.cjs — the checks over the Facts field that read the docs layer at the project's default
  * branch (agent-core Task #817, child of Issue #814). Async and read-only; required by the tools

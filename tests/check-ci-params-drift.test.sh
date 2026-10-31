@@ -348,7 +348,8 @@ assert_contains "installs_missing_claim: finding" "$RUN_OUT" "installs_mismatch	
 
 # ---------------------------------------------------------------------------
 # Case 6 (CI-REG-4): rules_mismatch, and rules canonical variety (tag,
-# tag-or-release-branch, manual, default) each correctly classified.
+# tag-or-release-branch, mr-tag-or-release-branch, manual, default) each correctly
+# classified; the variable-gated classes are Cases 13 and 14 (CI-REG-14).
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/rules_mismatch"
 mkdir -p "$CASE_DIR/tests"
@@ -844,10 +845,223 @@ assert_eq "rules_unrecognized: exit code (CI-REG-5)" "1" "$RUN_RC"
 assert_contains "rules_unrecognized: finding" "$RUN_OUT" "rules_unrecognized	sample-job"
 
 # ---------------------------------------------------------------------------
+# Case 13 (CI-REG-14, CI-REG-4): the three variable-gated classes are each
+# recognised from the exact shapes of stack/docs/ci/docs-linked.yml.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/rules_linked"
+mkdir -p "$CASE_DIR/tests"
+cat > "$CASE_DIR/.gitlab-ci.yml" <<'EOF'
+stages:
+  - verify
+
+linked-fetch-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - echo fetch
+
+linked-compare-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - echo compare
+
+linked-release-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - echo release
+
+linked-double-quoted-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: "$DOCS_LINKED_REPOSITORIES == \"true\" && $CI_PIPELINE_SOURCE == \"merge_request_event\""
+    - if: "$DOCS_LINKED_REPOSITORIES == \"true\" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+  script:
+    - echo dq
+
+linked-release-reversed-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - echo reversed
+EOF
+cat > "$CASE_DIR/ci-job-facts.json" <<'EOF'
+[
+  { "job": "linked-fetch-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-or-default-branch", "command": ["echo fetch"], "successSignature": null },
+  { "job": "linked-compare-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-not-release-branch", "command": ["echo compare"], "successSignature": null },
+  { "job": "linked-release-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-release-checkpoint", "command": ["echo release"], "successSignature": null },
+  { "job": "linked-double-quoted-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-or-default-branch", "command": ["echo dq"], "successSignature": null },
+  { "job": "linked-release-reversed-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-release-checkpoint", "command": ["echo reversed"], "successSignature": null }
+]
+EOF
+run_checker "$CASE_DIR"
+assert_eq "rules_linked: exit code (CI-REG-14)" "0" "$RUN_RC"
+assert_contains "rules_linked: OK line, entry order does not matter (CI-REG-14)" "$RUN_OUT" "OK: 5 ci-job-facts entries match"
+
+# A variable-gated job is never "default" (CI-REG-4): declaring it so is a mismatch.
+sed 's/"linked-mr-or-default-branch"/"default"/' "$CASE_DIR/ci-job-facts.json" > "$CASE_DIR/ci-job-facts.default.json"
+RUN_RC=0
+RUN_OUT="$(node "$SCRIPT" \
+  --gitlab-ci "$CASE_DIR/.gitlab-ci.yml" \
+  --registry "$CASE_DIR/ci-job-facts.default.json" \
+  --repo-root "$CASE_DIR" 2>&1)" || RUN_RC=$?
+assert_eq "linked_not_default: exit code (CI-REG-4)" "1" "$RUN_RC"
+assert_contains "linked_not_default: finding (CI-REG-4)" "$RUN_OUT" "rules_mismatch	linked-fetch-job"
+assert_contains "linked_not_default: derived class (CI-REG-4)" "$RUN_OUT" "linked-mr-or-default-branch"
+
+# ---------------------------------------------------------------------------
+# Case 14 (CI-REG-14): near-miss shapes stay unrecognized, never a linked class:
+# an entry without the variable gate, a `when:` on a gated entry, a gated set
+# that is not one of the three shapes, and the gate alone.
+# ---------------------------------------------------------------------------
+CASE_DIR="$WORK_DIR/rules_linked_near_miss"
+mkdir -p "$CASE_DIR/tests"
+cat > "$CASE_DIR/.gitlab-ci.yml" <<'EOF'
+stages:
+  - verify
+
+ungated-entry-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - echo a
+
+when-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+      when: always
+  script:
+    - echo b
+
+partial-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - echo c
+
+gate-only-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true"'
+  script:
+    - echo d
+
+extra-clause-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+  script:
+    - echo e
+
+subset-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - echo f
+
+trailing-never-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - when: never
+  script:
+    - echo j
+
+empty-rules-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+  script:
+    - echo k
+
+double-quoted-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - if: "$DOCS_LINKED_REPOSITORIES == \"true\" && $CI_PIPELINE_SOURCE == \"merge_request_event\""
+  script:
+    - echo g
+
+flow-rules-job:
+  stage: verify
+  image: alpine:3.20
+  rules: [{ if: '$DOCS_LINKED_REPOSITORIES == "true"' }]
+  script:
+    - echo h
+
+other-entry-job:
+  stage: verify
+  image: alpine:3.20
+  rules:
+    - changes:
+        - docs/**
+  script:
+    - echo i
+EOF
+cat > "$CASE_DIR/ci-job-facts.json" <<'EOF'
+[
+  { "job": "extra-clause-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-not-release-branch", "command": ["echo e"], "successSignature": null },
+  { "job": "subset-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-or-default-branch", "command": ["echo f"], "successSignature": null },
+  { "job": "trailing-never-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-or-default-branch", "command": ["echo j"], "successSignature": null },
+  { "job": "empty-rules-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo k"], "successSignature": null },
+  { "job": "double-quoted-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo g"], "successSignature": null },
+  { "job": "flow-rules-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo h"], "successSignature": null },
+  { "job": "other-entry-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo i"], "successSignature": null },
+  { "job": "ungated-entry-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-or-default-branch", "command": ["echo a"], "successSignature": null },
+  { "job": "when-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-mr-not-release-branch", "command": ["echo b"], "successSignature": null },
+  { "job": "partial-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "linked-release-checkpoint", "command": ["echo c"], "successSignature": null },
+  { "job": "gate-only-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo d"], "successSignature": null }
+]
+EOF
+run_checker "$CASE_DIR"
+assert_eq "rules_linked_near_miss: exit code (CI-REG-14)" "1" "$RUN_RC"
+assert_contains "near miss without gate on one entry (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	ungated-entry-job"
+assert_contains "near miss with when: (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	when-job"
+assert_contains "near miss with two of three entries (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	partial-job"
+assert_contains "near miss gate alone (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	gate-only-job"
+assert_contains "near miss extra trailing clause (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	extra-clause-job"
+assert_contains "near miss strict subset of a class (CI-REG-14)" "$RUN_OUT" "rules_unrecognized	subset-job"
+# A job that has a rules: key is never "default", whatever it is spelled like (CI-REG-4).
+assert_contains "double-quoted gated if is read, not default (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	double-quoted-job"
+assert_contains "unparsed trailing entry after a full class (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	trailing-never-job"
+assert_contains "empty rules: key is not default (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	empty-rules-job"
+assert_contains "flow-style rules: is not default (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	flow-rules-job"
+assert_contains "unparsed rules entry is not default (CI-REG-4)" "$RUN_OUT" "rules_unrecognized	other-entry-job"
+
+# ---------------------------------------------------------------------------
 if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILURES:$FAILURES" >&2
   echo "ERROR: $FAIL_COUNT case(s) failed" >&2
   exit 1
 fi
 
-echo "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + rules_unrecognized + fatal registry-missing/invalid-json/non-array/prose-as-registry)"
+echo "OK: all check-ci-params-drift.cjs table-driven cases passed (clean-pass + job_no_entry + entry_no_job + stage/image mismatch + installs mismatch both directions + rules mismatch + rules canonical variety + command mismatch + literal-block script + successSignature pass/missing/unsupported-command + duplicate/malformed entry + rules_unrecognized + variable-gated rules classes + fatal registry-missing/invalid-json/non-array/prose-as-registry)"

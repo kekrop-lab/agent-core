@@ -67,9 +67,10 @@ The hook allows writes inside the directory named by `requirements.path` of `.cl
 
 ### REQ-ANL-11 — The hook allows a write only inside the package and refuses the lock and every other path
 - **kind:** req
-- **depends:** REQ-ANL-10
+- **depends:** REQ-ANL-10, REQ-ANL-23
 
 For a call of a file-writing tool made by the Analyst, the hook allows the call when its target resolves inside the package directory. A path is resolved against the project root, with `..` segments and symlinks followed, and compared case-insensitively on Windows and case-sensitively on every other platform.
+The project root is the one defined by REQ-ANL-23.
 Any other target, `docs/facts.lock` and the implementation facts included, is denied before the tool runs; the message names the refused path and the package directory, and says that the lock is written by `accept` and implementation facts by the Tech-Writer.
 A call by a tool outside the matcher, or with an unexpected payload, is not judged.
 
@@ -145,3 +146,9 @@ No core file is edited for them, so a project without the layer reads none of th
 
 The record of REQ-ANL-9 is read on the parent Issue of the Task. A `requirements` Task with no parent Issue, or whose parent Issue carries no record naming the requirement, has no approval: the Analyst leaves every requirement `draft` and asks the owner through its Task instead of guessing, and it never sets `approved` on a record it cannot quote.
 The Reviewer reports every requirement set `approved` in such a Task as a failed item of REQ-ANL-15, an ordinary inline finding. A record that cannot be found counts as absent.
+
+### REQ-ANL-23 — The write-boundary project root is the top of the role's own git working tree, found from the payload cwd
+- **kind:** req
+- **depends:** REQ-ANL-10
+
+The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and `.claude/docs-facts.json` is read from that same root: a target in another checkout (the main checkout, for an Analyst dispatched into a worktree) is outside the boundary and denied.

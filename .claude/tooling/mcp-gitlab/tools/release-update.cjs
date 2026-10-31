@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
 /*
  * tools/release-update.cjs — `release_update` (#428, child of the #426
  * audit). Edits an EXISTING Release's `description`/`name` — the missing

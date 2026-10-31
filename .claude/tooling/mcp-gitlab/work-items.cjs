@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/work-items.cjs — the GraphQL/REST plumbing shared by the five
  * work-item tools (#252, child of the mcp-gitlab server Issue #248):

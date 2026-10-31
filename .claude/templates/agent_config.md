@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core -->
 # Agent Configuration (TEMPLATE)
 
 **Ships ready to use — one key, already answered.** Copy to `.claude/agent_config.md` and change the

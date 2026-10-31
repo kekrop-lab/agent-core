@@ -29,6 +29,11 @@
       "fingerprint": "04f6aadfe3c2bb61",
       "kind": "info"
     },
+    "CI-REG-14": {
+      "depends": {},
+      "fingerprint": "72ef2244b4ef90d1",
+      "kind": "req"
+    },
     "CI-REG-2": {
       "depends": {},
       "fingerprint": "9c8a5c5a9729f77d",
@@ -40,13 +45,15 @@
       "kind": "req"
     },
     "CI-REG-4": {
-      "depends": {},
-      "fingerprint": "11612fad6130a354",
+      "depends": {
+        "CI-REG-14": "72ef2244b4ef90d1"
+      },
+      "fingerprint": "4074616419afd1ef",
       "kind": "req"
     },
     "CI-REG-5": {
       "depends": {
-        "CI-REG-4": "11612fad6130a354"
+        "CI-REG-4": "4074616419afd1ef"
       },
       "fingerprint": "2c2fefc834d70a94",
       "kind": "req"
@@ -4206,14 +4213,15 @@
     },
     "REQ-ANL-11": {
       "depends": {
-        "REQ-ANL-10": "ec807ccc2d8ba199"
+        "REQ-ANL-10": "ec807ccc2d8ba199",
+        "REQ-ANL-23": "11f49dd29794b2af"
       },
-      "fingerprint": "db82dc88409e6d87",
+      "fingerprint": "2faf9c94b795e04b",
       "kind": "req"
     },
     "REQ-ANL-12": {
       "depends": {
-        "REQ-ANL-11": "db82dc88409e6d87",
+        "REQ-ANL-11": "2faf9c94b795e04b",
         "REQ-ANL-2": "253d7502a9429b94",
         "VEN-ROLE-19": "114594ed18a6880e",
         "VEN-ROLE-20": "2eec704ea1d3bdc4",
@@ -4225,7 +4233,7 @@
     },
     "REQ-ANL-13": {
       "depends": {
-        "REQ-ANL-11": "db82dc88409e6d87",
+        "REQ-ANL-11": "2faf9c94b795e04b",
         "REQ-ANL-16": "1e10535b52c9394d",
         "REQ-CHK-10": "63a852f5a3b86124"
       },
@@ -4328,6 +4336,13 @@
         "REQ-ANL-9": "9697bf06dee1984f"
       },
       "fingerprint": "f0a7c844bdfddff9",
+      "kind": "req"
+    },
+    "REQ-ANL-23": {
+      "depends": {
+        "REQ-ANL-10": "ec807ccc2d8ba199"
+      },
+      "fingerprint": "11f49dd29794b2af",
       "kind": "req"
     },
     "REQ-ANL-3": {
@@ -6586,7 +6601,7 @@
     "UI-DSG-24": {
       "depends": {
         "UI-DSG-23": "af59ebff534c1b2a",
-        "UI-DSG-6": "ce0fa0f6430697ad",
+        "UI-DSG-6": "a8191ebd843e57b7",
         "UI-DSG-9": "7ef4cc54baf8e733",
         "VEN-ROLE-17": "b8e5c92be467a463"
       },
@@ -6704,6 +6719,13 @@
       "fingerprint": "9330a5e7cf52af39",
       "kind": "info"
     },
+    "UI-DSG-35": {
+      "depends": {
+        "UI-DSG-5": "d5de792717a618d2"
+      },
+      "fingerprint": "27acc79e74746dae",
+      "kind": "req"
+    },
     "UI-DSG-4": {
       "depends": {
         "MCP-LROLE-17": "fe31958ffbfba7ba",
@@ -6722,14 +6744,15 @@
     },
     "UI-DSG-6": {
       "depends": {
+        "UI-DSG-35": "27acc79e74746dae",
         "UI-DSG-5": "d5de792717a618d2"
       },
-      "fingerprint": "ce0fa0f6430697ad",
+      "fingerprint": "a8191ebd843e57b7",
       "kind": "req"
     },
     "UI-DSG-7": {
       "depends": {
-        "UI-DSG-6": "ce0fa0f6430697ad"
+        "UI-DSG-6": "a8191ebd843e57b7"
       },
       "fingerprint": "f1391fad08d2dbae",
       "kind": "req"
@@ -6737,7 +6760,7 @@
     "UI-DSG-8": {
       "depends": {
         "UI-DSG-2": "695f81a9658cdf82",
-        "UI-DSG-6": "ce0fa0f6430697ad",
+        "UI-DSG-6": "a8191ebd843e57b7",
         "VEN-ROLE-19": "114594ed18a6880e",
         "VEN-ROLE-20": "2eec704ea1d3bdc4",
         "VEN-ROLE-21": "7fb92b8775ab83a1",
@@ -6748,7 +6771,7 @@
     },
     "UI-DSG-9": {
       "depends": {
-        "UI-DSG-6": "ce0fa0f6430697ad"
+        "UI-DSG-6": "a8191ebd843e57b7"
       },
       "fingerprint": "7ef4cc54baf8e733",
       "kind": "info"
@@ -8293,6 +8316,13 @@
       "fingerprint": "f42cb33ffb420a72",
       "kind": "req"
     },
+    "UI-TRN-25": {
+      "depends": {
+        "UI-TRN-6": "353a85f2f76bcf86"
+      },
+      "fingerprint": "73cce799d076f673",
+      "kind": "req"
+    },
     "UI-TRN-3": {
       "depends": {
         "MCP-LROLE-1": "c6f923e3d5dddaff",
@@ -8349,9 +8379,10 @@
     },
     "UI-TRN-9": {
       "depends": {
+        "UI-TRN-25": "73cce799d076f673",
         "UI-TRN-6": "353a85f2f76bcf86"
       },
-      "fingerprint": "c7c42b0679526f44",
+      "fingerprint": "bb422201a6327c39",
       "kind": "req"
     },
     "UI-WEB-1": {
@@ -10181,9 +10212,10 @@
       "CI-REG-1": "609cbc91c6e17d06",
       "CI-REG-10": "b1c9688d8aaebda8",
       "CI-REG-11": "0fad029e99e86636",
+      "CI-REG-14": "72ef2244b4ef90d1",
       "CI-REG-2": "9c8a5c5a9729f77d",
       "CI-REG-3": "1e981115211cd983",
-      "CI-REG-4": "11612fad6130a354",
+      "CI-REG-4": "4074616419afd1ef",
       "CI-REG-5": "2c2fefc834d70a94",
       "CI-REG-6": "d87f69b8e1ffbbb7",
       "CI-REG-7": "8475b4d01cd02126",
@@ -11504,13 +11536,14 @@
     },
     "tests/requirements-analyst-hook.test.sh": {
       "REQ-ANL-10": "ec807ccc2d8ba199",
-      "REQ-ANL-11": "db82dc88409e6d87",
+      "REQ-ANL-11": "2faf9c94b795e04b",
       "REQ-ANL-12": "482b6b5b8b30da98",
-      "REQ-ANL-13": "844ffaa114366a63"
+      "REQ-ANL-13": "844ffaa114366a63",
+      "REQ-ANL-23": "11f49dd29794b2af"
     },
     "tests/requirements-analyst-layer.test.sh": {
       "REQ-ANL-10": "ec807ccc2d8ba199",
-      "REQ-ANL-11": "db82dc88409e6d87",
+      "REQ-ANL-11": "2faf9c94b795e04b",
       "REQ-ANL-12": "482b6b5b8b30da98",
       "REQ-ANL-14": "7633e96a8c5480ef",
       "REQ-ANL-15": "1a92597d8cb927f1",
@@ -11716,8 +11749,9 @@
       "UI-DSG-29": "48a1c2ee4bb3bae9"
     },
     "tests/ui-designer-hook.test.sh": {
+      "UI-DSG-35": "27acc79e74746dae",
       "UI-DSG-5": "d5de792717a618d2",
-      "UI-DSG-6": "ce0fa0f6430697ad",
+      "UI-DSG-6": "a8191ebd843e57b7",
       "UI-DSG-7": "f1391fad08d2dbae",
       "UI-DSG-8": "5ed8748f6f83872d",
       "UI-DSG-9": "7ef4cc54baf8e733"
@@ -11726,7 +11760,7 @@
       "UI-DSG-10": "ce1b6e630243d694",
       "UI-DSG-2": "695f81a9658cdf82",
       "UI-DSG-24": "3f1e2cf93325acaf",
-      "UI-DSG-6": "ce0fa0f6430697ad",
+      "UI-DSG-6": "a8191ebd843e57b7",
       "UI-DSG-7": "f1391fad08d2dbae",
       "UI-DSG-8": "5ed8748f6f83872d"
     },
@@ -11881,9 +11915,10 @@
       "UI-TRN-11": "ea3d4479c6b7de2a",
       "UI-TRN-12": "2ba445087a4d6577",
       "UI-TRN-23": "552ec08a52425a93",
+      "UI-TRN-25": "73cce799d076f673",
       "UI-TRN-6": "353a85f2f76bcf86",
       "UI-TRN-8": "1e9fee2113180461",
-      "UI-TRN-9": "c7c42b0679526f44"
+      "UI-TRN-9": "bb422201a6327c39"
     },
     "tests/ui-translator-layer.test.sh": {
       "UI-TRN-1": "db1751e72bd0d46c",
@@ -11942,6 +11977,9 @@
       "UI-WEB-5": "72622f1280db65cf",
       "UI-WEB-6": "de23e14769235eba",
       "UI-WEB-7": "75d9a8778d1fc5b1"
+    },
+    "tests/vendored-file-write-fence-worktree.test.sh": {
+      "TOOL-HOOKS-10": "3e28f2cddcba3422"
     },
     "tests/vendored-file-write-fence.test.sh": {
       "TOOL-HOOKS-10": "3e28f2cddcba3422"

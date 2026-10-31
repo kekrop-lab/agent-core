@@ -196,6 +196,33 @@ function usage() {
 
 const RULES_MR = "$CI_PIPELINE_SOURCE == \"merge_request_event\"";
 
+// The variable-gated classes (CI-REG-14). Every entry starts with the gate and
+// carries no when:, and each entry's whole if text is matched exactly (like
+// RULES_MR above), so a near-miss shape stays unrecognized instead of being
+// guessed into a class.
+const LINKED_GATE = "$DOCS_LINKED_REPOSITORIES == \"true\"";
+const LINKED_MR = LINKED_GATE + " && " + RULES_MR;
+const LINKED_DEFAULT_BRANCH =
+  LINKED_GATE + " && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH";
+const LINKED_MR_NOT_RELEASE =
+  LINKED_MR + " && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\\/release-v[0-9]+\\.[0-9]+\\.[0-9]+$/";
+const LINKED_RELEASE_PUSH =
+  LINKED_GATE +
+  " && $CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH =~ /^chore\\/release-v[0-9]+\\.[0-9]+\\.[0-9]+$/";
+const LINKED_RELEASE_MR =
+  LINKED_MR + " && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\\/release-v[0-9]+\\.[0-9]+\\.[0-9]+$/";
+const LINKED_RELEASE_TAG =
+  LINKED_GATE + " && $CI_COMMIT_TAG =~ /^v[0-9]+\\.[0-9]+\\.[0-9]+$/";
+
+// True when the entries (no when:) are exactly the given if texts, in any order.
+function entriesAreExactly(entries, ifTexts) {
+  if (entries.length !== ifTexts.length) return false;
+  if (entries.some((e) => e.when !== null)) return false;
+  const got = entries.map((e) => e.if).sort();
+  const want = ifTexts.slice().sort();
+  return got.every((t, i) => t === want[i]);
+}
+
 /**
  * core.autocrlf=true (the Git for Windows installer default — see this
  * project's own "Known noise" bullet for the drift guard) materializes
@@ -271,14 +298,21 @@ function extractRules(bodyLines) {
   let jobLevelWhen = null;
   let inRules = false;
   let pendingIf = null;
+  // A rules: key was present, and whether any line of it was not understood.
+  // Either way the job must never classify as 'default' (CI-REG-4).
+  let hasRulesKey = false;
+  let unparsed = false;
 
   for (const line of bodyLines) {
     const trimmed = line.trim();
     if (trimmed === '' || trimmed.startsWith('#')) continue;
     const indent = indentOf(line);
 
-    if (indent === 2 && /^rules:\s*$/.test(trimmed)) {
-      inRules = true;
+    if (indent === 2 && /^rules:/.test(trimmed)) {
+      hasRulesKey = true;
+      // only the block form is parsed; "rules: [..]" or any inline value is not understood
+      if (/^rules:\s*$/.test(trimmed)) inRules = true;
+      else unparsed = true;
       continue;
     }
     if (indent === 2 && /^when:\s*(.+)$/.test(trimmed)) {
@@ -288,13 +322,21 @@ function extractRules(bodyLines) {
       continue;
     }
     if (inRules && indent === 4) {
-      const m = trimmed.match(/^-\s*if:\s*'(.*)'\s*$/);
-      if (m) {
+      // YAML single-quoted, double-quoted (\" and \\ unescaped) and plain scalars
+      let ifText = null;
+      let m = trimmed.match(/^-\s*if:\s*'(.*)'\s*$/);
+      if (m) ifText = m[1];
+      else if ((m = trimmed.match(/^-\s*if:\s*"(.*)"\s*$/))) {
+        ifText = m[1].replace(/\\(["\\])/g, '$1');
+      } else if ((m = trimmed.match(/^-\s*if:\s*([^'"\s].*)$/))) ifText = m[1].trim();
+      if (ifText !== null) {
         if (pendingIf) entries.push(pendingIf);
-        pendingIf = { if: m[1], when: null };
+        pendingIf = { if: ifText, when: null };
         continue;
       }
-      // any other 4-indent line inside "rules:" ends the rules block
+      // any other 4-indent line inside "rules:" is an entry shape not understood
+      // here (- when:, - changes:, an odd quoting): fail closed, never 'default'
+      unparsed = true;
       if (pendingIf) entries.push(pendingIf);
       pendingIf = null;
       inRules = false;
@@ -306,6 +348,7 @@ function extractRules(bodyLines) {
         pendingIf.when = m[1].trim();
         continue;
       }
+      unparsed = true; // another key of the entry (changes:, variables:, ...)
     }
     if (indent <= 2 && inRules) {
       if (pendingIf) entries.push(pendingIf);
@@ -314,12 +357,16 @@ function extractRules(bodyLines) {
     }
   }
   if (pendingIf) entries.push(pendingIf);
-  return { entries, jobLevelWhen };
+  return { entries, jobLevelWhen, hasRulesKey, unparsed };
 }
 
 function classifyRules(rules) {
-  const { entries, jobLevelWhen } = rules;
+  const { entries, jobLevelWhen, hasRulesKey, unparsed } = rules;
+  // A rules: key with an entry not understood is never classified, least of all
+  // as 'default' (CI-REG-4): fail closed.
+  if (unparsed) return 'unrecognized:' + JSON.stringify(rules);
   if (entries.length === 0) {
+    if (hasRulesKey) return 'unrecognized:' + JSON.stringify(rules);
     if (jobLevelWhen === 'manual') return 'manual';
     return 'default';
   }
@@ -359,6 +406,15 @@ function classifyRules(rules) {
         e.when === null,
     );
     if (hasMr && hasTag && hasReleaseBranch) return 'mr-tag-or-release-branch';
+  }
+  if (entriesAreExactly(entries, [LINKED_MR, LINKED_DEFAULT_BRANCH])) {
+    return 'linked-mr-or-default-branch';
+  }
+  if (entriesAreExactly(entries, [LINKED_MR_NOT_RELEASE])) {
+    return 'linked-mr-not-release-branch';
+  }
+  if (entriesAreExactly(entries, [LINKED_RELEASE_PUSH, LINKED_RELEASE_MR, LINKED_RELEASE_TAG])) {
+    return 'linked-release-checkpoint';
   }
   return 'unrecognized:' + JSON.stringify(rules);
 }

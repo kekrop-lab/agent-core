@@ -36,9 +36,10 @@ An unreadable file, an unknown key, a value of the wrong type, or a configured p
 
 ### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory or the palette directory
 - **kind:** req
-- **depends:** UI-DSG-5
+- **depends:** UI-DSG-5, UI-DSG-35
 
 For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory). A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
+The project root is the one defined by UI-DSG-35.
 A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
 
 ### UI-DSG-7 — The hook refuses every other write with a message naming the path and the allowed set
@@ -237,3 +238,9 @@ Each checklist item that fails is reported as an inline finding of the merge req
 
 The Reviewer checks each rule of UI-DSG-19 on the mockup as stated there, not in one state or one palette only: contrast meets WCAG AA in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it.
 The states are those of the state matrix checked by UI-DSG-25, so a state missing from the matrix is also a state not checked here. A rule that fails in any state or palette is a failed item.
+
+### UI-DSG-35 — The write-boundary project root is the top of the role's own git working tree, found from the payload cwd
+- **kind:** req
+- **depends:** UI-DSG-5
+
+The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and `.claude/ui-design.json` is read from that same root: a target in another checkout (the main checkout, for a Designer dispatched into a worktree) is outside the boundary and denied.

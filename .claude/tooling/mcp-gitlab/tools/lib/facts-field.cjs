@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.19.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/facts-field.cjs — the FORMAT of the Facts field of a Task description (agent-core Task #817, child of
  * Issue #814). Pure: no I/O, no network module and no require of any kind, so policy.cjs (which every script that

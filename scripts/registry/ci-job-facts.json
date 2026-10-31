@@ -404,5 +404,47 @@
       "bash scripts/ci-run-test-group.sh agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list"
     ],
     "successSignature": null
+  },
+  {
+    "job": "docs-linked-fetch",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "linked-mr-or-default-branch",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "node .claude/stack/docs/tooling/docs-facts.cjs linked-fetch --out linked-locks"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "docs-linked-compare",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "linked-mr-not-release-branch",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "node .claude/stack/docs/tooling/docs-facts.cjs linked-compare"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "docs-linked-compare-release",
+    "stage": "verify",
+    "image": "alpine:3.20",
+    "installs": [
+      "nodejs"
+    ],
+    "rules": "linked-release-checkpoint",
+    "command": [
+      "apk add --no-cache nodejs >/dev/null",
+      "node .claude/stack/docs/tooling/docs-facts.cjs linked-compare"
+    ],
+    "successSignature": null
   }
 ]

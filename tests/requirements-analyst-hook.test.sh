@@ -8,6 +8,7 @@
 #      lock, an implementation fact, code, a `..` escape, a symlink out, a sibling that only shares a prefix; the
 #      refusal names the path and the package and says the lock is written by accept and implementation facts by the
 #      Tech-Writer
+#   A2 a linked git worktree: the root is the worktree top found from the payload cwd, not CLAUDE_PROJECT_DIR
 #   B  the configuration: a missing or unreadable file, a missing requirements.path and an unusable path refuse every
 #      write, naming the file and the key
 #   C  what is not judged: a tool outside the file-writing set, an unparsable payload, a payload without a usable path
@@ -25,6 +26,7 @@
 #   REQ-ANL-11 — a write is allowed only inside the package; the lock and every other path are refused with a naming message
 #   REQ-ANL-12 — the hook is the single block-style frontmatter entry of the Analyst agent and binds that subagent alone
 #   REQ-ANL-13 — a shell command is not a file-writing tool, so it is not judged
+#   REQ-ANL-23 — the project root is the git top of the payload cwd (a linked worktree included), else CLAUDE_PROJECT_DIR, else the process cwd
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -143,6 +145,28 @@ function denies(label, res, ...fragments) {
   }
 }
 
+// ---- A2: a role dispatched into a linked worktree (CLAUDE_PROJECT_DIR is the MAIN checkout) -------------------
+{
+  const git = (cwd, ...args) => {
+    const res = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+    if (res.status !== 0) fail('worktree setup', `git ${args.join(' ')}: ${res.stderr}`);
+  };
+  const main = root({ '.claude/docs-facts.json': CFG(), 'README.md': 'x' });
+  const wt = path.join(work, 'linked-wt');
+  git(main, 'init', '-q');
+  git(main, 'add', '-A');
+  git(main, 'commit', '-q', '-m', 'init');
+  git(main, 'worktree', 'add', '-q', wt, '-b', 'wt-branch');
+  fs.mkdirSync(path.join(wt, 'docs', 'requirements'), { recursive: true });
+  const inWt = (cwd, file) => run(main, { tool_name: 'Write', cwd, tool_input: { file_path: file } });
+  allows('REQ-ANL-23 worktree: the package of the worktree is allowed', inWt(wt, path.join(wt, 'docs', 'requirements', 'shop.md')));
+  allows('REQ-ANL-23 worktree: a relative path resolves against the worktree top', inWt(wt, 'docs/requirements/shop.md'));
+  allows('REQ-ANL-23 worktree: cwd in a subdirectory still roots at the worktree top', inWt(path.join(wt, 'docs', 'requirements'), path.join(wt, 'docs', 'requirements', 'shop.md')));
+  denies('REQ-ANL-23 worktree: outside the package of the worktree is refused', inWt(wt, path.join(wt, 'src', 'app.js')), 'src');
+  denies('REQ-ANL-23 worktree: the package of the main checkout is refused', inWt(wt, path.join(main, 'docs', 'requirements', 'shop.md')), 'docs/requirements/');
+  denies('REQ-ANL-23 worktree: the root is never derived from the target', inWt(path.join(wt, 'docs'), path.join(main, 'docs', 'requirements', 'shop.md')), 'docs/requirements/');
+}
+
 // ---- B: the configuration --------------------------------------------------------------------
 const badConfigs = [
   ['docs-facts.json missing', {}, 'docs-facts.json'],
@@ -195,7 +219,8 @@ for (const [label, files, fragment] of badConfigs) {
   }
   denies('REQ-ANL-11 NotebookEdit is judged by its notebook path', run(r, { tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(r, 'src', 'n.ipynb') } }), 'n.ipynb');
   allows('REQ-ANL-11 NotebookEdit inside the package', run(r, { tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(r, 'docs', 'requirements', 'n.ipynb') } }));
-  // Without CLAUDE_PROJECT_DIR the payload's cwd is the project root, then the process cwd.
+  // The root is the git top of the payload cwd (the cwd itself when it has no .git ancestor); a payload without a cwd
+  // falls back to CLAUDE_PROJECT_DIR, then the process cwd.
   const viaCwd = spawnSync(process.execPath, [HOOK], {
     input: JSON.stringify({ tool_name: 'Write', cwd: r, tool_input: { file_path: 'src/app.js' } }),
     encoding: 'utf8',
@@ -251,4 +276,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: requirements-analyst-hook.test.sh"
   exit 1
 fi
-echo "OK: requirements-analyst-hook.test.sh -- $OUT (REQ-ANL-10, REQ-ANL-11, REQ-ANL-12, REQ-ANL-13)"
+echo "OK: requirements-analyst-hook.test.sh -- $OUT (REQ-ANL-10, REQ-ANL-11, REQ-ANL-12, REQ-ANL-13, REQ-ANL-23)"

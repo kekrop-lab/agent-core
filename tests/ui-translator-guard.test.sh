@@ -15,11 +15,13 @@
 #      not matter; an unusable file refuses every write and names itself
 #   E  .claude/ui-translator.json: absent or invalid refuses every write (locale files included) naming the
 #      file and the reason; an empty glossary is valid
-#   F  the project root: CLAUDE_PROJECT_DIR, else the cwd of the payload; never the process working directory
+#   F  the project root: the git top of the payload cwd (the cwd itself when no .git ancestor), else CLAUDE_PROJECT_DIR,
+#      else the process working directory (a payload without a cwd)
+#   H  a linked git worktree: the root is the top of the git working tree holding the payload cwd, not CLAUDE_PROJECT_DIR
 #   G  case: compared without regard to case exactly when the file system is case-insensitive
 #
 # Lives at the repository ROOT, outside every vendored layer; listed in scripts/ci-test-groups/core.list. Needs
-# sh and node on PATH; no network, no git.
+# sh and node on PATH; no network; git only to build a linked worktree for case H.
 #
 # Usage: sh tests/ui-translator-guard.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
@@ -32,6 +34,7 @@
 #   UI-TRN-11  a missing or invalid .claude/ui-translator.json refuses every write
 #   UI-TRN-12  the locale directory is read from .claude/ui-locale.json with the check's defaults
 #   UI-TRN-23  an unusable localeDir (non-string, empty, absolute, backslash, escaping, root-equal) refuses every write
+#   UI-TRN-25  the project root is the git top of the payload cwd (a linked worktree included), else CLAUDE_PROJECT_DIR, else the process cwd
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -220,13 +223,43 @@ new_project f "$GLOSSARY_CFG" NONE
 mkdir -p "$WORK_DIR/other-cwd"
 RC=0
 OUT="$(cd "$WORK_DIR/other-cwd" && printf '%s' "$(payload Write locales/en.json)" | CLAUDE_PROJECT_DIR="$P" node "$GUARD" 2>"$WORK_DIR/err.txt")" || RC=$?
-assert_eq "F1 CLAUDE_PROJECT_DIR is the root, not the process working directory" "0" "$RC"
+assert_eq "F1 a payload without a cwd falls back to CLAUDE_PROJECT_DIR, not the process working directory" "0" "$RC"
 RC=0
 OUT="$(cd "$WORK_DIR/other-cwd" && printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"locales/en.json"}}' "$P" | env -u CLAUDE_PROJECT_DIR node "$GUARD" 2>"$WORK_DIR/err.txt")" || RC=$?
-assert_eq "F2 without it the cwd of the payload is the root" "0" "$RC"
+assert_eq "F2 the payload cwd is the root when it has no .git ancestor (the cwd itself), with no CLAUDE_PROJECT_DIR" "0" "$RC"
 RC=0
 OUT="$(cd "$WORK_DIR/other-cwd" && printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"locales/en.json"}}' "$WORK_DIR/other-cwd" | env -u CLAUDE_PROJECT_DIR node "$GUARD" 2>"$WORK_DIR/err.txt")" || RC=$?
 assert_eq "F3 a root with no translator config refuses" "2" "$RC"
+
+# ---- H: a role dispatched into a linked worktree (CLAUDE_PROJECT_DIR is the MAIN checkout) ----------------
+# The root is the top of the git working tree holding the payload cwd (a .git directory or file), not CLAUDE_PROJECT_DIR.
+new_project h "$GLOSSARY_CFG" NONE
+MAIN="$P"
+WT="$WORK_DIR/linked-wt"
+git_t() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+git_t -C "$MAIN" init -q
+git_t -C "$MAIN" add -A
+git_t -C "$MAIN" commit -q -m init
+git_t -C "$MAIN" worktree add -q "$WT" -b wt-branch
+mkdir -p "$WT/locales/de"
+# guard_in <cwd> <path>: the main checkout is CLAUDE_PROJECT_DIR; the payload cwd is <cwd>.
+guard_in() {
+  RC=0
+  OUT="$(printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"%s"}}' "$1" "$2" | CLAUDE_PROJECT_DIR="$MAIN" node "$GUARD" 2>"$WORK_DIR/err.txt")" || RC=$?
+  ERR="$(cat "$WORK_DIR/err.txt")"
+}
+guard_in "$WT" "$WT/locales/en.json"
+assert_eq "UI-TRN-25 H1 the locale directory of the worktree is allowed" "0" "$RC"
+guard_in "$WT" "locales/en.json"
+assert_eq "UI-TRN-25 H2 a relative path resolves against the worktree top" "0" "$RC"
+guard_in "$WT/locales/de" "$WT/docs/glossary.csv"
+assert_eq "UI-TRN-25 H3 cwd in a subdirectory still roots at the worktree top" "0" "$RC"
+guard_in "$WT" "$WT/src/app.ts"
+assert_eq "UI-TRN-25 H4 outside the allowed area of the worktree is refused" "2" "$RC"
+guard_in "$WT" "$MAIN/locales/en.json"
+assert_eq "UI-TRN-25 H5 the locale directory of the main checkout is refused" "2" "$RC"
+guard_in "$WT/locales" "$MAIN/locales/en.json"
+assert_eq "UI-TRN-25 H6 the root is never derived from the target" "2" "$RC"
 
 # ---- G: case --------------------------------------------------------------------------------------------
 # Whether the file system under the scratch directory is case-insensitive is measured, not assumed.

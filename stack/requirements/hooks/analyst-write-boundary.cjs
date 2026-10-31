@@ -114,6 +114,21 @@ function judge(root, target, platform) {
   return `**Blocked: \`${target}\` is outside the Analyst's write boundary.** The Analyst writes only the requirements package, \`${pkg}/\`. The lock (\`${lock}\`) is written by \`docs-facts.cjs accept\`, never by a file-writing tool; implementation facts are the Tech-Writer's, and code and tests belong to other roles. Ask the Architect when this file needs a change.`;
 }
 
+// The project root is the checkout the role works in: the nearest ancestor of the payload cwd (the cwd itself included)
+// that holds a `.git` entry (a directory in the main checkout, a file in a linked worktree). CLAUDE_PROJECT_DIR is the
+// MAIN checkout for a role dispatched into a worktree, so it is no root there; it is only the fallback when the payload
+// has no usable cwd. Never derived from the write target: a worktree role writing into the main checkout stays refused.
+function projectRoot(cwd) {
+  if (typeof cwd !== 'string' || cwd === '') return process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const start = path.resolve(cwd);
+  for (let dir = start; ; ) {
+    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) return start; // no .git ancestor: the cwd itself; a missing config then fails closed
+    dir = up;
+  }
+}
+
 function main() {
   let input;
   try {
@@ -127,7 +142,7 @@ function main() {
   const target = [ti.file_path, ti.notebook_path].find((p) => typeof p === 'string' && p !== '');
   if (target === undefined) return emit('allow');
 
-  const root = process.env.CLAUDE_PROJECT_DIR || (typeof input.cwd === 'string' && input.cwd !== '' ? input.cwd : process.cwd());
+  const root = projectRoot(input.cwd);
   let refusal;
   try {
     refusal = judge(root, target);
