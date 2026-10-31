@@ -7,7 +7,8 @@
 # Every case builds a small fixture repository under a scratch directory and runs the REAL script
 # against it with --root. The base-vs-head comparison runs in scratch git repositories (identity given
 # inline per commit, nothing written to any git config). The CI variable is forced for every run, so
-# a CI job running this file cannot change a case: CI= is "not in a CI job", CI=1 is "in a CI job".
+# a CI job running this file cannot change a case: CI= is "not in a CI job", CI=1 is "in a CI job"; a
+# merge-request pipeline is CI=1 plus CI_MERGE_REQUEST_DIFF_BASE_SHA (the function mrpipe).
 #
 # Lives at the repository ROOT, outside every vendored layer. Runs the WORKING-TREE copy of the
 # script (DOCS_FACTS_SCRIPT overrides the path, used to prove each red assertion fails on an unfixed
@@ -27,9 +28,9 @@
 #   REQ-BASE-6 - a baseline entry that the base baseline lacks fails check
 #   REQ-BASE-7 - a file outside the baseline is never exempt
 #   REQ-BASE-8 - the using section states the adoption flow
-#   REQ-BASE-9 - a base that cannot be read fails the comparison closed in a CI job
+#   REQ-BASE-9 - a base that cannot be read fails the comparison closed in a merge-request pipeline
 #   REQ-BASE-10 - the using section states the CI setup of the base comparison
-#   REQ-BASE-11 - the base ref of the comparison is the target branch in a merge-request pipeline
+#   REQ-BASE-11 - the base commit of the comparison in a merge-request pipeline is the diff base of the merge request
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -57,6 +58,7 @@ OUT=""
 RC=0
 CIV=""
 MRT=""
+MRB=""
 BL=".claude/req-baseline.json"
 
 fail() {
@@ -85,8 +87,9 @@ assert_eq() { # name expected actual
 }
 
 # CIV is the value of the CI variable for the run: empty = outside a CI job. MRT is the target branch of a
-# merge-request pipeline (CI_MERGE_REQUEST_TARGET_BRANCH_NAME), forced for every run for the same reason.
-run() { OUT="$(env CI="$CIV" CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$MRT" node "$SCRIPT" --root "$D" "$@" 2>&1)" && RC=0 || RC=$?; }
+# merge-request pipeline (CI_MERGE_REQUEST_TARGET_BRANCH_NAME, which the check no longer reads) and MRB the diff
+# base of the merge request (CI_MERGE_REQUEST_DIFF_BASE_SHA); all forced for every run for the same reason.
+run() { OUT="$(env CI="$CIV" CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$MRT" CI_MERGE_REQUEST_DIFF_BASE_SHA="$MRB" node "$SCRIPT" --root "$D" "$@" 2>&1)" && RC=0 || RC=$?; }
 expect_red() { # name needle
   run check
   assert_rc "$1 (red)" 1
@@ -157,6 +160,7 @@ fresh() {
   D="$WORK_DIR/case$N"
   CIV=""
   MRT=""
+  MRB=""
   mkdir -p "$D/docs/req" "$D/tests" "$D/.claude"
   cfg_with_baseline
   write_req
@@ -176,6 +180,8 @@ gitc() { # args: git inside $D with an inline identity (no git config is written
   GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
     git -C "$D" "$@" >/dev/null 2>&1
 }
+# mrpipe: a merge-request pipeline whose diff base is the tip of the branch `base` (where `head` forked)
+mrpipe() { CIV=1; MRB="$(git -C "$D" rev-parse base)"; }
 # repo: commit the current tree on the branch `base` (the baseRef of the fixture), then continue on `head`
 repo() {
   gitc init -q
@@ -362,24 +368,38 @@ repo
 cfg_with_baseline
 run baseline
 run init
-CIV=1
+mrpipe
 expect_green "recording commit in a CI job"
 assert_not_contains "recording is not a skip" "did not run"
 CIV=""
 expect_green "recording commit outside a CI job"
 assert_not_contains "recording outside CI is not a skip" "did not run"
-# in a CI job an unresolvable merge base fails naming baseRef; outside it the comparison is skipped
+# outside CI an unresolvable merge base of baseRef skips the comparison with one line
 setconfig "{ \"testPaths\": [\"tests\"], \"baseRef\": \"origin/nowhere\", \"requirements\": { \"path\": \"docs/req\", \"baseline\": \"$BL\" } }"
-CIV=1
-run check
-assert_rc "CI: an unresolvable merge base fails" 1
-assert_contains "CI: the failure names baseRef" "baseRef is \"origin/nowhere\""
-assert_contains "CI: the failure says history has to be fetched" "fetch enough history"
 CIV=""
 run check
 assert_rc "outside CI: an unresolvable merge base is skipped" 0
 assert_contains "outside CI: one line says the comparison did not run" "baseline: comparison with the base did not run"
 assert_contains "outside CI: the skip line names baseRef" "baseRef is \"origin/nowhere\""
+# REQ-BASE-9: in a merge-request pipeline a diff base that is not in the clone fails naming the variable
+CIV=1
+MRB=0123456789abcdef0123456789abcdef01234567
+run check
+assert_rc "MR pipeline: a base commit absent from the clone fails" 1
+assert_contains "MR pipeline: the failure names the variable" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
+assert_contains "MR pipeline: the failure says history has to be fetched" "fetch enough history"
+assert_not_contains "MR pipeline: baseRef is not named as the base" "baseRef is"
+MRB="--all"
+run check
+assert_rc "MR pipeline: a value that is no object name fails" 1
+assert_contains "MR pipeline: the bad value failure names the variable" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
+# REQ-BASE-11: in any other CI job nothing names a base, so the comparison does not run and does not fail
+MRB=""
+run check
+assert_rc "CI without the diff base variable: not a failure" 0
+assert_contains "CI without the diff base variable: one line says it did not run" "baseline: comparison with the base did not run"
+assert_contains "CI without the diff base variable: the line names the variable" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
+assert_eq "CI without the diff base variable: exactly one such line" "1" "$(printf '%s\n' "$OUT" | grep -c 'comparison with the base did not run')"
 CIV=""
 # a directory that is no git repository at all behaves the same
 fresh
@@ -388,6 +408,7 @@ write_old old1.md OLD-1
 write_baseline docs/old1.md
 run init
 CIV=1
+MRB=0123456789abcdef0123456789abcdef01234567
 expect_red "CI: no repository fails" "fetch enough history"
 CIV=""
 expect_green "outside CI: no repository is skipped"
@@ -400,8 +421,8 @@ printf 'not json' > "$D/$BL"
 repo
 write_baseline docs/old1.md
 run init
-CIV=1
-expect_red "CI: an unreadable base baseline fails" "baseRef is \"base\""
+mrpipe
+expect_red "CI: an unreadable base baseline fails" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
 assert_contains "CI: the unreadable base failure says history" "fetch enough history"
 CIV=""
 expect_green "outside CI: an unreadable base baseline is skipped"
@@ -415,7 +436,7 @@ repo
 write_old old2.md OLD-2
 write_baseline docs/old1.md docs/old2.md
 run init
-CIV=1
+mrpipe
 expect_red "CI: a growing baseline fails" "baseline entry docs/old2.md is not in the baseline"
 
 # the rename-and-re-record attack: one change moves the configured path, deletes the old file and
@@ -436,7 +457,7 @@ write_baseline docs/old1.md docs/new1.md
 run init
 expect_red "renamed baseline with a new entry" "baseline entry docs/new1.md is not in the baseline $OLD_BL at the base"
 assert_not_contains "the entry the base has is not named" "baseline entry docs/old1.md is not"
-CIV=1
+mrpipe
 expect_red "CI: renamed baseline with a new entry" "baseline entry docs/new1.md is not in the baseline $OLD_BL at the base"
 CIV=""
 rm -f "$D/docs/new1.md"
@@ -452,7 +473,7 @@ repo
 run baseline
 run init
 expect_red "a baseline file the base config names but the base lacks" "baseline entry docs/old1.md is not in the baseline $BL at the base"
-CIV=1
+mrpipe
 expect_red "CI: a baseline file the base config names but the base lacks" "baseline entry docs/old1.md is not in the baseline"
 CIV=""
 # a base without a config file is the recording
@@ -464,7 +485,7 @@ repo
 cfg_with_baseline
 run baseline
 run init
-CIV=1
+mrpipe
 expect_green "CI: a base without a config file is the recording"
 assert_not_contains "no config at the base is not a skip" "did not run"
 CIV=""
@@ -477,8 +498,8 @@ repo
 cfg_with_baseline
 run baseline
 run init
-CIV=1
-expect_red "CI: an unparsable base config fails" "baseRef is \"base\""
+mrpipe
+expect_red "CI: an unparsable base config fails" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
 assert_contains "CI: the unparsable base config failure says history" "fetch enough history"
 CIV=""
 expect_green "outside CI: an unparsable base config is skipped"
@@ -492,52 +513,160 @@ repo
 cfg_with_baseline
 run baseline
 run init
-CIV=1
-expect_red "CI: an unusable baseline path in the base config fails" "baseRef is \"base\""
+mrpipe
+expect_red "CI: an unusable baseline path in the base config fails" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
 CIV=""
 expect_green "outside CI: an unusable baseline path in the base config is skipped"
 
-# REQ-BASE-11: in a merge-request pipeline the base is origin/<target branch>, whatever baseRef says. The head
-# config sets baseRef to HEAD (the merge request neutralising its own comparison) and adds a baseline entry.
+# REQ-BASE-11: in a merge-request pipeline the base is the commit in CI_MERGE_REQUEST_DIFF_BASE_SHA, whatever baseRef
+# or the target branch variable say. The head config sets baseRef to HEAD (the merge request neutralising its own
+# comparison) and adds a baseline entry.
 fresh
 write_linked impl.md IM-1
 write_old old1.md OLD-1
 write_baseline docs/old1.md
 run init
 repo
-gitc update-ref refs/remotes/origin/main base
 write_old old2.md OLD-2
 write_baseline docs/old1.md docs/old2.md
 setconfig "{ \"testPaths\": [\"tests\"], \"baseRef\": \"HEAD\", \"requirements\": { \"path\": \"docs/req\", \"baseline\": \"$BL\" } }"
 run init
 gitc add -A
 gitc commit -q -m "head grows the baseline and sets baseRef to HEAD"
+BASE_SHA="$(git -C "$D" rev-parse base)"
 CIV=1
-expect_green "CI outside a merge-request pipeline: baseRef HEAD compares the head with itself"
+MRB=""
+expect_green "CI outside a merge-request pipeline: nothing is compared"
+assert_contains "CI outside a merge-request pipeline: one line says so" "baseline: comparison with the base did not run"
+mrpipe
+expect_red "MR pipeline: the diff base is the base although baseRef is HEAD" "baseline entry docs/old2.md is not in the baseline $BL at the base of \"$BASE_SHA\""
+# the target branch variable is not read: a ref of that name pointing at HEAD changes nothing
+gitc update-ref refs/remotes/origin/main HEAD
 MRT=main
-expect_red "MR pipeline: the target branch is the base although baseRef is HEAD" "baseline entry docs/old2.md is not in the baseline $BL at the base of \"origin/main\""
-CIV=""
-expect_green "outside a CI job the target branch variable is not read"
-assert_not_contains "outside a CI job there is no failure line" "origin/main"
-# a tag named origin/<target> on the head must not shadow the remote-tracking ref (the full ref name is used)
-gitc tag origin/main HEAD
-CIV=1
-MRT=main
-expect_red "MR pipeline: a tag origin/<target> on HEAD does not move the base" "baseline entry docs/old2.md is not in the baseline $BL at the base of \"origin/main\""
-CIV=""
+expect_red "MR pipeline: the target branch variable is not read" "baseline entry docs/old2.md is not in the baseline $BL at the base of \"$BASE_SHA\""
 MRT=""
-setconfig "{ \"testPaths\": [\"tests\"], \"baseRef\": \"base\", \"requirements\": { \"path\": \"docs/req\", \"baseline\": \"$BL\" } }"
-CIV=1
-expect_red "CI without the target branch variable: baseRef is used" "baseline entry docs/old2.md is not in the baseline $BL at the base of \"base\""
-# an unresolvable origin/<target> in a merge-request pipeline fails naming it
-MRT=nowhere
-run check
-assert_rc "MR pipeline: an unresolvable target branch fails" 1
-assert_contains "MR pipeline: the failure names the ref" "is \"origin/nowhere\""
-assert_contains "MR pipeline: the failure says history has to be fetched" "fetch enough history"
-assert_not_contains "MR pipeline: baseRef is not named as the base" "baseRef is"
+# an abbreviated diff base resolves as well
+MRB="$(printf '%s' "$BASE_SHA" | cut -c1-12)"
+expect_red "MR pipeline: an abbreviated diff base" "baseline entry docs/old2.md is not in the baseline"
 CIV=""
+expect_green "outside a CI job the diff base variable is not read"
+assert_not_contains "outside a CI job there is no failure line" "$BASE_SHA"
+CIV=""
+MRB=""
 MRT=""
+
+# the vendored job (stack/docs/ci/docs-facts.yml) on a SHALLOW clone: its script steps after the `apk` line run
+# against a fixture clone made with depth 1, with `apk` and `git` replaced by logging shims (the test host is
+# no alpine), HOME in the scratch directory (`git config --global` writes there) and the CI variables of a
+# merge-request pipeline. The checker is copied into the clone where the job's own line expects it.
+FRAGMENT="$REPO_ROOT/stack/docs/ci/docs-facts.yml"
+[ -f "$FRAGMENT" ] || { echo "ERROR: CI fragment not found at $FRAGMENT" >&2; exit 1; }
+REAL_GIT="$(command -v git)"
+SHIM="$WORK_DIR/shim"
+mkdir -p "$SHIM" "$WORK_DIR/home"
+printf '#!/bin/sh\necho "$*" >> "$SHIM_APK_LOG"\n' > "$SHIM/apk"
+printf '#!/bin/sh\necho "$*" >> "$SHIM_GIT_LOG"\nexec "%s" "$@"\n' "$REAL_GIT" > "$SHIM/git"
+chmod +x "$SHIM/apk" "$SHIM/git"
+# script items of the job: the block scalar after the apk line is item 2 (indent 6), the check line item 3
+STEPS_BLOCK="$WORK_DIR/steps-block.sh"
+STEPS_CHECK="$WORK_DIR/steps-check.sh"
+awk '/^  script:/ {s=1; next} s && /^    - \|/ {b=1; next} s && /^    - / {b=0} b {sub(/^      /, ""); print}' "$FRAGMENT" > "$STEPS_BLOCK"
+awk '/^  script:/ {s=1; next} s && /^    - node / {sub(/^    - /, ""); print}' "$FRAGMENT" > "$STEPS_CHECK"
+assert_eq "fragment: the block step was extracted" "1" "$([ -s "$STEPS_BLOCK" ] && echo 1 || echo 0)"
+assert_eq "fragment: the check step was extracted" "1" "$([ -s "$STEPS_CHECK" ] && echo 1 || echo 0)"
+APK_LOG="$WORK_DIR/apk.log"
+GIT_LOG="$WORK_DIR/git.log"
+# run_job <clone dir> <diff base or empty>: block step, then check step; sets OUT and RC
+run_job() {
+  : > "$APK_LOG"; : > "$GIT_LOG"
+  OUT="$(cd "$1" && env -u REQUIREMENTS_CHANGE_GATE -u DOCS_LINKED_REPOSITORIES PATH="$SHIM:$PATH" HOME="$WORK_DIR/home" SHIM_APK_LOG="$APK_LOG" SHIM_GIT_LOG="$GIT_LOG" \
+    CI=true CI_PROJECT_DIR="$1" CI_MERGE_REQUEST_TARGET_BRANCH_NAME=main CI_MERGE_REQUEST_DIFF_BASE_SHA="$2" \
+    sh -c "sh '$STEPS_BLOCK' && sh '$STEPS_CHECK'" 2>&1)" && RC=0 || RC=$?
+}
+# a source repository: base (the recorded baseline) -> feat-ok (an unrelated info fact) and base -> feat-grown (a baseline entry added)
+fresh
+write_linked impl.md IM-1
+write_old old1.md OLD-1
+write_baseline docs/old1.md
+run init
+gitc init -q
+gitc checkout -q -b base
+gitc add -A
+gitc commit -q -m base
+gitc checkout -q -b feat-ok
+write_info
+run init
+gitc add -A
+gitc commit -q -m "head: unrelated change"
+gitc checkout -q base
+gitc checkout -q -b feat-grown
+write_old old2.md OLD-2
+write_baseline docs/old1.md docs/old2.md
+run init
+gitc add -A
+gitc commit -q -m "grown: baseline entry added"
+SRC="$D"
+JOB_BASE="$(git -C "$SRC" rev-parse base)"
+shallow_clone() { # branch name -> prints the clone dir
+  C="$WORK_DIR/clone-$1"
+  rm -rf "$C"
+  "$REAL_GIT" clone -q --depth 1 --branch "$1" "file://$SRC" "$C" >/dev/null 2>&1
+  mkdir -p "$C/.claude/stack/docs/tooling"
+  cp "$SCRIPT" "$C/.claude/stack/docs/tooling/docs-facts.cjs"
+}
+shallow_clone feat-ok
+assert_eq "fixture: the clone is shallow" "true" "$(git -C "$C" rev-parse --is-shallow-repository)"
+assert_eq "fixture: the diff base is not in the shallow clone" "missing" "$(git -C "$C" cat-file -e "$JOB_BASE^{commit}" 2>/dev/null && echo present || echo missing)"
+run_job "$C" "$JOB_BASE"
+assert_rc "job (a): a shallow clone with a baseline is green" 0
+assert_contains "job (a): green ok line" "OK:"
+OUT="$(cat "$APK_LOG")"; assert_contains "job (a): git is installed" "add --no-cache git"
+OUT="$(cat "$GIT_LOG")"; assert_contains "job (a): the checkout is a safe directory" "config --global --add safe.directory"
+assert_eq "job (a): the clone is complete afterwards" "false" "$(git -C "$C" rev-parse --is-shallow-repository)"
+run_job "$C" "$JOB_BASE"
+assert_rc "job (a): a complete clone is not an error" 0
+shallow_clone feat-grown
+run_job "$C" "$JOB_BASE"
+assert_rc "job (a): a grown baseline entry is red" 1
+assert_contains "job (a): the grown entry is named" "baseline entry docs/old2.md is not in the baseline $BL at the base of"
+# (b) the diff base names a commit the clone does not have, whatever the unshallowing did
+shallow_clone feat-ok
+run_job "$C" "0123456789abcdef0123456789abcdef01234567"
+assert_rc "job (b): a diff base absent from the clone is red" 1
+assert_contains "job (b): the variable is named" "CI_MERGE_REQUEST_DIFF_BASE_SHA"
+assert_contains "job (b): history has to be fetched" "fetch enough history"
+# (c) a CI job that is no merge-request pipeline: green, one note line
+shallow_clone feat-ok
+run_job "$C" ""
+assert_rc "job (c): CI without the diff base is green" 0
+assert_eq "job (c): exactly one note line" "1" "$(printf '%s\n' "$OUT" | grep -c 'comparison with the base did not run')"
+assert_eq "job (c): no git is invoked" "" "$(cat "$GIT_LOG")"
+assert_eq "job (c): no apk add is run beyond the interpreter" "" "$(cat "$APK_LOG")"
+assert_eq "job (c): the clone stays shallow" "true" "$(git -C "$C" rev-parse --is-shallow-repository)"
+# (d) no requirements.baseline: the steps run no git and install no git
+shallow_clone feat-ok
+cat > "$C/.claude/docs-facts.json" <<'EOF'
+{ "testPaths": ["tests"], "baseRef": "base", "requirements": { "path": "docs/req" } }
+EOF
+rm -f "$C/$BL"
+: > "$APK_LOG"; : > "$GIT_LOG"
+OUT="$(cd "$C" && env -u REQUIREMENTS_CHANGE_GATE -u DOCS_LINKED_REPOSITORIES PATH="$SHIM:$PATH" HOME="$WORK_DIR/home" SHIM_APK_LOG="$APK_LOG" SHIM_GIT_LOG="$GIT_LOG" CI=true CI_PROJECT_DIR="$C" \
+  sh "$STEPS_BLOCK" 2>&1)" && RC=0 || RC=$?
+assert_rc "job (d): the block step without the key succeeds" 0
+assert_eq "job (d): no git is invoked" "" "$(cat "$GIT_LOG")"
+assert_eq "job (d): no apk add is run" "" "$(cat "$APK_LOG")"
+assert_eq "job (d): the clone stays shallow" "true" "$(git -C "$C" rev-parse --is-shallow-repository)"
+# the same with the key absent because the config file is absent
+rm -f "$C/.claude/docs-facts.json"
+OUT="$(cd "$C" && env -u REQUIREMENTS_CHANGE_GATE -u DOCS_LINKED_REPOSITORIES PATH="$SHIM:$PATH" HOME="$WORK_DIR/home" SHIM_APK_LOG="$APK_LOG" SHIM_GIT_LOG="$GIT_LOG" CI=true CI_PROJECT_DIR="$C" \
+  sh "$STEPS_BLOCK" 2>&1)" && RC=0 || RC=$?
+assert_rc "job (d): no config file succeeds too" 0
+assert_eq "job (d): no config file, no git" "" "$(cat "$GIT_LOG")"
+assert_eq "job (d): no config file, no apk add" "" "$(cat "$APK_LOG")"
+CIV=""
+MRB=""
+MRT=""
+
 
 # ================================================================ REQ-BASE-7 never exempt outside the baseline
 adopted
@@ -570,11 +699,14 @@ assert_contains "using section: requirements for new features" "requirements are
 assert_contains "using section: a touched file gets implements and the entry is removed" "When a Task touches a listed file, the file gets an \`implements:\` line and its entry is removed"
 assert_contains "using section: old areas may be linked on purpose" "a Task may also link old areas on purpose"
 assert_contains "using section: nothing requires the whole corpus" "nothing requires requirements for the whole existing corpus"
-assert_contains "using section: the merge-request base is origin/<target branch>" "the base ref is \`origin/<target branch>\`"
-assert_contains "using section: baseRef is not used there" "the \`baseRef\` setting is not used"
-assert_contains "using section: elsewhere baseRef is set to a fetched ref" "set \`baseRef\` to a ref the job has fetched"
-assert_contains "using section: the target branch is fetched with enough history" "with enough history for the merge base"
-assert_contains "using section: without it check fails in CI by design" "Without it \`check\` fails in a CI job by design"
+assert_contains "using section: the vendored job resolves the base itself" "The vendored job resolves the base of the comparison itself"
+assert_contains "using section: the merge-request base is the diff base variable" "that commit is the one in \`CI_MERGE_REQUEST_DIFF_BASE_SHA\`"
+assert_contains "using section: baseRef is not used there" "the \`baseRef\` setting is not used there"
+assert_contains "using section: only with the key the job installs git and deepens the history" "in a merge-request pipeline and only when \`requirements.baseline\` is set, installs git and makes the history deep enough"
+assert_contains "using section: the repository fetches nothing and sets no baseRef" "it fetches no branch and sets no \`baseRef\` for the job"
+assert_contains "using section: without the key no git and no fetch" "Without the key, and in any other pipeline, the job installs no git and fetches nothing"
+assert_contains "using section: elsewhere the comparison does not run" "In any other pipeline the comparison does not run"
+assert_not_contains "using section: no fetch of the target branch is asked for" "fetch the target branch"
 assert_contains "using section: a new file is never added" "a new file without \`implements\` is never added to the list"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
@@ -582,4 +714,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "FAILED: $FAIL_COUNT of $CASES assertions" >&2
   exit 1
 fi
-echo "OK: requirements adoption baseline - config key, recording command, format and lock, exemption and count, stale entries, base comparison (CI fail-closed and skip), no exemption outside the baseline, adoption text ($CASES assertions)"
+echo "OK: requirements adoption baseline - config key, recording command, format and lock, exemption and count, stale entries, base comparison (merge-request diff base fail-closed, other CI jobs and outside CI skipped, the vendored job on a shallow clone), no exemption outside the baseline, adoption text ($CASES assertions)"

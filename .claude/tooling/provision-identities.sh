@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.20.1 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core identity provisioning — the symmetric counterpart of
 # provision-tracker.sh: instead of the label taxonomy, this creates the

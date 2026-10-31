@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/user-label-guard.cjs — the SINGLE canonical source of
  * structural-family membership for the whole label-mutating/creating tool

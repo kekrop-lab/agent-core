@@ -42,18 +42,18 @@ The entry is removed by editing the file; removing an entry is the only change o
 - **kind:** req
 - **depends:** REQ-BASE-3, REQ-BASE-11
 
-`check` reads `.claude/docs-facts.json` at the merge base of the base ref (REQ-BASE-11) and `HEAD`.
+`check` reads `.claude/docs-facts.json` at the base commit of the comparison (REQ-BASE-11).
 When that config names `requirements.baseline`, the head baseline is compared with the file at the path the base config names, not the head path; a missing file there is an empty baseline, so every head entry is growth. `check` fails naming each entry that the base lacks.
 Changing the configured path therefore never resets the baseline.
 Nothing is compared only when the base config has no `requirements.baseline` key, or no config file: that is the commit that records the baseline.
 The comparison reads git only and calls no tracker.
 
-### REQ-BASE-9 — A base that cannot be read fails the comparison closed in a CI job
+### REQ-BASE-9 — A base that cannot be read fails the comparison closed in a merge-request pipeline
 - **kind:** req
 - **depends:** REQ-BASE-6, REQ-BASE-11
 
-In a CI job (the environment variable `CI` is set and not empty), a merge base that cannot be resolved, a config at the base that cannot be read or parsed, or a baseline file at the base path that cannot be read fails `check`, and the message names the base ref of REQ-BASE-11 and says that enough history has to be fetched.
-Outside a CI job the comparison is skipped in those cases and `check` prints one line saying it did not run.
+In a CI job of a merge-request pipeline (REQ-BASE-11), a base commit that is not in the clone, a config at the base that cannot be read or parsed, or a baseline file at the base path that cannot be read fails `check`; when the commit is not in the clone, the message names the variable `CI_MERGE_REQUEST_DIFF_BASE_SHA` and says that enough history has to be fetched.
+Outside a merge-request pipeline the comparison is skipped in those cases and `check` prints one line saying it did not run; that line is not a failure.
 A base that is resolved and has no config file, or a config without the key, is not a read failure (REQ-BASE-6).
 
 ### REQ-BASE-7 — A file outside the baseline is never exempt
@@ -75,15 +75,15 @@ Nothing requires requirements for the whole existing corpus, and a new file with
 - **kind:** req
 - **depends:** REQ-LAY-8, REQ-BASE-9, REQ-BASE-11
 
-The section for a repository that implements requirements states that the job that runs `check` has to resolve the base ref (REQ-BASE-11).
-In a merge-request pipeline the consumer fetches the target branch as `origin/<target branch>` with enough history for the merge base; its `baseRef` setting is not used there.
-In any other pipeline the consumer sets `baseRef` to a ref the job has fetched.
-Without it `check` fails in a CI job by design (REQ-BASE-9).
+The section for a repository that implements requirements states that the vendored `docs-facts-check` job resolves the base of the comparison itself when `requirements.baseline` is set (REQ-BASE-11): only then it installs git and makes the history deep enough for the base commit.
+The consumer configures nothing for CI: it fetches no branch and sets no `baseRef` for the job.
+Without the key the job installs no git and fetches nothing.
 
-### REQ-BASE-11 — The base ref of the comparison is the target branch in a merge-request pipeline
+### REQ-BASE-11 — The base commit of the comparison in a merge-request pipeline is the diff base of the merge request
 - **kind:** req
 - **depends:** REQ-BASE-3
 
-In a CI job (the environment variable `CI` is set and not empty) of a merge-request pipeline, where `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` is set and not empty, the base ref is `origin/<that value>`, and the `baseRef` key of the config is not read for the comparison, so a merge request cannot move its own base.
-In any other run the base ref is `baseRef`, the version `impact` uses.
-In a merge-request pipeline whose base ref cannot be resolved, `check` fails naming that ref, like any base that cannot be read in a CI job.
+In a CI job (the environment variable `CI` is set and not empty) where `CI_MERGE_REQUEST_DIFF_BASE_SHA` is set and not empty (a merge-request pipeline), the base commit of the comparison is that commit itself: no merge base with a target-branch ref is computed, and the `baseRef` key of the config is not read for the comparison, so a merge request cannot move its own base.
+When that commit is not in the clone, `check` fails naming the variable and saying that enough history has to be fetched.
+In any other CI job (no such variable) the comparison does not run: `check` prints one line saying it did not run and does not fail.
+Outside a CI job the base commit is the merge base of `baseRef` and `HEAD`, the version `impact` uses; when it cannot be resolved the comparison is skipped with one printed line.

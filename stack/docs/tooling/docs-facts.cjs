@@ -1487,36 +1487,46 @@ function implementsNameLines(model, lock) {
 }
 
 // Shrink-only comparison: the head baseline against the baseline the BASE names. The path is read from
-// the config at the merge base of the base ref and HEAD, never taken from the
-// head config: a head that moves the configured path would otherwise find no file at the new path
-// and look like the recording. Returns {problems, notes}. Nothing is compared when the base config
-// is absent or has no requirements.baseline key (that commit records the baseline); a named file
-// that is absent at the base is an empty baseline, so every head entry is growth. An unresolvable
-// merge base, an unreadable or unparsable base config or an unreadable base baseline fails in a CI
-// job (CI set and not empty) and is skipped with one note elsewhere, so a shallow clone cannot make
-// the comparison silently pass in the one place that enforces it.
+// the config at the base commit, never taken from the head config: a head that moves the configured
+// path would otherwise find no file at the new path and look like the recording. Returns
+// {problems, notes}. Nothing is compared when the base config is absent or has no requirements.baseline
+// key (that commit records the baseline); a named file that is absent at the base is an empty baseline,
+// so every head entry is growth.
+// The base commit: in a merge-request pipeline (CI set and CI_MERGE_REQUEST_DIFF_BASE_SHA set, both not
+// empty) that commit itself, so no target-branch ref has to be fetched and the config's baseRef is not
+// read (the config is the merge request's own text, so it could otherwise move its own base). Any other
+// CI job does not compare: nothing names a base there, and a failure the consumer cannot fix in a
+// vendored job would only make the pipeline red. Outside CI it is the merge base of baseRef and HEAD,
+// as for impact. In a merge-request pipeline an unresolvable base, an unreadable or unparsable base
+// config or an unreadable base baseline fails, so a shallow clone cannot make the comparison silently
+// pass in the one place that enforces it; elsewhere it is skipped with one note.
 function compareBaselineWithBase(root, cfg, baseline, env) {
   const problems = [];
   const notes = [];
   const inCi = inCiJob(env);
-  // In a merge-request pipeline the base is the target branch, never the config's baseRef: the head
-  // config is the merge request's own text, so a merge request could otherwise set baseRef to HEAD
-  // and compare the baseline with itself.
-  const target = inCi && env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ? env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME : '';
-  // The git argument is the full remote-tracking ref: a short name `origin/<target>` resolves a tag or a
-  // local branch of that name first, so a merge request that pushes such a tag on its head would compare
-  // the head with itself. Messages show the readable short form.
-  const baseRef = target ? `origin/${target}` : cfg.baseRef;
-  const gitRef = target ? `refs/remotes/origin/${target}` : cfg.baseRef;
-  const refLabel = target ? 'the base ref (the merge-request target branch)' : 'baseRef';
+  const diffBase = inCi && env.CI_MERGE_REQUEST_DIFF_BASE_SHA ? env.CI_MERGE_REQUEST_DIFF_BASE_SHA : '';
+  if (inCi && !diffBase) {
+    notes.push('baseline: comparison with the base did not run (this CI job is not a merge-request pipeline, so CI_MERGE_REQUEST_DIFF_BASE_SHA is not set and nothing names the base)');
+    return { problems, notes };
+  }
+  const baseRef = diffBase || cfg.baseRef;
+  const refLabel = diffBase ? 'the base commit (CI_MERGE_REQUEST_DIFF_BASE_SHA)' : 'baseRef';
   const cannot = (why) => {
-    if (inCi) problems.push(`requirements.baseline: cannot compare with the base: ${why}; ${refLabel} is ${JSON.stringify(baseRef)}, so fetch enough history for it to be reachable`);
+    if (diffBase) problems.push(`requirements.baseline: cannot compare with the base: ${why}; ${refLabel} is ${JSON.stringify(baseRef)}, so fetch enough history for it to be in the clone`);
     else notes.push(`baseline: comparison with the base did not run (${why}; ${refLabel} is ${JSON.stringify(baseRef)})`);
     return { problems, notes };
   };
-  const mb = git(root, ['merge-base', gitRef, 'HEAD']);
-  const rev = mb && mb.trim() ? mb.trim() : null;
-  if (!rev) return cannot('no merge base of the base ref and HEAD could be resolved');
+  let rev = null;
+  if (diffBase) {
+    // Only a hex object name is passed to git, so the value can never be read as an option.
+    const out = /^[0-9a-f]{7,64}$/i.test(diffBase) ? git(root, ['rev-parse', '--verify', '--quiet', `${diffBase}^{commit}`]) : null;
+    rev = out && out.trim() ? out.trim() : null;
+    if (!rev) return cannot('the variable CI_MERGE_REQUEST_DIFF_BASE_SHA names a commit that is not in the clone');
+  } else {
+    const mb = git(root, ['merge-base', cfg.baseRef, 'HEAD']);
+    rev = mb && mb.trim() ? mb.trim() : null;
+    if (!rev) return cannot('no merge base of the base ref and HEAD could be resolved');
+  }
   const cfgListing = git(root, ['ls-tree', '-z', rev, '--', CONFIG_REL]);
   if (cfgListing === null) return cannot(`the tree of ${rev} could not be read`);
   if (cfgListing === '') return { problems, notes }; // no config at the base: this is the recording

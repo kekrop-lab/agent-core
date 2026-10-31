@@ -831,11 +831,11 @@ write_bl() { # entries... (sorted by the caller)
     printf ']\n}\n'; } > "$A/$BL"
 }
 acheck() { # name rc needle : check of A, in a CI job when CIV is set
-  OUT="$(env CI="${CIV:-}" DOCS_LINKED_REPOSITORIES=true CI_MERGE_REQUEST_TARGET_BRANCH_NAME="${MRT:-}" node "$SCRIPT" --root "$A" check 2>&1)" && RC=0 || RC=$?
+  OUT="$(env CI="${CIV:-}" DOCS_LINKED_REPOSITORIES=true CI_MERGE_REQUEST_TARGET_BRANCH_NAME="${MRT:-}" CI_MERGE_REQUEST_DIFF_BASE_SHA="${MRB:-}" node "$SCRIPT" --root "$A" check 2>&1)" && RC=0 || RC=$?
   assert_rc "$1" "$2"
   assert_contains "$1 (message)" "$3"
 }
-CIV=""; MRT=""
+CIV=""; MRT=""; MRB=""
 world
 write_a_config ", \"baseline\": \"$BL\""
 write_old_a old1.md OLD-1
@@ -874,15 +874,15 @@ git_in "$A" checkout -q -b head
 write_old_a old2.md OLD-2
 write_bl docs/old1.md docs/old2.md
 must "A init on head" "$A" init
-CIV=1
-acheck "REQ-XR-28: a baseline that grew against the base is red in a CI job" 1 "baseline entry docs/old2.md is not in the baseline $BL at the base of \"base\""
-CIV=""
+CIV=1; MRB="$(git -C "$A" rev-parse base)"
+acheck "REQ-XR-28: a baseline that grew against the base is red in a CI job" 1 "baseline entry docs/old2.md is not in the baseline $BL at the base of \"$MRB\""
+CIV=""; MRB=""
 write_bl docs/old1.md
 rm -f "$A/docs/old2.md"
 must "A init shrunk" "$A" init
-CIV=1
+CIV=1; MRB="$(git -C "$A" rev-parse base)"
 acheck "REQ-XR-28: an unchanged baseline passes the comparison" 0 "OK:"
-CIV=""
+CIV=""; MRB=""
 
 # ================================================================ REQ-XR-26 / REQ-XR-27 layer document
 section() { awk -v a="<!-- id: $1 -->" -v b="<!-- id: $2 -->" '$0 == a { on = 1; next } $0 == b { on = 0 } on' "$LAYER_DOC"; }
