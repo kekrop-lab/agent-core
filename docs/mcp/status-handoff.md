@@ -47,6 +47,12 @@ It posts the answer comment, then adds the label; the two are not one atomic req
 
 Architect-only and the one cross-project write. The target is named by full path (`targetPath`); labels are set only at creation and limited to `kind::`, `repo::*` and the target graph's own entry state.
 
+### MCP-STAT-18 — `sibling_issue_create` carries the requirement field into the filed Issue and checks its syntax only
+- **kind:** req
+- **depends:** MCP-STAT-7, MCP-POL-11, MCP-WI-20, MCP-WI-21, MCP-WI-24, REQ-LIFE-8
+
+The tool takes the same optional `requirements` list as `work_item_create` (MCP-WI-20) and writes the `kekrop-requirements/1` block into the filed Issue's English body, `[]` included. Only the syntax is validated (MCP-POL-11: a non-empty string per entry): the target's requirement corpus is not readable from the calling project, so the IDs are checked by the target's own `work_item_update` and `item_close` (MCP-WI-21, MCP-WI-24). An omitted `requirements` writes no block, which leaves the field absent in the target.
+
 ### MCP-STAT-8 — The sibling's `repo::*` label is read from its own committed `.mcp.json`, never inferred from its label listing
 - **kind:** req
 

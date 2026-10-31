@@ -85,7 +85,9 @@ const policy = require(path.join(toolsDir, '..', 'policy.cjs'));
 const ctxLib = require(path.join(toolsDir, '..', 'context.cjs'));
 // Task #702: the project config as the close tools read it (context.cjs's getProjectConfig); null = none declared.
 let currentConfig = null;
-ctxLib.getProjectConfig = () => currentConfig;
+// An Issue close reads the requirements layer at the default branch (MCP-WI-22), so the config always names one; this
+// stub serves no repository file, so the layer reads as off and an Issue closes as it always did.
+ctxLib.getProjectConfig = () => Object.assign({ defaultBranch: 'trunk' }, currentConfig || {});
 
 function textOf(res) {
   return res.content[0].text;

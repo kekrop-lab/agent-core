@@ -26,14 +26,14 @@
 #   REQ-XR-5 - a pinned requirement stamp that differs from the copy's is red
 #   REQ-XR-6 - a pinned requirement that is absent from the copy is red
 #   REQ-XR-7 - a test file that references a requirement of the copy is red
-#   REQ-XR-8 - the implementing repository does not check whether a requirement is implemented
+#   REQ-XR-8 - check of the implementing repository raises no debt line and no failure for a requirement that no file names
 #   REQ-XR-9 - the package lists its implementing repositories in requirements.implementers
 #   REQ-XR-10 - without implementers the package behaves as a local package
 #   REQ-XR-11 - a requirement names its implementing repositories in the item implemented-by
 #   REQ-XR-12 - an approved requirement names at least one implementing repository, a draft may name none
 #   REQ-XR-13 - the item implemented-by is outside the fingerprint, the stamp and the lock
 #   REQ-XR-14 - the requirements an implementing repository names are read from the requirementPins of its lock copy
-#   REQ-XR-15 - an approved requirement that an implementing repository named in implemented-by does not name is red
+#   REQ-XR-15 - an approved requirement that an implementing repository named in implemented-by does not name is a debt of check
 #   REQ-XR-16 - an approved requirement that a repository not named in implemented-by names is red
 #   REQ-XR-17 - a draft requirement is never red in the cross-repository coverage
 #   REQ-XR-18 - the package sees an implementing repository as of its committed lock copy
@@ -107,6 +107,15 @@ expect_green() { # name repo
   run "$2" check
   assert_rc "$1 (green)" 0
   assert_contains "$1 (green ok line)" "OK:"
+}
+# Green with the debt line of REQ-CHK-20 at the given count: an approved requirement that is not yet
+# named is no failure.
+expect_debt() { # name repo count
+  run "$2" check
+  assert_rc "$1 (green)" 0
+  assert_contains "$1 (green ok line)" "OK:"
+  assert_contains "$1 (debt line)" "approved, not implemented: $3"
+  assert_not_contains "$1 (no failure text)" "does not name it"
 }
 # setup step that must work; a failure is reported as a failed case instead of aborting the file
 must() { # name repo args...
@@ -250,10 +259,10 @@ cat > "$PKG/docs/req/r.md" <<'EOF'
 The user logs in.
 EOF
 run "$PKG" init
-expect_red "REQ-XR-10: the local rule applies (approved needs an implementation file)" "$PKG" "approved requirement RQ-1 is named by no implementation fact file"
+expect_debt "REQ-XR-10: the local rule applies (an approved requirement no file names is a debt, REQ-CHK-14)" "$PKG" 1
 write_impl "$PKG" PI-1 "implements: RQ-1"
 must "local init" "$PKG" init
-expect_green "REQ-XR-10: a local package with an implementation file is green" "$PKG"
+expect_debt "REQ-XR-10: a local package with an implementation file has no debt" "$PKG" 0
 
 world
 chk() { # name needle : package rewritten by the caller, then red
@@ -450,6 +459,7 @@ expect_green "REQ-XR-7: a test naming an own fact, a non-requirement fact of the
 rm -f "$B/docs/impl.md"
 must "B init without any implementation" "$B" init
 expect_green "REQ-XR-8: an approved requirement that no file names is no failure here" "$B"
+assert_not_contains "REQ-XR-8: and no debt line either, the copy carries no status" "approved, not implemented"
 
 # ================================================================ REQ-XR-14..18 coverage across repositories
 world
@@ -458,13 +468,21 @@ rm -f "$B/docs/impl.md"
 must "B init" "$B" init
 expect_green "REQ-XR-18: the package sees B as of its committed copy" "$PKG"
 sync_b
-expect_red "REQ-XR-15: an approved requirement that a named repository does not name" "$PKG" "approved requirement RQ-1 lists implementing repository app-b (grp/app-b) in implemented-by, but that repository does not name it"
-assert_not_contains "REQ-XR-15: the repository that does name it is not reported" "app-a (grp/app-a)"
+expect_debt "REQ-XR-15: an approved requirement that a named repository does not name is a debt, not a failure" "$PKG" 1
+assert_not_contains "REQ-XR-15: the debt names no repository" "app-a (grp/app-a)"
+# a requirement unnamed by two listed repositories still counts once (REQ-CHK-20)
+write_impl "$A" APA-1 "implements: RQ-2"
+must "A init without RQ-1" "$A" init
+sync_a
+expect_debt "REQ-CHK-20: unnamed by two repositories counts once" "$PKG" 1
+write_impl "$A" APA-1 "implements: RQ-1"
+must "A init with RQ-1 again" "$A" init
+sync_a
 write_impl "$B" APB-1 "implements: RQ-1"
 must "B init again" "$B" init
-expect_red "REQ-XR-18: still red until the copy is refreshed" "$PKG" "implementing repository app-b (grp/app-b)"
+expect_debt "REQ-XR-18: still a debt until the copy is refreshed" "$PKG" 1
 sync_b
-expect_green "REQ-XR-15: green once the refreshed copy names it" "$PKG"
+expect_debt "REQ-XR-15: no debt once the refreshed copy names it" "$PKG" 0
 # a requirement named in any file counts (REQ-XR-14)
 printf 'implements: RQ-1\n\n### APB-2 — Second part\n- **kind:** info\n\nAnother part.\n' > "$B/docs/second.md"
 write_impl "$B" APB-1 "implements: RQ-2"
@@ -481,7 +499,7 @@ must "pkg init back" "$PKG" init
 expect_green "REQ-XR-16: green with both listed" "$PKG"
 # a copy without requirementPins names nothing (REQ-XR-14)
 printf '{"version":1,"facts":{},"tests":{}}\n' > "$PKG/vendor/app-b.lock"
-expect_red "REQ-XR-14: a copy without requirementPins names nothing" "$PKG" "approved requirement RQ-1 lists implementing repository app-b"
+expect_debt "REQ-XR-14: a copy without requirementPins names nothing" "$PKG" 1
 sync_b
 # an implementer whose copy is missing is one error naming the copy, not a coverage error per requirement
 rm -f "$PKG/vendor/app-b.lock"
@@ -489,6 +507,7 @@ run "$PKG" check
 assert_rc "REQ-XR-14: a missing copy of an implementer" 1
 assert_contains "REQ-XR-14: names the copy" "vendor/app-b.lock: linked repository grp/app-b: lock copy is missing"
 assert_not_contains "REQ-XR-14: no coverage line from a copy that cannot be read" "does not name it"
+assert_not_contains "REQ-XR-14: and no debt counted from a copy that cannot be read" "approved, not implemented: 1"
 assert_not_contains "REQ-XR-14: no crash" "TypeError"
 sync_b
 # only implementer copies have their pins read (REQ-XR-14): a third linked repository naming RQ-1 is ignored
@@ -539,7 +558,7 @@ cat > "$PKG/.claude/docs-facts.json" <<'EOF'
 EOF
 write_pkg_req "The user logs in." "pkg, app-a, app-b"
 must "pkg init" "$PKG" init
-expect_red "REQ-XR-14: self is named only through the own implements lines" "$PKG" "approved requirement RQ-1 lists implementing repository pkg (this repository) in implemented-by"
+expect_debt "REQ-XR-14: self is named only through the own implements lines (otherwise a debt)" "$PKG" 1
 write_impl "$PKG" PI-1 "implements: RQ-1"
 must "pkg init with the own implementation" "$PKG" init
 expect_green "REQ-XR-12: the package may name itself" "$PKG"

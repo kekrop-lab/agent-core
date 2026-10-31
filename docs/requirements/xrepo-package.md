@@ -41,11 +41,11 @@ For an entry with `project`, the requirements it names are the IDs under any fil
 For the entry with `self`, they are the IDs on the `implements` lines of the package repository's own implementation fact files.
 A copy without `requirementPins` names nothing. Only the copies of `implementers` entries have their `requirementPins` read; for every other lock copy the key is tolerated and ignored.
 
-### REQ-XR-15 — An approved requirement that an implementing repository named in `implemented-by` does not name is red
+### REQ-XR-15 — An approved requirement that an implementing repository named in `implemented-by` does not name is a debt of `check`, not a failure
 - **kind:** req
-- **depends:** REQ-XR-14, REQ-XR-12, REQ-CHK-14
+- **depends:** REQ-XR-14, REQ-XR-12, REQ-CHK-14, REQ-CHK-20
 
-`check` of the package fails for each pair of an approved requirement and a name in its `implemented-by` whose repository does not name the requirement (REQ-XR-14). The message names the requirement and the implementing repository's name and project path.
+`check` of the package does not fail for an approved requirement with a name in its `implemented-by` whose repository does not name the requirement (REQ-XR-14); the requirement counts in the debt line of REQ-CHK-20 until every repository of its `implemented-by` names it.
 This replaces the rule of REQ-CHK-14 when `implementers` is set.
 
 ### REQ-XR-16 — An approved requirement that a repository not named in `implemented-by` names is red
@@ -68,6 +68,6 @@ A change that an implementing repository has merged is invisible to the package 
 
 ### REQ-XR-26 — The writing section states the cross-repository rules of the package
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-XR-9, REQ-XR-12, REQ-XR-15, REQ-XR-16, REQ-XR-19, REQ-XR-24
+- **depends:** REQ-LAY-8, REQ-XR-9, REQ-XR-12, REQ-XR-15, REQ-XR-16, REQ-XR-19, REQ-XR-24, REQ-CHK-20, MCP-WI-22
 
-The section for the repository that keeps the requirements package states: the implementing repositories are listed in `requirements.implementers`, each a linked repository or the package itself, and their names are the only names of `implemented-by`; an approved requirement names at least one and a draft may name none; an approved requirement has to be named by every repository in its `implemented-by` and by no other; a merge request that changes an approved requirement has to reference an Issue (`<project path>#<iid>`) in each affected implementing repository, or the job `requirements-change-gate` fails.
+The section for the repository that keeps the requirements package states: the implementing repositories are listed in `requirements.implementers`, each a linked repository or the package itself, and their names are the only names of `implemented-by`; an approved requirement names at least one and a draft may name none; an approved requirement has to be named by every repository in its `implemented-by` and by no other, a missing name being only a debt line of `check` (REQ-CHK-20) and the obligation being enforced when each repository closes its feature Issue (MCP-WI-22); a merge request that changes an approved requirement has to reference an Issue (`<project path>#<iid>`) in each affected implementing repository, or the job `requirements-change-gate` fails.

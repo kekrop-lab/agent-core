@@ -93,12 +93,20 @@ The failure is cleared by `accept` of a fact of the file after review, not by ed
 A requirement is covered through the implementation facts that name it and never by a test. A test file that contains the ID of a requirement as a whole token fails `check`, and the message names the test file and the requirement.
 Such a reference is not recorded in the lock.
 
-### REQ-CHK-14 — An approved requirement that no implementation fact file names fails `check`
+### REQ-CHK-14 — An approved requirement that no implementation fact file names is a debt of `check`, not a failure
 - **kind:** req
-- **depends:** REQ-CHK-4, REQ-CHK-6, REQ-XR-15
+- **depends:** REQ-CHK-4, REQ-CHK-6, REQ-XR-15, REQ-CHK-20
 
-A requirement with status `approved` counts as implemented when at least one implementation fact file of the repository lists it in `implements`. Otherwise `check` fails and the message names the requirement and its file.
+A requirement with status `approved` counts as implemented when at least one implementation fact file of the repository lists it in `implements`. Otherwise it counts in the debt line of REQ-CHK-20 and `check` does not fail for it: `approved` records only the owner's decision, and the implementation follows it.
 This rule applies without `requirements.implementers`; with it set, REQ-XR-15 takes its place.
+
+### REQ-CHK-20 — `check` prints the number of approved requirements not implemented as the debt line `approved, not implemented: N`
+- **kind:** req
+- **depends:** REQ-CHK-14, REQ-XR-15, REQ-XR-16, REQ-XR-8, REQ-BASE-4
+
+Where the package is local (`requirements.path`), `check` prints one line `approved, not implemented: N`, with `N` the number of approved requirements that are not implemented in the sense of REQ-CHK-14, or of REQ-XR-15 with `implementers` (a requirement unnamed by at least one repository of its `implemented-by` counts once). The line is printed also when `N` is zero, like the baseline line of REQ-BASE-4.
+The line is a count and never changes the exit status. Every other coverage rule stays a failure: a repository that names a requirement it is not in `implemented-by` of (REQ-XR-16), a stale pin, an unknown or removed requirement, a structure error and the change gate.
+With `requirements.linked` alone no line is printed, since the copy carries no status (REQ-XR-8).
 
 ### REQ-CHK-15 — A draft requirement needs no implementation
 - **kind:** req
@@ -114,15 +122,16 @@ The test coverage of `stack/docs` leaves the facts under the package path out of
 
 ### REQ-CHK-17 — The writing section states how a requirement is placed and marked
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-CHK-1, REQ-CHK-4, REQ-CHK-13, REQ-CHK-15, REQ-CHK-19
+- **depends:** REQ-LAY-8, REQ-CHK-1, REQ-CHK-4, REQ-CHK-13, REQ-CHK-15, REQ-CHK-19, REQ-CHK-20, MCP-WI-22
 
-The section for the repository that keeps the requirements package states: the package path is the key `requirements.path`, and every fact under it is a requirement; every requirement has the status `draft` or `approved`; a draft needs no implementation and an approved requirement has to be named by an implementation; a test never references a requirement; a repo-file asset of a requirement lies inside the package.
+The section for the repository that keeps the requirements package states: the package path is the key `requirements.path`, and every fact under it is a requirement; every requirement has the status `draft` or `approved`; a draft needs no implementation and an approved requirement has to be named by an implementation, an unimplemented one being only a debt line of `check` (REQ-CHK-20) and the obligation being enforced when the feature Issue closes (MCP-WI-22); a test never references a requirement; a repo-file asset of a requirement lies inside the package.
 
 ### REQ-CHK-18 — The using section states how an implementation names and pins a requirement
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-CHK-6, REQ-CHK-8, REQ-CHK-10, REQ-CHK-12
+- **depends:** REQ-LAY-8, REQ-CHK-6, REQ-CHK-8, REQ-CHK-10, REQ-CHK-12, MCP-WI-22, MCP-WI-26
 
 The section for a repository that implements requirements states: a fact file with a `req` fact carries one `implements:` line and an `info`-only file needs none; the lock pins each named requirement; when a pin differs, the file is reviewed against the requirement and then accepted with `accept`; the tests reference the implementation facts and never a requirement.
+It also states that the Issue that delivers a requirement lists it in its requirement field, and that `item_close` on that Issue refuses until an `implements` line on the default branch names the requirement (MCP-WI-22, MCP-WI-26).
 
 ### REQ-CHK-19 — A repo-file asset of a requirement has to lie inside the package
 - **kind:** req

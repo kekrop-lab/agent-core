@@ -1061,6 +1061,8 @@ module.exports = {
   parseDocsConfig,
   parseLock,
   readRaw,
+  listPackageFiles,
+  normRel,
   assetPathsOf,
   classifier,
   evaluateDocFirstLegs,

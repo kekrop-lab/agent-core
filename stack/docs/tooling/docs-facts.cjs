@@ -861,6 +861,9 @@ function buildModel(root, cfg) {
   const linkedProject = reqActive ? cfg.requirements.linked : null;
   const implementers = reqActive ? cfg.requirements.implementers : null;
   const implementsByFile = new Map(); // implementation fact file -> {line, ids}
+  // Approved requirement IDs that some implementer does not name yet: a debt line of check, never an
+  // error (REQ-CHK-14, REQ-XR-15, REQ-CHK-20).
+  const approvedNotImplemented = new Set();
   let baseline = null; // {path, entries, exists, problem?} when requirements.baseline is set
   const unlinkedReqFiles = []; // implementation fact files with a req fact and no implements line
   const parsedByFile = new Map();
@@ -1051,7 +1054,7 @@ function buildModel(root, cfg) {
     }
     for (const fact of factList) {
       if (!implementers && fact.isRequirement && fact.status === 'approved' && !named.has(fact.id)) {
-        addErr(fact.file, fact.line, `approved requirement ${fact.id} is named by no implementation fact file; add it to the "implements:" line of the file that implements it`, 'requirements');
+        approvedNotImplemented.add(fact.id);
       }
     }
   }
@@ -1082,7 +1085,7 @@ function buildModel(root, cfg) {
         const names = st.named.has(fact.id);
         const who = `implementing repository ${e.name} (${e.self ? 'this repository' : e.project})`;
         if (listed.has(e.name) && !names) {
-          addErr(fact.file, fact.line, `approved requirement ${fact.id} lists ${who} in implemented-by, but that repository does not name it (no implements line of it lists ${fact.id}, as far as its committed lock copy shows)`, 'requirements');
+          approvedNotImplemented.add(fact.id); // unnamed by several listed repositories still counts once
         } else if (!listed.has(e.name) && names) {
           addErr(fact.file, fact.line, `${who} names approved requirement ${fact.id}, but its implemented-by does not list ${e.name}; add it or remove the implements entry there`, 'requirements');
         }
@@ -1105,7 +1108,7 @@ function buildModel(root, cfg) {
 
   return {
     errors, docFiles, facts, factList, refs, coverage, requirementsActive: reqActive, implementsByFile, baseline, unlinkedReqFiles: unlinkedReqFiles.sort(byteCompare), ext, linked: cfg.linkedRepositories,
-    pathActive, linkedProject, linkedUsable, requirementStamp, implementerNamed,
+    approvedNotImplemented, pathActive, linkedProject, linkedUsable, requirementStamp, implementerNamed,
   };
 }
 
@@ -1586,6 +1589,9 @@ function cmdCheck(ctx, args) {
   const problems = model.errors.map(fmtErr);
 
   const notes = [];
+  // REQ-CHK-20: the debt line exists only where the package is local, and is printed at zero too, like
+  // the baseline line.
+  if (model.pathActive) notes.push(`approved, not implemented: ${model.approvedNotImplemented.size}`);
   if (model.baseline) {
     notes.push(`baseline: ${model.baseline.entries.length} file(s) still without implements`);
     if (!model.baseline.problem) {

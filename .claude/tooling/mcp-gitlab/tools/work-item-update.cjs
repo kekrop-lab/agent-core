@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the

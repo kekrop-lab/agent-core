@@ -107,6 +107,8 @@ RELEASE_PLAN_STEPS_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-ste
 [ -f "$RELEASE_PLAN_STEPS_SRC" ] || { echo "ERROR: release-plan-steps.cjs not found at $RELEASE_PLAN_STEPS_SRC" >&2; exit 1; }
 FACTS_FIELD_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
 [ -f "$FACTS_FIELD_SRC" ] || { echo "ERROR: facts-field.cjs not found at $FACTS_FIELD_SRC" >&2; exit 1; }
+REQUIREMENTS_FIELD_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/requirements-field.cjs"
+[ -f "$REQUIREMENTS_FIELD_SRC" ] || { echo "ERROR: requirements-field.cjs not found at $REQUIREMENTS_FIELD_SRC" >&2; exit 1; }
 TOKEN_TYPES_SRC="$REPO_ROOT/tooling/mcp-gitlab/tools/lib/token-types.cjs"
 [ -f "$TOKEN_TYPES_SRC" ] || { echo "ERROR: token-types.cjs not found at $TOKEN_TYPES_SRC" >&2; exit 1; }
 [ -f "$POLICY_CJS_SRC" ] || { echo "ERROR: policy.cjs not found at $POLICY_CJS_SRC" >&2; exit 1; }
@@ -308,6 +310,8 @@ make_target() {
   cp "$RELEASE_PLAN_STEPS_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
   # Likewise tools/lib/facts-field.cjs (the Facts block format policy.cjs renders and parses).
   cp "$FACTS_FIELD_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
+  # And tools/lib/requirements-field.cjs (the Issue requirement block format, required by policy.cjs the same way).
+  cp "$REQUIREMENTS_FIELD_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/requirements-field.cjs"
   # And tools/lib/token-types.cjs (the token type table policy.cjs narrows DevOps by).
   cp "$TOKEN_TYPES_SRC" "$dir/.claude/tooling/mcp-gitlab/tools/lib/token-types.cjs"
   if [ -n "$mcp_json" ]; then

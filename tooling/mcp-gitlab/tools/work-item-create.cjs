@@ -321,6 +321,8 @@ const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const factsField = require('./lib/facts-field.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
+const requirementsField = require('./lib/requirements-field.cjs');
+const requirementsLayer = require('./lib/requirements-layer.cjs');
 
 // A bare "#<digits>" reference — workflow.md §7's "plain `#N` reference".
 // Deliberately NARROWER than closing-keyword-guard.sh's own REF_RE (which
@@ -493,6 +495,7 @@ module.exports = {
           'returned "estimate" field shape on success vs. failure.',
       },
       facts: factsField.INPUT_SCHEMA,
+      requirements: requirementsField.INPUT_SCHEMA,
       labels: {
         type: 'array',
         description:
@@ -558,12 +561,26 @@ module.exports = {
       if (!factsShape.ok) return ctxLib.refusedResult(factsShape.reason, factsShape);
     }
 
+    // The requirement field (MCP-WI-20): Issues only, shape-checked here; the known-requirement check needs the
+    // client, so it runs inside the handler below, before anything is created.
+    if (a.requirements !== undefined && a.requirements !== null) {
+      if (itemType !== 'Issue') {
+        return ctxLib.refusedResult(
+          'a Task never carries a requirement field (rule requirements-field): "requirements" is accepted on an Issue only',
+          { rule: requirementsField.RULE },
+        );
+      }
+      const requirementsShape = requirementsField.validateRequirementsList(a.requirements);
+      if (!requirementsShape.ok) return ctxLib.refusedResult(requirementsShape.reason, requirementsShape);
+    }
+
     const renderCheck = policy.renderDescription({
       summary: a.summary,
       summaryLanguage: a.summaryLanguage,
       english: a.english,
       dependsOn: a.dependsOn,
       facts: a.facts,
+      requirements: a.requirements,
     });
     if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
 
@@ -702,6 +719,16 @@ module.exports = {
         'work_item_create',
       );
       if (!factsWrite.ok) return ctxLib.refusedResult(factsWrite.reason, factsWrite);
+
+      // The same for the requirement field (MCP-WI-21): every ID against the requirements known at the default branch.
+      const requirementsWrite = await requirementsLayer.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.requirements,
+        'work_item_create',
+      );
+      if (!requirementsWrite.ok) return ctxLib.refusedResult(requirementsWrite.reason, requirementsWrite);
 
       const fullPath = await wi.fetchProjectFullPath(client, projectId);
 

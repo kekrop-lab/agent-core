@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core -->
 # Docs Layer — README (human-facing)
 
 **Not auto-read.** This file is for the person deciding whether to vendor `stack/docs` into a consumer. A role reads `index.md` (the machine-facing routing table) and the file it points at.

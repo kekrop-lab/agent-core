@@ -84,8 +84,12 @@ check('REQ-LIFE-8 Tasks in every repository that implemented-by names', /every r
 check('REQ-LIFE-8 another repository gets a sibling Issue by sibling_issue_create and cuts its own Tasks', /sibling_issue_create/.test(step(5)) && /cuts its own Tasks/.test(step(5)), step(5));
 check('REQ-LIFE-9 the Issue is named as <project path>#<iid> in the package MR when the gate asks, filed before the merge', /<project path>#<iid>/.test(step(5)) && /change gate asks/.test(step(5)) && /checks the text only/.test(step(5)) && /before the merge request is merged/.test(step(5)), step(5));
 
-// REQ-LIFE-10: done = the package's check is green; a draft does not hold the feature open.
-check('REQ-LIFE-10 done is the green check: named by every repository in implemented-by and no other', /every approved requirement/.test(step(6)) && /every repository in its `implemented-by` and of no other/.test(step(6)) && /`check` is green/.test(step(6)), step(6));
+// REQ-LIFE-10: done = the feature Issue closes under the item_close check; a draft does not hold the feature open.
+check('REQ-LIFE-10 done is the Issue close under the item_close check, with check green apart from the debt line', /feature Issue of each repository closes under the `item_close` check/.test(step(6)) && /`implements` line on the default branch/.test(step(6)) && /`check` is green apart from the debt line/.test(step(6)), step(6));
+// REQ-LIFE-8 (MCP-STAT-18, MCP-WI-20): the Issue field is listed and passed to the sibling Issue.
+check('REQ-LIFE-8 step 5 lists the Issue requirement field and passes it to the sibling Issue', /Issue requirement field/.test(step(5)) && /`work_item_update`/.test(step(5)) && /same `requirements` list/.test(step(5)), step(5));
+// REQ-LIFE-1: approved is only the owner's decision (approval-record).
+check('REQ-LIFE-1 the approval-record section says approved is only the owner decision and implementation is never set', /What `approved` means:\*\* only the owner's decision/.test(doc) && /never set/.test(doc), 'approval-record');
 check('REQ-LIFE-10 a draft needs no implementation and does not hold the feature open', /draft needs no implementation and does not hold the feature open/.test(step(6)), step(6));
 
 // REQ-LIFE-11 .. REQ-LIFE-13: corrections.

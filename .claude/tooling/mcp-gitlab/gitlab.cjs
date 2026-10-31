@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib

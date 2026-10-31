@@ -414,6 +414,26 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
 
+  // The Issue arm reads the requirements layer at the project's default branch (MCP-WI-22), so the project config
+  // must be loaded like the live server loads it; this stub serves no repository file, so the layer reads as off.
+  const configPath = path.join(workDir, 'report-gate-project-config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'kekrop-lab/agent-core/instructions',
+      projectId: PROJECT_ID,
+      defaultBranch: 'trunk',
+      labels: { repo: 'repo::agent-core' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = configPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
   // ===== Case 1: no report note at all =====================================
   const res1 = await itemClose.handler({ iid: 500 });
   assertTrue('no-report-refused', res1.isError === true && /task-has-no-report/.test(textOf(res1)), textOf(res1));
@@ -521,6 +541,8 @@ async function main() {
 main().catch((e) => {
   process.stderr.write('ERROR: uncaught exception in test runner: ' + ((e && e.stack) || e) + '\n');
   process.exitCode = 1;
+  // An uncaught failure must end the run: the listening stub would otherwise keep the process alive until a CI timeout.
+  server.close();
 });
 NODE_EOF
 

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
 /*
  * tools/project-settings-get.cjs — `project_settings_get` (#353). Closes the
  * gap the release plan's merge-gate-settings step hit: that release-checklist step re-reads

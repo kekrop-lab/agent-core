@@ -1,6 +1,6 @@
 ### REQ-LIFE-1 — The layer document has a feature-lifecycle section that names six steps in order
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-ANL-14, REQ-ANL-22, REQ-XR-11
+- **depends:** REQ-LAY-8, REQ-ANL-14, REQ-ANL-22, REQ-XR-11, REQ-LIFE-10
 
 The layer document has a third named section, for the Architect, besides the writing and the using sections (REQ-LAY-8). It names the six steps of a feature in this order:
 1. Idea: an Issue.
@@ -8,7 +8,7 @@ The layer document has a third named section, for the Architect, besides the wri
 3. Design, for a feature visible on screen.
 4. Approval: the owner's word, recorded on the Issue.
 5. Implementation: Tasks in the repositories that `implemented-by` names.
-6. Done: every approved requirement of the feature is implemented.
+6. Done: the feature Issue closes under the `item_close` check of its listed requirements (REQ-LIFE-10), with `check` green apart from the debt line.
 
 ### REQ-LIFE-2 — The layer's index routes the Architect to the lifecycle section
 - **kind:** req
@@ -53,9 +53,10 @@ The Architect records the owner's approving words on the Issue in the form of RE
 
 ### REQ-LIFE-8 — Implementation Tasks are cut in every repository that `implemented-by` names, in another repository as a sibling Issue
 - **kind:** req
-- **depends:** REQ-LIFE-1, REQ-XR-9, REQ-XR-11, MCP-STAT-7
+- **depends:** REQ-LIFE-1, REQ-XR-9, REQ-XR-11, MCP-STAT-7, MCP-STAT-18, MCP-WI-20
 
 The Architect cuts implementation Tasks in this repository when it is named, and for each other named repository files a sibling Issue in that repository's tracker with `sibling_issue_create` (MCP-STAT-7).
+The feature Issue lists the requirement IDs it delivers in the Issue requirement field (MCP-WI-20), and the sibling Issue carries the same field (MCP-STAT-18), so that the implementing repository's `item_close` applies the same check to its own share.
 The implementing repository cuts its own Tasks from that Issue.
 
 ### REQ-LIFE-9 — The sibling Issue is named in the package merge request when the change gate asks
@@ -64,11 +65,12 @@ The implementing repository cuts its own Tasks from that Issue.
 
 When the change gate asks for a reference (REQ-XR-24), the merge request description names the sibling Issue as `<project path>#<iid>`. The gate checks the text only (REQ-XR-25), so the Architect files the Issue before the merge request is merged.
 
-### REQ-LIFE-10 — The feature is done when the package's check is green for every approved requirement of the feature
+### REQ-LIFE-10 — The feature is done when the feature Issue closes under the `item_close` check, with `check` green apart from the debt line
 - **kind:** req
-- **depends:** REQ-LIFE-1, REQ-CHK-14, REQ-XR-15, REQ-XR-16
+- **depends:** REQ-LIFE-1, REQ-CHK-14, REQ-CHK-20, REQ-XR-15, REQ-XR-16, MCP-WI-26
 
-An approved requirement of the feature is implemented when the package's `check` passes REQ-CHK-14 and, with implementers, REQ-XR-15 and REQ-XR-16: named by every repository in its `implemented-by` and by no other.
+An approved requirement of the feature is implemented when it is named by every repository in its `implemented-by` and by no other (REQ-XR-15, REQ-XR-16). `check` reports an approved requirement not yet implemented only as the debt line of REQ-CHK-20 (REQ-CHK-14), so approval does not turn the pipeline red.
+The obligation is enforced where the feature is delivered: each repository closes its own Issue, and `item_close` refuses while a requirement the Issue lists is not named by the repository's `implements` lines on the default branch (MCP-WI-26). The feature is done when the Issues of all its repositories have closed and `check` of the package is green apart from the debt line.
 A draft requirement of the feature needs no implementation and does not hold the feature open.
 
 ### REQ-LIFE-11 — A value chosen while implementing goes into the implementation fact, never into a requirement
@@ -91,6 +93,7 @@ When a pinned stamp differs (REQ-CHK-12, REQ-XR-5), the implementing repository 
 
 ### REQ-LIFE-14 — The using section states the Tech-Writer's duties in an implementing repository
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-CHK-8, REQ-BASE-8, REQ-ANL-16
+- **depends:** REQ-LAY-8, REQ-CHK-8, REQ-BASE-8, REQ-ANL-16, MCP-WI-22, MCP-WI-26
 
 The section for a repository that implements requirements states: the Tech-Writer writes an `implements:` line in every new fact file with a `req` fact (REQ-CHK-8); when a Task touches a file listed in the baseline, it links the file and removes the entry (REQ-BASE-8); it never edits a file of the package (REQ-ANL-16), and a requirement that needs a change is a request to the Architect.
+It also states that the Issue the Tasks come from lists the requirements it delivers in its requirement field, and that `item_close` on that Issue refuses until an `implements` line merged to the default branch names each of them (MCP-WI-22, MCP-WI-26).

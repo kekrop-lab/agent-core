@@ -707,6 +707,46 @@ async function main() {
     }
   }
 
+  // ===== Case 13b (MCP-STAT-18): the optional requirement field is written into the filed Issue's body, [] included,
+  // checked for syntax only (the target's requirement corpus is not readable from the calling project), and an omitted
+  // list leaves the field absent.
+  const goodProj = PROJECT_BY_ID[PROJECTS[GOOD_PATH].id];
+  const requirementsBody = 'Implement the export requirement here.';
+  const withList = await tool.handler(baseArgs({ title: 'Carries the field', english: requirementsBody, requirements: ['NFR-TOK-6', 'FR-EXP-1'] }));
+  assertTrue('MCP-STAT-18: field-list-created', withList.isError === false, JSON.stringify(withList));
+  if (withList.isError === false) {
+    const stored = goodProj.items.get(jsonOf(withList).iid);
+    const expected = policy.renderDescription({ summary: requirementsBody, summaryLanguage: 'en', english: requirementsBody, dependsOn: [], requirements: ['NFR-TOK-6', 'FR-EXP-1'] });
+    assertTrue('MCP-STAT-18: field-list-block-written-in-order', stored.description === expected.text && /```kekrop-requirements\/1\n\["NFR-TOK-6","FR-EXP-1"\]\n```$/.test(stored.description), JSON.stringify(stored.description));
+    assertTrue('MCP-STAT-18: field-list-parses-back', JSON.stringify(policy.parseDescription(stored.description).requirements) === '["NFR-TOK-6","FR-EXP-1"]', stored.description);
+  }
+  const withEmpty = await tool.handler(baseArgs({ title: 'Delivers none', english: requirementsBody, requirements: [] }));
+  assertTrue('MCP-STAT-18: explicit-empty-created', withEmpty.isError === false, JSON.stringify(withEmpty));
+  if (withEmpty.isError === false) {
+    const stored = goodProj.items.get(jsonOf(withEmpty).iid);
+    assertTrue('MCP-STAT-18: explicit-empty-block-written', /```kekrop-requirements\/1\n\[\]\n```$/.test(stored.description), JSON.stringify(stored.description));
+    assertTrue('MCP-STAT-18: explicit-empty-parses-as-empty-not-absent', JSON.stringify(policy.parseDescription(stored.description).requirements) === '[]', stored.description);
+  }
+  const withoutField = await tool.handler(baseArgs({ title: 'Silent on the field', english: requirementsBody }));
+  assertTrue('MCP-STAT-18: omitted-created', withoutField.isError === false, JSON.stringify(withoutField));
+  if (withoutField.isError === false) {
+    const stored = goodProj.items.get(jsonOf(withoutField).iid);
+    assertTrue('MCP-STAT-18: omitted-writes-no-block', !/kekrop-requirements/.test(stored.description), JSON.stringify(stored.description));
+    assertTrue('MCP-STAT-18: omitted-parses-as-absent', policy.parseDescription(stored.description).requirements === null, stored.description);
+  }
+  // Syntax only: a bad entry is refused before any network call or creation, and no docs config of the target is read.
+  const sizeBeforeBad = goodProj.items.size;
+  const badEntry = await tool.handler(baseArgs({ title: 'Bad field', english: requirementsBody, requirements: ['FR-1', ''] }));
+  assertTrue('MCP-STAT-18: blank-entry-refused', badEntry.isError === true && /requirements-field|non-empty/.test(textOf(badEntry)), JSON.stringify(badEntry));
+  const notArray = await tool.handler(baseArgs({ title: 'Bad field', english: requirementsBody, requirements: 'FR-1' }));
+  assertTrue('MCP-STAT-18: non-array-refused', notArray.isError === true, JSON.stringify(notArray));
+  assertTrue('MCP-STAT-18: refusals-create-nothing', goodProj.items.size === sizeBeforeBad, 'items grew');
+  assertTrue(
+    'MCP-STAT-18: target-requirement-corpus-never-read',
+    mcpJsonRequests.every((r) => r.decodedFile === '.mcp.json'),
+    JSON.stringify(mcpJsonRequests.filter((r) => r.decodedFile !== '.mcp.json')),
+  );
+
   // ===== Case 14 (VEN-KIND-10): a layer kind of the CALLING project's selected layers is accepted, and the
   // target must already carry its kind:: label — the tool never creates a label in the target.
   const layerDir = path.join(workDir, 'layer-kind-project');

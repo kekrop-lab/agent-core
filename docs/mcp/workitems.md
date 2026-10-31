@@ -60,8 +60,9 @@ Architect-only; input `iid` and `targetIid` (plus optional `targetProjectId`), n
 
 ### MCP-WI-13 — `item_close` on a Task refuses without a complete, valid execution report and sweeps `handoff::done`
 - **kind:** req
+- **depends:** MCP-WI-22
 
-The Task arm removes `handoff::done` in the same request if present, and refuses to close when the Task has no `kekrop-task-report/1` report, the report is a draft, it fails the shipped schema, or it fails the finalized completeness profile, naming the missing step or field path. The Issue arm never carries that label and is not gated.
+The Task arm removes `handoff::done` in the same request if present, and refuses to close when the Task has no `kekrop-task-report/1` report, the report is a draft, it fails the shipped schema, or it fails the finalized completeness profile, naming the missing step or field path. The Issue arm never carries that label and has no report gate; where the requirements layer is configured it has the requirement check of MCP-WI-22.
 
 ### MCP-WI-14 — Closing an item clears `blocked` on dependents only when everything they wait for is closed
 - **kind:** req
@@ -94,3 +95,51 @@ The layer is active when `.claude/docs-facts.json` exists at the project's defau
 - **depends:** MCP-POL-3
 
 The Issue arm's label step is a no-op for an open Issue that already carries `issue::resolved`: nothing is added, nothing removed, and the close proceeds instead of being refused as an illegal `issue::resolved` to `issue::resolved` move. An open Issue at `issue::backlog` or `issue::planned` closes as before, with `issue::resolved` added as part of the close.
+
+### MCP-WI-20 — An Issue's requirement field is written by `work_item_create` / `work_item_update` and returned parsed by `work_item_get`, for Issues only
+- **kind:** req
+- **depends:** MCP-POL-11, MCP-WI-17, MCP-WI-21, MCP-WI-22
+
+Both write tools accept an optional `requirements` list of requirement IDs (format: MCP-POL-11); `work_item_get` returns the parsed field as `requirements`, `null` when absent and `[]` when explicitly empty. On `work_item_update` an omitted `requirements` leaves the field as it is, and a given list (an empty one included) replaces it. A Task never carries the field: a `requirements` argument on a Task is refused, naming the rule, and `work_item_get` on a Task returns no `requirements`. The field is accepted and returned whether or not the requirements layer is configured; the layer only decides what is validated (MCP-WI-21) and what `item_close` requires (MCP-WI-22).
+
+### MCP-WI-21 — Every write of the requirement field validates its IDs against the requirements known on the default branch when the requirements layer is configured
+- **kind:** req
+- **depends:** MCP-WI-20, MCP-WI-18
+
+The layer is configured when `.claude/docs-facts.json` at the project's default branch has `requirements.path` or `requirements.linked`. The known requirements are the requirement facts of the package in this repository (`requirements.path`), or, for `requirements.linked`, the `requirementIds` of the committed lock copy; both are read at the default branch. A `work_item_create` or `work_item_update` that writes the field refuses an ID not among them, naming that ID. A write that leaves the field untouched is not validated. With the layer not configured nothing is validated and no ID is looked up. A config or lock read that fails other than with a 404 fails closed, refusing the write naming the failed read.
+
+### MCP-WI-22 — `item_close` on an Issue checks the requirement field only where the requirements layer is configured
+- **kind:** req
+- **depends:** MCP-WI-20, MCP-WI-21, MCP-WI-23, MCP-WI-26
+
+The check of MCP-WI-23 to MCP-WI-26 runs only when `.claude/docs-facts.json` at the default branch has `requirements.path` or `requirements.linked`. A project without the layer closes an Issue exactly as before, whether or not the Issue carries the field. With the layer, an Issue whose field is `[]` closes with no further check, and a field listing only requirements that pass all four checks closes as before. A config read that fails other than with a 404 fails closed, refusing the close naming the failed read.
+
+### MCP-WI-23 — With the layer, `item_close` refuses an Issue whose requirement field is absent
+- **kind:** req
+- **depends:** MCP-WI-22
+
+The refusal names the Issue and the fix: set the field with `work_item_update`, listing the requirement IDs the Issue delivers, or an explicit `[]` when it delivers none. An Issue opened before the layer was configured gets the field the same way; no migration is needed.
+
+### MCP-WI-24 — With the layer, `item_close` refuses a listed ID that is not a requirement known to the repository
+- **kind:** req
+- **depends:** MCP-WI-22, MCP-WI-21
+
+The known requirements are those of MCP-WI-21, read at the default branch. The refusal names the ID and the fix: correct the list with `work_item_update`.
+
+### MCP-WI-25 — Where the repository can read `implemented-by`, `item_close` refuses a listed requirement that does not name this repository
+- **kind:** req
+- **depends:** MCP-WI-22, REQ-XR-11
+
+This applies in the package repository, whose requirement facts carry `implemented-by`. When the listed requirement's `implemented-by` does not contain this repository's own name, the refusal names the ID and the fix: correct the list with `work_item_update`, since the requirement is not this repository's to deliver. In a linked implementer the item is unreadable and this check is not made.
+
+### MCP-WI-26 — With the layer, `item_close` refuses a listed requirement that no `implements` line of this repository names on the default branch
+- **kind:** req
+- **depends:** MCP-WI-22, REQ-CHK-6, REQ-XR-14
+
+The `implements` lines are read from the repository's fact files as they are on the default branch on the server, never from the local working copy. In a linked implementer they are its own fact files, as in REQ-XR-14. The refusal names the ID and the two fixes: implement the requirement (an `implements` line merged to the default branch), or correct the list with `work_item_update`.
+
+### MCP-WI-27 — A refusal of the requirement check is never worked around by the tool
+- **kind:** req
+- **depends:** MCP-WI-22
+
+`item_close` has no flag that skips the check. A refusal changes nothing: no label is written, the Issue stays open and no dependent is cleared. A fact file that cannot be read at the default branch (other than as an absent file) fails closed, refusing the close naming the failed read.

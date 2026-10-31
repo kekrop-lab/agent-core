@@ -31,7 +31,8 @@
 #   REQ-CHK-11 - a pin that is absent, not current or orphaned is reported
 #   REQ-CHK-12 - a pinned stamp that differs from the requirement's current one fails check
 #   REQ-CHK-13 - a test file that references a requirement directly fails check
-#   REQ-CHK-14 - an approved requirement that no implementation fact file names fails check
+#   REQ-CHK-14 - an approved requirement that no implementation fact file names is a debt of check, not a failure
+#   REQ-CHK-20 - check prints the number of approved requirements not implemented as the debt line
 #   REQ-CHK-15 - a draft requirement needs no implementation
 #   REQ-CHK-16 - requirements are not counted by the req test coverage
 #   REQ-CHK-17 - the writing section states how a requirement is placed and marked
@@ -529,11 +530,49 @@ base
 write_impl "implements: RQ-2"
 write_info ""
 run accept IM-1
-expect_red "approved requirement named by no file" "approved requirement RQ-1 is named by no implementation fact file"
-assert_contains "the message names the requirement file" "docs/req/r.md:1"
+# REQ-CHK-14, REQ-CHK-20: an approved requirement that no file names is a debt line, never a failure.
+run init
+run check
+assert_rc "approved requirement named by no file is no failure" 0
+assert_contains "approved requirement named by no file: the debt line" "approved, not implemented: 1"
+assert_not_contains "no failure text for the unnamed requirement" "is named by no implementation fact file"
 write_impl "implements: RQ-1"
 run init
 expect_green "named by one file"
+assert_contains "named by one file: no debt left, line printed at zero" "approved, not implemented: 0"
+
+# REQ-CHK-20: the count is of approved requirements only (a draft is never a debt) and counts each once
+base
+write_req approved "The user logs in." approved
+write_impl "implements: RQ-1"
+run init
+run check
+assert_rc "two approved, one named" 0
+assert_contains "two approved, one named: one in the debt" "approved, not implemented: 1"
+write_req approved "The user logs in." draft
+run init
+run check
+assert_contains "a draft is not counted" "approved, not implemented: 0"
+
+# REQ-CHK-20: the debt line does not hide a real failure; the other rules stay red and the line is printed
+base
+write_impl "implements: RQ-1, NOPE-9"
+expect_red "an unknown name stays a failure next to the debt line" "NOPE-9"
+assert_contains "the debt line is printed in the failing output too" "approved, not implemented: 0"
+base
+write_req approved "The user logs in." draft " Changed text."
+run check
+assert_rc "a stale pin stays a failure" 1
+assert_contains "a stale pin stays a failure: message" "stale"
+
+# REQ-CHK-20: without requirements.path nothing is printed
+fresh
+setconfig '{ "testPaths": ["tests"] }'
+printf '### F-1 — Plain\n- **kind:** info\n\nText.\n' > "$D/docs/f.md"
+printf 'x\n' > "$D/tests/t.txt"
+run init
+run check
+assert_not_contains "no layer: no debt line" "approved, not implemented"
 
 # ================================================================ REQ-CHK-15 draft needs nothing
 base
@@ -562,11 +601,11 @@ section() { # id of the section, id of the next one
   awk -v a="<!-- id: $1 -->" -v b="<!-- id: $2 -->" '$0 == a { on = 1; next } $0 == b { on = 0 } on' "$LAYER_DOC"
 }
 OUT="$(section writing using)"; RC=0
-for needle in 'requirements.path' 'every requirement' 'draft' 'approved' 'needs no implementation' 'named by' 'never references a requirement'; do
+for needle in 'requirements.path' 'every requirement' 'draft' 'approved' 'needs no implementation' 'named by' 'never references a requirement' 'approved, not implemented: N' 'only the owner'"'"'s decision' 'feature Issue closes'; do
   case "$OUT" in *"$needle"*) CASES=$((CASES + 1)) ;; *) fail "writing section" "lacks: $needle" ;; esac
 done
 OUT="$(awk '$0 == "<!-- id: using -->" { on = 1; next } on' "$LAYER_DOC")"
-for needle in 'implements:' '`req` fact' '`info`' 'pins' 'requirementPins' '`accept`' 'never a requirement'; do
+for needle in 'implements:' '`req` fact' '`info`' 'pins' 'requirementPins' '`accept`' 'never a requirement' 'requirement field' '`item_close`' 'merged to the default branch'; do
   case "$OUT" in *"$needle"*) CASES=$((CASES + 1)) ;; *) fail "using section" "lacks: $needle" ;; esac
 done
 

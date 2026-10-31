@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -422,7 +422,7 @@ async function resolveRoleEmail({ client, projectId, target, headRef, role }) {
 /**
  * The normalized package path of the requirements layer (REQ-ANL-17): `requirements.path` of the docs config at
  * the target tip, or of the MR head's config only when the target tip has none. null = the key is absent (layer
- * not selected). Throws on a malformed key: "could not tell" must never read as "off".
+ * not selected, or no "path" in it: an implementing repository). Throws on a malformed key: "could not tell" must never read as "off".
  */
 function resolveRequirementsPath(target, headConfigText) {
   const text = target.layerAtTarget.absent ? headConfigText : target.layerAtTarget.text;
@@ -435,8 +435,14 @@ function resolveRequirementsPath(target, headConfigText) {
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error(`${DOCS_FACTS_CONFIG_PATH} must be a JSON object`);
   if (cfg.requirements === undefined) return null;
   const r = cfg.requirements;
-  if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.path !== 'string' || r.path.trim() === '') {
-    throw new Error(`${DOCS_FACTS_CONFIG_PATH} "requirements" must be an object with a non-empty string "path"`);
+  if (!r || typeof r !== 'object' || Array.isArray(r)) {
+    throw new Error(`${DOCS_FACTS_CONFIG_PATH} "requirements" must be an object`);
+  }
+  // No "path" key = an implementing repository (requirements.linked / baseline): there is no local package, so
+  // both package legs are not-applicable. Whether the rest of the object is coherent is docs-facts check's job.
+  if (!Object.prototype.hasOwnProperty.call(r, 'path')) return null;
+  if (typeof r.path !== 'string' || r.path.trim() === '') {
+    throw new Error(`${DOCS_FACTS_CONFIG_PATH} "requirements.path" must be a non-empty string when present`);
   }
   return normDir(r.path);
 }

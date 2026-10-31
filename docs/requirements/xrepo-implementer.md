@@ -49,11 +49,12 @@ With `requirements.linked`, `check` fails when a file names or pins a requiremen
 
 With `requirements.linked`, a test file that contains the ID of a requirement of the copy as a whole token fails `check`, naming the test file and the requirement. This differs from a fact of a copy that is no requirement, whose mention in a test is not checked.
 
-### REQ-XR-8 — The implementing repository does not check whether a requirement is implemented
+### REQ-XR-8 — `check` of the implementing repository raises no debt line and no failure for a requirement that no file names; its share is checked when its Issue closes
 - **kind:** req
-- **depends:** REQ-XR-3, REQ-XR-15, REQ-CHK-14
+- **depends:** REQ-XR-3, REQ-XR-15, REQ-CHK-14, REQ-CHK-20, MCP-WI-26
 
-With `requirements.linked`, no failure for an approved requirement that no file names (REQ-CHK-14) is raised, since the copy carries no status. Whether an approved requirement is implemented is checked only in the package repository (REQ-XR-15).
+With `requirements.linked`, `check` neither fails nor prints the debt line of REQ-CHK-20 for an approved requirement that no file names (REQ-CHK-14), since the copy carries no status. The package repository counts that requirement in its own debt line (REQ-XR-15).
+The implementing repository does check its own share, but not in `check`: its `item_close` on an Issue that lists the requirement refuses while no `implements` line of the repository names it (MCP-WI-26).
 
 ### REQ-XR-27 — The using section states how a package in another repository is named, pinned and updated
 - **kind:** req

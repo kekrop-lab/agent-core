@@ -57,6 +57,12 @@ A Task description may carry one more block after the depends-on block, the Fact
 
 The fenced block's info string is the schema tag `kekrop-facts/1` and its body is one line of compact JSON array of fact IDs, each a non-empty string; it follows the depends-on block. The parsed field has three states: absent (no such block in the description; reported as `null`, never as `[]`), explicitly empty (`[]`) and a list of IDs. Parsing never fabricates a value: text without the block yields absent, not empty, and an entry that is not a non-empty string is a refusal. Unlike depends-on, an absent block is not a refusal, because no existing description carries the field. Serialize then parse returns the same list in the same order; the parser never drops or reorders an ID. The parser is an exported function of `tools/lib/`, so the merge gate reuses it rather than re-reading the text.
 
+### MCP-POL-11 — An Issue's requirement field is a fenced `kekrop-requirements/1` block of compact JSON, and an absent field is told apart from an explicit empty one
+- **kind:** req
+- **depends:** MCP-POL-10
+
+The Issue's English body may carry one fenced block whose info string is the schema tag `kekrop-requirements/1` and whose body is one line of compact JSON array of requirement IDs, each a non-empty string. The parsed field has three states, as in MCP-POL-10: absent (no such block; reported as `null`, never as `[]`), explicitly empty (`[]`, "this Issue delivers no requirement") and a list of IDs. Parsing never fabricates a value, and an entry that is not a non-empty string is a refusal. Serialize then parse returns the same list in the same order. The parser is an exported function of `tools/lib/`, so `item_close` and the Issue tools share one reading of the text.
+
 ### MCP-POL-9 — `change` is a portable kind: provisioned and accepted in every project, with or without the docs layer
 - **kind:** req
 - **depends:** VEN-KIND-8, VEN-KIND-9

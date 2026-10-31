@@ -13,6 +13,7 @@ sh tests/milestone-reconcile-outcome.test.sh
 sh tests/milestone-reconcile-adoption-outcome.test.sh
 sh tests/milestone-reconcile-adoption-state.test.sh
 sh tests/milestone-reconcile-ancestry.test.sh
+sh tests/milestone-reconcile-enumerate.test.sh
 sh tests/check-status-transitions.test.sh
 sh tests/mine-dispatch-tokens.test.sh
 sh tests/dispatch-token-journal.test.sh

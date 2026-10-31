@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
 /*
  * tools/item-block.cjs — `item_block` (#253). One half of "the only way
  * `blocked` moves" (this Task's own Scope line): sets the `blocked` label
