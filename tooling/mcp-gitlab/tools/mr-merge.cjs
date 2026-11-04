@@ -20,14 +20,17 @@
  * ROLE_TOOL_MATRIX entry.
  *
  * THE PIPELINE LEG COVERS THE HEAD PIPELINE AND THE NEWEST BRANCH (`push`)
- * PIPELINE FOR THE MR'S HEAD SHA (#949, child of Issue #946): a consumer whose
+ * PIPELINE, EACH ONLY WHEN IT IS OF THE MR'S HEAD SHA (#949, child of Issue
+ * #946; #980 for the sha rule on the head pipeline): a consumer whose
  * layer job runs only in merge-request pipelines makes a one-job MR pipeline
  * the head pipeline while the rest of CI runs only in the branch pipeline of
  * the same commit, so the head pipeline alone can be green over a red or
  * running branch pipeline. Every covered pipeline must be `success`; the wait,
  * the awaiting-action refusal and the barrier lookup below apply to each. See
  * `tools/lib/merge-gate.cjs`'s `resolveCoveredPipelines` for the exact
- * selection (other shas are never covered; none found -> head pipeline alone).
+ * selection (other shas are never covered; none of the head sha yet -> this
+ * call WAITS for one on the call-wide budget below, then refuses retryably with
+ * rule `"pipeline-running"` naming the head sha, never calling the merge API).
  *
  * THE PIPELINE WAIT IS MANDATORY, NEVER AN OPT-OUT (agent-core Task #634,
  * child of Issue #632) — BUT ONLY FOR A GENUINELY RUNNING/DELAYED PIPELINE
@@ -261,7 +264,7 @@ module.exports = {
     'needed) and merge; otherwise it refuses naming the first failing leg and merges nothing. Source-branch ' +
     'removal and local cleanup are reported, never performed. ' +
     'A running or delayed head pipeline is waited on, never refused on sight (no argument skips the wait): ' +
-    'rule "pipeline-running" means it is still going, and repeat-calling mr_merge is the normal way to drive ' +
+    'rule "pipeline-running" means it is still going or not created yet, and repeat-calling mr_merge is the normal way to drive ' +
     'it to the end. A manual/blocked pipeline is refused at once as ' +
     '"pipeline-awaiting-action", naming the jobs to play. ' +
     'review::not-applicable is checked, never taken on trust: it is refused when the MR touches executable ' +
@@ -318,18 +321,36 @@ module.exports = {
       const stateResult = mergeGate.evaluateMrStateLeg(mr, a.mrIid);
       if (!stateResult.ok) return refusalFromLeg(stateResult);
 
-      // ---- leg: head pipeline exists --------------------------------------
-      const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
-      if (!pipelineExistsResult.ok) return refusalFromLeg(pipelineExistsResult);
+      // A single, call-wide WAIT BUDGET (agent-core Task #634) — computed
+      // ONCE, as an absolute deadline, and shared by every leg below that
+      // might need to wait (the wait for a pipeline of the head sha to exist,
+      // the declared-barrier-jobs leg, then the ordinary pipeline-status leg):
+      // a leg that already spent most of it leaves the next one a genuinely
+      // smaller remainder, rather than each independently getting a fresh
+      // allowance and the two summing past the harness's own measured
+      // per-call ceiling (see tools/lib/pipeline-poll.cjs's own header).
+      // `MR_MERGE_WAIT_BUDGET` is NOT reachable from this tool's own
+      // inputSchema — there is no caller-facing way to shrink or skip it; see
+      // that Task's own §6, "No opt-out".
+      const waitDeadlineMs = Date.now() + pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds * 1000;
+      const waitPollIntervalSeconds = pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds;
 
-      // ---- covered pipelines (#949): the head pipeline plus the newest push
-      // pipeline of the source branch for the MR's head sha, when one exists.
-      // Read-only; an API failure reading the branch pipelines refuses.
-      const coveredResult = await mergeGate.resolveCoveredPipelines({
-        client, projectId, mr, headPipeline: pipelineExistsResult.pipeline, mrIid: a.mrIid,
-      });
+      // ---- covered pipelines (#949, #980): the head pipeline plus the newest
+      // push pipeline of the source branch, each only when it is of the MR's
+      // head sha. Read-only; an API failure reading the branch pipelines
+      // refuses. None yet (GitLab has not created the pipeline of a fresh
+      // push): WAIT for one on the call-wide budget, then refuse retryably.
+      const coveredResult = await mergeGate.resolveCoveredPipelines({ client, projectId, mr, mrIid: a.mrIid });
       if (!coveredResult.ok) return refusalFromLeg(coveredResult);
-      const covered = coveredResult.covered;
+      let covered = coveredResult.covered;
+      if (covered.length === 0) {
+        const appeared = await mergeGate.waitForCoveredPipelines({
+          client, projectId, mr, mrIid: a.mrIid, mrPath: basePath,
+          deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+        });
+        if (!appeared.ok) return refusalFromLeg(appeared);
+        covered = appeared.covered;
+      }
 
       // ---- leg: source branch carries the target's current tip (#693) ----
       // Before the barrier leg on purpose: that leg PLAYS an expensive CI
@@ -340,7 +361,7 @@ module.exports = {
 
       // ---- legs: doc-first (stack/docs layer, Task #749) -----------------
       // Read-only; every leg is not-applicable unless .claude/docs-facts.json
-      // exists at the MR head. Before the barrier leg for the same reason the
+      // exists at the MR base or head (MCP-MR-43). Before the barrier leg for the same reason the
       // currency leg is: a doc-first refusal must never cost a barrier run.
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
@@ -349,20 +370,6 @@ module.exports = {
       for (const docFirstLeg of docFirstLegs) {
         if (!docFirstLeg.result.ok) return refusalFromLeg(docFirstLeg.result);
       }
-
-      // A single, call-wide WAIT BUDGET (agent-core Task #634) — computed
-      // ONCE, as an absolute deadline, and shared by every leg below that
-      // might need to wait (the declared-barrier-jobs leg, then the
-      // ordinary pipeline-status leg): a leg that already spent most of it
-      // leaves the next one a genuinely smaller remainder, rather than each
-      // independently getting a fresh allowance and the two summing past
-      // the harness's own measured per-call ceiling (see
-      // tools/lib/pipeline-poll.cjs's own header). `MR_MERGE_WAIT_BUDGET` is
-      // NOT reachable from this tool's own inputSchema — there is no
-      // caller-facing way to shrink or skip it; see this Task's own §6,
-      // "No opt-out".
-      const waitDeadlineMs = Date.now() + pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds * 1000;
-      const waitPollIntervalSeconds = pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds;
 
       // ---- leg: declared barrier jobs (#624, child of Issue #620) --------
       // OPTIONAL: this project's own config may declare "barrier": { "jobs":

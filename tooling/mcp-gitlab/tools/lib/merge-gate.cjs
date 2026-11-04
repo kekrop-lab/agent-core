@@ -87,21 +87,14 @@ function evaluateMrStateLeg(mr, mrIid) {
 }
 
 // ---------------------------------------------------------------------------
-// leg: head pipeline — TWO checks, both rule "pipeline" (mr-merge.cjs's own
-// original shape): does a head pipeline exist at all (must run BEFORE the
-// barrier leg, which needs a real pipeline id to list jobs against), and,
-// separately, is its aggregate status "success" (must run AFTER the barrier
-// leg — see #624's own header comment on why that ordering is required:
-// an unplayed manual barrier job holds the aggregate status at "manual").
+// leg: covered pipelines — TWO checks, both rule "pipeline" (mr-merge.cjs's own
+// original shape): does a pipeline of the MR head sha exist at all
+// (resolveCoveredPipelines below; must run BEFORE the barrier leg, which needs
+// a real pipeline id to list jobs against), and, separately, is each of them
+// "success" (must run AFTER the barrier leg — see #624's own header comment on
+// why that ordering is required: an unplayed manual barrier job holds the
+// aggregate status at "manual").
 // ---------------------------------------------------------------------------
-
-function evaluatePipelineExistsLeg(mr, mrIid) {
-  const pipeline = mr.head_pipeline;
-  if (!pipeline || typeof pipeline !== 'object') {
-    return fail('pipeline', `MR !${mrIid} has no head pipeline reported — cannot confirm green.`);
-  }
-  return ok('pipeline', { pipeline });
-}
 
 /*
  * COVERED PIPELINES (#949, child of Issue #946). The pipeline leg does not
@@ -112,11 +105,15 @@ function evaluatePipelineExistsLeg(mr, mrIid) {
  * hide a running or red branch pipeline. The covered set is the head pipeline
  * plus the NEWEST `push` pipeline on the source branch whose sha equals the
  * MR's head sha (counted once when the head pipeline is itself that
- * pipeline). A pipeline of any other sha is never covered: a branch pipeline
- * of a superseded commit must neither block nor pass the MR. No push pipeline
- * for the sha -> the covered set is the head pipeline alone and every outcome
- * is the one this leg always produced. A covered entry is the normalized
- * `{ id, status, kind: 'head'|'branch', webUrl }`.
+ * pipeline). A pipeline of any other sha is never covered, the MR head
+ * pipeline included (#980, child of Issue #976): right after a push GitLab has
+ * not yet created the pipeline of the new head sha, and the head pipeline then
+ * still belongs to the previous commit - passing the leg on it would green-light
+ * a commit no pipeline has judged. No push pipeline for the sha -> the covered
+ * set is the head pipeline alone (when it is of that sha); neither -> the set is
+ * EMPTY, which is not a pass: mr_merge waits for one to appear
+ * (`waitForCoveredPipelines`), mr_merge_checks reports the leg failed. A covered
+ * entry is the normalized `{ id, status, kind: 'head'|'branch', webUrl }`.
  */
 
 function normalizePipeline(raw, kind) {
@@ -136,19 +133,31 @@ function pipelineExtra(pipeline, status) {
   return { pipelineId: pipeline.id, status, pipelineKind: pipeline.kind || 'head', webUrl: pipeline.webUrl || null };
 }
 
+/** The reason shared by the dry run and the post-wait refusal: names the head sha that has no pipeline. */
+function noCoveredPipelineReason(mrIid, headSha) {
+  return `MR !${mrIid} has no pipeline for its head sha ${headSha} yet (its head pipeline, if any, belongs to another commit) — ` +
+    'GitLab has not created it, so there is nothing to confirm green';
+}
+
 /**
- * Resolves the covered pipelines of one MR. Read-only. An API failure reading
- * the branch pipelines REFUSES (rule `"pipeline"`) rather than passing: an
- * unreadable branch pipeline is not a green one. `headPipeline` is the raw
- * `mr.head_pipeline` object.
+ * Resolves the covered pipelines of one MR. Read-only. `ok:true` with an EMPTY
+ * `covered` means no pipeline of the head sha exists yet (callers decide: wait
+ * or report). An API failure reading the branch pipelines REFUSES (rule
+ * `"pipeline"`) rather than passing: an unreadable branch pipeline is not a
+ * green one. `mr` is the MR resource; its `head_pipeline` may be null.
  */
-async function resolveCoveredPipelines({ client, projectId, mr, headPipeline, mrIid }) {
-  const head = normalizePipeline(headPipeline, 'head');
+async function resolveCoveredPipelines({ client, projectId, mr, mrIid }) {
+  const headPipeline = mr.head_pipeline && typeof mr.head_pipeline === 'object' ? mr.head_pipeline : null;
   const headSha = typeof mr.sha === 'string' && mr.sha !== '' ? mr.sha : null;
   const branch = typeof mr.source_branch === 'string' && mr.source_branch !== '' ? mr.source_branch : null;
-  // No head sha or source branch to ask about: the sha leg refuses such an MR
-  // on its own, so the covered set stays the head pipeline.
-  if (!headSha || !branch) return ok('pipeline', { covered: [head] });
+  // Without a head sha nothing can be matched to it; the sha leg refuses such
+  // an MR on its own, but the pipeline leg must not pass on it meanwhile.
+  if (!headSha) {
+    return fail('pipeline', `MR !${mrIid} reports no head sha — cannot tell which pipelines cover it.`);
+  }
+  // A head pipeline of another sha is not covered: it can neither pass nor block.
+  const head = headPipeline && headPipeline.sha === headSha ? normalizePipeline(headPipeline, 'head') : null;
+  if (!branch) return ok('pipeline', { covered: head ? [head] : [] });
 
   let listed;
   try {
@@ -163,7 +172,7 @@ async function resolveCoveredPipelines({ client, projectId, mr, headPipeline, mr
       'pipeline',
       `could not read the branch pipelines of MR !${mrIid}'s source branch "${branch}" at ${headSha}: ${err.message} — ` +
         'refusing rather than treating an unreadable branch pipeline as green.',
-      { pipelineId: head.id, status: head.status, pipelineKind: 'branch' },
+      { headSha, pipelineKind: 'branch' },
     );
   }
   if (!Array.isArray(listed)) {
@@ -171,7 +180,7 @@ async function resolveCoveredPipelines({ client, projectId, mr, headPipeline, mr
       'pipeline',
       `the branch pipelines of MR !${mrIid}'s source branch "${branch}" came back in an unexpected shape (not a list) — ` +
         'refusing rather than treating them as green.',
-      { pipelineId: head.id, status: head.status, pipelineKind: 'branch' },
+      { headSha, pipelineKind: 'branch' },
     );
   }
   // Filtered again here whatever the query asked for: the leg's correctness
@@ -182,8 +191,57 @@ async function resolveCoveredPipelines({ client, projectId, mr, headPipeline, mr
     if (p.sha !== headSha || p.source !== 'push') continue;
     if (!newest || p.id > newest.id) newest = p;
   }
-  if (!newest || newest.id === head.id) return ok('pipeline', { covered: [head] });
-  return ok('pipeline', { covered: [head, normalizePipeline(newest, 'branch')] });
+  if (!newest) return ok('pipeline', { covered: head ? [head] : [] });
+  if (head && newest.id === head.id) return ok('pipeline', { covered: [head] });
+  const branchPipeline = normalizePipeline(newest, 'branch');
+  return ok('pipeline', { covered: head ? [head, branchPipeline] : [branchPipeline] });
+}
+
+/**
+ * The dry run's reading of an empty covered set (mr_merge_checks never waits):
+ * the leg does not pass, and the reason names the head sha without a pipeline.
+ */
+function evaluateNoCoveredPipelineLeg(mr, mrIid) {
+  return fail('pipeline', `${noCoveredPipelineReason(mrIid, mr.sha)}.`, { headSha: mr.sha });
+}
+
+/**
+ * mr_merge's wait for the first covered pipeline to appear (#980): re-reads the
+ * MR and re-resolves the covered set on the SAME poll loop and the ONE
+ * call-wide `deadlineMs` the running-pipeline wait uses. The sha stays the one
+ * `mr_merge` started with (only `head_pipeline` is refreshed): the merge PUT
+ * carries that sha, so a push during the wait cannot slip an unjudged commit in.
+ * Ends `ok` with `covered`, a `fail` of the resolution itself, or — the budget
+ * spent with nothing created — `fail` rule `"pipeline-running"` (retryable,
+ * "call mr_merge again"), naming the head sha.
+ */
+async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, deadlineMs, pollIntervalSeconds }) {
+  const polled = await pipelinePoll.pollWithDeadline({
+    deadlineMs,
+    pollIntervalSeconds,
+    async poll() {
+      let fresh;
+      try {
+        fresh = (await client.rest({ method: 'GET', path: mrPath })).json;
+      } catch (err) {
+        return { terminal: true, result: fail('pipeline', `could not re-read MR !${mrIid} while waiting for the pipeline of ${mr.sha}: ${err.message}`) };
+      }
+      const result = await resolveCoveredPipelines({
+        client, projectId, mr: Object.assign({}, mr, { head_pipeline: fresh && fresh.head_pipeline }), mrIid,
+      });
+      return { terminal: !result.ok || result.covered.length > 0, result };
+    },
+  });
+  if (polled.snapshot.result.ok && polled.snapshot.result.covered.length === 0) {
+    return fail(
+      'pipeline-running',
+      `${noCoveredPipelineReason(mrIid, mr.sha)} after waiting ${polled.elapsedSeconds}s (${polled.pollCount} poll(s)) — ` +
+        'not a failure; call mr_merge again. If this repeats across calls, check that CI creates a pipeline for ' +
+        'this sha (the MR\'s head pipeline must carry its sha, and the project\'s CI rules may never create one).',
+      { headSha: mr.sha, elapsedSeconds: polled.elapsedSeconds, pollCount: polled.pollCount },
+    );
+  }
+  return polled.snapshot.result;
 }
 
 /**
@@ -419,7 +477,7 @@ async function evaluateBarrierLeg({ client, projectId, pipelines, barrierJobName
   }
   const covered = Array.isArray(pipelines) ? pipelines.filter((p) => p && typeof p === 'object' && p.id) : [];
   if (covered.length === 0) {
-    return fail('barrier', `cannot evaluate declared barrier job(s) — MR !${mrIid} has no head pipeline reported.`);
+    return fail('barrier', `cannot evaluate declared barrier job(s) — MR !${mrIid} has no pipeline for its head sha.`);
   }
 
   /**
@@ -1016,7 +1074,8 @@ module.exports = {
   resolveLogicPaths,
   pathTouchesLogic,
   evaluateMrStateLeg,
-  evaluatePipelineExistsLeg,
+  evaluateNoCoveredPipelineLeg,
+  waitForCoveredPipelines,
   evaluatePipelineStatusLeg,
   evaluatePipelineStatusLegWait,
   resolveCoveredPipelines,

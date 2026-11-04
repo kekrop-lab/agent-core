@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-close.cjs — closes a milestone, refusing while any item
  * assigned to it is still open (#257's own Scope line: "milestone_close —

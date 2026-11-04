@@ -38,7 +38,7 @@ Optional blocks: `naming` (`extra-branches` array; `pre-release-tag` regex sourc
 ### MCP-CONF-8 — `barrier.jobs` makes the merge gate check each named CI job individually in the covered pipelines
 - **kind:** info
 
-`mr_merge` checks each declared job's own status in the MR's covered pipelines (the head pipeline and the latest branch pipeline for the source sha), plays an unplayed one, and posts an MR thread naming a failed one. `mr_merge_checks` reads the same config through the shared evaluator `tools/lib/merge-gate.cjs` but never plays a job or posts a thread.
+`mr_merge` checks each declared job's own status in the MR's covered pipelines (the head pipeline and the latest branch pipeline, only of the MR head sha), plays an unplayed one, and posts an MR thread naming a failed one. `mr_merge_checks` reads the same config through the shared evaluator `tools/lib/merge-gate.cjs` but never plays a job or posts a thread.
 
 ### MCP-CONF-9 — With `workItems.usesMilestones` true, `work_item_create` refuses an item that names no milestone
 - **kind:** req

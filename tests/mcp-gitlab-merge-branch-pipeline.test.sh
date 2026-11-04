@@ -44,6 +44,18 @@
 #      a running one is waited on.
 #   9. mr_merge_checks keeps ONE pipeline row (21 legs) that lists the covered
 #      pipelines when it passes.
+#  10. Task #980 reproduction (Issue #976): the MR head sha is X, head_pipeline
+#      is a green pipeline of ANOTHER sha Y, and no pipeline of X exists yet ->
+#      mr_merge_checks reports the pipeline leg failed naming X, mr_merge waits
+#      the budget, then refuses (retryable rule "pipeline-running", naming X)
+#      and records no merge call. A red head pipeline of another sha does not
+#      block either, and a branch pipeline of another sha is not covered.
+#      On the code before the fix this passes the leg and merges:
+#        MCP_TOOLS_DIR=<tooling/mcp-gitlab/tools of the pre-fix tree> sh tests/mcp-gitlab-merge-branch-pipeline.test.sh
+#  11. A pipeline of X that appears mid-wait (as a push pipeline, or as the
+#      refreshed head pipeline) and then succeeds lets ONE mr_merge call
+#      proceed and merge; one that appears and fails refuses as "pipeline".
+#      A head pipeline without any sha is not covered either.
 #
 # Usage: sh tests/mcp-gitlab-merge-branch-pipeline.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -54,10 +66,12 @@
 #   MCP-MR-9 — a manual or blocked covered pipeline is refused at once
 #   MCP-MR-12 — mr_merge_checks is a read-only dry run
 #   MCP-MR-13 — mr_merge_checks never waits
-#   MCP-MR-38 — the pipeline leg covers the head pipeline and the latest branch pipeline for the source sha
+#   MCP-MR-38 — the pipeline leg covers only pipelines of the MR head sha: its head pipeline and the latest branch pipeline
 #   MCP-MR-39 — a named barrier job is looked up in every covered pipeline
-#   MCP-MR-40 — a refusal names the pipeline's id and URL; no branch pipeline behaves as before
+#   MCP-MR-40 — a refusal names the pipeline's id and URL; with no branch pipeline for the sha the head pipeline of that sha alone is covered
 #   MCP-CONF-8 — barrier.jobs checks each named job in the covered pipelines
+#   MCP-MR-42 — with no pipeline for the head sha the leg does not pass: mr_merge waits then refuses, mr_merge_checks reports it, both naming the sha
+#   TOOL-MCPENF-5 —mr_merge's pipeline leg waits for a pipeline of the head sha to appear, then refuses before any mutation
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -115,7 +129,11 @@ const BRANCH_ID = 101;
 
 // ---- mutable fake state, reset by reset() before every case ----------------
 let headStatus;
+let headPipelineFn; // (mrReadCount) -> the MR's head_pipeline object or null; default: a pipeline of HEAD_SHA
+let mrReads;
 let branchPipelines; // what GET /pipelines answers
+let listScript; // optional (listReadCount) -> list; overrides branchPipelines
+let listReads;
 let listMode; // 'ok' | 'fail' | 'shape'
 let listQueries;
 let pollScripts; // pipeline id -> [status per poll read]; the last entry sticks
@@ -135,6 +153,10 @@ function pipe(id, status, extra) {
 }
 function reset() {
   headStatus = 'success';
+  headPipelineFn = null;
+  mrReads = 0;
+  listScript = null;
+  listReads = 0;
   branchPipelines = [];
   listMode = 'ok';
   listQueries = [];
@@ -185,8 +207,11 @@ const server = http.createServer((req, res) => {
     if (p === root + '/repository/compare' && method === 'GET') return json(200, { commits: [], diffs: [] });
 
     if (p === mrBase && method === 'GET') {
+      mrReads += 1;
       return json(200, Object.assign({}, mrState, {
-        head_pipeline: { id: HEAD_ID, status: headStatus, sha: HEAD_SHA, source: 'merge_request_event', web_url: pipelineUrl(HEAD_ID) },
+        head_pipeline: headPipelineFn
+          ? headPipelineFn(mrReads)
+          : { id: HEAD_ID, status: headStatus, sha: HEAD_SHA, source: 'merge_request_event', web_url: pipelineUrl(HEAD_ID) },
       }));
     }
     if (p === mrBase + '/discussions' && method === 'GET') return json(200, [], { 'X-Next-Page': '' });
@@ -207,7 +232,8 @@ const server = http.createServer((req, res) => {
       listQueries.push(Object.fromEntries(urlObj.searchParams.entries()));
       if (listMode === 'fail') return json(500, { message: 'stub: pipelines list failure' });
       if (listMode === 'shape') return json(200, { not: 'a list' });
-      return json(200, branchPipelines, { 'X-Next-Page': '' });
+      listReads += 1;
+      return json(200, listScript ? listScript(listReads) : branchPipelines, { 'X-Next-Page': '' });
     }
     const idMatch = p.match(new RegExp('^' + root + '/pipelines/(\\d+)$'));
     if (idMatch && method === 'GET') {
@@ -472,6 +498,80 @@ async function main() {
   const leg9 = legOf(rep9, 'pipeline');
   assertTrue('covered-listed-on-pass', leg9.status === 'pass' && ((leg9.extra || {}).coveredPipelines || []).map((c) => c.id).join(',') === '100,101', JSON.stringify(leg9));
 
+  // ===== Case 10: Task #980 — a green head pipeline of ANOTHER sha is not covered
+  // The MR head sha is X (HEAD_SHA); head_pipeline is a success of sha Y
+  // (OLD_SHA); GitLab has not created any pipeline of X yet.
+  const stalePipeline = (status) => () => ({ id: 90, status, sha: OLD_SHA, source: 'merge_request_event', web_url: pipelineUrl(90) });
+  reset();
+  headPipelineFn = stalePipeline('success');
+  const rep10 = await checks();
+  const leg10 = legOf(rep10, 'pipeline');
+  assertTrue('stale-head-checks-fail', leg10.status === 'fail' && leg10.rule === 'pipeline', JSON.stringify(leg10));
+  assertTrue('stale-head-checks-names-head-sha', String(leg10.reason).includes(HEAD_SHA) && !String(leg10.reason).includes(OLD_SHA), JSON.stringify(leg10));
+  assertTrue('stale-head-checks-never-waits', listReads === 1 && (pollReads[90] || 0) === 0, 'list reads: ' + listReads);
+  reset();
+  headPipelineFn = stalePipeline('success');
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 2;
+  const r10 = await merge();
+  assertTrue('stale-head-merge-refused', r10.isError === true && mergeCalls === 0, 'merged over a pipeline of another sha: ' + JSON.stringify(r10));
+  if (r10.isError) {
+    assertTrue('stale-head-merge-retryable-rule', /\(pipeline-running\)/.test(text(r10)) && text(r10).includes('call mr_merge again'), text(r10));
+    assertTrue('stale-head-merge-says-what-to-check', text(r10).includes('If this repeats across calls, check that CI creates a pipeline for this sha'), text(r10));
+    assertTrue('stale-head-merge-names-head-sha', text(r10).includes(HEAD_SHA) && !text(r10).includes(OLD_SHA), text(r10));
+  }
+  assertTrue('stale-head-merge-waited', listReads >= 2, 'list reads: ' + listReads);
+  assertTrue('stale-head-merge-no-merge-call', mergeCalls === 0, 'merge calls: ' + mergeCalls);
+  // A superseded RED head pipeline must not block the MR either (it is not covered).
+  reset();
+  headPipelineFn = stalePipeline('failed');
+  branchPipelines = [pipe(BRANCH_ID, 'success')];
+  const r10b = await merge();
+  assertTrue('stale-red-head-does-not-block', r10b.isError === false && mergeCalls === 1, JSON.stringify(r10b));
+  const covered10b = ((legOf(await checks(), 'pipeline').extra || {}).coveredPipelines || []).map((c) => c.id).join(',');
+  assertTrue('stale-red-head-only-branch-covered', covered10b === String(BRANCH_ID), 'covered: ' + covered10b);
+  // A branch pipeline of another sha is not covered either, so nothing is covered.
+  reset();
+  headPipelineFn = () => null;
+  branchPipelines = [pipe(120, 'success', { sha: OLD_SHA })];
+  pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
+  const r10c = await merge();
+  assertTrue('no-head-pipeline-other-sha-branch-refused', r10c.isError === true && /\(pipeline-running\)/.test(text(r10c)) && text(r10c).includes(HEAD_SHA) && mergeCalls === 0, JSON.stringify(r10c));
+  // A head pipeline carrying no sha at all cannot be matched to the head sha.
+  reset();
+  headPipelineFn = () => ({ id: 91, status: 'success' });
+  const leg10d = legOf(await checks(), 'pipeline');
+  assertTrue('head-pipeline-without-sha-not-covered', leg10d.status === 'fail' && String(leg10d.reason).includes(HEAD_SHA), JSON.stringify(leg10d));
+
+  // ===== Case 11: a pipeline of X that appears mid-wait ======================
+  // 11a. as a push pipeline: the list is empty for the first two reads, then lists a running one that succeeds.
+  reset();
+  headPipelineFn = stalePipeline('success');
+  listScript = (n) => (n < 3 ? [] : [pipe(BRANCH_ID, 'running')]);
+  pollScripts[BRANCH_ID] = ['running', 'success'];
+  const r11a = await merge();
+  assertTrue('appears-mid-wait-merges-in-one-call', r11a.isError === false && mergeCalls === 1, JSON.stringify(r11a));
+  assertTrue('appears-mid-wait-polled-list-repeatedly', listReads >= 3, 'list reads: ' + listReads);
+  assertTrue('appears-mid-wait-waited-for-it', (pollReads[BRANCH_ID] || 0) >= 2 && (pollReads[90] || 0) === 0, 'polls: ' + pollReads[BRANCH_ID] + '/' + pollReads[90]);
+  // 11b. as the refreshed MR head pipeline (the MR resource is re-read while waiting).
+  reset();
+  headPipelineFn = (n) => (n < 3
+    ? { id: 90, status: 'success', sha: OLD_SHA, source: 'merge_request_event', web_url: pipelineUrl(90) }
+    : { id: HEAD_ID, status: 'success', sha: HEAD_SHA, source: 'merge_request_event', web_url: pipelineUrl(HEAD_ID) });
+  const r11b = await merge();
+  assertTrue('appears-as-head-pipeline-merges', r11b.isError === false && mergeCalls === 1 && mrReads >= 3, JSON.stringify(r11b) + ' mr reads: ' + mrReads);
+  // 11c. appears and fails: refused as a failed pipeline of the head sha.
+  reset();
+  headPipelineFn = stalePipeline('success');
+  listScript = (n) => (n < 2 ? [] : [pipe(BRANCH_ID, 'failed')]);
+  const r11c = await merge();
+  assertTrue('appears-failed-refused', r11c.isError === true && /\(pipeline\)/.test(text(r11c)) && text(r11c).includes('#' + BRANCH_ID) && mergeCalls === 0, JSON.stringify(r11c));
+  // 11d. an unreadable list while waiting refuses rather than waits on.
+  reset();
+  headPipelineFn = stalePipeline('success');
+  listScript = (n) => (n < 2 ? [] : { not: 'a list' });
+  const r11d = await merge();
+  assertTrue('wait-unreadable-list-refused', r11d.isError === true && /\(pipeline\)/.test(text(r11d)) && /branch pipelines/.test(text(r11d)) && mergeCalls === 0, JSON.stringify(r11d));
+
   server.close();
   if (failCount > 0) {
     process.stderr.write(failures.join('\n') + '\n');
@@ -486,7 +586,9 @@ async function main() {
       'push pipeline decides; the head pipeline that is the push pipeline counts once; no branch pipeline behaves as ' +
       'before; canceled/skipped refuse, manual/blocked refuse as "pipeline-awaiting-action" naming the jobs; an ' +
       'unreadable branch-pipeline list refuses; barrier.jobs is looked up across both pipelines; one pipeline row ' +
-      'keeps the 21-leg report)\n',
+      'keeps the 21-leg report; a head pipeline of another sha is never covered: mr_merge_checks fails the leg naming ' +
+      'the head sha, mr_merge waits then refuses as "pipeline-running" with no merge call, and a pipeline of the head ' +
+      'sha appearing mid-wait lets one call merge)\n',
   );
 }
 

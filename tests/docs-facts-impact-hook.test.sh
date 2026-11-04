@@ -22,6 +22,7 @@
 # Docs facts (docs/vendoring) checked here:
 #   VEN-STK-2 - docs-facts-impact.cjs hands a docs edit's stale facts back to the agent
 #   VEN-STK-17 - docs-facts-impact.cjs warns, after an edit, when the worktree's uncommitted changes mix fact files with other files
+#   VEN-STK-18 - the other paths of the mixed-commit hint are the paths MCP-MR-41 counts as code
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -342,6 +343,43 @@ mkdir -p "$D/docs-translated/ru"
 printf 'x\n' > "$D/docs-translated/ru/a.md"
 hook Edit "$DN/docs-translated/ru/a.md"
 assert_silent "translation tree is not other"
+# VEN-STK-18 (MCP-MR-41): a non-Markdown file under a docs directory and a linked lock copy are not "other"; the guards below stay other
+gfresh_cfg() {
+  fresh
+  printf '%s\n' "$1" > "$D/.claude/docs-facts.json"
+  git -C "$D" init -q
+  git -C "$D" add -A 2>/dev/null
+  git -C "$D" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m base
+}
+LINKED_CFG='{ "linkedRepositories": [{ "project": "g/other", "branch": "main", "copyPath": "docs/linked/other.lock" }, { "project": "g/two", "branch": "main", "copyPath": "vendor/two.lock" }] }'
+gfresh_cfg "$LINKED_CFG"
+edit_fact
+mkdir -p "$D/docs/new" "$D/docs/linked" "$D/vendor"
+printf '' > "$D/docs/new/.gitkeep"
+printf '{}\n' > "$D/docs/linked/other.lock"
+printf '{}\n' > "$D/vendor/two.lock"
+hook Edit "$DN/docs/a.md"
+assert_not_contains "gitkeep and linked copies are not other" 'Commit the fact files alone first'
+hook Edit "$DN/vendor/two.lock"
+assert_silent "linked copy outside docs, edit of it"
+# a sibling of a copy and a non-Markdown file outside every docs path are still other
+printf 'x\n' > "$D/vendor/other.lock"
+hook Edit "$DN/vendor/other.lock"
+assert_contains "sibling of a linked copy is other" 'vendor/other.lock'
+assert_not_contains "sibling: the copy itself is not named" 'two.lock'
+gfresh_cfg "$LINKED_CFG"
+edit_fact
+printf 'x\n' > "$D/src.txt"
+printf '' > "$D/docs/.gitkeep"
+hook Edit "$DN/src.txt"
+assert_contains "non-md outside docs is other" 'src.txt'
+assert_not_contains "non-md under docs is not named" '.gitkeep'
+# docsPaths "." keeps every non-Markdown file as other
+gfresh_cfg '{ "docsPaths": ["."], "lockPath": "facts.lock" }'
+printf '\nExtra line.\n' >> "$D/docs/a.md"
+printf '' > "$D/docs/.gitkeep"
+hook Edit "$DN/docs/.gitkeep"
+assert_contains "root docs path: non-md is other" 'docs/.gitkeep'
 # a merge in progress: silent
 gfresh
 edit_fact

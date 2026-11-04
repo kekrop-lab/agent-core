@@ -46,7 +46,8 @@
 #   1. args validation: requireQaPassed omitted -> refused, rule "args";
 #      nothing fetched from the stub.
 #   2. mr-state leg: MR already merged -> refused, rule "mr-state".
-#   3. pipeline leg: no head_pipeline reported -> refused, rule "pipeline".
+#   3. pipeline leg: no head_pipeline reported (no pipeline of the head sha) -> waited for
+#      within the budget, then refused retryably, rule "pipeline-running", naming the head sha.
 #   4. pipeline leg: head_pipeline status "failed" -> refused, rule
 #      "pipeline".
 #   5. approval leg: missing review::approved -> refused, rule "approval".
@@ -138,7 +139,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-MR-6 — mr_merge sends the full sha
 #   MCP-MR-7 — closing keywords refused in title, description and commits
-#   MCP-MR-8 — a running or delayed pipeline is waited on
+#   MCP-MR-8 — a running or delayed covered pipeline, or none yet for the head sha, is waited on
 #   MCP-MR-9 — a manual or blocked pipeline is refused at once
 #   MCP-MR-10 — a stale source branch is refused
 #   MCP-MR-11 — declared barrier jobs are played and a failure is reported
@@ -191,6 +192,7 @@ const toolsDir = process.env.TOOLS_DIR;
 const workDir = process.env.WORK_DIR;
 
 const mrMerge = require(path.join(toolsDir, 'mr-merge.cjs'));
+const pipelinePollFirst = require(path.join(toolsDir, 'lib', 'pipeline-poll.cjs'));
 
 const secretsDir = path.join(workDir, 'secrets');
 fs.mkdirSync(secretsDir, { recursive: true });
@@ -263,7 +265,7 @@ function baseMr(iid, overrides) {
       source_branch: 'task/256-mr-merge',
       target_branch: 'main',
       labels: ['review::approved'],
-      head_pipeline: { id: 500 + iid, status: 'success' },
+      head_pipeline: { id: 500 + iid, status: 'success', sha: FULL_SHA },
       sha: FULL_SHA,
       // Deliberately misleading everywhere except where a case relies on it
       // being read (never — mr_merge must not read this field at all).
@@ -485,15 +487,21 @@ async function main() {
   // =====================================================================
   // Case 3: pipeline leg — no head_pipeline at all.
   // =====================================================================
+  // No pipeline of the head sha exists: mr_merge waits for one (MCP-MR-8), so the
+  // call-wide budget is shortened here to keep the case quick, then restored.
   baseMr(3, { head_pipeline: null });
+  const budget3 = pipelinePollFirst.MR_MERGE_WAIT_BUDGET.timeoutSeconds;
+  pipelinePollFirst.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
   const noPipelineRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 3, requireQaPassed: false }));
+  pipelinePollFirst.MR_MERGE_WAIT_BUDGET.timeoutSeconds = budget3;
   assertTrue('pipeline-missing-refused', noPipelineRes.isError === true, JSON.stringify(noPipelineRes));
-  assertTrue('pipeline-missing-names-rule', /\(pipeline\)/.test(noPipelineRes.content[0].text), noPipelineRes.content[0].text);
+  assertTrue('pipeline-missing-names-rule', /\(pipeline-running\)/.test(noPipelineRes.content[0].text), noPipelineRes.content[0].text);
+  assertTrue('pipeline-missing-names-head-sha', noPipelineRes.content[0].text.includes(FULL_SHA), noPipelineRes.content[0].text);
 
   // =====================================================================
   // Case 4: pipeline leg — head_pipeline status "failed".
   // =====================================================================
-  baseMr(4, { head_pipeline: { id: 504, status: 'failed' } });
+  baseMr(4, { head_pipeline: { id: 504, status: 'failed', sha: FULL_SHA } });
   const failedPipelineRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 4, requireQaPassed: false }));
   assertTrue('pipeline-failed-refused', failedPipelineRes.isError === true, JSON.stringify(failedPipelineRes));
   assertTrue('pipeline-failed-names-rule', /\(pipeline\)/.test(failedPipelineRes.content[0].text), failedPipelineRes.content[0].text);
@@ -568,7 +576,8 @@ async function main() {
   // =====================================================================
   // Case 11: sha leg — short prefix, not a full 40-character sha.
   // =====================================================================
-  baseMr(11, { sha: 'a1b2c3d' });
+  // The head pipeline carries the same short sha so the pipeline leg covers it and the sha leg is the one that refuses.
+  baseMr(11, { sha: 'a1b2c3d', head_pipeline: { id: 511, status: 'success', sha: 'a1b2c3d' } });
   const badShaRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 11, requireQaPassed: false }));
   assertTrue('sha-refused', badShaRes.isError === true, JSON.stringify(badShaRes));
   assertTrue('sha-names-rule', /\(sha\)/.test(badShaRes.content[0].text), badShaRes.content[0].text);
@@ -623,7 +632,7 @@ async function main() {
   // Case 16: re-vendor exemption, same branch shape, RED pipeline — still
   // refused, rule "pipeline" (the exemption never reaches the pipeline leg).
   // =====================================================================
-  baseMr(16, { source_branch: 'chore/agent-core-v2.0.2', labels: [], head_pipeline: { id: 916, status: 'failed' } });
+  baseMr(16, { source_branch: 'chore/agent-core-v2.0.2', labels: [], head_pipeline: { id: 916, status: 'failed', sha: FULL_SHA } });
   const revendorRedPipelineRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 16, requireQaPassed: false }));
   assertTrue('revendor-red-pipeline-refused', revendorRedPipelineRes.isError === true, JSON.stringify(revendorRedPipelineRes));
   assertTrue(
@@ -1338,7 +1347,7 @@ const server = http.createServer((req, res) => {
     if (pathname === `/api/v4/projects/${PROJECT_ID}/pipelines` && method === 'GET') return json(200, [], { 'X-Next-Page': '' });
 
     if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
-      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
+      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus, sha: FULL_SHA } }));
     }
 
     if (pathname === `${mrBase}/${MR_IID}/discussions` && method === 'GET') {
@@ -2045,7 +2054,7 @@ const server = http.createServer((req, res) => {
     }
 
     if (pathname === `${mrBase}/${MR_IID}` && method === 'GET') {
-      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus } }));
+      return json(200, Object.assign({}, mrState, { head_pipeline: { id: PIPELINE_ID, status: pipelineStatus, sha: FULL_SHA } }));
     }
     if (pathname === `${mrBase}/${MR_IID}` && method === 'PUT') {
       putCallCount += 1;

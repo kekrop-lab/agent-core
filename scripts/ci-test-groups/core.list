@@ -124,3 +124,4 @@ bash tests/requirements-layer.test.sh
 bash tests/requirements-lifecycle.test.sh
 bash tests/requirements-analyst-layer.test.sh
 bash tests/requirements-analyst-hook.test.sh
+sh tests/layer-ci-node-image.test.sh

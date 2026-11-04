@@ -152,23 +152,16 @@ module.exports = {
       // pipeline of the source branch for the MR's head sha. When the branch
       // pipelines cannot be read the leg fails (as in mr_merge) and the barrier
       // leg below still looks at the head pipeline alone.
-      const pipelineExistsResult = mergeGate.evaluatePipelineExistsLeg(mr, a.mrIid);
+      // Only pipelines of the MR head sha count (#980): with none yet the leg
+      // fails naming the head sha (this dry run never waits for one).
       let covered = [];
-      let pipelineLegResult = pipelineExistsResult;
-      if (pipelineExistsResult.ok) {
-        const coveredResult = await mergeGate.resolveCoveredPipelines({
-          client, projectId, mr, headPipeline: pipelineExistsResult.pipeline, mrIid: a.mrIid,
-        });
-        if (coveredResult.ok) {
-          covered = coveredResult.covered;
-          pipelineLegResult = await mergeGate.evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid: a.mrIid });
-        } else {
-          pipelineLegResult = coveredResult;
-          covered = [{
-            id: pipelineExistsResult.pipeline.id, status: pipelineExistsResult.pipeline.status, kind: 'head',
-            webUrl: pipelineExistsResult.pipeline.web_url || null,
-          }];
-        }
+      const coveredResult = await mergeGate.resolveCoveredPipelines({ client, projectId, mr, mrIid: a.mrIid });
+      let pipelineLegResult = coveredResult;
+      if (coveredResult.ok) {
+        covered = coveredResult.covered;
+        pipelineLegResult = covered.length === 0
+          ? mergeGate.evaluateNoCoveredPipelineLeg(mr, a.mrIid)
+          : await mergeGate.evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid: a.mrIid });
       }
       legs.push(toLegEntry('pipeline', pipelineLegResult));
 
@@ -179,7 +172,7 @@ module.exports = {
       })));
 
       // ---- legs: doc-first (stack/docs layer, Task #749) — read-only, all
-      // not-applicable unless .claude/docs-facts.json exists at the MR head ----
+      // not-applicable unless .claude/docs-facts.json exists at the MR base or head (MCP-MR-43) ----
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
         client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,

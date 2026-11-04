@@ -1,6 +1,11 @@
 #!/bin/sh
 # Docs facts checked here (docs/mcp):
-#   MCP-MR-15 — the doc-first legs are not-applicable without the config at the MR head
+#   MCP-MR-46 — the merge gate and the handoff_accept warning classify identically, each item judged under the base and the head config (block O)
+#   MCP-MR-41 — which paths count as code for the doc-first legs (linked lock copy and non-Markdown file under a docs path are not code)
+#   MCP-MR-15 — the doc-first legs are not-applicable unless the config exists at the MR base or the MR head
+#   MCP-MR-43 — the legs read the config at the MR base and the MR head; a path is not code unless neither says so; one side absent -> the other's; unreadable -> doc-first-inputs
+#   MCP-MR-44 — every other classification keeps a check applying: exempt only under both configs, the lock only under both, a fact file for check 1 only under both, check 2 evaluated per config
+#   MCP-MR-45 — the author check takes a fact file under either config; each side's lock is read at its own lockPath
 #   MCP-MR-16 — the Task kind comes from the source branch's Task
 #   MCP-MR-17 — the author check reads the Tech-Writer email from the project config at the target branch tip (the MR head only on docs-layer adoption)
 #   MCP-MR-22 — a chore Task's task branch is refused without the review::no-behaviour-change label
@@ -72,6 +77,11 @@
 #      field, review::bug-confirmed), chore (no existing fact edited or removed, either
 #      fact kind), change (edits listed, none added), feature (adds a fact, edits listed), a malformed Facts field
 #      failing closed, the not-applicable cases, and both merge tools reporting the same refusals.
+#   O. two configs (Task #982; MCP-MR-43/44/46): an MR that edits the docs-facts config in its own diff cannot reclassify its paths --
+#      (a) head adds `src` to docsPaths: its code is still code (code-needs-docs, facts-first), also through mr_merge / mr_merge_checks;
+#      (b) head removes a docs path: a commit under it still needs the Tech-Writer (author) and is code; (c) head adds a
+#      linkedRepositories copyPath: that file is code; (d) config absent at base: the head config applies; (e) config absent at
+#      head: the legs still run by the base config; absent at both: not-applicable; an unreadable base config fails closed.
 #   J. through the tools: mr_merge refuses on the first failing doc-first leg
 #      naming its rule and never merges; a compliant fixture merges once.
 #
@@ -218,7 +228,7 @@ function mrObject(iid) {
     source_branch: sc.branch,
     target_branch: 'main',
     labels: sc.mrLabels,
-    head_pipeline: { id: 900, status: 'success' },
+    head_pipeline: { id: 900, status: 'success', sha: HEAD },
     sha: HEAD,
     changes_count: sc.changesCount !== null ? sc.changesCount : String(sc.diffPaths.length),
     diff_refs: { base_sha: BASE, head_sha: HEAD, start_sha: BASE },
@@ -299,12 +309,18 @@ const server = http.createServer((req, res) => {
         return raw(sc.targetCfgRaw !== null ? sc.targetCfgRaw : projectCfgText(sc.targetEmail));
       }
       if (file === '.claude/docs-facts.json') {
+        // Task #982: headConfig / baseConfig serve a different config per side (null = absent); undefined = the one shared config below.
+        const side = ref === HEAD ? sc.headConfig : ref === BASE ? sc.baseConfig : undefined;
+        if (ref === BASE && sc.baseConfigStatus) return json(sc.baseConfigStatus, { message: 'stub' });
+        if (side !== undefined) return side === null ? json(404, { message: '404 File Not Found' }) : raw(side);
         if (ref !== HEAD && !sc.targetDocsLayer) return json(404, { message: '404 File Not Found' });
         if (sc.configStatus !== 200) return json(sc.configStatus, { message: 'stub' });
         if (sc.config === null) return json(404, { message: '404 File Not Found' });
         return raw(sc.config);
       }
-      if (file === sc.lockPath) {
+      // Task #982: headLockPath / baseLockPath serve the lock at the path a side's own config names.
+      const lockFile = ref === HEAD && sc.headLockPath ? sc.headLockPath : ref === BASE && sc.baseLockPath ? sc.baseLockPath : sc.lockPath;
+      if (file === lockFile) {
         if (ref === HEAD && sc.headLockRaw !== null) return raw(sc.headLockRaw);
         const spec = ref === HEAD ? sc.headLock : ref === BASE ? sc.baseLock : undefined;
         if (spec === undefined || spec === null) return json(404, { message: '404 File Not Found' });
@@ -425,9 +441,11 @@ async function main() {
     // a feature with only docs changed (no code) is fine
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
     onlyFails('B1-docs-only-green', r.byRule, []);
-    // code under docs/ that is not .md is code; the lock and the translation tree are not
+    // MCP-MR-41: a non-Markdown file under a docs path is not code (it used to be, #978); outside every docs path it is
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [LOCK, 'docs-translated/ru/area/topic.md', 'docs/area/img.png'] }] });
-    onlyFails('B1-asset-under-docs-is-code', r.byRule, ['doc-first-code-needs-docs']);
+    onlyFails('B1-non-md-under-docs-is-not-code', r.byRule, []);
+    r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [LOCK, 'src/area/img.png'] }] });
+    onlyFails('B1-non-md-outside-docs-is-code', r.byRule, ['doc-first-code-needs-docs']);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [LOCK, 'docs-translated/ru/area/topic.md'] }] });
     onlyFails('B1-lock-and-translation-are-not-code', r.byRule, []);
 
@@ -762,6 +780,33 @@ async function main() {
     r = await legs({ config: nested, commits: [{ sha: 'c1', email: CODER, paths: [FACT] }] });
     onlyFails('K4-sibling-fact-file-still-governed', r.byRule, ['doc-first-author']);
 
+    // K6 (MCP-MR-41, #977/#978): a linked lock copy and a non-Markdown file under a docs path are never code.
+    const linkedCfg = cfg({ linkedRepositories: [{ project: 'g/other', branch: 'main', copyPath: 'docs/linked/other.lock' }, { project: 'g/two', branch: 'main', copyPath: './vendor/two.lock' }] });
+    // (a) fact file + lock + linked lock copy, then code
+    r = await legs({ config: linkedCfg, commits: [{ sha: 'c1', email: TW, paths: [FACT, LOCK, 'docs/linked/other.lock'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6a-linked-copy-then-code-green', r.byRule, []);
+    // a copyPath outside every docs path is covered too, and a copy alone is not a code change
+    r = await legs({ config: linkedCfg, commits: [{ sha: 'c1', email: TW, paths: [FACT, 'vendor/two.lock'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6a-copy-outside-docs-then-code-green', r.byRule, []);
+    r = await legs({ config: linkedCfg, commits: [{ sha: 'c1', email: CODER, paths: ['docs/linked/other.lock', 'vendor/two.lock'] }] });
+    onlyFails('K6a-copy-alone-is-not-code', r.byRule, []);
+    // a path next to a copy is still code; without the entry the copy is code
+    r = await legs({ config: linkedCfg, commits: [{ sha: 'c1', email: TW, paths: [FACT, 'vendor/other.lock'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6a-sibling-of-copy-is-code', r.byRule, ['doc-first-facts-first']);
+    // (b) git mv of a docs folder holding .gitkeep plus fact edits, then code
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT, { old: 'docs/old/.gitkeep', new: 'docs/new/.gitkeep' }] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6b-moved-gitkeep-then-code-green', r.byRule, []);
+    // guards: docsPaths ["."] keeps a non-Markdown file as code; a non-Markdown file outside the docs paths is code
+    r = await legs({ config: rootCfg, lockPath: 'facts.lock', commits: [{ sha: 'c1', email: TW, paths: ['README.md', '.gitkeep'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6c-root-docs-non-md-is-code', r.byRule, ['doc-first-facts-first']);
+    r = await legs({ config: rootCfg, lockPath: 'facts.lock', commits: [{ sha: 'c1', email: CODER, paths: ['img/logo.png'] }] });
+    onlyFails('K6c-root-docs-non-md-alone-is-code', r.byRule, ['doc-first-code-needs-docs']);
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT, 'src/.gitkeep'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6c-non-md-outside-docs-is-code', r.byRule, ['doc-first-facts-first']);
+    // a docs path "." beside a real docs directory: the non-Markdown rule applies to the directory only
+    r = await legs({ config: cfg({ docsPaths: ['.', 'docs'] }), commits: [{ sha: 'c1', email: TW, paths: [FACT, 'docs/old/.gitkeep'] }, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('K6c-dot-plus-docs-dir-non-md-in-dir-not-code', r.byRule, []);
+
     // K5: a rename/delete touches the OLD path too (the diff carries old_path).
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [{ old: FACT, new: 'src/topic.md' }] }] });
     onlyFails('K5-rename-out-of-docs-non-tech-writer', r.byRule, ['doc-first-author', 'doc-first-code-needs-docs']);
@@ -780,6 +825,107 @@ async function main() {
     inputsOnly('K6-malformed-tests-entry', await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: 'R-A-1' } }) }));
     r = await legs({ commits: c1, headLockRaw: lockRaw({ tests: { [TEST]: { 'R-A-1': '2'.repeat(16) } } }) });
     check('K6-well-formed-lock-passes-validation', r.out.length === 14, JSON.stringify(r.out));
+  }
+
+  // ============================ O. two configs (Task #982) ===========================
+  {
+    const cfgOf = (o) => JSON.stringify(Object.assign({ docsPaths: ['docs'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated' }, o));
+    const baseCfg = cfgOf({});
+    const twoDocs = cfgOf({ docsPaths: ['docs', 'extra'] });
+    const NOTE = 'extra/note.md';
+    const twFactCommit = { sha: 'c1', email: TW, paths: [FACT] };
+    let r;
+
+    // (a) the head config adds `src` to docsPaths: code under src stays code (base does not know it).
+    const srcDocs = cfgOf({ docsPaths: ['docs', 'src'] });
+    r = await legs({ baseConfig: baseCfg, headConfig: srcDocs, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-a-head-adds-src-docs-path-code-needs-docs', r.byRule, ['doc-first-code-needs-docs']);
+    r = await legs({ baseConfig: baseCfg, headConfig: srcDocs, commits: [{ sha: 'c1', email: TW, paths: [FACT, CODE] }] });
+    onlyFails('O-a-head-adds-src-docs-path-facts-first', r.byRule, ['doc-first-facts-first']);
+    // a Markdown file under the added path is not a fact file either (base says code): no author check for it, but code
+    r = await legs({ baseConfig: baseCfg, headConfig: srcDocs, commits: [{ sha: 'c1', email: CODER, paths: ['src/readme.md'] }] });
+    onlyFails('O-a-head-docs-path-markdown-is-code', r.byRule, ['doc-first-author', 'doc-first-code-needs-docs']);
+    // both tools: mr_merge refuses naming the rule and never merges; mr_merge_checks reports it failed
+    sc = scenario({ baseConfig: baseCfg, headConfig: srcDocs, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    mergeCalls = 0;
+    const aMerge = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('O-a-mr-merge-refuses-reclassified-code', aMerge.isError === true && /doc-first-code-needs-docs/.test(aMerge.content[0].text) && mergeCalls === 0, JSON.stringify(aMerge));
+    const aDry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+    check('O-a-checks-reports-code-needs-docs-failed', aDry.legs.find((l) => l.rule === 'doc-first-code-needs-docs').status === 'fail', JSON.stringify(aDry.legs));
+
+    // check 2 is not monotone in the fact-file set (MCP-MR-44): the head drops `docs`, so under it docs/x.md is no fact file and a
+    // reading by "fact file only under both" would make the leg not apply and pass. Evaluated per config, the base reading fails it.
+    const dropDocs = cfgOf({ docsPaths: ['docs3'] });
+    const codeFirst = [{ sha: 'c1', email: CODER, paths: [CODE] }, { sha: 'c2', email: TW, paths: ['docs/x.md'] }];
+    r = await legs({ taskLabels: ['kind::bug'], baseConfig: baseCfg, headConfig: dropDocs, commits: codeFirst });
+    check('O-2-bug-head-drops-docs-facts-first-still-fails', r.byRule['doc-first-facts-first'].ok === false && /c1/.test(r.byRule['doc-first-facts-first'].reason), JSON.stringify(r.byRule['doc-first-facts-first']));
+    sc = scenario({ taskLabels: ['kind::bug'], baseConfig: baseCfg, headConfig: dropDocs, commits: codeFirst });
+    mergeCalls = 0;
+    const o2Merge = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+    check('O-2-mr-merge-refuses-naming-facts-first', o2Merge.isError === true && /doc-first-facts-first/.test(o2Merge.content[0].text) && mergeCalls === 0, JSON.stringify(o2Merge));
+    // control: both configs agree on docs -> the same commits fail identically; docs-first order passes under both configs
+    r = await legs({ taskLabels: ['kind::bug'], baseConfig: baseCfg, headConfig: baseCfg, commits: codeFirst });
+    check('O-2-control-same-config-fails', r.byRule['doc-first-facts-first'].ok === false, JSON.stringify(r.byRule['doc-first-facts-first']));
+    r = await legs({ taskLabels: ['kind::bug'], baseConfig: baseCfg, headConfig: dropDocs, commits: [codeFirst[1], codeFirst[0]] });
+    check('O-2-facts-first-order-passes-under-both-configs', r.byRule['doc-first-facts-first'].ok === true, JSON.stringify(r.byRule['doc-first-facts-first']));
+
+    // translationPath: the head repoints it at `src`, so under the head config src/app.js is "translation"; the base still says code.
+    r = await legs({ baseConfig: baseCfg, headConfig: cfgOf({ translationPath: 'src' }), commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-translation-path-head-edit-does-not-hide-code', r.byRule, ['doc-first-code-needs-docs']);
+    r = await legs({ baseConfig: cfgOf({ translationPath: 'src' }), headConfig: baseCfg, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-translation-path-base-edit-does-not-hide-code', r.byRule, ['doc-first-code-needs-docs']);
+
+    // lockPath: the head repoints it at a code file; that file is the lock only under the head config, so it stays code. The head
+    // lock is read at the head lockPath (MCP-MR-45), served there by the stub.
+    r = await legs({ baseConfig: baseCfg, headConfig: cfgOf({ lockPath: CODE }), headLockPath: CODE, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-lock-path-head-edit-does-not-hide-code', r.byRule, ['doc-first-code-needs-docs']);
+    // the lock is exempt only under both: the moved lock path is code under the base config
+    r = await legs({ baseConfig: baseCfg, headConfig: cfgOf({ lockPath: 'meta/facts.lock' }), headLockPath: 'meta/facts.lock', commits: [{ sha: 'c1', email: CODER, paths: ['meta/facts.lock'] }] });
+    onlyFails('O-lock-moved-new-path-is-code-under-base', r.byRule, ['doc-first-code-needs-docs']);
+    // each side's lock at its own lockPath: head lock new fact is seen (a feature adding a fact passes feature-adds-fact), compliant MR passes
+    r = await legs({ baseConfig: baseCfg, headConfig: cfgOf({ lockPath: 'meta/facts.lock' }), headLockPath: 'meta/facts.lock', commits: [twFactCommit, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('O-lock-moved-compliant-mr-passes', r.byRule, []);
+
+    // MCP-MR-45: the author check takes a fact file under EITHER config: a head-only docs path still needs the Tech-Writer.
+    r = await legs({ baseConfig: baseCfg, headConfig: twoDocs, commits: [{ sha: 'c1', email: CODER, paths: [NOTE] }] });
+    check('MCP-MR-45-author-fact-file-under-head-only', r.byRule['doc-first-author'].ok === false, JSON.stringify(r.byRule['doc-first-author']));
+    r = await legs({ baseConfig: twoDocs, headConfig: baseCfg, commits: [{ sha: 'c1', email: CODER, paths: [NOTE] }] });
+    check('MCP-MR-45-author-fact-file-under-base-only', r.byRule['doc-first-author'].ok === false, JSON.stringify(r.byRule['doc-first-author']));
+
+    // (b) the head config drops a docs path the base has: a commit under it is a fact file by the base (author check) and code by the head.
+    r = await legs({ baseConfig: twoDocs, headConfig: baseCfg, commits: [{ sha: 'c1', email: CODER, paths: [NOTE] }] });
+    onlyFails('O-b-head-drops-docs-path-author-and-code', r.byRule, ['doc-first-author', 'doc-first-code-needs-docs']);
+    // mirror: the head adds a docs path (cannot make the commit a fact file for check 1)
+    r = await legs({ baseConfig: baseCfg, headConfig: twoDocs, commits: [{ sha: 'c1', email: TW, paths: [NOTE] }] });
+    onlyFails('O-b-head-adds-docs-path-still-code', r.byRule, ['doc-first-code-needs-docs']);
+
+    // (c) the head config adds a linked lock copy: the base does not know it, so a change to it is code.
+    const linked = cfgOf({ linkedRepositories: [{ project: 'g/other', branch: 'main', copyPath: 'vendor/two.lock' }] });
+    r = await legs({ baseConfig: baseCfg, headConfig: linked, commits: [{ sha: 'c1', email: CODER, paths: ['vendor/two.lock'] }] });
+    onlyFails('O-c-head-adds-linked-copy-is-code', r.byRule, ['doc-first-code-needs-docs']);
+    // a copy both configs know stays exempt
+    r = await legs({ baseConfig: linked, headConfig: linked, commits: [{ sha: 'c1', email: CODER, paths: ['vendor/two.lock'] }] });
+    onlyFails('O-c-copy-in-both-configs-exempt', r.byRule, []);
+
+    // (d) config absent at the base (the MR adopts the layer): the head config applies, copies and all.
+    r = await legs({ baseConfig: null, headConfig: linked, commits: [twFactCommit, { sha: 'c2', email: CODER, paths: [CODE, 'vendor/two.lock'] }] });
+    onlyFails('O-d-adoption-head-config-applies', r.byRule, []);
+    r = await legs({ baseConfig: null, headConfig: linked, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-d-adoption-head-config-still-judges-code', r.byRule, ['doc-first-code-needs-docs']);
+
+    // (e) config absent at the head (the MR removes it): the legs still run by the base config; absent at both: not-applicable.
+    r = await legs({ baseConfig: baseCfg, headConfig: null, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    onlyFails('O-e-config-removed-legs-still-evaluated', r.byRule, ['doc-first-code-needs-docs']);
+    r = await legs({ baseConfig: baseCfg, headConfig: null, commits: [twFactCommit, { sha: 'c2', email: CODER, paths: [CODE] }] });
+    onlyFails('O-e-config-removed-compliant-mr-passes', r.byRule, []);
+    r = await legs({ baseConfig: null, headConfig: null, commits: [{ sha: 'c1', email: CODER, paths: [CODE] }] });
+    check('O-e-absent-at-both-not-applicable', r.out.length === 14 && r.out.every((l) => isNA(l.result)), JSON.stringify(r.out));
+
+    // a base config read failing other than with a 404 fails closed (MCP-MR-43), like a head one
+    r = await legs({ baseConfig: baseCfg, baseConfigStatus: 500, headConfig: baseCfg, commits: [twFactCommit] });
+    check('O-base-config-read-failure-fails-closed', r.out.length === 1 && r.out[0].leg === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
+    r = await legs({ baseConfig: '{ not json', headConfig: baseCfg, commits: [twFactCommit] });
+    check('O-base-config-malformed-fails-closed', r.out.length === 1 && r.out[0].leg === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
   }
 
   // ============================ L. assets (Task #750) ===========================
@@ -802,7 +948,8 @@ async function main() {
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [ASSET] }], headLock: withAsset, baseLock: withAsset });
     onlyFails('L3-asset-commit-by-tech-writer-green', r.byRule, []);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: noAsset, baseLock: noAsset });
-    onlyFails('L3-unlisted-file-is-code-not-a-fact-file', r.byRule, ['doc-first-code-needs-docs']);
+    // MCP-MR-41: an unlisted non-Markdown file under docs is neither a fact file (no author check) nor code (no docs check).
+    onlyFails('L3-unlisted-file-is-neither-fact-file-nor-code', r.byRule, []);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [SRC_ASSET] }], headLock: { facts: { 'I-A-1': [FP, 'info', { [SRC_ASSET]: H1 }] }, tests: {} }, baseLock: noAsset });
     onlyFails('L3-asset-outside-docs-still-a-fact-file', r.byRule, ['doc-first-author']);
     r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [ASSET] }], headLock: noAsset, baseLock: withAsset });

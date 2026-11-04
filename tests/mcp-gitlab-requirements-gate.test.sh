@@ -9,6 +9,7 @@
 #                requirements-edit-returns-draft; the status comes from the fact files, never from the lock
 #   REQ-ANL-19 — for a kind::requirements Task the chore legs on covered and existing facts leave the facts of the package out
 #   MCP-MR-17  — the author check reads the Tech-Writer email at the target tip and leaves a package-only commit to REQ-ANL-16
+#   MCP-MR-45  — the package-author leg takes a fact file under EITHER config, and the lock is exempt from the package only under BOTH configs
 #   MCP-MR-33  — a chore MR that edits an existing fact is refused, but the package facts of a requirements Task are left out
 # ---------------------------------------------------------------------------
 # Oracle for the requirements merge-gate legs of tooling/mcp-gitlab/tools/lib/doc-first-gate.cjs, evaluated by mr_merge and
@@ -155,7 +156,7 @@ function mrObject(iid) {
     source_branch: sc.branch,
     target_branch: 'main',
     labels: sc.mrLabels,
-    head_pipeline: { id: 900, status: 'success' },
+    head_pipeline: { id: 900, status: 'success', sha: HEAD },
     sha: HEAD,
     changes_count: String(sc.diffPaths.length),
     diff_refs: { base_sha: BASE, head_sha: HEAD, start_sha: BASE },
@@ -228,7 +229,8 @@ const server = http.createServer((req, res) => {
         if (ref === HEAD) return sc.headCfg === null ? json(404, { message: '404 File Not Found' }) : raw(sc.headCfg);
         return sc.tipCfg === null ? json(404, { message: '404 File Not Found' }) : raw(sc.tipCfg);
       }
-      if (file === LOCK) {
+      // Task #982: a head config may name another lockPath; the head lock is then served there (sc.headLockPath).
+      if (file === (ref === HEAD && sc.headLockPath ? sc.headLockPath : LOCK)) {
         const spec = ref === HEAD ? sc.headLock : ref === BASE ? sc.baseLock : undefined;
         if (spec === undefined || spec === null) return json(404, { message: '404 File Not Found' });
         return raw(lockText(spec));
@@ -506,6 +508,38 @@ async function main() {
     check('MCP-MR-17 the Tech-Writer email is still demanded for an implementation fact commit', isFail(r.byRule['doc-first-author']), JSON.stringify(r.byRule['doc-first-author']));
     r = await legs({ taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: TW, paths: [IMPL_FILE] }], baseLock: { facts: { 'I-CART-1': [FP1, 'info'] }, tests: {} }, headLock: { facts: { 'I-CART-1': [FP2, 'info'] }, tests: {} } });
     check('MCP-MR-33 a chore MR editing an implementation fact is still refused', isFail(r.byRule['doc-first-existing-facts-kept']) && /I-CART-1/.test(r.byRule['doc-first-existing-facts-kept'].reason), JSON.stringify(r.byRule['doc-first-existing-facts-kept']));
+  }
+
+  // ============ MCP-MR-45 (Task #982): the package-author leg reads both configs ====================
+  {
+    // A mixed commit: the package file plus a file that only the HEAD config calls a fact file. The author reading is EITHER,
+    // so the commit is mixed (refused); a per-head-only-intersection reading ("both") would call it a plain package commit.
+    let r = await legs({
+      headCfg: DOCS_CFG({ docsPaths: ['docs', 'other'] }),
+      commits: [{ sha: 'c1', email: ANALYST, paths: [PKG_FILE, 'other/x.md'] }],
+    });
+    check('MCP-MR-45 a fact file under the head config only makes a package commit mixed', isFail(r.byRule[RULE_AUTHOR]) && /other\/x\.md/.test(r.byRule[RULE_AUTHOR].reason), JSON.stringify(r.byRule[RULE_AUTHOR]));
+    // ... and the same for a fact file under the base (tip) config only.
+    r = await legs({
+      tipCfg: DOCS_CFG({ docsPaths: ['docs', 'other'] }),
+      commits: [{ sha: 'c1', email: ANALYST, paths: [PKG_FILE, 'other/x.md'] }],
+    });
+    check('MCP-MR-45 a fact file under the base config only makes a package commit mixed', isFail(r.byRule[RULE_AUTHOR]), JSON.stringify(r.byRule[RULE_AUTHOR]));
+    // Control: the same commit with both configs agreeing that other/ is not docs is a plain package commit.
+    r = await legs({ commits: [{ sha: 'c1', email: ANALYST, paths: [PKG_FILE, 'other/x.md'] }] });
+    check('MCP-MR-45 control: no config calls other/x.md a fact file -> a plain package commit', isPass(r.byRule[RULE_AUTHOR]), JSON.stringify(r.byRule[RULE_AUTHOR]));
+
+    // The lock is exempt from the package only under BOTH configs (MCP-MR-44): the package is the repository root, the head
+    // config moves the lock to meta/facts.lock, and the Tech-Writer commits that new path. Under the head config alone it would
+    // be "the lock" and no package file; under the base config it is a package file, which only the Analyst may commit.
+    const rootPkg = { requirements: { path: '.' } };
+    r = await legs({
+      tipCfg: DOCS_CFG(rootPkg),
+      headCfg: DOCS_CFG(Object.assign({ lockPath: 'meta/facts.lock' }, rootPkg)),
+      headLockPath: 'meta/facts.lock',
+      commits: [{ sha: 'c1', email: TW, paths: ['meta/facts.lock'] }],
+    });
+    check('MCP-MR-45 a path the base config does not call the lock is a package file (lock only under both)', isFail(r.byRule[RULE_AUTHOR]) && /meta\/facts\.lock/.test(r.byRule[RULE_AUTHOR].reason), JSON.stringify(r.byRule[RULE_AUTHOR]));
   }
 
   server.close();

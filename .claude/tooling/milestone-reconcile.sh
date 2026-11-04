@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Milestone/git reconciliation guard — the mechanical confirmation of the
 # release plan's milestone-reconciled step (core/workflow.md §12): the version milestone's
@@ -14,8 +14,9 @@
 #   * git truth — the Tasks whose landing commit is an ancestor of
 #     --release-ref and NOT an ancestor of --previous-tag. "Landing commit" is
 #     the commit an MR actually merged as: its `merge_commit_sha`, or its
-#     `squash_commit_sha` where the project squashed (`git merge-base
-#     --is-ancestor` answers both halves of the ancestry test). This is read
+#     `squash_commit_sha` where the project squashed (membership in
+#     `git rev-list --previous-tag..--release-ref` answers both halves of the
+#     ancestry test). This is read
 #     from every merged MR in this project targeting the default branch
 #     (--target-branch, or the project's actual default branch when omitted)
 #     **and** every merged MR targeting the release branch this release was
@@ -175,8 +176,8 @@
 # schema happens to expose on `MergeRequest` (verified to vary: some fields
 # assumed present when this script was written were absent on the reference
 # instance's own schema). REST also returns the whole page as one compact
-# JSON array per call, which a single awk pass (see split_mr_objects below)
-# reformats into one object per line without a real JSON parser — the same
+# JSON array per call, which a single awk pass (see parse_mr_page below)
+# splits into one record per object without a real JSON parser — the same
 # "no yq, no python" dependency stance the rest of this layer already keeps.
 #
 # No project fact is hardcoded: host, project (GraphQL full path / REST
@@ -247,7 +248,7 @@
 #                        this repo's object database (fetch first if it is a
 #                        shallow clone) — a commit this repo cannot find is
 #                        reported as unattributable, never silently ignored.
-#   --task-branch-regex Extended regex (grep -E) matched against each merged
+#   --task-branch-regex Extended regex (grep -E, evaluated by grep itself) matched against each merged
 #                        MR's source branch; every distinct run of digits
 #                        immediately following a match is read as a Task iid.
 #                        Default: "task/[0-9]+-" (workflow.md §4's default
@@ -558,10 +559,11 @@ git -C "$REPO" rev-parse --verify --quiet "$RELEASE_REF" >/dev/null \
 # after both refs are confirmed to resolve and BEFORE the mktemp -d/
 # curl_auth() machinery below, so this refusal costs one local git call and
 # makes ZERO network calls. Range membership everywhere below this point is
-# derived by commit ancestry against $PREV_TAG (see enumerate_merged_mrs'
-# `merge-base --is-ancestor ... "$PREV_TAG"` calls); a $PREV_TAG that is not
-# actually on the release line does not fail those calls, it just answers
-# them against the wrong history, silently widening the whole range to
+# derived by commit ancestry against $PREV_TAG (the one
+# `git rev-list "$PREV_TAG..$RELEASE_REF"` lookup set enumerate_merged_mrs
+# tests landing commits against); a $PREV_TAG that is not actually on the
+# release line does not fail that call, it just answers it against the
+# wrong history, silently widening the whole range to
 # wherever the stale tag happens to sit — the live incident this preflight
 # closes (see --previous-tag's own Usage entry above for the measured
 # numbers).
@@ -577,7 +579,14 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 GQL_BODY_FILE="$WORK_DIR/gql-body.json"
 REST_BODY_FILE="$WORK_DIR/rest-body.json"
 REST_HDR_FILE="$WORK_DIR/rest-headers.txt"
-MR_OBJS_FILE="$WORK_DIR/mr-objs.txt"
+MR_RECS_FILE="$WORK_DIR/mr-recs.txt"
+MR_SHAS_FILE="$WORK_DIR/mr-shas.txt"
+MR_CHECK_FILE="$WORK_DIR/mr-check.txt"
+MR_BR_FILE="$WORK_DIR/mr-branches.txt"
+MR_TM_FILE="$WORK_DIR/mr-task-match.txt"
+MR_TO_FILE="$WORK_DIR/mr-task-only.txt"
+MR_XM_FILE="$WORK_DIR/mr-excl-match.txt"
+RANGE_FILE="$WORK_DIR/range-commits.txt"
 GIT_IIDS_FILE="$WORK_DIR/git-iids.txt"
 MILESTONE_IIDS_FILE="$WORK_DIR/milestone-iids.txt"
 UNATTRIBUTABLE_FILE="$WORK_DIR/unattributable.txt"
@@ -665,7 +674,7 @@ check_rest_ok() {
 # A 200 response whose body is not a JSON array is a malformed/unexpected
 # page, never a legitimate empty result — an HTTP-200 maintenance/error page
 # from a misbehaving proxy is the concrete case this guards against. Checked
-# BEFORE split_mr_objects: an empty parse of a malformed body looks
+# BEFORE parse_mr_page: an empty parse of a malformed body looks
 # identical to a genuinely empty (but well-formed) `[]` page, which is
 # exactly the false "end of pagination" this exists to rule out. $1 = a
 # short label for the error message (which request this was).
@@ -690,50 +699,156 @@ rest_next_page() {
   sed -n 's/^[Xx]-[Nn]ext-[Pp]age:[[:space:]]*//p' "$REST_HDR_FILE" | tr -d '\r\n'
 }
 
-# Reformats one REST page's compact JSON array (always a single line — the
-# API never emits embedded newlines) into one MR object per output line, by
-# tracking brace depth and JSON string state (respecting backslash escapes,
-# so a literal '{' or '}' inside a string value never miscounts). This is the
-# generic top-level-array splitter this layer's dependency stance requires in
-# place of a real JSON parser — it is correct for exactly this shape (a flat
-# array of flat-ish objects), not a general JSON tool.
-split_mr_objects() {
-  awk '
+# Per-page MR parsing, step 1 of 3 (2 is classify_mr_page, 3 is
+# resolve_mr_page, both below). One awk process turns one REST page's compact
+# JSON array (always a single line — the API never emits embedded newlines)
+# into one tab-separated record per MR:
+#   iid <TAB> source_branch <TAB> landing_sha
+# plus two side files: $MR_BR_FILE, one line per record holding its
+# source_branch (the input of the grep -E classification, line N = record N),
+# and $MR_SHAS_FILE, one `<landing_sha>^{commit}` line per record that has a
+# landing commit (the input of the single `git cat-file --batch-check` in step
+# 3). The reason this is awk and not a grep/sed pipeline per MR: process
+# creation is the dominant cost in Git Bash on Windows, and ~1000 merged MRs
+# times ~15-20 forks each took 10+ minutes; one awk per page does the same
+# work in a single process (#972).
+#
+# Object splitting tracks brace depth and JSON string state (respecting
+# backslash escapes, so a literal '{' or '}' inside a string value never
+# miscounts) — the generic top-level-array splitter this layer's dependency
+# stance requires in place of a real JSON parser; it is correct for exactly
+# this shape (a flat array of flat-ish objects), not a general JSON tool.
+# Fields are the FIRST match of the same patterns the former per-MR grep -oE
+# getters used ("iid":N, "source_branch":"...", "squash_commit_sha":"<hex>",
+# "merge_commit_sha":"<hex>"; a JSON null sha does not match, so it reads as
+# absent). The regexes in this function are awk-internal literals, never user
+# input: the user's --task-branch-regex / --exclude-branch-regex only ever meet
+# grep -E (classify_mr_page), so their dialect is exactly grep's.
+parse_mr_page() {
+  BR_OUT="$MR_BR_FILE" SHAS_OUT="$MR_SHAS_FILE" awk '
+  function grab(obj, re, plen) {
+    if (match(obj, re)) return substr(obj, RSTART + plen, RLENGTH - plen - 1)
+    return ""
+  }
+  function emit(obj,   iid, br, land) {
+    iid = ""
+    if (match(obj, /"iid":[0-9]+/)) iid = substr(obj, RSTART + 6, RLENGTH - 6)
+    br = grab(obj, "\"source_branch\":\"[^\"]*\"", 17)
+    land = grab(obj, "\"squash_commit_sha\":\"[0-9a-f]+\"", 21)
+    if (land == "") land = grab(obj, "\"merge_commit_sha\":\"[0-9a-f]+\"", 20)
+    print iid "\t" br "\t" land
+    print br > BR_OUT
+    if (land != "") print land "^{commit}" > SHAS_OUT
+  }
+  BEGIN { BR_OUT = ENVIRON["BR_OUT"]; SHAS_OUT = ENVIRON["SHAS_OUT"] }
   {
-    n = length($0)
-    depth = 0; instr = 0; esc = 0; buf = ""
+    # One split into an array, not substr($0, i, 1) per character: on a
+    # ~300 KB page the latter is quadratic in a multibyte locale (measured
+    # ~50 s per page on Git Bash against ~0.1 s for this).
+    n = split($0, ch, "")
+    depth = 0; instr = 0; esc = 0; start = 0
     for (i = 1; i <= n; i++) {
-      c = substr($0, i, 1)
+      c = ch[i]
       if (instr) {
-        buf = buf c
         if (esc) { esc = 0 }
         else if (c == "\\") { esc = 1 }
         else if (c == "\"") { instr = 0 }
         continue
       }
-      if (c == "\"") { instr = 1; buf = buf c; continue }
-      if (c == "{") { if (depth == 0) buf = ""; depth++; buf = buf c; continue }
-      if (c == "}") { depth--; buf = buf c; if (depth == 0) { print buf; buf = "" }; continue }
-      if (depth > 0) buf = buf c
+      if (c == "\"") { instr = 1; continue }
+      if (c == "{") { if (depth == 0) start = i; depth++; continue }
+      if (c == "}") { depth--; if (depth == 0) emit(substr($0, start, i - start + 1)); continue }
     }
   }' "$1"
 }
 
-# Scalar-field getters against one MR object line (as split above).
-mr_field_num() {
-  # $1 = object line, $2 = key. A bare JSON number (e.g. "iid":87).
-  printf '%s' "$1" | grep -oE "\"$2\":[0-9]+" | head -1 | grep -oE '[0-9]+'
+# Step 2 of 3: branch classification for the whole page with grep -E itself,
+# so --task-branch-regex / --exclude-branch-regex keep EXACTLY grep's dialect
+# (\b, backreferences, a leading '*', an invalid pattern...) by construction —
+# three greps per page instead of up to four forks per MR. Outputs, all keyed by
+# the line number = record number in $MR_BR_FILE:
+#   $MR_TM_FILE  grep -nE task   (which branches match the task regex)
+#   $MR_TO_FILE  grep -noE task  (every match, as `grep -oE` printed it; the Task
+#                                  iid is the first digit run of the first match
+#                                  that has one, as the former
+#                                  `grep -oE RE | grep -oE '[0-9]+' | head -1`)
+#   $MR_XM_FILE  grep -nE exclude
+# A grep exit of 1 (no match) or 2 (e.g. an invalid pattern) just leaves the
+# output empty, the same as the former `if printf | grep -qE` treating both as
+# "no match". An EMPTY branch never matches either regex, as `printf '' | grep
+# -qE` (no input line) never did: resolve_mr_page forces it unattributable
+# regardless of what grep said about its empty line. No `-e` on purpose: a
+# pattern starting with '-' is read as an option and grep fails (exit 2, "no
+# match"), exactly as the former per-MR `grep -qE "$REGEX"` did.
+classify_mr_page() {
+  grep -nE "$TASK_BRANCH_REGEX" "$MR_BR_FILE" > "$MR_TM_FILE" || true
+  grep -noE "$TASK_BRANCH_REGEX" "$MR_BR_FILE" > "$MR_TO_FILE" || true
+  grep -nE "$EXCLUDE_BRANCH_REGEX" "$MR_BR_FILE" > "$MR_XM_FILE" || true
 }
-mr_field_str() {
-  # $1 = object line, $2 = key. A JSON string value with no embedded quotes —
-  # true for source_branch, since git ref names cannot contain '"' or '\'
-  # (git-check-ref-format).
-  printf '%s' "$1" | grep -oE "\"$2\":\"[^\"]*\"" | head -1 | sed "s/^\"$2\":\"//; s/\"\$//"
-}
-mr_field_sha() {
-  # $1 = object line, $2 = key. Either a lowercase hex sha string or JSON
-  # null; only the sha case matches, so an absent value correctly yields "".
-  printf '%s' "$1" | grep -oE "\"$2\":\"[0-9a-f]+\"" | head -1 | sed "s/^\"$2\":\"//; s/\"\$//"
+
+# Step 3 of 3 per REST page. $1 = the records parse_mr_page wrote, $2 = the
+# target branch they came from. Landing-commit existence for the whole page is
+# one `git cat-file --batch-check` (same predicate as the former per-MR
+# `cat-file -e <sha>^{commit}`: anything but "<oid> commit <size>" — missing,
+# ambiguous, not a commit — is "not found"). Range membership is a lookup in
+# $RANGE_FILE, the one `git rev-list $PREV_TAG..$RELEASE_REF` computed before
+# the first page: the commits reachable from the release ref and not from the
+# previous tag are exactly "ancestor of $RELEASE_REF and not ancestor of
+# $PREV_TAG". The existence check still runs BEFORE range membership, and an
+# MR with no landing sha at all is still reported unattributable, as before:
+# "unknown" must never be silently treated as "out of range" (see the header
+# comment, "Buckets"). Bucket lines are appended to the shared files by awk
+# itself, in page order. A task branch whose regex match carries no digits
+# appends an empty iid line, as the former pipeline's empty $TASK_IID did.
+resolve_mr_page() {
+  if [ -s "$MR_SHAS_FILE" ]; then
+    git -C "$REPO" cat-file --batch-check < "$MR_SHAS_FILE" > "$MR_CHECK_FILE"
+  else
+    : > "$MR_CHECK_FILE"
+  fi
+  RANGE_IN="$RANGE_FILE" CHECK_IN="$MR_CHECK_FILE" TM_IN="$MR_TM_FILE" TO_IN="$MR_TO_FILE" XM_IN="$MR_XM_FILE" \
+    TGT="$2" REPO_P="$REPO" GIT_F="$GIT_IIDS_FILE" EXCL_F="$EXCLUDED_FILE" UNATTR_F="$UNATTRIBUTABLE_FILE" \
+    awk -F '\t' '
+  function lineno(l) { return substr(l, 1, index(l, ":") - 1) + 0 }
+  BEGIN {
+    while ((getline l < ENVIRON["RANGE_IN"]) > 0) inrange[l] = 1
+    close(ENVIRON["RANGE_IN"])
+    while ((getline l < ENVIRON["CHECK_IN"]) > 0) chk[++nchk] = l
+    close(ENVIRON["CHECK_IN"])
+    while ((getline l < ENVIRON["TM_IN"]) > 0) tm[lineno(l)] = 1
+    close(ENVIRON["TM_IN"])
+    while ((getline l < ENVIRON["XM_IN"]) > 0) xm[lineno(l)] = 1
+    close(ENVIRON["XM_IN"])
+    while ((getline l < ENVIRON["TO_IN"]) > 0) {
+      k = lineno(l)
+      m = substr(l, index(l, ":") + 1)
+      if (!(k in tid) && match(m, /[0-9]+/)) tid[k] = substr(m, RSTART, RLENGTH)
+    }
+    close(ENVIRON["TO_IN"])
+    T = ENVIRON["TGT"]; REPO = ENVIRON["REPO_P"]
+    GF = ENVIRON["GIT_F"]; XF = ENVIRON["EXCL_F"]; UF = ENVIRON["UNATTR_F"]
+  }
+  {
+    iid = $1; br = $2; land = $3
+    if (land == "") {
+      print "!" iid " (branch: " br ", target: " T "): no merge_commit_sha or squash_commit_sha recorded — cannot determine range membership" >> UF
+      next
+    }
+    line = chk[++used]
+    if (split(line, p, " ") != 3 || p[2] != "commit") {
+      print "!" iid " (branch: " br ", target: " T "): landing commit " land " not found in " REPO " — cannot determine range membership" >> UF
+      next
+    }
+    if (!(p[1] in inrange)) next
+    if (br != "" && (NR in tm)) print ((NR in tid) ? tid[NR] : "") >> GF
+    else if (br != "" && (NR in xm)) print "!" iid " (branch: " br ", target: " T ")" >> XF
+    else print "!" iid " (branch: " br ", target: " T "): matches neither --task-branch-regex nor --exclude-branch-regex" >> UF
+  }
+  END {
+    # batch-check answers one line per input line; a mismatch means the
+    # positional pairing above is wrong, which must never pass silently.
+    if (used != nchk) { print "ERROR: git cat-file --batch-check returned " nchk " line(s) for " used " landing commit(s)" > "/dev/stderr"; exit 1 }
+  }' "$1"
 }
 
 # #347, the release plan's milestone-reconciled step: fetches Task $1's notes (REST
@@ -853,64 +968,14 @@ enumerate_merged_mrs() {
     # `[]` page.
     check_rest_list_shape "GET merge_requests page $PAGE (target: $TARGET)"
     NEXT_PAGE="$(rest_next_page)"
-    split_mr_objects "$REST_BODY_FILE" > "$MR_OBJS_FILE"
-
-    while IFS= read -r OBJ; do
-      [ -n "$OBJ" ] || continue
-      MR_IID="$(mr_field_num "$OBJ" iid)"
-      BRANCH="$(mr_field_str "$OBJ" source_branch)"
-
-      # Landing-commit resolution and range membership come FIRST, before any
-      # branch-pattern classification: "classify every IN-RANGE merged MR"
-      # (see header comment) means range membership gates the bucketing, not
-      # the other way around. An MR whose landing commit cannot be pinned
-      # down at all is reported as unattributable unconditionally — we
-      # cannot rule out that it is in range, and silently treating "unknown"
-      # as "out of range" is exactly the false-OK failure mode this script
-      # exists to close.
-      SQUASH_SHA="$(mr_field_sha "$OBJ" squash_commit_sha)"
-      MERGE_SHA="$(mr_field_sha "$OBJ" merge_commit_sha)"
-      if [ -n "$SQUASH_SHA" ]; then
-        LANDING_SHA="$SQUASH_SHA"
-      else
-        LANDING_SHA="$MERGE_SHA"
-      fi
-
-      if [ -z "$LANDING_SHA" ]; then
-        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): no merge_commit_sha or squash_commit_sha recorded — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
-        continue
-      fi
-      if ! git -C "$REPO" cat-file -e "${LANDING_SHA}^{commit}" 2>/dev/null; then
-        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): landing commit $LANDING_SHA not found in $REPO — cannot determine range membership" >> "$UNATTRIBUTABLE_FILE"
-        continue
-      fi
-
-      IN_RANGE=0
-      if git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$RELEASE_REF" 2>/dev/null; then
-        if ! git -C "$REPO" merge-base --is-ancestor "$LANDING_SHA" "$PREV_TAG" 2>/dev/null; then
-          IN_RANGE=1
-        fi
-      fi
-      # Landed before the previous tag, or not (yet) an ancestor of the
-      # release ref at all: out of scope for THIS window — a Task (or
-      # excluded/unattributable branch) that shipped in an earlier or later
-      # release never appears in this range's git truth.
-      [ "$IN_RANGE" -eq 1 ] || continue
-
-      # Now classify the in-range MR into exactly one of the three buckets
-      # (see header comment "Buckets"). The branch is the ONLY signal — no
-      # description-text fallback (see header comment for why that fallback
-      # was removed: it silently misattributed real merges on this project's
-      # own history).
-      if printf '%s' "$BRANCH" | grep -qE "$TASK_BRANCH_REGEX"; then
-        TASK_IID="$(printf '%s' "$BRANCH" | grep -oE "$TASK_BRANCH_REGEX" | grep -oE '[0-9]+' | head -1)"
-        echo "$TASK_IID" >> "$GIT_IIDS_FILE"
-      elif printf '%s' "$BRANCH" | grep -qE "$EXCLUDE_BRANCH_REGEX"; then
-        echo "!$MR_IID (branch: $BRANCH, target: $TARGET)" >> "$EXCLUDED_FILE"
-      else
-        echo "!$MR_IID (branch: $BRANCH, target: $TARGET): matches neither --task-branch-regex nor --exclude-branch-regex" >> "$UNATTRIBUTABLE_FILE"
-      fi
-    done < "$MR_OBJS_FILE"
+    # Truncate the per-page side files first: parse_mr_page only appends to
+    # them, and a page with no MR would otherwise leave the previous page's
+    # lines behind.
+    : > "$MR_SHAS_FILE"
+    : > "$MR_BR_FILE"
+    parse_mr_page "$REST_BODY_FILE" > "$MR_RECS_FILE"
+    classify_mr_page
+    resolve_mr_page "$MR_RECS_FILE" "$TARGET"
 
     [ -n "$NEXT_PAGE" ] || break
     PAGE="$NEXT_PAGE"
@@ -921,6 +986,11 @@ echo "== enumerating merged MRs targeting '$TARGET_BRANCH' (REST, paginated) and
 : > "$GIT_IIDS_FILE"
 : > "$UNATTRIBUTABLE_FILE"
 : > "$EXCLUDED_FILE"
+# Range membership as a lookup set, computed once: a landing commit is in range
+# iff it is reachable from $RELEASE_REF and not from $PREV_TAG, which is what
+# rev-list's A..B means (the ancestry preflight above guarantees both refs
+# resolve and $PREV_TAG sits on the release line).
+git -C "$REPO" rev-list "$PREV_TAG..$RELEASE_REF" > "$RANGE_FILE"
 enumerate_merged_mrs "$TARGET_BRANCH"
 
 if [ -n "$RELEASE_BRANCH" ]; then

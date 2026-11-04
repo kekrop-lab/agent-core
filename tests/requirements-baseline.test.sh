@@ -555,7 +555,7 @@ CIV=""
 MRB=""
 MRT=""
 
-# the vendored job (stack/docs/ci/docs-facts.yml) on a SHALLOW clone: its script steps after the `apk` line run
+# the vendored job (stack/docs/ci/docs-facts.yml) on a SHALLOW clone: its script steps run
 # against a fixture clone made with depth 1, with `apk` and `git` replaced by logging shims (the test host is
 # no alpine), HOME in the scratch directory (`git config --global` writes there) and the CI variables of a
 # merge-request pipeline. The checker is copied into the clone where the job's own line expects it.
@@ -567,7 +567,7 @@ mkdir -p "$SHIM" "$WORK_DIR/home"
 printf '#!/bin/sh\necho "$*" >> "$SHIM_APK_LOG"\n' > "$SHIM/apk"
 printf '#!/bin/sh\necho "$*" >> "$SHIM_GIT_LOG"\nexec "%s" "$@"\n' "$REAL_GIT" > "$SHIM/git"
 chmod +x "$SHIM/apk" "$SHIM/git"
-# script items of the job: the block scalar after the apk line is item 2 (indent 6), the check line item 3
+# script items of the job: the block scalar is item 1 (indent 6), the check line item 2
 STEPS_BLOCK="$WORK_DIR/steps-block.sh"
 STEPS_CHECK="$WORK_DIR/steps-check.sh"
 awk '/^  script:/ {s=1; next} s && /^    - \|/ {b=1; next} s && /^    - / {b=0} b {sub(/^      /, ""); print}' "$FRAGMENT" > "$STEPS_BLOCK"

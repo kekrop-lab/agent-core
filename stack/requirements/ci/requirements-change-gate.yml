@@ -15,18 +15,18 @@
 # merge-base commit from CI_MERGE_REQUEST_DIFF_BASE_SHA, and the affected repositories from the lock
 # copies already committed in the repository. Whether a referenced Issue exists is left to the Reviewer.
 #
-# Needs Node and the version-control client: a bare alpine image plus their packages, installed on every
-# run for the same reason docs-facts-check does. The base commit has to be in the clone, hence the full
+# Needs Node and the version-control client: the pinned official `node:26-alpine` image (Node) plus git,
+# installed on every run because that image ships none. The base commit has to be in the clone, hence the full
 # history.
 requirements-change-gate:
   stage: verify
   interruptible: true
-  image: alpine:3.20
+  image: node:26-alpine
   variables:
     GIT_DEPTH: "0"
   rules:
     - if: '$REQUIREMENTS_CHANGE_GATE == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache nodejs git >/dev/null
+    - apk add --no-cache git >/dev/null
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - node .claude/stack/docs/tooling/docs-facts.cjs requirements-gate

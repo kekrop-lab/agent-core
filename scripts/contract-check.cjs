@@ -2086,6 +2086,11 @@ function violationsForRestMergeRequest(obj) {
         out.push('merge_request: head_pipeline present but .status is not a string (mr-merge.cjs\'s pipeline leg strict-compares it against "success")');
       }
       if (typeof pipeline.id !== 'number') out.push('merge_request: head_pipeline present but .id is not a number');
+      // #980: the pipeline leg covers a head pipeline only when its sha equals the MR's head sha, so a head
+      // pipeline without a string sha would silently stop being covered.
+      if (typeof pipeline.sha !== 'string' || pipeline.sha === '') {
+        out.push('merge_request: head_pipeline present but .sha is not a non-empty string (the merge gate covers a head pipeline only when its sha equals the MR head sha)');
+      }
     }
   }
   return out;
@@ -3652,7 +3657,7 @@ const SELF_TEST_CASES = [
       title: 'Draft: some MR',
       description: 'why this MR exists',
       sha: 'c'.repeat(40),
-      head_pipeline: { id: 2840, status: 'success' },
+      head_pipeline: { id: 2840, status: 'success', sha: 'c'.repeat(40) },
       changes_count: '3',
     },
     expectClean: true,
@@ -3766,6 +3771,17 @@ const SELF_TEST_CASES = [
       iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
       diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
       title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: { id: 1, status: 200 },
+    },
+    expectClean: false,
+  },
+  {
+    // #980: a head pipeline without its sha can never be matched to the MR head sha.
+    name: 'restMergeRequest-bad-head-pipeline-sha-missing',
+    fn: violationsForRestMergeRequest,
+    input: {
+      iid: 70, state: 'opened', labels: [], draft: false, web_url: 'http://localhost:8929/x',
+      diff_refs: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'a'.repeat(40) },
+      title: 'Draft: x', description: '', sha: 'c'.repeat(40), head_pipeline: { id: 1, status: 'success' },
     },
     expectClean: false,
   },

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -160,6 +160,8 @@ const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const factsField = require('./lib/facts-field.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
+const requirementsField = require('./lib/requirements-field.cjs');
+const requirementsLayer = require('./lib/requirements-layer.cjs');
 
 module.exports = {
   name: 'work_item_update',
@@ -209,6 +211,7 @@ module.exports = {
       parent: { type: ['integer', 'null'], description: 'Optional new parent Issue iid (Task only), or null to clear it.' },
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
       facts: factsField.INPUT_SCHEMA,
+      requirements: requirementsField.INPUT_SCHEMA,
       estimateSeconds: {
         type: 'integer',
         description:
@@ -254,6 +257,13 @@ module.exports = {
     if (a.facts !== undefined && a.facts !== null) {
       const factsShape = factsField.validateFactsList(a.facts);
       if (!factsShape.ok) return ctxLib.refusedResult(factsShape.reason, factsShape);
+    }
+
+    // The requirement field (MCP-WI-20), the Issue-side twin: shape-checked here, the Issue-only rule and the
+    // known-requirement check run in the handler below, before any write.
+    if (a.requirements !== undefined && a.requirements !== null) {
+      const requirementsShape = requirementsField.validateRequirementsList(a.requirements);
+      if (!requirementsShape.ok) return ctxLib.refusedResult(requirementsShape.reason, requirementsShape);
     }
 
     const descriptionPartsGiven = [a.summary, a.summaryLanguage, a.english, a.dependsOn].some(
@@ -368,12 +378,43 @@ module.exports = {
       );
       if (!factsWrite.ok) return ctxLib.refusedResult(factsWrite.reason, factsWrite);
 
-      // The description text to write. A rendered description (all four parts given) carries the Facts block over
-      // from the stored one unless `facts` is given, so a description update never silently drops the field; `facts`
-      // alone swaps just the block in the stored text.
+      // Requirement field: Issues only (MCP-WI-20), then every ID against the requirements known at the default
+      // branch when the requirements layer is configured (MCP-WI-21); an omitted field is not validated.
+      const requirementsGiven = a.requirements !== undefined && a.requirements !== null;
+      if (requirementsGiven && itemType !== 'Issue') {
+        return ctxLib.refusedResult(
+          'a Task never carries a requirement field (rule requirements-field): "requirements" is accepted on an Issue only',
+          { rule: requirementsField.RULE },
+        );
+      }
+      const requirementsWrite = await requirementsLayer.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.requirements,
+        `work_item_update #${a.iid}`,
+      );
+      if (!requirementsWrite.ok) return ctxLib.refusedResult(requirementsWrite.reason, requirementsWrite);
+
+      // The description text to write. A rendered description (all four parts given) carries the Facts block (a
+      // Task) or the requirement block (an Issue) over from the stored one unless the field is given, so a
+      // description update never silently drops it; the field alone swaps just the block in the stored text.
       const storedText = wi.parseWidgets(existing).description;
       let descriptionText;
       if (renderCheck) {
+        let carriedRequirements;
+        if (requirementsGiven) {
+          carriedRequirements = a.requirements;
+        } else {
+          const storedRequirements = requirementsField.parseRequirements(typeof storedText === 'string' ? storedText : '');
+          if (!storedRequirements.ok) {
+            return ctxLib.refusedResult(
+              `#${a.iid}'s stored requirement block is unreadable (${storedRequirements.reason}) — pass "requirements" in this call to replace it rather than lose it silently`,
+              storedRequirements,
+            );
+          }
+          carriedRequirements = storedRequirements.value === null ? undefined : storedRequirements.value;
+        }
         let carriedFacts;
         if (factsGiven) {
           carriedFacts = a.facts;
@@ -393,11 +434,16 @@ module.exports = {
           english: a.english,
           dependsOn: a.dependsOn,
           facts: carriedFacts,
+          requirements: carriedRequirements,
         });
         if (!finalRender.ok) return ctxLib.refusedResult(finalRender.reason, finalRender);
         descriptionText = finalRender.text;
       } else if (factsGiven) {
         const swapped = factsField.withFacts(typeof storedText === 'string' ? storedText : '', a.facts);
+        if (!swapped.ok) return ctxLib.refusedResult(swapped.reason, swapped);
+        descriptionText = swapped.text;
+      } else if (requirementsGiven) {
+        const swapped = requirementsField.withRequirements(typeof storedText === 'string' ? storedText : '', a.requirements);
         if (!swapped.ok) return ctxLib.refusedResult(swapped.reason, swapped);
         descriptionText = swapped.text;
       }

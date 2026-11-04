@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core -->
 <!-- machine-facing: auto-read by every role's SKILL.md#start rule. No prose here — see README.md for that. -->
 # Docs Layer — Role Index
 

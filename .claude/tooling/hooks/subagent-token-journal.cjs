@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * subagent-token-journal — a `SubagentStop` hook (Task #539, Issue #537's
  * SETTLED design). The instant a dispatch finishes, the harness hands this

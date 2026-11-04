@@ -115,7 +115,13 @@ The hook reads it from its own process environment, set by whoever launches the 
 
 ### VEN-STK-17 — `docs-facts-impact.cjs` warns, after an edit, when the worktree's uncommitted changes mix fact files with other files
 - **kind:** req
-- **depends:** VEN-STK-2
+- **depends:** VEN-STK-2, VEN-STK-18
 
-After an `Edit`, `Write` or `MultiEdit` in a project that has `.claude/docs-facts.json`, the hook inspects the uncommitted changes (staged or not) of the edited file's worktree. When they hold at least one governed fact file and at least one other path that is neither a fact file, nor the lock, nor in the translation tree (the docs config's `translationPath`, default `docs-translated`; the lock and the tree are excluded from both sets), it returns one hint in the same `additionalContext` channel as VEN-STK-2. The hint names both sets as bounded lists and says to commit the fact files alone first, because the doc-first facts-first check refuses the merge otherwise.
+After an `Edit`, `Write` or `MultiEdit` in a project that has `.claude/docs-facts.json`, the hook inspects the uncommitted changes (staged or not) of the edited file's worktree. When they hold at least one governed fact file and at least one other path (VEN-STK-18), it returns one hint in the same `additionalContext` channel as VEN-STK-2. The hint names both sets as bounded lists and says to commit the fact files alone first, because the doc-first facts-first check refuses the merge otherwise.
 It is silent while a merge is in progress (`MERGE_HEAD` present), outside a git worktree, and when the set is not mixed (facts and lock only, or no fact file). It never blocks and never fails the edit: the hook still exits 0.
+
+### VEN-STK-18 — The "other paths" of the `docs-facts-impact.cjs` mixed-commit hint are the paths MCP-MR-41 counts as code
+- **kind:** req
+- **depends:** MCP-MR-41
+
+An other path is any changed path that MCP-MR-41 counts as code: a fact file, the lock, a path in the translation tree (`translationPath`, default `docs-translated`), the `copyPath` of a `linkedRepositories` entry and a non-Markdown file under a docs path other than `.` are all excluded from both sets.

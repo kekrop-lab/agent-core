@@ -148,7 +148,7 @@ function mrObject(iid) {
     source_branch: sc.branch,
     target_branch: 'main',
     labels: sc.mrLabels,
-    head_pipeline: { id: 900, status: 'success' },
+    head_pipeline: { id: 900, status: 'success', sha: HEAD },
     sha: HEAD,
     changes_count: String(sc.diffPaths.length),
     diff_refs: { base_sha: BASE, head_sha: HEAD, start_sha: BASE },

@@ -1,5 +1,9 @@
 #!/bin/sh
 # Docs facts checked here (docs/mcp):
+#   MCP-MR-44 — doc-first-facts-first is evaluated once per config, so a head config dropping a docs path cannot make it pass
+#   MCP-MR-43 — the legs read the docs-facts config at the MR base and the MR head, so the handoff warning cannot be dodged by editing it
+#   MCP-MR-46 — the handoff_accept warning and the merge gate classify paths identically, each item judged under the base and the head config
+#   MCP-MR-41 — which paths count as code for the doc-first legs: the linked lock copy and a non-Markdown file under a docs path do not
 #   MCP-STAT-11 — handoff_accept of a change or feature Task with an MR evaluates the doc-first kind, Facts and facts-first legs early and reports violations as warnings
 #   MCP-STAT-12 — each warning carries the rule, fact IDs (or commit shas) and fix text the merge refusal would give; a clean Task yields none
 #   MCP-STAT-13 — the check never changes the accept and never refuses; an unreadable input yields one "could not run" warning
@@ -25,6 +29,12 @@
 #   9. facts-first leg (#891): a commit touching a fact file and code at once, or code before the
 #      first fact commit -> doc-first-facts-first warning naming every offending sha, accept succeeds;
 #      a facts-first branch -> no warning.
+#  10. MCP-MR-41 (#981): a linked lock copy, or a non-Markdown file under a docs path (a moved
+#      folder's .gitkeep), is never code: facts-first commit followed by it -> no warning; a
+#      non-Markdown file outside the docs paths is still code -> the warning.
+#  11. MCP-MR-43 (#982): the head config adds `src` to docsPaths -> its code change is still code,
+#      so a commit touching a fact file and code at once is still warned about (facts-first);
+#      config removed at the head -> the base config still drives the warning.
 #
 # Usage: sh tests/mcp-gitlab-handoff-accept-doc-first.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case.
@@ -177,7 +187,10 @@ const server = http.createServer((req, res) => {
       const ref = urlObj.searchParams.get('ref');
       const raw = (text) => { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(text); };
       if (file === '.claude/docs-facts.json') {
-        return raw(JSON.stringify({ docsPaths: ['docs'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated', testPaths: ['tests'] }));
+        // Task #982: baseConfig / headConfig (an object, or null = absent) serve a different config per side.
+        const side = ref === HEAD ? sc.headConfig : ref === BASE ? sc.baseConfig : undefined;
+        if (side !== undefined) return side === null ? json(404, { message: '404 File Not Found' }) : raw(JSON.stringify(side));
+        return raw(JSON.stringify({ docsPaths: ['docs'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated', testPaths: ['tests'], linkedRepositories: [{ project: 'kekrop-lab/other', branch: 'master', copyPath: 'docs/linked/other.lock' }] }));
       }
       if (file === 'docs/facts.lock') {
         if (ref === HEAD) return sc.headLockStatus === 200 ? raw(lockText(sc.headFacts)) : json(sc.headLockStatus, { message: 'stub' });
@@ -318,12 +331,44 @@ async function main() {
   r = await accept({ kind: 'kind::bug', commits: [{ id: SHA1, paths: ['docs/a.md', 'src/x.js'] }] });
   check('9d-bug-no-warning', r.parsed && r.parsed.warnings.length === 0 && r.puts.length === 1, r.text);
 
+  // 10. MCP-MR-41 (#981), MCP-MR-46: the same classification as the merge gate (one evaluateDocFirstLegs).
+  const feat10 = { kind: 'kind::feature', taskFacts: ['F-1'], headFacts: { 'F-1': ['2'.repeat(16), 'info'], 'F-NEW-1': ['3'.repeat(16), 'info'] } };
+  // 10a. facts + lock + linked lock copy, then code: no warning (red before: facts-first named the copy commit).
+  r = await accept(Object.assign({ commits: [{ id: SHA1, paths: ['docs/a.md', 'docs/facts.lock', 'docs/linked/other.lock'] }, { id: SHA2, paths: ['src/x.js'] }] }, feat10));
+  check('10a-linked-copy-not-code', r.res.isError === false && r.puts.length === 1 && r.parsed && r.parsed.warnings.length === 0, r.text);
+  // 10b. git mv of a docs folder holding .gitkeep plus fact edits, then code: no warning.
+  r = await accept(Object.assign({ commits: [{ id: SHA1, paths: ['docs/a.md', 'docs/old/.gitkeep', 'docs/new/.gitkeep'] }, { id: SHA2, paths: ['src/x.js'] }] }, feat10));
+  check('10b-gitkeep-under-docs-not-code', r.res.isError === false && r.puts.length === 1 && r.parsed && r.parsed.warnings.length === 0, r.text);
+  // 10c. guard: a non-Markdown file outside every docs path is code, so facts-first fires when it precedes the facts.
+  r = await accept(Object.assign({ commits: [{ id: SHA1, paths: ['src/.gitkeep'] }, { id: SHA2, paths: ['docs/a.md'] }] }, feat10));
+  w9 = r.parsed && r.parsed.warnings;
+  check('10c-non-md-outside-docs-is-code', Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first' && (first(w9).commits || []).join() === SHA1, JSON.stringify(w9));
+
+  // 11. MCP-MR-43, MCP-MR-46 (#982): the same classification under the base and head config as the gate; the legs read the config at the base too, so the MR's own config edit does not change the warning.
+  const both = { commits: [{ id: SHA1, paths: ['docs/a.md', 'src/x.js'] }] };
+  // 11a. the head config adds src to docsPaths: src/x.js stays code (base does not know it), so facts and code in one commit still warn.
+  const srcDocs = { docsPaths: ['docs', 'src'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated', testPaths: ['tests'] };
+  r = await accept(Object.assign({ headConfig: srcDocs }, both, feat10));
+  w9 = r.parsed && r.parsed.warnings;
+  check('11a-head-docs-path-edit-does-not-hide-code', r.res.isError === false && Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first', JSON.stringify(w9) + r.text);
+  // 11b. the head removes the config: the base config still drives the early check.
+  r = await accept(Object.assign({ headConfig: null }, both, feat10));
+  w9 = r.parsed && r.parsed.warnings;
+  check('11b-config-removed-base-still-applies', r.res.isError === false && Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first', JSON.stringify(w9) + r.text);
+
+  // 11c. MCP-MR-44: check 2 is evaluated per config. The head drops `docs` from docsPaths, so docs/a.md is no fact file under it and the
+  // leg would not apply there; the base reading (code commit first, then docs/a.md) still fails it.
+  const dropDocs = { docsPaths: ['docs3'], lockPath: 'docs/facts.lock', translationPath: 'docs-translated', testPaths: ['tests'] };
+  r = await accept(Object.assign({ headConfig: dropDocs, commits: [{ id: SHA1, paths: ['src/x.js'] }, { id: SHA2, paths: ['docs/a.md'] }] }, feat10));
+  w9 = r.parsed && r.parsed.warnings;
+  check('11c-head-drops-docs-facts-first-still-warns', r.res.isError === false && Array.isArray(w9) && w9.length === 1 && first(w9).rule === 'doc-first-facts-first' && (first(w9).commits || []).join() === SHA1, JSON.stringify(w9) + r.text);
+
   server.close();
   if (failures.length > 0) {
     console.error(failures.join('\n'));
     process.exit(1);
   }
-  console.log('OK: handoff_accept doc-first warnings (cases 1-9)');
+  console.log('OK: handoff_accept doc-first warnings (cases 1-11c)');
 }
 
 main().catch((err) => {

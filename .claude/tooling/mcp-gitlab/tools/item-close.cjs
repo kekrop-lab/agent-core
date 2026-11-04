@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -171,6 +171,7 @@ const { listNotes } = require('./lib/notes.cjs');
 const { findReportNote, validateFinalizedCompleteness } = require('./lib/report-schema.cjs');
 const { validateReportForPersist } = require('./lib/report-persist.cjs');
 const closeConfig = require('./lib/close-config.cjs');
+const requirementsLayer = require('./lib/requirements-layer.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
@@ -299,6 +300,22 @@ async function closeParentIfLastOpenChild(client, projectId, fullPath, parentIid
   }
 
   const parentCurrentStatus = parentLabelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
+
+  // The requirement check (MCP-WI-27) is not bypassed by the sweep: a parent Issue whose listed requirements are not
+  // implemented stays open, with the refusal text as the reason, exactly as a direct item_close would refuse it.
+  let gate;
+  try {
+    const shapedParent = wi.shapeWorkItem(parentNode);
+    gate = await requirementsLayer.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+      iid: parentIid,
+      requirements: shapedParent.requirements,
+      requirementsError: shapedParent.requirementsError,
+    });
+  } catch (e) {
+    return { iid: parentIid, closed: false, reason: `parent #${parentIid} requirement check failed: ${e.message}` };
+  }
+  if (!gate.ok) return { iid: parentIid, closed: false, reason: gate.reason };
+
   let closeRes;
   try {
     closeRes = await closeIssueCoupled(client, projectId, parentIid, parentCurrentStatus);
@@ -392,6 +409,8 @@ module.exports = {
     'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
     'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
     'was the parent\'s last open child; the result names the parent\'s outcome (no parent: no "parent" key). ' +
+    'With the requirements layer an Issue is also refused (the parent sweep keeps it open) when its requirement ' +
+    'field is absent, unknown, not this repository\'s, or not named by an "implements:" line on the default branch. ' +
     'Both arms clear "blocked" on every open dependent this close fully unblocks (every bare-iid dependency ' +
     'closed and no opaque reference; those stay for item_unblock), reported under "dependents" ' +
     '{cleared, kept, failed} or {error}, never as a failure of the close. "blocked" is not recomputed for a ' +
@@ -491,6 +510,17 @@ module.exports = {
       // "Parent-Issue Closure Sweep") — issue::resolved is added and kept,
       // never removed, unlike Task's removal-only close above.
       const currentStatus = labelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
+
+      // MCP-WI-22 to MCP-WI-27: with the requirements layer configured, the Issue's requirement field is checked
+      // against the default branch on the server BEFORE any mutation, so a refusal changes nothing (no label, no
+      // state, no dependent) and has no flag that skips it. Without the layer this is a no-op read of one file.
+      const shaped = wi.shapeWorkItem(node);
+      const requirementsGate = await requirementsLayer.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+        iid: a.iid,
+        requirements: shaped.requirements,
+        requirementsError: shaped.requirementsError,
+      });
+      if (!requirementsGate.ok) return ctxLib.refusedResult(requirementsGate.reason, requirementsGate);
 
       const closeRes = await closeIssueCoupled(client, projectId, a.iid, currentStatus);
       if (!closeRes.ok) return ctxLib.refusedResult(closeRes.check.reason, closeRes.check);

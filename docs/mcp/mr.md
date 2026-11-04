@@ -37,7 +37,7 @@ A closing keyword auto-closes through two independent channels (MR title/descrip
 - **kind:** req
 - **depends:** MCP-MR-38
 
-A covered pipeline (MCP-MR-38: the head pipeline or the latest branch pipeline for the source sha) genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
+A covered pipeline (MCP-MR-38: the head pipeline or the latest branch pipeline, of the MR head sha) genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. So is the absence of any covered pipeline: `mr_merge` waits for one to appear within the same budget, and when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, without calling the GitLab merge API. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
 
 ### MCP-MR-9 — `mr_merge` refuses at once on a pipeline that is manual or blocked, naming the blocking jobs
 - **kind:** req
@@ -73,10 +73,11 @@ A non-terminal covered pipeline (MCP-MR-38) is reported as a failed leg immediat
 
 `MergeRequest.mergeabilityChecks` (GraphQL, UPPER_SNAKE_CASE identifiers, statuses `SUCCESS`, `CHECKING`, `FAILED`, `INACTIVE`, `WARNING`) is rendered as received in `host`, never merged into the project's own `legs` list.
 
-### MCP-MR-15 — The ten doc-first legs are not-applicable unless the project config exists at the MR head
+### MCP-MR-15 — The ten doc-first legs are not-applicable unless the project config exists at the MR base or the MR head
 - **kind:** req
+- **depends:** MCP-MR-43
 
-`doc-first-branch`, `doc-first-code-needs-docs`, `doc-first-facts-first`, `doc-first-author`, `doc-first-req-coverage`, `doc-first-bug-evidence`, `doc-first-bug-facts-kept`, `doc-first-existing-facts-kept`, `doc-first-change-facts` and `doc-first-feature-adds-fact` are evaluated by both merge tools through `evaluateDocFirstLegs` in `tools/lib/doc-first-gate.cjs` and are all `not-applicable` unless `.claude/docs-facts.json` exists at the MR head. A config read that fails other than with a 404 fails closed as `doc-first-inputs`. The contract is `stack/docs/docs-facts.md` sections 15.5 and 15.6.
+`doc-first-branch`, `doc-first-code-needs-docs`, `doc-first-facts-first`, `doc-first-author`, `doc-first-req-coverage`, `doc-first-bug-evidence`, `doc-first-bug-facts-kept`, `doc-first-existing-facts-kept`, `doc-first-change-facts` and `doc-first-feature-adds-fact` are evaluated by both merge tools through `evaluateDocFirstLegs` in `tools/lib/doc-first-gate.cjs` and are all `not-applicable` unless `.claude/docs-facts.json` exists at the MR base or the MR head (MCP-MR-43). A config read that fails other than with a 404 fails closed as `doc-first-inputs`. The contract is `stack/docs/docs-facts.md` sections 15.5 and 15.6.
 
 ### MCP-MR-16 — The doc-first gate takes the Task kind from the source branch's Task and refuses an undeclared branch
 - **kind:** req
@@ -128,7 +129,7 @@ Both `mr_merge` and `mr_merge_checks` evaluate a leg under the rule `chore-no-be
 - **kind:** req
 - **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-22
 
-The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::bug` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::bug` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project with `.claude/docs-facts.json` at neither the MR base nor the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
 
 ### MCP-MR-24 — The `review::no-behaviour-change` label lives on the MR with the same lifetime as `review::approved`
 - **kind:** req
@@ -158,7 +159,7 @@ Both `mr_merge` and `mr_merge_checks` evaluate the leg through `tools/lib/merge-
 - **kind:** req
 - **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-23, MCP-MR-29
 
-The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::chore` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project without `.claude/docs-facts.json` at the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not). These are the exemptions of MCP-MR-23. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::chore` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project with `.claude/docs-facts.json` at neither the MR base nor the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not). These are the exemptions of MCP-MR-23. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
 
 ### MCP-MR-31 — The `review::bug-confirmed` label lives on the MR with the same lifetime as `review::approved`
 - **kind:** req
@@ -203,10 +204,10 @@ The legs of MCP-MR-28 and MCP-MR-34 read the field from the Task as it is when t
 
 The label is in the catalogue of `labels.cjs` and in `tooling/provision-tracker.sh`, which must list the same set (MCPC-1), with the same colour family and a description as the other `review::` sign-off labels. Running `labels_ensure` on a project that lacks it creates only that label and edits none.
 
-### MCP-MR-38 — The pipeline leg of both merge tools covers the MR head pipeline and the latest branch pipeline for the source sha
+### MCP-MR-38 — The pipeline leg of both merge tools covers only pipelines of the MR head sha: its head pipeline and the latest branch pipeline
 - **kind:** req
 
-The covered pipelines of an MR are its head pipeline plus the newest pipeline with source `push` on the MR's source branch whose sha equals the MR's head sha, when one exists (counted once when the head pipeline is itself that pipeline). A pipeline for any other sha is never covered, so a branch pipeline of a superseded commit can neither block nor pass the MR. `mr_merge` and `mr_merge_checks` read the covered set through the shared `tools/lib/merge-gate.cjs`, and the leg passes only when every covered pipeline is `success`.
+A pipeline is covered only when its sha equals the MR's current head sha. The covered pipelines of an MR are its head pipeline, when that pipeline's sha is the head sha, plus the newest pipeline with source `push` on the MR's source branch whose sha is the head sha, when one exists (counted once when the head pipeline is itself that pipeline). A pipeline for any other sha is never covered, so neither the head pipeline of a superseded commit nor a branch pipeline of one can block or pass the MR. `mr_merge` and `mr_merge_checks` read the covered set through the shared `tools/lib/merge-gate.cjs`, and the leg passes only when every covered pipeline is `success`.
 This closes the case where a job with `rules: if $CI_PIPELINE_SOURCE == "merge_request_event"` makes a one-job MR pipeline the head pipeline while the jobs without `rules:` run only in the branch pipeline of the same commit: a green head pipeline no longer hides a running or red branch pipeline.
 
 ### MCP-MR-39 — A named barrier job is looked up in every covered pipeline, and a covered pipeline lacking it is skipped
@@ -215,8 +216,51 @@ This closes the case where a job with `rules: if $CI_PIPELINE_SOURCE == "merge_r
 
 Each job declared in `barrier.jobs` is looked up by name in each covered pipeline; a pipeline that holds no job of that name is skipped, and the gate fails only when no covered pipeline holds it, as it does today for a head pipeline alone. Every occurrence found must pass: a running one is waited on (MCP-MR-8), an unplayed one is played by `mr_merge` only (never by `mr_merge_checks`), and a failed one is refused with the thread of MCP-MR-11, naming the pipeline it belongs to.
 
-### MCP-MR-40 — A refusal on a covered pipeline names that pipeline's id and URL; with no branch pipeline for the sha the leg behaves as before
+### MCP-MR-40 — A refusal on a covered pipeline names that pipeline's id and URL; with no branch pipeline for the sha the covered set is the head pipeline of that sha alone
 - **kind:** req
-- **depends:** MCP-MR-9, MCP-MR-38
+- **depends:** MCP-MR-9, MCP-MR-38, MCP-MR-42
 
-A covered pipeline that is `failed`, `canceled`, `skipped`, `manual` or `blocked` (any terminal or resting status other than `success`) refuses `mr_merge`, and `mr_merge_checks` reports the leg failed; both name that pipeline's id and web URL and say whether it is the head pipeline or the branch pipeline. The manual/blocked refusal keeps the rule `pipeline-awaiting-action` (MCP-MR-9). When no `push` pipeline exists for the source sha, the covered set is the head pipeline alone and every outcome is the one before MCP-MR-38, including for a project whose MR pipelines carry every job. An API failure reading the branch pipelines refuses rather than passes.
+A covered pipeline that is `failed`, `canceled`, `skipped`, `manual` or `blocked` (any terminal or resting status other than `success`) refuses `mr_merge`, and `mr_merge_checks` reports the leg failed; both name that pipeline's id and web URL and say whether it is the head pipeline or the branch pipeline. The manual/blocked refusal keeps the rule `pipeline-awaiting-action` (MCP-MR-9). When no `push` pipeline exists for the head sha, the covered set is the head pipeline alone, provided its sha is the head sha, and its outcomes are the ones above, including for a project whose MR pipelines carry every job. When neither exists, the leg is not passing (MCP-MR-42). An API failure reading the branch pipelines refuses rather than passes.
+
+### MCP-MR-41 — The doc-first legs `doc-first-code-needs-docs` and `doc-first-facts-first` count a changed path as code unless it is a fact file, the lock, a translation, a linked lock copy or a non-Markdown file under a docs path
+- **kind:** req
+- **depends:** MCP-MR-15
+
+A changed path is a code change unless it is one of these, which both legs ignore exactly like the lock:
+- a fact file: a Markdown file under a `docsPaths` directory, or an asset file of a fact;
+- the lock (`lockPath`);
+- a path under the translation tree (`translationPath`);
+- the `copyPath` of any `linkedRepositories` entry (a linked repository's lock copy);
+- a non-Markdown file inside a `docsPaths` directory, such as a `.gitkeep`, except where that docs path is `.` (the repository root).
+
+Where a docs path is `.` (the repository root) the last item does not apply, since every file would then be non-code; only the explicit items apply. A non-Markdown file outside every docs path is code.
+
+### MCP-MR-42 — With no pipeline for the MR head sha the pipeline leg does not pass: `mr_merge` waits for one, `mr_merge_checks` reports it, both naming the sha
+- **kind:** req
+- **depends:** MCP-MR-8, MCP-MR-13, MCP-MR-38
+
+When no covered pipeline exists (GitLab has not yet created the pipeline for the new head sha), the leg does not pass. `mr_merge` waits for one to appear within the call-wide budget of MCP-MR-8; when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, and never calls the GitLab merge API. `mr_merge_checks` never waits (MCP-MR-13): it reports the leg failed at once, naming that head sha.
+
+### MCP-MR-43 — The doc-first legs read `.claude/docs-facts.json` at both the MR base and the MR head, and a path is not code unless neither config says it is
+- **kind:** req
+- **depends:** MCP-MR-15
+
+The legs read the config at the MR base (the target-branch side that already supplies the base lock) and at the MR head, so an MR cannot reclassify its own paths by editing its config. Both present: a changed path is not a code change only when it is not one under the base config and under the head config; any doubt resolves to code. Absent at the base, present at the head (the MR adopts the layer): the head config alone applies. Present at the base, absent at the head (the MR removes it): the legs are still evaluated, by the base config. Absent at both: `not-applicable` (MCP-MR-15). A read of either side that fails other than with a 404, or a config that does not parse, fails closed as `doc-first-inputs`.
+
+### MCP-MR-44 — The fact-file reading of the doc-first checks keeps each check applying: check 1 takes both configs, check 2 is evaluated per config
+- **kind:** req
+- **depends:** MCP-MR-41, MCP-MR-43
+
+A path is exempt from the code count (fact file, lock, translation path, linked lock copy, non-Markdown file in a docs path, asset) only when it is exempt under both configs; a path is the lock only when both configs name it. `doc-first-code-needs-docs` takes a path as a fact file only when both configs say so, since fewer fact files make it bite harder. `doc-first-facts-first` is not monotone in the fact-file set (a smaller set can make it not apply and pass), so it is evaluated once under each present config, with that config's own fact-file and code predicates, and fails if any evaluation fails.
+
+### MCP-MR-45 — The author legs take a path as a fact file when either config says so; each side's lock is read at its own `lockPath`
+- **kind:** req
+- **depends:** MCP-MR-17, MCP-MR-43, MCP-MR-44, REQ-ANL-16
+
+`doc-first-author` and the requirements-package author leg (REQ-ANL-16) take a path as a fact file when either config says so, so more commits need the author's email. A side whose config is absent uses the other side's config. Each side's lock is read at its own config's `lockPath`; the asset paths stay the union of the base and head locks.
+
+### MCP-MR-46 — The `handoff_accept` warning and the merge gate classify paths identically, each item judged under the base and the head config
+- **kind:** req
+- **depends:** MCP-MR-41, MCP-MR-43, MCP-MR-44, MCP-STAT-11
+
+The `handoff_accept` warning (MCP-STAT-11) and the merge gate classify paths identically, both through `evaluateDocFirstLegs`. Each item of MCP-MR-41 is judged under the base and the head config together (MCP-MR-43, MCP-MR-44): a path is exempt only when exempt under both (`doc-first-facts-first` evaluates each config separately, MCP-MR-44).

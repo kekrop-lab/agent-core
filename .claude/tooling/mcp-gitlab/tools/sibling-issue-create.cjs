@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW
@@ -161,6 +161,7 @@ const policy = require('../policy.cjs');
 const ctxLib = require('../context.cjs');
 const wi = require('../work-items.cjs');
 const labelsLib = require('../labels.cjs');
+const requirementsField = require('./lib/requirements-field.cjs');
 const { GitlabRequestError } = require('../gitlab.cjs');
 
 // The one entry-state label this tool ever sets, read LIVE from
@@ -439,6 +440,7 @@ module.exports = {
           'The English body. Rendered with no language block and an explicit empty depends-on list — a ' +
           'freshly filed sibling Issue depends on nothing yet.',
       },
+      requirements: requirementsField.INPUT_SCHEMA,
     },
     required: ['targetPath', 'kind', 'title', 'english'],
     additionalProperties: false,
@@ -470,11 +472,19 @@ module.exports = {
     // and validated up front, before any network call, exactly like every
     // other tool in this family renders its description before touching
     // the wire.
+    // The requirement field (MCP-STAT-18) is carried into the filed Issue's body, syntax-checked only: the target's
+    // requirement corpus is not readable from this project, so the target's own work_item_update / item_close judge
+    // the IDs.
+    if (a.requirements !== undefined && a.requirements !== null) {
+      const requirementsShape = requirementsField.validateRequirementsList(a.requirements);
+      if (!requirementsShape.ok) return ctxLib.refusedResult(requirementsShape.reason, requirementsShape);
+    }
     const renderCheck = policy.renderDescription({
       summary: a.english,
       summaryLanguage: 'en',
       english: a.english,
       dependsOn: [],
+      requirements: a.requirements,
     });
     if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
 

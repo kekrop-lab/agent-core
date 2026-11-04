@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -217,6 +217,8 @@ const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cj
 // The Facts field format (Task #817): a pure module with no require of its own, so this file stays free of the
 // GitLab client. The layer checks over the field live in tools/lib/facts-layer.cjs, which the tools require.
 const factsField = require('./tools/lib/facts-field.cjs');
+// The Issue-side twin (the requirement field, Task #974), pure for the same reason.
+const requirementsField = require('./tools/lib/requirements-field.cjs');
 const { isProjectLevelTokenType } = require('./tools/lib/token-types.cjs');
 
 // The core role list and the reader of the roles a selected layer ships (MCP-LROLE-4). Loaded here, once, so
@@ -911,7 +913,7 @@ const DESCRIPTION_HEADER_SEARCH_RE = /\*\*([A-Za-z]{2,}):\*\*[ \t]*([\s\S]*?)\n\
  * accepts a raw description string. See the file header comment for why
  * the English-language case additionally requires summary === english.
  */
-function renderDescription({ summary, summaryLanguage, english, dependsOn, facts } = {}) {
+function renderDescription({ summary, summaryLanguage, english, dependsOn, facts, requirements } = {}) {
   if (typeof summary !== 'string' || summary.trim() === '') {
     return refuse('description-render', 'summary is required and must be a non-empty string', {});
   }
@@ -948,7 +950,17 @@ function renderDescription({ summary, summaryLanguage, english, dependsOn, facts
     factsText = `\n\n${factsResult.text}`;
   }
 
-  const text = `${body}\n\n${dependsOnResult.text}${factsText}`;
+  // The requirement block (Issue descriptions only, MCP-POL-11) takes the same place after the depends-on block. A
+  // description carries one of the two fields, never both: each parser reads only the terminal fence.
+  let requirementsText = '';
+  if (requirements !== undefined && requirements !== null) {
+    if (factsText !== '') return refuse('description-render', 'a description carries a Facts block or a requirements block, never both', {});
+    const requirementsResult = requirementsField.serializeRequirements(requirements);
+    if (!requirementsResult.ok) return refuse('description-render', 'requirements failed validation', { requirementsResult });
+    requirementsText = `\n\n${requirementsResult.text}`;
+  }
+
+  const text = `${body}\n\n${dependsOnResult.text}${factsText}${requirementsText}`;
   return ok('description-render', { text });
 }
 
@@ -968,6 +980,8 @@ function parseDescription(text) {
 
   const factsResult = factsField.parseFacts(text);
   if (!factsResult.ok) return refuse('description-parse', 'facts block invalid', { factsResult });
+  const requirementsResult = requirementsField.parseRequirements(text);
+  if (!requirementsResult.ok) return refuse('description-parse', 'requirements block invalid', { requirementsResult });
 
   // Line endings are normalised on the parts (a read only): a CRLF description yields the same parts as its LF twin.
   const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/(?:\r?\n)+$/, '').replace(/\r\n/g, '\n');
@@ -977,7 +991,9 @@ function parseDescription(text) {
     const summaryLanguage = headerMatch[1].toLowerCase();
     const summary = headerMatch[2];
     const english = headerMatch[3];
-    return ok('description-parse', { summary, summaryLanguage, english, dependsOn: dependsOnResult.value, facts: factsResult.value });
+    return ok('description-parse', {
+      summary, summaryLanguage, english, dependsOn: dependsOnResult.value, facts: factsResult.value, requirements: requirementsResult.value,
+    });
   }
 
   // No header block: plain English, no separate summary (workflow.md §2).
@@ -987,6 +1003,7 @@ function parseDescription(text) {
     english: body,
     dependsOn: dependsOnResult.value,
     facts: factsResult.value,
+    requirements: requirementsResult.value,
   });
 }
 
@@ -1036,7 +1053,12 @@ function parseDescriptionLegacyTolerant(text) {
   const factsResult = factsField.parseFacts(text);
   const factsParts = factsResult.ok ? { facts: factsResult.value } : { facts: null, factsError: factsResult.reason };
   // Read-only path: normalise CRLF once the Facts block is stripped, so every regex below sees plain `\n`.
-  text = factsField.stripFacts(text).replace(/\r\n/g, '\n');
+  // The requirement block of an Issue is read and stripped the same way, with its own `requirementsError`.
+  const requirementsResult = requirementsField.parseRequirements(text);
+  Object.assign(factsParts, requirementsResult.ok
+    ? { requirements: requirementsResult.value }
+    : { requirements: null, requirementsError: requirementsResult.reason });
+  text = requirementsField.stripRequirements(factsField.stripFacts(text)).replace(/\r\n/g, '\n');
 
   const strict = parseDependsOn(text);
   if (strict.ok) {

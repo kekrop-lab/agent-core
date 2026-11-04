@@ -6,14 +6,13 @@
 # mode and no rules: filter.
 #
 # `check` reads only files already in the repository (no git history, no network), so the job needs
-# nothing but Node: a bare alpine image plus its `nodejs` package, installed on every run for the same
-# reason the managed instructions-drift job installs its packages instead of pinning a registry image
-# a consumer may not have. `interruptible: true` because the job only reads and reports — a
+# nothing but Node: the pinned official `node:26-alpine` image, so no package is installed on every run
+# (it comes from the same public registry as the alpine base of the managed jobs; every node-only job
+# of the layers pins the same image). `interruptible: true` because the job only reads and reports — a
 # superseded pipeline's run is safe to kill.
 ui-linkage-check:
   stage: verify
   interruptible: true
-  image: alpine:3.20
+  image: node:26-alpine
   script:
-    - apk add --no-cache nodejs >/dev/null
     - node .claude/stack/ui/tooling/ui-linkage.cjs check
