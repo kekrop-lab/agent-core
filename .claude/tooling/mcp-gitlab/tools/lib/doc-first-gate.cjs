@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -9,12 +9,17 @@
  * contract disagree, the contract wins. This module owns the gathering of
  * the inputs and the decisions; it renders nothing (the two callers do).
  *
- * ACTIVATION. The legs apply only when `.claude/docs-facts.json` exists at
- * the MR head (the layer is selected). Absent -> every leg is reported
- * `not-applicable`, never a pass and never a block, so a project that did not
- * select the layer sees no behaviour change at all. Any OTHER read failure
- * of that file (not a 404) fails the leg set closed ("doc-first-inputs"):
- * "could not tell whether the layer is on" must never read as "off".
+ * ACTIVATION AND TWO CONFIGS (Task #982, MCP-MR-43, MCP-MR-44). The legs read
+ * `.claude/docs-facts.json` at BOTH the MR base (diff_refs.base_sha, the side
+ * that already supplies the base lock) and the MR head, so an MR cannot
+ * reclassify its own paths by editing the config. They apply when it exists at
+ * either side; absent at both -> every leg is reported `not-applicable`, never a
+ * pass and never a block, so a project that did not select the layer sees no
+ * behaviour change at all. A side whose config is absent uses the other side's.
+ * Any OTHER read failure (not a 404) or an unparseable config fails the leg set
+ * closed ("doc-first-inputs"): "could not tell whether the layer is on" must
+ * never read as "off". Classification takes the reading that keeps a check
+ * applying: see classifier().
  *
  * RULE NAMES (one leg each, in this evaluation order):
  *   doc-first-branch          check 6 — branch/kind resolution
@@ -200,10 +205,18 @@ function parseDocsConfig(text) {
   if (normDir(translationPath) === '.') {
     throw new Error(`${DOCS_FACTS_CONFIG_PATH} "translationPath" must not be the repository root`);
   }
+  // MCP-MR-41: the copyPath of every linked repository is a lock copy, never a code change. A malformed
+  // entry is skipped, not thrown on: the layer script (docs-facts check) owns the config validation, and a
+  // skipped copyPath only leaves that path classified as code, the stricter side.
+  const linked = Array.isArray(cfg.linkedRepositories) ? cfg.linkedRepositories : [];
+  const linkedCopyPaths = linked
+    .filter((e) => e && typeof e === 'object' && typeof e.copyPath === 'string' && e.copyPath.trim() !== '')
+    .map((e) => normFile(e.copyPath));
   return {
     docsPaths: docsPaths.map(normDir),
     lockPath: normFile(lockPath),
     translationPath: normDir(translationPath),
+    linkedCopyPaths,
   };
 }
 
@@ -266,7 +279,8 @@ function assetPathsOf(...locks) {
   return out;
 }
 
-function classifier(config, assetPaths) {
+/** The classification of ONE parsed config (the predicates classifier() combines across the base and head configs). */
+function classifierOf(config, assetPaths) {
   const assets = assetPaths || new Set();
   const inTranslation = (p) => p === config.translationPath || p.startsWith(`${config.translationPath}/`);
   // Case-insensitive extension and "." as a docs root, both exactly as the layer script governs files.
@@ -274,8 +288,37 @@ function classifier(config, assetPaths) {
   // under a code directory.
   const isFactFile = (p) =>
     assets.has(p) || (/\.md$/i.test(p) && !inTranslation(p) && config.docsPaths.some((d) => d === '.' || p.startsWith(`${d}/`)));
-  const isCodeChange = (p) => !isFactFile(p) && p !== config.lockPath && !inTranslation(p);
-  return { isFactFile, isCodeChange };
+  // MCP-MR-41: besides fact files, the lock and the translation tree, a linked repository's lock copy and a
+  // non-Markdown file inside a docs directory (a .gitkeep, a moved folder's marker) are never code. A docs path
+  // "." is excluded from the last rule: every file of the repository would then be non-code.
+  const linkedCopies = new Set(config.linkedCopyPaths || []);
+  const isDocsNonMarkdown = (p) => !/\.md$/i.test(p) && config.docsPaths.some((d) => d !== '.' && p.startsWith(`${d}/`));
+  const isCodeChange = (p) =>
+    !isFactFile(p) && p !== config.lockPath && !inTranslation(p) && !linkedCopies.has(p) && !isDocsNonMarkdown(p);
+  return { isFactFile, isCodeChange, isLock: (p) => p === config.lockPath };
+}
+
+/**
+ * The doc-first path classification over the base and the head config (MCP-MR-43, MCP-MR-44): always the reading
+ * that keeps a check applying, so an MR cannot reclassify its own paths by editing the config.
+ *   isCodeChange        code if ANY config says code (exempt only when exempt under all);
+ *   isFactFile          a fact file for checks 1/2 only if EVERY config says so (fewer fact files = the code check bites);
+ *   isFactFileForAuthor a fact file for check 3 if ANY config says so (more commits need the Tech-Writer);
+ *   isLock              the lock only under every config;
+ *   perConfig           each config's own predicates, for check 2 (evaluated once per config, fails if any fails).
+ * A single config (or a one-element list) reduces to the plain per-config reading. `assetPaths` is the union of both locks.
+ */
+function classifier(configs, assetPaths) {
+  const per = (Array.isArray(configs) ? configs : [configs]).map((c) => classifierOf(c, assetPaths));
+  return {
+    isFactFile: (p) => per.every((c) => c.isFactFile(p)),
+    isFactFileForAuthor: (p) => per.some((c) => c.isFactFile(p)),
+    isCodeChange: (p) => per.some((c) => c.isCodeChange(p)),
+    isLock: (p) => per.every((c) => c.isLock(p)),
+    // Check 2 is not monotone in the fact-file set (a smaller set makes it not apply and pass), so it is evaluated once
+    // per config with that config's own predicates (MCP-MR-44).
+    perConfig: per,
+  };
 }
 
 function pathsOfDiff(diffs) {
@@ -535,22 +578,39 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     return inputsFailure(`MR !${mrIid} reports no head sha (diff_refs.head_sha / sha) to read ${DOCS_FACTS_CONFIG_PATH} at.`);
   }
 
-  let configRaw;
+  const hasBase = typeof baseRef === 'string' && baseRef !== '';
+  let headRaw;
+  let baseRaw = { absent: true };
+  let readingAt = headRef;
   try {
-    configRaw = await readRaw(client, projectId, DOCS_FACTS_CONFIG_PATH, headRef);
+    headRaw = await readRaw(client, projectId, DOCS_FACTS_CONFIG_PATH, headRef);
+    if (hasBase) {
+      readingAt = baseRef;
+      baseRaw = await readRaw(client, projectId, DOCS_FACTS_CONFIG_PATH, baseRef);
+    }
   } catch (err) {
-    return inputsFailure(`could not tell whether the stack/docs layer is selected: reading ${DOCS_FACTS_CONFIG_PATH} at ${headRef} failed: ${err.message}`);
+    return inputsFailure(`could not tell whether the stack/docs layer is selected: reading ${DOCS_FACTS_CONFIG_PATH} at ${readingAt} failed: ${err.message}`);
   }
-  if (configRaw.absent) {
-    return allNotApplicable(`no ${DOCS_FACTS_CONFIG_PATH} at the MR head — the stack/docs layer is not selected for this project`);
+  if (headRaw.absent && baseRaw.absent) {
+    return allNotApplicable(`no ${DOCS_FACTS_CONFIG_PATH} at the MR base or the MR head — the stack/docs layer is not selected for this project`);
   }
 
-  let config;
+  // A side without a config uses the other side's (MCP-MR-43): adoption reads the head, a removal still reads the base.
+  let headConfig = null;
+  let baseConfig = null;
   try {
-    config = parseDocsConfig(configRaw.text);
+    if (!headRaw.absent) headConfig = parseDocsConfig(headRaw.text);
   } catch (err) {
-    return inputsFailure(err.message);
+    return inputsFailure(`at the MR head: ${err.message}`);
   }
+  try {
+    if (!baseRaw.absent) baseConfig = parseDocsConfig(baseRaw.text);
+  } catch (err) {
+    return inputsFailure(`at the MR base: ${err.message}`);
+  }
+  const configAtHead = headConfig || baseConfig;
+  const configAtBase = baseConfig || headConfig;
+  const configs = baseConfig && headConfig ? [baseConfig, headConfig] : [configAtHead];
 
   // ---- check 6: branch rule ------------------------------------------------
   const branch = mr.source_branch;
@@ -626,12 +686,13 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     // Read in every mode: the asset paths in either lock decide what is a fact file (checks 1-3). Only
     // checks 4/5 need the head lock to exist.
     const lockRequired = active.has(RULE.reqCoverage) || active.has(RULE.bugEvidence);
-    const headRaw = await readRaw(client, projectId, config.lockPath, headRef);
-    if (headRaw.absent && lockRequired) throw new Error(`the lock file ${config.lockPath} does not exist at the MR head ${headRef} (run docs-facts init/accept)`);
-    headLock = parseLock(headRaw.absent ? null : headRaw.text, `${config.lockPath}@head`);
-    if (typeof baseRef === 'string' && baseRef !== '') {
-      const baseRaw = await readRaw(client, projectId, config.lockPath, baseRef);
-      baseLock = parseLock(baseRaw.absent ? null : baseRaw.text, `${config.lockPath}@base`);
+    // Each side's lock is read at its own config's lockPath (MCP-MR-44).
+    const headLockRaw = await readRaw(client, projectId, configAtHead.lockPath, headRef);
+    if (headLockRaw.absent && lockRequired) throw new Error(`the lock file ${configAtHead.lockPath} does not exist at the MR head ${headRef} (run docs-facts init/accept)`);
+    headLock = parseLock(headLockRaw.absent ? null : headLockRaw.text, `${configAtHead.lockPath}@head`);
+    if (hasBase) {
+      const baseLockRaw = await readRaw(client, projectId, configAtBase.lockPath, baseRef);
+      baseLock = parseLock(baseLockRaw.absent ? null : baseLockRaw.text, `${configAtBase.lockPath}@base`);
     } else {
       baseLock = parseLock(null, 'base');
     }
@@ -639,7 +700,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     return inputsFailure(`MR !${mrIid}: a doc-first input could not be read: ${err.message}`);
   }
 
-  const cls = classifier(config, assetPathsOf(headLock, baseLock));
+  const cls = classifier(configs, assetPathsOf(headLock, baseLock));
 
   // ---- the requirements package (REQ-ANL-16..19): its path, and the statuses the draft leg and the
   // requirements-Task exceptions need. Resolved once; every ref comes from resolveTarget.
@@ -654,12 +715,12 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   );
   try {
     target = await resolveTarget({ client, projectId, mr });
-    reqPath = resolveRequirementsPath(target, configRaw.text);
+    reqPath = resolveRequirementsPath(target, headRaw.absent ? baseRaw.text : headRaw.text);
     if (reqPath !== null && (reqTask || editCandidates.length > 0)) {
       const paths = diffPaths !== null ? diffPaths : await readMrDiffPaths({ client, projectId, mr, mrIid });
       // An edit of a requirement always changes a file of the package or one of its assets, both in the MR diff; an MR
       // touching neither cannot have edited one, so the package is not read (a cost saving, not a weaker check).
-      const inPkg = (p) => p !== config.lockPath && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
+      const inPkg = (p) => !cls.isLock(p) && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
       const candidateAssets = new Set();
       for (const id of editCandidates) {
         for (const lk of [baseLock, headLock]) for (const p of Object.keys(assetsOf(lk.facts[id]))) candidateAssets.add(normFile(p));
@@ -672,9 +733,9 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     return inputsFailure(`MR !${mrIid}: the requirements package inputs could not be read (REQ-ANL-17): ${err.message}`);
   }
   // A file of the package (the lock is never one, even where the package path covers it).
-  const inPackage = (p) => reqPath !== null && p !== config.lockPath && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
+  const inPackage = (p) => reqPath !== null && !cls.isLock(p) && (reqPath === '.' || p === reqPath || p.startsWith(`${reqPath}/`));
   // Check 3 judges the fact files outside the package; a commit touching only the package is the Analyst leg's.
-  const factCommits = commits.filter((c) => c.paths.some((p) => cls.isFactFile(p) && !inPackage(p)));
+  const factCommits = commits.filter((c) => c.paths.some((p) => cls.isFactFileForAuthor(p) && !inPackage(p)));
   const inPackageId = (id) => pkg !== null && (pkg.baseStatus.has(id) || pkg.headStatus.has(id));
   const results = [{ leg: RULE.branch, result: branchOk }];
 
@@ -702,27 +763,27 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   if (!active.has(RULE.factsFirst)) {
     results.push({ leg: RULE.factsFirst, result: skip(RULE.factsFirst) });
   } else {
-    const diffHasFact = diffPaths.some(cls.isFactFile);
-    const diffHasCode = diffPaths.some(cls.isCodeChange);
-    const firstFact = commits.findIndex((c) => c.paths.some(cls.isFactFile));
-    const codeIdx = commits.map((c, i) => (c.paths.some(cls.isCodeChange) ? i : -1)).filter((i) => i >= 0);
-    let result;
-    if (!diffHasFact || !diffHasCode || firstFact < 0 || codeIdx.length === 0) {
-      result = ok(RULE.factsFirst, { applies: false });
-    } else {
+    // MCP-MR-44: evaluated under each present config with its own predicates; the first failing evaluation is the result.
+    const evalFactsFirst = (c) => {
+      const diffHasFact = diffPaths.some(c.isFactFile);
+      const diffHasCode = diffPaths.some(c.isCodeChange);
+      const firstFact = commits.findIndex((cm) => cm.paths.some(c.isFactFile));
+      const codeIdx = commits.map((cm, i) => (cm.paths.some(c.isCodeChange) ? i : -1)).filter((i) => i >= 0);
+      if (!diffHasFact || !diffHasCode || firstFact < 0 || codeIdx.length === 0) return ok(RULE.factsFirst, { applies: false });
       const early = codeIdx.filter((i) => i <= firstFact).map((i) => commits[i]);
-      result =
-        early.length === 0
-          ? ok(RULE.factsFirst, { firstFactCommit: commits[firstFact].sha })
-          : fail(
-              RULE.factsFirst,
-              `MR !${mrIid} did not put its facts first (check 2): the first commit touching a fact file is ` +
-                `${commits[firstFact].short}, but code-changing commit(s) ${early.map((c) => c.short).join(', ')} are not later than it ` +
-                '(a single commit touching both does not count). Fix: reorder so a commit changing only facts (and the lock/translation) ' +
-                'precedes every commit that changes code.',
-              { firstFactCommit: commits[firstFact].sha, offendingCommits: early.map((c) => c.sha) },
-            );
-    }
+      return early.length === 0
+        ? ok(RULE.factsFirst, { firstFactCommit: commits[firstFact].sha })
+        : fail(
+            RULE.factsFirst,
+            `MR !${mrIid} did not put its facts first (check 2): the first commit touching a fact file is ` +
+              `${commits[firstFact].short}, but code-changing commit(s) ${early.map((cm) => cm.short).join(', ')} are not later than it ` +
+              '(a single commit touching both does not count). Fix: reorder so a commit changing only facts (and the lock/translation) ' +
+              'precedes every commit that changes code.',
+            { firstFactCommit: commits[firstFact].sha, offendingCommits: early.map((cm) => cm.sha) },
+          );
+    };
+    const evals = cls.perConfig.map(evalFactsFirst);
+    const result = evals.find((e) => e.ok === false) || evals.find((e) => e.applies !== false) || evals[0];
     results.push({ leg: RULE.factsFirst, result });
   }
 
@@ -1005,12 +1066,12 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
       const want = analystEmail.trim().toLowerCase();
       const wrongAuthor = pkgCommits.filter((c) => c.authorEmail.toLowerCase() !== want);
       // A package file and another fact file in one commit cannot be judged against one identity (REQ-ANL-16).
-      const mixed = pkgCommits.filter((c) => c.paths.some((p) => cls.isFactFile(p) && !inPackage(p)));
+      const mixed = pkgCommits.filter((c) => c.paths.some((p) => cls.isFactFileForAuthor(p) && !inPackage(p)));
       const problems = [
         ...wrongAuthor.map((c) => `${c.short} (author ${JSON.stringify(c.authorEmail)}) touches ${c.paths.filter(inPackage).join(', ')}`),
         ...mixed
           .filter((c) => !wrongAuthor.includes(c))
-          .map((c) => `${c.short} touches both ${c.paths.filter(inPackage).join(', ')} and ${c.paths.filter((p) => cls.isFactFile(p) && !inPackage(p)).join(', ')}`),
+          .map((c) => `${c.short} touches both ${c.paths.filter(inPackage).join(', ')} and ${c.paths.filter((p) => cls.isFactFileForAuthor(p) && !inPackage(p)).join(', ')}`),
       ];
       results.push({
         leg: RULE.packageAuthor,

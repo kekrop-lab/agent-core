@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/group-guard.cjs — the ONE shared guard every group-level tool
  * (`group_variable_*` and any later group tool) runs first. It owns two

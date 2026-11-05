@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * Session-hygiene guard — Layer 3 (the only hard gate) of the "one session = one role"
  * contract (.claude/AGENTS.md Part 1 §8; .claude/workflow.md §10).

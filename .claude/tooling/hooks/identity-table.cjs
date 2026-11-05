@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * identity-table — the single reader of `.claude/project_params.md` §7
  * ("Agent identities") that this hook family shares, extracted at Task #870

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * docs-facts-impact — PostToolUse hook of the opt-in `stack/docs` layer (Task #739).
  * After an Edit / Write / MultiEdit of a governed docs file, or of a repo file recorded as an
@@ -19,8 +19,9 @@
  * comes from the config (§8), never from a hardcoded `docs/`.
  *
  * MIXED-COMMIT HINT (VEN-STK-17). For EVERY edit in an adopted project (a non-docs file too), when the
- * worktree's uncommitted changes hold a governed fact file AND another path that is neither a fact
- * file, the lock nor the translation tree, one extra hint names both sets (bounded) and says to commit
+ * worktree's uncommitted changes hold a governed fact file AND another path that MCP-MR-41 counts as code
+ * (not a fact file, the lock, the translation tree, a linked lock copy or a non-Markdown file under a docs
+ * directory), one extra hint names both sets (bounded) and says to commit
  * the fact files alone first. Silent while MERGE_HEAD exists, outside a git worktree root, and when
  * the set is not mixed; it rides the same channel as the parcel and never blocks.
  *
@@ -211,18 +212,31 @@ function computeMixedHint(root, paths) {
     // Not a worktree root (no `.git` entry here): the status paths would not be relative to `root`.
     if (!fs.existsSync(path.join(root, '.git')) || mergeInProgress(root)) return '';
     let translation = 'docs-translated';
+    const linkedCopies = new Set();
     try {
       const raw = JSON.parse(fs.readFileSync(path.join(root, CONFIG_REL), 'utf8').replace(/^﻿/, ''));
       if (raw && typeof raw.translationPath === 'string' && raw.translationPath !== '') translation = normalizeConfigPath(raw.translationPath);
+      if (raw && Array.isArray(raw.linkedRepositories)) {
+        for (const e of raw.linkedRepositories) {
+          if (e && typeof e === 'object' && typeof e.copyPath === 'string' && e.copyPath !== '') linkedCopies.add(normalizeConfigPath(e.copyPath));
+        }
+      }
     } catch {
       // keep default
     }
+    // "Other" is exactly what MCP-MR-41 counts as code (the merge gate's classifier in
+    // tooling/mcp-gitlab/tools/lib/doc-first-gate.cjs): the lock, the translation tree, a linked lock copy and a
+    // non-Markdown file under a docs directory other than "." are never code. The gate's module is not part of
+    // this vendored layer, so the rule is restated here, small enough to keep in step with VEN-STK-17.
+    const docDirs = paths.docsPaths.map(normalizeConfigPath).filter((d) => d !== '.');
+    const isNonMdUnderDocs = (p) => !p.toLowerCase().endsWith('.md') && docDirs.some((d) => p.startsWith(`${d}/`));
     const lock = normalizeConfigPath(paths.lockPath);
     const facts = [];
     const others = [];
     for (const p of [...new Set(uncommittedPaths(root))].sort()) {
-      if (p === lock || p === translation || p.startsWith(`${translation}/`)) continue;
-      (isGoverned(p, paths) || isRecordedAsset(p, root, paths) ? facts : others).push(p);
+      if (p === lock || p === translation || p.startsWith(`${translation}/`) || linkedCopies.has(p)) continue;
+      if (isGoverned(p, paths) || isRecordedAsset(p, root, paths)) facts.push(p);
+      else if (!isNonMdUnderDocs(p)) others.push(p);
     }
     if (facts.length === 0 || others.length === 0) return '';
     return `docs-facts: your uncommitted changes mix fact files (${boundedList(facts)}) with other files (${boundedList(others)}). ` +

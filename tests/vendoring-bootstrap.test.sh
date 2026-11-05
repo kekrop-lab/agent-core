@@ -14,7 +14,7 @@
 #   Part C - real end-to-end runs: a consumer that already owns files and wiring (A), the same consumer
 #     re-run without --layers (A2), the same consumer with its stack layers dropped (A4), and a minimal fresh
 #     consumer with the default source URL (B), and one consumer with a job but no stages: key, run three times (C).
-#     A real run vendors ~300 files one `git show` at a time, so
+#     A real run vendors ~300 files in batches per layer, so
 #     only a handful are made.
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
@@ -28,7 +28,7 @@
 #   VEN-BOOT-12 (Part B: every missing tool reported in one pass, curl only warned about)
 #   VEN-BOOT-13 (Part A: half-deleted markers, a consumer job of a managed name, a fragment key collision)
 #   VEN-BOOT-14 (Part A: an unnamespaced runnable job, a duplicate top-level key across fragments)
-#   VEN-BOOT-15 (run A: read with git show from a dirty source, core/ stripped, tooling/commands relocated)
+#   VEN-BOOT-15 (run A: read from the tag's git objects, from a dirty source, core/ stripped, tooling/commands relocated)
 #   VEN-BOOT-16 (run A: the manifest verifies with sha256sum -c --strict)
 #   VEN-BOOT-17 (run A2: a re-run at the same tag changes no byte)
 #   VEN-SEED-1 (run A: an existing destination is left untouched)
@@ -355,7 +355,7 @@ assert_eq "VEN-BOOT-9 recorded source URL carries no userinfo" "https://example.
   "$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MAN_A")"
 assert_lacks "VEN-BOOT-9 the password is nowhere in the output" "$OUT_A" "s3cret"
 assert_eq "VEN-BOOT-9 the password is nowhere in the manifest" "0" "$(grep -c 's3cret\|leak.git' "$MAN_A" || true)"
-# VEN-BOOT-15: read with git show (the uncommitted edit of the source never arrives), core/ stripped,
+# VEN-BOOT-15: read from the tag's git objects (the uncommitted edit of the source never arrives), core/ stripped,
 # tooling/commands relocated to .claude/commands/
 assert_file "VEN-BOOT-15 core/ prefix stripped: .claude/manifesto.md" "$TA/.claude/manifesto.md"
 assert_no_file "VEN-BOOT-15 no .claude/core/ directory" "$TA/.claude/core"

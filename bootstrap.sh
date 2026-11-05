@@ -5,8 +5,8 @@
 #
 # It does six things, in order:
 #   1. Resolves the layer set — `core` and `tooling` ALWAYS, plus whatever
-#      `stack/<name>` layers --layers adds — and reads those layers' files from
-#      the pinned tag via `git show <tag>:<path>`; it never checks out the tag
+#      `stack/<name>` layers --layers adds — and reads those layers' files out of
+#      the pinned tag's git objects (`git ls-tree`, `git cat-file`); it never checks out the tag
 #      as a working tree, so it is safe to run from any branch of this repo,
 #      including a dirty one.
 #   2. Copies every file of the selected layers to its mapped destination
@@ -293,7 +293,7 @@
 #              silently meaning "the current directory". Defaults to the
 #              directory containing this script (so `./bootstrap.sh ...` run
 #              from a checkout just works). Used only to read the pinned tag's
-#              file contents (`git show`/`git ls-tree`) — see --source-url
+#              file contents (`git ls-tree`/`git cat-file`) — see --source-url
 #              below for what is actually recorded in the manifest.
 #   --source-url  The URL recorded on the instructions.yml `source:` line.
 #              Defaults to this repository's canonical clean URL,
@@ -361,7 +361,8 @@
 # Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node`,
 # unconditionally: the `tooling` layer is always vendored, its settings.json
 # wiring is a JSON read-merge-write that must not be attempted with sed/awk,
-# and node is what runs the hooks that wiring installs. `curl` is NOT used by
+# and node is what runs the hooks that wiring installs (it also splits the batched
+# blob read of the vendoring loop into files). `curl` is NOT used by
 # this script at all — it is the consumer's next step (provision-tracker.sh)
 # that needs it.
 #
@@ -503,13 +504,13 @@ check_tool() {
 
 preflight_tools() {
   check_tool git \
-    "reads the pinned tag's file contents out of --source (git show / git ls-tree); there is no download path"
+    "reads the pinned tag's file contents out of --source (git ls-tree / git cat-file); there is no download path"
   check_tool bash \
     "must be resolvable on PATH, not merely be the shell you are in: this script's shebang is #!/usr/bin/env bash, and tooling/apply.sh and the CI sync job invoke it as 'bash bootstrap.sh'"
   check_tool sha256sum \
     "hashes every vendored file into .claude/instructions.yml, which the drift guard re-checks with 'sha256sum -c --strict' (coreutils)"
   check_tool node \
-    "wires the always-vendored tooling layer's hooks into .claude/settings.json (a JSON read-merge-write, never sed/awk) and runs those hooks afterwards"
+    "wires the always-vendored tooling layer's hooks into .claude/settings.json (a JSON read-merge-write, never sed/awk) and runs those hooks afterwards; it also splits the batched blob read of the vendoring loop into files"
 
   # curl is a WARNING and never a hard stop: nothing in this script calls it.
   # It is the consumer's NEXT step that does — tooling/provision-tracker.sh
@@ -536,7 +537,7 @@ preflight_tools
 # TARGET just above. This test cannot come after the git probe, because `git -C
 # ""` is a documented no-op ("If <path> is present but empty, e.g. -C '', then
 # the current working directory is left unchanged"): with an empty --source the
-# probe, and then every read below (`rev-parse <tag>`, `ls-tree`, `git show`),
+# probe, and then every read below (`rev-parse <tag>`, `ls-tree`, `git cat-file`),
 # would run against whatever repository the CALLER happens to be standing in,
 # while the manifest still attests agent-core's source URL — a silent success on
 # foreign content, which is worse than any loud failure this script can produce.
@@ -555,7 +556,7 @@ preflight_tools
 # worktree is an ordinary working mode. A `-e .git` test would fix that one case
 # but accept a stray `.git` file whose pointer no longer resolves, deferring the
 # failure to a later and far more confusing error ("tag not found"). Asking git
-# also accepts a bare clone, which the `git show` / `git ls-tree` reads below are
+# also accepts a bare clone, which the `git cat-file` / `git ls-tree` reads below are
 # perfectly happy with. Same idiom as the TARGET probe just below.
 [ -n "$SOURCE_REPO" ] || { echo "ERROR: --source is empty; pass a path (an empty value would read the current directory, not agent-core)" >&2; exit 1; }
 [ -d "$SOURCE_REPO" ] || { echo "ERROR: --source directory not found: $SOURCE_REPO" >&2; exit 1; }
@@ -901,6 +902,24 @@ for LAYER in "${LAYER_ARR[@]}"; do
     echo "ERROR: layer '$LAYER' is empty (or does not exist) at tag $TAG in $SOURCE_REPO — nothing has been written" >&2
     exit 1
   fi
+  # A file name the manifest cannot carry is refused here, before anything is written. The manifest is
+  # a `sha256sum -c --strict` file: GNU sha256sum escapes a name holding a backslash, a line feed or a
+  # carriage return (a leading `\` on its line) while busybox does not, and a tab or another control
+  # character is not a name any tool in the chain treats alike, so such a name would give a manifest
+  # that differs by image or fails the drift check, with the run still exiting 0. Refusing (instead of
+  # vendoring the name) keeps the outcome loud and the same on every image. The control set is listed
+  # byte by byte (C0 0x01-0x1F and DEL), not as [:cntrl:] or a range, so it does not depend on the
+  # locale (a UTF-8 [:cntrl:] also holds U+0080-U+009F, which are ordinary letters' neighbours).
+  # NUL-delimited so a line feed inside a name is seen as part of the name.
+  UNREPRESENTABLE_CTRL=$'\001\002\003\004\005\006\007\010\011\012\013\014\015\016\017\020\021\022\023\024\025\026\027\030\031\032\033\034\035\036\037\177'
+  while IFS= read -r -d '' LAYER_FILE; do
+    case "$LAYER_FILE" in
+      *\\*|*["$UNREPRESENTABLE_CTRL"]*)
+        echo "ERROR: layer file name not representable in the sha256sum manifest (it holds a backslash or a control character): $(printf '%q' "$LAYER_FILE") at tag $TAG in layer '$LAYER' — nothing has been written" >&2
+        exit 1
+        ;;
+    esac
+  done < <(git -C "$SOURCE_REPO" ls-tree -r -z --name-only "$TAG" -- "$LAYER")
 done
 
 # ---------------------------------------------------------------------------
@@ -1564,8 +1583,49 @@ header_for() {
   esac
 }
 
+# Raw blob extractor for the vendoring loop below. The pinned tag's blobs are streamed out of the git
+# object store by ONE `git cat-file --batch` per layer and split into one scratch file per object by
+# this node script. node is already an unconditional prerequisite (see "Requires" at the top), so the
+# batch path adds no new tool. Not `git archive | tar`: tar is not a declared prerequisite, and
+# archive applies the tag's .gitattributes and the reader's core.autocrlf, so its bytes could differ
+# from the blob. Not one `git show` per file either: a process start per file is what this removes.
+# `cat-file --batch` prints `<sha> blob <size>\n<size bytes>\n` per object, in the order asked.
+RAW_DIR="$(mktemp -d)"
+SPLIT_JS="$(mktemp)"
+cat > "$SPLIT_JS" <<'SPLIT_NODE_EOF'
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const [outDir, countArg] = process.argv.slice(2);
+const expected = Number(countArg);
+const fail = (msg) => { console.error('ERROR: blob extraction failed: ' + msg); process.exit(1); };
+const chunks = [];
+process.stdin.on('data', (chunk) => chunks.push(chunk));
+process.stdin.on('end', () => {
+  const buf = Buffer.concat(chunks);
+  let pos = 0;
+  let n = 0;
+  while (pos < buf.length) {
+    const eol = buf.indexOf(0x0a, pos);
+    if (eol < 0) fail('truncated object header at byte ' + pos);
+    const [sha, type, size] = buf.toString('latin1', pos, eol).split(' ');
+    // `<sha> missing` (two fields) or a non-blob entry such as a submodule: never silently skipped.
+    if (type !== 'blob') fail('object ' + sha + ' is not a readable blob (' + (type || 'no type') + ')');
+    const len = Number(size);
+    const start = eol + 1;
+    if (!Number.isInteger(len) || len < 0 || start + len >= buf.length || buf[start + len] !== 0x0a) {
+      fail('truncated content of object ' + sha);
+    }
+    fs.writeFileSync(path.join(outDir, String(n)), buf.subarray(start, start + len));
+    pos = start + len + 1;
+    n += 1;
+  }
+  if (n !== expected) fail('read ' + n + ' objects, expected ' + expected);
+});
+SPLIT_NODE_EOF
+
 TMP_FILES="$(mktemp)"
-trap 'rm -f "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale" "$TMP_FILES.stylenote" "$ROLE_PLAN" "$ROLE_PREV_HOOKS" "$ROLE_PREV_ROLES"' EXIT
+trap 'rm -rf "$TMP_FILES" "$TMP_FILES.layer" "$TMP_FILES.shas" "$TMP_FILES.sums" "$TMP_FILES.hashes" "$TMP_FILES.old" "$TMP_FILES.new" "$TMP_FILES.stale" "$TMP_FILES.stylenote" "$ROLE_PLAN" "$ROLE_PREV_HOOKS" "$ROLE_PREV_ROLES" "$RAW_DIR" "$SPLIT_JS"' EXIT
 
 # The file list recorded by the PREVIOUS sync (empty on a first run). After
 # vendoring, anything listed here that the new set no longer contains is a file
@@ -1579,15 +1639,34 @@ else
   : > "$TMP_FILES.old"
 fi
 
+# The role plan's `file` redirects (source TAB destination), read once into a newline-delimited
+# string the loop below looks up with shell patterns, so a lookup starts no process.
+ROLE_FILE_MAP=""
+if [ -s "$ROLE_PLAN" ]; then
+  ROLE_FILE_MAP="$(awk -F'\t' '$1 == "file" { print $2 "\t" $3 }' "$ROLE_PLAN")"
+  ROLE_FILE_MAP=$'\n'"$ROLE_FILE_MAP"$'\n'
+fi
+
 for LAYER in "${LAYER_ARR[@]}"; do
   [ -n "$LAYER" ] || continue
 
-  # Every file that exists under $LAYER/ at the pinned tag. Non-emptiness of
-  # every selected layer was already validated by the preflight above, before
-  # anything was written.
-  git -C "$SOURCE_REPO" ls-tree -r --name-only "$TAG" -- "$LAYER" > "$TMP_FILES.layer"
+  # -z: git C-quotes a path with a non-ASCII byte, a quote, a backslash or a tab unless told otherwise,
+  # and the quoted text would be vendored as a literal file name; NUL-delimited records are raw.
+  # Every file that exists under $LAYER/ at the pinned tag: mode, type, object
+  # id and path. Non-emptiness of every selected layer was already validated by
+  # the preflight above, before anything was written.
+  git -C "$SOURCE_REPO" ls-tree -r -z "$TAG" -- "$LAYER" > "$TMP_FILES.layer"
 
-  while IFS= read -r SRC_PATH; do
+  # First pass, shell builtins only: destination mapping, the executable set and
+  # the object ids to read. The expensive work then runs ONCE per layer (mkdir,
+  # blob read, chmod, git add, sha256sum) instead of once per file.
+  LAYER_SRC=()
+  LAYER_DEST=()
+  LAYER_DIRS=()
+  EXEC_REL=()
+  while IFS= read -r -d "" LS_LINE; do
+    LS_META="${LS_LINE%%$'\t'*}"
+    SRC_PATH="${LS_LINE#*$'\t'}"
     # Destination mapping (see the header comment above): the "core/" layer
     # prefix is stripped; tooling/commands/* is the one path that ALSO drops
     # its layer prefix, landing at the fixed .claude/commands/ Claude Code
@@ -1601,16 +1680,45 @@ for LAYER in "${LAYER_ARR[@]}"; do
     # A selected layer's role files (skill, agent, patterns template) land where a core role's do and
     # nowhere else (VEN-ROLE-7); the plan was validated by the role preflight above. The hook and the
     # manifest keep their layer paths.
-    if [ -s "$ROLE_PLAN" ]; then
-      ROLE_DEST="$(awk -F'\t' -v p="$SRC_PATH" '$1 == "file" && $2 == p { print $3; exit }' "$ROLE_PLAN")"
-      [ -z "$ROLE_DEST" ] || DEST_REL="$ROLE_DEST"
-    fi
-    DEST_ABS="$TARGET/$DEST_REL"
-    mkdir -p "$(dirname "$DEST_ABS")"
+    case "$ROLE_FILE_MAP" in
+      *$'\n'"$SRC_PATH"$'\t'*)
+        ROLE_DEST="${ROLE_FILE_MAP#*$'\n'"$SRC_PATH"$'\t'}"
+        ROLE_DEST="${ROLE_DEST%%$'\n'*}"
+        [ -z "$ROLE_DEST" ] || DEST_REL="$ROLE_DEST"
+        ;;
+    esac
+    LAYER_SRC+=("$SRC_PATH")
+    LAYER_DEST+=("$DEST_REL")
+    LAYER_DIRS+=("$TARGET/${DEST_REL%/*}")
+    # The executable set comes from the tag's own tree listing, never a hardcoded file list.
+    case "$LS_META" in
+      "100755 "*) EXEC_REL+=("$DEST_REL") ;;
+    esac
+    printf '%s\n' "${LS_META##* }"
+  done < "$TMP_FILES.layer" > "$TMP_FILES.shas"
+  rm -f "$TMP_FILES.layer"
+  [ "${#LAYER_SRC[@]}" -gt 0 ] || continue
 
-    RAW_TMP="$(mktemp)"
-    git -C "$SOURCE_REPO" show "$TAG:$SRC_PATH" > "$RAW_TMP"
+  mkdir -p "${LAYER_DIRS[@]}"
+  # Read from the tag's git objects, never a checkout: safe from any branch, even a dirty one.
+  git -C "$SOURCE_REPO" cat-file --batch < "$TMP_FILES.shas" | node "$SPLIT_JS" "$RAW_DIR" "${#LAYER_SRC[@]}"
+
+  for ((IDX = 0; IDX < ${#LAYER_SRC[@]}; IDX++)); do
+    SRC_PATH="${LAYER_SRC[IDX]}"
+    DEST_REL="${LAYER_DEST[IDX]}"
+    DEST_ABS="$TARGET/$DEST_REL"
+    RAW_TMP="$RAW_DIR/$IDX"
     HEADER="$(header_for "$SRC_PATH")"
+
+    # The first line, read once with builtins: the stamping branches below only ever
+    # inspect it, and FIRST_EOL records whether it ended in a newline (`read` returns
+    # non-zero for a final line without one, yet still sets the variable). Skipped for
+    # a file that is delivered unstamped.
+    FIRST_LINE=""
+    FIRST_EOL=0
+    if [ -n "$HEADER" ] && IFS= read -r FIRST_LINE < "$RAW_TMP"; then
+      FIRST_EOL=1
+    fi
 
     if [ -z "$HEADER" ]; then
       # header_for() returned nothing (currently: .txt hook payloads) —
@@ -1630,7 +1738,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
            # header unconditionally instead of hunting for a closing marker
            # that these files are never guaranteed to have.
            *.yml|*.yaml) false ;;
-           *) grep -q '^---$' < <(head -n1 "$RAW_TMP") ;;
+           *) [ "$FIRST_LINE" = "---" ] ;;
          esac; then
       # Frontmatter file (SKILL.md / agents/<role>.md): the header goes
       # immediately AFTER the closing '---' — frontmatter must stay first or
@@ -1705,7 +1813,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
         } > "$DEST_ABS"
         rm -f "$HEAD_TMP"
       fi
-    elif grep -q '^#!' < <(head -n1 "$RAW_TMP"); then
+    elif [[ "$FIRST_LINE" == '#!'* ]]; then
       # Executable (tooling/*.sh, tooling/hooks/*.cjs): the shebang MUST stay
       # on line 1, so the header goes on line 2. Byte-transparent split (#446,
       # same `awk`-is-not-8-bit-clean reasoning as the frontmatter branch
@@ -1718,68 +1826,83 @@ for LAYER in "${LAYER_ARR[@]}"; do
       # review round 1): if the WHOLE FILE is exactly one line (the shebang,
       # nothing else) with no trailing '\n', `head -n1` does not add one
       # either, and the header would land glued directly onto the shebang
-      # (`#!/bin/shHEADERLINE`) instead of starting on line 2.
-      # Same last-byte check (and the same NUL-safety reasoning) as the
-      # frontmatter branch above — a raw `$(tail -c1 "$HEAD_TMP")` capture
-      # would silently drop a NUL last byte and misread it as already
-      # newline-terminated (#446 review round 2); `od` renders the byte as
-      # ASCII hex text instead, so the capture is sound for 0x00 and 0x0a
-      # alike.
-      HEAD_TMP="$(mktemp)"
-      head -n1 "$RAW_TMP" > "$HEAD_TMP"
+      # (`#!/bin/shHEADERLINE`) instead of starting on line 2. FIRST_EOL (set
+      # by the builtin `read` above) says whether line 1 ended in a newline; it
+      # is exact for every byte value, a NUL last byte included, which a raw
+      # `$(tail -c1 ...)` capture is not: command substitution silently drops a
+      # NUL and would misread it as already newline-terminated (#446 review
+      # round 2).
       {
-        cat "$HEAD_TMP"
-        [ "$(tail -c1 "$HEAD_TMP" | od -An -tx1 | tr -d ' \n')" = "0a" ] || printf '\n'
+        head -n1 "$RAW_TMP"
+        [ "$FIRST_EOL" -eq 1 ] || printf '\n'
         printf '%s\n' "$HEADER"
         tail -n +2 "$RAW_TMP"
       } > "$DEST_ABS"
-      rm -f "$HEAD_TMP"
     else
       { printf '%s\n' "$HEADER"; cat "$RAW_TMP"; } > "$DEST_ABS"
     fi
     # Carry the source file's executable bit across (the drift guard and the
-    # hooks are run as scripts in the consumer). The filesystem chmod alone is
-    # not enough on a `core.filemode=false` checkout (the default on a
-    # Windows clone): git ignores the on-disk executable bit entirely there,
-    # so any later `git add`/`git add -A` (e.g. tooling/apply.sh's commit
-    # step) would stage this file as 100644 regardless of the chmod. Set the
-    # bit explicitly IN THE GIT INDEX too, sourced from the tag's own
-    # `git ls-tree` mode — never a hardcoded file list — so it survives that
-    # later staging. `git add --chmod=+x` stages content+mode together and,
-    # once set, the mode is index-authoritative under `core.filemode=false`:
-    # a subsequent content-only `git add -A` does not reset it back to 644.
-    # On a `core.filemode=true` (Linux) checkout the RESULTING mode is the
-    # same 100755 the filesystem chmod above would already have produced on
-    # its own, so there is no mode conflict there. That is not the same as a
-    # no-op, though — unlike the true no-ops elsewhere in this script (see
-    # step 4's header), this call stages this file's content+mode into the
-    # TARGET's git index on every platform, Linux included, which it did not
-    # do before. That side effect is deliberate (it is what makes the mode
-    # survive tooling/apply.sh's later `git add -A` commit step), but real:
-    # see that script's drift-self-check-failure recovery hint for what it
-    # means for a target left with only a partial sync.
-    # Captured into a variable first, never piped straight to `grep -q` — the
-    # same SIGPIPE-under-pipefail race documented at the layer-emptiness
-    # check above (#392): a single ls-tree line makes the race far less
-    # likely to fire in practice, but it is the identical defect shape, and
-    # closing it here costs nothing.
-    SRC_PATH_MODE_LINE="$(git -C "$SOURCE_REPO" ls-tree "$TAG" -- "$SRC_PATH")"
-    if [[ "$SRC_PATH_MODE_LINE" == 100755* ]]; then
-      chmod +x "$DEST_ABS"
-      [ "$TARGET_IS_GIT" -eq 1 ] && git -C "$TARGET" add --chmod=+x -- "$DEST_REL"
+    # hooks are run as scripts in the consumer): collected in the first pass,
+    # applied to the whole layer at once after this loop.
+  done
+
+  # The executable bit, on disk and in the git index. The filesystem chmod alone is
+  # not enough on a `core.filemode=false` checkout (the default on a
+  # Windows clone): git ignores the on-disk executable bit entirely there,
+  # so any later `git add`/`git add -A` (e.g. tooling/apply.sh's commit
+  # step) would stage these files as 100644 regardless of the chmod. Set the
+  # bit explicitly IN THE GIT INDEX too, sourced from the tag's own
+  # `git ls-tree` mode — never a hardcoded file list — so it survives that
+  # later staging. `git add --chmod=+x` stages content+mode together and,
+  # once set, the mode is index-authoritative under `core.filemode=false`:
+  # a subsequent content-only `git add -A` does not reset it back to 644.
+  # On a `core.filemode=true` (Linux) checkout the RESULTING mode is the
+  # same 100755 the filesystem chmod above would already have produced on
+  # its own, so there is no mode conflict there. That is not the same as a
+  # no-op, though — unlike the true no-ops elsewhere in this script (see
+  # step 4's header), this call stages these files' content+mode into the
+  # TARGET's git index on every platform, Linux included, which it did not
+  # do before. That side effect is deliberate (it is what makes the mode
+  # survive tooling/apply.sh's later `git add -A` commit step), but real:
+  # see that script's drift-self-check-failure recovery hint for what it
+  # means for a target left with only a partial sync.
+  if [ "${#EXEC_REL[@]}" -gt 0 ]; then
+    (cd "$TARGET" && chmod +x "${EXEC_REL[@]}")
+    if [ "$TARGET_IS_GIT" -eq 1 ]; then
+      git -C "$TARGET" add --chmod=+x -- "${EXEC_REL[@]}"
     fi
-    rm -f "$RAW_TMP"
+  fi
 
-    # Hash via a relative path with the target repo as cwd (not the absolute
-    # $DEST_ABS): on Windows an absolute path mixes '\' and '/' separators,
-    # which GNU sha256sum treats as "filename needs escaping" and prefixes the
-    # digest with a stray backslash. cd'ing in keeps the hashed path identical
-    # to $DEST_REL — the exact string stored in the manifest.
-    HASH="$(cd "$TARGET" && sha256sum "$DEST_REL" | awk '{ print $1 }')"
-    printf '%s  %s\n' "$HASH" "$DEST_REL" >> "$TMP_FILES.hashes"
-  done < "$TMP_FILES.layer"
-
-  rm -f "$TMP_FILES.layer"
+  # Hash via relative paths with the target repo as cwd (not the absolute
+  # $DEST_ABS): on Windows an absolute path mixes '\' and '/' separators,
+  # which GNU sha256sum treats as "filename needs escaping" and prefixes the
+  # digest with a stray backslash. cd'ing in keeps the hashed path identical
+  # to $DEST_REL — the exact string stored in the manifest. One sha256sum for
+  # the whole layer; only the digests are kept from its output, and each is
+  # paired with its $DEST_REL below, so the manifest line format never depends
+  # on the tool's own text/binary-mode marker.
+  (cd "$TARGET" && sha256sum "${LAYER_DEST[@]}") | awk '{ print $1 }' > "$TMP_FILES.sums"
+  IDX=0
+  while IFS= read -r HASH; do
+    # Only a bare 64-hex digest is ever written: a malformed sha256sum line (an escaped name's leading
+    # backslash, an error text) must stop the run, never reach the manifest.
+    case "$HASH" in
+      *[!0-9a-f]*|"")
+        echo "ERROR: sha256sum printed a malformed digest for ${LAYER_DEST[IDX]:-<none>}: $HASH" >&2
+        exit 1
+        ;;
+    esac
+    if [ "${#HASH}" -ne 64 ]; then
+      echo "ERROR: sha256sum printed a malformed digest for ${LAYER_DEST[IDX]:-<none>}: $HASH" >&2
+      exit 1
+    fi
+    printf '%s  %s\n' "$HASH" "${LAYER_DEST[IDX]}" >> "$TMP_FILES.hashes"
+    IDX=$((IDX + 1))
+  done < "$TMP_FILES.sums"
+  if [ "$IDX" -ne "${#LAYER_DEST[@]}" ]; then
+    echo "ERROR: hashed $IDX files, expected ${#LAYER_DEST[@]} (layer $LAYER)" >&2
+    exit 1
+  fi
 done
 
 # Prune files the previous sync vendored and this one no longer does. The

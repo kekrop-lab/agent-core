@@ -129,7 +129,7 @@ HEADER_FOR_END_LINE="$(awk -v start="$HEADER_FOR_START_LINE" 'NR > start && $0 =
 HEADER_FOR_PART_B_FILE="$WORK_DIR/header-for-part-b.sh"
 sed -n "${HEADER_FOR_START_LINE},${HEADER_FOR_END_LINE}p" "$BOOTSTRAP_SH" > "$HEADER_FOR_PART_B_FILE"
 
-STAMP_START_MARK='    if [ -z "$HEADER" ]; then'
+STAMP_START_MARK='    FIRST_LINE=""'
 STAMP_END_ANCHOR_MARK='    # Carry the source file'"'"'s executable bit across (the drift guard and the'
 STAMP_START_LINE="$(grep -n -F -x "$STAMP_START_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
 STAMP_END_ANCHOR_LINE="$(grep -n -F -x "$STAMP_END_ANCHOR_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"

@@ -325,7 +325,7 @@
     },
     "MAP-LOC-3": {
       "depends": {
-        "VEN-BOOT-15": "cddb0a6d7d0d9124",
+        "VEN-BOOT-15": "21d935e261e37b11",
         "VEN-SEAM-15": "516ff22ba4c7df45",
         "VEN-SEAM-16": "7b2d55d0a88229ae",
         "VEN-SEAM-3": "cbd9e75c330a6c1b",
@@ -6435,7 +6435,7 @@
     },
     "TOOL-VEND-4": {
       "depends": {},
-      "fingerprint": "fb794cc82a7a9032",
+      "fingerprint": "80386d30a0a01c81",
       "kind": "req"
     },
     "TOOL-VEND-5": {
@@ -8980,7 +8980,7 @@
     },
     "VEN-BOOT-15": {
       "depends": {},
-      "fingerprint": "cddb0a6d7d0d9124",
+      "fingerprint": "21d935e261e37b11",
       "kind": "req"
     },
     "VEN-BOOT-16": {
@@ -8996,6 +8996,13 @@
     "VEN-BOOT-18": {
       "depends": {},
       "fingerprint": "9ed0646a4d61d622",
+      "kind": "req"
+    },
+    "VEN-BOOT-19": {
+      "depends": {
+        "VEN-BOOT-16": "0c0a89a109ad0cbc"
+      },
+      "fingerprint": "9539ad93a4f09560",
       "kind": "req"
     },
     "VEN-BOOT-2": {
@@ -9030,7 +9037,7 @@
     },
     "VEN-BOOT-8": {
       "depends": {},
-      "fingerprint": "832795f02f9a9f68",
+      "fingerprint": "94438ef85a49ab21",
       "kind": "info"
     },
     "VEN-BOOT-9": {
@@ -9802,7 +9809,7 @@
     },
     "VEN-ROLE-7": {
       "depends": {
-        "VEN-BOOT-15": "cddb0a6d7d0d9124",
+        "VEN-BOOT-15": "21d935e261e37b11",
         "VEN-BOOT-18": "9ed0646a4d61d622"
       },
       "fingerprint": "faa04592ed1d1654",
@@ -10351,6 +10358,10 @@
       "VEN-MOD-6": "b455c13b135ed752",
       "VEN-MOD-7": "11418b6e97010328"
     },
+    "tests/bootstrap-nonascii-path.test.sh": {
+      "VEN-BOOT-15": "21d935e261e37b11",
+      "VEN-BOOT-19": "9539ad93a4f09560"
+    },
     "tests/bootstrap-output-style.test.sh": {
       "VEN-CORE-6": "d397081312f3defb",
       "VEN-CORE-7": "6770f592106c24f7",
@@ -10383,7 +10394,7 @@
       "TOOL-VEND-1": "189dbdbb02a3cdf0",
       "TOOL-VEND-2": "f373cd107a0a1b39",
       "TOOL-VEND-3": "0fa566ab7d36bfac",
-      "TOOL-VEND-4": "fb794cc82a7a9032",
+      "TOOL-VEND-4": "80386d30a0a01c81",
       "TOOL-VEND-5": "8d25ac9786f237cf"
     },
     "tests/bootstrap-worktreeinclude-seed.test.sh": {
@@ -12213,7 +12224,7 @@
       "VEN-BOOT-12": "719b72474ff8cf68",
       "VEN-BOOT-13": "6509d0fc7d2b66bb",
       "VEN-BOOT-14": "5ebc295ad6b30a27",
-      "VEN-BOOT-15": "cddb0a6d7d0d9124",
+      "VEN-BOOT-15": "21d935e261e37b11",
       "VEN-BOOT-16": "0c0a89a109ad0cbc",
       "VEN-BOOT-17": "4930bc734d8a46f4",
       "VEN-BOOT-3": "6c049259903b7a9f",

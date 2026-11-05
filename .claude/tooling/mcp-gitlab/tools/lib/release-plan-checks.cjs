@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-checks.cjs — the READ half of release_plan (agent-core Task #705): for every step
  * that can be checked against the host, the GitLab reads that decide whether it is done, and the evidence

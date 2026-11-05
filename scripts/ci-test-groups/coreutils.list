@@ -14,3 +14,4 @@ bash tests/ui-translator-layer.test.sh
 bash tests/layer-project-files.test.sh
 bash tests/layer-project-files-bootstrap.test.sh
 bash tests/layer-project-files-parity.test.sh
+bash tests/bootstrap-nonascii-path.test.sh

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-completeness.cjs — the ONE shared definition of
  * whether a `dispatches[]` entry already carries a COMPLETE, measured

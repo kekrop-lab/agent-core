@@ -114,7 +114,7 @@ FAIL [$1]: $2"
 # throughout bootstrap.sh) means the extraction still finds the right
 # boundary even though the stamping block now itself contains a nested
 # if/else (added by this same Task).
-START_MARK='    if [ -z "$HEADER" ]; then'
+START_MARK='    FIRST_LINE=""'
 END_ANCHOR_MARK='    # Carry the source file'"'"'s executable bit across (the drift guard and the'
 START_LINE="$(grep -n -F -x "$START_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"
 END_ANCHOR_LINE="$(grep -n -F -x "$END_ANCHOR_MARK" "$BOOTSTRAP_SH" | head -1 | cut -d: -f1 || true)"

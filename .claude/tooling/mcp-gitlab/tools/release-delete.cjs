@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/release-delete.cjs — `release_delete` (#288). Deletes a project
  * Release object by its tag name — the missing counterpart to

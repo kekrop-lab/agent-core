@@ -13,7 +13,7 @@ file only on reuse — `SKILL.md` stays untouched.
     verbatim; this is this repo's equivalent of a "correctness defect". `tooling/mcp-gitlab/**` ships
     the same way (vendored under `tooling`), so the same leak class applies to it too.
   * **Drift-manifest integrity** — a `bootstrap.sh` change that stops producing a byte-for-byte
-    reproducible `instructions.yml`, or that breaks the "no working-tree checkout, `git show` only"
+    reproducible `instructions.yml`, or that breaks the "layer files are read from the tag's git objects, never from a checkout"
     invariant (facts `VEN-BOOT-15` and `VEN-BOOT-16`).
   * **A `tests/*.test.sh` change that weakens or removes coverage** rather than genuinely fixing a red
     case — the same red-test-protection concern the Coder contract's "Rework" section names for QA threads, applied here

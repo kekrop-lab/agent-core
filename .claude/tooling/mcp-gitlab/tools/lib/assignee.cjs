@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * tools/lib/assignee.cjs — derives and resolves a Task's assignee
  * automatically from the declared dispatch (agent-core Task #566): no tool

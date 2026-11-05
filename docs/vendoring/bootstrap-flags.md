@@ -41,7 +41,7 @@ The code accepts any ref that resolves, not only a tag; the documented practice 
 - **kind:** info
 
 `--source` is an existing directory holding a working copy (a linked worktree counts) or a bare clone, defaulting to the directory containing the script. An empty value is rejected rather than meaning the current directory.
-Only the pinned tag's contents are read from it (`git show`, `git ls-tree`), never a checked-out file.
+Only the pinned tag's contents are read from it, never a checked-out file.
 
 ### VEN-BOOT-9 — The manifest's source URL never carries userinfo and never comes from the origin remote
 - **kind:** req
@@ -76,10 +76,17 @@ Hard stops, each before any write: a `.gitlab-ci.yml`, `.gitattributes` or `.git
 Every runnable job in a selected layer's `ci/*.yml` must be namespaced `<layer-basename>-`; dot-prefixed hidden jobs and the global keywords `variables`, `default`, `workflow`, `include`, `stages` are exempt.
 No two fragments, in one layer or across layers, may define the same top-level key (job, hidden job or global keyword): the splice is verbatim concatenation, so a second occurrence would silently replace the first once parsed. Refusal leaves the target untouched.
 
-### VEN-BOOT-15 — Files are read from the tag with git show and copied to .claude with the core prefix stripped
+### VEN-BOOT-19 — A layer file whose path holds a backslash or a control character is refused in the preflight
+- **kind:** req
+- **depends:** VEN-BOOT-16
+
+Hard stop before any write: a selected layer holding, at the tag, a file whose path contains a backslash or any control character (line feed, carriage return, tab, any other C0 byte, DEL). Such a name cannot be written to the `sha256sum` manifest `.claude/instructions.yml` (VEN-BOOT-16) identically across GNU and busybox `sha256sum`.
+The run exits 1 with an `ERROR` naming the path and stating that nothing has been written; the target is left untouched. Any other name, non-ASCII and space included, is vendored under its real name and listed under it in the manifest.
+
+### VEN-BOOT-15 — Files are read from the tag's git objects and copied to .claude with the core prefix stripped
 - **kind:** req
 
-Layer files are read with `git show` without checking the tag out, so it is safe to run from any branch, even a dirty one. Destination is `.claude/<layer-path>` verbatim, with two carve-outs: the `core/` prefix is stripped, and `tooling/commands/*` lands at `.claude/commands/`, the path Claude Code requires for slash-command discovery.
+Layer files are read from the tag's git objects without checking the tag out, so it is safe to run from any branch, even a dirty one. Destination is `.claude/<layer-path>` verbatim, with two carve-outs: the `core/` prefix is stripped, and `tooling/commands/*` lands at `.claude/commands/`, the path Claude Code requires for slash-command discovery.
 
 ### VEN-BOOT-16 — The manifest is a sha256sum-compatible file that sha256sum -c --strict verifies
 - **kind:** req

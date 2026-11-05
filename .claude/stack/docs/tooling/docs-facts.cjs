@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test

@@ -183,7 +183,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.20.5   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.20.6   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -262,7 +262,7 @@ git clone --depth 1 --branch "$TAG" https://gitlab.com/kekrop-lab/agent-core/ins
 ```
 
 A shallow, single-tag clone is enough — but a clone it must be, and this is why the wrapper makes one
-too: `bootstrap.sh` reads file contents **out of the tag's git objects** (`git show <tag>:<path>`), so it
+too: `bootstrap.sh` reads file contents **out of the tag's git objects** (`git ls-tree`, `git cat-file`), so it
 needs a real git history next to it. Downloading that one script file cannot work, and neither can
 copying a `.claude/` directory from another repository by hand — that produces no manifest, so the drift
 guard has nothing to check and the central guarantee is simply absent.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
 /*
  * commit-message-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (#276; PowerShell since #903: the same message rules on the commands the

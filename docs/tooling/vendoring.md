@@ -22,7 +22,7 @@ Adding a vendored file of a new format means checking its comment syntax and add
 ### TOOL-VEND-4 — The executable bit is carried both on disk and in the target's git index
 - **kind:** req
 
-For files that have it at the tag, `bootstrap.sh` runs `chmod +x` and, when the target is a git working tree, `git add --chmod=+x` on the file in the target's index.
+For files that have it at the tag, `bootstrap.sh` runs `chmod +x` and, when the target is a git working tree, `git add --chmod=+x` on those files in the target's index.
 The second is needed on a `core.filemode=false` checkout (the default on a Windows clone), where git ignores the on-disk bit and a later `git add -A` would stage the file as non-executable.
 Side effect on every platform: those files are left staged in the target's index.
 
