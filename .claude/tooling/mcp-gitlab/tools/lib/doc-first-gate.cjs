@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -1122,6 +1122,7 @@ module.exports = {
   LEG_ORDER,
   parseDocsConfig,
   parseLock,
+  stampOfEntry,
   readRaw,
   listPackageFiles,
   normRel,

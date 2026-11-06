@@ -63,5 +63,6 @@ The checklist below is the whole review of a `kind::design` merge request; it ad
 7. **Screen coverage.** The mockup covers every screen fact the Task names.
 8. **Version linkage.** Each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`) in the merge request.
 9. **Baselines.** A baseline screenshot changes only in the design Task, and the changed files are the ones the CI job published as its job artifact, not a screenshot rendered on the Designer's machine. A baseline changed in a Task of another kind, or differing from the artifact, is a failed item.
+10. **Stability.** The mockup keeps A1 of `interface.md#a1-stability` in every cell of the state matrix, that is every state, every locale and every breakpoint: no change of state or locale, appearing message or appearing indicator changes an element's width or moves a container, space for what can appear is reserved, and the screens of one flow share one frame in every locale. A2 to A8 are orientation for the Designer and are not review items.
 
 A failed item is an ordinary inline finding of the merge request, reported and cleared like any other review finding.

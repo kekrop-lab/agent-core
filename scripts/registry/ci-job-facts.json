@@ -149,6 +149,22 @@
     "successSignature": null
   },
   {
+    "job": "tests-eslint",
+    "stage": "verify",
+    "image": "node:26.13.0-alpine",
+    "installs": [
+      "bash",
+      "coreutils"
+    ],
+    "rules": "mr-tag-or-release-branch",
+    "command": [
+      "apk add --no-cache bash coreutils >/dev/null",
+      "npm install --no-save --no-audit --no-fund eslint@10.14.0 eslint-plugin-boundaries@7.4.2 typescript-eslint@8.72.1 typescript@6.0.3",
+      "bash scripts/ci-run-test-group.sh tests-eslint scripts/ci-test-groups/eslint.list"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "tests-maven",
     "stage": "verify",
     "image": "maven:3.9-eclipse-temurin-17",

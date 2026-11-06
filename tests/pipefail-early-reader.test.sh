@@ -229,11 +229,17 @@ fi
 # is no write left to be cut off. Reads from a file (`awk ... exit file`) have no
 # writer at all and are never flagged. Bars inside single quotes and `||` are
 # not pipes; a first word that is no command (JSON fixture text) is skipped.
+# An awk/sed program that opens its single quote on the pipe line and closes it
+# lines later is joined and judged as one command (Task #993).
 scan_test_file() {
   awk -v f="$1" '
-    /^[[:space:]]*#/ { next }
-    {
-      line = $0
+    function nq(s,   t) { t = s; return gsub(/\047/, "", t) }
+    # A multi-line awk/sed program (Task #993): the pipe stage opens a single
+    # quote that closes lines later, so `exit` / `q` sits on a line without the
+    # pipe and the line-by-line check below never saw it. Join the program onto
+    # the pipe line (reported at that line), capped so a stray apostrophe cannot
+    # swallow the rest of the file.
+    function check(line, lineno,   out, q, i, c, n, st, prev, w) {
       out = ""; q = 0
       for (i = 1; i <= length(line); i++) {
         c = substr(line, i, 1)
@@ -244,7 +250,7 @@ scan_test_file() {
       gsub(/\|\|/, "\001", out)
       n = split(out, st, "|")
       for (i = 2; i <= n; i++) {
-        if (st[i] !~ /^[[:space:]]*(head([[:space:]]|$)|awk[[:space:]].*exit|sed[[:space:]].*[;{}\/$0-9\047"[:space:]][qQ][0-9]*([;})`\047"[:space:]]|$))/) continue
+        if (st[i] !~ /^[[:space:]]*(head([[:space:]]|$)|awk[[:space:]].*[^A-Za-z0-9_]exit([^A-Za-z0-9_]|$)|sed[[:space:]].*[;{}\/$0-9\047"[:space:]][qQ][0-9]*([;})`\047"[:space:]]|$))/) continue
         prev = st[i - 1]
         while (match(prev, /\$\(/)) prev = substr(prev, RSTART + RLENGTH)
         sub(/^.*(;|&&)[[:space:]]*/, "", prev)
@@ -254,10 +260,21 @@ scan_test_file() {
         split(prev, w, /[[:space:]]+/)
         if (w[1] !~ /^[A-Za-z_.\/][A-Za-z0-9_.\/-]*$/) continue
         if (w[1] == "grep" || w[1] == "ls") continue
-        printf "%s:%d: %s\n", f, NR, $0
+        printf "%s:%d: %s\n", f, lineno, line
         break
       }
-    }' "$1"
+    }
+    buf != "" {
+      buf = buf " " $0
+      if (nq(buf) % 2 == 0 || ++joined >= 40) { check(buf, start); buf = "" }
+      next
+    }
+    /^[[:space:]]*#/ { next }
+    {
+      if (nq($0) % 2 == 1 && $0 ~ /\|[[:space:]]*(awk|sed)[[:space:]]/) { buf = $0; start = NR; joined = 0; next }
+      check($0, NR)
+    }
+    END { if (buf != "") check(buf, start) }' "$1"
 }
 
 cat > "$WORK_DIR/tbad.sh" <<'FIX'
@@ -274,6 +291,15 @@ c="$(cat "$f" | sed '/x/q')"
 d="$(cat "$f" | sed -n '/x/{p;q}')"
 e="$(cat "$f" | sed '/x/Q')"
 g="$(cat "$f" | sed -n '3q5')"
+section_body() {
+  printf '%s\n' "$STRUCTURE" | awk -v a="<!-- id: $1 -->" '
+    $0 == a { on = 1; next }
+    on && /^<!-- id: / { exit }
+    on { print }'
+}
+h="$(printf '%s\n' "$o" | sed -n '
+  /x/ { p; q }
+')"
 FIX
 cat > "$WORK_DIR/tgood.sh" <<'FIX'
 set -euo pipefail
@@ -291,8 +317,17 @@ s2="$(printf '%s\n' "$o" | sed 's/q/x/')"
 s3="$(printf '%s\n' "$o" | sed -n '/q/p')"
 s4="$(printf '%s\n' "$o" | sed -n '/q$/p')"
 s5="$(printf '%s\n' "$o" | sed --quiet 's/^q/Q/p')"
+section_body() {
+  printf '%s\n' "$STRUCTURE" | awk -v a="<!-- id: $1 -->" '
+    $0 == a { on = 1; next }
+    on && /^<!-- id: / { on = 0 }
+    on { print }'
+}
+m="$(printf '%s\n' "$o" | awk '
+  /x/ { exitcode = 1 }
+  { print exitcode }')"
 FIX
-assert_eq "tests-scanner/flags-bad-fixture" 12 "$(scan_test_file "$WORK_DIR/tbad.sh" | wc -l | tr -d ' ')"
+assert_eq "tests-scanner/flags-bad-fixture" 14 "$(scan_test_file "$WORK_DIR/tbad.sh" | wc -l | tr -d ' ')"
 assert_eq "tests-scanner/passes-good-fixture" 0 "$(scan_test_file "$WORK_DIR/tgood.sh" | wc -l | tr -d ' ')"
 
 # This file is skipped: its fixtures above are deliberately the bad shape.

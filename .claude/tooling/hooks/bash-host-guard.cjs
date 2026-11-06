@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * bash-host-guard — a PreToolUse hook on the Bash tool. On a Windows host
  * ONLY, it denies a `find` invocation (and, since #856, every other

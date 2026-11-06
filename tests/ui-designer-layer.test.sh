@@ -205,7 +205,7 @@ for (const r of rows.filter((x) => x[0] === 'architect' || x[0] === 'designer' |
   check(`UI-DSG-23 the file of the ${r[0]} row exists: ${r[1]}`, fs.existsSync(file), r);
   if (!fs.existsSync(file)) continue;
   const text = fs.readFileSync(file, 'utf8');
-  for (const m of r[2].matchAll(/([a-z-]+\.md)#([a-z-]+)/g)) {
+  for (const m of r[2].matchAll(/([a-z-]+\.md)#([a-z0-9-]+)/g)) {
     const anchorText = fs.readFileSync(path.join(LAYER, m[1]), 'utf8');
     check(`UI-DSG-23 the anchor ${m[1]}#${m[2]} exists`, anchorText.includes(`<!-- id: ${m[2]} -->`), r);
   }

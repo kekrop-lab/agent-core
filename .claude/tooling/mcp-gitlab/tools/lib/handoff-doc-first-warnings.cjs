@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * tools/lib/handoff-doc-first-warnings.cjs — the early, NON-BLOCKING doc-first
  * check `handoff_accept` runs (agent-core Task #852; MCP-STAT-11..14).

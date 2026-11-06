@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * tools/lib/requirements-layer.cjs — the checks over an Issue's requirement field that read the requirements layer
  * at the project's default branch (agent-core Task #974, child of Issue #973). The Issue-side counterpart of
@@ -18,7 +18,11 @@
  *     repository, i.e. every `.md` under `docsPaths` except the package itself and the translation directory. In a
  *     linked implementer these are its own fact files.
  *   - `checkWrite`: every write of the field refuses an ID that is not a known requirement.
- *   - `checkClose`: the four refusals of `item_close` on an Issue.
+ *   - the STALE PINS (`item_close`, `requirements.path` only, MCP-WI-28): the `requirementPins` of the lock at the default
+ *     branch against the requirement's stamp there, taken from the lock's fact entry with doc-first-gate's stampOfEntry
+ *     (the one stamp computation the server shares with docs-facts.cjs stampOf). On the default branch `check` is green,
+ *     so the lock entry of a requirement equals its live text; an edit without `accept` never reaches it.
+ *   - `checkClose`: the refusals of `item_close` on an Issue.
  */
 
 'use strict';
@@ -182,6 +186,35 @@ function failedRead(what, ref, err) {
   );
 }
 
+/**
+ * The stale pins of `ids` in the lock at `ref`: Map(id -> sorted files whose pinned stamp differs from the requirement's
+ * current one). An absent lock has no pins. THROWS on an unreadable lock, on a malformed `requirementPins`, and on a pin of
+ * a requirement the lock holds no fact entry for (no current stamp to compare with): never read as "not stale".
+ */
+async function readStalePins(client, projectId, ref, state, ids) {
+  const raw = await gate.readRaw(client, projectId, state.docs.lockPath, ref);
+  const stale = new Map();
+  if (raw.absent) return stale;
+  const lock = gate.parseLock(raw.text, `${state.docs.lockPath}@${ref}`);
+  const pins = JSON.parse(raw.text).requirementPins;
+  if (pins === undefined) return stale;
+  if (!pins || typeof pins !== 'object' || Array.isArray(pins)) throw new Error(`the lock ${state.docs.lockPath} has a malformed "requirementPins"`);
+  for (const file of Object.keys(pins).sort()) {
+    const byId = pins[file];
+    if (!byId || typeof byId !== 'object' || Array.isArray(byId)) throw new Error(`the lock ${state.docs.lockPath} has a malformed requirementPins entry for ${file}`);
+    for (const id of ids) {
+      if (!Object.prototype.hasOwnProperty.call(byId, id)) continue;
+      const entry = lock.facts[id];
+      if (!entry) throw new Error(`the lock ${state.docs.lockPath} pins ${id} in ${file} but holds no fact entry for it`);
+      if (byId[id] !== gate.stampOfEntry(entry)) {
+        if (!stale.has(id)) stale.set(id, []);
+        stale.get(id).push(file);
+      }
+    }
+  }
+  return stale;
+}
+
 const quoteAll = (ids) => ids.map((m) => JSON.stringify(m)).join(', ');
 
 /**
@@ -281,6 +314,26 @@ async function checkClose(client, projectId, ref, { iid, requirements, requireme
         `implement ${unimplemented.length === 1 ? 'it' : 'them'} (an implements line merged to ${ref}), or correct the list with work_item_update (requirements)`,
       { iid, case: 'not-implemented', missing: unimplemented, ref },
     );
+  }
+
+  // MCP-WI-28: with the package in this repository, a named requirement whose pin is stale on the default branch.
+  if (state.mode === 'path') {
+    let stale;
+    try {
+      stale = await readStalePins(client, projectId, ref, state, requirements);
+    } catch (err) {
+      return failedRead(what, ref, err);
+    }
+    if (stale.size > 0) {
+      const ids = [...stale.keys()];
+      const where = ids.map((id) => `${JSON.stringify(id)} in ${stale.get(id).join(', ')}`).join('; ');
+      return refuse(
+        `${what}: its requirement field lists ${quoteAll(ids)}, whose implements pin is stale on ${ref} (${where}); the requirement changed after the file was accepted. ` +
+          `Review the file against the changed requirement (change the fact first if they no longer match) and run docs-facts accept of a fact of the file, merged to ${ref}, ` +
+          'or correct the list with work_item_update (requirements)',
+        { iid, case: 'stale-pin', stale: Object.fromEntries(stale), ref },
+      );
+    }
   }
   return { ok: true, rule: RULE, applies: true, layerActive: true };
 }

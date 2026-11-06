@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * tools/labels-ensure.cjs — the "labels_ensure" tool (#261). Idempotently
  * creates every label in the mandatory kind::/status::/issue:: + signalling

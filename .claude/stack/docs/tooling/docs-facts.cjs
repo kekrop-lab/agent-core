@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test
@@ -861,6 +861,10 @@ function buildModel(root, cfg) {
   const pathActive = reqActive && cfg.requirements.path !== null;
   const linkedProject = reqActive ? cfg.requirements.linked : null;
   const implementers = reqActive ? cfg.requirements.implementers : null;
+  // REQ-CHK-21: the package and the implementation fact files that pin it are in this repository when
+  // requirements.path is set and implementers is absent or names a self entry; only there a differing
+  // pinned stamp is a debt line instead of a failure.
+  const pinDebtActive = pathActive && (!implementers || implementers.some((e) => e.self));
   const implementsByFile = new Map(); // implementation fact file -> {line, ids}
   // Approved requirement IDs that some implementer does not name yet: a debt line of check, never an
   // error (REQ-CHK-14, REQ-XR-15, REQ-CHK-20).
@@ -1109,7 +1113,7 @@ function buildModel(root, cfg) {
 
   return {
     errors, docFiles, facts, factList, refs, coverage, requirementsActive: reqActive, implementsByFile, baseline, unlinkedReqFiles: unlinkedReqFiles.sort(byteCompare), ext, linked: cfg.linkedRepositories,
-    approvedNotImplemented, pathActive, linkedProject, linkedUsable, requirementStamp, implementerNamed,
+    approvedNotImplemented, pathActive, pinDebtActive, linkedProject, linkedUsable, requirementStamp, implementerNamed,
   };
 }
 
@@ -1359,7 +1363,7 @@ function computeStaleness(model, lock) {
         const stamp = model.requirementStamp(id);
         if (stamp === null) continue; // an unusable name is reported by check itself
         if (!(id in pinned)) pins.push({ file, line: imp.line, id, why: 'not pinned yet' });
-        else if (pinned[id] !== stamp) pins.push({ file, line: imp.line, id, why: 'pinned requirement stamp differs from the current one', pinned: pinned[id], current: stamp });
+        else if (pinned[id] !== stamp) pins.push({ file, line: imp.line, id, why: 'pinned requirement stamp differs from the current one', pinned: pinned[id], current: stamp, debt: model.pinDebtActive });
       }
     }
     for (const file of Object.keys(lp).sort(byteCompare)) {
@@ -1428,6 +1432,8 @@ function load(ctx) {
   return { cfg, model: buildModel(ctx.root, cfg) };
 }
 
+// A pin flagged debt (REQ-CHK-21) is printed by check as a debt line, not as a failure; impact and
+// accept still see it in s.pins.
 function staleLines(s, model) {
   const lines = [];
   for (const c of s.changed) lines.push(`${loc(c.fact.file, c.fact.line)}: stale: ${c.fact.id} is a ${c.why} fact${c.assetReasons && c.assetReasons.length ? ` (${c.assetReasons.join('; ')})` : ''}; review it, then accept ${c.fact.id}`);
@@ -1436,6 +1442,7 @@ function staleLines(s, model) {
   // With requirements.linked the message names the repository the requirement comes from (REQ-XR-5).
   const from = model && model.linkedProject ? ` of linked repository ${model.linkedProject}` : '';
   for (const p of s.pins) {
+    if (p.debt) continue;
     lines.push(`${loc(p.file, p.line)}: stale: ${p.file} implements ${p.id}${from} (${p.why}${p.pinned ? `: ${p.pinned} -> ${p.current}` : ''}); review the file against ${p.id}, then accept a fact of ${p.file}`);
   }
   for (const o of s.pinOrphans) {
@@ -1593,6 +1600,15 @@ function cmdCheck(ctx, args) {
   // REQ-CHK-20: the debt line exists only where the package is local, and is printed at zero too, like
   // the baseline line.
   if (model.pathActive) notes.push(`approved, not implemented: ${model.approvedNotImplemented.size}`);
+  // REQ-CHK-21: where the package is in this repository, a pin whose stamp differs is listed here, after
+  // the count (printed at zero too), so the implementation Task can find what it owes; never a failure.
+  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
+  const staleness = lockRes.status === 'ok' ? computeStaleness(model, lockRes.lock) : null;
+  if (model.pinDebtActive) {
+    const debtPins = staleness ? staleness.pins.filter((p) => p.debt) : [];
+    notes.push(`stale pins, debt: ${debtPins.length}`);
+    for (const p of debtPins) notes.push(`  ${p.file} -> ${p.id}`);
+  }
   if (model.baseline) {
     notes.push(`baseline: ${model.baseline.entries.length} file(s) still without implements`);
     if (!model.baseline.problem) {
@@ -1602,12 +1618,11 @@ function cmdCheck(ctx, args) {
     }
   }
 
-  const lockRes = loadLock(ctx.root, cfg.lockPath, ...lockKeys(cfg));
   if (model.requirementsActive) problems.push(...implementsNameLines(model, lockRes.status === 'ok' ? lockRes.lock : null));
   if (lockRes.status === 'missing') problems.push(`${cfg.lockPath}: lock file is missing; run "init" to create it`);
   else if (lockRes.status === 'malformed') problems.push(`${cfg.lockPath}: lock file is malformed (${lockRes.problem}); run "init" to start over`);
   else {
-    problems.push(...staleLines(computeStaleness(model, lockRes.lock), model));
+    problems.push(...staleLines(staleness, model));
     // REQ-XR-2: the copy a repository that implements the package reads learns which facts are
     // requirements from this key, so a stale one is red until init or any accept rewrites it.
     if (model.pathActive) {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # task-cleanup.sh — the local cleanup the Architect runs ONCE, at close, for a
 # Task whose branch is already merged and named explicitly:

@@ -68,7 +68,9 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   modules), the opt-in documentation contract (`stack/docs`, a checked fact format for `docs/` with a
   blocking CI job — selecting it means migrating `docs/` in the same merge request) or the opt-in UI
   design layers (`stack/ui`, the stack-neutral part; `stack/ui-web` and `stack/ui-react-native` sit on top of
-  it and require it, so selecting either pulls `stack/ui` in automatically) or the opt-in requirements layer
+  it and require it, so selecting either pulls `stack/ui` in automatically) or the opt-in Angular layer
+  (`stack/angular`, the project structure and stack conventions of an Angular web frontend; it requires `stack/ui-web`,
+  so selecting it pulls `stack/ui-web` and `stack/ui` in automatically, and it ships no role) or the opt-in requirements layer
   (`stack/requirements`, for a project whose requirements come from a product owner; it requires `stack/docs`, so
   selecting it pulls `stack/docs` in automatically, and it adds the Analyst layer role). The only layers there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
@@ -183,7 +185,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.20.7   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.21.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 

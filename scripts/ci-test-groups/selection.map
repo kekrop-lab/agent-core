@@ -45,6 +45,7 @@ group tests-alpine          scripts/ci-test-groups/alpine.list
 group tests-maven           scripts/ci-test-groups/maven.list
 group agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list
 group tests-playwright      scripts/ci-test-groups/playwright.list
+group tests-eslint          scripts/ci-test-groups/eslint.list
 
 # Always selected: they read the live tree broadly (.claude/settings.json and the hook wiring in
 # ui-translator-layer, drift-seeded-project-files over every layer, ...), so no watch set is trusted.
@@ -61,7 +62,7 @@ all .gitlab-ci.yml scripts/ci-* tests/lib/* tests/fixtures/* bootstrap.sh Docker
 # the stack/ layers by NAME, never `stack/*`, so a new layer is unclaimed (full run) until someone
 # decides which groups watch it. It is always selected; the watch lines exist to CLAIM paths. (A path outside this list and every other watch - a new top-level
 # entry - is unclaimed too.)
-watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/requirements/* stack/ui/* stack/ui-web/* stack/ui-react-native/*
+watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/requirements/* stack/ui/* stack/ui-web/* stack/ui-react-native/* stack/angular/*
 
 # tests-core-coreutils: always selected (see `always`); no watch line of its own. Its tests really install
 # layers with bootstrap.sh into a scratch consumer and also read .claude/settings.json and the hook wiring.
@@ -89,3 +90,9 @@ watch agent-layers-sync-test stack/java/tooling/*
 # stack/ui/tooling/ui-png.cjs; ui-rn-renderer.cjs requires only ui-browser.cjs. tests/lib/* is an `all` path.
 # The Playwright image/version lives in .gitlab-ci.yml (an `all` path). Watch the react-native tooling dir whole.
 watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs
+
+# tests-eslint (#991; one test, CI-only, real eslint and eslint-plugin-boundaries): tests/ui-angular-boundaries.test.sh ->
+# tests/lib/ui-angular-boundaries-cases.cjs reads exactly stack/angular/README.md (the table of versions),
+# .gitlab-ci.yml (an `all` path) and loads stack/angular/tooling/eslint.boundaries.mjs, which imports angular-no-cycle.mjs.
+# tests/lib/* is an `all` path. Watch the tooling directory whole and the README.
+watch tests-eslint stack/angular/tooling/* stack/angular/README.md

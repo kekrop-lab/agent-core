@@ -1,0 +1,49 @@
+# Angular — project structure and stack conventions
+
+Nine conventions for an Angular web frontend. Each is one section with a stable anchor.
+
+<!-- id: palette -->
+## The palette apart
+
+Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`.
+
+<!-- id: unit-folder -->
+## A folder per unit
+
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A component also has `<name>.stories.ts`; a directive or a pipe has no story. Tests sit next to the unit.
+
+<!-- id: palette-size -->
+## At most 5 files per palette folder
+
+At most 5 files per palette folder. More means splitting into subfolders. This is an instruction only, with no mechanical check.
+For the rest of the code it is a wish, not a rule: a folder that has grown is split into subfolders by meaning.
+
+<!-- id: feature -->
+## A feature
+
+A feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside. A page also has its own folder with its own test.
+
+<!-- id: no-shared-feature -->
+## No shared feature
+
+What several features need goes elsewhere: UI to the palette, logic to `core`, test helpers to `src/testing/`.
+
+<!-- id: routing -->
+## Routing
+
+The application's routes and guards live in `src/app/routing/`; a feature keeps its own lazy routes and paths in its own `routing/`.
+
+<!-- id: backend-map -->
+## The backend map
+
+`core/adapters/api/README.md` holds a table: port method -> HTTP method and path -> the refusal codes it maps. <!-- check-references: allow -->
+
+<!-- id: description -->
+## Description
+
+Every public component starts with a short description: what it is, its inputs, its outputs.
+
+<!-- id: stack -->
+## Stack
+
+Signals, standalone components, OnPush, Angular CDK headless primitives with an own visual design, Transloco keys only, Vitest, Playwright. Storybook is the catalogue of every state of a component and is not part of the application build.

@@ -26,7 +26,7 @@ trap 'rm -rf "$W"' EXIT
 FAILS=0
 fail() { FAILS=$((FAILS + 1)); echo "FAIL [$1]: $2"; }
 
-ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven agent-layers-sync-test tests-playwright"
+ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven agent-layers-sync-test tests-playwright tests-eslint"
 CU="tests-core tests-core-coreutils"   # the two groups that always run
 
 # sel <paths-with-newlines-or-empty> [extra selector args...] - sets RC and OUT
@@ -138,6 +138,19 @@ stack/ui/design.md
 "; runs "A18 a layer doc / unrelated ui file do not run tests-playwright" "$CU"
 sel "stack/ui-react-native/index.md
 "; runs "A18 the RN layer is claimed (tests-core), so not a full run" "$CU"
+sel "stack/angular/tooling/eslint.boundaries.mjs
+"; runs "A19 the boundaries config runs tests-eslint" "$CU tests-eslint"
+sel "stack/angular/tooling/angular-no-cycle.mjs
+"; runs "A19 the cycle rule runs tests-eslint" "$CU tests-eslint"
+sel "stack/angular/README.md
+"; runs "A19 the README table of versions runs tests-eslint" "$CU tests-eslint"
+sel "tests/ui-angular-boundaries.test.sh
+"; runs "A19 its own test file" "$CU tests-eslint"
+sel "scripts/ci-test-groups/eslint.list
+"; runs "A19 its list file" "$CU tests-eslint"
+sel "stack/angular/structure.md
+stack/angular/invariants.md
+"; runs "A19 a layer doc of stack/angular does not run tests-eslint" "$CU"
 sel "docs/x.md
 stack/java/y
 "; runs "A14 union of two changes" "$CU tests-maven"

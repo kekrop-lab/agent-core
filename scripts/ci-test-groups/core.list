@@ -110,6 +110,7 @@ sh tests/ui-web-stylelint.test.sh
 sh tests/ui-web-tokens.test.sh
 sh tests/ui-web-screenshots.test.sh
 sh tests/ui-web-ci.test.sh
+bash tests/ui-angular-layer.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh
@@ -125,3 +126,4 @@ bash tests/requirements-lifecycle.test.sh
 bash tests/requirements-analyst-layer.test.sh
 bash tests/requirements-analyst-hook.test.sh
 sh tests/layer-ci-node-image.test.sh
+sh tests/ui-interface.test.sh

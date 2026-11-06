@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-links.cjs — `work_item_links` (#645, child of Issue #643).
  * READ tool (policy.cjs's READ_TOOLS, like work_item_children) — lists one

@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # pipeline-wait — blocks until ONE pipeline reaches a terminal state, then
 # exits. Its EXIT is meant to be the wake-up event an orchestrated run
