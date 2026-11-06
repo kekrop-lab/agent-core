@@ -29,7 +29,7 @@
 #   REQ-CHK-9 - the lock pins, per implementation fact file, the stamp of each requirement it implements
 #   REQ-CHK-10 - accept and init write the pins
 #   REQ-CHK-11 - a pin that is absent, not current or orphaned is reported
-#   REQ-CHK-12 - a pinned stamp that differs from the requirement's current one fails check
+#   REQ-CHK-12 - a pinned stamp that differs from the requirement's current one fails check, except in a same-repository package
 #   REQ-CHK-13 - a test file that references a requirement directly fails check
 #   REQ-CHK-14 - an approved requirement that no implementation fact file names is a debt of check, not a failure
 #   REQ-CHK-20 - check prints the number of approved requirements not implemented as the debt line
@@ -38,6 +38,7 @@
 #   REQ-CHK-17 - the writing section states how a requirement is placed and marked
 #   REQ-CHK-18 - the using section states how an implementation names and pins a requirement
 #   REQ-CHK-19 - a repo-file asset of a requirement has to lie inside the package
+#   REQ-CHK-21 - in a same-repository package a pin made stale by a requirement edit is a debt line of check, not a failure
 # ---------------------------------------------------------------------------
 # Execution-evidence marker: see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -398,7 +399,8 @@ OLD_PIN="$(lockjs 'L.requirementPins["docs/impl.md"]["RQ-1"]')"
 run accept RQ-1
 assert_eq "accept of a requirement writes no pin" "$OLD_PIN" "$(lockjs 'L.requirementPins["docs/impl.md"]["RQ-1"]')"
 run check
-assert_rc "after accepting only the requirement the pin is still stale" 1
+assert_rc "after accepting only the requirement the pin is still stale: a debt in a same-repository package (REQ-CHK-21)" 0
+assert_contains "after accepting only the requirement the pin is listed as debt" "  docs/impl.md -> RQ-1"
 run accept IM-1
 assert_eq "accept of the implementation fact moves the pin" "$(lockjs 'L.facts["RQ-1"].fingerprint')" "$(lockjs 'L.requirementPins["docs/impl.md"]["RQ-1"]')"
 expect_green "pin current again"
@@ -434,9 +436,14 @@ assert_eq "no entry for a file without implements" "0" "$(lockjs 'Object.keys(L.
 base
 write_req approved "The user logs in with a token." draft
 run accept RQ-1
-expect_red "pinned stamp differs" "docs/impl.md:1: stale: docs/impl.md implements RQ-1 (pinned requirement stamp differs from the current one"
+# REQ-CHK-12, REQ-CHK-21: this package is in the same repository, so the differing stamp is a debt line;
+# the failure itself is proved for a linked implementer in tests/requirements-xrepo.test.sh.
+run check
+assert_rc "pinned stamp differs: debt in a same-repository package, no failure" 0
+assert_contains "pinned stamp differs: debt line" "stale pins, debt: 1"
 run accept IM-1
 expect_green "cleared by accept of a fact of the file"
+assert_contains "cleared: the debt line is back at zero" "stale pins, debt: 0"
 
 # only an asset of the requirement changes (body untouched): the stamp moves, the fingerprint does not
 base
@@ -460,7 +467,10 @@ run init
 expect_green "requirement with an asset, pinned"
 assert_eq "the pin is the stamp, not the body fingerprint" "$(lockjs 'L.requirementPins["docs/impl.md"]["RQ-1"] !== L.facts["RQ-1"].fingerprint')" "true"
 printf 'table v2\n' > "$D/docs/req/m.txt"
-expect_red "only a requirement asset changed" "docs/impl.md:1: stale: docs/impl.md implements RQ-1 (pinned requirement stamp differs from the current one"
+run accept RQ-1
+run check
+assert_rc "only a requirement asset changed: debt, no failure" 0
+assert_contains "only a requirement asset changed: the pair is listed" "  docs/impl.md -> RQ-1"
 run accept IM-1
 run accept RQ-1
 expect_green "cleared by accepting the requirement and the implementation file"
@@ -562,8 +572,8 @@ assert_contains "the debt line is printed in the failing output too" "approved, 
 base
 write_req approved "The user logs in." draft " Changed text."
 run check
-assert_rc "a stale pin stays a failure" 1
-assert_contains "a stale pin stays a failure: message" "stale"
+assert_rc "an unaccepted requirement edit stays a failure" 1
+assert_contains "an unaccepted requirement edit stays a failure: message" "stale: RQ-2 is a changed fact"
 
 # REQ-CHK-20: without requirements.path nothing is printed
 fresh
@@ -573,6 +583,143 @@ printf 'x\n' > "$D/tests/t.txt"
 run init
 run check
 assert_not_contains "no layer: no debt line" "approved, not implemented"
+
+# ================================================================ REQ-CHK-21 stale pin is a debt line (same repository)
+# Edits RQ-1 after the accept, then accepts RQ-1 only: the pin of docs/impl.md is the one stale item.
+# With implementers the approved RQ-1 also carries implemented-by.
+write_req_self() { # body-of-RQ-1
+  cat > "$D/docs/req/r.md" <<EOF
+### RQ-1 — Login
+- **kind:** req
+- **status:** approved
+- **implemented-by:** core
+
+$1
+
+### RQ-2 — Export
+- **kind:** req
+- **status:** draft
+
+Export the data.
+EOF
+}
+debt_case() { # name self-or-empty
+  if [ "${2:-}" = self ]; then write_req_self "The user logs in with a token."; else write_req approved "The user logs in with a token." draft; fi
+  run accept RQ-1
+  run check
+  assert_rc "$1: stale pin leaves exit 0" 0
+  assert_contains "$1: count line" "stale pins, debt: 1"
+  assert_contains "$1: pair line" "  docs/impl.md -> RQ-1"
+  assert_not_contains "$1: no failure text" "stale:"
+  run accept IM-1
+  expect_green "$1: accept of a fact of the file clears it"
+  assert_contains "$1: count line at zero after accept" "stale pins, debt: 0"
+  assert_not_contains "$1: no pair line after accept" "docs/impl.md -> RQ-1"
+}
+base
+run check
+assert_contains "no implementers: the line is printed at zero" "stale pins, debt: 0"
+debt_case "no implementers"
+base
+# In a CI job, implementers and linkedRepositories need their gate variables, or check fails
+# on the config before it reaches the pin; set them for the cases that configure either, then unset.
+export REQUIREMENTS_CHANGE_GATE=true
+setconfig '{ "testPaths": ["tests"], "requirements": { "path": "docs/req", "implementers": [ { "name": "core", "self": true } ] } }'
+write_req_self "The user logs in."
+run init
+expect_green "implementers with self: true: baseline green"
+debt_case "implementers with self: true" self
+unset REQUIREMENTS_CHANGE_GATE
+# a pair per file and requirement
+base
+write_impl "implements: RQ-1, RQ-2"
+printf 'implements: RQ-2\n\n### IN-1 — Background\n- **kind:** info\n\nSome background.\n' > "$D/docs/info.md"
+run init
+write_req approved "The user logs in with a token." draft " More."
+run accept RQ-1; run accept RQ-2
+run check
+assert_rc "three pairs: exit 0" 0
+assert_contains "three pairs: count" "stale pins, debt: 3"
+assert_contains "three pairs: first" "  docs/impl.md -> RQ-1"
+assert_contains "three pairs: second" "  docs/impl.md -> RQ-2"
+assert_contains "three pairs: third" "  docs/info.md -> RQ-2"
+# the debt does not hide a real failure, and the line is printed next to it
+write_impl "implements: RQ-1, RQ-2, NOPE-9"
+run check
+assert_rc "debt next to a real failure: still red" 1
+assert_contains "debt next to a real failure: the failure" "NOPE-9"
+assert_contains "debt next to a real failure: the debt line" "stale pins, debt:"
+# everything else stays a failure
+base
+write_req approved "The user logs in with a token." draft
+run accept RQ-1
+printf '\nA changed word.\n' >> "$D/docs/impl.md"
+expect_red "a stale implementation fact stays a failure (debt next to it)" "stale: IM-1 is a changed fact"
+assert_contains "stale implementation fact: the debt line is printed too" "stale pins, debt: 1"
+base
+write_impl "implements: RQ-1, RQ-2"
+expect_red "an absent pin stays a failure" "docs/impl.md implements RQ-2 (not pinned yet)"
+assert_contains "an absent pin is no debt pair" "stale pins, debt: 0"
+base
+write_impl "implements: RQ-9"
+expect_red "a pin to an unknown name stays a failure" "docs/impl.md implements RQ-9, which names no fact"
+base
+cat > "$D/docs/req/r.md" <<'EOF2'
+### RQ-2 — Export
+- **kind:** req
+- **status:** draft
+
+Export the data.
+EOF2
+expect_red "a pin to a removed requirement stays a failure" "docs/impl.md implements RQ-1, but that requirement is gone"
+base
+write_info "implements: RQ-1"
+run accept IN-1
+write_info ""
+expect_red "an orphaned pin stays a failure" "docs/info.md: orphan: lock pins RQ-1 for this file"
+assert_contains "an orphaned pin is no debt pair" "stale pins, debt: 0"
+# no requirements.path, no line
+fresh
+setconfig '{ "testPaths": ["tests"] }'
+printf '### F-1 — Plain\n- **kind:** info\n\nText.\n' > "$D/docs/f.md"
+printf 'x\n' > "$D/tests/t.txt"
+run init
+run check
+assert_not_contains "no layer: no stale pin debt line" "stale pins, debt"
+# implementers present but without a self entry: the pinning files are not the package's own implementation,
+# so a requirement edit stays a failure and no debt line is printed (guards a gate widened to any implementers).
+base
+export REQUIREMENTS_CHANGE_GATE=true DOCS_LINKED_REPOSITORIES=true
+setconfig '{ "testPaths": ["tests"], "linkedRepositories": [ { "project": "grp/app-a", "branch": "main", "copyPath": "vendor/app-a.lock" } ], "requirements": { "path": "docs/req", "implementers": [ { "name": "app-a", "project": "grp/app-a" } ] } }'
+mkdir -p "$D/vendor"
+printf '{"version":1,"facts":{},"tests":{}}\n' > "$D/vendor/app-a.lock"
+cat > "$D/docs/req/r.md" <<'EOF'
+### RQ-1 — Login
+- **kind:** req
+- **status:** approved
+- **implemented-by:** app-a
+
+The user logs in.
+
+### RQ-2 — Export
+- **kind:** req
+- **status:** draft
+
+Export the data.
+EOF
+run init
+assert_rc "implementers without self: init" 0
+write_req_other() { # body-of-RQ-1
+  sed "s/^The user logs in\.$/$1/" "$D/docs/req/r.md" > "$D/docs/req/r.tmp" && mv "$D/docs/req/r.tmp" "$D/docs/req/r.md"
+}
+write_req_other "The user logs in with a token."
+run accept RQ-1
+run check
+assert_rc "implementers without self: a stale pin stays a failure" 1
+assert_contains "implementers without self: the stale pin message" "stale: docs/impl.md implements RQ-1"
+assert_not_contains "implementers without self: no debt line" "stale pins, debt"
+assert_not_contains "implementers without self: red for the pin, not for a CI gate config error" "CI/CD variable"
+unset REQUIREMENTS_CHANGE_GATE DOCS_LINKED_REPOSITORIES
 
 # ================================================================ REQ-CHK-15 draft needs nothing
 base
@@ -584,8 +731,11 @@ expect_green "a file may name a draft requirement"
 assert_eq "a named draft requirement is pinned" "1" "$(lockjs '"RQ-2" in L.requirementPins["docs/impl.md"] ? 1 : 0')"
 write_req approved "The user logs in." draft " Also as CSV."
 run check
-assert_rc "a changed named draft stales the pin" 1
-assert_contains "a named draft is checked like any other" "docs/impl.md:1: stale: docs/impl.md implements RQ-2"
+assert_rc "a changed named draft stales the pin: RQ-2 itself is unaccepted" 1
+run accept RQ-2
+run check
+assert_rc "a changed named draft, accepted, leaves a debt pin" 0
+assert_contains "a named draft is checked like any other" "  docs/impl.md -> RQ-2"
 
 # ================================================================ REQ-CHK-16 coverage
 fresh
@@ -605,9 +755,10 @@ for needle in 'requirements.path' 'every requirement' 'draft' 'approved' 'needs 
   case "$OUT" in *"$needle"*) CASES=$((CASES + 1)) ;; *) fail "writing section" "lacks: $needle" ;; esac
 done
 OUT="$(awk '$0 == "<!-- id: using -->" { on = 1; next } on' "$LAYER_DOC")"
-for needle in 'implements:' '`req` fact' '`info`' 'pins' 'requirementPins' '`accept`' 'never a requirement' 'requirement field' '`item_close`' 'merged to the default branch'; do
+for needle in 'implements:' '`req` fact' '`info`' 'pins' 'requirementPins' '`accept`' 'never a requirement' 'requirement field' '`item_close`' 'merged to the default branch' 'stale pins, debt: N' 'does not fail for it'; do
   case "$OUT" in *"$needle"*) CASES=$((CASES + 1)) ;; *) fail "using section" "lacks: $needle" ;; esac
 done
+case "$OUT" in *'and, when the package is in this repository, no `implements` pin of it is stale there'*) CASES=$((CASES + 1)) ;; *) fail "using section" "lacks the stale-pin refusal of item_close" ;; esac
 
 # ================================================================ report
 if [ "$FAIL_COUNT" -ne 0 ]; then

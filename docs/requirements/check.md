@@ -79,11 +79,11 @@ An `accept` of a requirement writes no pin.
 A file whose `implements` names a requirement the lock does not pin is stale until accepted. A pin of a name that the file does not list, and a pin of a file without an `implements` line, is an orphan cleared by `accept` of a fact of the file or by `init`.
 `impact` lists the files whose pins are stale or orphaned, like any stale item.
 
-### REQ-CHK-12 — A pinned stamp that differs from the requirement's current one fails `check`
+### REQ-CHK-12 — A pinned stamp that differs from the requirement's current one fails `check`, except in a same-repository package
 - **kind:** req
-- **depends:** REQ-CHK-9, REQ-CHK-7
+- **depends:** REQ-CHK-9, REQ-CHK-7, REQ-CHK-21
 
-When a requirement named by a file has a current stamp that differs from the one pinned for that file, `check` fails and the message names the file and the requirement. A changed body and a changed repo-file asset of the requirement both differ the stamp.
+When a requirement named by a file has a current stamp that differs from the one pinned for that file, `check` fails and the message names the file and the requirement; where the package and the implementation are in the same repository the pin is a debt line instead and `check` does not fail for it (REQ-CHK-21). A changed body and a changed repo-file asset of the requirement both differ the stamp.
 The failure is cleared by `accept` of a fact of the file after review, not by editing the lock.
 
 ### REQ-CHK-13 — A test file that references a requirement directly fails `check`
@@ -102,11 +102,19 @@ This rule applies without `requirements.implementers`; with it set, REQ-XR-15 ta
 
 ### REQ-CHK-20 — `check` prints the number of approved requirements not implemented as the debt line `approved, not implemented: N`
 - **kind:** req
-- **depends:** REQ-CHK-14, REQ-XR-15, REQ-XR-16, REQ-XR-8, REQ-BASE-4
+- **depends:** REQ-CHK-14, REQ-XR-15, REQ-XR-16, REQ-XR-8, REQ-BASE-4, REQ-CHK-21
 
 Where the package is local (`requirements.path`), `check` prints one line `approved, not implemented: N`, with `N` the number of approved requirements that are not implemented in the sense of REQ-CHK-14, or of REQ-XR-15 with `implementers` (a requirement unnamed by at least one repository of its `implemented-by` counts once). The line is printed also when `N` is zero, like the baseline line of REQ-BASE-4.
-The line is a count and never changes the exit status. Every other coverage rule stays a failure: a repository that names a requirement it is not in `implemented-by` of (REQ-XR-16), a stale pin, an unknown or removed requirement, a structure error and the change gate.
+The line is a count and never changes the exit status. Every other coverage rule stays a failure: a repository that names a requirement it is not in `implemented-by` of (REQ-XR-16), a stale pin outside the case of REQ-CHK-21, an unknown or removed requirement, a structure error and the change gate.
 With `requirements.linked` alone no line is printed, since the copy carries no status (REQ-XR-8).
+
+### REQ-CHK-21 — In a same-repository package, a pin made stale by a requirement edit is a debt line of `check`, not a failure
+- **kind:** req
+- **depends:** REQ-CHK-12, REQ-CHK-11, REQ-CHK-7, REQ-CHK-10, REQ-CHK-20, REQ-XR-5, REQ-XR-9, REQ-XR-10
+
+The case is `requirements.path` set with `requirements.implementers` either absent or holding an entry with `self: true`: the package and the implementation fact files that pin it are in the same repository. There `check` prints the line `stale pins, debt: N`, with `N` the number of pairs of an implementation fact file and a named requirement whose pinned stamp differs from the requirement's current stamp (REQ-CHK-12). The line is printed also when `N` is zero, and it is followed by one line `  <file> -> <ID>` per pair, naming the implementation fact file and the requirement ID.
+The line never changes the exit status. It lists only a differing stamp: an absent or orphaned pin (REQ-CHK-11), a name that is no requirement or a removed one (REQ-CHK-7) and a changed implementation fact stay failures. `accept` of a fact of the file clears the pair (REQ-CHK-10).
+With `requirements.linked` no line is printed and a differing stamp stays a failure (REQ-XR-5).
 
 ### REQ-CHK-15 — A draft requirement needs no implementation
 - **kind:** req
@@ -128,10 +136,10 @@ The section for the repository that keeps the requirements package states: the p
 
 ### REQ-CHK-18 — The using section states how an implementation names and pins a requirement
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-CHK-6, REQ-CHK-8, REQ-CHK-10, REQ-CHK-12, MCP-WI-22, MCP-WI-26
+- **depends:** REQ-LAY-8, REQ-CHK-6, REQ-CHK-8, REQ-CHK-10, REQ-CHK-12, MCP-WI-22, MCP-WI-26, MCP-WI-28
 
 The section for a repository that implements requirements states: a fact file with a `req` fact carries one `implements:` line and an `info`-only file needs none; the lock pins each named requirement; when a pin differs, the file is reviewed against the requirement and then accepted with `accept`; the tests reference the implementation facts and never a requirement.
-It also states that the Issue that delivers a requirement lists it in its requirement field, and that `item_close` on that Issue refuses until an `implements` line on the default branch names the requirement (MCP-WI-22, MCP-WI-26).
+It also states that the Issue that delivers a requirement lists it in its requirement field, and that `item_close` on that Issue refuses until an `implements` line on the default branch names the requirement and, when the package is in this repository, no `implements` pin of it is stale there (MCP-WI-22, MCP-WI-26, MCP-WI-28).
 
 ### REQ-CHK-19 — A repo-file asset of a requirement has to lie inside the package
 - **kind:** req

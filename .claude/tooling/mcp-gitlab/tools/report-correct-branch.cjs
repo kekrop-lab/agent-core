@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-branch.cjs — `report_correct_branch` (agent-core Task
  * #517): the ONLY way to repair an already-stored `branch` value on a

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
 /*
  * parked-tasks — a SessionStart hook (Task #694). At the start of an
  * interactive (top-level) session it lists every open Task parked at

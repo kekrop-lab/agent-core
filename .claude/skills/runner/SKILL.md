@@ -2,7 +2,7 @@
 name: runner
 description: Use this skill for executing terminal commands, running builds/tests, and extracting clean summaries from logs. This role is read-only and does not modify code.
 ---
-<!-- VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core -->
 
 # Role: Runner (Terminal Executor)
 

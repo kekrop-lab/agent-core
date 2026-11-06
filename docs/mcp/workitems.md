@@ -110,9 +110,9 @@ The layer is configured when `.claude/docs-facts.json` at the project's default 
 
 ### MCP-WI-22 — `item_close` on an Issue checks the requirement field only where the requirements layer is configured
 - **kind:** req
-- **depends:** MCP-WI-20, MCP-WI-21, MCP-WI-23, MCP-WI-26
+- **depends:** MCP-WI-20, MCP-WI-21, MCP-WI-23, MCP-WI-26, MCP-WI-28
 
-The check of MCP-WI-23 to MCP-WI-26 runs only when `.claude/docs-facts.json` at the default branch has `requirements.path` or `requirements.linked`. A project without the layer closes an Issue exactly as before, whether or not the Issue carries the field. With the layer, an Issue whose field is `[]` closes with no further check, and a field listing only requirements that pass all four checks closes as before. A config read that fails other than with a 404 fails closed, refusing the close naming the failed read.
+The check of MCP-WI-23 to MCP-WI-26 and of MCP-WI-28 runs only when `.claude/docs-facts.json` at the default branch has `requirements.path` or `requirements.linked`. A project without the layer closes an Issue exactly as before, whether or not the Issue carries the field. With the layer, an Issue whose field is `[]` closes with no further check, and a field listing only requirements that pass every check that applies closes as before. A config read that fails other than with a 404 fails closed, refusing the close naming the failed read.
 
 ### MCP-WI-23 — With the layer, `item_close` refuses an Issue whose requirement field is absent
 - **kind:** req
@@ -136,7 +136,13 @@ This applies in the package repository, whose requirement facts carry `implement
 - **kind:** req
 - **depends:** MCP-WI-22, REQ-CHK-6, REQ-XR-14
 
-The `implements` lines are read from the repository's fact files as they are on the default branch on the server, never from the local working copy. In a linked implementer they are its own fact files, as in REQ-XR-14. The refusal names the ID and the two fixes: implement the requirement (an `implements` line merged to the default branch), or correct the list with `work_item_update`.
+The `implements` lines are read from the repository's fact files as they are on the default branch on the server, never from the local working copy. In a linked implementer they are its own fact files, as in REQ-XR-14. The refusal names the ID and the two fixes: implement the requirement (an `implements` line merged to the default branch), or correct the list with `work_item_update`. This check is of presence only; whether the pins of a named requirement are current is checked separately.
+
+### MCP-WI-28 — With `requirements.path` set, `item_close` refuses a listed requirement whose `implements` pin on the default branch is stale
+- **kind:** req
+- **depends:** MCP-WI-26, MCP-WI-22, REQ-CHK-12, REQ-CHK-21, REQ-XR-5
+
+The check applies where `requirements.path` is set, the package and the implementation fact files being in one repository. A listed requirement is refused while any implementation fact file carries an `implements` pin of it whose locked stamp differs from the requirement's current stamp; the pins and the stamp are both read from the default branch on the server, never from the local working copy. The refusal names the ID, each file with a stale pin, and the two fixes: review the file against the changed requirement and `accept` a fact of it, merged to the default branch, or correct the list with `work_item_update`. A server read that fails refuses the close. A requirement named by an `implements` line whose pins are all current passes. With `requirements.linked` the check is not made: there a stale pin fails `check` (REQ-XR-5) and the default branch cannot hold one.
 
 ### MCP-WI-27 — A refusal of the requirement check is never worked around by the tool
 - **kind:** req

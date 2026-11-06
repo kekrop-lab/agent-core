@@ -1121,6 +1121,7 @@ module.exports = {
   LEG_ORDER,
   parseDocsConfig,
   parseLock,
+  stampOfEntry,
   readRaw,
   listPackageFiles,
   normRel,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Oracle for the feature-lifecycle text of the `stack/requirements` layer (facts REQ-LIFE-1 .. REQ-LIFE-14)
+# Oracle for the feature-lifecycle text of the `stack/requirements` layer (facts REQ-LIFE-1 .. REQ-LIFE-16)
 # and for the draft-requirements condition in stack/ui/design.md#routing (UI-DSG-13, REQ-LIFE-6).
 # Reads the WORKING TREE layer text only; no install, no network. Needs bash and node on PATH.
 #
@@ -85,21 +85,25 @@ check('REQ-LIFE-8 another repository gets a sibling Issue by sibling_issue_creat
 check('REQ-LIFE-9 the Issue is named as <project path>#<iid> in the package MR when the gate asks, filed before the merge', /<project path>#<iid>/.test(step(5)) && /change gate asks/.test(step(5)) && /checks the text only/.test(step(5)) && /before the merge request is merged/.test(step(5)), step(5));
 
 // REQ-LIFE-10: done = the feature Issue closes under the item_close check; a draft does not hold the feature open.
-check('REQ-LIFE-10 done is the Issue close under the item_close check, with check green apart from the debt line', /feature Issue of each repository closes under the `item_close` check/.test(step(6)) && /`implements` line on the default branch/.test(step(6)) && /`check` is green apart from the debt line/.test(step(6)), step(6));
+check('REQ-LIFE-10 done is the Issue close under the item_close check, with check green apart from the debt line', /feature Issue of each repository closes under the `item_close` check/.test(step(6)) && /`implements` line on the default branch/.test(step(6)) && /`check` is green apart from the debt lines/.test(step(6)) && /stale pins not yet reviewed and accepted by the implementation Task/.test(step(6)), step(6));
+check('REQ-LIFE-10 the close check also refuses, in a same-repository package, a listed requirement with a stale pin', /in a package kept in the same repository, while such a requirement has a stale pin there/.test(step(6)), step(6));
 // REQ-LIFE-8 (MCP-STAT-18, MCP-WI-20): the Issue field is listed and passed to the sibling Issue.
 check('REQ-LIFE-8 step 5 lists the Issue requirement field and passes it to the sibling Issue', /Issue requirement field/.test(step(5)) && /`work_item_update`/.test(step(5)) && /same `requirements` list/.test(step(5)), step(5));
 // REQ-LIFE-1: approved is only the owner's decision (approval-record).
 check('REQ-LIFE-1 the approval-record section says approved is only the owner decision and implementation is never set', /What `approved` means:\*\* only the owner's decision/.test(doc) && /never set/.test(doc), 'approval-record');
-check('REQ-LIFE-10 a draft needs no implementation and does not hold the feature open', /draft needs no implementation and does not hold the feature open/.test(step(6)), step(6));
+check('REQ-LIFE-16 a draft needs no implementation and does not hold the feature open', /draft needs no implementation and does not hold the feature open/.test(step(6)), step(6));
 
 // REQ-LIFE-11 .. REQ-LIFE-13: corrections.
 const corr = (life.split('**Corrections during implementation:**')[1] || '');
 const bullets = corr.split('\n').filter((l) => l.startsWith('* '));
-check('REQ-LIFE-11 a value nobody asked the owner for goes into the implementation fact, no requirements Task, no edit', bullets.length === 3 && /implementation fact/.test(bullets[0]) && /Tech-Writer/.test(bullets[0]) && /File no `kind::requirements` Task/.test(bullets[0]) && /do not edit the requirement/.test(bullets[0]), bullets);
+check('REQ-LIFE-11 a value nobody asked the owner for goes into the implementation fact, no requirements Task, no edit', bullets.length === 4 && /implementation fact/.test(bullets[0]) && /Tech-Writer/.test(bullets[0]) && /File no `kind::requirements` Task/.test(bullets[0]) && /do not edit the requirement/.test(bullets[0]), bullets);
 check('REQ-LIFE-12 an owner change is a requirements Task: back to draft, new record, on from approval', /change of the owner's requirement is a `kind::requirements` Task/.test(bullets[1] || '') && /returns the requirement to `draft`/.test(bullets[1] || '') && /new approval record/.test(bullets[1] || '') && /from step 4/.test(bullets[1] || ''), bullets);
-check('REQ-LIFE-13 a stale pin is a Task in the implementing repository that reviews and then accepts', /pin that went stale/.test(bullets[2] || '') && /Task in that repository/.test(bullets[2] || '') && /reviews the implementation fact file against the changed requirement/.test(bullets[2] || '') && /changing the fact first/.test(bullets[2] || '') && /`accept`/.test(bullets[2] || ''), bullets);
+check('REQ-LIFE-13 a stale pin is a Task in the implementing repository that reviews and then accepts', /pin that went stale/.test(bullets[2] || '') && /Task in that repository/.test(bullets[2] || '') && /reviews the implementation fact file against the changed requirement/.test(bullets[2] || '') && /changing the fact first/.test(bullets[2] || '') && /`accept`/.test(bullets[2] || '') && /debt line of `check`/.test(bullets[2] || '') && /implementation Task of the feature/.test(bullets[2] || ''), bullets);
+check('REQ-LIFE-15 the Issue that holds a requirement change lists the changed IDs so its item_close enforces the stale pins', /same repository/.test(bullets[3] || '') && /Issue that holds the owner's change of a requirement lists the changed requirement IDs in its requirement field/.test(bullets[3] || '') && /`item_close` refuses while a pin the change made stale remains/.test(bullets[3] || '') && /already closed/.test(bullets[3] || '') && /implementation Task under that Issue/.test(bullets[3] || '') && /`accept` of a fact of it/.test(bullets[3] || ''), bullets);
 
 // REQ-LIFE-14: the using section states the Tech-Writer's duties.
+const closing = (using.match(/^\* \*\*Closing the Issue:\*\*[^\n]*/m) || [''])[0];
+check('REQ-LIFE-14 the using section says item_close refuses until an implements line names the requirement and, with the package here, no pin of it is stale', /`item_close` on that Issue refuses until an `implements` line merged to the default branch names the requirement/.test(closing) && /and, when the package is in this repository, no `implements` pin of it is stale there/.test(closing), closing);
 const duty = (using.match(/^\* \*\*The Tech-Writer's duties here:\*\*[^\n]*/m) || [''])[0];
 check('REQ-LIFE-14 the using section has the Tech-Writer duties bullet', duty.length > 0, using);
 check('REQ-LIFE-14 it writes an implements line in every new fact file with a req fact', /`implements:` line in every new fact file that holds a `req` fact/.test(duty), duty);
@@ -107,5 +111,5 @@ check('REQ-LIFE-14 it links a touched baseline file and removes the entry', /lis
 check('REQ-LIFE-14 it never edits a file of the package; a needed change is a request to the Architect', /never edit a file of the package/.test(duty) && /request to the Architect/.test(duty), duty);
 
 if (fails.length) { console.error(fails.join('\n')); console.error(`FAILED: ${fails.length} case(s)`); process.exit(1); }
-console.log('OK: requirements-lifecycle.test.sh -- the lifecycle section, its index row, the draft-requirements condition in stack/ui and the Tech-Writer duties (REQ-LIFE-1 .. REQ-LIFE-14, UI-DSG-13, UI-DSG-34)');
+console.log('OK: requirements-lifecycle.test.sh -- the lifecycle section, its index row, the draft-requirements condition in stack/ui and the Tech-Writer duties (REQ-LIFE-1 .. REQ-LIFE-16, UI-DSG-13, UI-DSG-34)');
 JS

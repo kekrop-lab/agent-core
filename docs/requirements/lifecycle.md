@@ -65,12 +65,17 @@ The implementing repository cuts its own Tasks from that Issue.
 
 When the change gate asks for a reference (REQ-XR-24), the merge request description names the sibling Issue as `<project path>#<iid>`. The gate checks the text only (REQ-XR-25), so the Architect files the Issue before the merge request is merged.
 
-### REQ-LIFE-10 — The feature is done when the feature Issue closes under the `item_close` check, with `check` green apart from the debt line
+### REQ-LIFE-10 — The feature is done when the feature Issue closes under the `item_close` check, with `check` green apart from the debt lines
 - **kind:** req
-- **depends:** REQ-LIFE-1, REQ-CHK-14, REQ-CHK-20, REQ-XR-15, REQ-XR-16, MCP-WI-26
+- **depends:** REQ-LIFE-1, REQ-CHK-14, REQ-CHK-20, REQ-CHK-21, REQ-XR-15, REQ-XR-16, MCP-WI-26, MCP-WI-28
 
 An approved requirement of the feature is implemented when it is named by every repository in its `implemented-by` and by no other (REQ-XR-15, REQ-XR-16). `check` reports an approved requirement not yet implemented only as the debt line of REQ-CHK-20 (REQ-CHK-14), so approval does not turn the pipeline red.
-The obligation is enforced where the feature is delivered: each repository closes its own Issue, and `item_close` refuses while a requirement the Issue lists is not named by the repository's `implements` lines on the default branch (MCP-WI-26). The feature is done when the Issues of all its repositories have closed and `check` of the package is green apart from the debt line.
+The obligation is enforced where the feature is delivered: each repository closes its own Issue, and `item_close` refuses while a requirement the Issue lists is not named by the repository's `implements` lines on the default branch (MCP-WI-26), and, in a same-repository package, while such a requirement has a stale pin there (MCP-WI-28). The feature is done when the Issues of all its repositories have closed and `check` of the package is green apart from the debt lines: the line of REQ-CHK-20 and, in a same-repository package, the pins listed by REQ-CHK-21, which the implementation Task has reviewed and accepted.
+
+### REQ-LIFE-16 — A draft requirement of the feature needs no implementation and does not hold it open
+- **kind:** req
+- **depends:** REQ-LIFE-10
+
 A draft requirement of the feature needs no implementation and does not hold the feature open.
 
 ### REQ-LIFE-11 — A value chosen while implementing goes into the implementation fact, never into a requirement
@@ -87,13 +92,19 @@ When the owner changes a requirement, the Architect files a `requirements` Task 
 
 ### REQ-LIFE-13 — A stale pin in an implementing repository is a Task there that reviews and re-accepts
 - **kind:** req
-- **depends:** REQ-LIFE-12, REQ-CHK-12, REQ-XR-5
+- **depends:** REQ-LIFE-12, REQ-CHK-12, REQ-XR-5, REQ-CHK-21
 
-When a pinned stamp differs (REQ-CHK-12, REQ-XR-5), the implementing repository gets a Task that reviews the implementation fact file against the changed requirement and then accepts it. If the implementation no longer matches the requirement, the same Task first changes the implementation fact.
+When a pinned stamp differs (REQ-CHK-12, REQ-XR-5), the implementing repository gets a Task that reviews the implementation fact file against the changed requirement and then accepts it. In a repository that holds the package itself, the differing stamp is a debt line of `check` (REQ-CHK-21) and the implementation Task under the Issue that lists the requirement does this review and the `accept`. If the implementation no longer matches the requirement, the same Task first changes the implementation fact.
+
+### REQ-LIFE-15 — In a same-repository package, the Issue that holds a requirement change lists the changed IDs, so its close enforces the stale pins
+- **kind:** req
+- **depends:** REQ-LIFE-12, REQ-LIFE-13, REQ-CHK-21, MCP-WI-28
+
+The Issue that holds the owner's change of a requirement (REQ-LIFE-12) lists the changed requirement IDs in its requirement field, so that its `item_close` refuses while a pin made stale by the change remains (MCP-WI-28). This holds even when the feature Issue that first delivered the requirement is already closed: without the listing nothing would enforce the debt line of REQ-CHK-21. An implementation Task under that Issue, in the same repository, reviews each implementation fact file with a stale pin and runs `accept` of a fact of it (REQ-LIFE-13).
 
 ### REQ-LIFE-14 — The using section states the Tech-Writer's duties in an implementing repository
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-CHK-8, REQ-BASE-8, REQ-ANL-16, MCP-WI-22, MCP-WI-26
+- **depends:** REQ-LAY-8, REQ-CHK-8, REQ-BASE-8, REQ-ANL-16, MCP-WI-22, MCP-WI-26, MCP-WI-28
 
 The section for a repository that implements requirements states: the Tech-Writer writes an `implements:` line in every new fact file with a `req` fact (REQ-CHK-8); when a Task touches a file listed in the baseline, it links the file and removes the entry (REQ-BASE-8); it never edits a file of the package (REQ-ANL-16), and a requirement that needs a change is a request to the Architect.
-It also states that the Issue the Tasks come from lists the requirements it delivers in its requirement field, and that `item_close` on that Issue refuses until an `implements` line merged to the default branch names each of them (MCP-WI-22, MCP-WI-26).
+It also states that the Issue the Tasks come from lists the requirements it delivers in its requirement field, and that `item_close` on that Issue refuses until an `implements` line merged to the default branch names each of them and, when the package is in this repository, no `implements` pin of them is stale there (MCP-WI-22, MCP-WI-26, MCP-WI-28).

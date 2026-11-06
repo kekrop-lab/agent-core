@@ -48,6 +48,7 @@
 #   MCP-WI-25 (a requirement that does not name this repository is refused where implemented-by is readable)
 #   MCP-WI-26 (a requirement no implements line names on the default branch is refused)
 #   MCP-WI-27 (a refusal changes nothing and has no bypass)
+#   MCP-WI-28 (with requirements.path, a listed requirement whose implements pin on the default branch is stale is refused)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -462,6 +463,12 @@ function linkedRepo() {
     'docs/impl.md': 'implements: RQ-1\n\n' + fact('IM-1'),
   };
 }
+// A lock at the default branch: the requirement facts (id -> 16-hex fingerprint) and the requirementPins (file -> id -> stamp).
+function lockWith(facts, pins) {
+  const f = {};
+  for (const [id, fp] of Object.entries(facts)) f[id] = { fingerprint: fp, depends: {}, kind: 'req' };
+  return JSON.stringify({ version: 1, facts: f, tests: {}, requirementPins: pins });
+}
 function layerOffRepo() {
   return { 'docs/readme.md': fact('RD-1') };
 }
@@ -681,6 +688,47 @@ async function closeCases() {
   useRepo(packageRepo());
   refFiles[DEFAULT_BRANCH]['docs/req/r.md'] = PACKAGE_REQS + '\nimplements: RQ-4\n';
   expectRefused('D-package-file-never-implements', await closeWith(['RQ-4']), 'not-implemented', 'RQ-4');
+
+  // ---- MCP-WI-28: a stale implements pin on the default branch (package in this repository)
+  const FP_NEW = 'a'.repeat(16);
+  const FP_OLD = 'b'.repeat(16);
+  const stale = packageRepo();
+  stale['docs/facts.lock'] = lockWith({ 'RQ-1': FP_NEW, 'RQ-4': FP_NEW }, { 'docs/impl.md': { 'RQ-1': FP_OLD } });
+  useRepo(stale);
+  const stalePin = await closeWith(['RQ-1']);
+  expectRefused('D-stale-pin', stalePin, 'stale-pin', 'RQ-1');
+  assertTrue('D-stale-pin-names-file', /docs\/impl\.md/.test(stalePin.text), stalePin.text);
+  assertTrue('D-stale-pin-names-both-fixes', /accept/.test(stalePin.text) && /merged to trunk/.test(stalePin.text) && /correct the list/.test(stalePin.text), stalePin.text);
+  assertTrue('D-stale-pin-read-at-default-branch', rawFileReads().length > 0 && rawFileReads().every((r) => r.ref === DEFAULT_BRANCH), JSON.stringify(rawFileReads()));
+  // A requirement the Issue does not list is not judged: a stale pin of RQ-1 does not hold an Issue that lists RQ-4 only.
+  const otherStale = packageRepo();
+  otherStale['docs/feature.md'] = 'implements: RQ-4\n\n' + fact('FE-1');
+  otherStale['docs/facts.lock'] = lockWith({ 'RQ-1': FP_NEW, 'RQ-4': FP_NEW }, { 'docs/impl.md': { 'RQ-1': FP_OLD }, 'docs/feature.md': { 'RQ-4': FP_NEW } });
+  useRepo(otherStale);
+  expectClosed('D-stale-pin-of-unlisted-requirement-passes', await closeWith(['RQ-4']));
+  expectRefused('D-stale-pin-among-listed', await closeWith(['RQ-4', 'RQ-1']), 'stale-pin', 'RQ-1');
+  // After the pin is re-accepted and merged, the same close passes.
+  const fresh = packageRepo();
+  fresh['docs/facts.lock'] = lockWith({ 'RQ-1': FP_NEW, 'RQ-4': FP_NEW }, { 'docs/impl.md': { 'RQ-1': FP_NEW } });
+  useRepo(fresh);
+  expectClosed('D-reaccepted-pin-closes', await closeWith(['RQ-1']));
+  // A current pin at another ref does not hide the stale default branch.
+  useRepo(stale, { 'docs/facts.lock': lockWith({ 'RQ-1': FP_NEW }, { 'docs/impl.md': { 'RQ-1': FP_NEW } }) });
+  expectRefused('D-stale-pin-other-ref-does-not-hide', await closeWith(['RQ-1']), 'stale-pin', 'RQ-1');
+  // A failing lock read refuses the close and writes nothing.
+  useRepo(fresh);
+  failPaths.add('docs/facts.lock');
+  const lockFail = await closeWith(['RQ-1']);
+  assertTrue('D-lock-500-refused', lockFail.res.isError === true && /could not be read/.test(lockFail.text) && /docs\/facts\.lock/.test(lockFail.text), lockFail.text);
+  assertEq('D-lock-500-no-write', lockFail.puts, 0);
+  assertTrue('D-lock-500-still-open', items.get(lockFail.iid).state === 'opened', '');
+  failPaths.clear();
+  // A pin of a requirement the lock holds no fact entry for has no current stamp to compare with: refused, never "not stale".
+  const noEntry = packageRepo();
+  noEntry['docs/facts.lock'] = lockWith({}, { 'docs/impl.md': { 'RQ-1': FP_NEW } });
+  useRepo(noEntry);
+  const noEntryRes = await closeWith(['RQ-1']);
+  assertTrue('D-pin-without-fact-entry-refused', noEntryRes.res.isError === true && /could not be read/.test(noEntryRes.text), noEntryRes.text);
 
   // ---- package repository without implementers: nothing to read implemented-by from, only the implements lines count
   useRepo(localPackageRepo());

@@ -409,7 +409,7 @@ module.exports = {
     'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
     'was the parent\'s last open child; the result names the parent\'s outcome (no parent: no "parent" key). ' +
     'With the requirements layer an Issue is also refused (the parent sweep keeps it open) when its requirement ' +
-    'field is absent, unknown, not this repository\'s, or not named by an "implements:" line on the default branch. ' +
+    'field is absent, unknown, not this repository\'s, or not named by an "implements:" line on the default branch, or (package in this repository) has a stale implements pin there. ' +
     'Both arms clear "blocked" on every open dependent this close fully unblocks (every bare-iid dependency ' +
     'closed and no opaque reference; those stay for item_unblock), reported under "dependents" ' +
     '{cleared, kept, failed} or {error}, never as a failure of the close. "blocked" is not recomputed for a ' +

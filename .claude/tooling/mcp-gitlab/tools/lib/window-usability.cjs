@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.5 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.20.6 — do not edit here; open a task in agent-core
 /*
  * tools/lib/window-usability.cjs — the ONE shared definition of whether a
  * `dispatches[]` entry's own `started`/`ended` window is a legitimate
