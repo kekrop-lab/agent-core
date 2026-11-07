@@ -129,11 +129,13 @@ A change that alters an element's states, events or text slots, or the behaviour
 
 How the elements of a screen are arranged is drawn by the Designer in the mockup. The Coder implements the layout from the mockup and writes no style of its own; a layout the mockup does not show is a question to the Architect, not a Coder decision.
 
-### UI-DSG-18 — The mockup covers a state matrix and uses tokens only
+### UI-DSG-18 — The mockup covers a state matrix, is interactive and uses tokens only
 - **kind:** info
 - **depends:** UI-MCK-1, UI-DSG-1
 
 The Designer shows, for every screen and element it draws, the states of the element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project.
+The matrix is drawn as static frames, so that every state is reachable as a frame for the screenshot baselines; that duty stays.
+In addition the mockup is interactive: every interaction the Task's requirements name (a toggle such as a password-visibility eye, the locale switch, a field error or a form notice appearing, a loading and a result state, a popup or a dialog opening) can be triggered in the mockup itself, so the owner can check by hand how the layout behaves. It works both in the published artifact and when the folder is opened from `file://`, by the quick script and the inline data that UI-MCK-1 allows.
 Every colour, size, spacing and font in a style is a design token; a raw value is not used.
 
 ### UI-DSG-19 — The Designer designs for accessibility
@@ -206,11 +208,12 @@ No core file is edited for them, so a project without the layer reads none of th
 The checklist keeps the first check of the row: every path the diff touches lies inside the Designer's allowed write set, that is the style layer, the design directory and the palette directory of the project configuration. It is the backstop for the shell writes the hook does not judge.
 The row and the section are installed with the layer and absent without it. No core file is edited for them.
 
-### UI-DSG-25 — The checklist checks the state matrix and the tokens of the mockup
+### UI-DSG-25 — The checklist checks the state matrix, the operability and the tokens of the mockup
 - **kind:** req
 - **depends:** UI-DSG-18, UI-DSG-19, UI-PSL-1, UI-DSG-24
 
 The Reviewer checks that the mockup shows the state matrix of UI-DSG-18 complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale of UI-PSL-1 included) and each breakpoint of the project. A missing cell is a failed item.
+It checks that each interaction the Task's requirements name is operable in the mockup, as UI-DSG-18 requires, in addition to the static matrix: a toggle, the locale switch, an appearing field error or form notice, a loading and a result state, an opening popup or dialog. An interaction that cannot be triggered in the mockup is a failed item.
 It checks that every colour, size, spacing and font in a style is a design token and no raw value is used.
 
 ### UI-DSG-26 — The checklist checks the element tags, the estimate, the screen coverage and the version linkage

@@ -28,8 +28,8 @@ Nine conventions, each one section with its own anchor:
 | `palette` | the palette lives only in `src/ui/<group>/<element>/` |
 | `unit-folder` | a folder per component, directive and pipe, with its test beside it |
 | `palette-size` | at most 5 files per palette folder |
-| `feature` | a feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts` |
-| `no-shared-feature` | where what several features need goes |
+| `feature` | a feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`; it holds only the folders it needs |
+| `no-shared-feature` | a grab-bag shared package is forbidden; a feature several features need is one named capability reached only through its `index.ts`; the rest goes to the palette, `core` or `src/testing/` |
 | `routing` | where the application's routes and guards and a feature's own routes live |
 | `backend-map` | the backend map: port method, HTTP method and path, the refusal codes it maps |
 | `description` | the description every public component starts with |

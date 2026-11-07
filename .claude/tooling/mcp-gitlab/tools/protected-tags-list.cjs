@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
 /*
  * tools/protected-tags-list.cjs — `protected_tags_list` (#430, child of the
  * #426 audit). Lists this project's protected-tag rules

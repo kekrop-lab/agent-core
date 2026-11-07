@@ -34,7 +34,7 @@ Keep both phrases verbatim.
 
 ## Render command (designer/SKILL.md#self-check)
 
-* Command that renders the mockup to screenshots of every matrix cell, from the platform layer: `<command>`
+* Command that renders the mockup to screenshots of every matrix cell (the static frames; the mockup is also interactive), from the platform layer: `<command>`
 * Directory the screenshots land in (outside the committed baselines): `<path>`
 * CI job whose artifact holds the baselines: `<job name>`
 

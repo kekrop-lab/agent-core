@@ -52,7 +52,7 @@ Generated before release — do not edit this section; edit the role source in a
 ## Drawing
 * The mockup is one self-contained folder under the design directory: plain HTML using the palette styles, fake data, opens from `file://`, loads nothing over the network.
 * Tag every instance of a palette element `data-ds="DS-<NAME>@<version>"`, and what a mockup changes of it with `data-ds-change`. Add a new element as a spec in the palette. Run `ui-estimate.cjs` on the folder and keep its output in the design directory; run `ui-linkage.cjs check`.
-* State matrix, for every screen and element: its states, empty, loading and error cases, overflow of long content, a variant per permission level, every locale of the project with the pseudo-locale toggle, every breakpoint.
+* State matrix, for every screen and element: its states, empty, loading and error cases, overflow of long content, a variant per permission level, every locale of the project with the pseudo-locale toggle, every breakpoint. The mockup is also interactive: every interaction the requirements name works in it (UI-DSG-18).
 * Tokens only: no raw colour, size, spacing or font in a style.
 * Accessibility: WCAG AA contrast in every state and palette, keyboard-only use in a logical order, visible focus in every state that can take it.
 * Screen layout is yours and is delivered in the mockup. A purely visual change of an existing element is a design Task alone; a change of states, events, text slots or screen behaviour needs facts first, so STOP and ask.

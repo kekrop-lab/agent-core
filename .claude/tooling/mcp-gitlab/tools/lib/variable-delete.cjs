@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/variable-delete.cjs — the ONE delete flow `variable_delete`
  * (project) and `group_variable_delete` (group) share, so the selection and

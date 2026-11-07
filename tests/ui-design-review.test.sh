@@ -101,6 +101,7 @@ check('UI-DSG-24 it names the shell writes the hook does not judge', /shell comm
 const need = [
   ['UI-DSG-25', 'state matrix: states', /state matrix/i, /empty, loading and error/],
   ['UI-DSG-25', 'state matrix: overflow, permissions, locales, breakpoints', /overflow/, /permission level/, /each locale/, /each breakpoint/],
+  ['UI-DSG-25', 'operability of each interaction the Task names, an untriggerable one fails', /Operability/, /interaction the Task's requirements name is operable in the mockup/, /cannot be triggered in the mockup is a failed item/],
   ['UI-DSG-25', 'tokens only, no raw value', /design token/, /raw value/],
   ['UI-DSG-29', 'accessibility in every state and each palette', /every state of the state matrix/, /not in one state or one palette only/, /WCAG AA in every state and in each palette of the project/],
   ['UI-DSG-29', 'keyboard reach and use in a logical order', /reached and used with the keyboard alone, in a logical order/],
@@ -133,7 +134,8 @@ const outside = [path.join(repoRoot, 'core')]
   .filter((f) => /design\.md#review-diff|id: review-diff/.test(fs.readFileSync(f, 'utf8')));
 check('UI-DSG-24 no core file and no other layer carries the row or the section', outside.length === 0, outside);
 
-check('UI-DSG-29 the accessibility item is item 4, after the state matrix and the tokens', /^4\. \*\*Accessibility\.\*\*/.test(items[3] || ''), items[3]);
+check('UI-DSG-25 the operability item is item 3, right after the state matrix', /^3\. \*\*Operability\.\*\*/.test(items[2] || ''), items[2]);
+check('UI-DSG-29 the accessibility item is item 5, after the state matrix, the operability and the tokens', /^5\. \*\*Accessibility\.\*\*/.test(items[4] || ''), items[4]);
 
 // ---- D: installed with the layer, absent without it (real bootstrap runs) ----
 const installed = (variant, f) => fs.existsSync(path.join(work, `consumer-${variant}`, '.claude', 'stack', 'ui', f));

@@ -22,6 +22,7 @@
 #
 # Docs facts checked here (docs/ui/designer.md):
 #   UI-DSG-2  — the manifest declares the Designer with skill, agent, patterns and hook; project specifics stay placeholders
+#   UI-DSG-18 — the skill and the agent state the interactive mockup beside the static matrix
 #   UI-DSG-3  — the tool set is the Tech-Writer's plus the reading of a CI job artifact
 #   UI-DSG-30 — the agent definition grants the harness tool Artifact and exactly one mcp__mcp-gitlab- prefix; no Skill call to publish
 #   UI-DSG-31 — one artifact per design Task, republished to the same URL, the URL recorded in the merge request description
@@ -160,6 +161,11 @@ check('UI-DSG-32 a missing artifact tool is no longer a STOP-and-ask', !/STOP an
 const skillBody = skillText.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^\n+/, '');
 const agentContract = read(LAYER, entry.agent).split('\n## Role contract\n')[1] || '';
 check('UI-DSG-30 the agent\'s generated contract section is the skill\'s body', agentContract.replace(/^\n+/, '').endsWith(skillBody.replace(/\n+$/, '') + '\n'), 'contract differs from SKILL.md');
+// UI-DSG-18: the mockup is interactive besides the static matrix, in the skill and in the agent's copy of it.
+const interactive = /The mockup is also interactive: every interaction the requirements name works in it \(UI-DSG-18\)\./;
+check('UI-DSG-18 the skill states the interactive mockup beside the static matrix', interactive.test(skillText), 'SKILL.md');
+check('UI-DSG-18 the agent file states the same', interactive.test(read(LAYER, entry.agent)), 'agent.md');
+check('UI-DSG-18 the patterns template calls the render command a render of the static frames', /static frames; the mockup is also interactive/.test(patterns), 'patterns.md');
 // UI-DSG-33: the Architect's routing text.
 const routing = (read(LAYER, 'design.md').split('<!-- id: routing -->')[1] || '').split('<!-- id: cutting -->')[0];
 check('UI-DSG-33 the routing names the artifact link as the way options reach the user', /compares design options through the link of the artifact the Designer publishes/.test(routing), routing);
@@ -251,4 +257,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-designer-layer.test.sh"
   exit 1
 fi
-echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-30, UI-DSG-31, UI-DSG-32, UI-DSG-33, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"
+echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-18, UI-DSG-30, UI-DSG-31, UI-DSG-32, UI-DSG-33, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"

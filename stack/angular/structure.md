@@ -22,11 +22,15 @@ For the rest of the code it is a wish, not a rule: a folder that has grown is sp
 ## A feature
 
 A feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside. A page also has its own folder with its own test.
+A feature holds only the folders it needs: a feature with no pages, such as a service, a pipe or a signal bridge, has no `pages/` and no `routing/`, and `index.ts` stays.
 
 <!-- id: no-shared-feature -->
-## No shared feature
+## No grab-bag shared package
 
-What several features need goes elsewhere: UI to the palette, logic to `core`, test helpers to `src/testing/`.
+A grab-bag package (`shared`, `common`, `utils`, or any feature that mixes unrelated things) stays forbidden.
+A feature that several features need is allowed when it is one concrete capability, in its own package named after that capability (`src/features/<capability>/`, for example `src/features/session/`), and other features reach it only through its `index.ts`.
+What several features need goes elsewhere in every other case: UI to the palette, logic to `core`, test helpers to `src/testing/`.
+No new layer is added and the layer arrows do not change. The linter checks the entry-only import between features; whether a feature is one capability or a grab-bag is a review judgement.
 
 <!-- id: routing -->
 ## Routing

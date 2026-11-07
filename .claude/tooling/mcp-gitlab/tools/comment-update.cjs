@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
 /*
  * tools/comment-update.cjs — `comment_update`: edits a Task's own free-prose
  * comment in place (#254's own Task text: "free prose, no schema,

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.20.7 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
 /*
  * log-paths.cjs — the one place `supervisor.cjs` and `call-journal.cjs`
  * both resolve WHERE their own log files live, so the directory is a
