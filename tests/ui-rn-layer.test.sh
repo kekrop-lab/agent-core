@@ -47,8 +47,8 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-emulator.yml tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs tooling/ui-rn-emulator.cjs tooling/ui-rn-emulator-job.sh"
-JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-emulator-release"
+FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml ci/ui-rn-emulator.yml tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs tooling/ui-rn-emulator.cjs tooling/ui-rn-emulator-job.sh"
+JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release ui-react-native-emulator-release"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do
@@ -80,7 +80,7 @@ for f in $FILES; do
   assert_eq "UI-RN-28 vendored .claude/stack/ui-react-native/$f" "yes" "$(exists "$T/.claude/stack/ui-react-native/$f")"
   assert_eq "UI-RN-28 manifest lists ui-react-native/$f" "1" "$(grep -c "\.claude/stack/ui-react-native/$f\$" "$T/.claude/instructions.yml" || true)"
 done
-for f in palette.md locale.md tooling/ui-linkage.cjs tooling/ui-affected.cjs tooling/ui-locale.cjs tooling/ui-pseudo-locale.js tooling/ui-png.cjs tooling/ui-browser.cjs tooling/ui-files.cjs tooling/ui-tokens-source.cjs tooling/ui-screenshots-core.cjs ci/ui-linkage.yml ci/ui-locale.yml; do
+for f in palette.md locale.md tooling/ui-linkage.cjs tooling/ui-affected.cjs tooling/ui-locale.cjs tooling/ui-pseudo-locale.js tooling/ui-png.cjs tooling/ui-browser.cjs tooling/ui-files.cjs tooling/ui-tokens-source.cjs tooling/ui-screenshots-core.cjs tooling/ui-a11y-core.cjs tooling/ui-a11y-fixtures.cjs tooling/ui-screens.cjs tooling/ui-playwright-preflight.sh ci/ui-linkage.yml ci/ui-locale.yml; do
   assert_eq "UI-RN-2 stack/ui is vendored with the React Native layer: $f" "yes" "$(exists "$T/.claude/stack/ui/$f")"
 done
 assert_eq "UI-RN-2 the layers line records the effective set" "1" "$(grep -c '^# layers:.*stack/ui-react-native' "$T/.claude/instructions.yml" || true)"

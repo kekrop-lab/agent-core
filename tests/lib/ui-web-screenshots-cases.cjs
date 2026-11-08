@@ -111,6 +111,37 @@ const gradient = (x, y) => [x * 40, y * 50, (x + y) * 20];
   eq('UI-WEB-26 no difference image for a file it cannot read', null, png.diff(Buffer.from('x'), base));
 }
 
+// ---- UI-WEB-28: the bounded comparison (png.compare) -----------------------------------------------------------
+{
+  const W = 100;
+  const solid = (spots, delta, width) => pngFile(width || W, W, 2, rgbRows(width || W, W, (x, y) => [10 + (y * (width || W) + x < spots ? delta : 0), 20, 30]), 0);
+  const base = solid(0, 0);
+  const DEFAULT = { channelTolerance: 8, pixelTolerance: 0.001 };
+  const EXACT = { channelTolerance: 0, pixelTolerance: 0 };
+  const verdict = (img, tol) => { const v = png.compare(base, img, tol); return `${v.equal} ${v.maxDelta} ${v.pixels}`; };
+  eq('UI-WEB-28 one pixel 8 levels apart is equal by default', 'true 8 1', verdict(solid(1, 8), DEFAULT));
+  eq('UI-WEB-28 one pixel 9 levels apart is not equal by default', 'false 9 1', verdict(solid(1, 9), DEFAULT));
+  eq('UI-WEB-28 10 of 10000 pixels (0.1% exactly) one level apart are equal by default', 'true 1 10', verdict(solid(10, 1), DEFAULT));
+  eq('UI-WEB-28 11 of 10000 pixels (over 0.1%) one level apart are not equal by default', 'false 1 11', verdict(solid(11, 1), DEFAULT));
+  eq('UI-WEB-28 both tolerances 0: one pixel one level apart is not equal', 'false 1 1', verdict(solid(1, 1), EXACT));
+  eq('UI-WEB-28 both tolerances 0: the same pixels are equal', 'true 0 0', verdict(solid(0, 0), EXACT));
+  eq('UI-WEB-28 channelTolerance 0 alone makes one level a difference', 'false 1 1', verdict(solid(1, 1), { channelTolerance: 0, pixelTolerance: 0.001 }));
+  eq('UI-WEB-28 pixelTolerance 0 alone makes one differing pixel a difference', 'false 1 1', verdict(solid(1, 1), { channelTolerance: 8, pixelTolerance: 0 }));
+  eq('UI-WEB-28 the tolerances are the given ones: 255 levels and the whole image', 'true 200 10000', verdict(solid(10000, 200), { channelTolerance: 255, pixelTolerance: 1 }));
+  for (const tol of [DEFAULT, EXACT, { channelTolerance: 255, pixelTolerance: 1 }]) {
+    const label = `${tol.channelTolerance}/${tol.pixelTolerance}`;
+    eq(`UI-WEB-28 a different size is a difference under tolerance ${label}`, 'false null null', verdict(solid(0, 0, W + 1), tol));
+    eq(`UI-WEB-28 text is a difference under tolerance ${label}`, 'false null null', (() => { const v = png.compare(base, Buffer.from('not a png'), tol); return `${v.equal} ${v.maxDelta} ${v.pixels}`; })());
+  }
+  eq('UI-WEB-28 two undecodable files are equal only as the same bytes', 'true false', `${png.compare(Buffer.from('x'), Buffer.from('x'), DEFAULT).equal} ${png.compare(Buffer.from('x'), Buffer.from('y'), DEFAULT).equal}`);
+  for (const bad of [{ channelTolerance: 256, pixelTolerance: 0 }, { channelTolerance: 1.5, pixelTolerance: 0 }, { channelTolerance: 0, pixelTolerance: 2 }, { channelTolerance: 0, pixelTolerance: '0.1' }, undefined]) {
+    let thrown = null;
+    try { png.compare(base, base, bad); } catch (e) { thrown = e; }
+    check(`UI-WEB-28 an out-of-range or missing tolerance is a RangeError: ${JSON.stringify(bad)}`, thrown instanceof RangeError, thrown);
+  }
+  eq('UI-WEB-28 differingShare is the share of differing pixels', 0.0011, png.differingShare(base, solid(11, 1)));
+}
+
 // ---- UI-WEB-31, UI-WEB-32, UI-WEB-36: select --------------------------------------------------------------------
 function repoProject() {
   const root = fx.project({ layer: false });
@@ -325,7 +356,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   fs.rmSync(path.join(root, 'result'), { recursive: true });
   put(root, 'design/samples/btn-hover.html', '<div data-ds="DS-BTN" data-fake="201,0,0">hover</div>\n');
   const r = compare(root);
-  eq('UI-WEB-30 a sample that differs from its baseline is STALE-BASELINE', 'STALE-BASELINE DS-BTN hover', out(r));
+  eq('UI-WEB-30 a sample that differs from its baseline is STALE-BASELINE, with the largest channel difference and the count of differing pixels', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(r));
   eq('UI-WEB-26 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
   eq('UI-WEB-26 the proposed baseline carries the new rendering', '201,0,0', pixel(path.join(root, 'result/DS-BTN/hover.png')));
   eq('UI-WEB-38 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'design/screenshots/DS-BTN/hover.png')));
@@ -427,4 +458,82 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   check('UI-WEB-21 the message names the install command', noBrowser.stderr.includes('npx playwright install chromium'), noBrowser.stderr);
 }
 
-finish('the PNG comparison is pixel-exact without tolerance, select picks the elements of the affected components and of the changed element files (and skips on an empty set), refuses a config that would screenshot too little, and compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order, writes the proposed baselines, stories and differences to --out only, and never into the baselines directory');
+{
+  // UI-WEB-28, UI-WEB-30, UI-WEB-3: the bounded tolerance through the script, on an image where one pixel is far under 0.1%
+  const SPOT = path.join(__dirname, 'spot-renderer.cjs');
+  const sample = (root, attrs) => put(root, 'design/samples/lone-default.html', `<div data-ds="DS-LONE@1" ${attrs}>x</div>\n`);
+  const lone = (root, config) => {
+    if (config !== undefined) put(root, '.claude/ui-web.json', Object.assign({ viewport: '640x480' }, config));
+    fs.writeFileSync(path.join(root, 'lone.txt'), 'DS-LONE\n');
+    return shots(root, ['compare', '--elements', path.join(root, 'lone.txt'), '--out', path.join(root, 'result'), '--renderer', SPOT]);
+  };
+  // A project whose only baseline is the unmodified sample.
+  const adopted = (config) => {
+    const root = compareProject();
+    sample(root, 'data-fake="10,20,30"');
+    lone(root, config);
+    fx.adopt(root, path.join(root, 'result'));
+    fs.rmSync(path.join(root, 'result'), { recursive: true });
+    return root;
+  };
+  const stale = (attrs, config) => { const root = adopted(config); sample(root, attrs); const r = lone(root, config); return `${r.status} ${out(r)}`; };
+
+  eq('UI-WEB-28 with no tolerance key, one pixel 8 levels off passes', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="1:8"'));
+  eq('UI-WEB-28 UI-WEB-30 with no tolerance key, one pixel 9 levels off is a STALE-BASELINE with the delta and the count', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"'));
+  eq('UI-WEB-28 UI-WEB-30 with no tolerance key, 11 of 10000 pixels one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=11', stale('data-spots="11:1"'));
+  eq('UI-WEB-28 with no tolerance key, 10 of 10000 pixels one level off passes', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="10:1"'));
+  eq('UI-WEB-3 UI-WEB-28 both keys 0 compare exactly: one pixel one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { channelTolerance: 0, pixelTolerance: 0 }));
+  eq('UI-WEB-3 a channelTolerance of 20 lets a pixel 20 levels off pass', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="1:20"', { channelTolerance: 20 }));
+  eq('UI-WEB-3 a pixelTolerance of 0.01 lets 100 of 10000 pixels one level off pass', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="100:1"', { pixelTolerance: 0.01 }));
+  eq('UI-WEB-3 the keys are read together: pixelTolerance 0 with the default channels still fails on one pixel', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { pixelTolerance: 0 }));
+  for (const [config, why] of [[{ channelTolerance: 255, pixelTolerance: 1 }, '255 and 1'], [{}, 'the defaults'], [{ channelTolerance: 0, pixelTolerance: 0 }, '0 and 0']]) {
+    eq(`UI-WEB-28 UI-WEB-30 a size mismatch is a STALE-BASELINE without delta or count under ${why}`, '1 STALE-BASELINE DS-LONE default', stale('data-size="101x100"', config));
+  }
+  // The keys are validated on every command, and the message names the key.
+  for (const [config, key] of [[{ channelTolerance: 256 }, 'channelTolerance'], [{ channelTolerance: -1 }, 'channelTolerance'], [{ channelTolerance: 1.5 }, 'channelTolerance'], [{ channelTolerance: '8' }, 'channelTolerance'], [{ channelTolerance: null }, 'channelTolerance'],
+    [{ pixelTolerance: 1.5 }, 'pixelTolerance'], [{ pixelTolerance: -0.1 }, 'pixelTolerance'], [{ pixelTolerance: '0.1' }, 'pixelTolerance'], [{ pixelTolerance: true }, 'pixelTolerance']]) {
+    const root = compareProject();
+    put(root, '.claude/ui-web.json', Object.assign({ viewport: '640x480' }, config));
+    const label = JSON.stringify(config);
+    const c = shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'o'), '--renderer', FAKE]);
+    eq(`UI-WEB-3 ${label} is a usage error for compare (exit)`, 2, c.status);
+    check(`UI-WEB-3 ${label}: the one message names the key`, c.stderr.trim().split('\n').length === 1 && c.stderr.includes(`key "${key}"`), c.stderr);
+    eq(`UI-WEB-3 ${label} is a usage error for select (exit)`, 2, shots(root, ['select', '--full']).status);
+  }
+  const lim = compareProject();
+  put(lim, '.claude/ui-web.json', { viewport: '640x480', channelTolerance: 255, pixelTolerance: 1 });
+  check('UI-WEB-3 the limits 255 and 1 are valid', shots(lim, ['select', '--full']).status === 0);
+}
+
+{
+  // UI-WEB-28, UI-WEB-30: the story image is compared under the same tolerance (MISMATCH has no delta suffix)
+  const SPOT = path.join(__dirname, 'spot-renderer.cjs');
+  const look = (root, storyHover) => {
+    for (const s of ['default', 'hover']) put(root, `design/samples/btn-${s}.html`, `<div data-ds="DS-BTN@1" data-fake="10,20,30">${s}</div>\n`);
+    put(root, 'storybook-static/btn--default.story.json', { ds: 'DS-BTN', state: 'default', color: '10,20,30' });
+    put(root, 'storybook-static/btn--other.story.json', { ds: null, state: null, color: '10,20,30' });
+    put(root, 'storybook-static/btn--hover.story.json', Object.assign({ ds: 'DS-BTN', state: 'hover', color: '10,20,30' }, storyHover));
+  };
+  const run2 = (root) => {
+    fs.writeFileSync(path.join(root, 'btn.txt'), 'DS-BTN\n');
+    const r = shots(root, ['compare', '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'result'), '--renderer', SPOT]);
+    return `${r.status} ${out(r)}`;
+  };
+  const storyVerdict = (storyHover, config) => {
+    const root = compareProject();
+    if (config !== undefined) put(root, '.claude/ui-web.json', Object.assign({ viewport: '640x480' }, config));
+    look(root, {});
+    run2(root);
+    fx.adopt(root, path.join(root, 'result'));
+    fs.rmSync(path.join(root, 'result'), { recursive: true });
+    look(root, storyHover);
+    return run2(root);
+  };
+  eq('UI-WEB-28 a story one pixel 8 levels off the baseline equals it by default', '0 ui-web-screenshots: OK (4 images)', storyVerdict({ spots: '1:8' }));
+  eq('UI-WEB-28 UI-WEB-30 a story one pixel 9 levels off is a MISMATCH without delta or count', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '1:9' }));
+  eq('UI-WEB-28 UI-WEB-30 a story with 11 of 10000 pixels one level off is a MISMATCH', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '11:1' }));
+  eq('UI-WEB-28 UI-WEB-3 a story one pixel one level off is a MISMATCH with both keys 0', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '1:1' }, { channelTolerance: 0, pixelTolerance: 0 }));
+  eq('UI-WEB-28 a story of another size is a MISMATCH even at the widest tolerance', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ size: '101x100' }, { channelTolerance: 255, pixelTolerance: 1 }));
+}
+
+finish('the PNG comparison is bounded (8 levels, 0.1% by default, exact at 0/0, a size difference or an undecodable image always a difference) with the tolerance keys of the config validated, select picks the elements of the affected components and of the changed element files (and skips on an empty set), refuses a config that would screenshot too little, and compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order, writes the proposed baselines, stories and differences to --out only, and never into the baselines directory');

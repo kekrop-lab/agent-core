@@ -129,6 +129,10 @@ sel "stack/ui/tooling/ui-browser.cjs
 "; runs "A18 ui-browser.cjs runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-png.cjs
 "; runs "A18 ui-png.cjs runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/ui-a11y-core.cjs
+"; runs "A18 the shared a11y engine runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui-react-native/tooling/ui-rn-a11y.cjs
+"; runs "A18 the RN a11y gate runs tests-playwright" "$CU tests-playwright"
 sel "tests/ui-rn-renderer.test.sh
 "; runs "A18 its own test file" "$CU tests-playwright"
 sel "scripts/ci-test-groups/playwright.list

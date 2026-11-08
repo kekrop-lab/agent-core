@@ -208,7 +208,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
   put(root, 'design/samples/btn-hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="201,0,0" />;\n');
-  eq('UI-RN-20 a sample that differs from its baseline is STALE-BASELINE', 'STALE-BASELINE DS-BTN hover', out(compare(root)));
+  eq('UI-RN-20 a sample that differs from its baseline is STALE-BASELINE', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(compare(root)));
   eq('UI-RN-18 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
   eq('UI-RN-18 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'design/screenshots/DS-BTN/hover.png')));
   adoptBaselines(root);
@@ -286,6 +286,88 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   } });
   eq('UI-RN-19 the renderer finds a sample story by name inside the generated file only', 'ui-rn-samples--sample0', sampleStoryId(path.join(root, 'sb'), 'design/samples/btn-default.sample.tsx'));
   eq('UI-RN-19 a sample with no generated story is not found', null, sampleStoryId(path.join(root, 'sb'), 'design/samples/none.sample.tsx'));
+}
+
+{
+  // UI-RN-19, UI-RN-20, UI-RN-3: the react-native-web leg compares within the bounded tolerance (default 8 levels, 0.1%),
+  // read from channelTolerance / pixelTolerance; the emulator `tolerance` key is not one of them.
+  const SPOT = path.join(__dirname, 'spot-renderer.cjs');
+  const conf = (root, config) => { if (config !== undefined) put(root, '.claude/ui-react-native.json', Object.assign({ viewport: '640x480' }, config)); };
+  const lone = (root, config) => {
+    conf(root, config);
+    fs.writeFileSync(path.join(root, 'lone.txt'), 'DS-LONE\n');
+    return shots(root, ['compare', '--elements', path.join(root, 'lone.txt'), '--out', path.join(root, 'result'), '--renderer', SPOT]);
+  };
+  const sample = (root, attrs) => put(root, 'design/samples/lone-default.sample.tsx', `export default () => <View testID="DS-LONE@1" ${attrs} />;\n`);
+  const adopted = (config) => {
+    const root = compareProject();
+    sample(root, 'data-fake="10,20,30"');
+    lone(root, config);
+    adoptBaselines(root);
+    fs.rmSync(path.join(root, 'result'), { recursive: true });
+    return root;
+  };
+  const stale = (attrs, config) => { const root = adopted(config); sample(root, attrs); const r = lone(root, config); return `${r.status} ${out(r)}`; };
+
+  eq('UI-RN-19 with no config, one pixel 8 levels off passes', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="1:8"'));
+  eq('UI-RN-19 UI-RN-20 with no config, one pixel 9 levels off is a STALE-BASELINE with the delta and the count', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"'));
+  eq('UI-RN-19 UI-RN-20 with no config, 11 of 10000 pixels one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=11', stale('data-spots="11:1"'));
+  eq('UI-RN-19 with no config, 10 of 10000 pixels one level off passes', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="10:1"'));
+  eq('UI-RN-3 UI-RN-19 both keys 0 compare exactly: one pixel one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { channelTolerance: 0, pixelTolerance: 0 }));
+  eq('UI-RN-3 a channelTolerance of 20 lets a pixel 20 levels off pass', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="1:20"', { channelTolerance: 20 }));
+  eq('UI-RN-3 a pixelTolerance of 0.01 lets 100 of 10000 pixels one level off pass', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="100:1"', { pixelTolerance: 0.01 }));
+  eq('UI-RN-3 the keys are read together: pixelTolerance 0 with the default channels still fails on one pixel', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { pixelTolerance: 0 }));
+  eq('UI-RN-19 the emulator tolerance key does not widen the react-native-web leg', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"', { tolerance: 1 }));
+  for (const [config, why] of [[{ channelTolerance: 255, pixelTolerance: 1 }, '255 and 1'], [{}, 'the defaults'], [{ channelTolerance: 0, pixelTolerance: 0 }, '0 and 0']]) {
+    eq(`UI-RN-19 UI-RN-20 a size mismatch is a STALE-BASELINE without delta or count under ${why}`, '1 STALE-BASELINE DS-LONE default', stale('data-size="101x100"', config));
+  }
+  // The keys are validated on every command, and the message names the key.
+  for (const [config, key] of [[{ channelTolerance: 256 }, 'channelTolerance'], [{ channelTolerance: -1 }, 'channelTolerance'], [{ channelTolerance: 1.5 }, 'channelTolerance'], [{ channelTolerance: '8' }, 'channelTolerance'], [{ channelTolerance: null }, 'channelTolerance'],
+    [{ pixelTolerance: 1.5 }, 'pixelTolerance'], [{ pixelTolerance: -0.1 }, 'pixelTolerance'], [{ pixelTolerance: '0.1' }, 'pixelTolerance'], [{ pixelTolerance: true }, 'pixelTolerance']]) {
+    const root = compareProject();
+    conf(root, config);
+    const label = JSON.stringify(config);
+    fs.writeFileSync(path.join(root, 'lone.txt'), 'DS-LONE\n');
+    const c = shots(root, ['compare', '--elements', path.join(root, 'lone.txt'), '--out', path.join(root, 'o'), '--renderer', SPOT]);
+    eq(`UI-RN-3 ${label} is a usage error for compare (exit)`, 2, c.status);
+    check(`UI-RN-3 ${label}: the one message names the key`, c.stderr.trim().split('\n').length === 1 && c.stderr.includes(`key "${key}"`), c.stderr);
+    eq(`UI-RN-3 ${label} is a usage error for select (exit)`, 2, shots(root, ['select', '--full']).status);
+  }
+  const lim = compareProject();
+  conf(lim, { channelTolerance: 255, pixelTolerance: 1 });
+  check('UI-RN-3 the limits 255 and 1 are valid', shots(lim, ['select', '--full']).status === 0);
+}
+
+{
+  // UI-RN-19, UI-RN-20: the story image is compared under the same tolerance (MISMATCH has no delta suffix)
+  const SPOT = path.join(__dirname, 'spot-renderer.cjs');
+  const look = (root, storyHover) => {
+    for (const s of ['default', 'hover']) put(root, `design/samples/btn-${s}.sample.tsx`, `export default () => <View testID="DS-BTN@1" data-fake="10,20,30" />;\n`);
+    put(root, 'storybook-static/btn--default.story.json', { ds: 'DS-BTN', state: 'default', color: '10,20,30' });
+    put(root, 'storybook-static/btn--other.story.json', { ds: null, state: null, color: '10,20,30' });
+    put(root, 'storybook-static/btn--hover.story.json', Object.assign({ ds: 'DS-BTN', state: 'hover', color: '10,20,30' }, storyHover));
+  };
+  const run2 = (root) => {
+    fs.writeFileSync(path.join(root, 'btn.txt'), 'DS-BTN\n');
+    const r = shots(root, ['compare', '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'result'), '--renderer', SPOT]);
+    return `${r.status} ${out(r)}`;
+  };
+  const storyVerdict = (storyHover, config) => {
+    const root = compareProject();
+    if (config !== undefined) put(root, '.claude/ui-react-native.json', Object.assign({ viewport: '640x480' }, config));
+    look(root, {});
+    run2(root);
+    adoptBaselines(root);
+    fs.rmSync(path.join(root, 'result'), { recursive: true });
+    look(root, storyHover);
+    return run2(root);
+  };
+  eq('UI-RN-20 the same story image is equal to the baseline', '0 ui-rn-screenshots: OK (4 images)', storyVerdict({}));
+  eq('UI-RN-19 a story one pixel 8 levels off the baseline equals it by default', '0 ui-rn-screenshots: OK (4 images)', storyVerdict({ spots: '1:8' }));
+  eq('UI-RN-19 UI-RN-20 a story one pixel 9 levels off is a MISMATCH without delta or count', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '1:9' }));
+  eq('UI-RN-19 UI-RN-20 a story with 11 of 10000 pixels one level off is a MISMATCH', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '11:1' }));
+  eq('UI-RN-19 UI-RN-3 a story one pixel one level off is a MISMATCH with both keys 0', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ spots: '1:1' }, { channelTolerance: 0, pixelTolerance: 0 }));
+  eq('UI-RN-19 a story of another size is a MISMATCH even at the widest tolerance', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ size: '101x100' }, { channelTolerance: 255, pixelTolerance: 1 }));
 }
 
 finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines; an emulator baseline selects nothing) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

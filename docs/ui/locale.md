@@ -47,6 +47,14 @@ A used key that names a branch of the catalogue (an object, not a string) is mis
 Each plural group (UI-LOC-8), by its base key, and each other key of the source locale that is not used, and not equal to or below a `dynamicPrefixes` entry (a key is below a prefix when it starts with it), is reported as `UNUSED <key>`. Used means that some match of UI-LOC-5 captured the key itself (in the `namespaced` layout, as resolved by UI-LOC-16); for a group, the base or any of its forms.
 The finding is about the reference catalogue only; keys of other locales are judged by parity (UI-LOC-9).
 
+### UI-LOC-18 — A `dynamicPrefixes` entry that covers no key of any locale is reported as DEAD-PREFIX
+- **kind:** req
+- **depends:** UI-LOC-2, UI-LOC-3, UI-LOC-7, UI-LOC-10, UI-LOC-15, UI-LOC-16
+
+Each `dynamicPrefixes` entry (UI-LOC-2) that no key of any locale catalogue is equal to or below, by the prefix rule of UI-LOC-7, is reported as `DEAD-PREFIX <entry>: covers no key`, one line per entry. In the `namespaced` layout the entry is read as in UI-LOC-16 and compared with the `<namespace>:<path>` keys of UI-LOC-15; `<entry>` prints as written in the config.
+With no catalogue at all (an absent `localeDir`) no key is covered, so every `dynamicPrefixes` entry is reported as DEAD-PREFIX.
+The finding fails the check like UNUSED, and it is silenced like every other verdict while a locale file is malformed (UI-LOC-10). Such an entry would silently exempt any future key under it from UNUSED.
+
 ### UI-LOC-8 — Plural forms are folded into one base key only when the base has an `_other` form in the same locale
 - **kind:** req
 - **depends:** UI-LOC-3
@@ -67,14 +75,14 @@ An empty string is a present key, and the check never compares the text of a val
 - **kind:** req
 - **depends:** UI-LOC-3
 
-A malformed file (UI-LOC-3) is reported as `MALFORMED <file>: <reason>`, with the path relative to `--root`. While any file is malformed, `check` prints only the MALFORMED lines, because a catalogue that cannot be read gives no trustworthy missing or unused verdict.
+A malformed file (UI-LOC-3) is reported as `MALFORMED <file>: <reason>`, with the path relative to `--root`. While any file is malformed, `check` prints only the MALFORMED lines, because a catalogue that cannot be read gives no trustworthy missing, unused or dead-prefix verdict.
 
 ### UI-LOC-11 — Findings are printed one per line in a fixed order, and a clean tree prints one OK line
 - **kind:** req
-- **depends:** UI-LOC-2, UI-LOC-6, UI-LOC-7, UI-LOC-9, UI-LOC-10
+- **depends:** UI-LOC-2, UI-LOC-6, UI-LOC-7, UI-LOC-9, UI-LOC-10, UI-LOC-18
 
 `check` prints every finding, sorted by line text in byte order, and exits 1; usage errors exit 2 (UI-LOC-2) and success exits 0. With no finding it prints exactly `ui-locale: OK (<L> locales, <K> keys)`, where L is the number of locales (locale files, or locale directories in the `namespaced` layout) and K the number of units of comparison of the source locale (UI-LOC-9).
-An absent `localeDir` with no key used in the code is `ui-locale: OK (0 locales, 0 keys)`.
+An absent `localeDir` with no key used in the code and an empty or absent `dynamicPrefixes` is `ui-locale: OK (0 locales, 0 keys)`; with a non-empty `dynamicPrefixes` each entry is a DEAD-PREFIX finding (UI-LOC-18).
 
 ### UI-LOC-12 — The shipped CI job `ui-locale-check` runs `check` on every pipeline
 - **kind:** req

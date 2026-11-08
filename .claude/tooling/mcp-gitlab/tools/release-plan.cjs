@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
 /*
  * tools/release-plan.cjs — `release_plan` (agent-core Task #705, child of Issue #701): the release checklist
  * as a tool. Given a version it reports every step of the release with its state — done / pending / manual /

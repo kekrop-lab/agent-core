@@ -7,16 +7,18 @@
 An Angular web frontend. This layer is the Angular part on top of `stack/ui-web` (the style layer, the design tokens, the lint, Storybook for the coder palette, the screenshot checks) and, through it, the stack-neutral `stack/ui`. It adds only what depends on Angular: where the palette, the units, the features and the routes live in `src/`, the backend map, the description every public component starts with, and the stack the frontend is built on.
 
 * **Selecting it:** `--layers core,tooling,stack/angular`. It requires `stack/ui-web`, which bootstrap adds on its own and announces on one line; `stack/ui` arrives through `stack/ui-web`. A selection that keeps `stack/angular` and drops `stack/ui-web` is refused.
-* **It ships no role and no CI job.** It is instruction text and one ESLint config; nothing in it is blocking by itself, and no job is added to the pipeline. The check is your own ESLint run.
-* **The conventions are instructions, not checks.** Nothing verifies the folder layout; the Coder follows it and the Reviewer judges it on a diff that adds or moves files under `src/`.
+* **It ships no role and one CI job.** The job `angular-structure` is blocking: it runs the structure checker over `src` (see "The structure checker" below). The rest of the layer is instruction text, one ESLint config, the Storybook build script and two Storybook templates. The ESLint config is not run by a job of the layer; that check is your own ESLint run, and the Storybook script is run by the screenshot jobs of `stack/ui-web`.
+* **The conventions are partly checked.** The checker verifies the folder layout, the tests beside the units, the 5-file limit, the layout of a feature, the description of a public component and the absence of styles in a feature component; the rest (for example whether a feature is one capability, or whether a description is true) the Coder follows and the Reviewer judges on a diff that adds or moves files under `src/`.
 * **Of the invariants the linter checks the import arrows, the entry of a feature, the wiring of adapters and the cycles.** The rest are review judgements: the Coder follows them and the Reviewer judges them.
 
 ## What selecting it does to your project
 
 | what | where | owner |
 |---|---|---|
-| the conventions (`structure.md`), the invariants (`invariants.md`) and the ESLint config (`tooling/`), vendored | `.claude/stack/angular/` | agent-core (drift-guarded, never hand-edited) |
+| the conventions (`structure.md`), the invariants (`invariants.md`), the ESLint config and the Storybook build script (`tooling/`) and the Storybook templates (`templates/`), vendored | `.claude/stack/angular/` | agent-core (drift-guarded, never hand-edited) |
 | the wiring of the config, with your own paths | your `eslint.config.*` | **you** |
+| the job `angular-structure`, spliced into the managed block | your `.gitlab-ci.yml` | agent-core (the job); **you** (the optional `.angular-structure-project` hook) |
+| the `build-storybook` target and the Storybook preview, copied from the templates | `angular.json`, `.storybook/preview.ts` | **you** |
 | the layers it requires, vendored with it | `.claude/stack/ui-web/`, `.claude/stack/ui/` | agent-core |
 
 ## What is in `structure.md`
@@ -25,9 +27,9 @@ Nine conventions, each one section with its own anchor:
 
 | anchor | what it fixes |
 |---|---|
-| `palette` | the palette lives only in `src/ui/<group>/<element>/` |
-| `unit-folder` | a folder per component, directive and pipe, with its test beside it |
-| `palette-size` | at most 5 files per palette folder |
+| `palette` | the palette lives only in `src/ui/<group>/<element>/`; the helpers of a group live in `src/ui/<group>/_support/` |
+| `unit-folder` | a folder per component, directive and pipe, with its test beside it; a story file for a palette element only |
+| `palette-size` | at most 5 files per palette folder; the `_support/` subfolder is outside the count |
 | `feature` | a feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`; it holds only the folders it needs |
 | `no-shared-feature` | a grab-bag shared package is forbidden; a feature several features need is one named capability reached only through its `index.ts`; the rest goes to the palette, `core` or `src/testing/` |
 | `routing` | where the application's routes and guards and a feature's own routes live |
@@ -54,20 +56,35 @@ Ten invariants, each one section with its own anchor:
 
 ## Tool versions
 
-One table, the only place a version is stated; the install command below repeats the first two, and a test keeps them equal. Each is exact, never a range or `latest`. The last two rows are test-only: the versions the fixture tests of this repository install to parse TypeScript. They are not part of the install command below; your own ESLint config brings its parser.
+One table, the only place a version is stated; the install commands below repeat the rows they name, and a test keeps them equal. Each is exact, never a range or `latest`. The two `test-only` rows are the versions the fixture tests of this repository install to parse TypeScript. They are not part of an install command below; your own ESLint config brings its parser.
 
 | tool | version |
 |---|---|
 | eslint | 10.14.0 |
 | eslint-plugin-boundaries | 7.4.2 |
+| @storybook/angular | 10.6.5 |
+| @angular-devkit/build-angular | 22.2.6 |
+| @angular-devkit/architect | 0.2202.6 |
+| @angular-devkit/core | 22.2.6 |
+| @angular/compiler-cli | 22.2.5 |
+| @eslint-community/eslint-plugin-eslint-comments | 4.8.1 |
 | typescript-eslint (test-only) | 8.72.1 |
 | typescript (test-only) | 6.0.3 |
 
+## Storybook on Angular
+
+`stack/ui-web` builds Storybook for the screenshot checks. In an Angular workspace Storybook must be built by the Angular builder, so this layer ships the Angular settings as files.
+
+1. **Install** (`@storybook/angular` is at the Storybook version of the `stack/ui-web` table, 10.6.5; the other packages are its peers): `npm install --save-dev storybook@10.6.5 @storybook/angular@10.6.5 @angular-devkit/build-angular@22.2.6 @angular-devkit/architect@0.2202.6 @angular-devkit/core@22.2.6 @angular/compiler-cli@22.2.5`. The versions were read from the npm registry and each satisfies the peer range of `@storybook/angular`; no Storybook build was run with them. `@angular/core`, `@angular/cli`, `rxjs`, `zone.js` and `typescript` are the workspace's own and are not installed by the command; your own pins win as long as they stay within the peer ranges of `@storybook/angular`.
+2. **The target.** Copy `.claude/stack/angular/templates/storybook-target.json` into the `architect` section of your application project in `angular.json` as `build-storybook` (and, with the builder `@storybook/angular:start-storybook`, as `storybook` for the dev server). Its `styles` option loads `design/style/tokens.css` first and then the style layer files; change the paths if your style directory is not `design/style`. The Angular builder bundles `styles` and does not apply a CSS import in `.storybook/preview.ts`, so this option is the only place the CSS is loaded. `outputDir` must stay `storybook-static`. The target sets `"compodoc": false`: the builder default is `true`, and it would then run Compodoc, which this layer does not pin.
+3. **The preview.** Copy `.claude/stack/angular/templates/storybook-preview.ts` to `.storybook/preview.ts`, and not the one of `stack/ui-web`: it keeps the story-parameter decorator and the pseudo-locale and has no CSS import.
+4. **The build command.** Set nothing. With `.claude/stack/angular/` vendored, the screenshot jobs run `sh .claude/stack/angular/tooling/angular-storybook-build.sh` unless you set `UI_WEB_STORYBOOK_BUILD` yourself. The script reads `angular.json`, finds the one project with a `build-storybook` target and runs `npx ng run <project>:build-storybook`. It exits 2 and names the cause when `angular.json` is absent or not valid JSON (comments included), when no project or more than one has the target, or when the target's `outputDir` is set to another value than `storybook-static` (absent counts as `storybook-static`).
+
 ## The boundaries linter
 
-`tooling/eslint.boundaries.mjs` is an ESLint flat config built on `eslint-plugin-boundaries`, and `tooling/angular-no-cycle.mjs` is the cycle rule it registers (the plugin has no cycle check). Both are vendored with the layer, so a change reaches you through the instructions sync and is never made by hand.
+`tooling/eslint.boundaries.mjs` is an ESLint flat config built on `eslint-plugin-boundaries` and `@eslint-community/eslint-plugin-eslint-comments`, and `tooling/angular-no-cycle.mjs` is the cycle rule it registers (the plugin has no cycle check). Both are vendored with the layer, so a change reaches you through the instructions sync and is never made by hand.
 
-1. **Install:** `npm install --save-dev eslint@10.14.0 eslint-plugin-boundaries@7.4.2`.
+1. **Install:** `npm install --save-dev eslint@10.14.0 eslint-plugin-boundaries@7.4.2 @eslint-community/eslint-plugin-eslint-comments@4.8.1`.
 2. **Wire it** in your ESLint config file, spreading the entries into your config and setting none of its rules to off. The options are the directories of the four layers relative to the repository root; each defaults to `src/<layer>`:
 
 ```js
@@ -93,3 +110,23 @@ Every message starts with `[angular-boundaries/<rule>]`:
 | `adapter-wiring` | a file outside `app` and outside `core/adapters` imports from `core/adapters` | <!-- check-references: allow -->
 | `feature-cycle` | features import each other in a cycle; the message lists the members in order |
 | `palette-cycle` | palette groups import each other in a cycle; the message lists the members in order |
+
+An inline `eslint-disable` (any form, a blanket one included) that names or covers one of these rules is itself reported as an error by `@eslint-community/eslint-comments/no-restricted-disable`, with the file, the line and the silenced rule; a disable of an unrelated rule is left alone. Not detected, and judged by the Reviewer: a `@ts-ignore` or `@ts-expect-error`, an inline rule setting, and a block `/* eslint-disable ... */` or an `eslint-disable-line` that also names `@eslint-community/eslint-comments/no-restricted-disable` (it disables the reporting rule itself); the `-next-line` form naming it is reported. The structure checker below reports the block and the `-line` forms, and so closes that gap.
+
+## The structure checker
+
+`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
+
+| rule | reported when |
+|---|---|
+| `unit-folder` | a folder holds more than one component, directive or pipe |
+| `unit-test` | a component, directive or pipe has no `<name>.spec.ts` beside it |
+| `page-test` | a page has no `<name>.spec.ts` beside it |
+| `palette-size` | a folder at or below `src/ui/` holds more than 5 files; `_support/` is outside the count |
+| `feature-index` | a folder directly in `src/features/` has no `index.ts` |
+| `feature-layout` | a feature component sits outside `pages/` and `components/`, or directly in `pages/` |
+| `description` | an exported component class is not preceded by a non-empty `/** */` comment |
+| `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element |
+| `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
+
+The checker checks no literal user-visible text: that stays with `ui-locale-check`.

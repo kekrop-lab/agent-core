@@ -1,4 +1,4 @@
-// tests/lib/ui-locale-cases.cjs — the cases of tests/ui-locale.test.sh (facts UI-LOC-1..17): the locale
+// tests/lib/ui-locale-cases.cjs — the cases of tests/ui-locale.test.sh (facts UI-LOC-1..18): the locale
 // check of stack/ui, run as a child process against fixture trees. Node core only.
 
 'use strict';
@@ -242,6 +242,26 @@ eq('UI-LOC-1 the script requires Node core and the sibling reader only', './ui-l
   })));
   eq('UI-LOC-17 a namespace present for one locale only is one finding, its keys are not repeated', 'PARITY-EXTRA de common:only_de\nPARITY-EXTRA-NAMESPACE de extra\nPARITY-MISSING de common:only_en\nPARITY-MISSING-NAMESPACE de errors', parity.stdout.trim());
   eq('UI-LOC-14 the file layout is the default and ignores namespace directories', 'ui-locale: OK (0 locales, 0 keys)', loc(fixture({ 'locales/en/common.json': { k: 'v' } })).stdout.trim());
+}
+
+// ---- UI-LOC-18: a dynamicPrefixes entry that covers no key ---------------------------------------------
+{
+  const dead = loc(fixture(Object.assign(cfg({ dynamicPrefixes: ['gone.', 'live.', 'zzz'] }), { 'locales/en.json': { live: { a: 'x' }, other: 'y' }, 'locales/de.json': { live: { a: 'x' }, other: 'y' }, 'src/a.ts': "t('other')" })));
+  eq('UI-LOC-18 an entry covering no key fails with one line per entry, sorted', 'DEAD-PREFIX gone.: covers no key\nDEAD-PREFIX zzz: covers no key', dead.stdout.trim());
+  eq('UI-LOC-18 the finding fails the check', 1, dead.status);
+  const live = loc(fixture(Object.assign(cfg({ dynamicPrefixes: ['live.'] }), { 'locales/en.json': { live: { a: 'x' } } })));
+  eq('UI-LOC-18 an entry covering a key produces no line', 'ui-locale: OK (1 locales, 1 keys)', live.stdout.trim());
+  const otherLocale = loc(fixture(Object.assign(cfg({ dynamicPrefixes: ['only.'] }), { 'locales/en.json': { a: 'x' }, 'locales/de.json': { a: 'x', only: { k: 'y' } }, 'src/a.ts': "t('a')" })));
+  eq('UI-LOC-18 a key of any locale covers the entry', 'PARITY-EXTRA de only.k', otherLocale.stdout.trim());
+  const nsDead = loc(fixture(Object.assign(cfg({ layout: 'namespaced', dynamicPrefixes: ['common:gone.', 'plain', 'nope', 'common:status.'] }), {
+    'locales/en/common.json': { status: { a: 'x' }, other: 'y' }, 'locales/en/translation.json': { plain: 'p' }, 'src/a.ts': "t('common:other')",
+  })));
+  eq('UI-LOC-18 namespaced layout: entries are read per UI-LOC-16 and printed as written', 'DEAD-PREFIX common:gone.: covers no key\nDEAD-PREFIX nope: covers no key', nsDead.stdout.trim());
+  const bad = loc(fixture(Object.assign(cfg({ dynamicPrefixes: ['gone.'] }), { 'locales/en.json': { a: 'x' }, 'locales/de.json': '{ nope', 'src/a.ts': "t('a')" })));
+  eq('UI-LOC-18 UI-LOC-10 a malformed file silences DEAD-PREFIX', 'MALFORMED locales/de.json', bad.stdout.trim().replace(/: .*/, ''));
+  const absent = loc(fixture(cfg({ dynamicPrefixes: ['b.', 'a.'] })));
+  eq('UI-LOC-18 an absent localeDir reports every entry', 'DEAD-PREFIX a.: covers no key\nDEAD-PREFIX b.: covers no key', absent.stdout.trim());
+  eq('UI-LOC-11 UI-LOC-18 an absent localeDir with empty dynamicPrefixes is the OK line', 'ui-locale: OK (0 locales, 0 keys)', loc(fixture(cfg({ dynamicPrefixes: [] }))).stdout.trim());
 }
 
 finish('the locale check reads file and namespaced layouts, finds MISSING / UNUSED / PARITY / MALFORMED in a fixed order, and validates its config');

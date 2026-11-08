@@ -37,11 +37,12 @@ An unreadable file, an unknown key, a value of the wrong type or a pattern that 
 |---|---|
 | `MISSING <key> <file>` | the code uses a key the source locale lacks (also a key naming a branch); `<file>` is the first user in byte order |
 | `UNUSED <key>` | a unit (plural group base or other key) of the source locale that no code uses and no dynamic prefix covers |
+| `DEAD-PREFIX <entry>: covers no key` | a `dynamicPrefixes` entry (as written in the config) that no key of any locale is equal to or below; it would silently exempt a future key from `UNUSED`. With an absent locale directory every entry is reported |
 | `PARITY-MISSING <locale> <key>` / `PARITY-EXTRA <locale> <key>` | another locale lacks, or has beyond, a unit of the source locale; an empty string is a present key |
 | `PARITY-MISSING-NAMESPACE <locale> <namespace>` / `PARITY-EXTRA-NAMESPACE ...` | `namespaced` layout: a namespace file present for one locale only; its keys are not reported again |
-| `MALFORMED <file>: <reason>` | a locale file cannot be read; while any exists only these lines are printed |
+| `MALFORMED <file>: <reason>` | a locale file cannot be read; while any exists only these lines are printed (DEAD-PREFIX included) |
 
-A clean tree prints `ui-locale: OK (<L> locales, <K> keys)` and exits 0; an absent locale directory with no key used is `ui-locale: OK (0 locales, 0 keys)`. The CI job `ui-locale-check` (`.claude/stack/ui/ci/ui-locale.yml`) runs `check` on every pipeline and is blocking.
+A clean tree prints `ui-locale: OK (<L> locales, <K> keys)` and exits 0; an absent locale directory with no key used and no `dynamicPrefixes` entry is `ui-locale: OK (0 locales, 0 keys)`. The CI job `ui-locale-check` (`.claude/stack/ui/ci/ui-locale.yml`) runs `check` on every pipeline and is blocking.
 
 <!-- id: review-translation -->
 ## 4. Reviewing a translation merge request (Reviewer)

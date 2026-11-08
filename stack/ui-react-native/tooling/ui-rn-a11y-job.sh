@@ -1,0 +1,192 @@
+#!/bin/sh
+# ui-rn-a11y-job.sh — the body of the two accessibility CI jobs (ci/ui-rn-a11y.yml; facts UI-RNA-6 to UI-RNA-9,
+# UI-RNA-16, UI-RNA-19, UI-RNA-20). Written once here so the merge-request job and the release job cannot drift apart,
+# and so a run can be reproduced by hand.
+#
+#   sh ui-rn-a11y-job.sh mr        the elements of the merge request: select --target
+#                                  origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME, plus every listed screen
+#   sh ui-rn-a11y-job.sh full      the whole palette: select --full, plus every listed screen
+#   sh ui-rn-a11y-job.sh install   only the install step, in the current directory (for tests)
+#
+# select runs first (the one of the screenshot jobs, UI-RNA-7); when it prints "skipped (no affected element)" and
+# no screen is listed, the script prints `ui-rn-a11y: skipped (no affected element)` and ends with exit 0 before it
+# installs, builds, starts the application or opens a browser. Otherwise, in order (UI-RNA-8): the install of the
+# screenshot job (the project's dependencies with the tool of its one lockfile or $UI_RN_INSTALL, then the pinned tools,
+# with @axe-core/playwright and axe-core in the same command), the Storybook build ($UI_RN_STORYBOOK_BUILD, default
+# below; only when an element is selected), the application started with $UI_RN_APP_START (only when screens are
+# listed), the self-test, the scan. The application is stopped whatever the result. Before all of it, in mr and full,
+# the Playwright version preflight of the screenshot job runs (its `preflight` mode, UI-RNA-10, UI-RN-52); a mismatch or an
+# unreadable image tag is exit 2 with one line, before anything is fetched.
+# Everything lands in ui-rn-a11y/ (the job's artifact): the element list and the raw axe result of each state.
+# Exit: the exit status of select, of the self-test or of scan (0 clean, 1 findings or a failed run, 2 bad config or
+# usage); 2 for screens listed with $UI_RN_APP_START or $UI_RN_APP_URL unset or $UI_RN_APP_TIMEOUT not a whole
+# number; 1 for an application that does not answer in time or whose start command ends first.
+#
+# POSIX sh only (BusyBox-safe). The versions are those of the table in ../README.md.
+set -eu
+
+AXE_PLAYWRIGHT_VERSION=4.14.0
+AXE_CORE_VERSION=4.14.0
+
+OUT=ui-rn-a11y
+TOOL=.claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs
+SHOTS=.claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs
+SHOTS_JOB=.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh
+BUILD="${UI_RN_STORYBOOK_BUILD:-npx storybook build -o storybook-static}"
+APP_TIMEOUT="${UI_RN_APP_TIMEOUT:-120}"
+
+# The shared install step of the screenshot job, with the two extra pinned packages.
+install_all() {
+  UI_RN_JOB_LABEL=ui-rn-a11y UI_RN_EXTRA_PINNED="@axe-core/playwright@$AXE_PLAYWRIGHT_VERSION axe-core@$AXE_CORE_VERSION" \
+    sh "$SHOTS_JOB" install
+}
+
+APP_DIR=""
+APP_GROUPED=no
+# Stops the application whatever the result: its whole process group when setsid made one, else the process.
+stop_app() {
+  if [ -n "$APP_DIR" ]; then
+    if [ -f "$APP_DIR/pid" ]; then
+      pid="$(cat "$APP_DIR/pid")"
+      if [ -n "$pid" ]; then
+        if [ "$APP_GROUPED" = yes ]; then
+          kill -TERM -- "-$pid" 2>/dev/null || true
+        else
+          kill -TERM "$pid" 2>/dev/null || true
+        fi
+      fi
+    fi
+    rm -rf "$APP_DIR"
+    APP_DIR=""
+  fi
+}
+
+# UI-RNA-16: the start command runs in the background in the workspace; the pid file holds the process that runs it.
+start_app() {
+  APP_DIR="$(mktemp -d)"
+  trap stop_app EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if command -v setsid >/dev/null 2>&1; then
+    APP_GROUPED=yes
+    ( code=0; setsid sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
+  else
+    ( code=0; sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
+  fi
+}
+
+# One GET: success is a status from 200 to 399.
+answers() {
+  node -e '
+const lib = process.argv[1].startsWith("https:") ? require("https") : require("http");
+const req = lib.get(process.argv[1], (res) => { res.resume(); process.exit(res.statusCode >= 200 && res.statusCode < 400 ? 0 : 1); });
+req.setTimeout(2000, () => { req.destroy(); process.exit(1); });
+req.on("error", () => process.exit(1));
+' "$1"
+}
+
+wait_for_app() {
+  elapsed=0
+  while :; do
+    if answers "$UI_RN_APP_URL"; then
+      return 0
+    fi
+    if [ -f "$APP_DIR/status" ]; then
+      echo "ui-rn-a11y: the start command exited with status $(cat "$APP_DIR/status") before the application answered" >&2
+      exit 1
+    fi
+    if [ "$elapsed" -ge "$APP_TIMEOUT" ]; then
+      echo "ui-rn-a11y: the application did not answer at $UI_RN_APP_URL within $APP_TIMEOUT s" >&2
+      exit 1
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+}
+
+mode="${1:-}"
+case "$mode" in
+  install)
+    install_all
+    exit 0
+    ;;
+  mr)
+    # UI-RNA-10: the preflight of the screenshot job (UI-RN-52), the one copy of the parsing, before anything is fetched.
+    sh "$SHOTS_JOB" preflight
+    branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+    if [ -z "$branch" ]; then
+      echo "ui-rn-a11y: CI_MERGE_REQUEST_TARGET_BRANCH_NAME is not set; the mr mode runs on a merge request pipeline only" >&2
+      exit 1
+    fi
+    # The three-dot diff of ui-affected.cjs needs the merge base, so a shallow clone is completed first; a run that
+    # selected too little must not happen, so a history or target that cannot be fetched fails the job here.
+    if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+      git fetch --quiet --unshallow origin
+    fi
+    git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+    select_args="--target origin/$branch"
+    ;;
+  full)
+    sh "$SHOTS_JOB" preflight
+    select_args="--full"
+    ;;
+  *)
+    echo "usage: sh ui-rn-a11y-job.sh mr|full|install" >&2
+    exit 2
+    ;;
+esac
+
+mkdir -p "$OUT"
+# shellcheck disable=SC2086  # select_args is two words on purpose
+node "$SHOTS" select $select_args > "$OUT/elements.txt"
+cat "$OUT/elements.txt"
+
+# The number of listed screens, read with the config reader of the layer; a bad config is exit 2.
+SCREENS="$(node -e '
+const c = require("./.claude/stack/ui-react-native/tooling/ui-rn-config.cjs");
+try {
+  process.stdout.write(String(c.loadConfig(process.cwd()).screens.length));
+} catch (e) {
+  if (!(e instanceof c.ConfigError)) throw e;
+  process.stderr.write("ui-rn-a11y: " + e.message + "\n");
+  process.exit(2);
+}
+')"
+ELEMENTS=yes
+if grep -q '^ui-rn-screenshots: skipped' "$OUT/elements.txt"; then
+  ELEMENTS=no
+fi
+if [ "$ELEMENTS" = no ] && [ "$SCREENS" -eq 0 ]; then
+  echo "ui-rn-a11y: skipped (no affected element)"
+  exit 0
+fi
+
+if [ "$SCREENS" -gt 0 ]; then
+  # Before the install: a missing setting must not cost a build.
+  if [ -z "${UI_RN_APP_START:-}" ]; then
+    echo "ui-rn-a11y: screens are listed in .claude/ui-react-native.json but UI_RN_APP_START is not set; set the command that starts the web build of the application in the project hook of the job" >&2
+    exit 2
+  fi
+  if [ -z "${UI_RN_APP_URL:-}" ]; then
+    echo "ui-rn-a11y: screens are listed in .claude/ui-react-native.json but UI_RN_APP_URL is not set; set the base URL of the web build of the application in the project hook of the job" >&2
+    exit 2
+  fi
+  case "$APP_TIMEOUT" in
+    '' | *[!0-9]*)
+      echo "ui-rn-a11y: UI_RN_APP_TIMEOUT must be a whole number of seconds, got \"$APP_TIMEOUT\"" >&2
+      exit 2
+      ;;
+  esac
+fi
+
+install_all
+if [ "$ELEMENTS" = yes ]; then
+  eval "$BUILD"
+fi
+if [ "$SCREENS" -gt 0 ]; then
+  start_app
+  wait_for_app
+fi
+# UI-RNA-19: a harness that passes everything turns the job red here, before any result is trusted.
+node "$TOOL" self-test
+node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for `stack/ui/tooling/ui-locale.cjs` and its CI fragment (agent-core Task #931; facts UI-LOC-1..17):
+# Oracle for `stack/ui/tooling/ui-locale.cjs` and its CI fragment (agent-core Task #931; facts UI-LOC-1..18):
 # the locale check of the shared stack/ui layer. The cases live in tests/lib/ui-locale-cases.cjs (fixture
 # trees in a scratch directory, the script run as a child process): config keys and their errors, the file
 # and namespaced layouts, the default usage patterns and what they do not see, the scan rules, plural

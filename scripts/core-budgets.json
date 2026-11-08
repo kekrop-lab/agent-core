@@ -14,16 +14,16 @@
     "designer": 10424
   },
   "toolPayloads": {
-    "served": 128934,
-    "coder": 26544,
-    "devops": 37973,
-    "tech-writer": 26544,
-    "designer": 26544,
-    "reviewer": 26218,
-    "qa": 26218,
-    "runner": 20719,
-    "translator": 26544,
-    "analyst": 26544
+    "served": 129433,
+    "coder": 26563,
+    "devops": 37992,
+    "tech-writer": 26563,
+    "designer": 26563,
+    "reviewer": 26237,
+    "qa": 26237,
+    "runner": 20738,
+    "translator": 26563,
+    "analyst": 26563
   },
   "maxToolDescription": 2048,
   "maxHookText": 1000,

@@ -288,6 +288,9 @@ function shapeWorkItem(node) {
   if (type === 'Task') {
     factsShape.facts = descParts && descParts.ok ? descParts.facts : null;
     if (descParts && descParts.ok && descParts.factsError) factsShape.factsError = descParts.factsError;
+    // The UI-elements field (MCP-WI-29), Tasks only, read the same way with its own `uiElementsError`.
+    factsShape.uiElements = descParts && descParts.ok ? descParts.uiElements : null;
+    if (descParts && descParts.ok && descParts.uiElementsError) factsShape.uiElementsError = descParts.uiElementsError;
   }
   // The requirement field (MCP-WI-20) is the Issue-side mirror: a Task's shape carries no `requirements` key at all.
   // For an Issue it is null when absent and [] when explicitly empty; an unreadable stored block is null plus a

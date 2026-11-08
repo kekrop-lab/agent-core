@@ -6,8 +6,9 @@
 // value, so the comparison is by decoded samples, never by file bytes (two encoders may compress one image
 // into different bytes), and it has no tolerance. An image this reader cannot decode (an interlaced PNG, a
 // damaged file) is equal to another only when the two files are byte for byte the same, so a doubt is
-// never read as equality. `differingShare` is the one tolerant measure (the emulator leg, UI-RN-32): the
-// share of pixels that differ between two images of the same size. `crop` cuts a rectangle out of an image.
+// never read as equality. `differingShare` is the share of pixels that differ between two images of the same size
+// (the emulator leg, UI-RN-32); `compare` is the bounded comparison of the screenshot checks (UI-WEB-28), built on
+// the same pixel walk. `crop` cuts a rectangle out of an image.
 
 'use strict';
 
@@ -204,23 +205,71 @@ function diff(a, b) {
   return encodeRgba(width, height, out);
 }
 
-// The share (0..1) of pixels that differ between two images of the same size, or null when the sizes differ
-// or either image cannot be decoded: a capture of another size is a difference whatever the tolerance
-// (UI-RN-32), and a doubt is never read as equality.
-function differingShare(a, b) {
+// The one pixel walk of the tolerant measures: for two images of the same size, how many pixels differ at all
+// and the largest difference of any channel (0..255); null when the sizes differ or either image cannot be
+// decoded, so a capture of another size is a difference whatever the tolerance (UI-RN-32, UI-WEB-28) and a
+// doubt is never read as equality.
+function measure(a, b) {
   let x;
   let y;
   try { x = decode(a); y = decode(b); } catch (_) { return null; }
   if (x.rows === null || y.rows === null || x.width !== y.width || x.height !== y.height) return null;
-  let differing = 0;
+  let pixels = 0;
+  let maxDelta = 0;
   for (let r = 0; r < x.height; r++) {
     for (let c = 0; c < x.width; c++) {
       const pa = pixelAt(x, c, r);
       const pb = pixelAt(y, c, r);
-      if (!pa.every((v, i) => v === pb[i])) differing++;
+      let differs = false;
+      for (let i = 0; i < 4; i++) {
+        const d = Math.abs(pa[i] - pb[i]);
+        if (d > 0) differs = true;
+        if (d > maxDelta) maxDelta = d;
+      }
+      if (differs) pixels++;
     }
   }
-  return differing / (x.width * x.height);
+  return { pixels, maxDelta, total: x.width * x.height };
+}
+
+// The share (0..1) of pixels that differ between two images of the same size, or null (see measure).
+function differingShare(a, b) {
+  const m = measure(a, b);
+  return m === null ? null : m.pixels / m.total;
+}
+
+// The bounded comparison of the screenshot checks (UI-WEB-28): the images are equal when they have the same size,
+// every channel of every pixel differs by at most `channelTolerance` levels (an integer 0..255) and at most the
+// share `pixelTolerance` (0..1) of the pixels differ at all. Both 0 is the exact comparison of `same`. Returns
+// { equal, maxDelta, pixels }; the last two are null for a difference of size or an image that cannot be decoded,
+// which is a difference whatever the tolerance (two undecodable files are equal only as the same bytes).
+function compare(a, b, tolerance) {
+  const { channelTolerance, pixelTolerance } = tolerance || {};
+  if (!Number.isInteger(channelTolerance) || channelTolerance < 0 || channelTolerance > 255) {
+    throw new RangeError(`channelTolerance must be an integer from 0 to 255, got ${JSON.stringify(channelTolerance)}`);
+  }
+  if (typeof pixelTolerance !== 'number' || !(pixelTolerance >= 0 && pixelTolerance <= 1)) {
+    throw new RangeError(`pixelTolerance must be a number from 0 to 1, got ${JSON.stringify(pixelTolerance)}`);
+  }
+  const exact = channelTolerance === 0 && pixelTolerance === 0;
+  if (exact && same(a, b)) return { equal: true, maxDelta: 0, pixels: 0 };
+  const m = measure(a, b);
+  if (m === null) return { equal: same(a, b), maxDelta: null, pixels: null };
+  // Both tolerances 0: the exact rule (same) already said no, so a difference of encoding stays a difference.
+  const equal = !exact && m.maxDelta <= channelTolerance && m.pixels / m.total <= pixelTolerance;
+  return { equal, maxDelta: m.maxDelta, pixels: m.pixels };
+}
+
+// The one validation of the two tolerance keys of a layer's config (UI-WEB-3, UI-RN-3): returns the complaint for a
+// `value` that is not valid for `key` ('channelTolerance' or 'pixelTolerance'), or null. The message names the key.
+function toleranceKeyError(key, value) {
+  if (key === 'channelTolerance') {
+    return Number.isInteger(value) && value >= 0 && value <= 255 ? null : `config: key "channelTolerance" must be an integer from 0 to 255, got ${JSON.stringify(value)}`;
+  }
+  if (key === 'pixelTolerance') {
+    return typeof value === 'number' && value >= 0 && value <= 1 ? null : `config: key "pixelTolerance" must be a number from 0 to 1, got ${JSON.stringify(value)}`;
+  }
+  throw new RangeError(`not a tolerance key: ${key}`);
 }
 
 // The rectangle [left, left+width) x [top, top+height) of an image as a new PNG; the rectangle is cut to the
@@ -240,4 +289,4 @@ function crop(buf, left, top, width, height) {
   return encodeRgba(x1 - x0, y1 - y0, out);
 }
 
-module.exports = { PngError, decode, same, diff, encodeRgba, differingShare, crop };
+module.exports = { PngError, decode, same, diff, encodeRgba, differingShare, compare, toleranceKeyError, crop };

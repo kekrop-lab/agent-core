@@ -1,8 +1,8 @@
-### UI-RN-15 — A component has its stories in a file named after it, and a state story names the element and the state
+### UI-RN-15 — A palette element has its stories in a file named after it, and a state story names the element and the state
 - **kind:** req
 - **depends:** UI-LNK-4, UI-RN-43, UI-WEB-15, UI-WEB-18
 
-The stories of a component sit in `<stem>.stories.tsx` beside the component file, in the component story format, by the same rules as UI-WEB-15; the linkage scan skips such a file (UI-LNK-4).
+Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format, by the same rules as UI-WEB-15; the linkage scan skips such a file (UI-LNK-4).
 The story parameters `ds` and `state` mark a state story, and a component implementing an element must have one per state of the element's current spec, by the same rules as UI-WEB-18.
 A state story writes `ds` and `state` as string literals in one parameters object with no brace between them, so that both screenshot legs recognise it (UI-RN-43).
 
@@ -27,19 +27,19 @@ Nothing else styles a story: the components bring the style objects of the Desig
 The baselines lie in the `baselines` directory in the layout and under the ownership of UI-WEB-25: only the Designer's samples define a baseline, and a component is compared with it.
 `node .claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs` has no option that writes into the `baselines` directory, and its `compare` command refuses an `--out` inside it (exit 2); it writes the proposed baselines, the story images and the difference images to `--out`, as UI-WEB-26 says. The subdirectory `emulator` of the `baselines` directory is not part of this set: it holds the emulator baselines of UI-RN-41. A baseline from a local machine is never valid.
 
-### UI-RN-19 — The captured region is the first element tagged with the element ID, rendered deterministically and compared exactly
+### UI-RN-19 — The captured region is the first element tagged with the element ID, rendered deterministically and compared within a bounded tolerance
 - **kind:** req
 - **depends:** UI-RN-3, UI-RN-16, UI-WEB-27, UI-WEB-28
 
 The image of a sample or of a story is the bounding box of the first element in document order whose `data-testid` (the form `testID` takes in react-native-web) is `<ID>` or `<ID>@<version>`, cropped from a page rendered at the `viewport` size; a page without it is `NO-ROOT`.
-Rendering is made deterministic and two images are equal only when they have the same size and every pixel has the same value, by the same rules as UI-WEB-28, with fonts from files of the repository.
+Rendering is made deterministic and two images are equal as UI-WEB-28 defines it, with the bounds taken from the keys `channelTolerance` and `pixelTolerance` of `.claude/ui-react-native.json` (UI-RN-3), with fonts from files of the repository; both at 0 compare exactly. The `tolerance` key of the emulator leg is not one of them.
 
 ### UI-RN-20 — A run compares each sample with its baseline and each state story with the same baseline, and prints one finding per line
 - **kind:** req
 - **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-RN-21
 
-`compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29.
-The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`); a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+`compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
+The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -85,6 +85,28 @@ A finding of this run is a defect of the release and is handled by the existing 
 - **depends:** UI-RN-35, UI-WEB-35
 
 The image comes from the variable `UI_RN_IMAGE`, which a consumer sets in the project hook of the job; its default is the official Playwright image for the version recorded in UI-RN-35, with an exact tag and no `latest`. Both screenshot jobs use the same value, and a change of it makes baselines stale, as UI-WEB-35 says.
+
+### UI-RN-52 — Before any work, a screenshot job compares the Playwright version of its image with the one it installs
+- **kind:** req
+- **depends:** UI-RN-27, UI-RN-35, UI-RN-50, UI-WEB-49
+
+`ui-react-native-screenshots` and `ui-react-native-screenshots-release` run the preflight of UI-WEB-49 with the names of this layer. In the modes `mr` and `full` of `.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh` it runs first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
+The version of the job is the exact Playwright version the script installs (UI-RN-50), the one of the README table (UI-RN-35). The image reference is the value of the variable `CI_JOB_IMAGE`, or of `UI_RN_IMAGE` (UI-RN-27) when `CI_JOB_IMAGE` is not set; its tag is read by the rule of UI-WEB-49 and installs nothing.
+
+### UI-RN-53 — A version mismatch or an unreadable image tag fails the React Native job at once with one line, exit 2
+- **kind:** req
+- **depends:** UI-RN-52, UI-WEB-50
+
+The lines and the exit code are those of UI-WEB-50 with the prefix `ui-rn-screenshots:` in place of `ui-web-screenshots:`, and with nothing fetched, installed or built:
+`ui-rn-screenshots: Playwright image version <image-version> does not match playwright package version <package-version>; <variable> chose the image <image-reference>`
+`ui-rn-screenshots: no Playwright version can be read from the tag of the image <image-reference> chosen by <variable>; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`
+The `<variable>` is `CI_JOB_IMAGE` or `UI_RN_IMAGE`, whichever UI-RN-52 read the reference from. Equal versions let the job go on and print nothing.
+
+### UI-RN-54 — The tag parsing is one copy in `stack/ui`, which the web and the React Native scripts both call
+- **kind:** req
+- **depends:** UI-RN-52, UI-WEB-49
+
+The reading of the tag and the comparison of UI-WEB-49 are one shell file of the shared layer, `.claude/stack/ui/tooling/ui-playwright-preflight.sh`, which takes the message prefix, the version of the job and the names of the image variables in the order they are tried. `ui-web-screenshots-job.sh` calls it with `ui-web-screenshots`, its version, `CI_JOB_IMAGE` and `UI_WEB_IMAGE`; `ui-rn-screenshots-job.sh` calls it with `ui-rn-screenshots`, its version, `CI_JOB_IMAGE` and `UI_RN_IMAGE`. `stack/ui-react-native` requires `stack/ui` and not `stack/ui-web`, so the shared layer is the one place both can read it from. No script holds a second copy of the parsing.
 
 ### UI-RN-28 — The tokens and lint jobs run on every pipeline, are blocking, and install the recorded tool versions themselves
 - **kind:** req
@@ -132,7 +154,7 @@ The job publishes the proposed baselines, the story captures and the difference 
 - **kind:** req
 - **depends:** UI-RN-26, UI-RN-32, UI-RN-41, UI-WEB-30
 
-The findings are `MISSING-BASELINE <ID> <state>` (no emulator baseline yet, so the first run on a runner with the device reports every state), `STALE-BASELINE <ID> <state>` (the sample capture differs from the baseline), `MISMATCH <ID> <state>` (a story capture differs from it), `MISSING-STORY`, `NO-ROOT` and `FLOW-FAILED <flow>`, sorted and printed as UI-WEB-30 says, with exit 1.
+The findings are `MISSING-BASELINE <ID> <state>` (no emulator baseline yet, so the first run on a runner with the device reports every state), `STALE-BASELINE <ID> <state>` (the sample capture differs from the baseline), `MISMATCH <ID> <state>` (a story capture differs from it), `MISSING-STORY`, `NO-ROOT` and `FLOW-FAILED <flow>`, sorted and printed as UI-WEB-30 says, with exit 1; the `STALE-BASELINE` line stays `STALE-BASELINE <ID> <state>` and carries no ` max-delta=<D> pixels=<K>` suffix.
 A clean run prints `ui-rn-emulator: OK (<N> captures)` and exits 0. A finding is a defect of the release run; the react-native-web run of UI-RN-26 is judged independently.
 
 ### UI-RN-33 — The end-to-end flows are Maestro flows in the `e2e` directory
@@ -151,9 +173,9 @@ No environment variable selects either, and the jobs of the layer never pass the
 
 ### UI-RN-35 — The tool versions are exact, current stable, and recorded in one table of the layer's README
 - **kind:** req
-- **depends:** UI-WEB-22
+- **depends:** UI-WEB-22, UI-RNA-20
 
-The README table lists Node, ESLint, the TypeScript parser, Storybook, react-native-web, Playwright, pnpm, Yarn, Maestro, the Android system image and the CI image tags, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there, as UI-WEB-22 says.
+The README table lists Node, ESLint, the TypeScript parser, Storybook, react-native-web, Playwright, `@axe-core/playwright`, axe-core (UI-RNA-20), pnpm, Yarn, Maestro, the Android system image and the CI image tags, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there, as UI-WEB-22 says.
 Playwright and its browser build are paired: the CI image carries the browser build of the recorded Playwright version.
 The table also records the versions of the Android `emulator` and `platform-tools` packages, and the emulator job checks the installed ones against it: a different version fails the job with a message naming both, so the emulator build behind the emulator baselines never changes unseen.
 
@@ -166,10 +188,10 @@ That a design follows these guidelines is a review judgement and not a check.
 
 ### UI-RN-37 — An interactive element has a touch target of at least 44 points on iOS and 48 dp on Android
 - **kind:** info
-- **depends:** UI-RN-36
+- **depends:** UI-RN-36, UI-A11Y-2, UI-RNA-30
 
 The target is the area that reacts to a touch, which may exceed the drawn element by padding or a hit slop. A single value of 48 satisfies both platforms; the size is a token, never a literal in a style file.
-That the sizes are met is a review judgement and not a check.
+The size is a rule of the accessibility bar (UI-A11Y-2, UI-RNA-30), so a miss is a defect and not a matter of taste. That the sizes are met is a review judgement and not a check.
 
 ### UI-RN-38 — A screen respects the safe areas, which the Coder applies at run time
 - **kind:** info
@@ -180,10 +202,10 @@ That text and controls stay clear of the unsafe areas is a review judgement and 
 
 ### UI-RN-39 — An element is designed for the largest font scale of the operating system, the native counterpart of the pseudo-locale
 - **kind:** info
-- **depends:** UI-PSL-1, UI-RN-36
+- **depends:** UI-PSL-1, UI-RN-36, UI-A11Y-2, UI-RNA-30
 
 The Designer checks each text-bearing element at the default and at the largest font scale the operating system offers (Dynamic Type on iOS, font size on Android), so text growth wraps, scrolls or truncates by design and never clips or overlaps. A component does not switch font scaling off.
-The pseudo-locale of UI-PSL-1 covers the growth of translated text in the react-native-web views; font scaling covers the native platform, where it is a review judgement and not a check.
+The pseudo-locale of UI-PSL-1 covers the growth of translated text in the react-native-web views; font scaling covers the native platform, where it is a review judgement and not a check. It is also a rule of the accessibility bar (UI-A11Y-2, UI-RNA-30), so a miss is a defect.
 
 ### UI-RN-40 — The i18n checks of a React Native project are those of `stack/ui`, run on i18next JSON locales in the `namespaced` layout
 - **kind:** info

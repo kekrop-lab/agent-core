@@ -35,6 +35,7 @@
 #   VEN-STK-13 - check fails a test-file name in a fact, code spans included
 #   VEN-STK-14 - the fact-content failures have no ignore list, config switch or soft mode
 #   VEN-STK-15 - a file name is test-shaped when its stem matches one of four clauses
+#   UI-DSG-36 - with stack/ui selected, docs-facts check fails a repo-file asset inside the design or the palette directory
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -1956,10 +1957,82 @@ assert_eq "all three rules reported in one run" "3" "$(problem_count)"
 run accept I-F-1
 assert_rc "accept still works beside fact-content hits" 0
 
+# ---------------------------------------------------------------- UI-DSG-36: design-directory assets with stack/ui
+# With stack/ui in the `# layers:` line, a repo-file asset in the design or palette directory fails check,
+# naming the fact ID, the path and the fix; without stack/ui, or outside both directories, nothing is judged.
+uibase() { # layers-line asset-entry: the standard corpus, R-A-1 carrying the asset, then init
+  base
+  mkdir -p "$D/design/palette" "$D/mock/pal" "$D/docs/assets" "$D/designer"
+  for f in design/m.png design/palette/e.json Design/case.png mock/m.png mock/pal/e.json docs/assets/m.png designer/m.png; do
+    mkdir -p "$D/$(dirname "$f")"; printf 'X%s' "$f" > "$D/$f"
+  done
+  if [ -n "$1" ]; then printf '# layers: %s\nfiles:\n' "$1" > "$D/.claude/instructions.yml"; fi
+  write_a "assets: $2"
+  run init
+}
+UI_LAYERS='core,tooling,stack/docs,stack/ui'
+
+uibase "$UI_LAYERS" "design/m.png"
+assert_rc "ui asset: init still runs" 0
+expect_red "ui asset in the default design directory" "fact R-A-1: asset design/m.png"
+assert_contains "ui asset: names the fix" "fix: remove design/m.png from the assets of R-A-1"
+assert_contains "ui asset: names file and line" "docs/a.md:3:"
+write_a "assets: docs/assets/m.png"; run init
+expect_green "ui asset: removed from the fact (green)"
+
+uibase "$UI_LAYERS" "design/palette/e.json"
+expect_red "ui asset in the default palette directory" "fact R-A-1: asset design/palette/e.json"
+assert_contains "ui palette asset: names the fix" "fix: remove design/palette/e.json from the assets of R-A-1"
+
+uibase "$UI_LAYERS" "Design/case.png"
+expect_red "ui asset: directory compare is case-insensitive" "asset Design/case.png"
+
+uibase "$UI_LAYERS" "docs/assets/m.png, designer/m.png, $URL1"
+expect_green "ui asset: outside both directories, a sibling with the same prefix and a link are not judged"
+
+uibase "$UI_LAYERS" "mock/m.png"
+expect_green "ui asset: a directory that is not configured is not judged"
+printf '{ "designDir": "mock" }\n' > "$D/.claude/ui-design.json"
+expect_red "ui asset in a configured designDir" "fact R-A-1: asset mock/m.png"
+printf '{ "designDir": "mock/" }\n' > "$D/.claude/ui-design.json"
+expect_red "ui asset: designDir with a trailing slash" "asset mock/m.png"
+
+uibase "$UI_LAYERS" "mock/pal/e.json"
+printf '{ "palette": "mock/pal" }\n' > "$D/.claude/ui-linkage.json"
+expect_red "ui asset in a configured palette directory" "fact R-A-1: asset mock/pal/e.json"
+# the palette key of ui-linkage.json is the only one read; its other keys are not judged here
+printf '{ "palette": "mock/pal", "components": ["src"] }\n' > "$D/.claude/ui-linkage.json"
+expect_red "ui asset: other ui-linkage keys do not matter" "asset mock/pal/e.json"
+
+# config refused by the Designer write boundary: check fails naming the file and the key
+uibase "$UI_LAYERS" "docs/assets/m.png"
+expect_green "ui config: defaults"
+printf '{ "designDir": "." }\n' > "$D/.claude/ui-design.json"
+expect_red "ui config: designDir at the repo root" ".claude/ui-design.json: \"designDir\""
+printf '{ "bogus": 1 }\n' > "$D/.claude/ui-design.json"
+expect_red "ui config: unknown key" ".claude/ui-design.json: unknown key \"bogus\""
+printf '{ not json' > "$D/.claude/ui-design.json"
+expect_red "ui config: unreadable file" ".claude/ui-design.json: unreadable"
+rm "$D/.claude/ui-design.json"
+printf '{ "palette": 7 }\n' > "$D/.claude/ui-linkage.json"
+expect_red "ui config: palette of the wrong type" ".claude/ui-linkage.json: \"palette\""
+
+# no stack/ui: the same assets produce no finding, with the manifest absent, without the layer, or with a lookalike layer
+uibase "" "design/m.png, design/palette/e.json"
+expect_green "no manifest: design-directory assets are not judged"
+printf '{ "bogus": 1 }\n' > "$D/.claude/ui-design.json"
+expect_green "no manifest: a refused ui config is not read"
+uibase "core,tooling,stack/docs" "design/m.png, design/palette/e.json"
+expect_green "no stack/ui in the layers line: not judged"
+uibase "core,tooling,stack/docs,stack/ui-web" "design/m.png"
+expect_green "a layer that only starts with stack/ui is not stack/ui"
+printf '# layers: core, stack/ui ,stack/docs\n' > "$D/.claude/instructions.yml"
+expect_red "stack/ui found with whitespace around the entries" "asset design/m.png"
+
 # ---------------------------------------------------------------- report
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "FAILED: $FAIL_COUNT of $CASES assertions" >&2
   exit 1
 fi
-echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red, fact content (tracker references and dates outside code spans, test-shaped file names everywhere per the four stem clauses, no switch)"
+echo "OK: docs-facts.cjs - $CASES assertions: parser/structure/limit failure classes red then green, staleness table and the A->B->C chain, lock format, accept/init, coverage boundaries and whole-token matching, config overrides, impact before/after text, consistency scopes and packs, translate-plan/translate-apply, lock kind and kind staleness, toc/find/show search with caps, assets (design mockups): parse rules, repo files hashed and checked, changed asset and asset set stale with dependents and test references, links never stale, asset files never docs or tests, mention implies depends (missing entry red, unknown tokens and self mentions ignored), depends cycles allowed with one-hop staleness and terminating impact/accept/show --deps, self dependency still red, fact content (tracker references and dates outside code spans, test-shaped file names everywhere per the four stem clauses, no switch), design-directory assets refused with stack/ui (default and configured directories, refused config, no finding without stack/ui or outside)"

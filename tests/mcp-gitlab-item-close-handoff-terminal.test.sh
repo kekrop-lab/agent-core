@@ -283,6 +283,26 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
 
+  // A Task close reads the stack/ui selection at the project's default branch, so the project config
+  // must be loaded like the live server loads it; this stub serves no repository file, so the layer reads as off.
+  const configPath = path.join(workDir, 'mcp-gitlab-item-close-handoff-terminal-project-config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'kekrop-lab/agent-core/instructions',
+      projectId: PROJECT_ID,
+      defaultBranch: 'trunk',
+      labels: { repo: 'repo::agent-core' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = configPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
   const res = await itemClose.handler({ iid: 700 });
   assertTrue('close-succeeds', res.isError === false, textOf(res));
   assertTrue('item-actually-closed', items.get(700).state === 'closed', JSON.stringify(items.get(700)));

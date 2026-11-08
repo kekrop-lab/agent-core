@@ -124,6 +124,8 @@ cp "$REPO_ROOT/tooling/layer-roles.cjs" "$BASE_SRC/tooling/layer-roles.cjs"
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs"
 # policy.cjs also require()s tools/lib/facts-field.cjs at load (the Facts block format).
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/facts-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/facts-field.cjs"
+# And tools/lib/ui-elements-field.cjs (the UI-elements block format, required by facts-field.cjs).
+cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/ui-elements-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/ui-elements-field.cjs"
 # And tools/lib/requirements-field.cjs (the Issue requirement block format).
 cp "$REPO_ROOT/tooling/mcp-gitlab/tools/lib/requirements-field.cjs" "$BASE_SRC/tooling/mcp-gitlab/tools/lib/requirements-field.cjs"
 # And tools/lib/token-types.cjs (the token type table policy.cjs narrows DevOps by).

@@ -5,17 +5,18 @@ Nine conventions for an Angular web frontend. Each is one section with a stable 
 <!-- id: palette -->
 ## The palette apart
 
-Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`.
+Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
+The helpers of a group are the non-element code of that group alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element.
 
 <!-- id: unit-folder -->
 ## A folder per unit
 
-Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A component also has `<name>.stories.ts`; a directive or a pipe has no story. Tests sit next to the unit.
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element also has `<name>.stories.ts`, required for a palette element only; a feature component, a directive and a pipe have no story. Tests sit next to the unit.
 
 <!-- id: palette-size -->
 ## At most 5 files per palette folder
 
-At most 5 files per palette folder. More means splitting into subfolders. This is an instruction only, with no mechanical check.
+At most 5 files per palette folder. More means splitting into subfolders. The helper subfolder `src/ui/<group>/_support/` (see `palette`) is outside this count. The `angular-structure` job reports a folder over the count.
 For the rest of the code it is a wish, not a rule: a folder that has grown is split into subfolders by meaning.
 
 <!-- id: feature -->

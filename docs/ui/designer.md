@@ -78,9 +78,10 @@ A Task whose design work needs a new or changed fact is not a design Task: the f
 
 ### UI-DSG-12 — The files of a design Task are never fact assets
 - **kind:** info
-- **depends:** UI-DSG-11
+- **depends:** UI-DSG-11, UI-DSG-36
 
 A chore may change a fact file or an asset file of a fact only in a Tech-Writer commit. The mockup, the screenshots and the estimate are therefore not listed in the `assets` of any fact, so that the Designer commits them in its own commits.
+With `stack/ui` selected, `docs-facts check` enforces this for the design and the palette directory (UI-DSG-36).
 
 ### UI-DSG-13 — The design-first flow starts from requirements recorded as facts and ends at approval
 - **kind:** info
@@ -140,9 +141,10 @@ Every colour, size, spacing and font in a style is a design token; a raw value i
 
 ### UI-DSG-19 — The Designer designs for accessibility
 - **kind:** info
-- **depends:** UI-DSG-18
+- **depends:** UI-A11Y-2, UI-DSG-18
 
 Text and controls meet WCAG AA contrast in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it.
+The source of this bar is `stack/ui/accessibility.md` (UI-A11Y-2); the mockup is drawn to it.
 
 ### UI-DSG-20 — The Designer must render and view its own screenshots before it hands off
 - **kind:** info
@@ -218,10 +220,11 @@ It checks that every colour, size, spacing and font in a style is a design token
 
 ### UI-DSG-26 — The checklist checks the element tags, the estimate, the screen coverage and the version linkage
 - **kind:** req
-- **depends:** UI-MCK-5, UI-EST-1, UI-DSG-14, UI-LNK-2, UI-DSG-24
+- **depends:** UI-MCK-5, UI-EST-1, UI-DSG-14, UI-LNK-2, UI-LNK-27, UI-DSG-24
 
 The Reviewer checks that every mockup element that is an instance of a palette element carries `data-ds` (UI-MCK-5), and that the output of `ui-estimate.cjs` (UI-EST-1) for the mockup is committed in the design directory (UI-DSG-14) and is current: it was produced from the mockup as it stands in the diff.
 It checks that the mockup covers every screen fact the Task names, and that each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`, UI-LNK-2) in the merge request.
+The review accepts the `DEBT` lines (UI-LNK-27) that a version bump introduces: a component still declaring the older version is the expected catch-up work of a later Task, and the design merge request carries no code for it. Any other line of the check (`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`) is a finding.
 
 ### UI-DSG-27 — The checklist checks that baselines change only in the design Task and come from the CI artifact
 - **kind:** req
@@ -237,13 +240,22 @@ Each checklist item that fails is reported as an inline finding of the merge req
 
 ### UI-DSG-29 — The checklist checks the accessibility rules of the mockup as UI-DSG-19 states them
 - **kind:** req
-- **depends:** UI-DSG-19, UI-DSG-24, UI-DSG-25
+- **depends:** UI-A11Y-2, UI-DSG-19, UI-DSG-24, UI-DSG-25
 
 The Reviewer checks each rule of UI-DSG-19 on the mockup as stated there, not in one state or one palette only: contrast meets WCAG AA in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it.
 The states are those of the state matrix checked by UI-DSG-25, so a state missing from the matrix is also a state not checked here. A rule that fails in any state or palette is a failed item.
+The bar the rules come from is `stack/ui/accessibility.md` (UI-A11Y-2).
 
 ### UI-DSG-35 — The write-boundary project root is the top of the role's own git working tree, found from the payload cwd
 - **kind:** req
 - **depends:** UI-DSG-5
 
 The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and `.claude/ui-design.json` is read from that same root: a target in another checkout (the main checkout, for a Designer dispatched into a worktree) is outside the boundary and denied.
+
+### UI-DSG-36 — With `stack/ui` selected, `docs-facts check` fails a repo-file asset inside the design or the palette directory
+- **kind:** req
+- **depends:** UI-DSG-5, UI-DSG-6, UI-DSG-12, UI-LNK-1, VEN-ROLE-14
+
+`stack/ui` is selected when the `# layers:` line of `.claude/instructions.yml` lists `stack/ui`; a missing file or line means not selected, and then the rule is off and `check` behaves as before.
+The two directories are `designDir` of `.claude/ui-design.json` (default `design`) and `palette` of `.claude/ui-linkage.json` (default `design/palette`); an absent file means the default, and a config that UI-DSG-5 refuses makes `check` fail with a message naming the file and the key.
+A repo-file asset of any fact (a URL is not judged) whose path equals one of the two directories or lies below it, compared on `/`-separated paths and case-insensitively, is an error. It names the fact ID, the asset path and the fix: remove that asset from the fact.

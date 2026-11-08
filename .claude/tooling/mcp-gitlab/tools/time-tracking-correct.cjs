@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.21.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
 /*
  * tools/time-tracking-correct.cjs — `time_tracking_correct` (agent-core Task
  * #675, child of Issue #671, Ask item 2). The write counterpart of

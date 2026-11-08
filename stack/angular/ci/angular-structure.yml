@@ -1,0 +1,21 @@
+# angular-structure — this layer's blocking CI check of the project structure of structure.md and of the inline
+# disable ban of invariants.md#linter that the ESLint config cannot report (facts UI-ANG-42 to UI-ANG-49): a unit
+# without its own folder or its test, a palette folder over 5 files, a feature without `index.ts` or with a
+# misplaced component, a public component without its description, a style in a feature component, and an inline
+# disable naming the ban rule or a boundaries rule. Runs the vendored checker over `src` on every pipeline,
+# merge-request and default branch alike: no rules: filter, no report-only mode, like ui-linkage-check.
+#
+# The checker reads only files already in the repository and installs nothing, so the job needs nothing but Node:
+# the pinned official `node:26-alpine` image. A project whose source directory is not `src`, or that needs another
+# image, sets it in the `.angular-structure-project` hook (extends order: defaults first, hook last, so a value set
+# in the hook wins; a key set in the job itself would win over both, which is why image and script sit in the
+# defaults). `interruptible: true` because the job only reads and reports.
+.angular-structure-defaults:
+  image: node:26-alpine
+  script:
+    - node .claude/stack/angular/tooling/angular-structure.mjs src
+
+angular-structure:
+  extends: [.angular-structure-defaults, .angular-structure-project]
+  stage: verify
+  interruptible: true

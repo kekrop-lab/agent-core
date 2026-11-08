@@ -159,7 +159,7 @@
     "rules": "mr-tag-or-release-branch",
     "command": [
       "apk add --no-cache bash coreutils >/dev/null",
-      "npm install --no-save --no-audit --no-fund eslint@10.14.0 eslint-plugin-boundaries@7.4.2 typescript-eslint@8.72.1 typescript@6.0.3",
+      "npm install --no-save --no-audit --no-fund eslint@10.14.0 eslint-plugin-boundaries@7.4.2 @eslint-community/eslint-plugin-eslint-comments@4.8.1 typescript-eslint@8.72.1 typescript@6.0.3",
       "bash scripts/ci-run-test-group.sh tests-eslint scripts/ci-test-groups/eslint.list"
     ],
     "successSignature": null
@@ -182,7 +182,7 @@
     "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "npm install --no-save --no-audit --no-fund playwright@1.64.1",
+      "npm install --no-save --no-audit --no-fund playwright@1.64.1 @axe-core/playwright@4.14.0 axe-core@4.14.0",
       "bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list"
     ],
     "successSignature": null

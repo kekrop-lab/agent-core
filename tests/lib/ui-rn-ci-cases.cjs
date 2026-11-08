@@ -28,7 +28,7 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, pnpm, Yarn, Maestro, the Android system image and both CI images', 'Android emulator|Android platform-tools|Android system image|CI image|ESLint|Emulator CI image|Maestro|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|pnpm|react-native-web', Object.keys(table).sort().join('|'));
+eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn, Maestro, the Android system image and both CI images', '@axe-core/playwright|Android emulator|Android platform-tools|Android system image|CI image|ESLint|Emulator CI image|Maestro|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|axe-core|pnpm|react-native-web', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn', 'Maestro', 'Android emulator', 'Android platform-tools']) {
   check(`UI-RN-35 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
@@ -54,7 +54,7 @@ check('UI-RN-35 the install commands of the README repeat the table', readme.inc
 }
 
 // ---- UI-RN-28: the fragments -------------------------------------------------------------------------------
-eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-emulator.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-emulator.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-rn-tokens');
   eq('UI-RN-28 the tokens fragment defines the job and its defaults', '.ui-react-native-tokens-defaults ui-react-native-tokens', Object.keys(tokens).sort().join(' '));
@@ -131,10 +131,10 @@ function releaseRules(label, job) {
   check('UI-RN-47 the repository CI has the job tests-playwright', job !== null);
   const body = job ? job[1] : '';
   check('UI-RN-47 it runs in the Playwright image of the README table', body.includes(`image: ${table['CI image']}\n`), body);
-  check('UI-RN-47 it installs the Playwright version of the README table into its workspace', body.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright}\n`));
+  check('UI-RN-47 it installs the Playwright version of the README table into its workspace', body.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright}\n`) || body.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright} `));
   check('UI-RN-47 and makes a missing browser a failure, not a skip', /UI_RN_RENDERER_REQUIRE_BROWSER: "1"/.test(body));
   check('UI-RN-47 merge requests only, like the other test groups', /merge_request_event/.test(body));
-  eq('UI-RN-47 its list holds the renderer test and nothing else', 'sh tests/ui-rn-renderer.test.sh', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
+  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
   check('UI-RN-47 no other test list runs it (it is CI-only in its own job)', ['core', 'coreutils', 'curl', 'alpine', 'maven'].every((g) => !fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', `${g}.list`), 'utf8').includes('ui-rn-renderer')));
   const real = fs.readFileSync(path.join(fx.repo, 'tests', 'lib', 'ui-rn-renderer-cases.cjs'), 'utf8').replace(/^\/\/.*$/gm, '');
   check('UI-RN-47 the renderer cases use no fake of Playwright', !/fake-playwright|fake-rn-renderer|fake-renderer/.test(real));
@@ -170,9 +170,9 @@ function releaseRules(label, job) {
   const jobs = {};
   for (const f of fs.readdirSync(path.join(LAYER, 'ci'))) Object.assign(jobs, fragment(f.replace(/\.yml$/, '')));
   const names = Object.keys(jobs).filter((n) => !n.startsWith('.')).sort();
-  eq('UI-RN-28 the layer defines exactly five jobs', 'ui-react-native-emulator-release ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
-  eq('UI-RN-29 UI-RN-26 only the two release jobs run on the release checkpoint', 'ui-react-native-emulator-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
-  eq('UI-RN-25 only the screenshot job runs on a merge request', 'ui-react-native-screenshots', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).join(' '));
+  eq('UI-RN-28 UI-RNA-6 the layer defines exactly seven jobs', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
+  eq('UI-RN-29 UI-RN-26 only the three release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
+  eq('UI-RN-25 only the screenshot and the accessibility job run on a merge request', 'ui-react-native-a11y ui-react-native-screenshots', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).join(' '));
   check('UI-RN-28 every job of the layer extends its own .<job>-project hook last', names.every((n) => jobs[n].extends[jobs[n].extends.length - 1] === `.${n}-project`));
   check('UI-RN-28 every job namespaced ui-react-native- (VEN-SEAM-9, the layer basename)', names.every((n) => n.startsWith('ui-react-native-')));
 }
@@ -208,12 +208,16 @@ function jobProject() {
 function job(root, mode, env) {
   const log = path.join(root, 'stub.log');
   fs.rmSync(log, { force: true });
-  const bin = stubs(path.join(root, '..'));
+  // Its own directory: a stub in the shared <tmp>/bin from another test must not reach this job.
+  const bin = stubs(tmp('ui-rn-ci-stubs'));
   const r = cp.spawnSync('sh', ['.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh'].concat(mode === null ? [] : [mode]), {
     cwd: root, encoding: 'utf8',
     env: Object.assign({}, process.env, {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, UI_WEB_FAKE_LOG: path.join(root, 'fake.log'),
       UI_RN_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
+      // The preflight (UI-RN-52) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host
+      // running this test must not leak in.
+      UI_RN_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
@@ -289,6 +293,68 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   check('UI-RN-25 a target branch origin does not have fails the job', job(root, 'mr', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'nope' }).status !== 0);
   eq('UI-RN-25 no mode is a usage error', 2, job(root, null).status);
   eq('UI-RN-25 an unknown mode is a usage error', 2, job(root, 'both').status);
+}
+
+// ---- UI-RN-52, UI-RN-53, UI-RN-54: the Playwright image/package version preflight ------------------------------------------
+{
+  const { root } = jobProject();
+  const MISMATCH = (img, v, variable = 'UI_RN_IMAGE') => `ui-rn-screenshots: Playwright image version ${v} does not match playwright package version ${table.Playwright}; ${variable} chose the image ${img}`;
+  const UNREADABLE = (img, variable = 'UI_RN_IMAGE') => `ui-rn-screenshots: no Playwright version can be read from the tag of the image ${img} chosen by ${variable}; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`;
+  const pre = (env) => job(root, 'preflight', env);
+  const other = 'mcr.microsoft.com/playwright:v1.0.0-noble';
+  const m = pre({ UI_RN_IMAGE: other });
+  eq('UI-RN-53 a mismatch exits 2', 2, m.status);
+  eq('UI-RN-53 a mismatch writes exactly the one line naming both versions and the image', MISMATCH(other, '1.0.0'), m.stderr.trim());
+  eq('UI-RN-53 a mismatch prints nothing on standard output', '', m.stdout);
+  const eqv = pre({});
+  eq('UI-RN-52 equal versions pass the preflight (exit)', 0, eqv.status);
+  eq('UI-RN-53 equal versions print nothing', '', eqv.stdout + eqv.stderr);
+  eq('UI-RN-52 the preflight mode installs nothing', '', eqv.calls);
+  eq('UI-RN-52 a tag v<X.Y.Z>-<suffix> is parsed (equal passes)', 0, pre({ UI_RN_IMAGE: `mcr.microsoft.com/playwright:v${table.Playwright}-jammy` }).status);
+  const suffixedBad = 'mcr.microsoft.com/playwright:v1.2.3-jammy';
+  eq('UI-RN-52 the suffix is not part of the version', MISMATCH(suffixedBad, '1.2.3'), pre({ UI_RN_IMAGE: suffixedBad }).stderr.trim());
+  eq('UI-RN-52 a registry port is not read as a tag', 0, pre({ UI_RN_IMAGE: `registry.example:5000/pw/playwright:v${table.Playwright}-noble` }).status);
+  for (const bad of ['mcr.microsoft.com/playwright:latest', 'mcr.microsoft.com/playwright@sha256:' + 'a'.repeat(64), 'mcr.microsoft.com/playwright', 'mcr.microsoft.com/playwright:1.64.1', 'mcr.microsoft.com/playwright:v1.64', 'mcr.microsoft.com/playwright:v1.64.1.2-noble', '']) {
+    const r = pre({ UI_RN_IMAGE: bad });
+    eq(`UI-RN-53 the unreadable image '${bad}' exits 2`, 2, r.status);
+    eq(`UI-RN-53 the unreadable image '${bad}' writes the unreadable-tag line`, UNREADABLE(bad), r.stderr.trim());
+  }
+  // CI_JOB_IMAGE wins; UI_RN_IMAGE is the fallback only when it is not set.
+  eq('UI-RN-52 UI-RN-53 CI_JOB_IMAGE is read before UI_RN_IMAGE, and the line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: other, UI_RN_IMAGE: table['CI image'] }).stderr.trim());
+  eq('UI-RN-53 the unreadable-tag line names CI_JOB_IMAGE when it was read', UNREADABLE('x/playwright:latest', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: 'x/playwright:latest' }).stderr.trim());
+  eq('UI-RN-52 with CI_JOB_IMAGE unset the preflight falls back to UI_RN_IMAGE', MISMATCH(other, '1.0.0'), pre({ CI_JOB_IMAGE: '', UI_RN_IMAGE: other }).stderr.trim());
+  // Both modes run it first: nothing is fetched, selected, installed or built after a refusal.
+  for (const mode of ['mr', 'full']) {
+    const r = job(root, mode, { UI_RN_IMAGE: other });
+    eq(`UI-RN-52 the ${mode} mode refuses a mismatch (exit)`, 2, r.status);
+    eq(`UI-RN-53 the ${mode} mode writes the mismatch line and nothing else`, MISMATCH(other, '1.0.0'), r.stderr.trim());
+    eq(`UI-RN-53 the ${mode} mode prints nothing on standard output after a refusal`, '', r.stdout);
+    eq(`UI-RN-52 the ${mode} mode installs and builds nothing after a refusal`, '', r.calls);
+    eq(`UI-RN-52 the ${mode} mode creates no artifact directory after a refusal`, false, fs.existsSync(path.join(root, 'ui-rn-screenshots')));
+    eq(`UI-RN-52 the ${mode} mode writes no sample stories after a refusal`, false, fs.existsSync(path.join(root, '.ui-rn-samples')));
+    const u = job(root, mode, { UI_RN_IMAGE: 'x/playwright:latest' });
+    eq(`UI-RN-53 the ${mode} mode refuses an unreadable tag (exit)`, 2, u.status);
+    eq(`UI-RN-53 the ${mode} mode writes the unreadable-tag line`, UNREADABLE('x/playwright:latest'), u.stderr.trim());
+  }
+  eq('UI-RN-52 the mr preflight runs before the target branch is looked at', 2, job(root, 'mr', { UI_RN_IMAGE: other, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
+  // A matching tag proceeds: the full run goes past the preflight into the install.
+  check('UI-RN-52 a matching tag lets the full mode go on to the install', job(root, 'full').calls.startsWith(NPM_CI));
+  check('UI-RN-52 the usage line names the preflight mode', job(root, null).stderr.includes('preflight'));
+  // UI-RN-54: one copy of the parsing, in stack/ui; the web and the React Native scripts both call it.
+  const shared = path.join(fx.repo, 'stack/ui/tooling/ui-playwright-preflight.sh');
+  check('UI-RN-54 the shared script exists in stack/ui', fs.existsSync(shared));
+  const strip = (f) => fs.readFileSync(f, 'utf8').replace(/^\s*#.*$/gm, '');
+  const rnCode = strip(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'));
+  const webCode = strip(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'));
+  check('UI-RN-54 the React Native script calls it with its prefix, version and variables', rnCode.includes('.claude/stack/ui/tooling/ui-playwright-preflight.sh ui-rn-screenshots "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_RN_IMAGE'));
+  check('UI-RN-54 the web script calls it with its prefix, version and variables', webCode.includes('.claude/stack/ui/tooling/ui-playwright-preflight.sh ui-web-screenshots "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_WEB_IMAGE'));
+  check('UI-RN-54 neither job script holds a second copy of the tag parsing', !(rnCode + webCode).includes('%%[@]*') && !(rnCode + webCode).includes('does not match playwright package version'));
+  check('UI-RN-54 the React Native script reads the shared script from stack/ui, never from stack/ui-web', !rnCode.includes('stack/ui-web'));
+  check('UI-RN-54 the shared script holds the parsing', fs.readFileSync(shared, 'utf8').includes('%%[@]*'));
+  const bare = cp.spawnSync('sh', [shared, 'p'], { encoding: 'utf8' });
+  eq('UI-RN-54 the shared script without its arguments is a usage error', 2, bare.status);
+  const direct = cp.spawnSync('sh', [shared, 'pfx', '1.2.3', 'A_IMG', 'B_IMG'], { encoding: 'utf8', env: Object.assign({}, process.env, { A_IMG: '', B_IMG: 'r/p:v9.9.9' }) });
+  eq('UI-RN-54 the shared script takes the prefix, version and variable names it is given', 'pfx: Playwright image version 9.9.9 does not match playwright package version 1.2.3; B_IMG chose the image r/p:v9.9.9', direct.stderr.trim());
 }
 
 // ---- UI-RN-48, UI-RN-49, UI-RN-50: the install step alone, with stand-ins for npm, pnpm and yarn ----------------------

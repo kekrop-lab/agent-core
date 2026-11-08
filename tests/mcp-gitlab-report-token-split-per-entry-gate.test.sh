@@ -419,6 +419,26 @@ async function main() {
   process.env.MCP_GITLAB_ROLE = ROLE;
   process.env.MCP_GITLAB_SECRETS_DIR = secretsDir;
 
+  // A Task close reads the stack/ui selection at the project's default branch, so the project config
+  // must be loaded like the live server loads it; this stub serves no repository file, so the layer reads as off.
+  const configPath = path.join(workDir, 'mcp-gitlab-report-token-split-per-entry-gate-project-config.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      schema: 'kekrop-mcp-gitlab-config/1',
+      host: 'http://example.invalid',
+      projectPath: 'kekrop-lab/agent-core/instructions',
+      projectId: PROJECT_ID,
+      defaultBranch: 'trunk',
+      labels: { repo: 'repo::agent-core' },
+      roles: {},
+      naming: {},
+    }),
+    'utf8',
+  );
+  process.env.MCP_GITLAB_PROJECT_CONFIG = configPath;
+  require(path.join(toolsDir, '..', 'context.cjs')).loadAndCacheProjectConfig();
+
   const itemClose = loadTool('item-close.cjs');
 
   // ===== Case 4: item_close refuses the #509-shaped Task, naming the seq =

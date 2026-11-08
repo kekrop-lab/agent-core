@@ -69,7 +69,7 @@ A component declares the element version it implements with the text `implements
 
 * The same text works in a TypeScript/Angular file and in a React Native file. The class keyword `implements` in code never matches, because a line outside a comment is not read.
 * One file may carry several declarations, one per line; each is judged on its own.
-* The version is the text after `@` up to the next whitespace, without trailing sentence or comment punctuation (`.` `,` `;` `:` `)` `]` `}` `>` quotes and `*/`), compared as written. Any spelling other than the element's plain integer (`@3.1`, `@03`, `@3x`, `@3.x`, `@3_`) is never read as a shorter number: it is a STALE finding, or an UNKNOWN one when the element does not exist.
+* The version is the text after `@` up to the next whitespace, without trailing sentence or comment punctuation (`.` `,` `;` `:` `)` `]` `}` `>` quotes and `*/`), compared as written. Any spelling other than a plain integer (`@3.1`, `@03`, `@3x`, `@3.x`, `@3_`) is never read as a shorter number: it is a STALE finding, or an UNKNOWN one when the element does not exist. A plain integer is ordered against the element's version: an older one is a DEBT line, a newer one a NEWER finding.
 * A comment that reads like a declaration but is not one (a space before `@`, a lowercase ID, no version) is a NEAR-MISS finding that fails the check; it never makes its file a component, and `map` ignores it.
 * A component is a `.ts`, `.tsx`, `.js` or `.jsx` file with at least one declaration under a `components` directory. `node_modules` and files named `*.spec.*`, `*.test.*` or `*.stories.*` are skipped. A component is identified by its repo-root-relative path.
 
@@ -80,15 +80,17 @@ A component declares the element version it implements with the text `implements
 
 | line | when |
 |---|---|
-| `STALE <component>: <ID>@<declared> declared, current version is <current>` | the declared version differs from the element's version, older or newer |
+| `DEBT <component>: <ID>@<declared> declared, current version is <current>` | the declared version is a plain integer below the element's version; not a failure, on every branch |
+| `NEWER <component>: <ID>@<declared> declared, current version is <current>` | the declared version is a plain integer above the element's version |
+| `STALE <component>: <ID>@<declared> declared, current version is <current>` | the declared version is not a plain integer (`3.1`, `03`), so it cannot be ordered against the element's version |
 | `UNKNOWN <component>: <ID>@<declared> names no palette element` | the palette has no such element |
 | `UNIMPLEMENTED <ID>: no component declares it` | only with `requireAllImplemented`; no component declares the element at any version |
 | `MALFORMED <path>: <reason>` | a `*.json` in the palette directory is not valid JSON, breaks this format or points at a missing file |
 | `NEAR-MISS <path>:<line>: <text>` | a comment line has `implements` (any letter case) followed by a `ds-` operand but no valid declaration, e.g. `implements DS-A @3`, `implements ds-a@3`, `implements DS-A` |
 
 * A declaration naming a malformed element gets no STALE or UNKNOWN line; the MALFORMED line is its only report.
-* A clean tree prints `ui-linkage: OK (<E> elements, <C> components)` and exits 0. An absent palette directory is an empty palette.
-* Exit codes: 0 success; 1 findings; 2 usage error (unknown command or option, bad config).
+* A tree with no finding prints `ui-linkage: OK (<E> elements, <C> components)` as its last line and exits 0; DEBT lines, if any, come first, sorted with the rest. Any finding means exit 1 and no OK line. An absent palette directory is an empty palette.
+* Exit codes: 0 success (DEBT lines do not count as findings); 1 findings; 2 usage error (unknown command or option, bad config).
 * The CI job `ui-linkage-check` (`.claude/stack/ui/ci/ui-linkage.yml`) runs `check` on every pipeline and is blocking.
 
 <!-- id: map -->
@@ -125,4 +127,4 @@ A component declares the element version it implements with the text `implements
 * `components`: one entry per component, keyed by its path; `implements` lists every declared element, an unknown one included, with the declared version.
 * `composes` lists the components that the declaring file reaches by imports in `import ... from`, `export ... from`, `import "<specifier>"` (side effect), `require()` or a dynamic `import()`, type-only imports included. A relative specifier is resolved as written, then with each of `.ts`, `.tsx`, `.js`, `.jsx` appended, then as a directory `index` with each; a `.js`, `.jsx`, `.mjs` or `.cjs` spelling whose literal path is no file also tries the same stem with `.ts`, then `.tsx`, first. Any other specifier is resolved through the tsconfig `baseUrl` and `paths` (one `*` at most; an exact key before any pattern, else the longest matching prefix; targets in the order written; when no key matches or its targets all fail, `baseUrl` is tried next; a backslash in `baseUrl`, a target or an `extends` value is read as `/`; the nearest `extends` that sets a key wins and `paths` is replaced whole). **A package specifier that no tsconfig mapping resolves (a package name, a workspace package, an undeclared alias) is never followed**: a component reached only that way is not in `composes`, so a project that composes components through such specifiers must select with `--full`. A resolved file that declares an element is listed and the walk stops there; a resolved file without a declaration (a barrel, wrapper or helper, also a scan-skipped one or one outside the component directories) is followed through its own imports; cycles end the walk and a file reaching itself is ignored. Import-like text inside a comment counts too, so an extra edge only widens the set. When a file declares the same element more than once, `implements` keeps the first declaration in file order.
 * The consumer of the map computes the transitive closure over the `composes` edges.
-* `map` judges nothing: stale and unknown declarations do not change its exit code. A malformed spec makes it print the MALFORMED lines, no JSON, and exit 1.
+* `map` judges nothing: stale, older, newer and unknown declarations do not change its exit code. A malformed spec makes it print the MALFORMED lines, no JSON, and exit 1.

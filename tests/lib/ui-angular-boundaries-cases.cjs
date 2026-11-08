@@ -1,5 +1,5 @@
 'use strict';
-// Cases of tests/ui-angular-boundaries.test.sh (agent-core Task #991; facts UI-ANG-5, UI-ANG-26..30).
+// Cases of tests/ui-angular-boundaries.test.sh (agent-core Task #991; facts UI-ANG-5, UI-ANG-26..30, UI-ANG-32..35).
 //
 //   A - the shipped files and the versions: the README table holds eslint and eslint-plugin-boundaries each at one
 //       exact version, the install command and the wiring line repeat it, and the CI job tests-eslint installs the
@@ -39,21 +39,23 @@ const table = {};
 for (const m of readme.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) table[m[1]] = m[2];
 const ESLINT = table.eslint;
 const PLUGIN = table['eslint-plugin-boundaries'];
+const COMMENTS = table['@eslint-community/eslint-plugin-eslint-comments'];
 const TSESLINT = table['typescript-eslint (test-only)'];
 const TYPESCRIPT = table['typescript (test-only)'];
 check('UI-ANG-30 the README table holds eslint at one exact version', /^\d+\.\d+\.\d+$/.test(ESLINT ?? ''), ESLINT);
 check('UI-ANG-30 the README table holds eslint-plugin-boundaries at one exact version', /^\d+\.\d+\.\d+$/.test(PLUGIN ?? ''), PLUGIN);
+check('UI-ANG-30 the README table holds @eslint-community/eslint-plugin-eslint-comments at one exact version', /^\d+\.\d+\.\d+$/.test(COMMENTS ?? ''), COMMENTS);
 check('UI-ANG-30 the README table holds the TypeScript parser and TypeScript the fixtures are parsed with at exact versions', /^\d+\.\d+\.\d+$/.test(TSESLINT ?? '') && /^\d+\.\d+\.\d+$/.test(TYPESCRIPT ?? ''), `${TSESLINT} ${TYPESCRIPT}`);
-check('UI-ANG-30 the README states the install command with the table versions', readme.includes(`npm install --save-dev eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN}`));
+check('UI-ANG-30 the README states the install command with the table versions', readme.includes(`npm install --save-dev eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN} @eslint-community/eslint-plugin-eslint-comments@${COMMENTS}`));
 check('UI-ANG-30 the README states the wiring through the vendored path', readme.includes('.claude/stack/angular/tooling/eslint.boundaries.mjs'));
-check('UI-ANG-30 the README names each version only in the table and the install command', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => [ESLINT, PLUGIN, TSESLINT, TYPESCRIPT].includes(v)));
+check('UI-ANG-30 the README names each version only in the table and the install command', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => Object.values(table).includes(v)));
 
 const ci = read('.gitlab-ci.yml');
 const job = /^tests-eslint:\n([\s\S]*?)(?=^\S)/m.exec(ci);
 check('UI-ANG-5 the repository CI has the job tests-eslint', job !== null);
 if (job !== null) {
   const body = job[1];
-  check('UI-ANG-30 the job installs the eslint, plugin and TypeScript parser versions of the README table', body.includes(`npm install --no-save --no-audit --no-fund eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN} typescript-eslint@${TSESLINT} typescript@${TYPESCRIPT}\n`));
+  check('UI-ANG-30 the job installs the eslint, plugin and TypeScript parser versions of the README table', body.includes(`npm install --no-save --no-audit --no-fund eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN} @eslint-community/eslint-plugin-eslint-comments@${COMMENTS} typescript-eslint@${TSESLINT} typescript@${TYPESCRIPT}\n`));
   check('UI-ANG-5 the job turns a missing package into a failure', body.includes('UI_ANGULAR_LINT_REQUIRE: "1"'));
   check('UI-ANG-5 the job runs the group list tests-eslint', body.includes('scripts/ci-test-groups/eslint.list'));
 }
@@ -66,6 +68,7 @@ async function main() {
     // A bare import resolves from this file upward, i.e. to node_modules at the repository root.
     ({ ESLint } = await import('eslint'));
     await import('eslint-plugin-boundaries');
+    await import('@eslint-community/eslint-plugin-eslint-comments');
     tseslint = (await import('typescript-eslint')).default;
   } catch (error) {
     if (process.env.UI_ANGULAR_LINT_REQUIRE === '1') {
@@ -256,6 +259,75 @@ async function main() {
       ['lib/shell/ok-all.ts', 'lib/pages/a/index.ts', null],
       ['lib/pages/a/ok-down.ts', 'lib/domain/model.ts', null],
     ]);
+
+    // UI-ANG-34, UI-ANG-35: an inline disable that names or covers a boundaries rule is reported by the config as
+    // `@eslint-community/eslint-comments/no-restricted-disable`, with the file, the line and the silenced rule; a blanket
+    // disable is reported too; a disable of an unrelated rule is not. Each fixture is a core file importing a ui file
+    // (a real layer-direction violation) under one disable form.
+    {
+      const BAN = '@eslint-community/eslint-comments/no-restricted-disable';
+      const imp = "import { x } from '../ui/kit/button/button';";
+      const violating = `${imp}\nexport const y = x;\n`;
+      // [form, file text, rule the message must name ('*' = a blanket disable, null = nothing reported), line of the directive]
+      const forms = [
+        ['line', `${imp} // eslint-disable-line boundaries/dependencies\nexport const y = x;\n`, 'boundaries/dependencies', 1],
+        ['next-line', `// eslint-disable-next-line boundaries/dependencies\n${violating}`, 'boundaries/dependencies', 1],
+        ['block', `/* eslint-disable boundaries/dependencies */\n${violating}`, 'boundaries/dependencies', 1],
+        ['block-next-line', `/* eslint-disable-next-line boundaries/dependencies */\n${violating}`, 'boundaries/dependencies', 1],
+        ['cycle', `// eslint-disable-next-line angular-boundaries/no-cycle\n${violating}`, 'angular-boundaries/no-cycle', 1],
+        ['angular-name', `/* eslint-disable angular-boundaries/layer-direction */\n${violating}`, 'angular-boundaries/layer-direction', 1],
+        ['mixed-list', `/* eslint-disable no-console, boundaries/dependencies */\n${violating}`, 'boundaries/dependencies', 1],
+        ['blanket', `/* eslint-disable */\n${violating}`, '*', 1],
+        ['blanket-next-line', `// eslint-disable-next-line\n${violating}`, '*', 1],
+        ['blanket-line', `${imp} // eslint-disable-line\nexport const y = x;\n`, '*', 1],
+        // UI-ANG-35: the -next-line form is reported even when it names the ban rule itself.
+        ['ban-next-line', `// eslint-disable-next-line ${BAN}, boundaries/dependencies\n${violating}`, 'boundaries/dependencies', 1],
+        // The known gap (UI-ANG-33): a block disable or an eslint-disable-line naming the ban rule disables the reporting rule itself, so nothing is reported.
+        // Pinned as unreported so that a plugin change that closes the gap is noticed. The gap is the config's alone:
+        // the structure checker reports these forms (tests/ui-angular-structure.test.sh, UI-ANG-48).
+        ['gap-block-with', `/* eslint-disable ${BAN}, boundaries/dependencies */\n${violating}`, 'gap', 1],
+        ['gap-block-before', `/* eslint-disable ${BAN} */\n/* eslint-disable boundaries/dependencies */\n${violating}`, 'gap', 1],
+        ['gap-line', `${imp} // eslint-disable-line ${BAN}, boundaries/dependencies\nexport const y = x;\n`, 'gap', 1],
+        ['unrelated', `// eslint-disable-next-line no-console\n${violating}`, null, 0],
+        ['unrelated-block', '/* eslint-disable no-console */\nexport const y = 1;\n', null, 0],
+      ];
+      const project = path.join(scratch, 'disables');
+      const files = {};
+      fs.mkdirSync(path.join(project, 'src/core'), { recursive: true });
+      for (const [name, text] of forms) {
+        files[name] = `src/core/d-${name}.ts`;
+        fs.writeFileSync(path.join(project, files[name]), text);
+      }
+      fs.mkdirSync(path.join(project, 'src/ui/kit/button'), { recursive: true });
+      fs.writeFileSync(path.join(project, 'src/ui/kit/button/button.ts'), 'export const x = 1;\n');
+      process.chdir(project);
+      const eslint = new ESLint({ cwd: project, overrideConfigFile: true, overrideConfig: [{ files: ['**/*.ts'], languageOptions: { parser: tseslint.parser }, linterOptions: { reportUnusedDisableDirectives: 'off' } }, ...angularBoundaries({})] });
+      const results = await eslint.lintFiles(['**/*.ts']);
+      process.chdir(scratch);
+      const byFile = new Map(results.map((r) => [path.relative(project, r.filePath).replaceAll('\\', '/'), r.messages]));
+      const RULE_ID = '@eslint-community/eslint-comments/no-restricted-disable';
+      for (const [name, , rule, line] of forms) {
+        const messages = byFile.get(files[name]) ?? [];
+        const text = messages.map((m) => `${m.ruleId}@${m.line}: ${m.message}`).join(' | ');
+        if (rule === 'gap') {
+          check(`UI-ANG-33 the disable form "${name}" naming the ban rule is a known gap and is not reported`, messages.every((m) => m.ruleId !== RULE_ID), text);
+          continue;
+        }
+        if (rule === null) {
+          check(`UI-ANG-35 the disable form "${name}" of an unrelated rule is not reported`, messages.every((m) => m.ruleId !== RULE_ID), text);
+          // The unrelated disable does not touch the boundaries finding: a violating file still reports its layer error.
+          if (name === 'unrelated') check('UI-ANG-35 the unrelated disable leaves the boundaries finding in place', messages.some((m) => m.ruleId === 'boundaries/dependencies'), text);
+          continue;
+        }
+        const reported = messages.filter((m) => m.ruleId === RULE_ID);
+        check(`UI-ANG-34 UI-ANG-35 the disable form "${name}" is reported once`, reported.length === 1, text || 'no message');
+        check(`UI-ANG-35 the disable form "${name}" is an error`, reported[0]?.severity === 2, text);
+        check(`UI-ANG-35 the disable form "${name}" reports the line of the directive`, reported[0]?.line === line, text);
+        // A blanket disable lists no rule of its own, so the message must still name the boundaries rules it covers.
+        const wanted = rule === '*' ? 'boundaries/' : rule;
+        check(`UI-ANG-35 the disable form "${name}" names the silenced rule ${wanted}`, (reported[0]?.message ?? '').includes(wanted), text);
+      }
+    }
 
     // Fail fast: an unknown option or an empty path is refused with a message naming the option.
     let unknown = '';

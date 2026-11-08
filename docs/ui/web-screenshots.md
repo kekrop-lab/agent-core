@@ -19,12 +19,12 @@ A pixel-exact image of one machine differs from another's in fonts and rendering
 The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
 So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; the page margins and the surroundings of the element never count.
 
-### UI-WEB-28 — Rendering is made deterministic, and the comparison allows no differing pixel
+### UI-WEB-28 — Rendering is made deterministic, and the comparison allows a bounded tolerance
 - **kind:** req
-- **depends:** UI-WEB-27, UI-PSL-3
+- **depends:** UI-WEB-27, UI-WEB-3, UI-PSL-3
 
 The page is rendered at a device scale factor of 1 with animations and transitions disabled, the text caret hidden and the pseudo-locale off, after the fonts and images have loaded. The pseudo-locale toggle button (UI-PSL-3) is hidden too, so it never lands in an image, whichever pixels the element's box covers. Fonts come from files of the repository and not from the machine, so the same sources give the same pixels in the CI image.
-Two images are equal only when they have the same size and every pixel has the same value; there is no tolerance, no anti-aliasing allowance and no threshold.
+Two images are equal only when they have the same size, every channel of every pixel differs by at most `channelTolerance` levels, and at most the share `pixelTolerance` of the pixels differ at all (both keys of UI-WEB-3). With both keys 0 the comparison is exact, a single differing pixel being a difference. A difference of size, or an image that cannot be decoded, is a difference whatever the tolerance.
 
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
@@ -35,9 +35,9 @@ So a component equals the Designer's sample through the baseline. A state whose 
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-29
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
@@ -56,10 +56,11 @@ When the verdict is `none` and no element file changed and no case of UI-WEB-39 
 
 ### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines only and is blocking
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-ANG-37
 
-`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command of the variable `UI_WEB_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
+`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
 It publishes the `--out` directory as a job artifact whether the job passes or fails.
+The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolves the command, and every job of the layer that builds Storybook does the same: the non-empty value the consumer set, as written; else, when the directory `.claude/stack/angular/` exists, `sh .claude/stack/angular/tooling/angular-storybook-build.sh` (UI-ANG-37); else `npx storybook build -o storybook-static`. The output directory is `storybook-static` in every case.
 
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
 - **kind:** req
@@ -146,3 +147,27 @@ The flag `-w` makes pnpm add at a workspace root, where plain `pnpm add` refuses
 When `UI_WEB_INSTALL` is set (UI-WEB-43), the job still installs the pinned tools of UI-WEB-44, and it picks their package manager by the lockfile it would have picked in UI-WEB-42 if exactly one of the three lockfiles is present: an override never writes npm into a pnpm or Yarn tree. This lookup never refuses and never installs pnpm or Yarn (the override command is the consumer's, UI-WEB-43).
 Only when no lockfile or more than one is present are the tools installed with the npm command of UI-WEB-44.
 
+
+### UI-WEB-49 — Before any work, a screenshot or accessibility job compares the Playwright version of its image with the one it installs
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35, UI-WEB-44
+
+The screenshot jobs and the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`) are the only jobs of the layer that run Playwright, and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`. In its `mr` and `full` modes the script runs the preflight first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
+The version of the job is the exact Playwright version the script installs (UI-WEB-44); the preflight compares the image with that constant and installs nothing. The version of the image is read from the tag of the image reference: the value of the variable `CI_JOB_IMAGE`, or of `UI_WEB_IMAGE` (UI-WEB-35) when `CI_JOB_IMAGE` is not set. The tag must be of the form `v<X.Y.Z>`, optionally followed by `-<suffix>`, and the version is `<X.Y.Z>`. A tag whose version part is not exactly `<X.Y.Z>`, such as `v1.2-1.2.3`, is unreadable, never parsed to a shorter version.
+
+### UI-WEB-52 — Why the image version is read from its tag
+- **kind:** info
+- **depends:** UI-WEB-49
+
+The Playwright version of the job (UI-WEB-49) is the one the browser driver of the layer loads as the package `playwright`. The official Playwright image carries no npm package to ask, so its tag is the only record of its version that the job can read; the job does not start a browser to find out. A tag the form of UI-WEB-49 does not match (a digest reference, `latest`, another scheme) gives no version.
+
+### UI-WEB-50 — A version mismatch or an unreadable image tag fails the job at once with one line, exit 2
+- **kind:** req
+- **depends:** UI-WEB-49
+
+On a mismatch the preflight of UI-WEB-49 writes this one line to standard error and exits 2, with nothing fetched, installed or built:
+`ui-web-screenshots: Playwright image version <image-version> does not match playwright package version <package-version>; <variable> chose the image <image-reference>`
+When the tag gives no version it exits 2 the same way with this line:
+`ui-web-screenshots: no Playwright version can be read from the tag of the image <image-reference> chosen by <variable>; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`
+The `<variable>` is the one the preflight read the image reference from, `CI_JOB_IMAGE` or `UI_WEB_IMAGE` (UI-WEB-49). Equal versions let the job go on; nothing is printed.
+The first line is the one that replaces an obscure browser-launch failure of a consumer who set `UI_WEB_IMAGE` to another version. The second is a refusal and not a pass: a version that cannot be read is not known to match.

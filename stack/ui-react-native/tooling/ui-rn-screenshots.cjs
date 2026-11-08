@@ -27,6 +27,9 @@ if (require.main === module) {
     configRel: CONFIG_REL,
     ConfigError,
     loadConfig,
+    // The bounded comparison of the react-native-web leg, read from the config (on by default). The emulator
+    // `tolerance` key is the emulator leg's own and is not read here.
+    tolerance: (cfg) => ({ channelTolerance: cfg.channelTolerance, pixelTolerance: cfg.pixelTolerance }),
     defaultRenderer: () => require('./ui-rn-renderer.cjs'),
     RunError: BrowserError,
   });

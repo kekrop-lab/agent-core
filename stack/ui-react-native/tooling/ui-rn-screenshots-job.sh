@@ -7,6 +7,11 @@
 #                                      origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME
 #   sh ui-rn-screenshots-job.sh full   the whole palette: select --full
 #   sh ui-rn-screenshots-job.sh install   only the install step below, in the current directory (for tests)
+#   sh ui-rn-screenshots-job.sh preflight only the image/package version check below (UI-RN-52, UI-RN-53)
+#
+# mr and full run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
+# UI_RN_IMAGE) must equal PLAYWRIGHT_VERSION; a mismatch or an unreadable tag is exit 2, before anything else. The
+# check itself is the shared script of stack/ui (UI-RN-54); the accessibility jobs run this mode first (UI-RNA-10).
 #
 # select runs first and costs seconds; when it prints "skipped (no affected element)" the script ends with exit 0
 # before it installs, builds Storybook or starts a browser. Otherwise: install the consumer's dependencies with the tool
@@ -15,6 +20,10 @@
 # (default below), run compare. No emulator is involved. Everything lands in ui-rn-screenshots/ (the job's
 # artifact): the element list, the proposed baselines (<ID>/<state>.png), the story images and the difference images.
 # Exit: the exit status of select or compare (0 clean, 1 findings, 2 bad config or usage).
+#
+# The install step is shared with the accessibility jobs (ui-rn-a11y-job.sh runs the `install` mode, UI-RNA-8, UI-RNA-20):
+# UI_RN_EXTRA_PINNED, a list of `name@version` words only that script sets, goes on in the same command as the pinned
+# tools above, and UI_RN_JOB_LABEL is the prefix of its refusals. Neither is a setting for a consumer.
 #
 # POSIX sh only (BusyBox-safe). The versions are those of the table in ../README.md.
 set -eu
@@ -25,10 +34,18 @@ REACT_NATIVE_WEB_VERSION=0.21.4
 PNPM_VERSION=12.16.1
 YARN_VERSION=1.22.22
 
+LABEL="${UI_RN_JOB_LABEL:-ui-rn-screenshots}"
+EXTRA="${UI_RN_EXTRA_PINNED:-}"
 OUT=ui-rn-screenshots
 TOOL=.claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs
 SAMPLES=.claude/stack/ui-react-native/tooling/ui-rn-samples.cjs
 BUILD="${UI_RN_STORYBOOK_BUILD:-npx storybook build -o storybook-static}"
+
+# The Playwright image/package version check is the shared script of stack/ui, the one copy of the tag parsing
+# (UI-RN-54): the image is read from CI_JOB_IMAGE, else UI_RN_IMAGE.
+preflight() {
+  sh .claude/stack/ui/tooling/ui-playwright-preflight.sh ui-rn-screenshots "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_RN_IMAGE || exit 2
+}
 
 # The project's own dependencies first (the Storybook framework builder, React Native), then the pinned tools on top, both with
 # the package manager the lockfile names (UI-RN-48, UI-RN-50). PM is the one that wrote the dependency tree.
@@ -58,11 +75,11 @@ install_dependencies() {
   # Never an unlocked install: two lockfiles do not say which tree is the real one, none (a package.json alone
   # included) has nothing to freeze.
   if [ "$#" -gt 1 ]; then
-    echo "ui-rn-screenshots: more than one lockfile in the repository root ($*); keep one, or set UI_RN_INSTALL to the whole install command" >&2
+    echo "$LABEL: more than one lockfile in the repository root ($*); keep one, or set UI_RN_INSTALL to the whole install command" >&2
     exit 2
   fi
   if [ "$#" -eq 0 ]; then
-    echo "ui-rn-screenshots: no lockfile in the repository root (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_RN_INSTALL to the whole install command" >&2
+    echo "$LABEL: no lockfile in the repository root (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_RN_INSTALL to the whole install command" >&2
     exit 2
   fi
   case "$1" in
@@ -85,18 +102,20 @@ install_dependencies() {
 
 # pnpm add and yarn add rewrite package.json and the lockfile of this disposable checkout; nothing commits them.
 install_pinned() {
+  # shellcheck disable=SC2086  # EXTRA is a word list of name@version
+
   case "$PM" in
     pnpm)
       # -w is needed at a workspace root, where a plain add refuses; outside a workspace pnpm refuses -w.
       if [ -f pnpm-workspace.yaml ]; then
-        pnpm add -D -w "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION"
+        pnpm add -D -w "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" $EXTRA
       else
-        pnpm add -D "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION"
+        pnpm add -D "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" $EXTRA
       fi
       ;;
     # -W is accepted in a workspace and in a plain project alike.
-    yarn) yarn add -D -W "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" ;;
-    *) npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" ;;
+    yarn) yarn add -D -W "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" $EXTRA ;;
+    *) npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" "react-native-web@$REACT_NATIVE_WEB_VERSION" $EXTRA ;;
   esac
 }
 
@@ -113,7 +132,12 @@ case "$mode" in
     install_all
     exit 0
     ;;
+  preflight)
+    preflight
+    exit 0
+    ;;
   mr)
+    preflight
     branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
     if [ -z "$branch" ]; then
       echo "ui-rn-screenshots: CI_MERGE_REQUEST_TARGET_BRANCH_NAME is not set; the mr mode runs on a merge request pipeline only" >&2
@@ -129,10 +153,11 @@ case "$mode" in
     select_args="--target origin/$branch"
     ;;
   full)
+    preflight
     select_args="--full"
     ;;
   *)
-    echo "usage: sh ui-rn-screenshots-job.sh mr|full|install" >&2
+    echo "usage: sh ui-rn-screenshots-job.sh mr|full|install|preflight" >&2
     exit 2
     ;;
 esac

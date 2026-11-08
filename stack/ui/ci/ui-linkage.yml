@@ -1,8 +1,8 @@
 # ui-linkage-check — this layer's blocking CI check that every component declares the current
 # version of the palette element it implements.
 # Runs the vendored script's `check` command (stack/ui/palette.md) on every pipeline, merge-request
-# and default branch alike: a stale declaration, a declaration naming an element the palette does not
-# have and a malformed element spec all turn the pipeline red. There is deliberately no report-only
+# and default branch alike: a newer or non-integer declaration, a declaration naming an element the palette does not
+# have and a malformed element spec all turn the pipeline red; an older declaration is only a DEBT line. There is deliberately no report-only
 # mode and no rules: filter.
 #
 # `check` reads only files already in the repository (no git history, no network), so the job needs

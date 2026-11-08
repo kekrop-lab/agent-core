@@ -43,12 +43,16 @@ function stubDir(dir) {
     'esac',
     'exit 0',
   ].join('\n'));
-  // adb: boot completes at once; "install" can be made to fail; "emu kill" is logged.
-  stub('adb', 'echo "adb $*" >> "$STUB_LOG"\ncase "$*" in\n  *getprop*) [ "${FAKE_EMU_FAIL:-}" = 1 ] || echo 1 ;;\n  install*) [ "${FAKE_INSTALL_FAIL:-}" = 1 ] && exit 1 ;;\nesac\nexit 0');
+  // adb: boot completes as soon as the emulator stub is up (it says so with the `.up` marker), like a real emulator's
+  // boot flag, so the job never stops a stub that has not armed its TERM trap yet; "install" can be made to fail;
+  // "emu kill" is logged.
+  stub('adb', 'echo "adb $*" >> "$STUB_LOG"\ncase "$*" in\n  *getprop*) [ "${FAKE_EMU_FAIL:-}" = 1 ] || { n=0; while [ ! -e "$STUB_LOG.up" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n+1)); done; echo 1; } ;;\n  install*) [ "${FAKE_INSTALL_FAIL:-}" = 1 ] && exit 1 ;;\nesac\nexit 0');
   // node: the job calls the viewport and run commands of the leg; the leg itself is judged in-process below.
   stub('node', 'echo "node $*" >> "$STUB_LOG"\ncase "$*" in\n  *viewport*) echo "${FAKE_VIEWPORT:-640x480}" ;;\n  *run*) [ -n "${FAKE_RUN_SLEEP:-}" ] && { sleep "$FAKE_RUN_SLEEP" & wait $!; }; exit "${FAKE_RUN_EXIT:-0}" ;;\nesac\nexit 0');
-  // emulator: stays up until it is told to stop (TERM), and says so; FAKE_EMU_FAIL makes it refuse to start accelerated.
-  stub('emulator', 'echo "emulator $*" >> "$STUB_LOG"\nif [ "${FAKE_EMU_FAIL:-}" = 1 ]; then\n  echo "PANIC: x86_64 emulation currently requires hardware acceleration" >&2\n  exit 1\nfi\ntrap \'echo "emulator stopped" >> "$STUB_LOG"; exit 0\' TERM\nwhile true; do sleep 5 & wait $!; done');
+  // emulator: stays up until it is told to stop (TERM), and says so. It marks itself up only once the TERM trap is armed:
+  // a TERM before that kills the stub silently, which a real emulator's boot flag never lets the job send.
+  // FAKE_EMU_START_DELAY slows that start down, to hold the job to it. FAKE_EMU_FAIL makes it refuse to start accelerated.
+  stub('emulator', 'echo "emulator $*" >> "$STUB_LOG"\nif [ "${FAKE_EMU_FAIL:-}" = 1 ]; then\n  echo "PANIC: x86_64 emulation currently requires hardware acceleration" >&2\n  exit 1\nfi\nsleep "${FAKE_EMU_START_DELAY:-0}"\ntrap \'echo "emulator stopped" >> "$STUB_LOG"; exit 0\' TERM\n: > "$STUB_LOG.up"\nwhile true; do sleep 5 & wait $!; done');
   return bin;
 }
 function job(args, env, cwd) {

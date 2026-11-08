@@ -7,10 +7,11 @@ An absent file means all defaults. An unreadable file, an unknown key or a value
 
 ### UI-LNK-2 — `ui-linkage.cjs` has two commands and one exit-code contract
 - **kind:** req
-- **depends:** UI-LAY-3, UI-LNK-1, UI-LNK-8, UI-LNK-10
+- **depends:** UI-LAY-3, UI-LNK-1, UI-LNK-8, UI-LNK-10, UI-LNK-27
 
 `check` judges the linkage and `map` emits the linkage map (UI-LNK-10); both accept `--root <dir>` (default: the current directory) and read the project's own config (UI-LNK-1).
 Exit 0 success; 1 the command found failures, each printed as one line (UI-LNK-8); 2 usage error (an unknown command or option, or a bad config).
+A debt line (UI-LNK-27) is not a failure: it never changes the exit status, on any branch.
 
 ### UI-LNK-3 — A component declares an element version with the text `implements DS-<NAME>@<version>` in a comment
 - **kind:** req
@@ -26,12 +27,12 @@ The class keyword `implements` in code never matches, because a line outside a c
 The check scans every `.ts`, `.tsx`, `.js` and `.jsx` file under the `components` directories, skipping `node_modules` and files named `*.spec.*`, `*.test.*` or `*.stories.*`. A scanned file with a declaration is a component; one without is not.
 A component is identified by its repo-root-relative path with `/` separators. A `components` directory that does not exist is an empty scan, not an error.
 
-### UI-LNK-5 — A declaration whose version is not the element's current version is reported as STALE
+### UI-LNK-5 — A declaration whose version is not an integer is reported as STALE; an integer version is judged older or newer by UI-LNK-27 and UI-LNK-28
 - **kind:** req
-- **depends:** UI-PAL-3, UI-LNK-3, UI-LNK-4
+- **depends:** UI-PAL-3, UI-LNK-3, UI-LNK-4, UI-LNK-16, UI-LNK-27, UI-LNK-28
 
-For a declared element that exists, a declared version different from the element's `version` (older or newer) prints `STALE <component>: <ID>@<declared> declared, current version is <current>` and fails the check.
-Every such declaration is reported, none is skipped after the first.
+For a declared element that exists, a declared version equal to the element's `version` prints nothing. A declared token that is not a canonical integer (digits, no leading zero; UI-LNK-16) cannot be ordered against the element's version, so it prints `STALE <component>: <ID>@<declared> declared, current version is <current>` and fails the check.
+A declared canonical integer below the element's `version` is a debt line (UI-LNK-27); one above it is the failure of UI-LNK-28. Every such declaration is reported, none is skipped after the first.
 
 ### UI-LNK-6 — A declaration naming an element absent from the palette is reported as UNKNOWN
 - **kind:** req
@@ -47,9 +48,10 @@ With `requireAllImplemented` true, each element that no component declares, at a
 
 ### UI-LNK-8 — Findings are printed one per line in a fixed order, and a clean tree prints one OK line
 - **kind:** req
-- **depends:** UI-LNK-2, UI-LNK-5, UI-LNK-6, UI-LNK-7
+- **depends:** UI-LNK-2, UI-LNK-5, UI-LNK-6, UI-LNK-7, UI-LNK-27
 
-`check` prints every finding of every kind, never stopping at the first, sorted by line text in byte order, and exits 1. With no finding it prints exactly `ui-linkage: OK (<E> elements, <C> components)` and exits 0, where E is the number of palette elements and C the number of components.
+`check` prints every finding of every kind, never stopping at the first, sorted by line text in byte order, and exits 1. A debt line (UI-LNK-27) is printed in the same sorted list with the failures, but it is not a finding for the exit status. With no finding it prints exactly `ui-linkage: OK (<E> elements, <C> components)` and exits 0, where E is the number of palette elements and C the number of components.
+With debt lines and no finding, `check` prints the debt lines sorted as above and then the same OK line as its last line, and exits 0. With a finding, no OK line is printed.
 An absent palette directory is an empty palette: with no declarations either, the output is `ui-linkage: OK (0 elements, 0 components)`.
 
 ### UI-LNK-9 — A malformed spec is reported as MALFORMED and the spec is not used for any other verdict
@@ -83,7 +85,7 @@ A line is judged once: it yields at most one near-miss, and a line with a valid 
 - **kind:** req
 - **depends:** UI-LNK-2, UI-LNK-4, UI-LNK-8, UI-LNK-10, UI-LNK-12, UI-LNK-23
 
-Each near-miss (UI-LNK-23) prints `NEAR-MISS <path>:<line>: <text>` and fails the check (exit 1), like STALE and UNKNOWN. `<path>` is the repo-root-relative path with `/` separators, `<line>` the 1-based line number, and `<text>` the line as written with leading and trailing whitespace removed. Every near-miss is reported, none is skipped after the first, and the lines are ordered with all other findings by UI-LNK-8.
+Each near-miss (UI-LNK-23) prints `NEAR-MISS <path>:<line>: <text>` and fails the check (exit 1), like STALE, NEWER and UNKNOWN (and unlike a DEBT line). `<path>` is the repo-root-relative path with `/` separators, `<line>` the 1-based line number, and `<text>` the line as written with leading and trailing whitespace removed. Every near-miss is reported, none is skipped after the first, and the lines are ordered with all other findings by UI-LNK-8.
 A near-miss never makes a file a component (UI-LNK-4) and adds nothing to `implements` (UI-LNK-12): a file whose only declaration-like text is a near-miss is reported by `check` and has no entry in `map`, and a file with a valid declaration elsewhere stays a component.
 `map` judges nothing (UI-LNK-10): it prints no NEAR-MISS line, and a near-miss does not change its exit code or its bytes.
 
@@ -92,7 +94,7 @@ A near-miss never makes a file a component (UI-LNK-4) and adds nothing to `imple
 - **depends:** UI-LNK-2, UI-LNK-4, UI-LNK-9
 
 `map` prints to standard output an object with `version` (the integer 1), `elements` and `components`, in 2-space indent, with object keys and every array sorted in byte order, and a single trailing newline, so equal trees give identical bytes.
-`map` judges nothing: stale and unknown declarations do not change its exit code. Only a malformed spec makes it fail, with the MALFORMED lines of UI-LNK-9 and no JSON.
+`map` judges nothing: stale, older, newer and unknown declarations do not change its exit code. Only a malformed spec makes it fail, with the MALFORMED lines of UI-LNK-9 and no JSON.
 
 ### UI-LNK-11 — Every palette element is an entry of the map's `elements` object, keyed by its ID
 - **kind:** req
@@ -125,9 +127,9 @@ So `composes` of a component is the set of declaring files first reached from it
 
 ### UI-LNK-15 — The shipped CI job `ui-linkage-check` runs `check` on every pipeline
 - **kind:** req
-- **depends:** UI-LAY-3, UI-LNK-8
+- **depends:** UI-LAY-3, UI-LNK-8, UI-LNK-27
 
-`.claude/stack/ui/ci/ui-linkage.yml` defines the job `ui-linkage-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-linkage.cjs check`. It is blocking and has no `rules:` filter, so a stale declaration turns every merge request and default-branch pipeline red.
+`.claude/stack/ui/ci/ui-linkage.yml` defines the job `ui-linkage-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-linkage.cjs check`. It is blocking and has no `rules:` filter, so a failure of `check` turns every merge request and default-branch pipeline red. A declaration of an older version is only a debt line (UI-LNK-27), so it leaves the job green on every branch; a non-integer (STALE), newer (NEWER) or unknown declaration, a near-miss and a malformed spec still turn it red.
 The job name carries the layer's `ui-` prefix required of a fragment job.
 
 ### UI-LNK-16 — A declared version is the whole token after `@`, compared as written, and any spelling but the canonical integer is not equal to it
@@ -135,8 +137,13 @@ The job name carries the layer's `ui-` prefix required of a fragment job.
 - **depends:** UI-PAL-2, UI-PAL-3, UI-LNK-3, UI-LNK-5, UI-LNK-6
 
 The version token is everything after `@` up to the next whitespace, without trailing sentence or comment punctuation (`.` `,` `;` `:` `)` `]` `}` `>`, quotes and `*/`), and it is compared as text with the element's version written as a canonical integer (digits, no leading zero).
-A token is never shortened to a numeric prefix: `3.1`, `03`, `3.1x`, `3.x`, `3_` and `3-1` are not the version 3. Against a known element each is a STALE finding (UI-LNK-5), against an unknown element an UNKNOWN finding (UI-LNK-6), and the finding line shows the token as written.
-A trailing sentence period is not part of the token: `@3.` declares 3, while `@3.1.` declares 3.1. Text with a space between the ID and `@`, or with an ID that does not match UI-PAL-2, is not a declaration. Neither is an empty token, after the stripping above (`@` followed by nothing, whitespace, `*/` or only trailing punctuation, as in `DS-A@`, `DS-A@*/` and `DS-A@.`): it is no version, so it is never a STALE or UNKNOWN finding.
+A token is never shortened to a numeric prefix: `3.1`, `03`, `3.1x`, `3.x`, `3_` and `3-1` are not the version 3. Against a known element each is a STALE finding (UI-LNK-5), never a debt line and never a NEWER one, against an unknown element an UNKNOWN finding (UI-LNK-6), and the finding line shows the token as written.
+
+### UI-LNK-29 — A trailing sentence period is not part of the token, and text that is no declaration is never a finding
+- **kind:** req
+- **depends:** UI-PAL-2, UI-LNK-16
+
+A trailing sentence period is not part of the token: `@3.` declares 3, while `@3.1.` declares 3.1. Text with a space between the ID and `@`, or with an ID that does not match UI-PAL-2, is not a declaration. Neither is an empty token, after the stripping of UI-LNK-16 (`@` followed by nothing, whitespace, `*/` or only trailing punctuation, as in `DS-A@`, `DS-A@*/` and `DS-A@.`): it is no version, so it is never a STALE or UNKNOWN finding.
 
 ### UI-LNK-17 — A relative specifier is resolved as written, then by extension, then as a directory, and a `.js` spelling reaches the `.ts` source
 - **kind:** req
@@ -145,6 +152,20 @@ A trailing sentence period is not part of the token: `@3.` declares 3, while `@3
 A relative specifier is resolved, relative to the importing file, to the first existing file in this order: the path as written; the path with each of `.ts`, `.tsx`, `.js`, `.jsx` appended; the path as a directory with `index` plus each of the four extensions.
 When the specifier ends in `.js`, `.jsx`, `.mjs` or `.cjs` and the path as written is not a file, the same stem with `.ts` and then `.tsx` is also tried, before the appended extensions (TypeScript NodeNext style: `./B.js` reaches `B.ts`). This holds for an import in a component and in a file without a declaration alike, so it also holds through a barrel.
 A path that resolves to nothing, or to a directory without an `index`, is no edge.
+
+### UI-LNK-27 — A declaration of an older version than the element's current one is a debt line of `check` and never changes the exit status
+- **kind:** req
+- **depends:** UI-PAL-3, UI-LNK-3, UI-LNK-4, UI-LNK-5, UI-LNK-16, REQ-CHK-21
+
+For a declared element that exists, a declared token that is a canonical integer (UI-LNK-16) below the element's `version` prints `DEBT <component>: <ID>@<declared> declared, current version is <current>`. The line names the component, the element ID, the declared and the current version.
+It applies on every branch, the default branch included: a design merge request that raises the version of an implemented element merges green, and the component catches up in a later Task. The precedent is REQ-CHK-21. Every such declaration is reported, none is skipped after the first.
+
+### UI-LNK-28 — A declaration of a newer version than the element's current one stays a failure with its own NEWER line
+- **kind:** req
+- **depends:** UI-PAL-3, UI-LNK-5, UI-LNK-8, UI-LNK-16, UI-LNK-27
+
+A declared canonical integer above the element's `version` prints `NEWER <component>: <ID>@<declared> declared, current version is <current>` and fails the check (exit 1). It is a typo or a declaration ahead of the palette, not a debt, so it is never softened to a debt line, on any branch.
+Every such declaration is reported, none is skipped after the first, and the line is ordered with the others by UI-LNK-8.
 
 ### UI-LNK-18 — The TypeScript config read is the `tsconfig` key of `.claude/ui-linkage.json`, default `tsconfig.json`, relative to `--root`
 - **kind:** req

@@ -23,8 +23,11 @@
 // for the tests of the layer only (no environment variable selects a renderer, the CI jobs never pass the flag).
 //
 // The profile of a layer: { name, configRel, ConfigError, loadConfig(root) -> {tokens, style, baselines, viewport},
-// defaultRenderer() -> module, RunError } — `name` is the script's name (the prefix of every line it prints),
-// `RunError` the class of a failure to carry the run out (a browser that cannot start).
+// tolerance(config) -> {channelTolerance, pixelTolerance}, defaultRenderer() -> module, RunError } — `name` is the script's name (the prefix of every line it prints),
+// `RunError` the class of a failure to carry the run out (a browser that cannot start), `tolerance` the bounded
+// comparison of images (ui-png.cjs `compare`): the web layer reads it from its config, the React Native layer
+// fixes both at 0 (exact). A `STALE-BASELINE` line of two images of the same size ends with
+// ` max-delta=<D> pixels=<K>`.
 
 'use strict';
 
@@ -171,6 +174,7 @@ async function cmdCompare(profile, o) {
   if (isInside(baselinesDir, outDir)) {
     throw new UsageError(`--out ${JSON.stringify(o.out)} is inside the baselines directory ${layerCfg.baselines}; the check never writes a baseline`);
   }
+  const tolerance = profile.tolerance(layerCfg);
   const wanted = readElements(path.resolve(o.elements));
   const { map, palette } = loadProject(o.root);
   for (const id of wanted) if (!palette.has(id)) throw new UsageError(`--elements: ${id} is not an element of the palette`);
@@ -200,8 +204,11 @@ async function cmdCompare(profile, o) {
           findings.push(`MISSING-BASELINE ${id} ${state.name}`);
         } else {
           images++;
-          if (!png.same(sample, baseline)) {
-            findings.push(`STALE-BASELINE ${id} ${state.name}`);
+          const verdict = png.compare(sample, baseline, tolerance);
+          if (!verdict.equal) {
+            // A difference of size or an undecodable image has no delta to report.
+            const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
+            findings.push(`STALE-BASELINE ${id} ${state.name}${measured}`);
             const d = png.diff(baseline, sample);
             if (d !== null) write(path.join(outDir, 'diff', id, `${state.name}.png`), d);
           }
@@ -220,7 +227,7 @@ async function cmdCompare(profile, o) {
             // A state without a baseline compares no story: there is nothing to judge it against.
             if (baseline === null) continue;
             images++;
-            if (!png.same(info.png, baseline)) {
+            if (!png.compare(info.png, baseline, tolerance).equal) {
               findings.push(`MISMATCH ${component} ${id} ${state.name}`);
               const d = png.diff(baseline, info.png);
               if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
@@ -295,4 +302,6 @@ async function main(profile) {
   }
 }
 
-module.exports = { main };
+// The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
+// UI-WA-2), which enumerates the same elements and stories.
+module.exports = { main, FailError, loadProject, readElements, readStoryIndex, storyFilesOf, write };

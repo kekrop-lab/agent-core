@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ui-locale.cjs — the locale check of the shared `stack/ui` layer: missing and unused keys and locale
-// parity of JSON locale files. The specification of record is the fact set UI-LOC-1..17; where this
+// parity of JSON locale files. The specification of record is the fact set UI-LOC-1..18; where this
 // file and that contract differ, the contract wins.
 //
 // Owns: reading the key catalogue of the locale files, finding the keys the code uses, and printing
@@ -263,7 +263,7 @@ function loadUsage(root, cfg) {
 }
 
 // ---------------------------------------------------------------------------
-// The check (UI-LOC-6, UI-LOC-7, UI-LOC-9, UI-LOC-11, UI-LOC-17)
+// The check (UI-LOC-6, UI-LOC-7, UI-LOC-9, UI-LOC-11, UI-LOC-17, UI-LOC-18)
 // ---------------------------------------------------------------------------
 
 function cmdCheck(root) {
@@ -290,6 +290,13 @@ function cmdCheck(root) {
     if (prefixes.some((p) => unit.startsWith(p))) continue;
     findings.push(`UNUSED ${unit}`);
   }
+  // UI-LOC-18: an entry that no key of any locale is equal to or below exempts any future key under it
+  // from UNUSED without covering one today. Reported as written in the config; the comparison uses the
+  // same normalised form as the UNUSED exemption above.
+  cfg.dynamicPrefixes.forEach((entry, i) => {
+    const covered = [...locales.values()].some((loc) => [...loc.keys].some((k) => k.startsWith(prefixes[i])));
+    if (!covered) findings.push(`DEAD-PREFIX ${entry}: covers no key`);
+  });
   // UI-LOC-9, UI-LOC-17: parity of every other locale with the source locale.
   for (const [name, loc] of locales) {
     if (name === cfg.sourceLocale) continue;

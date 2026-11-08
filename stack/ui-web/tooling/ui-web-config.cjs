@@ -6,6 +6,12 @@
 //   tokens     directory of the design token sources (*.json)           default "design/tokens"
 //   baselines  directory of the screenshot baselines                    default "design/screenshots"
 //   viewport   "<width>x<height>" in whole pixels, every screenshot     default "1280x800"
+//   screens    application screens the accessibility gate checks besides   default []
+//              the element states (UI-WA-17): [{id, path, steps?}]; id is a lower-case slug, unique; path starts
+//              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}
+//   channelTolerance  integer 0..255, the most a channel may differ in a screenshot comparison   default 8
+//   pixelTolerance    number 0..1, the largest share of pixels that may differ                  default 0.001
+//              (both 0 is the exact comparison, UI-WEB-28)
 // Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
 // the wrong type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
 
@@ -16,9 +22,12 @@ const path = require('path');
 const { normalizeRel } = require('../../ui/tooling/ui-linkage.cjs');
 // The file helpers are shared with stack/ui-react-native, so they live in stack/ui; re-exported here.
 const { isInside, listFiles } = require('../../ui/tooling/ui-files.cjs');
+const { parseScreens: parseScreensShared } = require('../../ui/tooling/ui-screens.cjs');
+const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 
 const CONFIG_REL = '.claude/ui-web.json';
 const PATH_KEYS = ['style', 'tokens', 'baselines'];
+const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
 class ConfigError extends Error {}
@@ -29,8 +38,11 @@ function parseViewport(value, what) {
   return { width: Number(m[1]), height: Number(m[2]) };
 }
 
+// UI-WA-17: the `screens` value is read by the reader shared with stack/ui-react-native (stack/ui).
+const parseScreens = (value) => parseScreensShared(value, ConfigError);
+
 function loadConfig(root) {
-  const cfg = { style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', viewport: { width: 1280, height: 800 } };
+  const cfg = { style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
@@ -49,11 +61,17 @@ function loadConfig(root) {
       cfg[key] = r.path;
     } else if (key === 'viewport') {
       cfg.viewport = parseViewport(raw.viewport, 'config: key "viewport"');
+    } else if (TOLERANCE_KEYS.includes(key)) {
+      const complaint = toleranceKeyError(key, raw[key]);
+      if (complaint !== null) throw new ConfigError(complaint);
+      cfg[key] = raw[key];
+    } else if (key === 'screens') {
+      cfg.screens = parseScreens(raw.screens);
     } else {
-      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport'].join(', ')})`);
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS].join(', ')})`);
     }
   }
   return cfg;
 }
 
-module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, isInside, listFiles };
+module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, parseScreens, isInside, listFiles };

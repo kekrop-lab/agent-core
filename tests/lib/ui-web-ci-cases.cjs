@@ -1,5 +1,5 @@
 // tests/lib/ui-web-ci-cases.cjs — the cases of tests/ui-web-ci.test.sh (facts UI-WEB-16..19, UI-WEB-22,
-// UI-WEB-23, UI-WEB-32..35): the CI fragments of stack/ui-web are parsed (tests/lib/mini-yaml.cjs, no
+// UI-WEB-23, UI-WEB-32..35, UI-WEB-49..51): the CI fragments of stack/ui-web are parsed (tests/lib/mini-yaml.cjs, no
 // package needed), their versions are held equal to the table of the README, and the body of the two
 // screenshot jobs is RUN in a fixture repository with stand-ins for npm and npx: it ends green before any
 // install on an empty selection and installs, builds and compares the selected set otherwise. Also the
@@ -28,9 +28,9 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, pnpm, Yarn and the CI image', 'CI image|Node|Playwright|Storybook|Style Dictionary|Yarn|pnpm|stylelint', Object.keys(table).sort().join('|'));
+eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the CI image', '@axe-core/playwright|CI image|Node|Playwright|Storybook|Style Dictionary|Yarn|axe-core|pnpm|stylelint', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright', 'pnpm', 'Yarn']) {
+for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright', '@axe-core/playwright', 'axe-core', 'pnpm', 'Yarn']) {
   check(`UI-WEB-22 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
 eq('UI-WEB-22 the CI image is the official Playwright image of the recorded Playwright version, exact tag', `mcr.microsoft.com/playwright:v${table.Playwright}-noble`, table['CI image']);
@@ -39,7 +39,7 @@ check('UI-WEB-22 the install commands of the README repeat the table', readme.in
 const SD = table['Style Dictionary'];
 {
   const checks = (readme.match(/Selecting it makes (\w+) CI checks/) || [])[1];
-  const named = /Selecting it makes[^\n]*\n/.exec(readme)[0].match(/`ui-[a-z-]+`/g).filter((n, i, a) => a.indexOf(n) === i && !/screenshots/.test(n));
+  const named = /Selecting it makes[^\n]*\n/.exec(readme)[0].match(/`ui-[a-z-]+`/g).filter((n, i, a) => a.indexOf(n) === i && !/screenshots|a11y/.test(n));
   eq('UI-WEB-23 the README counts the blocking checks it lists', 'four', checks);
   eq('UI-WEB-23 the README lists four blocking checks', 4, named.length);
   check('UI-WEB-7 UI-WEB-36 the README says what the first pipeline needs: tokens.css and .claude/ui-affected.json', /first pipeline is red until/.test(readme) && /ui-web-tokens\.cjs build/.test(readme) && /\.claude\/ui-affected\.json/.test(readme));
@@ -47,7 +47,7 @@ const SD = table['Style Dictionary'];
 }
 
 // ---- UI-WEB-23: the fragments ---------------------------------------------------------------------------
-eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-web-tokens');
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));
@@ -100,7 +100,7 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-screenshots.yml ui-web-style
   eq('UI-WEB-35 both jobs take their image from the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', defaults.image);
   eq('UI-WEB-35 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_WEB_IMAGE);
   check('UI-WEB-35 the default image is not latest', !/latest/.test(defaults.variables.UI_WEB_IMAGE));
-  eq('UI-WEB-33 the Storybook build command is a variable with the documented default', 'npx storybook build -o storybook-static', defaults.variables.UI_WEB_STORYBOOK_BUILD);
+  eq('UI-WEB-33 the fragment sets no default for the Storybook build command', false, 'UI_WEB_STORYBOOK_BUILD' in defaults.variables);
   eq('UI-WEB-33 UI-WEB-34 both jobs publish the output directory whether the job passes or fails', 'always ui-web-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
   check('UI-WEB-35 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   const all = Object.values(doc).map((j) => JSON.stringify(j)).join('');
@@ -142,12 +142,16 @@ function jobProject(options) {
 function job(root, mode, env, extra) {
   const log = path.join(root, 'stub.log');
   fs.rmSync(log, { force: true });
-  const bin = stubs(path.join(root, '..'));
+  // Its own directory: a stub in the shared <tmp>/bin from another test must not reach this job.
+  const bin = stubs(tmp('ui-web-ci-stubs'));
   const r = cp.spawnSync('sh', ['.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh'].concat(mode === null ? [] : [mode]), {
     cwd: root, encoding: 'utf8',
     env: Object.assign({}, process.env, {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, UI_WEB_FAKE_LOG: path.join(root, 'fake.log'),
       UI_WEB_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
+      // The preflight (UI-WEB-49) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host
+      // running this test must not leak in.
+      UI_WEB_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
@@ -194,6 +198,30 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   fx.commitAll(root, 'token');
   const r = job(root, 'mr');
   eq('UI-WEB-31 a token change runs every element: all samples are reported', 'DS-BTN\nDS-CARD\nDS-LONE\nMISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default', r.stdout.trim());
+}
+// UI-WEB-33: the resolution order of the Storybook build command. Each case selects DS-CARD, so the job reaches the
+// build step; the stand-in npx logs the command it was given.
+{
+  const DEFAULT_BUILD = 'npx storybook build -o storybook-static';
+  const ANGULAR_BUILD = 'angular-build';
+  const resolve = (label, angular, explicit, expected) => {
+    const { root } = jobProject();
+    put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
+    put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
+    // The Angular script is replaced by a stand-in that logs; the real one is tested in tests/ui-angular-layer.test.sh.
+    if (angular) put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', `#!/bin/sh\necho ${ANGULAR_BUILD} >> "$STUB_LOG"\n`);
+    fx.commitAll(root, 'card');
+    const r = job(root, 'mr', { UI_WEB_STORYBOOK_BUILD: explicit });
+    eq(`UI-WEB-33 ${label}`, `${NPM_CI}\n${INSTALL}\n${expected}`, r.calls);
+  };
+  resolve('a non-empty consumer value wins over the Angular layer', true, 'sh tools/build.sh', 'built');
+  resolve('a non-empty consumer value is used as written without the Angular layer', false, 'sh tools/build.sh', 'built');
+  resolve('without a value the vendored Angular layer supplies its script', true, '', ANGULAR_BUILD);
+  resolve('without a value and without the Angular layer the bare Storybook command runs', false, '', `npx storybook build -o storybook-static`);
+  check('UI-WEB-33 the job script names the three commands of the order', (() => {
+    const b = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
+    return b.includes(DEFAULT_BUILD) && b.includes('sh .claude/stack/angular/tooling/angular-storybook-build.sh') && b.includes('-d .claude/stack/angular');
+  })());
 }
 {
   const { root } = jobProject();
@@ -247,6 +275,59 @@ installCases({
 });
 check('UI-WEB-43 the README documents UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(readme) && /replaces the whole install command/.test(readme));
 check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(read('ci/ui-web-screenshots.yml')));
+
+// ---- UI-WEB-49, UI-WEB-50, UI-WEB-51: the Playwright image/package version preflight -----------------------------------
+{
+  const { root } = jobProject();
+  const MISMATCH = (img, v, variable = 'UI_WEB_IMAGE') => `ui-web-screenshots: Playwright image version ${v} does not match playwright package version ${table.Playwright}; ${variable} chose the image ${img}`;
+  const UNREADABLE = (img, variable = 'UI_WEB_IMAGE') => `ui-web-screenshots: no Playwright version can be read from the tag of the image ${img} chosen by ${variable}; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`;
+  const pre = (env) => job(root, 'preflight', env);
+  const other = 'mcr.microsoft.com/playwright:v1.0.0-noble';
+  const m = pre({ UI_WEB_IMAGE: other });
+  eq('UI-WEB-50 a mismatch exits 2', 2, m.status);
+  eq('UI-WEB-50 a mismatch writes exactly the one line naming both versions and the image', MISMATCH(other, '1.0.0'), m.stderr.trim());
+  eq('UI-WEB-50 a mismatch prints nothing on standard output', '', m.stdout);
+  const eqv = pre({});
+  eq('UI-WEB-49 equal versions pass the preflight (exit)', 0, eqv.status);
+  eq('UI-WEB-49 equal versions print nothing', '', eqv.stdout + eqv.stderr);
+  eq('UI-WEB-49 the preflight mode installs nothing', '', eqv.calls);
+  const suffixed = pre({ UI_WEB_IMAGE: `mcr.microsoft.com/playwright:v${table.Playwright}-jammy` });
+  eq('UI-WEB-49 a tag v<X.Y.Z>-<suffix> is parsed (equal passes)', 0, suffixed.status);
+  const suffixedBad = 'mcr.microsoft.com/playwright:v1.2.3-jammy';
+  eq('UI-WEB-49 a tag v<X.Y.Z>-<suffix> is parsed (the suffix is not part of the version)', MISMATCH(suffixedBad, '1.2.3'), pre({ UI_WEB_IMAGE: suffixedBad }).stderr.trim());
+  const plain = `mcr.microsoft.com/playwright:v${table.Playwright}`;
+  eq('UI-WEB-49 a tag v<X.Y.Z> without a suffix passes', 0, pre({ UI_WEB_IMAGE: plain }).status);
+  const port = `registry.example:5000/pw/playwright:v${table.Playwright}-noble`;
+  eq('UI-WEB-49 a registry port is not read as a tag', 0, pre({ UI_WEB_IMAGE: port }).status);
+  for (const bad of ['mcr.microsoft.com/playwright:latest', 'mcr.microsoft.com/playwright@sha256:' + 'a'.repeat(64), 'mcr.microsoft.com/playwright', 'mcr.microsoft.com/playwright:1.64.1', 'mcr.microsoft.com/playwright:v1.64', 'mcr.microsoft.com/playwright:v1.64.1.2-noble', 'mcr.microsoft.com/playwright:v1.64.x', 'mcr.microsoft.com/playwright:v1.2-1.2.3', 'mcr.microsoft.com/playwright:v1.2-1.64.1', '']) {
+    const r = pre({ UI_WEB_IMAGE: bad });
+    eq(`UI-WEB-50 the unreadable image '${bad}' exits 2`, 2, r.status);
+    eq(`UI-WEB-50 the unreadable image '${bad}' writes the unreadable-tag line`, UNREADABLE(bad), r.stderr.trim());
+  }
+  // CI_JOB_IMAGE wins; UI_WEB_IMAGE is the fallback only when it is not set.
+  const viaJob = pre({ CI_JOB_IMAGE: other, UI_WEB_IMAGE: table['CI image'] });
+  eq('UI-WEB-49 UI-WEB-50 CI_JOB_IMAGE is read before UI_WEB_IMAGE, and the mismatch line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), viaJob.stderr.trim());
+  const jobBad = 'x/playwright:latest';
+  eq('UI-WEB-50 the unreadable-tag line names CI_JOB_IMAGE when it was read', UNREADABLE(jobBad, 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: jobBad }).stderr.trim());
+  eq('UI-WEB-50 the unreadable-tag line names UI_WEB_IMAGE when CI_JOB_IMAGE is not set', UNREADABLE(jobBad), pre({ UI_WEB_IMAGE: jobBad }).stderr.trim());
+  eq('UI-WEB-49 with CI_JOB_IMAGE unset the preflight falls back to UI_WEB_IMAGE', MISMATCH(other, '1.0.0'), pre({ CI_JOB_IMAGE: '', UI_WEB_IMAGE: other }).stderr.trim());
+  // Both modes run it first: nothing is fetched, selected, installed or built after a refusal.
+  for (const mode of ['mr', 'full']) {
+    const r = job(root, mode, { UI_WEB_IMAGE: other });
+    eq(`UI-WEB-49 the ${mode} mode refuses a mismatch (exit)`, 2, r.status);
+    eq(`UI-WEB-50 the ${mode} mode writes the mismatch line`, MISMATCH(other, '1.0.0'), r.stderr.trim());
+    eq(`UI-WEB-49 the ${mode} mode installs and builds nothing after a refusal`, '', r.calls);
+    eq(`UI-WEB-49 the ${mode} mode creates no artifact directory after a refusal`, false, fs.existsSync(path.join(root, 'ui-web-screenshots')));
+    eq(`UI-WEB-50 the ${mode} mode refuses an unreadable tag (exit)`, 2, job(root, mode, { UI_WEB_IMAGE: 'x/playwright:latest' }).status);
+  }
+  // The preflight runs before the fetch: a mr run with an unusable target branch still ends on the preflight.
+  eq('UI-WEB-49 the mr preflight runs before the target branch is looked at', 2, job(root, 'mr', { UI_WEB_IMAGE: other, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
+  check('UI-WEB-49 the usage line names the preflight mode', job(root, null).stderr.includes('preflight'));
+  check('UI-WEB-51 the README states that the table lists the tested versions', /the versions this layer was tested with/.test(readme));
+  check('UI-WEB-51 the README states that the Node and pnpm pins of the consumer take precedence and a difference is not an error', /Node and pnpm pins/.test(readme) && /take precedence over the table/.test(readme) && /is not an error/.test(readme));
+  check('UI-WEB-51 the README lists the image tags of the hooks and UI_WEB_INSTALL as the pins, and not package.json', /Node and pnpm pins \(the image tags you set in the project hooks of the jobs, your `UI_WEB_INSTALL`\)/.test(readme) && !/pins[^.]*package\.json/.test(readme));
+  check('UI-WEB-51 the README statement sits next to the version table', readme.indexOf('| CI image |') < readme.indexOf('the versions this layer was tested with') && readme.indexOf('the versions this layer was tested with') < readme.indexOf('Node is the image tag'));
+}
 
 // ---- UI-WEB-16, UI-WEB-17, UI-WEB-18: the Storybook preview template -----------------------------------------------
 {

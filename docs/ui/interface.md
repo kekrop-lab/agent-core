@@ -59,11 +59,11 @@ An empty state tells the user what to do. Each palette of the project (light, da
 
 Every screen looks like one product. The Designer proposes a distinct style, not a neutral template; when in doubt, two or three options go to the user.
 
-### UI-IFC-10 — The Designer and the Coder read the topic file through rows of the layer's index
+### UI-IFC-10 — The Designer, the Coder, the Reviewer and QA read the topic file through rows of the layer's index
 - **kind:** req
-- **depends:** UI-IFC-1, UI-DSG-2
+- **depends:** UI-IFC-1, UI-DSG-2, UI-IFC-14, UI-IFC-15
 
-`stack/ui/index.md` has a row for the role `designer` naming `interface.md`, read when drawing a mockup, and a row for the role `coder` naming `interface.md`, read when implementing a screen or the interaction behaviour of a component.
+`stack/ui/index.md` has a row for the role `designer` naming `interface.md`, read when drawing a mockup, and a row for the role `coder` naming `interface.md`, read when implementing a screen or the interaction behaviour of a component. It has also a row for `reviewer` (UI-IFC-14) and a row for `qa` (UI-IFC-15) naming `interface.md`.
 The Designer's skill carries no pointer to `interface.md`: the index row is the only route, so the Designer core stays within its size budget.
 
 ### UI-IFC-11 — Design review checks A1 as one checklist item across the whole state matrix
@@ -84,3 +84,16 @@ Only A1 is binding in review. The topic file says that A2 to A8 are orientation 
 - **depends:** UI-IFC-1
 
 No delay, duration or size appears in the principles: such values are decided in the design of each project. No narrow example appears either (a password-field toggle, the moment a field is validated, a page frame, a build version), so a principle stays general.
+
+### UI-IFC-14 — The `reviewer` reads `interface.md` when the diff implements a screen or the interaction behaviour of a component, and A1 binds in a code merge request
+- **kind:** req
+- **depends:** UI-IFC-2, UI-IFC-11, UI-IFC-12
+
+`stack/ui/index.md` has a row for `reviewer` naming `interface.md`, read when the diff implements a screen or the interaction behaviour of a component. It names `interface.md#a1-stability`, which is binding in a code merge request as it is in a design merge request (UI-IFC-11): the Reviewer checks that an interaction in the diff shifts no layout and that space for what can appear is reserved.
+A2 to A8 stay orientation and raise no finding (UI-IFC-12). The row's `when` is non-empty.
+
+### UI-IFC-15 — The `qa` reads `interface.md` when verifying the behaviour of an interface, and measures A1 in every state and locale
+- **kind:** req
+- **depends:** UI-IFC-2, UI-IFC-12
+
+`stack/ui/index.md` has a row for `qa` naming `interface.md`, read when verifying the behaviour of an interface. It names `interface.md#a1-stability`, which is binding: QA measures that a change of state or locale, an appearing message or an appearing indicator changes no element's width and moves no container. A2 to A8 are orientation and raise no finding (UI-IFC-12). The row's `when` is non-empty.

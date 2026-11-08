@@ -2,8 +2,8 @@
 // ui-linkage.cjs — the linkage check and the linkage map of the shared `stack/ui` layer.
 //
 // Owns: reading the palette (one JSON element spec per file, stack/ui/palette.md), finding the
-// `implements DS-<NAME>@<version>` declarations in component sources, the verdicts STALE / UNKNOWN /
-// UNIMPLEMENTED / MALFORMED / NEAR-MISS, and the linkage map (element -> components, component -> composed
+// `implements DS-<NAME>@<version>` declarations in component sources, the verdicts DEBT / NEWER / STALE /
+// UNKNOWN / UNIMPLEMENTED / MALFORMED / NEAR-MISS, and the linkage map (element -> components, component -> composed
 // components). The specification of record is stack/ui/palette.md; where this file and that contract
 // differ, the contract wins.
 //
@@ -17,6 +17,7 @@
 //   node ui-linkage.cjs [--root <dir>] check | map
 // `--root` overrides the working directory as the project root (used by tests).
 // Exit: 0 success; 1 the command found failures (each printed as one line); 2 usage error.
+// A DEBT line (a declaration of an older version) is printed but is not a failure.
 //
 // Project config (all keys optional), `.claude/ui-linkage.json`:
 //   palette               directory of the element specs               (default "design/palette")
@@ -38,7 +39,7 @@ const NOT_COMPONENT_RE = /\.(?:spec|test|stories)\./;
 // matches. The version token is everything up to the next whitespace, minus trailing sentence or
 // comment punctuation (see versionToken), and is compared AS WRITTEN with the element version: a
 // non-canonical spelling ("3.1", "03", "3x", "3.x", "3_") can only differ from it, so it surfaces as
-// STALE (or UNKNOWN) instead of being truncated to its integer prefix and passing silently. A
+// STALE (or UNKNOWN), never as DEBT or NEWER, instead of being truncated to its integer prefix and passing silently. A
 // pattern that tried to describe a valid version and fall back on a shorter match would do exactly
 // that truncation, which is why the token is taken whole.
 const DECL_RE = /\bimplements[ \t]+(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(\S+)/g;
@@ -733,6 +734,8 @@ function malformedLines(palette) {
 function cmdCheck(root) {
   const { cfg, palette, components, nearMisses } = load(root);
   const findings = malformedLines(palette);
+  // Debt lines are printed with the findings but never change the exit status.
+  const debts = [];
   for (const nm of nearMisses) findings.push(`NEAR-MISS ${nm.path}:${nm.line}: ${nm.text}`);
   const declared = new Set();
   for (const [file, comp] of components) {
@@ -741,7 +744,16 @@ function cmdCheck(root) {
       const el = palette.elements.get(d.id);
       if (el) {
         if (String(el.version) !== d.version) {
-          findings.push(`STALE ${file}: ${d.id}@${d.version} declared, current version is ${el.version}`);
+          const tail = `${file}: ${d.id}@${d.version} declared, current version is ${el.version}`;
+          if (!CANONICAL_VERSION_RE.test(d.version)) {
+            // cannot be ordered against the element version: stays a failure
+            findings.push(`STALE ${tail}`);
+          } else if (BigInt(d.version) < BigInt(el.version)) {
+            // BigInt: a canonical token may exceed the safe integer range and must still order correctly
+            debts.push(`DEBT ${tail}`);
+          } else {
+            findings.push(`NEWER ${tail}`);
+          }
         }
       } else if (!palette.badIds.has(d.id)) {
         findings.push(`UNKNOWN ${file}: ${d.id}@${d.version} names no palette element`);
@@ -754,11 +766,10 @@ function cmdCheck(root) {
     }
   }
   // Two identical declarations in one file would print the same line twice; one line says it all.
-  const unique = [...new Set(findings)].sort(cmp);
-  if (unique.length > 0) {
-    process.stdout.write(unique.join('\n') + '\n');
-    return 1;
-  }
+  const failed = findings.length > 0;
+  const lines = [...new Set([...findings, ...debts])].sort(cmp);
+  if (lines.length > 0) process.stdout.write(lines.join('\n') + '\n');
+  if (failed) return 1;
   process.stdout.write(`ui-linkage: OK (${palette.elements.size} elements, ${components.size} components)\n`);
   return 0;
 }

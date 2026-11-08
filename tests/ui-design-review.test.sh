@@ -111,6 +111,7 @@ const need = [
   ['UI-DSG-26', 'the estimate is committed and current', /ui-estimate\.cjs/, /design directory/, /current/],
   ['UI-DSG-26', 'screen coverage', /every screen fact the Task names/],
   ['UI-DSG-26', 'version bump with linkage check result', /version bump/, /ui-linkage\.cjs check/],
+  ['UI-DSG-26', 'DEBT lines accepted, every other line of the linkage check a failed item', /accepts the `DEBT` lines/, /`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`\) is a failed item/],
   ['UI-DSG-27', 'baselines only in the design Task, from the CI artifact', /baseline/i, /design Task/, /job artifact/, /Designer's machine/],
   ['UI-DSG-28', 'a failed item is an ordinary inline finding', /failed item is an ordinary inline finding/],
 ];

@@ -26,6 +26,8 @@ if (require.main === module) {
     configRel: CONFIG_REL,
     ConfigError,
     loadConfig,
+    // The bounded comparison, read from the config (on by default).
+    tolerance: (cfg) => ({ channelTolerance: cfg.channelTolerance, pixelTolerance: cfg.pixelTolerance }),
     defaultRenderer: () => require('./ui-web-renderer.cjs'),
     RunError: BrowserError,
   });

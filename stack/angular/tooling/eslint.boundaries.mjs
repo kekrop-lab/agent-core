@@ -1,5 +1,5 @@
 // Layer boundaries of an Angular frontend (stack/angular: invariants.md#layers, #feature-entry, #adapter-wiring
-// and #linter; facts UI-ANG-27..29). Vendored with the layer and consumed by import from the project's own
+// and #linter; facts UI-ANG-27..29, UI-ANG-34..35). Vendored with the layer and consumed by import from the project's own
 // ESLint flat config:
 //
 //   import angularBoundaries from './.claude/stack/angular/tooling/eslint.boundaries.mjs';
@@ -16,6 +16,7 @@
 // that bracketed rule name is what a test or a reader asserts on. Cycles between features and between palette groups
 // are the job of angular-no-cycle.mjs, because eslint-plugin-boundaries judges one import at a time.
 import boundaries from 'eslint-plugin-boundaries';
+import eslintComments from '@eslint-community/eslint-plugin-eslint-comments';
 import noCycle from './angular-no-cycle.mjs';
 
 const LAYERS = ['core', 'ui', 'features', 'app'];
@@ -102,7 +103,7 @@ export default function angularBoundaries(paths = {}) {
   return [
     {
       files: LAYERS.map((layer) => `${dir[layer]}/**/*.ts`),
-      plugins: { boundaries, 'angular-boundaries': { rules: { 'no-cycle': noCycle } } },
+      plugins: { boundaries, '@eslint-community/eslint-comments': eslintComments, 'angular-boundaries': { rules: { 'no-cycle': noCycle } } },
       settings: {
         // eslint-plugin-boundaries reads import('x').T type expressions itself (an extra node setting would report
         // each one twice); the fixture test pins this. Relative imports of TypeScript files resolve without a
@@ -114,6 +115,9 @@ export default function angularBoundaries(paths = {}) {
       rules: {
         'boundaries/dependencies': ['error', { default: 'allow', checkAllOrigins: true, policies }],
         'angular-boundaries/no-cycle': ['error', { ui: dir.ui, features: dir.features }],
+        // Facts UI-ANG-34, UI-ANG-35: an inline disable that names or covers one of the rules above is an error. The rule
+        // also reports a blanket disable (no rule list), which covers every rule.
+        '@eslint-community/eslint-comments/no-restricted-disable': ['error', 'boundaries/*', 'angular-boundaries/*'],
       },
     },
   ];

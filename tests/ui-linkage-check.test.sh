@@ -1,15 +1,16 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for `stack/ui/tooling/ui-linkage.cjs check` and the palette element format it
-# enforces (agent-core Task #923; facts UI-LNK-1..9 and UI-PAL-1..9). Fixture projects are built in a
+# enforces (agent-core Task #923; facts UI-LNK-1..9, UI-LNK-27, UI-LNK-28 and UI-PAL-1..9). Fixture projects are built in a
 # scratch directory (tests/lib/ui-fixture.sh); the script runs against its WORKING-TREE copy.
 #
 #   A — in step: a clean tree prints the OK line (TS/Angular and React Native declaration styles).
-#   B — STALE (older and newer), UNKNOWN, UNIMPLEMENTED (only on request), all reported, sorted.
+#   B — DEBT (older), NEWER, UNKNOWN, UNIMPLEMENTED (only on request), all reported, sorted.
 #   C — what is scanned: skipped directories and file kinds, comment-only declarations, several
 #       declarations per file, an absent palette or components directory.
 #   D — MALFORMED specs, one table row per broken rule, and no second verdict for their elements.
 #   F — near-miss declarations: NEAR-MISS verdict, exit 1, never a component, map unaffected.
+#   G — DEBT (older, exit 0), NEWER (exit 1), STALE for a non-canonical token, mixed sort order.
 #   E — config keys and usage errors (exit 2).
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
@@ -81,9 +82,9 @@ put "$R" src/newer.ts "// implements DS-BUTTON@5"
 put "$R" src/ok.ts "// implements DS-BUTTON@2"
 put "$R" src/ghost.ts "// implements DS-GHOST@1"
 run "$R" check
-assert_eq "UI-LNK-5 stale exit" "1" "$RC"
-EXPECT="STALE src/newer.ts: DS-BUTTON@5 declared, current version is 2${NL}STALE src/old.ts: DS-FIELD-TEXT@2 declared, current version is 3${NL}UNKNOWN src/ghost.ts: DS-GHOST@1 names no palette element"
-assert_eq "UI-LNK-5 UI-LNK-6 UI-LNK-8 every finding printed, none skipped, sorted in byte order, unimplemented silent by default" "$EXPECT" "$OUT"
+assert_eq "UI-LNK-28 a newer declaration fails the check" "1" "$RC"
+EXPECT="DEBT src/old.ts: DS-FIELD-TEXT@2 declared, current version is 3${NL}NEWER src/newer.ts: DS-BUTTON@5 declared, current version is 2${NL}UNKNOWN src/ghost.ts: DS-GHOST@1 names no palette element"
+assert_eq "UI-LNK-27 UI-LNK-28 UI-LNK-6 UI-LNK-8 every finding and debt line printed, none skipped, sorted in byte order, unimplemented silent by default" "$EXPECT" "$OUT"
 
 put "$R" .claude/ui-linkage.json '{ "requireAllImplemented": true }'
 run "$R" check
@@ -133,7 +134,7 @@ put "$R" src/m.ts "// implements DS-A@1
 // implements DS-A@2
 // implements DS-B@1"
 run "$R" check
-EXPECT="STALE src/m.ts: DS-A@1 declared, current version is 2${NL}UNKNOWN src/m.ts: DS-B@1 names no palette element"
+EXPECT="DEBT src/m.ts: DS-A@1 declared, current version is 2${NL}UNKNOWN src/m.ts: DS-B@1 names no palette element"
 assert_eq "UI-LNK-3 several declarations in one file, each judged on its own" "$EXPECT" "$OUT"
 
 R="$(new_root c-spelling)"
@@ -275,7 +276,7 @@ put "$R" design/palette/DS-BAD.json "{}"
 put "$R" src/s.ts "// implements DS-OK@9
 // implements DS-BAD@1"
 run "$R" check
-EXPECT="MALFORMED design/palette/DS-BAD.json: missing required key \"id\"${NL}STALE src/s.ts: DS-OK@9 declared, current version is 1"
+EXPECT="MALFORMED design/palette/DS-BAD.json: missing required key \"id\"${NL}NEWER src/s.ts: DS-OK@9 declared, current version is 1"
 assert_eq "UI-LNK-9 UI-LNK-8 MALFORMED sorts among the other findings; DS-BAD gets no UNKNOWN" "$EXPECT" "$OUT"
 
 # ---- F: near-miss declarations (UI-LNK-23, UI-LNK-24) ---------------------------------------
@@ -352,7 +353,69 @@ put "$R" src/a.ts "// implements DS-A@2"
 put "$R" src/b.ts "// implements DS-B@1"
 printf '// c\r\n// implements ds-a@3\r\n' > "$R/src/c.ts"
 run "$R" check
-assert_eq "UI-LNK-24 near-misses are ordered with STALE and UNKNOWN by UI-LNK-8 (CRLF line numbers count)" "NEAR-MISS src/c.ts:2: // implements ds-a@3${NL}STALE src/a.ts: DS-A@2 declared, current version is 3${NL}UNKNOWN src/b.ts: DS-B@1 names no palette element" "$OUT"
+assert_eq "UI-LNK-24 near-misses are ordered with DEBT and UNKNOWN by UI-LNK-8 (CRLF line numbers count)" "DEBT src/a.ts: DS-A@2 declared, current version is 3${NL}NEAR-MISS src/c.ts:2: // implements ds-a@3${NL}UNKNOWN src/b.ts: DS-B@1 names no palette element" "$OUT"
+
+# ---- G: older declared version is a debt line, newer one a failure (UI-LNK-27, UI-LNK-28) ---
+# An older canonical integer is DEBT and never changes the exit status; a newer one is NEWER and fails;
+# a token that cannot be ordered stays STALE and fails.
+R="$(new_root g-debt)"
+spec "$R" DS-A 3
+put "$R" src/old.ts "// implements DS-A@2"
+run "$R" check
+assert_eq "UI-LNK-27 an older declared version leaves the exit status at 0" "0" "$RC"
+EXPECT="DEBT src/old.ts: DS-A@2 declared, current version is 3${NL}ui-linkage: OK (1 elements, 1 components)"
+assert_eq "UI-LNK-27 UI-LNK-8 only debt lines: the DEBT line, then the usual OK line as the last line" "$EXPECT" "$OUT"
+
+# every debt is reported, sorted; versions are ordered as numbers, not as text (9 < 10)
+R="$(new_root g-debt-many)"
+spec "$R" DS-A 10
+spec "$R" DS-B 2
+put "$R" src/m.ts "// implements DS-A@9
+// implements DS-B@1
+// implements DS-A@0"
+put "$R" src/a.ts "// implements DS-A@2"
+put "$R" src/ok.ts "// implements DS-A@10"
+run "$R" check
+EXPECT="DEBT src/a.ts: DS-A@2 declared, current version is 10${NL}DEBT src/m.ts: DS-A@0 declared, current version is 10${NL}DEBT src/m.ts: DS-A@9 declared, current version is 10${NL}DEBT src/m.ts: DS-B@1 declared, current version is 2${NL}ui-linkage: OK (2 elements, 3 components)"
+assert_eq "UI-LNK-27 UI-LNK-8 every debt line is printed, none skipped, sorted in byte order, the OK line last; 9 is older than 10" "$EXPECT" "$OUT"
+assert_eq "UI-LNK-27 several debt lines still exit 0" "0" "$RC"
+RC=0; OUT="$(node "$UI" --root "$R" map 2>&1)" || RC=$?
+assert_eq "UI-LNK-10 map is unaffected by debt lines: exit 0" "0" "$RC"
+
+R="$(new_root g-newer)"
+spec "$R" DS-A 3
+put "$R" src/new.ts "// implements DS-A@5"
+put "$R" src/big.ts "// implements DS-A@99999999999999999999"
+run "$R" check
+assert_eq "UI-LNK-28 a newer declared version fails the check" "1" "$RC"
+EXPECT="NEWER src/big.ts: DS-A@99999999999999999999 declared, current version is 3${NL}NEWER src/new.ts: DS-A@5 declared, current version is 3"
+assert_eq "UI-LNK-28 UI-LNK-8 a NEWER line per declaration, no OK line, no STALE" "$EXPECT" "$OUT"
+
+# a token that cannot be ordered stays STALE and fails, next to a debt line
+R="$(new_root g-noncanon)"
+spec "$R" DS-A 3
+put "$R" src/frac.ts "// implements DS-A@3.1"
+put "$R" src/zero.ts "// implements DS-A@03"
+put "$R" src/old.ts "// implements DS-A@1"
+put "$R" src/sentence.ts "// done: implements DS-A@2."
+run "$R" check
+assert_eq "UI-LNK-5 UI-LNK-16 a non-canonical token fails the check even when other lines are debt" "1" "$RC"
+EXPECT="DEBT src/old.ts: DS-A@1 declared, current version is 3${NL}DEBT src/sentence.ts: DS-A@2 declared, current version is 3${NL}STALE src/frac.ts: DS-A@3.1 declared, current version is 3${NL}STALE src/zero.ts: DS-A@03 declared, current version is 3"
+assert_eq "UI-LNK-5 UI-LNK-16 UI-LNK-27 UI-LNK-29 @3.1 and @03 stay STALE (never DEBT or NEWER); a sentence period is not part of the token (@2. is the debt 2); no OK line with a failure" "$EXPECT" "$OUT"
+
+# mixed: every kind sorted together in byte order, a failure means no OK line
+R="$(new_root g-mixed)"
+spec "$R" DS-A 3
+put "$R" design/palette/DS-BAD.json "{}"
+put "$R" src/d.ts "// implements DS-A@1"
+put "$R" src/n.ts "// implements DS-A@4"
+put "$R" src/s.ts "// implements DS-A@3x"
+put "$R" src/u.ts "// implements DS-U@1"
+put "$R" src/m.ts "// implements ds-a@3"
+run "$R" check
+assert_eq "UI-LNK-8 UI-LNK-27 UI-LNK-28 a failure alongside a debt line exits 1" "1" "$RC"
+EXPECT="DEBT src/d.ts: DS-A@1 declared, current version is 3${NL}MALFORMED design/palette/DS-BAD.json: missing required key \"id\"${NL}NEAR-MISS src/m.ts:1: // implements ds-a@3${NL}NEWER src/n.ts: DS-A@4 declared, current version is 3${NL}STALE src/s.ts: DS-A@3x declared, current version is 3${NL}UNKNOWN src/u.ts: DS-U@1 names no palette element"
+assert_eq "UI-LNK-8 DEBT, MALFORMED, NEAR-MISS, NEWER, STALE and UNKNOWN lines share one byte-order sort, with no OK line" "$EXPECT" "$OUT"
 
 # ---- E: config and usage ----------------------------------------------------------------
 R="$(new_root e-cfg)"
@@ -399,4 +462,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2
   exit 1
 fi
-echo "OK: ui-linkage check - near-miss declarations fail the check and leave map alone, in-step tree prints the OK line (TS/Angular and React Native comment styles), stale (older and newer), unknown and on-request unimplemented declarations are all reported sorted, scan rules (skips, comment-only, several per file, absent directories), every broken palette-format rule is a MALFORMED line with no second verdict, config keys and usage errors exit 2"
+echo "OK: ui-linkage check - near-miss declarations fail the check and leave map alone, in-step tree prints the OK line (TS/Angular and React Native comment styles), older-version declarations as debt lines that keep exit 0 and the OK line, newer and non-integer (stale), unknown and on-request unimplemented declarations as failures, all reported sorted, scan rules (skips, comment-only, several per file, absent directories), every broken palette-format rule is a MALFORMED line with no second verdict, config keys and usage errors exit 2"

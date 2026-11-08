@@ -48,12 +48,23 @@ async function launch() {
 // A browser context at the viewport, device scale factor 1, with every request but file://, the local
 // server, data: and blob: refused: a page that reaches for the network would render differently on a
 // machine that has none.
-async function newContext(browser, viewport) {
+// options (optional, the default is unchanged): allowOrigin, one more origin (scheme, host and port, e.g. the application
+// under test) whose requests are allowed; onBlocked(url), called with the URL of each request that is aborted.
+async function newContext(browser, viewport, options) {
+  const o = options || {};
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await context.route('**/*', (route) => {
     const url = route.request().url();
-    if (/^(?:file:|data:|blob:|about:|http:\/\/127\.0\.0\.1[:/])/.test(url)) route.continue();
-    else route.abort();
+    let origin = null;
+    if (o.allowOrigin) {
+      try { origin = new URL(url).origin; } catch (_) { /* not a URL: blocked below */ }
+    }
+    if (/^(?:file:|data:|blob:|about:|http:\/\/127\.0\.0\.1[:/])/.test(url) || (origin !== null && origin === o.allowOrigin)) {
+      route.continue();
+    } else {
+      if (o.onBlocked) o.onBlocked(url);
+      route.abort();
+    }
   });
   return context;
 }

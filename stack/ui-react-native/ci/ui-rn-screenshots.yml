@@ -1,6 +1,8 @@
 # ui-react-native-screenshots / ui-react-native-screenshots-release — this layer's pixel screenshot checks through react-native-web
 # (facts UI-RN-18..23, UI-RN-25..27). Both jobs run the one script
 # .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh, which
+#   0. checks first that the Playwright version in the tag of the image (CI_JOB_IMAGE, else UI_RN_IMAGE) equals the one it
+#      installs, and fails with exit 2 and one line when it differs or the tag cannot be read (UI-RN-52, UI-RN-53);
 #   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
 #      element)": no Storybook build, no browser;
 #   2. otherwise installs the consumer's dependencies with the tool of its one lockfile (package-lock.json,

@@ -1023,6 +1023,16 @@ async function main() {
     // a bug: an asset commit after code fails facts first like a fact-file commit.
     r = await legs({ taskLabels: ['kind::bug'], taskFacts: ['I-A-1'], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }, { sha: 'c2', email: TW, paths: [ASSET] }], headLock: { facts: { 'I-A-1': [FP, 'info', { [ASSET]: H1 }] }, tests: { [TEST]: ['I-A-1'] } }, baseLock: noAsset });
     onlyFails('L7-bug-code-before-asset', r.byRule, ['doc-first-facts-first']);
+
+    // A design Task's mockup (a chore here: the design kind belongs to a layer this fixture does not select) lists no fact as an asset (docs-facts check refuses such an asset with stack/ui,
+    // UI-DSG-36), so the Designer's own commit to it is no fact-file commit and the author check passes.
+    const MOCKUP = 'design/mockup.png';
+    const DESIGNER = 'kekrop-designer@kekrop.local';
+    r = await legs({ taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: DESIGNER, paths: [MOCKUP] }], headLock: noAsset, baseLock: noAsset });
+    check('L8-designer-mockup-commit-passes-author-check', isPass(r.byRule['doc-first-author']), JSON.stringify(r.byRule['doc-first-author']));
+    // The same file listed as an asset would be a fact file and the Designer's commit would be refused: the case the check keeps out.
+    r = await legs({ taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: DESIGNER, paths: [MOCKUP] }], headLock: { facts: { 'I-A-1': [FP, 'info', { [MOCKUP]: H1 }] }, tests: {} }, baseLock: noAsset });
+    onlyFails('L8-mockup-listed-as-an-asset-is-refused', r.byRule, ['doc-first-author']);
   }
 
   // ============================ J. through the tools ============================

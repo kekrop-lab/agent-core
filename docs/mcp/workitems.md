@@ -60,9 +60,9 @@ Architect-only; input `iid` and `targetIid` (plus optional `targetProjectId`), n
 
 ### MCP-WI-13 — `item_close` on a Task refuses without a complete, valid execution report and sweeps `handoff::done`
 - **kind:** req
-- **depends:** MCP-WI-22
+- **depends:** MCP-WI-22, MCP-WI-32, MCP-WI-33
 
-The Task arm removes `handoff::done` in the same request if present, and refuses to close when the Task has no `kekrop-task-report/1` report, the report is a draft, it fails the shipped schema, or it fails the finalized completeness profile, naming the missing step or field path. The Issue arm never carries that label and has no report gate; where the requirements layer is configured it has the requirement check of MCP-WI-22.
+The Task arm removes `handoff::done` in the same request if present, and refuses to close when the Task has no `kekrop-task-report/1` report, the report is a draft, it fails the shipped schema, or it fails the finalized completeness profile, naming the missing step or field path. The Issue arm never carries that label and has no report gate; where the requirements layer is configured it has the requirement check of MCP-WI-22. Where `stack/ui` is selected, the Task arm also has the UI-elements checks of MCP-WI-32 and MCP-WI-33.
 
 ### MCP-WI-14 — Closing an item clears `blocked` on dependents only when everything they wait for is closed
 - **kind:** req
@@ -149,3 +149,45 @@ The check applies where `requirements.path` is set, the package and the implemen
 - **depends:** MCP-WI-22
 
 `item_close` has no flag that skips the check. A refusal changes nothing: no label is written, the Issue stays open and no dependent is cleared. A fact file that cannot be read at the default branch (other than as an absent file) fails closed, refusing the close naming the failed read.
+
+### MCP-WI-29 — A Task's UI-elements field is a fenced `kekrop-ui-elements/1` block written by `work_item_create` / `work_item_update` and returned parsed by `work_item_get`, for Tasks only
+- **kind:** req
+- **depends:** MCP-POL-10, MCP-WI-17, MCP-WI-30, MCP-WI-32, MCP-WI-33
+
+A catch-up Task names the palette elements it brings up to date in this field. Its storage follows MCP-POL-10: a fenced block whose info string is `kekrop-ui-elements/1` and whose body is one line of compact JSON array of element IDs, each a non-empty string, placed after the Facts block when both are present. Absent and explicitly empty (`[]`) are told apart, and the parser never drops or reorders an ID. Both write tools accept an optional `uiElements` list; `work_item_get` returns it as `uiElements`, `null` when absent and `[]` when explicitly empty. On `work_item_update` an omitted `uiElements` leaves the field as it is, and a given list (an empty one included) replaces it. An Issue never carries the field: a `uiElements` argument on an Issue is refused, naming the rule. The field is accepted and returned whether or not `stack/ui` is selected; the layer only decides what is validated (MCP-WI-30) and what `item_close` checks (MCP-WI-32, MCP-WI-33).
+
+### MCP-WI-30 — Every write of the UI-elements field validates its IDs against the default branch's palette when `stack/ui` is selected
+- **kind:** req
+- **depends:** MCP-WI-29, MCP-WI-31, UI-LNK-1, UI-PAL-1
+
+A `work_item_create` or `work_item_update` that writes the field refuses an ID that names no palette element, naming that ID. An element exists when the file `<palette>/<ID>.json` is present at the default branch, the palette directory being the `palette` key of `.claude/ui-linkage.json` read at the default branch (default `design/palette`, UI-LNK-1). The check runs at any status. A write that leaves the field untouched is not validated. With `stack/ui` not selected nothing is validated and nothing is looked up. A config or file read that fails other than with a 404 fails closed, refusing the write naming the failed read.
+
+### MCP-WI-31 — `stack/ui` is selected when the default branch's `# layers:` line names it, and the debt lines are read from the default branch on the server
+- **kind:** req
+- **depends:** MCP-WI-29, MCP-WI-35, VEN-ROLE-14, UI-LNK-1, UI-LNK-27
+
+The layer is selected when the `# layers:` line of `.claude/instructions.yml` at the project's default branch lists `stack/ui` (the selection rule of VEN-ROLE-14); a missing file means not selected. The debt lines are the `DEBT` lines (UI-LNK-27) that the linkage check yields for the default branch as it is on the server, never for the local working copy, with the palette, the component directories and the other keys taken from `.claude/ui-linkage.json` as the check itself reads them (UI-LNK-1). The server re-derives the lines over the GitLab API, and where its reading differs from the check's is stated in MCP-WI-35. Only the `DEBT` lines matter here: any other finding of the check is no reason to refuse a close. A read of the config, the palette or the component sources that fails other than with a 404 fails closed.
+
+### MCP-WI-32 — With `stack/ui`, `item_close` on a `kind::design` Task refuses while a debt element has no open Task naming it
+- **kind:** req
+- **depends:** MCP-WI-31, MCP-WI-29, MCP-WI-13, MCP-WI-33, MCP-WI-34
+
+A debt element is an element ID in a `DEBT` line of MCP-WI-31. The close is refused while any debt element is named in the UI-elements field of no OPEN Task, the Task being closed not counted. The refusal lists each such element with every component that declares it in a `DEBT` line, and says how to fix it: create a catch-up Task whose `uiElements` names the element (MCP-WI-29), then close again. The guarantee is that a design change raising the version of an implemented element cannot be closed with the code left behind. This check is made in addition to the report gate of MCP-WI-13; a Task of another kind is not subject to it. `item_close` has no flag that skips this check, MCP-WI-33 or the unreadable-block check of MCP-WI-34. A refusal of any of them changes nothing: no label is written, the Task stays open and no dependent is cleared.
+
+### MCP-WI-33 — With `stack/ui`, `item_close` on a Task that names elements refuses while any of them is still a debt element
+- **kind:** req
+- **depends:** MCP-WI-31, MCP-WI-32, MCP-WI-29, MCP-WI-13
+
+A Task whose UI-elements field is a non-empty list is refused the close while any listed element is a debt element of MCP-WI-31. The refusal lists those elements with the components declaring them in a `DEBT` line, and says how to fix it: merge the component change that declares the current version to the default branch, or correct the list with `work_item_update`. A listed element that is not a debt element, or that is no longer in the palette, does not block. A Task whose field is absent or `[]` is not subject to this check, whatever its kind. It is made in addition to the report gate of MCP-WI-13, and for a `kind::design` Task also to MCP-WI-32.
+
+### MCP-WI-34 — Without `stack/ui` the UI-elements checks do not exist; with it an unreadable stored block refuses the close
+- **kind:** req
+- **depends:** MCP-WI-29, MCP-WI-30, MCP-WI-31, MCP-WI-32, MCP-WI-33
+
+A project whose default branch does not select `stack/ui` (MCP-WI-31) closes every Task and Issue exactly as before, whether or not a Task carries the field, and reads no palette or component file for it; the stored block is not examined at close. With `stack/ui` selected, a Task whose description carries a `kekrop-ui-elements/1` block that the parser of MCP-WI-29 refuses is refused the close, whatever its kind and before the checks of MCP-WI-32 and MCP-WI-33, so a bad block never reads as "names nothing". The refusal reads: `Task #<iid> cannot be closed: stack/ui is selected and the Task's UI-elements field is unreadable (<the parse refusal>); set it with work_item_update (uiElements: the palette element IDs the Task brings up to date, or [])`. The same block on another OPEN Task is no refusal there: when MCP-WI-32 looks for the Tasks that name a debt element, an unreadable block names nothing.
+
+### MCP-WI-35 — The server's reading of the debt lines equals the linkage check's except at three points
+- **kind:** req
+- **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27
+
+The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at three points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
