@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.2 — do not edit here; open a task in agent-core
 /*
  * after-command-hints — the ONE shared after-command hint hook (Task #698).
  * A PostToolUse / PostToolUseFailure hook that, after a tool call, looks the

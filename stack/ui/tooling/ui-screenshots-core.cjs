@@ -5,7 +5,7 @@
 // The specification of record is those fact sets; where this file and that contract differ, the contract wins.
 //
 //   <script> select (--target <ref> | --full) [--root <dir>]
-//   <script> compare --elements <file> --out <dir> [--storybook <dir>] [--renderer <module>] [--root <dir>]
+//   <script> compare --elements <file> --out <dir> [--storybook <dir>] [--renderer <module>] [--release] [--root <dir>]
 //
 // select   prints the element IDs of the run, one per line in byte order, or the single line
 //          `<name>: skipped (no affected element)` for an empty set. The affected components come from
@@ -15,7 +15,10 @@
 //          into --out only: `<ID>/<state>.png` the rendering of each sample (the proposed baselines),
 //          `stories/<component>/<ID>/<state>.png` each story image compared, `diff/...` a difference
 //          image for each mismatch. It has no option that writes a baseline and refuses an --out inside
-//          the baselines directory (exit 2).
+//          the baselines directory (exit 2). Without --release, a MISMATCH of a component that declares the element at a
+//          plain-integer version below the current one (the DEBT condition of ui-linkage.cjs, read from its map) is
+//          printed as the non-failing `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>`
+//          (UI-WEB-30); --release, which only the release jobs pass, makes it an ordinary failing MISMATCH (UI-WEB-34).
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -41,6 +44,7 @@ const { isInside } = require('./ui-files.cjs');
 
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
+const DEBT_MISMATCH = 'DEBT-MISMATCH ';
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 
 class FailError extends Error {}
@@ -167,6 +171,18 @@ function write(file, data) {
   fs.writeFileSync(file, data);
 }
 
+// UI-WEB-30: the DEBT-MISMATCH line for a component that declares the element at an older plain-integer version, else
+// null (a failing MISMATCH). The map is the one ui-linkage.cjs builds: a canonical version is a number there and any
+// other spelling stays a string, so a declaration DEBT would not cover (STALE, NEWER) is never tolerated here.
+// An integer beyond the safe range cannot be ordered exactly through the map, so it stays strict too.
+function debtMismatch(map, component, id, state, release) {
+  if (release) return null;
+  const declared = ((map.components[component] || {}).implements || {})[id];
+  const current = map.elements[id].version;
+  if (!Number.isSafeInteger(declared) || !Number.isSafeInteger(current) || declared >= current) return null;
+  return `${DEBT_MISMATCH}${component} ${id}@${declared} ${state}, current version is ${current}`;
+}
+
 async function cmdCompare(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   const outDir = path.resolve(o.out);
@@ -228,7 +244,7 @@ async function cmdCompare(profile, o) {
             if (baseline === null) continue;
             images++;
             if (!png.compare(info.png, baseline, tolerance).equal) {
-              findings.push(`MISMATCH ${component} ${id} ${state.name}`);
+              findings.push(debtMismatch(map, component, id, state.name, o.release) || `MISMATCH ${component} ${id} ${state.name}`);
               const d = png.diff(baseline, info.png);
               if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
             }
@@ -240,10 +256,9 @@ async function cmdCompare(profile, o) {
     await renderer.close();
   }
   const unique = [...new Set(findings)].sort(cmp);
-  if (unique.length > 0) {
-    process.stdout.write(unique.join('\n') + '\n');
-    return 1;
-  }
+  if (unique.length > 0) process.stdout.write(unique.join('\n') + '\n');
+  // A DEBT-MISMATCH is printed with the findings but is not a failure; a run with only such lines is clean.
+  if (unique.some((l) => !l.startsWith(DEBT_MISMATCH))) return 1;
   process.stdout.write(`${profile.name}: OK (${images} images)\n`);
   return 0;
 }
@@ -253,7 +268,7 @@ async function cmdCompare(profile, o) {
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const o = { command: null, root: process.cwd(), target: null, full: false, elements: null, out: null, storybook: 'storybook-static', renderer: null };
+  const o = { command: null, root: process.cwd(), target: null, full: false, elements: null, out: null, storybook: 'storybook-static', renderer: null, release: false };
   const value = (i, name) => {
     if (i + 1 >= argv.length) throw new UsageError(`option ${name} needs a value`);
     return argv[i + 1];
@@ -267,6 +282,7 @@ function parseArgs(argv) {
     else if (a === '--out') o.out = value(i++, a);
     else if (a === '--storybook') o.storybook = value(i++, a);
     else if (a === '--renderer') o.renderer = value(i++, a);
+    else if (a === '--release') o.release = true;
     else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
     else if (o.command === null) o.command = a;
     else throw new UsageError(`unexpected argument ${JSON.stringify(a)}`);
@@ -275,6 +291,7 @@ function parseArgs(argv) {
     throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: select, compare)`);
   }
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  if (o.release && o.command !== 'compare') throw new UsageError('--release belongs to compare only');
   if (o.command === 'select') {
     if (o.full === (o.target !== null)) throw new UsageError('select needs exactly one of --target <ref> and --full');
     if (o.target !== null && (o.target === '' || o.target.startsWith('-'))) throw new UsageError(`invalid --target ${JSON.stringify(o.target)}`);

@@ -35,10 +35,18 @@ So a component equals the Designer's sample through the baseline. A state whose 
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-53
 
 The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
+One exception, in a run without the flag `--release`: a `MISMATCH` of a component that declares an older version of the element is printed as the non-failing `DEBT-MISMATCH` line of UI-WEB-53.
+
+### UI-WEB-53 — A mismatch of a component that declares an older version of the element is a non-failing DEBT-MISMATCH line, except in the release run
+- **kind:** req
+- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-34
+
+In a run without the flag `--release`, a `MISMATCH` whose component declares the element at a plain-integer version below the element's current version (the `DEBT` condition of UI-LNK-27, judged by the same parser of `ui-linkage.cjs`) is printed instead as `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>`. It sits in the same sorted list, is not a failure and does not change the exit status, so a run with only such lines prints the OK line of UI-WEB-30 and exits 0.
+Any other `MISMATCH`, in particular one of a component that declares the current version, and every other finding are unchanged. With `--release` (UI-WEB-34) the exception does not apply: the same mismatch is an ordinary failing `MISMATCH`.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -64,9 +72,10 @@ The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolv
 
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
 - **kind:** req
-- **depends:** UI-AFF-18, UI-WEB-33
+- **depends:** UI-AFF-18, UI-WEB-33, UI-WEB-53
 
-The same fragment defines `ui-web-screenshots-release`, running `select --full` and `compare` on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), and never on a merge request or a task branch. It publishes the same artifact.
+The same fragment defines `ui-web-screenshots-release`, running `select --full` and `compare --release` on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), and never on a merge request or a task branch. It publishes the same artifact.
+The flag `--release` is the only way the run learns it is a release run, never an environment variable: with it, a mismatch of a component that declares an older version of the element is a failing `MISMATCH`, not the `DEBT-MISMATCH` of UI-WEB-53, so a debt the merge requests tolerated cannot pass the checkpoint.
 A finding of this run is a defect of the release and is handled by the existing mechanism for a red release run.
 
 ### UI-WEB-35 — Both screenshot jobs run in one image, chosen by a variable whose default is the Playwright image of the recorded version
@@ -93,10 +102,10 @@ The documented setup also lists the Storybook configuration directory `.storyboo
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
 - **kind:** info
-- **depends:** UI-WEB-26, UI-WEB-30
+- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32
 
 A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying the proposed baselines of the job artifact into the `baselines` directory and committing them. Nothing pushes them automatically and no extra pipeline exists for it.
-A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline.
+A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline. The exception is a `DEBT-MISMATCH` (UI-WEB-53) on a merge request: changing the component is the catch-up work of a later Task, which `item_close` requires to exist when the design Task closes (MCP-WI-32). The release run (UI-WEB-34) accepts no such line.
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements
 - **kind:** req

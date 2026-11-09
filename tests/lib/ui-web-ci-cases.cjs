@@ -231,6 +231,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const noMr = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   eq('UI-WEB-34 the full mode needs no merge request target', 1, noMr.status);
   check('UI-WEB-34 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
+  check('UI-WEB-34 only the full mode passes --release to compare, never an environment variable', (() => { const b = fs.readFileSync(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'), 'utf8'); const full = b.split('full)')[1].split(';;')[0]; const mr = b.split('\n  mr)')[1].split(';;')[0]; return full.includes('compare_args="--release"') && !mr.includes('--release') && !/\$\{?[A-Z_]*RELEASE/.test(b.replace(/^#.*$/gm, '')); })());
   check('UI-WEB-42 UI-WEB-44 the job of a project with a lock file installs its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`${NPM_CI}\n${INSTALL}`));
   // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));

@@ -165,10 +165,13 @@ case "$mode" in
     fi
     git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
     select_args="--target origin/$branch"
+    compare_args=""
     ;;
   full)
     preflight
     select_args="--full"
+    # The release run is strict about a DEBT-MISMATCH (UI-WEB-34): the flag is the only way compare learns it.
+    compare_args="--release"
     ;;
   *)
     echo "usage: sh ui-web-screenshots-job.sh mr|full|install|preflight|build" >&2
@@ -186,4 +189,5 @@ fi
 
 install_all
 eval "$BUILD"
-node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT"
+# shellcheck disable=SC2086  # compare_args is empty or the one word --release
+node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args

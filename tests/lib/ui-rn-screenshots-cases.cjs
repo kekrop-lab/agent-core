@@ -370,4 +370,29 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-RN-19 a story of another size is a MISMATCH even at the widest tolerance', '1 MISMATCH src/btn/btn.tsx DS-BTN hover', storyVerdict({ size: '101x100' }, { channelTolerance: 255, pixelTolerance: 1 }));
 }
 
+{
+  // UI-RN-20 DEBT-MISMATCH: a component declaring an older version of the element (DS-BTN@2, current 4) whose story differs from the
+  // baseline is a non-failing DEBT-MISMATCH on a merge request run and an ordinary MISMATCH with --release
+  const root = compareProject();
+  compare(root);
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 4 }));
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
+  fx.storybook(root, { 'btn--default': { color: '9,9,9' } });
+  const mr = compare(root);
+  eq('UI-WEB-53 a MISMATCH of a component declaring an older version is a DEBT-MISMATCH line and the OK line, exit 0', 'DEBT-MISMATCH src/btn/btn.tsx DS-BTN@2 default, current version is 4\nui-rn-screenshots: OK (7 images)', out(mr));
+  eq('UI-WEB-53 the DEBT-MISMATCH run exits 0', 0, mr.status);
+  const rel = compare(root, ['--release']);
+  eq('UI-WEB-53 UI-RN-26 with --release the same mismatch is a failing MISMATCH', 'MISMATCH src/btn/btn.tsx DS-BTN default', out(rel));
+  eq('UI-WEB-53 UI-RN-26 with --release the run exits 1', 1, rel.status);
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@4\nexport const Btn = 1;\n');
+  for (const args of [[], ['--release']]) {
+    const cur = compare(root, args);
+    eq(`UI-WEB-53 a component declaring the current version has no tolerance (${args.join('') || 'merge request run'})`, 'MISMATCH src/btn/btn.tsx DS-BTN default', out(cur));
+    eq(`UI-WEB-53 the current-version mismatch exits 1 (${args.join('') || 'merge request run'})`, 1, cur.status);
+  }
+  eq('UI-WEB-53 --release belongs to compare: select refuses it', 2, shots(root, ['select', '--full', '--release']).status);
+}
+
 finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines; an emulator baseline selects nothing) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

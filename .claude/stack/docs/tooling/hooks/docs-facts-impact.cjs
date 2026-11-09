@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.2 — do not edit here; open a task in agent-core
 /*
  * docs-facts-impact — PostToolUse hook of the opt-in `stack/docs` layer (Task #739).
  * After an Edit / Write / MultiEdit of a governed docs file, or of a repo file recorded as an

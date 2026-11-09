@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.2 — do not edit here; open a task in agent-core
 /*
  * glab-identity guard — a PreToolUse hook on the Bash and PowerShell tools
  * (PowerShell since #903, see "PowerShell calls" at `mainPowerShell()` below:

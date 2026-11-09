@@ -34,6 +34,7 @@ Baselines are `<baselines>/<ID>/<state>.png`, the react-native-web rendering of 
 |---|---|
 | `MISSING-BASELINE <ID> <state>` / `STALE-BASELINE <ID> <state>` | no baseline, or the sample differs from it beyond the tolerance (for images of the same size the `STALE-BASELINE` line ends with ` max-delta=<D> pixels=<K>`, the largest channel difference and the number of differing pixels): the Designer commits the proposed baselines of the artifact |
 | `MISMATCH <component> <ID> <state>` | the component's story differs from the baseline: change the component, never the baseline |
+| `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>` | not a failure, printed only without `--release` (the merge request run): the component declares an older version of the element (the `DEBT` of `ui-linkage`) and its story differs from the new baseline; the catch-up work of a later Task. The release run prints it as a failing `MISMATCH` |
 | `MISSING-STORY <component> <ID> <state>` | the component declares the element and has no story for the state: add it |
 | `NO-ROOT <file> <ID> <state>` | the sample or story page has no element tagged with the ID |
 
