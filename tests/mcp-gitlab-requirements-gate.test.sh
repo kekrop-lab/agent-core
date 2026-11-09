@@ -24,6 +24,7 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -45,6 +46,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -550,6 +552,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-requirements-gate.test.sh cases passed (package commit by the Tech-Writer or anyone but the Analyst refused, mixed commit refused, ' +
       'email read at the target tip; package path from the tip, absent key not-applicable; edited approved requirement refused unless draft, status from the ' +

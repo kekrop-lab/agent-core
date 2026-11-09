@@ -161,6 +161,9 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 SUPERVISOR="$REPO_ROOT/tooling/mcp-gitlab/supervisor.cjs"
 
+# Bounded wait-until for a log line (Task #1031, MCP-DIAG-17) — replaces a fixed sleep before a log read.
+. "$SCRIPT_DIR/lib/wait-for-log-line.sh"
+
 [ -f "$SUPERVISOR" ] || { echo "ERROR: supervisor.cjs not found at $SUPERVISOR" >&2; exit 1; }
 
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
@@ -567,26 +570,33 @@ MCP_GITLAB_ROLE=coder \
 MCP_GITLAB_LOG_DIR="$STARTUP_SWEEP_LOG_DIR" \
 MCP_GITLAB_SUPERVISOR_CHILD_PATH="$WORK_DIR/fixture-child.cjs" \
 FIXTURE_MODE=hold-open \
-FIXTURE_HOLD_OPEN_MS=4000 \
+FIXTURE_HOLD_OPEN_MS=10000 \
 MCP_GITLAB_TEST_TOKEN="$STARTUP_SWEEP_SECRET_VALUE" \
   node "$SUPERVISOR" </dev/null >/dev/null 2>"$WORK_DIR/startup-sweep-stderr.txt" &
 STARTUP_SWEEP_SUPERVISOR_PID=$!
 
-# Give the supervisor's own synchronous mkdir+sweep+spawn startup sequence
-# (sub-second in practice — see scenario 8's own OOM timing, ~150ms, for a
-# sense of scale) time to run, while staying comfortably inside the
-# fixture's own 4-second hold-open window.
-sleep 1
-
-STILL_RUNNING=0
-if [ -f "$STARTUP_SWEEP_LOG_FILE" ] && grep -q '\[supervisor\] starting' "$STARTUP_SWEEP_LOG_FILE" && ! grep -q '\[supervisor\] child exited' "$STARTUP_SWEEP_LOG_FILE"; then
-  STILL_RUNNING=1
+# Wait, bounded, for the supervisor's own "starting" line instead of a fixed
+# sleep (Task #1031, MCP-DIAG-17): that line is written only AFTER the startup
+# sweep and the spawn, so its presence is the readiness signal, and a loaded
+# runner's slow node start-up (a fixed 1 s sleep was not enough there) only
+# makes the wait longer, never the check wrong. The 6 s bound sits well inside
+# the fixture's 10 s hold-open window, so a child exit cannot come first.
+STARTUP_SWEEP_STARTING_SEEN=0
+if wait_for_log_line "$STARTUP_SWEEP_LOG_FILE" '[supervisor] starting' 60; then
+  STARTUP_SWEEP_STARTING_SEEN=1
 fi
-if [ "$STILL_RUNNING" -eq 1 ]; then
-  echo "PASS startup-sweep-check-happens-before-the-child-has-exited (proves this exercises the STARTUP path, not the exit-time one)"
-else
+
+# Each half of the condition has its own message: a missing "starting" line
+# is a supervisor that never got going inside the bound; a present "child
+# exited" line means the check ran too late to prove the startup path.
+if [ "$STARTUP_SWEEP_STARTING_SEEN" -ne 1 ]; then
+  echo "FAIL startup-sweep-check-happens-before-the-child-has-exited: no '[supervisor] starting' line appeared within 6s — the supervisor did not finish starting, so nothing can be said about its startup sweep"
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+elif grep -qF '[supervisor] child exited' "$STARTUP_SWEEP_LOG_FILE"; then
   echo "FAIL startup-sweep-check-happens-before-the-child-has-exited: the child already exited before this check ran — this scenario proves nothing"
   FAIL_COUNT=$((FAIL_COUNT + 1))
+else
+  echo "PASS startup-sweep-check-happens-before-the-child-has-exited (proves this exercises the STARTUP path, not the exit-time one)"
 fi
 
 if [ -f "$STARTUP_SWEEP_REPORT_FILE" ] && ! grep -q "$STARTUP_SWEEP_SECRET_VALUE" "$STARTUP_SWEEP_REPORT_FILE"; then

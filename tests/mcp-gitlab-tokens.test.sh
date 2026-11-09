@@ -62,6 +62,7 @@
 # failing), 403 role text, and redaction across result, error and the real server's call journal.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -80,6 +81,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -879,6 +881,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-tokens.test.sh cases passed (DevOps project_access only, Architect both levels, no other role; group calls refused with no request without groupWrites or for a non-ancestor group; ' +
       'expiry required, real, not past, within the limit; a missing or unusable sink refused before anything is issued; create/rotate write the sink (rotate overwrites), revoke shows in list; ' +

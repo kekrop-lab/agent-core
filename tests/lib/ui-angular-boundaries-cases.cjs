@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { reached } = require('./case-guard.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const TOOLING = path.join(ROOT, 'stack', 'angular', 'tooling');
@@ -349,6 +350,7 @@ main()
       console.error(`FAILED: ${failures.length} case(s)`);
       process.exit(1);
     }
+    reached();
     console.log(skip ?? `OK: the angular boundaries config reports each forbidden import with its rule name, the feature and palette cycles, passes a clean project and honours the paths option (${ran} cases)`);
   })
   .catch((error) => {

@@ -5451,6 +5451,18 @@
       "fingerprint": "d0f4c49877827257",
       "kind": "req"
     },
+    "SCR-15": {
+      "depends": {},
+      "fingerprint": "52356d8ad11f610f",
+      "kind": "req"
+    },
+    "SCR-16": {
+      "depends": {
+        "SCR-15": "52356d8ad11f610f"
+      },
+      "fingerprint": "140ecf597207135c",
+      "kind": "req"
+    },
     "SCR-2": {
       "depends": {},
       "fingerprint": "131f0bd0f01cc4d5",
@@ -8926,7 +8938,7 @@
     "UI-RN-3": {
       "depends": {
         "UI-RN-1": "52c024f58d94de85",
-        "UI-RNA-15": "1149f486abfb6f33",
+        "UI-RNA-15": "956c94cd69ac66bd",
         "UI-WEB-3": "8343450facfa2620"
       },
       "fingerprint": "1ecba436c79e50cb",
@@ -9243,7 +9255,7 @@
       "depends": {
         "UI-RN-20": "4ee15d40c2c9e949",
         "UI-RNA-13": "adf7867f3279cfa2",
-        "UI-RNA-14": "844001454669b296",
+        "UI-RNA-14": "cd891604824ae116",
         "UI-RNA-4": "ebb8201a0868f595",
         "UI-RNA-5": "4e3e5355f1490d41",
         "UI-WA-7": "9104b7fd7b726e8d"
@@ -9275,13 +9287,14 @@
         "UI-A11Y-3": "3b1a895888b37fb6",
         "UI-A11Y-4": "9f1b99f36d56541c",
         "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-40": "b6a1051a8590ea0b",
         "UI-RNA-5": "4e3e5355f1490d41",
-        "UI-WA-10": "19c75ece0e2afcf8",
-        "UI-WA-11": "8d9df38cdb6890de",
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-11": "9b0783f6fff1ac41",
         "UI-WA-26": "d1be76fcc495c54e",
-        "UI-WA-9": "d71f1b12e9973d28"
+        "UI-WA-9": "5ab5481466c5fc1f"
       },
-      "fingerprint": "844001454669b296",
+      "fingerprint": "cd891604824ae116",
       "kind": "req"
     },
     "UI-RNA-15": {
@@ -9289,37 +9302,52 @@
         "UI-RN-3": "1ecba436c79e50cb",
         "UI-RN-44": "8c5f1242e708c2db",
         "UI-RNA-1": "0b835b0787788078",
-        "UI-RNA-16": "416b01d4ab861709",
-        "UI-WA-17": "2192fb27d3741181"
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-RNA-32": "67e2328aa60b3a76",
+        "UI-RNA-33": "9ae687fdaf06b7ac",
+        "UI-RNA-36": "c9c354311e7166e4",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-43": "4c67d3ad641075cb",
+        "UI-RNA-45": "794d1122b4ce0fbe",
+        "UI-RNA-46": "8838ee0280c52327",
+        "UI-RNA-49": "9fa325d411312f6b",
+        "UI-WA-17": "af973991ea786e2c"
       },
-      "fingerprint": "1149f486abfb6f33",
+      "fingerprint": "956c94cd69ac66bd",
       "kind": "req"
     },
     "UI-RNA-16": {
       "depends": {
-        "UI-RNA-15": "1149f486abfb6f33",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-44": "d0a344f6f990129b",
         "UI-WA-18": "95aad22e624f306b"
       },
-      "fingerprint": "416b01d4ab861709",
+      "fingerprint": "97f9639c2f811b08",
       "kind": "req"
     },
     "UI-RNA-17": {
       "depends": {
         "UI-RNA-13": "adf7867f3279cfa2",
-        "UI-RNA-14": "844001454669b296",
-        "UI-RNA-15": "1149f486abfb6f33",
-        "UI-RNA-16": "416b01d4ab861709",
-        "UI-WA-19": "8a00fcdc9343645a",
-        "UI-WA-20": "55d5c5d03e6c0057",
-        "UI-WA-21": "f6be51d1c7037335"
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-RNA-35": "f7478502e633b593",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-40": "b6a1051a8590ea0b",
+        "UI-RNA-41": "570956280405d0b9",
+        "UI-RNA-42": "4365248adb3d5fd7",
+        "UI-RNA-46": "8838ee0280c52327",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-21": "417c807c5fcbd9ff"
       },
-      "fingerprint": "7073f1cb3e3d349c",
+      "fingerprint": "5655cd281736c220",
       "kind": "req"
     },
     "UI-RNA-18": {
       "depends": {
-        "UI-RNA-16": "416b01d4ab861709",
-        "UI-RNA-9": "8e30c53cf88a7b61",
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-RNA-9": "3f0f0b1255213f68",
         "UI-WA-24": "065b9fe8b1d2d6f6",
         "UI-WA-26": "d1be76fcc495c54e"
       },
@@ -9328,23 +9356,24 @@
     },
     "UI-RNA-19": {
       "depends": {
+        "UI-RNA-39": "badb482cbfeab755",
         "UI-RNA-4": "ebb8201a0868f595",
-        "UI-RNA-8": "859896a4b7ac8c9d",
+        "UI-RNA-8": "fece59f28e9b6261",
         "UI-WA-12": "66caa7432490b6e9",
         "UI-WA-13": "39a25a8d099abd45",
-        "UI-WA-22": "4660d61b015f9950"
+        "UI-WA-22": "4bce1c04cd90c680"
       },
-      "fingerprint": "9720c31afeb22968",
+      "fingerprint": "65f01f93b6cb66da",
       "kind": "req"
     },
     "UI-RNA-2": {
       "depends": {
         "UI-RNA-13": "adf7867f3279cfa2",
-        "UI-RNA-14": "844001454669b296",
-        "UI-RNA-15": "1149f486abfb6f33",
-        "UI-RNA-17": "7073f1cb3e3d349c",
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-17": "5655cd281736c220",
         "UI-RNA-18": "58cc9dd1f811ac16",
-        "UI-RNA-19": "9720c31afeb22968",
+        "UI-RNA-19": "65f01f93b6cb66da",
         "UI-RNA-20": "75d57137634570e1",
         "UI-RNA-21": "baea8c93acbf403e",
         "UI-RNA-22": "83b5516a5d36aaa8",
@@ -9352,22 +9381,24 @@
         "UI-RNA-31": "baa6a3098dda40f8",
         "UI-RNA-4": "ebb8201a0868f595",
         "UI-RNA-5": "4e3e5355f1490d41",
+        "UI-RNA-50": "112b49814a8369b8",
         "UI-RNA-6": "b288fc78cc274e48",
-        "UI-RNA-7": "c94e23822ce68ea4",
+        "UI-RNA-7": "d657d70ece79d9a0",
         "UI-WA-12": "66caa7432490b6e9",
         "UI-WA-14": "03023cb8993d3b34",
         "UI-WA-15": "c3311574e570fd32",
         "UI-WA-16": "8af0e396b4a3e550",
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
         "UI-WA-2": "e26608979d1b03f2",
+        "UI-WA-21": "417c807c5fcbd9ff",
         "UI-WA-24": "065b9fe8b1d2d6f6",
         "UI-WA-26": "d1be76fcc495c54e",
         "UI-WA-3": "ee5fe4d9073c4860",
-        "UI-WA-4": "9c41d926cb5d58f7",
+        "UI-WA-4": "4e4522fef6d081e4",
         "UI-WA-6": "054a56504fabeaa4",
-        "UI-WA-9": "d71f1b12e9973d28"
+        "UI-WA-9": "5ab5481466c5fc1f"
       },
-      "fingerprint": "72f4a01bbadd2805",
+      "fingerprint": "10de5d55e4278d04",
       "kind": "req"
     },
     "UI-RNA-20": {
@@ -9385,8 +9416,8 @@
         "UI-A11Y-6": "dfb5a6e5a36aa73a",
         "UI-A11Y-7": "d14b89a4da7b223a",
         "UI-RNA-1": "0b835b0787788078",
-        "UI-RNA-14": "844001454669b296",
-        "UI-RNA-15": "1149f486abfb6f33",
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-15": "956c94cd69ac66bd",
         "UI-RNA-29": "831dfa2dbfc898f0",
         "UI-WA-16": "8af0e396b4a3e550"
       },
@@ -9396,9 +9427,9 @@
     "UI-RNA-22": {
       "depends": {
         "UI-RNA-11": "33cf2d0a02f40255",
-        "UI-RNA-14": "844001454669b296",
-        "UI-RNA-17": "7073f1cb3e3d349c",
-        "UI-RNA-19": "9720c31afeb22968",
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-19": "65f01f93b6cb66da",
         "UI-RNA-23": "6443a5597fb6cb88",
         "UI-RNA-24": "4f1600a905d7c7f6",
         "UI-RNA-25": "8420d20c01ba75e4",
@@ -9431,7 +9462,7 @@
     "UI-RNA-25": {
       "depends": {
         "UI-A11Y-3": "3b1a895888b37fb6",
-        "UI-RNA-14": "844001454669b296",
+        "UI-RNA-14": "cd891604824ae116",
         "UI-RNA-29": "831dfa2dbfc898f0"
       },
       "fingerprint": "8420d20c01ba75e4",
@@ -9449,7 +9480,7 @@
       "depends": {
         "UI-A11Y-4": "9f1b99f36d56541c",
         "UI-RN-4": "66607a667588bb1f",
-        "UI-RNA-14": "844001454669b296",
+        "UI-RNA-14": "cd891604824ae116",
         "UI-RNA-29": "831dfa2dbfc898f0"
       },
       "fingerprint": "2848e17b6f6557d5",
@@ -9467,7 +9498,7 @@
     "UI-RNA-29": {
       "depends": {
         "UI-RNA-13": "adf7867f3279cfa2",
-        "UI-RNA-14": "844001454669b296",
+        "UI-RNA-14": "cd891604824ae116",
         "UI-RNA-21": "baea8c93acbf403e",
         "UI-RNA-23": "6443a5597fb6cb88",
         "UI-RNA-24": "4f1600a905d7c7f6",
@@ -9507,17 +9538,216 @@
       "fingerprint": "baa6a3098dda40f8",
       "kind": "req"
     },
+    "UI-RNA-32": {
+      "depends": {
+        "UI-RN-3": "1ecba436c79e50cb",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-35": "f7478502e633b593",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-43": "4c67d3ad641075cb",
+        "UI-WA-27": "6783a1fa35ead1f9"
+      },
+      "fingerprint": "67e2328aa60b3a76",
+      "kind": "req"
+    },
+    "UI-RNA-33": {
+      "depends": {
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-34": "b4b3ceae0c315d48",
+        "UI-RNA-37": "20e15bfb3968be48",
+        "UI-WA-28": "695bcdcdf9b09ebb"
+      },
+      "fingerprint": "9ae687fdaf06b7ac",
+      "kind": "req"
+    },
+    "UI-RNA-34": {
+      "depends": {
+        "UI-RN-3": "1ecba436c79e50cb",
+        "UI-RNA-33": "9ae687fdaf06b7ac",
+        "UI-WA-29": "6cc10c8b4ff20515"
+      },
+      "fingerprint": "b4b3ceae0c315d48",
+      "kind": "req"
+    },
+    "UI-RNA-35": {
+      "depends": {
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-32": "67e2328aa60b3a76",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-40": "b6a1051a8590ea0b",
+        "UI-RNA-41": "570956280405d0b9",
+        "UI-RNA-42": "4365248adb3d5fd7",
+        "UI-WA-32": "6774c1eb1936227f"
+      },
+      "fingerprint": "f7478502e633b593",
+      "kind": "req"
+    },
+    "UI-RNA-36": {
+      "depends": {
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-WA-31": "8a40311f0bf9112b"
+      },
+      "fingerprint": "c9c354311e7166e4",
+      "kind": "req"
+    },
+    "UI-RNA-37": {
+      "depends": {
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-33": "9ae687fdaf06b7ac",
+        "UI-RNA-35": "f7478502e633b593",
+        "UI-WA-30": "0f099a855dcf155a"
+      },
+      "fingerprint": "20e15bfb3968be48",
+      "kind": "req"
+    },
+    "UI-RNA-38": {
+      "depends": {
+        "UI-RN-3": "1ecba436c79e50cb",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-19": "65f01f93b6cb66da",
+        "UI-RNA-32": "67e2328aa60b3a76",
+        "UI-RNA-40": "b6a1051a8590ea0b",
+        "UI-RNA-41": "570956280405d0b9",
+        "UI-RNA-42": "4365248adb3d5fd7",
+        "UI-WA-33": "eb893b631f73420f"
+      },
+      "fingerprint": "27ff77de92bb0a3b",
+      "kind": "req"
+    },
+    "UI-RNA-39": {
+      "depends": {
+        "UI-RNA-19": "65f01f93b6cb66da",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-4": "ebb8201a0868f595",
+        "UI-RNA-40": "b6a1051a8590ea0b",
+        "UI-RNA-41": "570956280405d0b9",
+        "UI-RNA-42": "4365248adb3d5fd7",
+        "UI-RNA-43": "4c67d3ad641075cb",
+        "UI-WA-34": "ad60714e46213576"
+      },
+      "fingerprint": "badb482cbfeab755",
+      "kind": "req"
+    },
     "UI-RNA-4": {
       "depends": {
         "UI-RN-19": "618fbc7530a72560",
         "UI-RN-3": "1ecba436c79e50cb",
-        "UI-RNA-19": "9720c31afeb22968",
+        "UI-RNA-19": "65f01f93b6cb66da",
         "UI-RNA-5": "4e3e5355f1490d41",
         "UI-WA-12": "66caa7432490b6e9",
         "UI-WA-25": "4d6856507ba1a979",
         "UI-WA-7": "9104b7fd7b726e8d"
       },
       "fingerprint": "ebb8201a0868f595",
+      "kind": "req"
+    },
+    "UI-RNA-40": {
+      "depends": {
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-41": "570956280405d0b9",
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-35": "9040e856b467a07c"
+      },
+      "fingerprint": "b6a1051a8590ea0b",
+      "kind": "req"
+    },
+    "UI-RNA-41": {
+      "depends": {
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-26": "47d411ab071cbe24",
+        "UI-RNA-40": "b6a1051a8590ea0b",
+        "UI-WA-36": "afe67df4eb46fe8c"
+      },
+      "fingerprint": "570956280405d0b9",
+      "kind": "req"
+    },
+    "UI-RNA-42": {
+      "depends": {
+        "UI-RNA-14": "cd891604824ae116",
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-38": "27ff77de92bb0a3b",
+        "UI-RNA-43": "4c67d3ad641075cb",
+        "UI-WA-37": "a726f1ffc0b1a9ba"
+      },
+      "fingerprint": "4365248adb3d5fd7",
+      "kind": "req"
+    },
+    "UI-RNA-43": {
+      "depends": {
+        "UI-RN-3": "1ecba436c79e50cb",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-32": "67e2328aa60b3a76",
+        "UI-RNA-42": "4365248adb3d5fd7",
+        "UI-WA-38": "94ac66828e2176a5"
+      },
+      "fingerprint": "4c67d3ad641075cb",
+      "kind": "req"
+    },
+    "UI-RNA-44": {
+      "depends": {
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-WA-39": "0becb315005055d4"
+      },
+      "fingerprint": "d0a344f6f990129b",
+      "kind": "req"
+    },
+    "UI-RNA-45": {
+      "depends": {
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-32": "67e2328aa60b3a76",
+        "UI-RNA-44": "d0a344f6f990129b",
+        "UI-WA-40": "0106956e073b0d9e"
+      },
+      "fingerprint": "794d1122b4ce0fbe",
+      "kind": "req"
+    },
+    "UI-RNA-46": {
+      "depends": {
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-35": "f7478502e633b593",
+        "UI-RNA-45": "794d1122b4ce0fbe",
+        "UI-WA-41": "03be4a19bebbaa00"
+      },
+      "fingerprint": "8838ee0280c52327",
+      "kind": "req"
+    },
+    "UI-RNA-47": {
+      "depends": {
+        "UI-RNA-44": "d0a344f6f990129b",
+        "UI-RNA-46": "8838ee0280c52327",
+        "UI-WA-42": "929dc70a5b919e2a"
+      },
+      "fingerprint": "944ef393897cb4db",
+      "kind": "req"
+    },
+    "UI-RNA-48": {
+      "depends": {
+        "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-44": "d0a344f6f990129b",
+        "UI-RNA-7": "d657d70ece79d9a0",
+        "UI-WA-43": "7442f44c7d41571c"
+      },
+      "fingerprint": "431c5951f10f4314",
+      "kind": "req"
+    },
+    "UI-RNA-49": {
+      "depends": {
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-RNA-44": "d0a344f6f990129b",
+        "UI-RNA-46": "8838ee0280c52327",
+        "UI-RNA-7": "d657d70ece79d9a0",
+        "UI-RNA-8": "fece59f28e9b6261",
+        "UI-WA-44": "49b0be0fbad26fb8"
+      },
+      "fingerprint": "9fa325d411312f6b",
       "kind": "req"
     },
     "UI-RNA-5": {
@@ -9527,10 +9757,19 @@
         "UI-RN-20": "4ee15d40c2c9e949",
         "UI-RN-21": "cd65e152fc0fedcf",
         "UI-RNA-1": "0b835b0787788078",
-        "UI-RNA-15": "1149f486abfb6f33",
+        "UI-RNA-15": "956c94cd69ac66bd",
         "UI-WA-2": "e26608979d1b03f2"
       },
       "fingerprint": "4e3e5355f1490d41",
+      "kind": "req"
+    },
+    "UI-RNA-50": {
+      "depends": {
+        "UI-RNA-17": "5655cd281736c220",
+        "UI-RNA-46": "8838ee0280c52327",
+        "UI-WA-21": "417c807c5fcbd9ff"
+      },
+      "fingerprint": "112b49814a8369b8",
       "kind": "req"
     },
     "UI-RNA-6": {
@@ -9549,11 +9788,13 @@
       "depends": {
         "UI-RN-22": "56fb4ccff9026d73",
         "UI-RN-23": "305e43266ffea10b",
-        "UI-RNA-15": "1149f486abfb6f33",
+        "UI-RNA-15": "956c94cd69ac66bd",
+        "UI-RNA-44": "d0a344f6f990129b",
+        "UI-RNA-49": "9fa325d411312f6b",
         "UI-RNA-6": "b288fc78cc274e48",
-        "UI-WA-4": "9c41d926cb5d58f7"
+        "UI-WA-4": "4e4522fef6d081e4"
       },
-      "fingerprint": "c94e23822ce68ea4",
+      "fingerprint": "d657d70ece79d9a0",
       "kind": "req"
     },
     "UI-RNA-8": {
@@ -9564,23 +9805,25 @@
         "UI-RN-50": "5fd0c87ec5257d84",
         "UI-RN-51": "245455a94305a36b",
         "UI-RNA-11": "33cf2d0a02f40255",
-        "UI-RNA-16": "416b01d4ab861709",
-        "UI-RNA-19": "9720c31afeb22968",
+        "UI-RNA-16": "97f9639c2f811b08",
+        "UI-RNA-19": "65f01f93b6cb66da",
         "UI-RNA-20": "75d57137634570e1",
-        "UI-RNA-7": "c94e23822ce68ea4",
-        "UI-WA-5": "045a7a34a6d9c3f1"
+        "UI-RNA-49": "9fa325d411312f6b",
+        "UI-RNA-7": "d657d70ece79d9a0",
+        "UI-WA-5": "4cd185ddea63d084"
       },
-      "fingerprint": "859896a4b7ac8c9d",
+      "fingerprint": "fece59f28e9b6261",
       "kind": "req"
     },
     "UI-RNA-9": {
       "depends": {
         "UI-RN-27": "eaaf6117b167beb7",
         "UI-RNA-18": "58cc9dd1f811ac16",
+        "UI-RNA-48": "431c5951f10f4314",
         "UI-RNA-6": "b288fc78cc274e48",
-        "UI-WA-5": "045a7a34a6d9c3f1"
+        "UI-WA-5": "4cd185ddea63d084"
       },
-      "fingerprint": "8e30c53cf88a7b61",
+      "fingerprint": "3f0f0b1255213f68",
       "kind": "req"
     },
     "UI-TRN-1": {
@@ -9815,28 +10058,30 @@
       "depends": {
         "UI-A11Y-3": "3b1a895888b37fb6",
         "UI-A11Y-4": "9f1b99f36d56541c",
-        "UI-WA-11": "8d9df38cdb6890de",
-        "UI-WA-9": "d71f1b12e9973d28",
+        "UI-WA-11": "9b0783f6fff1ac41",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-9": "5ab5481466c5fc1f",
         "UI-WEB-28": "2a30943c1fd3364c"
       },
-      "fingerprint": "19c75ece0e2afcf8",
+      "fingerprint": "4d8a89fc6cce9b57",
       "kind": "req"
     },
     "UI-WA-11": {
       "depends": {
         "UI-A11Y-3": "3b1a895888b37fb6",
-        "UI-WA-9": "d71f1b12e9973d28"
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-9": "5ab5481466c5fc1f"
       },
-      "fingerprint": "8d9df38cdb6890de",
+      "fingerprint": "9b0783f6fff1ac41",
       "kind": "req"
     },
     "UI-WA-12": {
       "depends": {
-        "UI-WA-10": "19c75ece0e2afcf8",
-        "UI-WA-11": "8d9df38cdb6890de",
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-11": "9b0783f6fff1ac41",
         "UI-WA-6": "054a56504fabeaa4",
         "UI-WA-7": "9104b7fd7b726e8d",
-        "UI-WA-9": "d71f1b12e9973d28"
+        "UI-WA-9": "5ab5481466c5fc1f"
       },
       "fingerprint": "66caa7432490b6e9",
       "kind": "req"
@@ -9844,7 +10089,7 @@
     "UI-WA-13": {
       "depends": {
         "UI-WA-12": "66caa7432490b6e9",
-        "UI-WA-5": "045a7a34a6d9c3f1",
+        "UI-WA-5": "4cd185ddea63d084",
         "UI-WA-8": "7d6852b648a987e8"
       },
       "fingerprint": "39a25a8d099abd45",
@@ -9863,7 +10108,7 @@
       "depends": {
         "UI-WA-12": "66caa7432490b6e9",
         "UI-WA-7": "9104b7fd7b726e8d",
-        "UI-WA-9": "d71f1b12e9973d28",
+        "UI-WA-9": "5ab5481466c5fc1f",
         "UI-WEB-1": "4b216ba649e0d8b0"
       },
       "fingerprint": "c3311574e570fd32",
@@ -9875,7 +10120,7 @@
         "UI-A11Y-6": "dfb5a6e5a36aa73a",
         "UI-A11Y-7": "d14b89a4da7b223a",
         "UI-WA-1": "3859f12c0e0012d7",
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
         "UI-WA-2": "e26608979d1b03f2",
         "UI-WA-26": "d1be76fcc495c54e",
         "UI-WA-6": "054a56504fabeaa4"
@@ -9886,14 +10131,22 @@
     "UI-WA-17": {
       "depends": {
         "UI-WA-1": "3859f12c0e0012d7",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WA-31": "8a40311f0bf9112b",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-38": "94ac66828e2176a5",
+        "UI-WA-40": "0106956e073b0d9e",
+        "UI-WA-45": "c119959efab78a02",
         "UI-WEB-3": "8343450facfa2620"
       },
-      "fingerprint": "2192fb27d3741181",
+      "fingerprint": "af973991ea786e2c",
       "kind": "req"
     },
     "UI-WA-18": {
       "depends": {
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-39": "0becb315005055d4",
         "UI-WA-8": "7d6852b648a987e8",
         "UI-WEB-33": "059d7a08e1614822"
       },
@@ -9902,20 +10155,24 @@
     },
     "UI-WA-19": {
       "depends": {
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
         "UI-WA-18": "95aad22e624f306b",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WA-30": "0f099a855dcf155a",
+        "UI-WA-33": "eb893b631f73420f",
         "UI-WA-6": "054a56504fabeaa4",
-        "UI-WA-9": "d71f1b12e9973d28",
+        "UI-WA-9": "5ab5481466c5fc1f",
         "UI-WEB-28": "2a30943c1fd3364c",
         "UI-WEB-3": "8343450facfa2620"
       },
-      "fingerprint": "8a00fcdc9343645a",
+      "fingerprint": "e05a3ad836b3f3a9",
       "kind": "req"
     },
     "UI-WA-2": {
       "depends": {
         "UI-WA-1": "3859f12c0e0012d7",
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
         "UI-WEB-18": "94292f2f77adda79",
         "UI-WEB-27": "09410585428ecfc9",
         "UI-WEB-29": "f10b550af14463d0",
@@ -9926,37 +10183,50 @@
     },
     "UI-WA-20": {
       "depends": {
-        "UI-WA-19": "8a00fcdc9343645a",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-30": "0f099a855dcf155a",
+        "UI-WA-32": "6774c1eb1936227f",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-36": "afe67df4eb46fe8c",
+        "UI-WA-37": "a726f1ffc0b1a9ba",
+        "UI-WA-41": "03be4a19bebbaa00",
         "UI-WA-7": "9104b7fd7b726e8d"
       },
-      "fingerprint": "55d5c5d03e6c0057",
+      "fingerprint": "90aae250f2e318fe",
       "kind": "req"
     },
     "UI-WA-21": {
       "depends": {
-        "UI-WA-17": "2192fb27d3741181",
-        "UI-WA-19": "8a00fcdc9343645a",
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-19": "e05a3ad836b3f3a9",
         "UI-WA-3": "ee5fe4d9073c4860",
-        "UI-WA-4": "9c41d926cb5d58f7",
-        "UI-WA-5": "045a7a34a6d9c3f1",
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-4": "4e4522fef6d081e4",
+        "UI-WA-41": "03be4a19bebbaa00",
+        "UI-WA-5": "4cd185ddea63d084",
         "UI-WEB-31": "38dac41c8a2b2611"
       },
-      "fingerprint": "f6be51d1c7037335",
+      "fingerprint": "417c807c5fcbd9ff",
       "kind": "req"
     },
     "UI-WA-22": {
       "depends": {
         "UI-WA-12": "66caa7432490b6e9",
-        "UI-WA-19": "8a00fcdc9343645a",
-        "UI-WA-20": "55d5c5d03e6c0057"
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WA-30": "0f099a855dcf155a",
+        "UI-WA-31": "8a40311f0bf9112b",
+        "UI-WA-34": "ad60714e46213576"
       },
-      "fingerprint": "4660d61b015f9950",
+      "fingerprint": "4bce1c04cd90c680",
       "kind": "req"
     },
     "UI-WA-23": {
       "depends": {
         "UI-WA-13": "39a25a8d099abd45",
-        "UI-WA-5": "045a7a34a6d9c3f1",
+        "UI-WA-5": "4cd185ddea63d084",
         "UI-WEB-49": "e5255d8e92002615",
         "UI-WEB-50": "f6a71019106bf9ca"
       },
@@ -9966,8 +10236,8 @@
     "UI-WA-24": {
       "depends": {
         "UI-WA-18": "95aad22e624f306b",
-        "UI-WA-19": "8a00fcdc9343645a",
-        "UI-WA-5": "045a7a34a6d9c3f1",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-5": "4cd185ddea63d084",
         "UI-WEB-28": "2a30943c1fd3364c"
       },
       "fingerprint": "065b9fe8b1d2d6f6",
@@ -9977,18 +10247,47 @@
       "depends": {
         "UI-RNA-4": "ebb8201a0868f595",
         "UI-WA-12": "66caa7432490b6e9",
-        "UI-WA-22": "4660d61b015f9950"
+        "UI-WA-22": "4bce1c04cd90c680"
       },
       "fingerprint": "4d6856507ba1a979",
       "kind": "req"
     },
     "UI-WA-26": {
       "depends": {
-        "UI-WA-11": "8d9df38cdb6890de",
+        "UI-WA-11": "9b0783f6fff1ac41",
         "UI-WA-24": "065b9fe8b1d2d6f6",
-        "UI-WA-5": "045a7a34a6d9c3f1"
+        "UI-WA-5": "4cd185ddea63d084"
       },
       "fingerprint": "d1be76fcc495c54e",
+      "kind": "req"
+    },
+    "UI-WA-27": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-32": "6774c1eb1936227f",
+        "UI-WEB-3": "8343450facfa2620"
+      },
+      "fingerprint": "6783a1fa35ead1f9",
+      "kind": "req"
+    },
+    "UI-WA-28": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-24": "065b9fe8b1d2d6f6",
+        "UI-WA-29": "6cc10c8b4ff20515",
+        "UI-WA-30": "0f099a855dcf155a"
+      },
+      "fingerprint": "695bcdcdf9b09ebb",
+      "kind": "req"
+    },
+    "UI-WA-29": {
+      "depends": {
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WEB-3": "8343450facfa2620"
+      },
+      "fingerprint": "6cc10c8b4ff20515",
       "kind": "req"
     },
     "UI-WA-3": {
@@ -10003,14 +10302,198 @@
       "fingerprint": "ee5fe4d9073c4860",
       "kind": "req"
     },
+    "UI-WA-30": {
+      "depends": {
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WA-32": "6774c1eb1936227f"
+      },
+      "fingerprint": "0f099a855dcf155a",
+      "kind": "req"
+    },
+    "UI-WA-31": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe"
+      },
+      "fingerprint": "8a40311f0bf9112b",
+      "kind": "req"
+    },
+    "UI-WA-32": {
+      "depends": {
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-24": "065b9fe8b1d2d6f6",
+        "UI-WA-26": "d1be76fcc495c54e",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-36": "afe67df4eb46fe8c",
+        "UI-WA-37": "a726f1ffc0b1a9ba"
+      },
+      "fingerprint": "6774c1eb1936227f",
+      "kind": "req"
+    },
+    "UI-WA-33": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-36": "afe67df4eb46fe8c",
+        "UI-WA-37": "a726f1ffc0b1a9ba",
+        "UI-WEB-3": "8343450facfa2620"
+      },
+      "fingerprint": "eb893b631f73420f",
+      "kind": "req"
+    },
+    "UI-WA-34": {
+      "depends": {
+        "UI-WA-22": "4bce1c04cd90c680",
+        "UI-WA-25": "4d6856507ba1a979",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-36": "afe67df4eb46fe8c",
+        "UI-WA-37": "a726f1ffc0b1a9ba",
+        "UI-WA-38": "94ac66828e2176a5"
+      },
+      "fingerprint": "ad60714e46213576",
+      "kind": "req"
+    },
+    "UI-WA-35": {
+      "depends": {
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-11": "9b0783f6fff1ac41",
+        "UI-WA-26": "d1be76fcc495c54e",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-36": "afe67df4eb46fe8c",
+        "UI-WA-6": "054a56504fabeaa4",
+        "UI-WA-9": "5ab5481466c5fc1f"
+      },
+      "fingerprint": "9040e856b467a07c",
+      "kind": "req"
+    },
+    "UI-WA-36": {
+      "depends": {
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-35": "9040e856b467a07c"
+      },
+      "fingerprint": "afe67df4eb46fe8c",
+      "kind": "req"
+    },
+    "UI-WA-37": {
+      "depends": {
+        "UI-WA-10": "4d8a89fc6cce9b57",
+        "UI-WA-19": "e05a3ad836b3f3a9",
+        "UI-WA-2": "e26608979d1b03f2",
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-26": "d1be76fcc495c54e",
+        "UI-WA-30": "0f099a855dcf155a",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-35": "9040e856b467a07c",
+        "UI-WA-38": "94ac66828e2176a5",
+        "UI-WA-9": "5ab5481466c5fc1f"
+      },
+      "fingerprint": "a726f1ffc0b1a9ba",
+      "kind": "req"
+    },
+    "UI-WA-38": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-37": "a726f1ffc0b1a9ba",
+        "UI-WEB-3": "8343450facfa2620"
+      },
+      "fingerprint": "94ac66828e2176a5",
+      "kind": "req"
+    },
+    "UI-WA-39": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-18": "95aad22e624f306b",
+        "UI-WA-42": "929dc70a5b919e2a",
+        "UI-WA-43": "7442f44c7d41571c",
+        "UI-WA-8": "7d6852b648a987e8",
+        "UI-WEB-33": "059d7a08e1614822"
+      },
+      "fingerprint": "0becb315005055d4",
+      "kind": "req"
+    },
     "UI-WA-4": {
       "depends": {
-        "UI-WA-17": "2192fb27d3741181",
+        "UI-WA-17": "af973991ea786e2c",
         "UI-WA-3": "ee5fe4d9073c4860",
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-44": "49b0be0fbad26fb8",
         "UI-WEB-32": "9801ed2bf00a7069",
         "UI-WEB-36": "c6dd6671905fec64"
       },
-      "fingerprint": "9c41d926cb5d58f7",
+      "fingerprint": "4e4522fef6d081e4",
+      "kind": "req"
+    },
+    "UI-WA-40": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-27": "6783a1fa35ead1f9",
+        "UI-WA-39": "0becb315005055d4"
+      },
+      "fingerprint": "0106956e073b0d9e",
+      "kind": "req"
+    },
+    "UI-WA-41": {
+      "depends": {
+        "UI-WA-20": "90aae250f2e318fe",
+        "UI-WA-32": "6774c1eb1936227f",
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-40": "0106956e073b0d9e",
+        "UI-WA-7": "9104b7fd7b726e8d"
+      },
+      "fingerprint": "03be4a19bebbaa00",
+      "kind": "req"
+    },
+    "UI-WA-42": {
+      "depends": {
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-41": "03be4a19bebbaa00",
+        "UI-WA-8": "7d6852b648a987e8"
+      },
+      "fingerprint": "929dc70a5b919e2a",
+      "kind": "req"
+    },
+    "UI-WA-43": {
+      "depends": {
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-4": "4e4522fef6d081e4",
+        "UI-WA-5": "4cd185ddea63d084"
+      },
+      "fingerprint": "7442f44c7d41571c",
+      "kind": "req"
+    },
+    "UI-WA-44": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-18": "95aad22e624f306b",
+        "UI-WA-39": "0becb315005055d4",
+        "UI-WA-4": "4e4522fef6d081e4",
+        "UI-WA-41": "03be4a19bebbaa00",
+        "UI-WA-5": "4cd185ddea63d084"
+      },
+      "fingerprint": "49b0be0fbad26fb8",
+      "kind": "req"
+    },
+    "UI-WA-45": {
+      "depends": {
+        "UI-WA-17": "af973991ea786e2c",
+        "UI-WA-28": "695bcdcdf9b09ebb",
+        "UI-WA-31": "8a40311f0bf9112b",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-38": "94ac66828e2176a5"
+      },
+      "fingerprint": "c119959efab78a02",
       "kind": "req"
     },
     "UI-WA-5": {
@@ -10018,7 +10501,8 @@
         "UI-WA-12": "66caa7432490b6e9",
         "UI-WA-14": "03023cb8993d3b34",
         "UI-WA-3": "ee5fe4d9073c4860",
-        "UI-WA-4": "9c41d926cb5d58f7",
+        "UI-WA-4": "4e4522fef6d081e4",
+        "UI-WA-44": "49b0be0fbad26fb8",
         "UI-WA-7": "9104b7fd7b726e8d",
         "UI-WEB-35": "6dc1ab08b5800582",
         "UI-WEB-42": "a116ba1e1d288303",
@@ -10026,7 +10510,7 @@
         "UI-WEB-44": "77fda2dbe33f2e83",
         "UI-WEB-45": "d25a7eb1c5fc2528"
       },
-      "fingerprint": "045a7a34a6d9c3f1",
+      "fingerprint": "4cd185ddea63d084",
       "kind": "req"
     },
     "UI-WA-6": {
@@ -10061,10 +10545,12 @@
         "UI-A11Y-3": "3b1a895888b37fb6",
         "UI-A11Y-4": "9f1b99f36d56541c",
         "UI-WA-2": "e26608979d1b03f2",
+        "UI-WA-33": "eb893b631f73420f",
+        "UI-WA-35": "9040e856b467a07c",
         "UI-WA-6": "054a56504fabeaa4",
         "UI-WA-7": "9104b7fd7b726e8d"
       },
-      "fingerprint": "d71f1b12e9973d28",
+      "fingerprint": "5ab5481466c5fc1f",
       "kind": "req"
     },
     "UI-WEB-1": {
@@ -11973,6 +12459,9 @@
       "VEN-SEED-3": "e305df7155907bd7",
       "VEN-SEED-7": "72a4ee86cf5b71a2"
     },
+    "tests/case-guard.test.sh": {
+      "SCR-15": "52356d8ad11f610f"
+    },
     "tests/check-ci-params-drift.test.sh": {
       "CI-REG-1": "fb8052b50c51755c",
       "CI-REG-10": "b1c9688d8aaebda8",
@@ -12185,6 +12674,10 @@
       "TOOL-HOOKS-8": "32a5bab1ed1bc122",
       "TOOL-HOOKS-9": "9755aeb214c23856"
     },
+    "tests/inline-harness-guard.test.sh": {
+      "SCR-15": "52356d8ad11f610f",
+      "SCR-16": "140ecf597207135c"
+    },
     "tests/instructions-drift.test.sh": {
       "VEN-PFILE-6": "23e9ada8bf48e1c5",
       "VEN-SYNC-4": "746b9ef73150b409"
@@ -12335,6 +12828,9 @@
       "VEN-ROLE-5": "b2000dce292f01c6",
       "VEN-ROLE-8": "1c1eb32a3b7cad46"
     },
+    "tests/lib/case-guard.cjs": {
+      "SCR-15": "52356d8ad11f610f"
+    },
     "tests/lib/description-crlf-cases.cjs": {
       "MCP-POL-10": "30d62e48cef8ee4e",
       "MCP-POL-8": "4743f9fce87c4715"
@@ -12351,14 +12847,26 @@
     "tests/lib/hook-child-timeouts-scan.cjs": {
       "TOOL-HOOKS-26": "113b88ba7a0e0276"
     },
+    "tests/lib/inline-harness-scan.cjs": {
+      "SCR-15": "52356d8ad11f610f",
+      "SCR-16": "140ecf597207135c"
+    },
     "tests/lib/layer-role-fixture.sh": {
       "VEN-ROLE-19": "114594ed18a6880e",
       "VEN-ROLE-20": "2eec704ea1d3bdc4"
+    },
+    "tests/lib/pid-probe.cjs": {
+      "UI-RNA-16": "97f9639c2f811b08",
+      "UI-WA-18": "95aad22e624f306b"
     },
     "tests/lib/spot-renderer.cjs": {
       "UI-RN-19": "618fbc7530a72560",
       "UI-WEB-28": "2a30943c1fd3364c",
       "UI-WEB-30": "4da96b94c7379f41"
+    },
+    "tests/lib/ui-a11y-pid-probe-cases.cjs": {
+      "UI-RNA-16": "97f9639c2f811b08",
+      "UI-WA-18": "95aad22e624f306b"
     },
     "tests/lib/ui-angular-boundaries-cases.cjs": {
       "UI-ANG-18": "51d4d1a862d84d72",
@@ -12374,6 +12882,9 @@
       "UI-ANG-35": "1eb3c3f3d78d6599",
       "UI-ANG-48": "54b205d4ef89a1e1",
       "UI-ANG-5": "675f41bdb919a1f4"
+    },
+    "tests/lib/ui-assert.cjs": {
+      "SCR-15": "52356d8ad11f610f"
     },
     "tests/lib/ui-install-cases.cjs": {
       "UI-RN-48": "a6eef63e55643c24",
@@ -12412,11 +12923,21 @@
       "UI-RNA-11": "33cf2d0a02f40255",
       "UI-RNA-12": "b1509806c3487a68",
       "UI-RNA-13": "adf7867f3279cfa2",
-      "UI-RNA-14": "844001454669b296",
-      "UI-RNA-17": "7073f1cb3e3d349c",
+      "UI-RNA-14": "cd891604824ae116",
+      "UI-RNA-17": "5655cd281736c220",
       "UI-RNA-18": "58cc9dd1f811ac16",
-      "UI-RNA-19": "9720c31afeb22968",
-      "UI-RNA-8": "859896a4b7ac8c9d"
+      "UI-RNA-19": "65f01f93b6cb66da",
+      "UI-RNA-32": "67e2328aa60b3a76",
+      "UI-RNA-33": "9ae687fdaf06b7ac",
+      "UI-RNA-35": "f7478502e633b593",
+      "UI-RNA-36": "c9c354311e7166e4",
+      "UI-RNA-37": "20e15bfb3968be48",
+      "UI-RNA-38": "27ff77de92bb0a3b",
+      "UI-RNA-39": "badb482cbfeab755",
+      "UI-RNA-41": "570956280405d0b9",
+      "UI-RNA-42": "4365248adb3d5fd7",
+      "UI-RNA-43": "4c67d3ad641075cb",
+      "UI-RNA-8": "fece59f28e9b6261"
     },
     "tests/lib/ui-rn-a11y-cases.cjs": {
       "UI-RN-20": "4ee15d40c2c9e949",
@@ -12428,13 +12949,13 @@
       "UI-RNA-11": "33cf2d0a02f40255",
       "UI-RNA-12": "b1509806c3487a68",
       "UI-RNA-13": "adf7867f3279cfa2",
-      "UI-RNA-14": "844001454669b296",
-      "UI-RNA-15": "1149f486abfb6f33",
-      "UI-RNA-16": "416b01d4ab861709",
-      "UI-RNA-17": "7073f1cb3e3d349c",
+      "UI-RNA-14": "cd891604824ae116",
+      "UI-RNA-15": "956c94cd69ac66bd",
+      "UI-RNA-16": "97f9639c2f811b08",
+      "UI-RNA-17": "5655cd281736c220",
       "UI-RNA-18": "58cc9dd1f811ac16",
-      "UI-RNA-19": "9720c31afeb22968",
-      "UI-RNA-2": "72f4a01bbadd2805",
+      "UI-RNA-19": "65f01f93b6cb66da",
+      "UI-RNA-2": "10de5d55e4278d04",
       "UI-RNA-20": "75d57137634570e1",
       "UI-RNA-22": "83b5516a5d36aaa8",
       "UI-RNA-23": "6443a5597fb6cb88",
@@ -12447,12 +12968,31 @@
       "UI-RNA-3": "b114a08fc1eb1da5",
       "UI-RNA-30": "8ab36e51f24740fa",
       "UI-RNA-31": "baa6a3098dda40f8",
+      "UI-RNA-32": "67e2328aa60b3a76",
+      "UI-RNA-33": "9ae687fdaf06b7ac",
+      "UI-RNA-34": "b4b3ceae0c315d48",
+      "UI-RNA-35": "f7478502e633b593",
+      "UI-RNA-36": "c9c354311e7166e4",
+      "UI-RNA-37": "20e15bfb3968be48",
+      "UI-RNA-38": "27ff77de92bb0a3b",
       "UI-RNA-4": "ebb8201a0868f595",
+      "UI-RNA-40": "b6a1051a8590ea0b",
+      "UI-RNA-41": "570956280405d0b9",
+      "UI-RNA-42": "4365248adb3d5fd7",
+      "UI-RNA-43": "4c67d3ad641075cb",
+      "UI-RNA-44": "d0a344f6f990129b",
+      "UI-RNA-45": "794d1122b4ce0fbe",
+      "UI-RNA-46": "8838ee0280c52327",
+      "UI-RNA-47": "944ef393897cb4db",
+      "UI-RNA-48": "431c5951f10f4314",
+      "UI-RNA-49": "9fa325d411312f6b",
       "UI-RNA-5": "4e3e5355f1490d41",
+      "UI-RNA-50": "112b49814a8369b8",
       "UI-RNA-6": "b288fc78cc274e48",
-      "UI-RNA-7": "c94e23822ce68ea4",
-      "UI-RNA-8": "859896a4b7ac8c9d",
-      "UI-RNA-9": "8e30c53cf88a7b61"
+      "UI-RNA-7": "d657d70ece79d9a0",
+      "UI-RNA-8": "fece59f28e9b6261",
+      "UI-RNA-9": "3f0f0b1255213f68",
+      "UI-WA-13": "39a25a8d099abd45"
     },
     "tests/lib/ui-rn-ci-cases.cjs": {
       "UI-RN-10": "3212b7a81355f9ce",
@@ -12544,19 +13084,29 @@
       "UI-RN-9": "9ff09262dc4ba1e1"
     },
     "tests/lib/ui-web-a11y-browser-cases.cjs": {
-      "UI-WA-10": "19c75ece0e2afcf8",
-      "UI-WA-11": "8d9df38cdb6890de",
+      "UI-WA-10": "4d8a89fc6cce9b57",
+      "UI-WA-11": "9b0783f6fff1ac41",
       "UI-WA-12": "66caa7432490b6e9",
       "UI-WA-13": "39a25a8d099abd45",
-      "UI-WA-19": "8a00fcdc9343645a",
-      "UI-WA-20": "55d5c5d03e6c0057",
-      "UI-WA-22": "4660d61b015f9950",
+      "UI-WA-19": "e05a3ad836b3f3a9",
+      "UI-WA-20": "90aae250f2e318fe",
+      "UI-WA-22": "4bce1c04cd90c680",
       "UI-WA-24": "065b9fe8b1d2d6f6",
       "UI-WA-26": "d1be76fcc495c54e",
+      "UI-WA-27": "6783a1fa35ead1f9",
+      "UI-WA-28": "695bcdcdf9b09ebb",
+      "UI-WA-30": "0f099a855dcf155a",
+      "UI-WA-31": "8a40311f0bf9112b",
+      "UI-WA-32": "6774c1eb1936227f",
+      "UI-WA-33": "eb893b631f73420f",
+      "UI-WA-34": "ad60714e46213576",
+      "UI-WA-36": "afe67df4eb46fe8c",
+      "UI-WA-37": "a726f1ffc0b1a9ba",
+      "UI-WA-38": "94ac66828e2176a5",
       "UI-WA-6": "054a56504fabeaa4",
       "UI-WA-7": "9104b7fd7b726e8d",
       "UI-WA-8": "7d6852b648a987e8",
-      "UI-WA-9": "d71f1b12e9973d28"
+      "UI-WA-9": "5ab5481466c5fc1f"
     },
     "tests/lib/ui-web-a11y-cases.cjs": {
       "UI-ANG-37": "cccc59583923c9a6",
@@ -12564,24 +13114,42 @@
       "UI-WA-13": "39a25a8d099abd45",
       "UI-WA-14": "03023cb8993d3b34",
       "UI-WA-15": "c3311574e570fd32",
-      "UI-WA-17": "2192fb27d3741181",
+      "UI-WA-17": "af973991ea786e2c",
       "UI-WA-18": "95aad22e624f306b",
-      "UI-WA-19": "8a00fcdc9343645a",
+      "UI-WA-19": "e05a3ad836b3f3a9",
       "UI-WA-2": "e26608979d1b03f2",
-      "UI-WA-20": "55d5c5d03e6c0057",
-      "UI-WA-21": "f6be51d1c7037335",
-      "UI-WA-22": "4660d61b015f9950",
+      "UI-WA-20": "90aae250f2e318fe",
+      "UI-WA-21": "417c807c5fcbd9ff",
+      "UI-WA-22": "4bce1c04cd90c680",
       "UI-WA-23": "6df9d16c59a7ee7d",
       "UI-WA-24": "065b9fe8b1d2d6f6",
       "UI-WA-25": "4d6856507ba1a979",
       "UI-WA-26": "d1be76fcc495c54e",
+      "UI-WA-27": "6783a1fa35ead1f9",
+      "UI-WA-28": "695bcdcdf9b09ebb",
+      "UI-WA-29": "6cc10c8b4ff20515",
       "UI-WA-3": "ee5fe4d9073c4860",
-      "UI-WA-4": "9c41d926cb5d58f7",
-      "UI-WA-5": "045a7a34a6d9c3f1",
+      "UI-WA-30": "0f099a855dcf155a",
+      "UI-WA-31": "8a40311f0bf9112b",
+      "UI-WA-32": "6774c1eb1936227f",
+      "UI-WA-33": "eb893b631f73420f",
+      "UI-WA-35": "9040e856b467a07c",
+      "UI-WA-36": "afe67df4eb46fe8c",
+      "UI-WA-37": "a726f1ffc0b1a9ba",
+      "UI-WA-38": "94ac66828e2176a5",
+      "UI-WA-39": "0becb315005055d4",
+      "UI-WA-4": "4e4522fef6d081e4",
+      "UI-WA-40": "0106956e073b0d9e",
+      "UI-WA-41": "03be4a19bebbaa00",
+      "UI-WA-42": "929dc70a5b919e2a",
+      "UI-WA-43": "7442f44c7d41571c",
+      "UI-WA-44": "49b0be0fbad26fb8",
+      "UI-WA-45": "c119959efab78a02",
+      "UI-WA-5": "4cd185ddea63d084",
       "UI-WA-6": "054a56504fabeaa4",
       "UI-WA-7": "9104b7fd7b726e8d",
       "UI-WA-8": "7d6852b648a987e8",
-      "UI-WA-9": "d71f1b12e9973d28",
+      "UI-WA-9": "5ab5481466c5fc1f",
       "UI-WEB-23": "5e31a3e800182c04",
       "UI-WEB-3": "8343450facfa2620",
       "UI-WEB-30": "4da96b94c7379f41",
@@ -12659,6 +13227,9 @@
       "UI-WEB-5": "72622f1280db65cf",
       "UI-WEB-6": "de23e14769235eba",
       "UI-WEB-7": "75d9a8778d1fc5b1"
+    },
+    "tests/lib/wait-for-log-line.sh": {
+      "MCP-DIAG-17": "dbaf82d32bb9198a"
     },
     "tests/mcp-gitlab-admissibility.test.sh": {
       "MCPC-3": "05f82e0c82149932"
@@ -13316,6 +13887,9 @@
       "MCP-ADM-28": "d966f1f13b06364d",
       "MCP-ADM-9": "56a22896cd23410e"
     },
+    "tests/mcp-gitlab-wait-for-log-line.test.sh": {
+      "MCP-DIAG-17": "dbaf82d32bb9198a"
+    },
     "tests/mcp-gitlab-work-item-checks.test.sh": {
       "MCP-CONF-10": "27081948b15a21f8",
       "MCP-CONF-9": "0ce3b34c50c701ef",
@@ -13659,6 +14233,10 @@
       "REP-TOKEN-19": "8c0a20d83d1332d3",
       "REP-TOKEN-20": "bbf220557a5cbf29"
     },
+    "tests/ui-a11y-pid-probe.test.sh": {
+      "UI-RNA-16": "97f9639c2f811b08",
+      "UI-WA-18": "95aad22e624f306b"
+    },
     "tests/ui-accessibility.test.sh": {
       "UI-A11Y-1": "f042fa906c357fc4",
       "UI-A11Y-2": "4c61bdc779f917f8",
@@ -13911,15 +14489,15 @@
     },
     "tests/ui-rn-a11y-browser.test.sh": {
       "UI-RNA-11": "33cf2d0a02f40255",
-      "UI-RNA-14": "844001454669b296",
-      "UI-RNA-17": "7073f1cb3e3d349c",
+      "UI-RNA-14": "cd891604824ae116",
+      "UI-RNA-17": "5655cd281736c220",
       "UI-RNA-18": "58cc9dd1f811ac16",
-      "UI-RNA-19": "9720c31afeb22968"
+      "UI-RNA-19": "65f01f93b6cb66da"
     },
     "tests/ui-rn-a11y.test.sh": {
       "UI-RN-3": "1ecba436c79e50cb",
       "UI-RN-35": "4795c4f1ab63e4de",
-      "UI-RNA-2": "72f4a01bbadd2805",
+      "UI-RNA-2": "10de5d55e4278d04",
       "UI-RNA-20": "75d57137634570e1",
       "UI-RNA-22": "83b5516a5d36aaa8",
       "UI-RNA-28": "dbbf629186b26459",
@@ -14003,16 +14581,16 @@
       "UI-TRN-7": "6403e36fe594e10d"
     },
     "tests/ui-web-a11y-browser.test.sh": {
-      "UI-WA-19": "8a00fcdc9343645a",
-      "UI-WA-20": "55d5c5d03e6c0057",
-      "UI-WA-22": "4660d61b015f9950",
+      "UI-WA-19": "e05a3ad836b3f3a9",
+      "UI-WA-20": "90aae250f2e318fe",
+      "UI-WA-22": "4bce1c04cd90c680",
       "UI-WA-6": "054a56504fabeaa4"
     },
     "tests/ui-web-a11y.test.sh": {
       "UI-WA-12": "66caa7432490b6e9",
-      "UI-WA-17": "2192fb27d3741181",
+      "UI-WA-17": "af973991ea786e2c",
       "UI-WA-2": "e26608979d1b03f2",
-      "UI-WA-20": "55d5c5d03e6c0057",
+      "UI-WA-20": "90aae250f2e318fe",
       "UI-WA-7": "9104b7fd7b726e8d",
       "UI-WEB-22": "608b32ebd18c3cd8",
       "UI-WEB-23": "5e31a3e800182c04",

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-unschedule.cjs — `item_unschedule` (agent-core Task #592). The
  * one coupled route out of a milestone: clears an Issue's or a Task's

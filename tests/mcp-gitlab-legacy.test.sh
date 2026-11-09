@@ -76,6 +76,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -98,6 +99,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -568,6 +570,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-legacy.test.sh cases passed (legacy-none/legacy-list/legacy-prose/absent read without ' +
       'fabrication, absent vs. legacy-none distinct, write-upgrades on update, migrate dry-run exact report with ' +

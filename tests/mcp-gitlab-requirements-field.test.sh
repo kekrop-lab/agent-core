@@ -51,6 +51,7 @@
 #   MCP-WI-28 (with requirements.path, a listed requirement whose implements pin on the default branch is stale is refused)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -70,6 +71,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # Single-quoted heredoc: no shell expansion of the Node source.
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -872,6 +874,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-requirements-field.test.sh cases passed (the kekrop-requirements/1 block round-trips in ' +
       'order with absent null and explicit empty told apart, bad entries refused, never rendered with a Facts block; ' +

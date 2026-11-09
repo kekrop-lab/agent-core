@@ -40,6 +40,7 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -58,6 +59,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -368,6 +370,7 @@ async function main() {
     console.error(failures.join('\n'));
     process.exit(1);
   }
+  caseGuard.reached();
   console.log('OK: handoff_accept doc-first warnings (cases 1-11c)');
 }
 

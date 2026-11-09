@@ -1,7 +1,7 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/facts-field.cjs — the FORMAT of the Facts field of a Task description (agent-core Task #817, child of
- * Issue #814). Pure: no I/O, no network module and no require of any kind, so policy.cjs (which every script that
+ * Issue #814). Pure: no I/O, no network module and no require but the equally pure ui-elements-field.cjs, so policy.cjs (which every script that
  * parses a description loads) can require it without pulling the GitLab client into its graph. The layer checks
  * that read the default branch live in facts-layer.cjs, which only the tools require.
  *
@@ -14,6 +14,9 @@
  */
 
 'use strict';
+
+// Pure like this module (no I/O, no require of its own): the UI-elements block that may follow the Facts block.
+const { splitUiElementsTail } = require('./ui-elements-field.cjs');
 
 const FACTS_SCHEMA = 'kekrop-facts/1';
 const RULE = 'facts-field';
@@ -85,6 +88,8 @@ function locateBlock(text) {
  */
 function parseFacts(text) {
   if (typeof text !== 'string') return refuse('input must be a string', { value: text });
+  // The UI-elements block (MCP-WI-29) follows this one, so it is detached first: this block is then the terminal fence.
+  text = splitUiElementsTail(text).head;
   const found = locateBlock(text);
   if (!found) return { ok: true, rule: RULE, value: null };
   let list;
@@ -100,19 +105,27 @@ function parseFacts(text) {
 
 /** The text with its Facts block (and the blank lines in front of it) removed; a quoted example in the body stays. */
 function stripFacts(text) {
-  const t = String(text);
-  const found = locateBlock(t);
-  return found ? t.slice(0, found.start).replace(/(?:\r?\n)+$/, '') : t;
+  // The UI-elements block (MCP-WI-29) is not the Facts field: it stays, behind whatever is left.
+  const { head, tail } = splitUiElementsTail(text);
+  const found = locateBlock(head);
+  if (!found) return String(text);
+  const kept = head.slice(0, found.start).replace(/(?:\r?\n)+$/, '');
+  if (tail === '') return kept;
+  const eol = String(text).includes('\r\n') ? '\r\n' : '\n';
+  return `${kept}${eol}${eol}${tail}`;
 }
 
 /** The text with its Facts block replaced by `list` (appended after everything else when there was none). */
 function withFacts(text, list) {
   const block = serializeFacts(list);
   if (!block.ok) return block;
-  const base = stripFacts(text).replace(/\s+$/, '');
+  // The UI-elements block, when there is one, stays last: the Facts block goes in front of it.
+  const { head, tail } = splitUiElementsTail(text);
+  const base = stripFacts(head).replace(/\s+$/, '');
   // The new block follows the text's own line ending, so a CRLF description is never left with mixed endings.
   const eol = String(text).includes('\r\n') ? '\r\n' : '\n';
-  return { ok: true, rule: RULE, text: `${base}${eol}${eol}${block.text.replace(/\n/g, eol)}` };
+  const after = tail === '' ? '' : `${eol}${eol}${tail}`;
+  return { ok: true, rule: RULE, text: `${base}${eol}${eol}${block.text.replace(/\n/g, eol)}${after}` };
 }
 
 module.exports = {

@@ -62,7 +62,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
 // ---- UI-WA-25: the fixture pages are text in a tooling module, no .html file ships
 {
   const fixtures = { FILES: require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-fixtures.cjs')).files('data-ds') };
-  eq('UI-WA-25 the module holds the pages of UI-WA-12 and UI-WA-22 as text', 'broken.html clean.html screen-broken.html screen-clean.html', Object.keys(fixtures.FILES).join(' '));
+  eq('UI-WA-25 the module holds the pages of UI-WA-12 and UI-WA-22 as text', 'broken.html clean.html screen-broken.html screen-clean.html dialog-modal.html dialog-leak.html dialog-no-focus.html dialog-stuck.html dialog-start-no-ring.html dialog-container.html screen-empty.html screen-fill.html', Object.keys(fixtures.FILES).join(' '));
   check('UI-WA-25 each page is a complete document', Object.values(fixtures.FILES).every((t) => t.startsWith('<!doctype html>')));
   const html = [];
   const walkDir = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walkDir(path.join(d, e.name)); else if (/\.html?$/i.test(e.name)) html.push(e.name); } };
@@ -113,7 +113,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
   const topic = read('a11y.md');
   for (const anchor of ['findings', 'walk', 'self-test']) check(`UI-WA-15 a11y.md has the anchor ${anchor}`, topic.includes(`<!-- id: ${anchor} -->\n`));
   check('UI-WA-15 a finding is cleared by changing the component, never the checks', /never by changing the checks/.test(topic));
-  for (const line of ['AXE', 'KEYBOARD-UNREACHABLE', 'KEYBOARD-FOCUS-NOT-VISIBLE', 'KEYBOARD-TRAP', 'MISSING-STORY', 'NO-ROOT', 'SCREEN-FAILED']) check(`UI-WA-15 a11y.md explains ${line}`, topic.includes(`\`${line} `));
+  for (const line of ['AXE', 'KEYBOARD-UNREACHABLE', 'KEYBOARD-FOCUS-NOT-VISIBLE', 'KEYBOARD-TRAP', 'MISSING-STORY', 'NO-ROOT', 'SCREEN-FAILED', 'DIALOG-MISSING', 'DIALOG-FOCUS-ESCAPED', 'DIALOG-ESCAPE-NOT-CLOSED', 'KEYBOARD-EMPTY']) check(`UI-WA-15 a11y.md explains ${line}`, topic.includes(`\`${line} `));
 }
 
 // ---- UI-WA-6, UI-WA-8, UI-WA-9: constants and the absence of a seam ------------------------------------------------
@@ -138,7 +138,7 @@ function loadOutcome(value) {
 {
   eq('UI-WA-17 an absent key means no screens', '[]', JSON.stringify(loadConfig(tmp('ui-web-a11y-noconfig')).screens));
   eq('UI-WA-17 an empty array means no screens', '[]', JSON.stringify(loadOutcome({ screens: [] }).cfg.screens));
-  eq('UI-WA-17 an entry with only id and path has no steps', '[{"id":"home","path":"/","steps":[]}]', JSON.stringify(loadOutcome({ screens: [{ id: 'home', path: '/' }] }).cfg.screens));
+  eq('UI-WA-17 UI-WA-45 an entry with only id and path has no steps (none of the newer keys, so the meaning of an entry without dialog and allowEmpty is what it was)', '[{"id":"home","path":"/","steps":[]}]', JSON.stringify(loadOutcome({ screens: [{ id: 'home', path: '/' }] }).cfg.screens));
   eq('UI-WA-17 steps are click and press, a query may follow the path', '[{"id":"a-1","path":"/x?y=1","steps":[{"click":"#go"},{"press":"Control+k"}]}]', JSON.stringify(loadOutcome({ screens: [{ id: 'a-1', path: '/x?y=1', steps: [{ click: '#go' }, { press: 'Control+k' }] }] }).cfg.screens));
   const bad = (label, screens, needle) => {
     const r = loadOutcome({ screens });
@@ -171,6 +171,111 @@ function loadOutcome(value) {
   check('UI-WA-17 the refusal names the key', dup.stderr.includes('"screens"') && dup.stderr.includes('duplicate'), dup.stderr);
 }
 
+{
+  const core = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'));
+  eq('UI-WA-28 the bound of a setup script is 30 s', 30000, core.SETUP_TIMEOUT_MS);
+}
+
+// ---- UI-WA-27, UI-WA-28, UI-WA-29, UI-WA-31: states, setup and fill in the screens key ------------------------------------
+{
+  const load = (screens, files, prepare) => {
+    const root = tmp('ui-web-a11y-states');
+    put(root, '.claude/ui-web.json', { screens });
+    for (const [rel, text] of Object.entries(files || {})) put(root, rel, text);
+    if (prepare) prepare(root);
+    try { return { cfg: loadConfig(root) }; } catch (e) { if (e instanceof ConfigError) return { error: e.message }; throw e; }
+  };
+  const FILES = { 'e2e/s.js': 'window.x = 1;\n' };
+  eq('UI-WA-27 a screen with states: each state has its steps and may replace the path; the key list is the reader\'s', '[{"id":"login","path":"/login","states":[{"name":"empty","steps":[]},{"name":"err","path":"/login?x","steps":[{"fill":"#a","value":""},{"click":"#b"}]}]}]',
+    JSON.stringify(load([{ id: 'login', path: '/login', states: [{ name: 'empty' }, { name: 'err', path: '/login?x', steps: [{ fill: '#a', value: '' }, { click: '#b' }] }] }]).cfg.screens));
+  eq('UI-WA-28 UI-WA-45 a setup path is kept as written, with or without states', '[{"id":"a","path":"/","steps":[],"setup":"e2e/s.js"},{"id":"b","path":"/","states":[{"name":"x","steps":[]}],"setup":"e2e/s.js"}]',
+    JSON.stringify(load([{ id: 'a', path: '/', setup: 'e2e/s.js' }, { id: 'b', path: '/', setup: 'e2e/s.js', states: [{ name: 'x' }] }], FILES).cfg.screens));
+  eq('UI-WA-31 UI-WA-45 a fill step is exactly the two keys, the value may be empty', '[{"id":"a","path":"/","steps":[{"fill":"#f","value":""},{"fill":"#g","value":"text"}]}]',
+    JSON.stringify(load([{ id: 'a', path: '/', steps: [{ fill: '#f', value: '' }, { fill: '#g', value: 'text' }] }]).cfg.screens));
+  const bad = (id, label, screens, needle, files) => {
+    const r = load(screens, files);
+    check(`${id} ${label} is a bad config naming the key`, r.error !== undefined && r.error.includes('"screens"') && r.error.includes(needle), r.error);
+  };
+  const one = (extra) => [Object.assign({ id: 'a', path: '/' }, extra)];
+  bad('UI-WA-27', 'an empty states array', one({ states: [] }), 'key "states"');
+  bad('UI-WA-27', 'states that are not an array', one({ states: 'x' }), 'key "states"');
+  bad('UI-WA-27', 'a state that is not an object', one({ states: ['x'] }), 'must be an object');
+  bad('UI-WA-27', 'a state with an unknown key', one({ states: [{ name: 'a', title: 'x' }] }), 'unknown key "title"');
+  bad('UI-WA-27', 'a state name that is not a slug', one({ states: [{ name: 'Err' }] }), 'key "name"');
+  bad('UI-WA-27', 'a state without a name', one({ states: [{ steps: [] }] }), 'key "name"');
+  bad('UI-WA-27', 'a duplicate state name', one({ states: [{ name: 'a' }, { name: 'a' }] }), 'duplicate');
+  bad('UI-WA-27', 'a state path without a slash', one({ states: [{ name: 'a', path: 'x' }] }), 'key "path"');
+  bad('UI-WA-27', 'a state with a bad step', one({ states: [{ name: 'a', steps: [{ type: 'x' }] }] }), 'key "steps"');
+  bad('UI-WA-27', 'steps and states together', one({ steps: [{ click: '#a' }], states: [{ name: 'a' }] }), 'both set');
+  // UI-WA-33, UI-WA-38: the keys that add a check to a state, on a state or on an entry without states
+  eq('UI-WA-33 UI-WA-38 dialog and allowEmpty are kept as written on a state and on a flat entry, and absent when not written', '[{"id":"a","path":"/","steps":[],"dialog":"#d","allowEmpty":true},{"id":"b","path":"/","states":[{"name":"x","steps":[],"dialog":"[role=dialog]"},{"name":"y","steps":[],"allowEmpty":false},{"name":"z","steps":[]}]}]',
+    JSON.stringify(load([{ id: 'a', path: '/', dialog: '#d', allowEmpty: true }, { id: 'b', path: '/', states: [{ name: 'x', dialog: '[role=dialog]' }, { name: 'y', allowEmpty: false }, { name: 'z' }] }]).cfg.screens));
+  bad('UI-WA-33', 'an empty dialog on a flat entry', one({ dialog: '' }), 'key "dialog"');
+  bad('UI-WA-33', 'a dialog that is not a string on a flat entry', one({ dialog: 3 }), 'key "dialog"');
+  bad('UI-WA-33', 'a dialog that is null', one({ dialog: null }), 'key "dialog"');
+  bad('UI-WA-33', 'a dialog that is an array', one({ dialog: ['#d'] }), 'key "dialog"');
+  bad('UI-WA-33', 'an empty dialog on a state', one({ states: [{ name: 'a', dialog: '' }] }), 'key "dialog"');
+  bad('UI-WA-33', 'a dialog that is not a string on a state', one({ states: [{ name: 'a', dialog: true }] }), 'key "dialog"');
+  bad('UI-WA-33', 'a dialog together with states on the entry', one({ dialog: '#d', states: [{ name: 'a' }] }), 'key "dialog"');
+  bad('UI-WA-38', 'an allowEmpty that is a string', one({ allowEmpty: 'true' }), 'key "allowEmpty"');
+  bad('UI-WA-38', 'an allowEmpty that is a number', one({ allowEmpty: 1 }), 'key "allowEmpty"');
+  bad('UI-WA-38', 'an allowEmpty that is null', one({ allowEmpty: null }), 'key "allowEmpty"');
+  bad('UI-WA-38', 'an allowEmpty that is not a boolean on a state', one({ states: [{ name: 'a', allowEmpty: 0 }] }), 'key "allowEmpty"');
+  bad('UI-WA-38', 'an allowEmpty together with states on the entry', one({ allowEmpty: true, states: [{ name: 'a' }] }), 'key "allowEmpty"');
+  bad('UI-WA-31', 'a fill without a value', one({ steps: [{ fill: '#a' }] }), 'key "steps"');
+  bad('UI-WA-31', 'a fill with an empty selector', one({ steps: [{ fill: '', value: 'x' }] }), 'key "steps"');
+  bad('UI-WA-31', 'a fill with a value that is not a string', one({ steps: [{ fill: '#a', value: 3 }] }), 'key "steps"');
+  bad('UI-WA-31', 'a fill with a third key', one({ steps: [{ fill: '#a', value: 'x', click: '#b' }] }), 'key "steps"');
+  bad('UI-WA-31', 'a value without a fill', one({ steps: [{ value: 'x' }] }), 'key "steps"');
+  const badSetup = (label, setup) => bad('UI-WA-29', `a setup that is ${label}`, one({ setup }), 'key "setup"', FILES);
+  badSetup('an absolute path', '/etc/passwd');
+  badSetup('a drive path', 'C:/x.js');
+  badSetup('a path with a .. segment', 'e2e/../e2e/s.js');
+  badSetup('a path that leaves the repository', '../s.js');
+  badSetup('not in its normalised form (leading ./)', './e2e/s.js');
+  badSetup('not in its normalised form (double slash)', 'e2e//s.js');
+  badSetup('written with a backslash', 'e2e\\s.js');
+  badSetup('a missing file', 'e2e/nope.js');
+  badSetup('a directory', 'e2e');
+  badSetup('empty', '');
+  badSetup('not a string', 3);
+  // UI-WA-29: only the real path of the file decides "inside the repository" once the textual rules pass; a link that
+  // leaves the repository is refused, a link that stays is accepted, a name that merely starts with two dots is a name.
+  const outside = tmp('ui-web-a11y-outside');
+  put(outside, 'out.js', 'window.x = 2;\n');
+  // Only a platform that cannot make a link skips (Windows without the privilege); any other error is a real failure.
+  const cannotLink = (e) => process.platform === 'win32' && ['EPERM', 'EACCES', 'ENOSYS', 'UNKNOWN'].includes(e.code);
+  let linked = true;
+  // A directory link is made as a junction on Windows (no privilege needed) and as a plain symlink elsewhere, so the case
+  // runs on both; a file link needs the privilege there and is skipped visibly when it cannot be made.
+  const linkOutcome = (screens, link, target, type) => load(screens, FILES, (root) => {
+    try { fs.mkdirSync(path.join(root, 'e2e'), { recursive: true }); fs.symlinkSync(target, path.join(root, ...link.split('/')), type); } catch (e) { if (!cannotLink(e)) throw e; linked = false; }
+  });
+  const viaDir = linkOutcome(one({ setup: 'esc/out.js' }), 'esc', outside, 'junction');
+  const viaDirIn = load(one({ setup: 'alias/s.js' }), FILES, (root) => {
+    try { fs.symlinkSync(path.join(root, 'e2e'), path.join(root, 'alias'), 'junction'); } catch (e) { if (!cannotLink(e)) throw e; linked = false; }
+  });
+  const dirLinked = linked;
+  linked = true;
+  const toFile = linkOutcome(one({ setup: 'e2e/link.js' }), 'e2e/link.js', path.join(outside, 'out.js'), 'file');
+  const fileLinked = linked;
+  if (!dirLinked) {
+    process.stdout.write('SKIP: UI-WA-29 directory link cases: this platform cannot create a link here\n');
+  } else {
+    check('UI-WA-29 a path through a directory link that leaves the repository is refused, naming the key and the repository', viaDir.error !== undefined && viaDir.error.includes('key "setup"') && viaDir.error.includes('inside the repository'), viaDir.error);
+    eq('UI-WA-29 a path through a directory link that stays inside the repository is accepted', 'alias/s.js', viaDirIn.cfg && viaDirIn.cfg.screens[0].setup);
+  }
+  if (!fileLinked) process.stdout.write('SKIP: UI-WA-29 file link case: this platform cannot create a file link here\n');
+  else check('UI-WA-29 a link to a file outside the repository is refused, naming the key and the repository', toFile.error !== undefined && toFile.error.includes('key "setup"') && toFile.error.includes('inside the repository'), toFile.error);
+  eq('UI-WA-29 a root-level file whose name starts with two dots is inside the repository', '..seed.js', load(one({ setup: '..seed.js' }), { '..seed.js': 'x\n' }).cfg.screens[0].setup);
+  // the shared reader serves the other commands of the layer, and a bad setup is exit 2 there too
+  const root = fx.project({ layer: true });
+  put(root, '.claude/ui-web.json', { screens: [{ id: 'a', path: '/', setup: '../outside.js' }] });
+  const sel = run(path.join(TOOLING, 'ui-web-screenshots.cjs'), ['select', '--full', '--root', root]);
+  eq('UI-WA-29 select refuses a setup path that leaves the repository with exit 2', 2, sel.status);
+  check('UI-WA-29 the refusal names the key', sel.stderr.includes('"setup"'), sel.stderr);
+}
+
 // ---- UI-WA-8: usage errors and bad config through the real command -------------------------------------------------
 {
   const root = fx.project({ layer: true });
@@ -194,6 +299,11 @@ function loadOutcome(value) {
   const badCfg = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o')]);
   eq('UI-WA-8 UI-WA-17 a bad screens config is exit 2', 2, badCfg.status);
   check('UI-WA-8 the message names the key', badCfg.stderr.includes('"screens"') && badCfg.stderr.startsWith('ui-web-a11y: '), badCfg.stderr);
+  for (const [label, screen, key] of [['a dialog that is not a string', { id: 'a', path: '/', dialog: 3 }, 'dialog'], ['an allowEmpty that is not a boolean', { id: 'a', path: '/', allowEmpty: 'yes' }, 'allowEmpty'], ['a dialog on an entry with states', { id: 'a', path: '/', dialog: '#d', states: [{ name: 'x' }] }, 'dialog']]) {
+    put(root, '.claude/ui-web.json', { screens: [screen] });
+    const r = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o')]);
+    check(`UI-WA-33 UI-WA-38 ${label} is exit 2 naming the key, before any browser starts`, r.status === 2 && r.stderr.startsWith('ui-web-a11y: ') && r.stderr.includes(`key "${key}"`), r.stderr);
+  }
   put(root, '.claude/ui-web.json', { screens: [{ id: 'a', path: '/' }] });
   const noUrl = run(A11Y, ['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o'), '--root', root], { env: Object.assign({}, process.env, { UI_WEB_APP_URL: '' }) });
   eq('UI-WA-18 screens without UI_WEB_APP_URL are exit 2 before any browser starts', 2, noUrl.status);
@@ -204,10 +314,12 @@ function loadOutcome(value) {
 const result = (spec) => ({
   violations: (spec.axe || []).map(([rule, target]) => ({ rule, target })),
   raw: { violations: (spec.axe || []).map(([rule]) => ({ id: rule })), incomplete: [{ id: 'color-contrast' }] },
-  keyboard: { unreachable: spec.unreachable || [], notVisible: spec.notVisible || [], trap: spec.trap || null, cutOff: spec.cutOff === undefined ? null : spec.cutOff },
+  keyboard: { unreachable: spec.unreachable || [], notVisible: spec.notVisible || [], trap: spec.trap || null, cutOff: spec.cutOff === undefined ? null : spec.cutOff, focusEscaped: spec.focusEscaped || null, escapeNotClosed: spec.escapeNotClosed || null, empty: spec.empty === true, dialogMissing: spec.dialogMissing === true },
 });
 // The options each driver was created with, and the requests its browser "aborted" (UI-WA-24).
 const options_ = [];
+// The screen objects the stub driver was asked to check (UI-WA-32).
+const seen_ = [];
 let blockedStub = [];
 // stories: story id -> result spec or null (no root)
 function stubDriver(root, stories, screens, log) {
@@ -227,6 +339,7 @@ function stubDriver(root, stories, screens, log) {
         return stories[current] === null || stories[current] === undefined ? null : result(stories[current]);
       },
       async checkScreen(baseUrl, screen) {
+        seen_.push(screen);
         log.push(`screen ${screen.id} ${baseUrl}${screen.path} steps=${screen.steps.length}`);
         const s = screens[screen.id];
         return s.failed !== undefined ? { failed: s.failed } : result(s);
@@ -236,13 +349,15 @@ function stubDriver(root, stories, screens, log) {
     };
   };
 }
-async function scan(root, elements, stories, screens, env) {
+async function scan(root, elements, stories, screens, env, routesText) {
   put(root, 'elements.txt', elements);
+  const routes = routesText === undefined ? undefined : path.join(root, 'routes.txt');
+  if (routes !== undefined) put(root, 'routes.txt', routesText);
   const log = [];
   const saved = process.env.UI_WEB_APP_URL;
   if (env && env.UI_WEB_APP_URL !== undefined) process.env.UI_WEB_APP_URL = env.UI_WEB_APP_URL; else delete process.env.UI_WEB_APP_URL;
   try {
-    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static' }, stubDriver(root, stories, screens || {}, log));
+    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes }, stubDriver(root, stories, screens || {}, log));
     return { out, log };
   } catch (e) {
     return { error: e, log };
@@ -344,6 +459,193 @@ async function scan(root, elements, stories, screens, env) {
     const same = await scan(root, 'DS-BTN\nDS-BTN\n', { 'btn--default': { axe: [['image-alt', 'img']] }, 'btn--hover': { axe: [['image-alt', 'img']] } });
     eq('UI-WA-7 an element named twice is checked once (lines are unique)', 2, same.out.lines.length);
   }
+  {
+    const root = fx.project();
+    fx.storybook(root, {});
+    put(root, 'e2e/sign-in.js', 'window.signedIn = true;\n');
+    put(root, '.claude/ui-web.json', { viewport: '640x480', screens: [
+      { id: 'login', path: '/login', setup: 'e2e/sign-in.js', states: [{ name: 'empty' }, { name: 'error', path: '/login?e=1', steps: [{ fill: '#email', value: '' }, { click: '#go' }] }] },
+      { id: 'home', path: '/' },
+    ] });
+    const screens = { 'login/empty': { axe: [['color-contrast', 'p']], cutOff: 200 }, 'login/error': { failed: 'step 2' }, home: { axe: [['label', 'input']] } };
+    seen_.length = 0;
+    blockedStub = [{ url: 'https://api.example/x', where: 'screen login/error' }];
+    const r = await scan(root, `${SKIPPED}\n`, {}, screens, { UI_WEB_APP_URL: 'http://localhost:9/' });
+    eq('UI-WA-32 a state writes <screen-id>/<state-name> where the id stands; a flat entry keeps the bare id', ['AXE - screen home label input', 'AXE - screen login/empty color-contrast p', 'SCREEN-FAILED - screen login/error step 2'].join('\n'), r.out.lines.join('\n'));
+    eq('UI-WA-27 each state is opened on its own, in array order, with its own path and steps', 'create 640x480 screen login/empty http://localhost:9/login steps=0 screen login/error http://localhost:9/login?e=1 steps=2 screen home http://localhost:9/ steps=0 close', r.log.join(' '));
+    eq('UI-WA-27 each state counts as a state checked', 3, r.out.count);
+    eq('UI-WA-28 the driver gets the text of the script for every state of the screen and the screen, the state (null for a flat entry) and the path', JSON.stringify([
+      { screen: 'login', state: 'empty', path: '/login', setup: 'window.signedIn = true;\n' },
+      { screen: 'login', state: 'error', path: '/login?e=1', setup: 'window.signedIn = true;\n' },
+      { screen: 'home', state: null, path: '/', setup: null },
+    ]), JSON.stringify(seen_.map((x) => ({ screen: x.screen, state: x.state, path: x.path, setup: x.setup }))));
+    check('UI-WA-32 the raw axe result of a state is kept under the screen id, a flat entry as before, a failed state has none', fs.existsSync(path.join(root, 'out/axe/screens/login/empty.json')) && fs.existsSync(path.join(root, 'out/axe/screens/home.json')) && !fs.existsSync(path.join(root, 'out/axe/screens/login/error.json')));
+    eq('UI-WA-32 the blocked-requests record carries the state as the label gave it', 'https://api.example/x screen login/error\n', fs.readFileSync(path.join(root, 'out/blocked-requests.txt'), 'utf8'));
+    eq('UI-WA-32 the walk-cut-off record writes the state', 'screen login/empty 200\n', fs.readFileSync(path.join(root, 'out/walk-cut-off.txt'), 'utf8'));
+  }
+  {
+    // UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37, UI-WA-38: the dialog lines and KEYBOARD-EMPTY of a screen state, never of a story state
+    const root = fx.project();
+    fx.storybook(root, {});
+    put(root, '.claude/ui-web.json', { viewport: '640x480', screens: [
+      { id: 'modal', path: '/m', dialog: '#d', steps: [{ click: '#open' }] },
+      { id: 'settings', path: '/s', states: [{ name: 'open', dialog: '#s' }, { name: 'gone', dialog: '#nope' }, { name: 'stuck', dialog: '#e' }, { name: 'blank' }, { name: 'blank-ok', allowEmpty: true }, { name: 'bad', dialog: '##' }] },
+      { id: 'flat-empty', path: '/e' },
+      { id: 'flat-ok', path: '/o', allowEmpty: true },
+    ] });
+    const screens = {
+      modal: { focusEscaped: 'body > button#x' },
+      'settings/open': {},
+      'settings/gone': { dialogMissing: true, axe: [['color-contrast', 'p']] },
+      'settings/stuck': { escapeNotClosed: 'body > div#e' },
+      'settings/blank': { empty: true },
+      'settings/blank-ok': { empty: true },
+      'settings/bad': { failed: 'dialog' },
+      'flat-empty': { empty: true },
+      'flat-ok': { empty: true },
+    };
+    seen_.length = 0;
+    const r = await scan(root, 'DS-BTN\n', { 'btn--default': { empty: true, focusEscaped: 'body', escapeNotClosed: 'body > div', dialogMissing: true }, 'btn--hover': {} }, screens, { UI_WEB_APP_URL: 'http://localhost:9' });
+    eq('UI-WA-33 UI-WA-35 UI-WA-36 UI-WA-37 the four lines have the fields of a screen line, the state written as <id>/<state-name>, DIALOG-MISSING carries the selector as written; a story state gets none of them; allowEmpty turns off KEYBOARD-EMPTY only',
+      ['AXE - screen settings/gone color-contrast p',
+        'DIALOG-ESCAPE-NOT-CLOSED - screen settings/stuck body > div#e',
+        'DIALOG-FOCUS-ESCAPED - screen modal body > button#x',
+        'DIALOG-MISSING - screen settings/gone #nope',
+        'KEYBOARD-EMPTY - screen flat-empty',
+        'KEYBOARD-EMPTY - screen settings/blank',
+        'SCREEN-FAILED - screen settings/bad dialog'].join('\n'), r.out.lines.join('\n'));
+    eq('UI-WA-33 UI-WA-38 the driver is given the dialog selector and the allowEmpty flag of every state (allowEmpty false when not written)', JSON.stringify([
+      ['modal', '#d', false], ['settings/open', '#s', false], ['settings/gone', '#nope', false], ['settings/stuck', '#e', false], ['settings/blank', undefined, false], ['settings/blank-ok', undefined, true], ['settings/bad', '##', false], ['flat-empty', undefined, false], ['flat-ok', undefined, true],
+    ]), JSON.stringify(seen_.map((x) => [x.id, x.dialog, x.allowEmpty])));
+    eq('UI-WA-33 a state with a missing dialog still keeps its axe result', true, fs.existsSync(path.join(root, 'out/axe/screens/settings/gone.json')));
+  }
+  await require('./ui-a11y-dialog-cases.cjs').dialogCases({ check, eq }, fx.repo, {"walk":"UI-WA-35","empty":"UI-WA-37","dialog":"UI-WA-33"});
+  {
+    const core = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'));
+    // A bound that does not fire would leave the first promise pending for ever and Node would end the file silently, so each
+    // call is raced against a timer of its own and a hang is a named failure.
+    const bounded = async (promise) => {
+      let timer;
+      const hung = new Promise((resolve) => { timer = setTimeout(() => resolve('hung'), 3000); });
+      try { return await Promise.race([promise, hung]); } finally { clearTimeout(timer); }
+    };
+    eq('UI-WA-30 a promise that never settles is cut off at the bound', false, await bounded(core.settlesWithin(new Promise(() => {}), 20)));
+    eq('UI-WA-30 a promise that settles in time is not', true, await bounded(core.settlesWithin(new Promise((r) => setTimeout(r, 5)), 2000)));
+    eq('UI-WA-30 a promise that rejects has settled (the caller reads the failure itself)', true, await bounded(core.settlesWithin(Promise.reject(new Error('x')), 2000)));
+  }
+  // ---- route coverage (UI-WA-39..44): the matching, the findings and the scan against a stub driver
+  {
+    const screensLib = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-screens.cjs'));
+    const m = (route, p) => screensLib.routeMatches(route, p);
+    eq('UI-WA-40 equal segments match', true, m('/hero', '/hero'));
+    eq('UI-WA-40 a :name segment matches any one non-empty segment', true, m('/hero/:id', '/hero/42'));
+    eq('UI-WA-40 a trailing slash is dropped on the path', true, m('/hero/:id', '/hero/42/'));
+    eq('UI-WA-40 a trailing slash is dropped on the route', true, m('/hero/', '/hero'));
+    eq('UI-WA-40 the query is ignored on the path', true, m('/hero/:id', '/hero/42?tab=2'));
+    eq('UI-WA-40 the query is ignored on the route', true, m('/hero?x=1', '/hero'));
+    eq('UI-WA-40 the root matches the root only', true, m('/', '/') && m('/', '/?a=1') && !m('/', '/hero') && !m('/:id', '/'));
+    eq('UI-WA-40 :name does not match a missing segment', false, m('/hero/:id', '/hero'));
+    eq('UI-WA-40 :name does not match two segments', false, m('/hero/:id', '/hero/42/edit'));
+    eq('UI-WA-40 :name does not match an empty segment', false, m('/hero/:id', '/hero//'));
+    eq('UI-WA-40 a literal segment is case-sensitive', false, m('/Hero', '/hero'));
+    eq('UI-WA-40 there is no other wildcard', false, m('/hero/*', '/hero/42') || m('/hero/{id}', '/hero/42'));
+    eq('UI-WA-40 a different literal does not match', false, m('/heroes', '/hero'));
+
+    const flat = (id, p) => ({ id, path: p, steps: [] });
+    const lines = (routes, screens) => screensLib.routeFindings(routes, screens).sort().join('\n');
+    eq('UI-WA-41 a covered route and a matching screen give no finding', '', lines(['/', '/hero/:id'], [flat('home', '/'), flat('hero', '/hero/42?tab=2')]));
+    eq('UI-WA-41 a route no screen matches is ROUTE-NOT-COVERED, as printed', 'ROUTE-NOT-COVERED /about/', lines(['/', '/about/'], [flat('home', '/')]));
+    eq('UI-WA-41 a screen no route matches is SCREEN-NO-ROUTE with its path and query as the config gives them', 'SCREEN-NO-ROUTE - screen hero /hero/42?tab=2', lines(['/'], [flat('home', '/'), flat('hero', '/hero/42?tab=2')]));
+    eq('UI-WA-41 a route printed twice is judged once', 'ROUTE-NOT-COVERED /x', lines(['/', '/x', '/x'], [flat('home', '/')]));
+    const states = { id: 'login', path: '/login', states: [{ name: 'empty', steps: [] }, { name: 'err', path: '/login/failed', steps: [] }] };
+    eq('UI-WA-40 a state without a path of its own matches through the path of the screen, one with a path through its own', '', lines(['/login', '/login/failed'], [states]));
+    eq('UI-WA-41 a state is written <screen>/<state>, and the screen path does not match for a state with a path of its own', 'ROUTE-NOT-COVERED /other\nSCREEN-NO-ROUTE - screen login/err /login/failed', lines(['/login', '/other'], [states]));
+    const onlyOwn = { id: 'wiz', path: '/wiz', states: [{ name: 'one', path: '/wiz/1', steps: [] }, { name: 'two', path: '/wiz/2', steps: [] }] };
+    eq('UI-WA-40 a screen whose states all have a path does not match through its own path', 'ROUTE-NOT-COVERED /wiz', lines(['/wiz', '/wiz/1', '/wiz/2'], [onlyOwn]));
+
+    eq('UI-WA-42 blank lines are ignored and the routes are kept as printed', '/ /hero/:id', screensLib.parseRoutes('\n/\n  \n/hero/:id\r\n').join(' '));
+    const bad = (text) => { try { screensLib.parseRoutes(text); return null; } catch (e) { return e instanceof screensLib.RoutesError ? e.message : 'wrong error'; } };
+    eq('UI-WA-42 a line that does not start with a slash is malformed', 'the routes command printed a line that is not a route: hero', bad('/\nhero\n'));
+    eq('UI-WA-42 an indented route is malformed', 'the routes command printed a line that is not a route:  /x', bad(' /x\n'));
+    eq('UI-WA-42 an output with no route is an error', 'the routes command printed no route', bad(''));
+    eq('UI-WA-42 a blank-only output is an error', 'the routes command printed no route', bad('\n \n'));
+
+    // The scan: the findings join the others, are sorted with them, and need no browser.
+    const root = fx.project();
+    fx.storybook(root, {});
+    put(root, '.claude/ui-web.json', { viewport: '640x480', screens: [{ id: 'home', path: '/' }, { id: 'hero', path: '/hero/42?tab=2' }, { id: 'gone', path: '/gone' }] });
+    const env = { UI_WEB_APP_URL: 'http://localhost:9' };
+    const specs = { home: {}, hero: {}, gone: { failed: 'status 404' } };
+    seen_.length = 0;
+    const r = await scan(root, `${SKIPPED}\n`, {}, specs, env, '/\n/hero/:id\n/about\n');
+    eq('UI-WA-41 the findings of the route check are sorted with the others, a screen that failed to open is still judged', 'ROUTE-NOT-COVERED /about\nSCREEN-FAILED - screen gone status 404\nSCREEN-NO-ROUTE - screen gone /gone', r.out.lines.join('\n'));
+    eq('UI-WA-41 the exit is 1', 1, gate.renderScan(r.out).status);
+    const clean = await scan(root, `${SKIPPED}\n`, {}, { home: {}, hero: {}, gone: {} }, env, '/\n/hero/:id\n/gone\n');
+    eq('UI-WA-41 everything covered: the OK line, the route check adds no state', 'ui-web-a11y: OK (3 states)\n', gate.renderScan(clean.out).text);
+    const off = await scan(root, `${SKIPPED}\n`, {}, { home: {}, hero: {}, gone: {} }, env);
+    eq('UI-WA-39 without a routes file there is no route finding', 'ui-web-a11y: OK (3 states)\n', gate.renderScan(off.out).text);
+
+    // UI-WA-44: coverage on, no element, no screen: every route is uncovered and no browser is started.
+    const bare = fx.project();
+    fx.storybook(bare, {});
+    const none = await scan(bare, `${SKIPPED}\n`, {}, {}, {}, '/\n/hero/:id\n');
+    eq('UI-WA-44 every route is ROUTE-NOT-COVERED', 'ROUTE-NOT-COVERED /\nROUTE-NOT-COVERED /hero/:id', none.out.lines.join('\n'));
+    eq('UI-WA-44 the exit is 1', 1, gate.renderScan(none.out).status);
+    eq('UI-WA-41 the check needs no browser: the driver is never created', '', none.log.join(' '));
+    // UI-WA-42: a routes file with no route or a malformed line is a failed run, before any driver exists.
+    const empty = await scan(bare, `${SKIPPED}\n`, {}, {}, {}, '\n');
+    check('UI-WA-42 an empty routes file is a failed run, not a pass', empty.error !== undefined && /printed no route/.test(empty.error.message) && empty.log.length === 0, empty.error && empty.error.message);
+    const malformed = await scan(root, `${SKIPPED}\n`, {}, specs, env, '/\nabout\n');
+    check('UI-WA-42 a malformed line is a failed run, no screen is opened', malformed.error !== undefined && /not a route: about/.test(malformed.error.message) && malformed.log.length === 0, malformed.error && malformed.error.message);
+  }
+  // ---- the real command: check-routes and scan --routes (UI-WA-41, UI-WA-42, UI-WA-44)
+  {
+    const root = fx.project({ layer: true });
+    fx.storybook(root, {});
+    put(root, 'elements.txt', `${SKIPPED}\n`);
+    const cli = (args) => run(A11Y, args.concat(['--root', root]));
+    put(root, 'good.txt', '/\n/hero/:id\n');
+    eq('UI-WA-42 check-routes accepts a route list', 0, cli(['check-routes', '--routes', path.join(root, 'good.txt')]).status);
+    put(root, 'none.txt', '\n');
+    const none = cli(['check-routes', '--routes', path.join(root, 'none.txt')]);
+    eq('UI-WA-42 check-routes on an empty list is exit 1', 1, none.status);
+    eq('UI-WA-42 with the one message', 'ui-web-a11y: the routes command printed no route\n', none.stderr);
+    put(root, 'bad.txt', '/ok\nnope\n');
+    const bad = cli(['check-routes', '--routes', path.join(root, 'bad.txt')]);
+    eq('UI-WA-42 check-routes on a malformed line is exit 1', 1, bad.status);
+    eq('UI-WA-42 with the one message naming the line', 'ui-web-a11y: the routes command printed a line that is not a route: nope\n', bad.stderr);
+    eq('UI-WA-42 check-routes needs --routes (usage, exit 2)', 2, cli(['check-routes']).status);
+    eq('UI-WA-42 check-routes takes no other option (exit 2)', 2, cli(['check-routes', '--routes', path.join(root, 'good.txt'), '--out', 'o']).status);
+    eq('UI-WA-42 self-test takes no --routes (exit 2)', 2, cli(['self-test', '--routes', path.join(root, 'good.txt')]).status);
+    eq('UI-WA-42 an unreadable routes file is a usage error (exit 2)', 2, cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o'), '--routes', path.join(root, 'missing.txt')]).status);
+    // No screen and no element: the real command, no browser on this machine needed.
+    const scanned = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o'), '--routes', path.join(root, 'good.txt')]);
+    eq('UI-WA-44 scan with routes and nothing to open prints every route as uncovered', 'ROUTE-NOT-COVERED /\nROUTE-NOT-COVERED /hero/:id\n', scanned.stdout);
+    eq('UI-WA-44 and exits 1', 1, scanned.status);
+    const badScan = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o'), '--routes', path.join(root, 'bad.txt')]);
+    eq('UI-WA-42 scan with a malformed routes file is exit 1 with no finding line', '1 ', `${badScan.status} ${badScan.stdout}`);
+  }
+
+  // ---- the worked example of a11y.md is real: it loads, covers its own routes and sets the variable in both hooks
+  {
+    const topic = read('a11y.md');
+    const fences = [...topic.matchAll(/```(json|yaml)\n([\s\S]*?)\n```/g)].map((m) => ({ kind: m[1], text: m[2] }));
+    const example = fences[fences.length - 2];
+    const hook = fences[fences.length - 1];
+    check('UI-WA-41 the screens part ends with one JSON example and one hook example', example && example.kind === 'json' && hook && hook.kind === 'yaml');
+    const root = tmp('ui-web-a11y-example');
+    put(root, 'e2e/sign-in.js', 'window.signedIn = true;\n');
+    put(root, '.claude/ui-web.json', JSON.parse(example.text));
+    const cfg = loadConfig(root);
+    const keys = new Set();
+    for (const s of cfg.screens) { for (const k of Object.keys(s)) keys.add(k); for (const st of s.states || []) for (const k of Object.keys(st)) keys.add(k); }
+    check('UI-WA-41 the example uses setup, fill, dialog and allowEmpty', ['setup', 'dialog', 'allowEmpty'].every((k) => keys.has(k)) && example.text.includes('"fill"'), [...keys].join(' '));
+    const screensLib = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-screens.cjs'));
+    eq('UI-WA-41 the routes the hook command prints in the text cover the example exactly', '', screensLib.routeFindings(['/dashboard', '/login', '/maintenance'], cfg.screens).join('\n'));
+    check('UI-WA-39 the hook example sets UI_WEB_ROUTES in both hooks', hook.text.split('UI_WEB_ROUTES:').length === 3 && hook.text.includes('.ui-web-a11y-project:') && hook.text.includes('.ui-web-a11y-release-project:'));
+    check('UI-WA-41 a11y.md explains the two route findings', topic.includes('`ROUTE-NOT-COVERED <route>`') && topic.includes('`SCREEN-NO-ROUTE - screen <id>'));
+  }
+
   next();
 })().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
 
@@ -356,7 +658,10 @@ function stubs(dir) {
   // `node` call (select, the config reader, the readiness probe, an application) is the real one.
   fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh
 case "$*" in
-  *ui-web-a11y.cjs*) echo "node $*" >> "$STUB_LOG"
+  *ui-web-a11y.cjs*) case "$2" in check-routes) exec "$REAL_NODE" "$@" ;; esac
+    echo "node $*" >> "$STUB_LOG"
+    args="$*"
+    case "$args" in *--routes*) cat "\${args##*--routes }" > "$STUB_LOG.routes" ;; esac
     case "$2" in
       self-test) exit "\${STUB_SELFTEST_STATUS:-0}" ;;
       *) exit "\${STUB_SCAN_STATUS:-0}" ;;
@@ -386,6 +691,7 @@ function jobProject(uiWebConfig) {
 function job(root, mode, env, script) {
   const log = path.join(root, 'stub.log');
   fs.rmSync(log, { force: true });
+  fs.rmSync(`${log}.routes`, { force: true });
   // A directory of this test's own: the stubs include a `node` wrapper, which must never reach the shared temp directory
   // where the other tests keep their stand-ins for npm.
   const bin = stubs(STUB_HOME);
@@ -406,12 +712,9 @@ const INSTALL = `npm install --no-save --no-audit --no-fund ${PACKAGES}`;
 const SELF = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs self-test';
 const SCAN = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements ui-web-a11y/elements.txt --out ui-web-a11y';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (_) { return false; } };
+const { dead } = require('./pid-probe.cjs');
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function dead(pid) {
-  for (let i = 0; i < 30; i++) { if (!alive(pid)) return true; await sleep(100); }
-  return false;
-}
 
 function next() {
   jobCases().then(() => finish('the accessibility gate: the config key screens, the usage errors, the scan against a stub driver (stories, screens, finding lines, order, OK line, artifacts), the fragment, the index, the pinned versions and the body of the two jobs (skip, install with the axe packages, self-test before scan, the application started, awaited and stopped)'))
@@ -528,6 +831,95 @@ async function jobCases() {
     const r = job(root, 'full');
     eq('UI-WA-17 a bad screens config ends the job with exit 2 at select', 2, r.status);
     eq('UI-WA-17 and installs nothing', '', r.calls.join('\n'));
+  }
+
+  // ---- route coverage in the body of the jobs (UI-WA-39, UI-WA-42, UI-WA-43, UI-WA-44)
+  {
+    const ROUTES = 'UI_WEB_ROUTES';
+    const offLine = 'ui-web-a11y: route coverage off (UI_WEB_ROUTES is unset or empty)';
+    const card = (root) => {
+      put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
+      fx.commitAll(root, 'card');
+    };
+    const copyOf = (root) => { const f = path.join(root, 'stub.log.routes'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null; };
+    // coverage off: the line and the file, whether the variable is unset or empty; the run is what it was
+    {
+      const root = jobProject();
+      card(root);
+      for (const env of [{}, { [ROUTES]: '' }]) {
+        const r = job(root, 'mr', env);
+        eq('UI-WA-43 off: the line is printed once', 1, r.stdout.split('\n').filter((l) => l === offLine).length);
+        eq('UI-WA-43 UI-WA-5 off: the file route-coverage.txt has the one line', 'off: UI_WEB_ROUTES is unset or empty\n', fs.readFileSync(path.join(root, 'ui-web-a11y/route-coverage.txt'), 'utf8'));
+        eq('UI-WA-43 off: nothing else changes (the same calls, no --routes)', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+        fs.rmSync(path.join(root, 'ui-web-a11y'), { recursive: true, force: true });
+      }
+      const docs = jobProject();
+      put(docs, 'README.md', 'changed\n');
+      fx.commitAll(docs, 'docs only');
+      const early = job(docs, 'mr');
+      check('UI-WA-43 the early green exit prints its own line only: no coverage line, no file', !early.stdout.includes('route coverage') && !fs.existsSync(path.join(docs, 'ui-web-a11y/route-coverage.txt')), early.stdout);
+    }
+    // coverage on, no screen, no element: no early exit, the install, the self-test and the scan
+    {
+      const root = jobProject();
+      put(root, 'README.md', 'changed\n');
+      fx.commitAll(root, 'docs only');
+      const r = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; printf "/\\n\\n/hero/:id\\n"' });
+      eq('UI-WA-44 on with nothing selected: no early exit, the exit is the scan\'s', 0, r.status);
+      check('UI-WA-44 the skipped line is not printed', !r.stdout.includes('ui-web-a11y: skipped'), r.stdout);
+      eq('UI-WA-39 UI-WA-21 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, INSTALL, 'routes', SELF].join('\n'), r.calls.slice(0, 4).join('\n'));
+      check('UI-WA-44 the scan gets --routes with a file', r.calls.length === 5 && r.calls[4].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
+      eq('UI-WA-39 the file holds the standard output of the command, as printed', '/\n\n/hero/:id\n', copyOf(root));
+      check('UI-WA-42 on: route-coverage.txt is not written, and the off line is not printed', !fs.existsSync(path.join(root, 'ui-web-a11y/route-coverage.txt')) && !r.stdout.includes('route coverage off'));
+      const file = (r.calls[4] || "").slice(`${SCAN} --routes `.length);
+      check('UI-WA-39 the route list lives outside the artifact and is removed when the job ends', !file.startsWith('ui-web-a11y/') && !fs.existsSync(file), file);
+      eq('UI-WA-44 the scan status passes through: findings are exit 1', 1, job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SCAN_STATUS: '1' }).status);
+      const st = job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SELFTEST_STATUS: '1' });
+      eq('UI-WA-44 UI-WA-13 a failing self-test still turns the job red, with the scan not run', 1, st.status);
+      eq('UI-WA-44 and the scan does not run', 3, st.calls.length);
+      eq('UI-WA-44 the full mode does the same', 0, job(root, 'full', { [ROUTES]: 'echo /x' }).status);
+    }
+    // the command fails, prints nothing or prints a bad line: exit 1, one message, no scan, after the install only
+    {
+      const root = jobProject();
+      put(root, 'README.md', 'changed\n');
+      fx.commitAll(root, 'docs only');
+      const failed = job(root, 'mr', { [ROUTES]: 'echo /x; exit 3' });
+      eq('UI-WA-42 a failing routes command is exit 1', 1, failed.status);
+      eq('UI-WA-42 with the one message naming its status', 'ui-web-a11y: the routes command exited with status 3\n', failed.stderr);
+      eq('UI-WA-42 the install ran, nothing after it', [NPM_CI, INSTALL].join('\n'), failed.calls.join('\n'));
+      check('UI-WA-42 no OK line and no route finding', !/OK|ROUTE-NOT-COVERED/.test(failed.stdout), failed.stdout);
+      const silent = job(root, 'mr', { [ROUTES]: 'true' });
+      eq('UI-WA-42 a command that prints nothing is exit 1', 1, silent.status);
+      eq('UI-WA-42 with its message', 'ui-web-a11y: the routes command printed no route\n', silent.stderr);
+      eq('UI-WA-42 blank output counts as nothing', 1, job(root, 'mr', { [ROUTES]: 'echo; echo "  "' }).status);
+      const bad = job(root, 'mr', { [ROUTES]: 'echo /a; echo hello' });
+      eq('UI-WA-42 a malformed line is exit 1', 1, bad.status);
+      eq('UI-WA-42 with its message naming the line', 'ui-web-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr);
+      eq('UI-WA-42 and no self-test or scan runs', [NPM_CI, INSTALL].join('\n'), bad.calls.join('\n'));
+    }
+    // the routes command runs after the install and before the Storybook build and the start of the application
+    {
+      const root = jobProject({ viewport: '640x480', screens: [{ id: 'home', path: '/' }] });
+      card(root);
+      const ordered = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; echo /', UI_WEB_APP_START: 'echo started >> "$STUB_LOG"; sleep 30', UI_WEB_APP_URL: 'http://127.0.0.1:9', UI_WEB_APP_TIMEOUT: '1' });
+      eq('UI-WA-39 the order is install, routes, build, start', [NPM_CI, INSTALL, 'routes', 'built'].join('\n'), ordered.calls.slice(0, 4).join('\n'));
+      const marker = path.join(root, 'started.marker');
+      const failed = job(root, 'mr', { [ROUTES]: 'exit 1', UI_WEB_APP_START: `touch ${JSON.stringify(marker.replace(/\\/g, '/'))}; sleep 30`, UI_WEB_APP_URL: 'http://127.0.0.1:9', UI_WEB_APP_TIMEOUT: '1' });
+      eq('UI-WA-42 a failed routes command comes before the application is started', false, fs.existsSync(marker));
+      eq('UI-WA-42 and is exit 1', 1, failed.status);
+    }
+    // UI-WA-44: the routes command needs neither the start command nor the base URL; screens listed still need them
+    {
+      const root = jobProject();
+      put(root, 'README.md', 'changed\n');
+      fx.commitAll(root, 'docs only');
+      eq('UI-WA-44 no start command and no URL are needed when no screen is listed', 0, job(root, 'mr', { [ROUTES]: 'echo /' }).status);
+      const withScreens = jobProject({ screens: [{ id: 'home', path: '/' }] });
+      const noStart = job(withScreens, 'mr', { [ROUTES]: 'echo /' });
+      eq('UI-WA-44 with screens listed the exit 2 for the unset start command stays, before the install', 2, noStart.status);
+      eq('UI-WA-44 and nothing is installed', '', noStart.calls.join('\n'));
+    }
   }
   // ---- the install step shared with the screenshot jobs (UI-WA-5, UI-WA-14)
   {

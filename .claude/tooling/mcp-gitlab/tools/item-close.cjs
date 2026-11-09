@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252
@@ -172,6 +172,7 @@ const { findReportNote, validateFinalizedCompleteness } = require('./lib/report-
 const { validateReportForPersist } = require('./lib/report-persist.cjs');
 const closeConfig = require('./lib/close-config.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
+const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
@@ -409,6 +410,7 @@ module.exports = {
     'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
     'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
     'was the parent\'s last open child; the result names the parent\'s outcome (no parent: no "parent" key). ' +
+    'With stack/ui a kind::design Task is also refused while a DEBT element is named by no other open Task\'s uiElements, and a Task while an element it names is still DEBT. ' +
     'With the requirements layer an Issue is also refused (the parent sweep keeps it open) when its requirement ' +
     'field is absent, unknown, not this repository\'s, or not named by an "implements:" line on the default branch, or (package in this repository) has a stale implements pin there. ' +
     'Both arms clear "blocked" on every open dependent this close fully unblocks (every bare-iid dependency ' +
@@ -463,6 +465,18 @@ module.exports = {
         // header for the full decision record.
         const reportGate = await checkTaskReportGate(client, projectId, a.iid);
         if (reportGate.refusal) return ctxLib.refusedResult(reportGate.refusal);
+
+        // MCP-WI-32 / MCP-WI-33: with stack/ui selected, a design Task needs every debt element named by another
+        // open Task, and a Task naming elements needs them cleared. Read from the default branch on the server
+        // BEFORE any mutation, so a refusal changes nothing; no flag skips it. Without stack/ui: one file read.
+        const shapedTask = wi.shapeWorkItem(node);
+        const uiGate = await uiStaleGuard.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+          iid: a.iid,
+          labels: labelTitles,
+          uiElements: shapedTask.uiElements,
+          uiElementsError: shapedTask.uiElementsError,
+        });
+        if (!uiGate.ok) return ctxLib.refusedResult(uiGate.reason, uiGate);
 
         // #302 gap 2: sweep handoff::done in the SAME coupled PUT, if the
         // Task still carries it — see this module's own header for why the

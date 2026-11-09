@@ -49,6 +49,7 @@
 #   MCP-WI-35 (the server's debt reading equals the linkage check's except: a symlink is skipped, an invalid linkage config fails closed, tsconfig and imports are not read)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -70,6 +71,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # Single-quoted heredoc: no shell expansion of the Node source.
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -1179,6 +1181,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-ui-stale-close.test.sh cases passed (the kekrop-ui-elements/1 block round-trips in order after ' +
       'the Facts block with absent null and explicit empty told apart, each block surviving a write of the other; ' +

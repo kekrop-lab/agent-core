@@ -38,6 +38,7 @@
 #   TOOL-HOOKS-19 (fails open with one line; silent without an architect server)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -56,6 +57,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/runner.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -274,6 +276,7 @@ async function main() {
     console.log(failures.join('\n'));
     process.exit(1);
   }
+  caseGuard.reached();
   console.log('OK: all parked-tasks.test.sh cases passed (four categories incl. label-missing via user comment and via park-answer note, system notes ignored, waiting-only, none parked is silent, GET-only with PAT, failures 401/refused/hang/no-PAT/no-config each one bounded line exit 0 without token leak, no architect server is silent)');
 }
 

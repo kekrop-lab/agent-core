@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.

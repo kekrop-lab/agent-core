@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const childProcess = require('child_process');
+const { reached } = require('./case-guard.cjs');
 
 const TOOL = path.resolve(process.argv[2] || '');
 if (!fs.existsSync(TOOL)) { console.error('usage: docs-facts-linked-cases.cjs <docs-facts.cjs>'); process.exit(2); }
@@ -261,7 +262,8 @@ async function main() {
 
 main().then(() => {
   for (const d of tmpRoots) fs.rmSync(d, { recursive: true, force: true });
-  process.exitCode = failed ? 1 : 0;
+  reached();
+  if (failed) process.exitCode = 1;
 }, (e) => {
   console.log(`FAIL harness: ${e && e.stack ? e.stack : e}`);
   for (const d of tmpRoots) fs.rmSync(d, { recursive: true, force: true });

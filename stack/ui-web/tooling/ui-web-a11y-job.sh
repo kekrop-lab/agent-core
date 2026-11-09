@@ -9,12 +9,15 @@
 #   sh ui-web-a11y-job.sh install   only the install step, in the current directory (for tests)
 #
 # select runs first (the one of the screenshot jobs, UI-WA-4); when it prints "skipped (no affected element)" and
-# no screen is listed, the script prints `ui-web-a11y: skipped (no affected element)` and ends with exit 0 before it
+# no screen is listed and $UI_WEB_ROUTES is unset or empty (route coverage off), the script prints `ui-web-a11y: skipped (no affected element)` and ends with exit 0 before it
 # installs, builds, starts the application or opens a browser. Otherwise, in order: the install of the screenshot job
 # (the project's dependencies with the tool of its one lockfile or $UI_WEB_INSTALL, then the pinned tools, with
 # @axe-core/playwright and axe-core in the same command), the Storybook build (the command resolved as UI-WEB-33 says, by the screenshot job body; only
 # when an element is selected), the application started with $UI_WEB_APP_START (only when screens are listed), the
 # self-test, the scan. The application is stopped whatever the result.
+# With $UI_WEB_ROUTES set (route coverage on, UI-WA-39..44 / UI-RNA-44..49) the early exit is not taken: after the install the command
+# runs in the workspace, its output is checked (a failed run, no route or a malformed line is exit 1 before the build and the
+# start of the application) and passed to scan with --routes. With it off the job prints one line and writes route-coverage.txt.
 # Everything lands in ui-web-a11y/ (the job's artifact): the element list and the raw axe result of each state.
 # Exit: the exit status of select, of the self-test or of scan (0 clean, 1 findings or a failed run, 2 bad config or
 # usage); 2 for screens listed with $UI_WEB_APP_START or $UI_WEB_APP_URL unset or $UI_WEB_APP_TIMEOUT not a whole
@@ -40,6 +43,15 @@ install_all() {
 
 APP_DIR=""
 APP_GROUPED=no
+ROUTES_DIR=""
+# The route list of a run with route coverage on (UI-WA-39), kept outside the artifact and removed whatever the result.
+cleanup() {
+  stop_app
+  if [ -n "$ROUTES_DIR" ]; then
+    rm -rf "$ROUTES_DIR"
+    ROUTES_DIR=""
+  fi
+}
 # Stops the application whatever the result: its whole process group when setsid made one, else the process.
 stop_app() {
   if [ -n "$APP_DIR" ]; then
@@ -61,7 +73,7 @@ stop_app() {
 # UI-WA-18: the start command runs in the background in the workspace; the pid file holds the process that runs it.
 start_app() {
   APP_DIR="$(mktemp -d)"
-  trap stop_app EXIT
+  trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   if command -v setsid >/dev/null 2>&1; then
@@ -153,9 +165,21 @@ ELEMENTS=yes
 if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
   ELEMENTS=no
 fi
-if [ "$ELEMENTS" = no ] && [ "$SCREENS" -eq 0 ]; then
+# UI-WA-39: UI_WEB_ROUTES is the whole command that prints the routes of the application; set and not empty turns route coverage
+# on. With coverage on the early exit below is not taken: an application with routes and no listed screen has every route
+# unchecked.
+ROUTES_ON=no
+if [ -n "${UI_WEB_ROUTES:-}" ]; then
+  ROUTES_ON=yes
+fi
+if [ "$ELEMENTS" = no ] && [ "$SCREENS" -eq 0 ] && [ "$ROUTES_ON" = no ]; then
   echo "ui-web-a11y: skipped (no affected element)"
   exit 0
+fi
+if [ "$ROUTES_ON" = no ]; then
+  # Never silent: the line and the file say that nothing checks the routes of this run.
+  echo "ui-web-a11y: route coverage off (UI_WEB_ROUTES is unset or empty)"
+  echo "off: UI_WEB_ROUTES is unset or empty" > "$OUT/route-coverage.txt"
 fi
 
 if [ "$SCREENS" -gt 0 ]; then
@@ -177,6 +201,19 @@ if [ "$SCREENS" -gt 0 ]; then
 fi
 
 install_all
+if [ "$ROUTES_ON" = yes ]; then
+  # Before the build and the start of the application: a routes command that fails must not cost either. The output is
+  # checked by the tool (the one copy of the parsing); the status of the command is checked here.
+  ROUTES_DIR="$(mktemp -d)"
+  trap cleanup EXIT
+  routes_status=0
+  sh -c "$UI_WEB_ROUTES" > "$ROUTES_DIR/routes.txt" || routes_status=$?
+  if [ "$routes_status" -ne 0 ]; then
+    echo "ui-web-a11y: the routes command exited with status $routes_status" >&2
+    exit 1
+  fi
+  node "$TOOL" check-routes --routes "$ROUTES_DIR/routes.txt"
+fi
 if [ "$ELEMENTS" = yes ]; then
   # The command is resolved by the screenshot job body (UI-WEB-33), the one copy: the consumer value, else the Angular builder, else the bare command.
   sh "$SHOTS_JOB" build
@@ -187,4 +224,8 @@ if [ "$SCREENS" -gt 0 ]; then
 fi
 # UI-WA-13: a harness that passes everything turns the job red here, before any result is trusted.
 node "$TOOL" self-test
-node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT"
+if [ "$ROUTES_ON" = yes ]; then
+  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt"
+else
+  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT"
+fi

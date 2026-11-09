@@ -54,6 +54,7 @@
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -72,6 +73,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -649,6 +651,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: report_finalize derivations (agent-core Task #702) -- mr from the recorded branch (one / merged-among-several / ' +
       'ambiguous / none / no branch refused, explicit wins), review.cap/qa.cap from reworkCap (config authoritative, caller, vendored ' +

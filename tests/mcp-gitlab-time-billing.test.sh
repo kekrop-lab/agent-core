@@ -36,6 +36,7 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -54,6 +55,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const path = require('path');
 
@@ -300,6 +302,7 @@ function postsFor(seq) {
     process.stdout.write(failCount + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: time billing — the #164 sequence bills the window exactly once across signal, a later signal and close-time backfill (another role\'s dead window still backfilled); closeDelayed (3 causes) and autoClosed windows are skipped with a reason on both paths; a plain closed window still bills once\n',
   );

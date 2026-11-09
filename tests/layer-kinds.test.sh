@@ -48,6 +48,7 @@
 #   MCP-MR-16 — the doc-first gate takes the kind of the branch's Task; a layer kind selects the legs it follows
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -130,6 +131,7 @@ assert_has "E2 and the same core set" "$PROV_BASE" "CREATE : kind::chore "
 # ---- B-G: node-level cases ---------------------------------------------------------------------------
 cat > "$WORK_DIR/runner.cjs" <<'EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -443,6 +445,7 @@ function descriptionCases() {
     process.stderr.write(failures.join('\n') + '\n');
     process.exit(1);
   }
+  caseGuard.reached();
 })().catch((err) => {
   process.stderr.write(`runner crashed: ${err && err.stack ? err.stack : err}\n`);
   process.exit(2);

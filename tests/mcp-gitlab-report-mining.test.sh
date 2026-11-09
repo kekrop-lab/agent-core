@@ -44,6 +44,7 @@
 # running, before anything else — see tests/lib/mark-ran.sh for what this
 # writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -60,6 +61,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 cat > "$WORK_DIR/run.cjs" <<'RUNEOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const modulePath = process.argv[2];
 const rm = require(modulePath);
@@ -759,6 +761,7 @@ runOrchestratorCases()
       process.stderr.write(`\n${FAIL_COUNT} case(s) failed.\n`);
       process.exit(1);
     }
+    caseGuard.reached();
     process.stdout.write('OK: all report-mining.cjs table-driven cases passed\n');
   })
   .catch((e) => {

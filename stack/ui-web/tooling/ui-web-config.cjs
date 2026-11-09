@@ -39,7 +39,7 @@ function parseViewport(value, what) {
 }
 
 // UI-WA-17: the `screens` value is read by the reader shared with stack/ui-react-native (stack/ui).
-const parseScreens = (value) => parseScreensShared(value, ConfigError);
+const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root);
 
 function loadConfig(root) {
   const cfg = { style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
@@ -66,7 +66,7 @@ function loadConfig(root) {
       if (complaint !== null) throw new ConfigError(complaint);
       cfg[key] = raw[key];
     } else if (key === 'screens') {
-      cfg.screens = parseScreens(raw.screens);
+      cfg.screens = parseScreens(raw.screens, root);
     } else {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS].join(', ')})`);
     }

@@ -47,6 +47,7 @@
 #   MCP-RUN-12 — DevOps registers a runner from the sink file inside the command, then verifies it with runner_list
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -65,6 +66,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -703,6 +705,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-runners.test.sh cases passed (DevOps limited to the pinned project and every other execution role denied; group and other-project calls refused with no request ' +
       'while groupWrites is off, for a non-ancestor group and for a project outside the ancestors; list shapes attributes and projects and never a token; create sends the per-level body, ' +

@@ -48,6 +48,7 @@
 #   MCP-SINK-8 — Windows has no 0600; the allowlisted directory's ACL protects the file
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -66,6 +67,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -754,6 +756,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-secret-sink.test.sh cases passed (secretSinkDirs validation; file sink refused for absent allowlist, ".." escape, relative path, the directory itself' +
       (skips.length === 0 ? ', symlinked directory and file pointing outside' : ' (some symlink cases skipped, see SKIP lines)') +

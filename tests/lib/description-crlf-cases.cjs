@@ -3,6 +3,7 @@
 // and the Facts swap keeps every other line byte-identical. Argument: the repository root. Exit 1 lists failures.
 // Facts: MCP-POL-8, MCP-POL-10 (named in the .sh wrapper, which is the file the docs layer scans).
 const assert = require('assert');
+const { reached } = require('./case-guard.cjs');
 
 const root = process.argv[2];
 const policy = require(root + '/tooling/mcp-gitlab/policy.cjs');
@@ -98,3 +99,4 @@ if (fails.length > 0) {
   console.log(fails.join('\n'));
   process.exit(1);
 }
+reached();

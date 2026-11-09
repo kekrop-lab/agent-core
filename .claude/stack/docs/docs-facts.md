@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core -->
 # Docs Facts — Contract for Fact-Based Project Documentation
 
 Opt-in layer `stack/docs`. A project that selects it keeps its docs as a graph of small, checkable **facts**. A script checks the corpus mechanically; this file is the contract that script and every author follow. The checker, the hook and the CI wiring are separate pieces — this file states what they must enforce, precisely enough that none of them has to guess.
@@ -29,6 +29,7 @@ For a frontend, interfaces and their design are part of the requirements. A fact
 * **A repo file is checked.** The entry must name an existing file, and the lock records its content hash (#lock-file). Changing the file, or adding, removing or replacing an entry, makes the fact stale like a changed dependency (#staleness), and its dependents and referencing tests follow the same table. `accept` re-records the hashes.
 * **An external link is only recorded.** It is kept in the fact and printed by `show`; it is never fetched, hashed or a source of staleness. **Honest limit:** a change made in an external tool (for example Figma) is not detected. A mockup whose changes must be caught belongs in the repository.
 * **Assets are not governed docs.** An asset file is never parsed as a fact file and never searched for test references, wherever it lies, and a path entry naming a governed docs file (#project-config) or the lock is an error. A conventional place such as `docs/assets/` is recommended, not required.
+* **With `stack/ui` selected, the design and palette directories are off limits.** `check` fails a repo-file asset that lies in the design directory or the palette directory of the project's `stack/ui` configuration (`designDir` of `.claude/ui-design.json`, default `design`; `palette` of `.claude/ui-linkage.json`, default `design/palette`), because the files of a design Task are never fact assets (`stack/ui/design.md#routing`). The finding names the fact, the asset path and the fix: remove that asset from the fact. A link is not judged, and a project without `stack/ui` is not affected.
 * A link must not contain whitespace or a comma (percent-encode it); a path entry must use `/` separators and stay inside the repository, and is used as written after normalisation.
 
 <!-- id: fact-content -->

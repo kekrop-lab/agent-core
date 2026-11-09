@@ -66,6 +66,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -88,6 +89,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -393,6 +395,7 @@ async function main() {
     process.stderr.write('\nERROR: ' + failCount + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   console.log(
     'OK: all mcp-gitlab-maxpages-schema.test.sh cases passed (milestone_list/milestone_items/pipeline_jobs/' +
       'variable_list/label_events/comments_list/mr_list/release_list each proven to expose a genuine ' +

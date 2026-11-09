@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, finish, reached } = require('./ui-assert.cjs');
 
 const repo = path.resolve(__dirname, '..', '..');
 const png = require(path.join(repo, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
@@ -40,6 +40,8 @@ async function main() {
       process.exit(1);
     }
     process.stdout.write('SKIP: ui-rn-renderer cases need Playwright and its Chromium (CI-only: the tests-playwright job)\n');
+    // A skip is a deliberate end without the summary: lift the guard.
+    reached();
     return;
   }
 

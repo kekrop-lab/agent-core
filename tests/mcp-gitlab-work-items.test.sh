@@ -225,6 +225,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -247,6 +248,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -2928,6 +2930,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-work-items.test.sh cases passed (required-field refusals, non-entry-status/' +
       'closed-milestone/wrong-parent-type/repo-label-input/unresolved-depends-on refusals, EVERY structural ' +

@@ -6,7 +6,8 @@
 #      whole command of UI_WEB_INSTALL), then the pinned Playwright, Storybook, @axe-core/playwright and axe-core of
 #      the table in .claude/stack/ui-web/README.md with the same tool, builds Storybook with the command UI-WEB-33 resolves (the consumer UI_WEB_STORYBOOK_BUILD, else the Angular builder, else the bare command; the fragment sets no default)
 #      (only when an element is selected), starts the application with UI_WEB_APP_START and waits for UI_WEB_APP_URL
-#      (only when screens are listed), runs `self-test` and then `scan`, and stops the application.
+#      (only when screens are listed), runs the command UI_WEB_ROUTES when it is set (route coverage: the early exit of 1. is
+#      then not taken), runs `self-test` and then `scan`, and stops the application.
 # Both are blocking (no allow_failure) and publish ui-web-a11y/ (the element list and the raw axe result of each state)
 # as an artifact whether the job passes or fails.
 #

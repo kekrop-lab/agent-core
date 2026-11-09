@@ -76,7 +76,7 @@ function loadConfig(root) {
       if (complaint !== null) throw new ConfigError(complaint);
       cfg[key] = raw[key];
     } else if (key === 'screens') {
-      cfg.screens = parseScreens(raw.screens, ConfigError);
+      cfg.screens = parseScreens(raw.screens, ConfigError, root);
     } else {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${KNOWN_KEYS.join(', ')})`);
     }

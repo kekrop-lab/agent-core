@@ -7,12 +7,12 @@ The platform rules a machine cannot judge are in the topic file `stack/ui-react-
 
 ### UI-RNA-2 — Every mechanism of the web gate that is not stack-neutral has a React Native counterpart, except the three of UI-RNA-3
 - **kind:** req
-- **depends:** UI-RNA-3, UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-17, UI-RNA-18, UI-RNA-19, UI-RNA-20, UI-RNA-21, UI-RNA-22, UI-WA-2, UI-WA-3, UI-WA-4, UI-WA-6, UI-WA-9, UI-WA-12, UI-WA-14, UI-WA-15, UI-WA-16, UI-WA-17, UI-WA-24, UI-WA-26, UI-RNA-7, UI-RNA-31
+- **depends:** UI-RNA-3, UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-17, UI-RNA-18, UI-RNA-19, UI-RNA-20, UI-RNA-21, UI-RNA-22, UI-WA-2, UI-WA-3, UI-WA-4, UI-WA-6, UI-WA-9, UI-WA-12, UI-WA-14, UI-WA-15, UI-WA-16, UI-WA-17, UI-WA-24, UI-WA-26, UI-RNA-7, UI-RNA-31, UI-RNA-50, UI-WA-21
 
 The counterpart of each mechanism, by the web fact it follows:
 - the axe scan and the Tab walk per state story (UI-WA-2, UI-WA-6, UI-WA-9): UI-RNA-5, UI-RNA-13, UI-RNA-14;
 - the blocking merge request and release jobs with the empty-run skip (UI-WA-3, UI-WA-4): UI-RNA-6, UI-RNA-7;
-- the listed application screens (UI-WA-17): UI-RNA-15, UI-RNA-17; the network policy and the cut-off record (UI-WA-24, UI-WA-26): UI-RNA-18;
+- the listed application screens (UI-WA-17): UI-RNA-15, UI-RNA-17; every screen and route check on every run (UI-WA-21): UI-RNA-50; the network policy and the cut-off record (UI-WA-24, UI-WA-26): UI-RNA-18;
 - the self-test with its fixtures (UI-WA-12): UI-RNA-19 and UI-RNA-4; the pinned tools (UI-WA-14): UI-RNA-20;
 - the topic file with the index rows (UI-WA-15) and the statement of what the gate cannot prove (UI-WA-16): UI-RNA-22, UI-RNA-31 and UI-RNA-21.
 
@@ -45,26 +45,26 @@ A state is checked whether or not it has a baseline. The Designer's samples are 
 `.claude/stack/ui-react-native/ci/ui-rn-a11y.yml` defines `ui-react-native-a11y`, with a `rules:` entry for merge-request-event pipelines only, and `ui-react-native-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; the first is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-RN-26).
 Both run `.claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh`, with the mode `mr` (`select --target` with the merge request's target branch) or `full` (`select --full`), as UI-RN-21 says. Each job extends the hook `.<job>-project` (UI-RN-28).
 
-### UI-RNA-7 — A run with no element and no listed screen ends green at once, before the install, the Storybook build and the browser
+### UI-RNA-7 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req
-- **depends:** UI-RNA-6, UI-RNA-15, UI-WA-4, UI-RN-22, UI-RN-23
+- **depends:** UI-RNA-6, UI-RNA-15, UI-RNA-44, UI-RNA-49, UI-WA-4, UI-RN-22, UI-RN-23
 
-When `select` prints `ui-rn-screenshots: skipped (no affected element)` (UI-RN-22) and the `screens` list is empty (UI-RNA-15), the job prints `ui-rn-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser.
+When `select` prints `ui-rn-screenshots: skipped (no affected element)` (UI-RN-22), the `screens` list is empty (UI-RNA-15) and route coverage is off (`UI_RN_ROUTES` unset or empty, UI-RNA-44), the job prints `ui-rn-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser. With route coverage on the early exit is not taken (UI-RNA-49), as UI-WA-4 says.
 The job runs the `select` of `ui-rn-screenshots.cjs` itself, so the set of a merge request is the one the screenshot job gets, with the refusals of UI-RN-23.
 
 ### UI-RNA-8 — With a non-empty set the job installs, builds, starts the application, self-tests, scans and stops the application, in this order
 - **kind:** req
-- **depends:** UI-RNA-7, UI-RNA-16, UI-RNA-19, UI-RNA-20, UI-WA-5, UI-RN-25, UI-RN-48, UI-RN-49, UI-RN-50, UI-RN-51, UI-RNA-11
+- **depends:** UI-RNA-7, UI-RNA-16, UI-RNA-19, UI-RNA-49, UI-RNA-20, UI-WA-5, UI-RN-25, UI-RN-48, UI-RN-49, UI-RN-50, UI-RN-51, UI-RNA-11
 
-The job installs the consumer's dependencies and then the pinned tools (UI-RNA-20) by the rules of UI-RN-48 to UI-RN-51, with the same variable `UI_RN_INSTALL`; builds Storybook with the command of `UI_RN_STORYBOOK_BUILD` (default of UI-RN-25), only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-RNA-19); runs the scan (UI-RNA-11); and stops the application whatever the result.
+With a non-empty set, or with route coverage on (UI-RNA-49), the job installs the consumer's dependencies and then the pinned tools (UI-RNA-20) by the rules of UI-RN-48 to UI-RN-51, with the same variable `UI_RN_INSTALL`; builds Storybook with the command of `UI_RN_STORYBOOK_BUILD` (default of UI-RN-25), only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-RNA-19); runs the scan (UI-RNA-11); and stops the application whatever the result.
 The self-test runs before the scan, on every run with a non-empty set, and a status other than 0 ends the job there with that status: no scan result is then trusted. The order is that of UI-WA-5.
 
 ### UI-RNA-9 — The jobs run in the image of `UI_RN_IMAGE` and publish `ui-rn-a11y/` whether they pass or fail
 - **kind:** req
-- **depends:** UI-RNA-6, UI-WA-5, UI-RN-27, UI-RNA-18
+- **depends:** UI-RNA-6, UI-WA-5, UI-RN-27, UI-RNA-18, UI-RNA-48
 
 The image is the variable `UI_RN_IMAGE` with the default of UI-RN-27; a consumer who changes it sets it in the hook of each of the two a11y jobs, as the screenshot jobs have theirs. The image carries git and Node.
-Each job publishes the directory `ui-rn-a11y/` as an artifact with `when: always`: the element list and, per checked state, the raw result of axe as JSON, together with the files of UI-RNA-18.
+Each job publishes the directory `ui-rn-a11y/` as an artifact with `when: always`: the element list and, per checked state, the raw result of axe as JSON, together with the files of UI-RNA-18 and, when route coverage is off, `route-coverage.txt` (UI-RNA-48).
 
 ### UI-RNA-10 — Both a11y jobs run the Playwright version preflight first, before the self-test and the scan
 - **kind:** req
@@ -96,31 +96,37 @@ Every node of every violation is a finding, with no allowlist and no severity th
 
 ### UI-RNA-14 — The keyboard walk, its three findings and its cap are those of the web gate, over the react-native-web DOM
 - **kind:** req
-- **depends:** UI-RNA-5, UI-RNA-18, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-RNA-5, UI-RNA-18, UI-RNA-40, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-A11Y-3, UI-A11Y-4
 
-The walk presses Tab from the start of the page and judges each element focus lands on, by UI-WA-9: which elements are interactive, the cap of 200 presses, the radio group. `KEYBOARD-UNREACHABLE`, `KEYBOARD-FOCUS-NOT-VISIBLE` and `KEYBOARD-TRAP` mean what UI-WA-10 and UI-WA-11 say, including the Escape-then-Tab release and the target path.
+The walk presses Tab from the start of the page and judges each element focus lands on, by UI-WA-9: which elements are interactive, the cap of 200 presses, the radio group. `KEYBOARD-UNREACHABLE`, `KEYBOARD-FOCUS-NOT-VISIBLE` and `KEYBOARD-TRAP` mean what UI-WA-10 and UI-WA-11 say, including the Escape-then-Tab release and the target path. For a screen state with a `dialog` the root is the dialog element and the walk ends as UI-RNA-40 says, with no `KEYBOARD-TRAP` and no `KEYBOARD-UNREACHABLE` candidate outside the dialog.
 A walk cut off at the cap is no finding and is recorded as UI-WA-26 says, in the file of UI-RNA-18. The walk is the hardware-keyboard rule of UI-A11Y-3 and UI-A11Y-4 as a browser can judge it; the keyboard of a device is not walked.
 
 ### UI-RNA-15 — The `screens` key of `.claude/ui-react-native.json` lists the screens of the application's react-native-web build, in the schema of the web gate
 - **kind:** req
-- **depends:** UI-RN-3, UI-RNA-1, UI-WA-17, UI-RNA-16, UI-RN-44
+- **depends:** UI-RN-3, UI-RNA-1, UI-WA-17, UI-RNA-16, UI-RN-44, UI-RNA-32, UI-RNA-33, UI-RNA-36, UI-RNA-38, UI-RNA-43, UI-RNA-45, UI-RNA-46, UI-RNA-49
 
-`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry has `id`, `path` and optional `steps`, with the rules and the usage errors of UI-WA-17, the error exiting 2 with one message naming the key (UI-RN-3).
+`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry has `id`, `path` and optional `steps`, `setup` (UI-RNA-33), `states` (UI-RNA-32), `dialog` (UI-RNA-38) and `allowEmpty` (UI-RNA-43), with the rules and the usage errors of UI-WA-17, the error exiting 2 with one message naming the key (UI-RN-3). A step is `click`, `press` or `fill` (UI-RNA-36), so a screen can be reached signed in and with typed input; an entry with none of the new keys keeps its meaning and its finding lines.
 A screen is a page of the application served by its react-native-web build at the base URL (UI-RNA-16). The layer ships no app and no web build of it; a consumer whose application has no react-native-web build lists no screen, and the gate then checks the element states only. The emulator capture link of UI-RN-44 shows a sample or a story and is not a screen.
 
 ### UI-RNA-16 — The consumer gives the command that starts the application's web build and its base URL, and the job waits until the URL answers
 - **kind:** req
-- **depends:** UI-RNA-15, UI-WA-18
+- **depends:** UI-RNA-15, UI-RNA-44, UI-WA-18
 
 The variables are `UI_RN_APP_START` (the whole command that starts the web build), `UI_RN_APP_URL` (its base URL) and `UI_RN_APP_TIMEOUT` (whole seconds to wait, default 120), set in the project hook of the job; the first two have no default. With screens listed and either of them unset or empty, the job prints one message naming it and exits 2 before the install.
 The start, the readiness poll, the two exit-1 messages (with the prefix `ui-rn-a11y:`) and the stop of the process are those of UI-WA-18.
+The route command `UI_RN_ROUTES` (UI-RNA-44) is set in the same hook by the same pattern, but it needs neither the start command nor the base URL: with no screens listed the application is not started.
 
 ### UI-RNA-17 — A screen is opened, its steps are run, and the whole page is scanned and walked, with the finding lines of the web gate
 - **kind:** req
-- **depends:** UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-16, UI-WA-19, UI-WA-20, UI-WA-21
+- **depends:** UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-16, UI-RNA-35, UI-RNA-38, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-RNA-46, UI-WA-19, UI-WA-20, UI-WA-21
 
-A screen is opened under `UI_RN_APP_URL` at the `viewport` of the config, and its steps, the axe scan and the walk are those of UI-WA-19 with the whole document as the root. Its findings are the lines of UI-WA-20 (`AXE - screen <id> <rule-id> <target>`, the three keyboard lines, `SCREEN-FAILED - screen <id> status <n>` and `SCREEN-FAILED - screen <id> step <i>`).
-Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen (UI-WA-21), together with the elements each run selects.
+A screen is opened under `UI_RN_APP_URL` at the `viewport` of the config, and its setup, steps, the axe scan and the walk are those of UI-WA-19 with the whole document as the root, or the dialog element for a state with a `dialog` (UI-RNA-38), run for each of its states. Its findings are the lines of UI-WA-20 (`AXE - screen <id> <rule-id> <target>`, the three keyboard lines, `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> step <i>`, `SCREEN-FAILED - screen <id> setup` and `SCREEN-FAILED - screen <id> dialog`) and the four lines of UI-RNA-38, UI-RNA-40, UI-RNA-41 and UI-RNA-42 (`DIALOG-MISSING`, `DIALOG-FOCUS-ESCAPED`, `DIALOG-ESCAPE-NOT-CLOSED`, `KEYBOARD-EMPTY`, each with the fields of UI-WA-20), with the state written as UI-RNA-35 says. With route coverage on, `SCREEN-NO-ROUTE - screen <id>[/<state-name>] <path>` is a finding of the same shape (UI-RNA-46); it is no result of opening the screen.
+
+### UI-RNA-50 — Every listed screen is checked on every run of both jobs, and so is the route check when route coverage is on
+- **kind:** req
+- **depends:** UI-RNA-17, UI-RNA-46, UI-WA-21
+
+Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen (UI-WA-21), together with the elements each run selects. With route coverage on, the route check of UI-RNA-46 also runs on every run of both jobs, for the same reason.
 
 ### UI-RNA-18 — The browser reaches only the origin of the application and local pages, and the artifact records the aborted requests and the cut-off walks
 - **kind:** req
@@ -129,12 +135,12 @@ Every listed screen is checked on every run of both jobs, since the change canno
 The request policy is that of UI-WA-24 with the origin of `UI_RN_APP_URL`: every other request is aborted, recorded in `ui-rn-a11y/blocked-requests.txt` as the URL and the state it was made for, and is no finding by itself.
 A state whose walk is cut off at its cap is recorded in `ui-rn-a11y/walk-cut-off.txt`, as UI-WA-26 says for the web.
 
-### UI-RNA-19 — A self-test runs the checks on a broken and a clean fixture and on three screens, and fails unless the findings are exactly the expected ones
+### UI-RNA-19 — A self-test runs the checks on a broken and a clean fixture and on six screens, and fails unless the findings are exactly the expected ones
 - **kind:** req
-- **depends:** UI-RNA-4, UI-RNA-8, UI-WA-12, UI-WA-13, UI-WA-22
+- **depends:** UI-RNA-4, UI-RNA-8, UI-RNA-39, UI-WA-12, UI-WA-13, UI-WA-22
 
-`node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs self-test` runs the page checks and the screen code of `scan` on the shared fixture pages (UI-RNA-4) with no Storybook and no consumer config, and expects the findings of UI-WA-12 and UI-WA-22: `AXE` with rule `image-alt`, one `KEYBOARD-UNREACHABLE`, one `KEYBOARD-FOCUS-NOT-VISIBLE` and one `KEYBOARD-TRAP` for the broken element, `AXE` with rule `button-name` and `SCREEN-FAILED` with `step 1` for the screens, and none for the clean element and the clean screen.
-It passes only when the findings are exactly these, prints `ui-rn-a11y: self-test OK` and exits 0, otherwise it prints the difference and exits 1. The fixture elements are tagged with `data-testid`, the form a `testID` takes in react-native-web. The job runs it before the scan (UI-RNA-8).
+`node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs self-test` runs the page checks and the screen code of `scan` on the shared fixture pages (UI-RNA-4) with no Storybook and no consumer config, and expects the findings of UI-WA-12 and UI-WA-22: `AXE` with rule `image-alt`, one `KEYBOARD-UNREACHABLE`, one `KEYBOARD-FOCUS-NOT-VISIBLE` and one `KEYBOARD-TRAP` for the broken element, `AXE` with rule `button-name` for the broken screen, the `fill` screen and the screen changed by a `setup` script, `SCREEN-FAILED` with `step 1` and `SCREEN-FAILED` with `setup` for the two screens that cannot be checked, and none for the clean element and the clean screen.
+It passes only when the findings are exactly these together with those of UI-RNA-39, prints `ui-rn-a11y: self-test OK` and exits 0, otherwise it prints the difference and exits 1. The fixture elements are tagged with `data-testid`, the form a `testID` takes in react-native-web. The job runs it before the scan (UI-RNA-8).
 
 ### UI-RNA-20 — `@axe-core/playwright` and `axe-core` are pinned in the README table of the layer and installed by the job
 - **kind:** req
@@ -216,3 +222,120 @@ The gate sees a missing name or role (UI-RNA-13), an unreachable element, a miss
 - **depends:** UI-A11Y-2, UI-RN-37, UI-RN-39
 
 The touch target size (UI-RN-37) and the largest font scale (UI-RN-39) are the React Native form of the bar of UI-A11Y-2: a miss is a defect of the product, not a matter of taste. Their values and the way they are judged are in those two facts and in `style.md#platform`, which `a11y.md#size` links to.
+
+### UI-RNA-32 — A screen of `.claude/ui-react-native.json` may list named states, each checked in a fresh browser context
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-35, UI-RNA-38, UI-RNA-43, UI-WA-27, UI-RN-3
+
+`states` is a non-empty array of `{"name": "<slug>", "steps": [...], "path": "<path>", "dialog": "<selector>", "allowEmpty": true}` (`dialog`: UI-RNA-38, `allowEmpty`: UI-RNA-43), with the shape, the slug rule, the per-state `path` override and the usage errors of UI-WA-27, the error exiting 2 with one message naming the key (UI-RN-3). A screen with both `steps` and `states` is such an error, and the two are never merged.
+Each state is opened under `UI_RN_APP_URL` in a fresh browser context of its own, closed after the state is scanned, so nothing is carried between states or screens: no cookies, no web storage, no service worker, no IndexedDB (UI-WA-27). Its findings carry the state in the screen id (UI-RNA-35). An entry without `states` is one unnamed state with the meaning and the finding lines it had before.
+
+### UI-RNA-33 — The `setup` of a screen is a script of the consumer, run in the page before the steps of every state
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-18, UI-RNA-34, UI-RNA-37, UI-WA-28
+
+`setup` is the path of a JavaScript file of the consumer, relative to the repository root, and applies to every state of the screen. The order, the argument `{screen, state, path}`, with `state` `null` for the unnamed state, and the evaluation as the body of an async function are those of UI-WA-28, over the react-native-web build at `UI_RN_APP_URL`. The wait for the script to settle is bounded at 30 s (UI-WA-28).
+The script may sign a user in through the test seam of the application and navigate inside it without a reload. It runs under the request rule of UI-RNA-18.
+
+### UI-RNA-34 — The `setup` path is validated when the config is read: relative, normalised, inside the repository, existing and readable
+- **kind:** req
+- **depends:** UI-RNA-33, UI-WA-29, UI-RN-3
+
+The rule is that of UI-WA-29: an absolute path, a `..` segment, a path that leaves the repository, a path that is not in its normalised form, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error. It exits 2 with one message naming the key (UI-RN-3), before any browser starts.
+
+### UI-RNA-35 — A finding of a named state writes `<screen-id>/<state-name>` wherever a screen id stands
+- **kind:** req
+- **depends:** UI-RNA-17, UI-RNA-18, UI-RNA-32, UI-RNA-38, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-WA-32
+
+The rule is that of UI-WA-32: every finding line of a state of `states` carries `<screen-id>/<state-name>`, as in `AXE - screen login/error <rule-id> <target>`, `SCREEN-FAILED - screen login/error step <i>` and `KEYBOARD-EMPTY - screen login/error` (so too the four lines of UI-RNA-38, UI-RNA-40, UI-RNA-41 and UI-RNA-42), and so do the lines of `ui-rn-a11y/blocked-requests.txt` and `ui-rn-a11y/walk-cut-off.txt` (UI-RNA-18).
+The raw axe result of a screen without `states` is `axe/screens/<id>.json` in the artifact directory (`ui-rn-a11y/`); that of a named state is `axe/screens/<id>/<state-name>.json` (UI-WA-32).
+The unnamed state of an entry without `states` is written as the bare screen id, with every line exactly as it was before `states` existed.
+
+### UI-RNA-36 — The `fill` step types a value into a visible field the way Playwright's `fill` does
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-17, UI-WA-31
+
+A `fill` step is exactly `{"fill": "<CSS selector>", "value": "<text>"}`, with the rules of UI-WA-31 over the react-native-web DOM: both keys present, `fill` non-empty, `value` possibly empty, a wait of up to 10 s for a visible element, and a miss is `SCREEN-FAILED - screen <id> step <i>` (UI-RNA-17). Any other shape is a usage error (UI-RNA-15).
+
+### UI-RNA-37 — A `setup` script that throws, is rejected or does not settle in 30 s is a finding `SCREEN-FAILED` with `setup`, never a pass
+- **kind:** req
+- **depends:** UI-RNA-17, UI-RNA-33, UI-RNA-35, UI-WA-30
+
+A throw, a rejected promise, or no settling within 30 s, in the script of UI-RNA-33 is `SCREEN-FAILED - screen <id> setup`, with the state written as UI-RNA-35 says. The steps of that state are not run and its page is not scanned; the line is sorted with all others, the exit is 1, and the other states and screens are still checked (UI-WA-30). A script that never settles is the same line as a throw.
+
+### UI-RNA-38 — A screen state may name a `dialog`, a non-empty CSS selector that roots the keyboard walk in a modal dialog
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-17, UI-RNA-19, UI-RNA-32, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-WA-33, UI-RN-3
+
+`dialog` is an optional key of a `screens` entry (UI-RNA-15): a non-empty CSS selector on an object of `states` or on an entry without `states`, with the rules of UI-WA-33 over the react-native-web DOM. A value that is not a non-empty string, or the key on an entry that also has `states`, is a usage error: exit 2 with one message naming the key (UI-RN-3).
+The selector is written against the react-native-web DOM, where a `testID` is `data-testid` (UI-RNA-19). After the `setup` and the steps the gate waits up to 10 s for a visible element that matches it; the first one is the dialog element. When none appears the state gets `DIALOG-MISSING - screen <id> <selector>`, the selector as in the config.
+A selector the browser rejects, or any browser failure while the dialog is looked for, is `SCREEN-FAILED - screen <id> dialog` instead; the page is not scanned. Neither passes: both skip the walk, the Escape check and `KEYBOARD-EMPTY`; after `DIALOG-MISSING` the axe scan still runs.
+
+### UI-RNA-39 — The self-test also checks ten screens of the dialog checks and the empty walk, with exactly the expected findings
+- **kind:** req
+- **depends:** UI-RNA-4, UI-RNA-19, UI-RNA-38, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-RNA-43, UI-WA-34
+
+The ten screens, from seven pages, are those of UI-WA-34, served and opened as the screens of UI-RNA-19 are: a correct modal dialog, a dialog that lets focus leave it, a dialog that opens without moving focus into it, a dialog that Escape does not close, a `dialog` selector that matches nothing, a `dialog` selector the browser rejects, a dialog whose start element has no focus ring, a dialog with no interactive element and focus on a container, a screen with no interactive element, and the same screen with `allowEmpty: true`.
+The expected findings are none for the correct modal, one `DIALOG-FOCUS-ESCAPED` each for the two dialogs that lose or never take focus, one `DIALOG-ESCAPE-NOT-CLOSED`, one `DIALOG-MISSING`, one `SCREEN-FAILED` with `dialog`, one `KEYBOARD-FOCUS-NOT-VISIBLE` for the start element without a ring, one `KEYBOARD-EMPTY` each for the container dialog and the empty screen, and none for the screen with `allowEmpty: true`. No other line may appear for these screens.
+
+### UI-RNA-40 — With a `dialog` the walk is rooted in the dialog element: cycling inside it is its end, and focus outside it is `DIALOG-FOCUS-ESCAPED`
+- **kind:** req
+- **depends:** UI-RNA-14, UI-RNA-18, UI-RNA-38, UI-RNA-41, UI-WA-10, UI-WA-35
+
+The root of the walk of UI-RNA-14 is the dialog element, and the walk starts from the element focused after the steps, not from the document start (UI-WA-35); the axe scan still covers the whole document. The walk ends as UI-WA-35 says: Tab landing on an element of the dialog already visited is the expected end and never a `KEYBOARD-TRAP`, an element outside the dialog is never a `KEYBOARD-UNREACHABLE` candidate, and the cap of 200 presses applies (UI-RNA-18).
+When the focused element at the start, or the element a Tab press lands on, is outside the dialog element, `body` included, the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as UI-WA-10 says. The rest of the dialog walk is skipped and the Escape check of UI-RNA-41 still runs.
+The start element (focused by the application) counts as visited; its focus is judged only when Tab lands on it again and it is interactive.
+
+### UI-RNA-41 — A dialog that is still visible after one Escape press is the finding `DIALOG-ESCAPE-NOT-CLOSED`
+- **kind:** req
+- **depends:** UI-RNA-17, UI-RNA-26, UI-RNA-40, UI-WA-36
+
+The rule is that of UI-WA-36: after the walk, whatever ended it, Escape is pressed once and the page settles; a dialog element still visible gives `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element. This is the hardware-keyboard dismissal of UI-RNA-26 as a browser can judge it; the back action of a device is not pressed.
+
+### UI-RNA-42 — A screen state whose walk reaches no element and whose root holds no interactive element is the finding `KEYBOARD-EMPTY`
+- **kind:** req
+- **depends:** UI-RNA-14, UI-RNA-17, UI-RNA-38, UI-RNA-43, UI-WA-37
+
+The rule is that of UI-WA-37: `KEYBOARD-EMPTY - screen <id>`, with no target, once per state, when the walk reaches no element and the root (the document, or the dialog element) holds no interactive element. It is given for the states of `screens` only, never for a story state, and not for a state that could not be checked or whose `dialog` is missing (UI-RNA-38). The element a dialog walk starts on is not an element the walk reached: a dialog with no interactive element is empty even when a container holds focus, and one whose only interactive element holds focus is not (UI-WA-37). `allowEmpty: true` (UI-RNA-43) turns it off.
+
+### UI-RNA-43 — The boolean `allowEmpty` on a screen state turns off `KEYBOARD-EMPTY`; any other value is a usage error
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-32, UI-RNA-42, UI-WA-38, UI-RN-3
+
+`allowEmpty` is optional, on an object of `states` or on an entry without `states`, where it means the one unnamed state. `true` makes the state give no `KEYBOARD-EMPTY`; `false` is the default and means the same as an absent key. A value that is not a boolean, or the key on an entry that also has `states`, is a usage error: exit 2 with one message naming the key (UI-RN-3), before any browser starts (UI-WA-38). The key has no effect on any other finding of the state.
+
+### UI-RNA-44 — The consumer may give a command that prints the routes of the application's web build, and the variable `UI_RN_ROUTES` turns route coverage on
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-16, UI-WA-39
+
+The variable `UI_RN_ROUTES` is the whole shell command that prints the routes of the application, set in the project hook of each of the two a11y jobs, with no default. Where the command runs, the format of its output (one route per line, each starting with `/`, blank lines ignored, any other line malformed), the rule that the gate parses no router configuration, and the meaning of set and not empty (coverage on) against unset or empty (coverage off) are those of UI-WA-39.
+
+### UI-RNA-45 — A route matches a screen path or a state path by the rule of the web gate
+- **kind:** req
+- **depends:** UI-RNA-15, UI-RNA-32, UI-RNA-44, UI-WA-40
+
+The segments equal one to one, the query string ignored, a trailing `/` dropped, `:name` matching any one non-empty segment and no other wildcard, the paths matched (a screen without `states`, and the effective path of each state, its own `path` or that of the screen) are those of UI-WA-40, over the routes of `UI_RN_ROUTES`.
+
+### UI-RNA-46 — A route that no screen or state matches is `ROUTE-NOT-COVERED`, and a screen or state path that no route matches is `SCREEN-NO-ROUTE`
+- **kind:** req
+- **depends:** UI-RNA-17, UI-RNA-35, UI-RNA-45, UI-WA-41
+
+With route coverage on, the findings are those of UI-WA-41: `ROUTE-NOT-COVERED <route>` for each distinct printed route with no match, and `SCREEN-NO-ROUTE - screen <id>[/<state-name>] <path>` for each screen without `states` and each state whose effective path matches no route, the state written as UI-RNA-35 says. The lines are sorted with all others and the exit is 1; the check needs no browser and no started application.
+
+### UI-RNA-47 — A routes command that fails, prints no route or prints a malformed line fails the job, never a pass
+- **kind:** req
+- **depends:** UI-RNA-44, UI-RNA-46, UI-WA-42
+
+With route coverage on, a command that exits with a status other than 0, prints no route (blank output included) or prints a line that is neither blank nor starting with `/` fails the job as UI-WA-42 says: one message line to standard error, no OK line, exit 1, before the application is started. The messages are `ui-rn-a11y: the routes command exited with status <n>`, `ui-rn-a11y: the routes command printed no route` and `ui-rn-a11y: the routes command printed a line that is not a route: <line>`.
+
+### UI-RNA-48 — With the variable unset or empty route coverage is off, and the job says so in one output line and in a file of the artifact
+- **kind:** req
+- **depends:** UI-RNA-7, UI-RNA-18, UI-RNA-44, UI-WA-43
+
+In a run that passes the early exit of UI-RNA-7, with `UI_RN_ROUTES` unset or empty, the job prints `ui-rn-a11y: route coverage off (UI_RN_ROUTES is unset or empty)` and writes `ui-rn-a11y/route-coverage.txt` with the one line `off: UI_RN_ROUTES is unset or empty`; the file is not written when coverage is on. Nothing else changes for a consumer who leaves the variable unset, and the early green exit prints its own line only (UI-WA-43).
+
+### UI-RNA-49 — With route coverage on and no screen listed, every route is `ROUTE-NOT-COVERED`, and the early green exit is not taken
+- **kind:** req
+- **depends:** UI-RNA-7, UI-RNA-8, UI-RNA-15, UI-RNA-16, UI-RNA-44, UI-RNA-46, UI-WA-44
+
+With route coverage on, the job does not end at UI-RNA-7 although `select` finds no element and `screens` is empty: it installs, runs the routes command and applies UI-RNA-46, so every printed route is `ROUTE-NOT-COVERED` and the exit is 1, as UI-WA-44 says. The set of such a run counts as non-empty for the install (UI-RNA-8); the Storybook build (only with elements) and the start of the application (only with screens) are unchanged. `UI_RN_ROUTES` needs neither `UI_RN_APP_START` nor `UI_RN_APP_URL` (UI-RNA-16): their exit 2 for an unset variable applies only with screens listed.

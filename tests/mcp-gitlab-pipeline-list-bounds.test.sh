@@ -88,6 +88,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -110,6 +111,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -390,6 +392,7 @@ async function main() {
     process.stderr.write('\nERROR: ' + failCount + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   console.log(
     'OK: all mcp-gitlab-pipeline-list-bounds.test.sh cases passed (pipeline_list\'s default call now returns ' +
       'its bounded window of rows instead of throwing on a history longer than it (#368), an explicit maxPages ' +

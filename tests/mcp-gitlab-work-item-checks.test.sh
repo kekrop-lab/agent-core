@@ -35,6 +35,7 @@
 # and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -53,6 +54,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const fs = require('fs');
 const path = require('path');
@@ -316,6 +318,7 @@ function refusedWith(res, rule) {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-work-item-checks.test.sh cases passed (summary language: English project unchanged, ' +
       'language-code match incl. region/locale/name forms, Cyrillic script check for ru only, other languages code-match-only; ' +

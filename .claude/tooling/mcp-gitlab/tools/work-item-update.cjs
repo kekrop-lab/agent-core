@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-update.cjs — `work_item_update` (#252). Same validations
  * as work_item_create for whatever it actually changes; the
@@ -160,6 +160,8 @@ const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const factsField = require('./lib/facts-field.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
+const uiElementsField = require('./lib/ui-elements-field.cjs');
+const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
 const requirementsField = require('./lib/requirements-field.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
 
@@ -211,6 +213,7 @@ module.exports = {
       parent: { type: ['integer', 'null'], description: 'Optional new parent Issue iid (Task only), or null to clear it.' },
       milestoneId: { type: 'integer', description: 'Optional numeric milestone id (not iid) — must exist and be open.' },
       facts: factsField.INPUT_SCHEMA,
+      uiElements: uiElementsField.INPUT_SCHEMA,
       requirements: requirementsField.INPUT_SCHEMA,
       estimateSeconds: {
         type: 'integer',
@@ -257,6 +260,13 @@ module.exports = {
     if (a.facts !== undefined && a.facts !== null) {
       const factsShape = factsField.validateFactsList(a.facts);
       if (!factsShape.ok) return ctxLib.refusedResult(factsShape.reason, factsShape);
+    }
+
+    // The UI-elements field (MCP-WI-29): shape-checked up front; the Task-only rule and the palette check run in the
+    // handler below, before any write.
+    if (a.uiElements !== undefined && a.uiElements !== null) {
+      const uiShape = uiElementsField.validateUiElementsList(a.uiElements);
+      if (!uiShape.ok) return ctxLib.refusedResult(uiShape.reason, uiShape);
     }
 
     // The requirement field (MCP-WI-20), the Issue-side twin: shape-checked here, the Issue-only rule and the
@@ -378,6 +388,23 @@ module.exports = {
       );
       if (!factsWrite.ok) return ctxLib.refusedResult(factsWrite.reason, factsWrite);
 
+      // UI-elements field: Tasks only, then every ID against the default branch's palette when stack/ui is selected
+      // (MCP-WI-30); an omitted field is not validated and makes no read.
+      const uiGiven = a.uiElements !== undefined && a.uiElements !== null;
+      if (uiGiven && itemType !== 'Task') {
+        return ctxLib.refusedResult('an Issue never carries a UI-elements field (rule ui-elements-field): "uiElements" is accepted on a Task only', {
+          rule: uiElementsField.RULE,
+        });
+      }
+      const uiWrite = await uiStaleGuard.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.uiElements,
+        `work_item_update #${a.iid}`,
+      );
+      if (!uiWrite.ok) return ctxLib.refusedResult(uiWrite.reason, uiWrite);
+
       // Requirement field: Issues only (MCP-WI-20), then every ID against the requirements known at the default
       // branch when the requirements layer is configured (MCP-WI-21); an omitted field is not validated.
       const requirementsGiven = a.requirements !== undefined && a.requirements !== null;
@@ -428,6 +455,19 @@ module.exports = {
           }
           carriedFacts = stored.value === null ? undefined : stored.value;
         }
+        let carriedUi;
+        if (uiGiven) {
+          carriedUi = a.uiElements;
+        } else {
+          const storedUi = uiElementsField.parseUiElements(typeof storedText === 'string' ? storedText : '');
+          if (!storedUi.ok) {
+            return ctxLib.refusedResult(
+              `#${a.iid}'s stored UI-elements block is unreadable (${storedUi.reason}) — pass "uiElements" in this call to replace it rather than lose it silently`,
+              storedUi,
+            );
+          }
+          carriedUi = storedUi.value === null ? undefined : storedUi.value;
+        }
         const finalRender = policy.renderDescription({
           summary: a.summary,
           summaryLanguage: a.summaryLanguage,
@@ -435,11 +475,15 @@ module.exports = {
           dependsOn: a.dependsOn,
           facts: carriedFacts,
           requirements: carriedRequirements,
+          uiElements: carriedUi,
         });
         if (!finalRender.ok) return ctxLib.refusedResult(finalRender.reason, finalRender);
         descriptionText = finalRender.text;
-      } else if (factsGiven) {
-        const swapped = factsField.withFacts(typeof storedText === 'string' ? storedText : '', a.facts);
+      } else if (factsGiven || uiGiven) {
+        // Each given field swaps just its own block in the stored text; the two blocks never disturb each other.
+        let swapped = { ok: true, text: typeof storedText === 'string' ? storedText : '' };
+        if (factsGiven) swapped = factsField.withFacts(swapped.text, a.facts);
+        if (swapped.ok && uiGiven) swapped = uiElementsField.withUiElements(swapped.text, a.uiElements);
         if (!swapped.ok) return ctxLib.refusedResult(swapped.reason, swapped);
         descriptionText = swapped.text;
       } else if (requirementsGiven) {

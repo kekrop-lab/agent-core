@@ -7,6 +7,7 @@
 
 const assert = require('assert');
 const path = require('path');
+const { reached } = require('./case-guard.cjs');
 
 const failures = [];
 const check = (label, fn) => {
@@ -391,4 +392,5 @@ const ASCII_LETTER = /[A-Za-z]/;
     process.stdout.write(failures.join('\n') + '\n');
     process.exitCode = 1;
   }
+  reached();
 })();

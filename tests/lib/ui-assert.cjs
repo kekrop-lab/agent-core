@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const { reached } = require('./case-guard.cjs');
 
 const failures = [];
 let count = 0;
@@ -51,7 +52,9 @@ function finish(okLine) {
     process.stderr.write(`${failures.length} case(s) failed:\n${failures.join('\n')}\n`);
     process.exit(1);
   }
+  // The summary is reached: lift the SCR-15 guard before the OK line.
+  reached();
   process.stdout.write(`OK: ${okLine} (${count} checks)\n`);
 }
 
-module.exports = { check, eq, tmp, put, run, finish };
+module.exports = { check, eq, tmp, put, run, finish, reached };

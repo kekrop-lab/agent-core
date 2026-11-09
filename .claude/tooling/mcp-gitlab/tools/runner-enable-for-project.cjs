@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/runner-enable-for-project.cjs — `runner_enable_for_project`. Enables an existing runner on a
  * project (`POST /projects/:id/runners`, body `runner_id`). Without `project` the pinned project:

@@ -64,6 +64,7 @@
 # running, before anything else — see tests/lib/mark-ran.sh for what this
 # writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -88,6 +89,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -443,6 +445,7 @@ async function main() {
     process.stderr.write('\nERROR: ' + failCount + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   console.log(
     'OK: report-schema.cjs\'s AUTHORED_SUBFIELDS declaration (review.cap/qa.cap/code.tests_added) and its ' +
       'generic mergeAuthoredSubfields/applyAuthoredSubfields replace the withdrawn per-field withCap() special ' +

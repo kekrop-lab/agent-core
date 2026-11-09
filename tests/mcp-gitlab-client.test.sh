@@ -109,6 +109,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -166,6 +167,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # shell parse this text as anything but literal bytes to write to a file).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -837,6 +839,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-client.test.sh cases passed (UTF-8 round-trip + verification, mismatch detection, ' +
       'missing-PAT fail-stop, token scrubbing, wire-payload CR normalization, Error cause-chain scrubbing ' +

@@ -74,6 +74,7 @@
 #   TOOL-MCPENF-5 —mr_merge's pipeline leg waits for a pipeline of the head sha to appear, then refuses before any mutation
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -93,6 +94,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -579,6 +581,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-merge-branch-pipeline.test.sh cases passed (a red branch pipeline of the head sha refuses ' +
       'mr_merge and fails the mr_merge_checks row naming id and URL; a running one is waited on and then merges, ' +

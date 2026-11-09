@@ -48,6 +48,7 @@
 # running, before anything else — see tests/lib/mark-ran.sh for what this
 # writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -70,6 +71,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # already is).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -339,6 +341,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: item_close accepts a Task\'s terminal handoff (agent-core Task #559) -- a Task at status::review ' +
       'carrying handoff::done closes with exactly ONE PUT whose remove_labels contains BOTH handoff::done ' +

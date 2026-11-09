@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/language-config.cjs — resolves this project's own
  * `communication_language` (manifesto.md §0, `.claude/agent_config.md`) for

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-reopen.cjs — `item_reopen` (#270). The reverse of
  * item-close.cjs: reopens a closed item AND re-enters it at a status/issue

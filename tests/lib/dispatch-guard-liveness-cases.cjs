@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { reached } = require('./case-guard.cjs');
 
 const hook = process.argv[2];
 const livenessPath = process.argv[3];
@@ -247,4 +248,5 @@ try {
 } catch {
   // scratch cleanup is best-effort
 }
+reached();
 process.exit(failed ? 1 : 0);

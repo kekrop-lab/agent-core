@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -219,6 +219,8 @@ const { validateReleasePlanConfig } = require('./tools/lib/release-plan-steps.cj
 const factsField = require('./tools/lib/facts-field.cjs');
 // The Issue-side twin (the requirement field, Task #974), pure for the same reason.
 const requirementsField = require('./tools/lib/requirements-field.cjs');
+// The UI-elements block of a Task (MCP-WI-29): pure like the two above.
+const uiElementsField = require('./tools/lib/ui-elements-field.cjs');
 const { isProjectLevelTokenType } = require('./tools/lib/token-types.cjs');
 
 // The core role list and the reader of the roles a selected layer ships (MCP-LROLE-4). Loaded here, once, so
@@ -913,7 +915,7 @@ const DESCRIPTION_HEADER_SEARCH_RE = /\*\*([A-Za-z]{2,}):\*\*[ \t]*([\s\S]*?)\n\
  * accepts a raw description string. See the file header comment for why
  * the English-language case additionally requires summary === english.
  */
-function renderDescription({ summary, summaryLanguage, english, dependsOn, facts, requirements } = {}) {
+function renderDescription({ summary, summaryLanguage, english, dependsOn, facts, requirements, uiElements } = {}) {
   if (typeof summary !== 'string' || summary.trim() === '') {
     return refuse('description-render', 'summary is required and must be a non-empty string', {});
   }
@@ -960,7 +962,17 @@ function renderDescription({ summary, summaryLanguage, english, dependsOn, facts
     requirementsText = `\n\n${requirementsResult.text}`;
   }
 
-  const text = `${body}\n\n${dependsOnResult.text}${factsText}${requirementsText}`;
+  // The UI-elements block (Task descriptions only, MCP-WI-29) is the terminal fence: after the Facts block when both
+  // are present.
+  let uiElementsText = '';
+  if (uiElements !== undefined && uiElements !== null) {
+    if (requirementsText !== '') return refuse('description-render', 'a description carries a requirements block or a UI-elements block, never both', {});
+    const uiResult = uiElementsField.serializeUiElements(uiElements);
+    if (!uiResult.ok) return refuse('description-render', 'uiElements failed validation', { uiResult });
+    uiElementsText = `\n\n${uiResult.text}`;
+  }
+
+  const text = `${body}\n\n${dependsOnResult.text}${factsText}${requirementsText}${uiElementsText}`;
   return ok('description-render', { text });
 }
 
@@ -982,6 +994,8 @@ function parseDescription(text) {
   if (!factsResult.ok) return refuse('description-parse', 'facts block invalid', { factsResult });
   const requirementsResult = requirementsField.parseRequirements(text);
   if (!requirementsResult.ok) return refuse('description-parse', 'requirements block invalid', { requirementsResult });
+  const uiElementsResult = uiElementsField.parseUiElements(text);
+  if (!uiElementsResult.ok) return refuse('description-parse', 'uiElements block invalid', { uiElementsResult });
 
   // Line endings are normalised on the parts (a read only): a CRLF description yields the same parts as its LF twin.
   const body = text.slice(0, text.indexOf(dependsOnResult.matchedText)).replace(/(?:\r?\n)+$/, '').replace(/\r\n/g, '\n');
@@ -992,7 +1006,7 @@ function parseDescription(text) {
     const summary = headerMatch[2];
     const english = headerMatch[3];
     return ok('description-parse', {
-      summary, summaryLanguage, english, dependsOn: dependsOnResult.value, facts: factsResult.value, requirements: requirementsResult.value,
+      summary, summaryLanguage, english, dependsOn: dependsOnResult.value, facts: factsResult.value, requirements: requirementsResult.value, uiElements: uiElementsResult.value,
     });
   }
 
@@ -1004,6 +1018,7 @@ function parseDescription(text) {
     dependsOn: dependsOnResult.value,
     facts: factsResult.value,
     requirements: requirementsResult.value,
+    uiElements: uiElementsResult.value,
   });
 }
 
@@ -1058,7 +1073,12 @@ function parseDescriptionLegacyTolerant(text) {
   Object.assign(factsParts, requirementsResult.ok
     ? { requirements: requirementsResult.value }
     : { requirements: null, requirementsError: requirementsResult.reason });
-  text = requirementsField.stripRequirements(factsField.stripFacts(text)).replace(/\r\n/g, '\n');
+  // The UI-elements block of a Task is read and stripped the same way, with its own `uiElementsError`.
+  const uiElementsResult = uiElementsField.parseUiElements(text);
+  Object.assign(factsParts, uiElementsResult.ok
+    ? { uiElements: uiElementsResult.value }
+    : { uiElements: null, uiElementsError: uiElementsResult.reason });
+  text = requirementsField.stripRequirements(factsField.stripFacts(uiElementsField.stripUiElements(text))).replace(/\r\n/g, '\n');
 
   const strict = parseDependsOn(text);
   if (strict.ok) {

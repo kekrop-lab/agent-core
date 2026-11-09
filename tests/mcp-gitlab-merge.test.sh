@@ -153,6 +153,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -183,6 +184,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # same way every other tests/mcp-gitlab-*.test.sh runner already is).
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -1038,6 +1040,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-merge.test.sh cases passed (args validation, mr-state/pipeline/approval(+qa)/' +
       'unresolved-threads(counted, not blocking_discussions_resolved)/closing-keyword(title+description+commit)/sha ' +
@@ -1159,6 +1162,7 @@ RUNNER2="$WORK_DIR/run-barrier.cjs"
 
 cat > "$RUNNER2" <<'NODE_EOF2'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -1783,6 +1787,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-merge.test.sh barrier cases passed (declared barrier jobs: all green merges / one ' +
       'entirely absent from the pipeline refuses as "barrier-broken" even on an aggregate "success" status / a ' +
@@ -1887,6 +1892,7 @@ RUNNER3="$WORK_DIR/run-checks.cjs"
 
 cat > "$RUNNER3" <<'NODE_EOF3'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -2490,6 +2496,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-merge.test.sh mr_merge_checks cases passed (agree-leg-for-leg against mr_merge\'s own ' +
       'refusal text for a missing approval label and a missing qa::passed label, the dry run never stops at the ' +

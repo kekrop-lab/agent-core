@@ -15,6 +15,7 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -30,6 +31,7 @@ trap 'cd /; rm -rf "$WORK_DIR"' EXIT
 RUNNER="$WORK_DIR/run.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -85,6 +87,7 @@ srv.listen(0, '127.0.0.1', async () => {
       process.stderr.write(failures.join('\n') + '\n' + failCount + ' case(s) failed\n');
       process.exit(1);
     }
+    caseGuard.reached();
     process.stdout.write('OK: mcp-gitlab-download-drop oracle passed (a drop before the write stream opens leaves no partial file)\n');
     process.exit(0);
   }

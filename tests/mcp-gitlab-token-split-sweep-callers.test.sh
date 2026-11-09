@@ -30,6 +30,7 @@
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -49,6 +50,7 @@ RUNNER="$WORK_DIR/run.cjs"
 # Single-quoted heredoc: the shell expands nothing in the Node source below.
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const fs = require('fs');
 const path = require('path');
@@ -217,6 +219,7 @@ async function signal() {
     process.stdout.write('FAIL: ' + failCount + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   process.stdout.write('OK: token-split sweep call sites (handoff_signal, round-open): all cases passed\n');
 })().catch((err) => {
   process.stderr.write('UNEXPECTED ERROR: ' + (err && err.stack ? err.stack : err) + '\n');

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-create.cjs — `work_item_create` (#252). Nothing gets
  * created half-formed: every required field is required at the INPUT layer
@@ -322,6 +322,8 @@ const checks = require('./lib/work-item-checks.cjs');
 const languageConfig = require('./lib/language-config.cjs');
 const factsField = require('./lib/facts-field.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
+const uiElementsField = require('./lib/ui-elements-field.cjs');
+const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
 const requirementsField = require('./lib/requirements-field.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
 
@@ -496,6 +498,7 @@ module.exports = {
           'returned "estimate" field shape on success vs. failure.',
       },
       facts: factsField.INPUT_SCHEMA,
+      uiElements: uiElementsField.INPUT_SCHEMA,
       requirements: requirementsField.INPUT_SCHEMA,
       labels: {
         type: 'array',
@@ -575,6 +578,18 @@ module.exports = {
       if (!requirementsShape.ok) return ctxLib.refusedResult(requirementsShape.reason, requirementsShape);
     }
 
+    // The UI-elements field (MCP-WI-29): Tasks only, shape-checked here; the palette check needs the client, so it
+    // runs inside the handler below, before anything is created.
+    if (a.uiElements !== undefined && a.uiElements !== null) {
+      if (itemType !== 'Task') {
+        return ctxLib.refusedResult('an Issue never carries a UI-elements field (rule ui-elements-field): "uiElements" is accepted on a Task only', {
+          rule: uiElementsField.RULE,
+        });
+      }
+      const uiShape = uiElementsField.validateUiElementsList(a.uiElements);
+      if (!uiShape.ok) return ctxLib.refusedResult(uiShape.reason, uiShape);
+    }
+
     const renderCheck = policy.renderDescription({
       summary: a.summary,
       summaryLanguage: a.summaryLanguage,
@@ -582,6 +597,7 @@ module.exports = {
       dependsOn: a.dependsOn,
       facts: a.facts,
       requirements: a.requirements,
+      uiElements: a.uiElements,
     });
     if (!renderCheck.ok) return ctxLib.refusedResult(renderCheck.reason, renderCheck);
 
@@ -730,6 +746,16 @@ module.exports = {
         'work_item_create',
       );
       if (!requirementsWrite.ok) return ctxLib.refusedResult(requirementsWrite.reason, requirementsWrite);
+
+      // The UI-elements field (MCP-WI-30): with stack/ui selected, every ID names a palette element at the default branch.
+      const uiWrite = await uiStaleGuard.checkWrite(
+        client,
+        projectId,
+        ctxLib.getProjectConfig().defaultBranch,
+        a.uiElements,
+        'work_item_create',
+      );
+      if (!uiWrite.ok) return ctxLib.refusedResult(uiWrite.reason, uiWrite);
 
       const fullPath = await wi.fetchProjectFullPath(client, projectId);
 

@@ -73,6 +73,10 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { dl
   'long.html': page('Long', '<h1>Long</h1>' + Array.from({ length: 250 }, (_, i) => `<button type="button">Item ${i}</button>`).join('\n')),
   // A request to another host is aborted and recorded, and the page is still checked (UI-RNA-18).
   'ext.html': page('External', '<h1>External</h1><script src="http://example.invalid/lib.js"></script><p><button type="button">Save</button></p>'),
+  // A labelled field: typing `typed` into it appends a button with no accessible name (the fill step).
+  'input.html': page('Input', '<p><label for="f">Name</label> <input id="f" type="text"></p><div id="slot"></div><script>document.getElementById("f").addEventListener("input", function (e) { if (e.target.value === "typed") { var b = document.createElement("button"); b.type = "button"; document.getElementById("slot").appendChild(b); } });</script>'),
+  // Adds a button with no accessible name only when localStorage carries what a setup script of another screen wrote.
+  'storage.html': page('Storage', '<h1>Storage</h1><script>if (localStorage.getItem("signed")) { var b = document.createElement("button"); b.type = "button"; document.body.appendChild(b); }</script>'),
   'clean.html': page('Clean', '<h1>Clean</h1><p><button type="button">Save</button></p>'),
 };
 
@@ -95,7 +99,7 @@ async function main() {
   // ---- the self-test (UI-RNA-19, UI-RNA-19)
   const st = await node(['self-test']);
   eq('UI-RNA-19 the self-test passes in the CI image (exit)', 0, st.status);
-  eq('UI-RNA-19 UI-RNA-19 the self-test prints its OK line and nothing else', 'ui-rn-a11y: self-test OK', st.stdout.trim());
+  eq('UI-RNA-19 UI-RNA-39 the self-test prints its OK line and nothing else', 'ui-rn-a11y: self-test OK', st.stdout.trim());
 
   // ---- scan over a synthetic Storybook and screens
   const root = fx.project();
@@ -124,6 +128,8 @@ if (!s) { document.body.className = 'sb-show-errordisplay'; } else {
   put(sb, 'iframe.html', iframe(STORIES));
   const pages = tmp('ui-rn-a11y-screens');
   for (const [name, html] of Object.entries(SCREEN_PAGES)) put(pages, name, html);
+  const shipped = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-fixtures.cjs')).files('data-testid');
+  for (const name of ['dialog-modal.html', 'dialog-leak.html']) put(pages, name, shipped[name]);
   const server = await serveStatic(pages);
   try {
     put(root, '.claude/ui-react-native.json', {
@@ -167,6 +173,44 @@ if (!s) { document.body.className = 'sb-show-errordisplay'; } else {
     eq('UI-RNA-11 no other line', lines.length, axeLines.length + 3 + 2);
     check('UI-RNA-13 the raw axe result of a state and of a screen is kept', fs.existsSync(path.join(out, 'axe/src/btn/btn.tsx/DS-BTN/hover.json')) && fs.existsSync(path.join(out, 'axe/screens/clean.json')));
     check('UI-RNA-13 incomplete results are in the JSON, not among the findings', Array.isArray(JSON.parse(fs.readFileSync(path.join(out, 'axe/screens/clean.json'), 'utf8')).incomplete));
+
+    // UI-RNA-32 UI-RNA-33 UI-RNA-35 UI-RNA-36 UI-RNA-37: named states, a setup script and a fill step, through the real command. The finding lines are checked
+    // up to the rule id, since the target of an axe node is the browser's own text.
+    put(root, 'e2e/seed.js', "if (arguments[0].screen !== 'seeded' || arguments[0].state !== null || arguments[0].path !== '/clean.html') throw new Error('unexpected argument');\nvar b = document.createElement('button'); b.type = 'button'; document.body.appendChild(b);\n");
+    put(root, 'e2e/storage.js', "localStorage.setItem('signed', '1');\nvar b = document.createElement('button'); b.type = 'button'; document.body.appendChild(b);\n");
+    put(root, 'e2e/hang.js', "await new Promise(function () {});\n");
+    put(root, 'e2e/boom.js', "await Promise.reject(new Error('boom'));\n");
+    put(root, '.claude/ui-react-native.json', {
+      screens: [
+        { id: 'multi', path: '/clean.html', states: [{ name: 'plain' }, { name: 'typed', path: '/input.html', steps: [{ fill: '#f', value: 'typed' }] }, { name: 'bad-key', steps: [{ press: 'NoSuchKey' }] }] },
+        { id: 'seeded', path: '/clean.html', setup: 'e2e/seed.js' },
+        { id: 'signed-in', path: '/clean.html', setup: 'e2e/storage.js' },
+        { id: 'later', path: '/storage.html' },
+        { id: 'later-allowed', path: '/storage.html', allowEmpty: true },
+        { id: 'real-modal', path: '/dialog-modal.html', steps: [{ click: '#open' }], dialog: '#dialog' },
+        { id: 'real-leak', path: '/dialog-leak.html', states: [{ name: 'open', steps: [{ click: '#open' }], dialog: '#dialog' }] },
+        { id: 'dialog-gone', path: '/clean.html', dialog: '#nothing' },
+        { id: 'dialog-rejected', path: '/clean.html', dialog: '##' },
+        { id: 'hang', path: '/clean.html', setup: 'e2e/hang.js' },
+        { id: 'broken-setup', path: '/clean.html', setup: 'e2e/boom.js', states: [{ name: 'one' }] },
+      ],
+    });
+    put(root, 'skip.txt', 'ui-rn-screenshots: skipped (no affected element)\n');
+    const st = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-states')], { UI_RN_APP_URL: server.url });
+    eq('UI-RNA-32 UI-RNA-33 UI-RNA-35 UI-RNA-36 UI-RNA-37 a state, a fill step, a setup script and a failing setup are checked, and the lines name the state (exit)', 1, st.status);
+    eq('UI-RNA-32 UI-RNA-33 UI-RNA-35 UI-RNA-36 UI-RNA-37 UI-RNA-38 UI-RNA-39 UI-RNA-41 UI-RNA-42 UI-RNA-43 the findings are exactly these, the state written as <id>/<state-name>', [
+      'AXE - screen multi/typed button-name',
+      'AXE - screen seeded button-name',
+      'AXE - screen signed-in button-name',
+      'DIALOG-FOCUS-ESCAPED - screen real-leak/open body > p:nth-child(4) > button#after',
+      'DIALOG-MISSING - screen dialog-gone #nothing',
+      'KEYBOARD-EMPTY - screen later',
+      'SCREEN-FAILED - screen broken-setup/one setup',
+      'SCREEN-FAILED - screen dialog-rejected dialog',
+      'SCREEN-FAILED - screen hang setup',
+      'SCREEN-FAILED - screen multi/bad-key step 1',
+    ].join('\n'), st.stdout.trim().split('\n').map((l) => (l.startsWith('AXE ') ? l.split(' ').slice(0, 5).join(' ') : l)).join('\n'));
+    check('UI-RNA-32 UI-RNA-33 UI-RNA-35 UI-RNA-36 UI-RNA-37 a named state keeps its raw axe result under the screen id', fs.existsSync(path.join(root, 'out-states/axe/screens/multi/plain.json')) && fs.existsSync(path.join(root, 'out-states/axe/screens/seeded.json')));
 
     // The clean states give the OK line with the number of states.
     put(root, '.claude/ui-react-native.json', { screens: [{ id: 'clean', path: '/clean.html' }, { id: 'radio', path: '/radio.html' }] });

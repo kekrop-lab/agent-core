@@ -102,6 +102,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -528,6 +529,7 @@ export MCP_GITLAB_THREAD_FIXTURE_SECRETS_DIR="$PERM_SECRETS_DIR"
 
 cat > "$WORK_DIR/perm-harness.cjs" <<'PERMEOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 const { spawnSync, spawn } = require('child_process');
 
 const serverPath = process.argv[2];
@@ -777,6 +779,7 @@ function callToolAsync(name, args, role, extraEnv) {
   if (failCount > 0) {
     process.exit(1);
   }
+  caseGuard.reached();
   console.log('PERMISSION-GATE-HARNESS-ALL-PASS');
 })().catch((err) => {
   console.error('PERMISSION-GATE-HARNESS-UNCAUGHT: ' + (err && err.stack ? err.stack : err));

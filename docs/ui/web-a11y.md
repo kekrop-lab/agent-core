@@ -19,18 +19,18 @@ A state is checked whether or not it has a baseline, because the check judges th
 `.claude/stack/ui-web/ci/ui-web-a11y.yml` defines `ui-web-a11y`, with a `rules:` entry for merge-request-event pipelines only, and `ui-web-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; `ui-web-a11y` is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-WEB-34).
 `ui-web-a11y` runs `select --target` with the merge request's target branch and the release job runs `select --full`, as UI-WEB-31 says. Each job extends the hook `.<job>-project` (UI-WEB-23).
 
-### UI-WA-4 — A run with no element and no listed screen ends green at once, before the install, the Storybook build and the browser
+### UI-WA-4 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-17, UI-WEB-32, UI-WEB-36
+- **depends:** UI-WA-3, UI-WA-17, UI-WA-39, UI-WA-44, UI-WEB-32, UI-WEB-36
 
-When `select` prints the single line `ui-web-screenshots: skipped (no affected element)` (UI-WEB-32) and the `screens` list is empty (UI-WA-17), the job prints `ui-web-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser.
+When `select` prints the single line `ui-web-screenshots: skipped (no affected element)` (UI-WEB-32), the `screens` list is empty (UI-WA-17) and route coverage is off (`UI_WEB_ROUTES` unset or empty, UI-WA-39), the job prints `ui-web-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser. With route coverage on the early exit is not taken (UI-WA-44), because the routes of the application are then checked on every run.
 The job runs the `select` of `ui-web-screenshots.cjs` itself, so the set of a merge request is the one the screenshot job gets, with the refusals of UI-WEB-36.
 
 ### UI-WA-5 — The job installs, self-tests, scans, and publishes `ui-web-a11y/` whether it passes or fails
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WEB-35, UI-WEB-42, UI-WEB-43, UI-WEB-44, UI-WEB-45
+- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WA-44, UI-WEB-35, UI-WEB-42, UI-WEB-43, UI-WEB-44, UI-WEB-45
 
-With a non-empty set of elements or of screens the job, in order: installs the consumer's dependencies and then the pinned tools (UI-WA-14) by the rules of UI-WEB-42..45, with the same variable `UI_WEB_INSTALL`; builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-WA-12); runs the scan (UI-WA-7); stops the application.
+With a non-empty set of elements or of screens, or with route coverage on (UI-WA-44), the job, in order: installs the consumer's dependencies and then the pinned tools (UI-WA-14) by the rules of UI-WEB-42..45, with the same variable `UI_WEB_INSTALL`; builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-WA-12); runs the scan (UI-WA-7); stops the application.
 The image is the variable `UI_WEB_IMAGE`, with the default of UI-WEB-35; a consumer who changes it sets it in the hook of each of the two a11y jobs, as the screenshot jobs have theirs. The job publishes the directory `ui-web-a11y/` as an artifact with `when: always`: the element list and, per checked state, the raw result of axe as JSON.
 
 ### UI-WA-6 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
@@ -59,23 +59,24 @@ The job passes the exit status through, so a status other than 0 turns it red. N
 
 ### UI-WA-9 — The keyboard walk presses Tab from the start of the page and judges each element focus lands on
 - **kind:** req
-- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-WA-33, UI-WA-35, UI-A11Y-3, UI-A11Y-4
 
 The walk starts with focus at the document start, presses Tab, and after each press records the active element. It ends when focus is on `body` or outside the root element of UI-WA-6, or after 200 presses. The interactive elements are those inside the root that are rendered and not `disabled`, not `aria-disabled="true"`, not `inert` and without `tabindex="-1"`, and that are a link with `href`, `button`, `input` other than `type="hidden"`, `select`, `textarea`, `summary`, an element with `tabindex` or `contenteditable`, or one with an ARIA role of an interactive widget (`button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `textbox`, `searchbox`, `combobox`, `slider`, `spinbutton`, `treeitem`).
 A radio button counts as reached when any radio button of its group is.
+For a screen state with a `dialog` (UI-WA-33) the root element is the dialog element and not the page, and the walk ends otherwise as UI-WA-35 says.
 
 ### UI-WA-10 — An interactive element the walk never reaches, or reaches without a visible focus, is a finding
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-11, UI-WEB-28, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-WA-9, UI-WA-11, UI-WA-35, UI-WEB-28, UI-A11Y-3, UI-A11Y-4
 
-`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9 on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed, and equal pixels mean no visible focus. The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
+`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9, inside the root element of the walk and so for a dialog (UI-WA-35) only inside the dialog, on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed, and equal pixels mean no visible focus. The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
 The `target` of the keyboard findings is the path from the root element to the element, each step `tag:nth-child(<n>)` or `tag#<id>` when the element has an id, joined with ` > `.
 
 ### UI-WA-11 — A focus that cannot be left is a `KEYBOARD-TRAP`, naming the element holding focus
 - **kind:** req
-- **depends:** UI-WA-9, UI-A11Y-3
+- **depends:** UI-WA-9, UI-WA-35, UI-A11Y-3
 
-Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
+Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root. The walk of a dialog (UI-WA-35) is the exception: Tab returning to a visited element inside the dialog is its expected end and never a `KEYBOARD-TRAP`. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
 `KEYBOARD-TRAP` names the element that held focus when the walk gave up, once per state.
 When the 200 presses of UI-WA-9 are used up and every press landed on a new element, the walk is cut off and not trapped: it is no finding, since a large legitimate page cannot clear it, and no `KEYBOARD-UNREACHABLE` is reported for the state, because the elements after the cap were not walked.
 
@@ -115,40 +116,50 @@ A clean run does not prove WCAG 2.2 AA: axe decides only part of its success cri
 A page of the application that is not in the `screens` list and is rendered by no state story, and a state reached by anything other than a click or a key press at the start of a listed screen (an error after typed input, a state behind a login), are not scanned unless the consumer lists a screen with steps for it, writes a state story for it, or has its start command serve that state.
 The elements beyond the 200th tab stop of a state are not walked: a state whose walk is cut off at that cap (UI-WA-26) is not proved reachable, nor its focus proved visible, past the cap.
 
-### UI-WA-17 — The `screens` key of `.claude/ui-web.json` lists application screens, each with an id, a path and optional steps
+### UI-WA-17 — The `screens` key of `.claude/ui-web.json` lists application screens, each with an id, a path and optional steps, setup and states
 - **kind:** req
-- **depends:** UI-WA-1, UI-WEB-3
+- **depends:** UI-WA-1, UI-WA-27, UI-WA-28, UI-WA-31, UI-WA-33, UI-WA-38, UI-WA-40, UI-WA-45, UI-WEB-3
 
-`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry is an object with `id` (matching `[a-z0-9]+(-[a-z0-9]+)*`, unique in the array), `path` (a string starting with `/`, the URL path with an optional query, opened under the base URL of the application) and optional `steps`.
-`steps` is an array run in order after the page loads; a step is `{"click": "<CSS selector>"}` or `{"press": "<key>"}`, the key written as Playwright names it (`Enter`, `Control+k`). A step of any other shape, an entry with an unknown key or a duplicate `id` is a usage error: exit 2 with one message naming the key (UI-WEB-3). Typing text and logging in are not steps.
+`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry is an object with `id` (matching `[a-z0-9]+(-[a-z0-9]+)*`, unique in the array), `path` (a string starting with `/`, the URL path with an optional query, opened under the base URL of the application) and optional `steps`, `setup` (UI-WA-28), `states` (UI-WA-27), `dialog` (UI-WA-33) and `allowEmpty` (UI-WA-38). UI-WA-45 says what an entry without the newer keys keeps.
+`steps` is an array run in order after the page loads and after `setup`; a step is `{"click": "<CSS selector>"}`, `{"press": "<key>"}`, the key written as Playwright names it (`Enter`, `Control+k`), or `{"fill": "<CSS selector>", "value": "<text>"}` (UI-WA-31). A step of any other shape, an entry with an unknown key, a duplicate `id` or both `steps` and `states` is a usage error: exit 2 with one message naming the key (UI-WEB-3).
+
+### UI-WA-45 — A screen can be reached signed in and with typed input, and an entry with none of the new keys keeps its meaning and its finding lines
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-28, UI-WA-31, UI-WA-33, UI-WA-38
+
+So a screen can be reached signed in, with `setup`, and with typed input, with `fill`. An entry with none of the three new keys keeps its meaning and its finding lines.
+The keys `dialog` (UI-WA-33) and `allowEmpty` (UI-WA-38) are optional in the same way: an entry without them has the meaning and the finding lines it had.
 
 ### UI-WA-18 — The consumer gives the command that starts the application and its base URL, and the job waits until the URL answers
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-8, UI-WEB-33
+- **depends:** UI-WA-17, UI-WA-39, UI-WA-8, UI-WEB-33
 
 By the pattern of `UI_WEB_STORYBOOK_BUILD` (UI-WEB-33), the variable `UI_WEB_APP_START` is the whole command that starts the application and `UI_WEB_APP_URL` its base URL (for example `http://localhost:<port>`); a consumer sets both in the project hook of the job. Neither has a default. With screens listed and either variable unset or empty, the job prints one message naming it and exits 2, before the install.
 The job runs the start command in the background in the job's workspace, after the install, and polls a GET of the base URL once a second until the answer has a status from 200 to 399; the variable `UI_WEB_APP_TIMEOUT` is the limit in whole seconds (default 120). On expiry it prints `ui-web-a11y: the application did not answer at <url> within <N> s` and exits 1; when the start command ends first it prints `ui-web-a11y: the start command exited with status <n> before the application answered` and exits 1. The job stops the started process whatever the result.
 
 ### UI-WA-19 — A screen is opened at its path, its steps are run, and the whole page is scanned and walked
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WEB-28, UI-WEB-3
+- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WEB-28, UI-WEB-3
 
-For each listed screen in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root: it ends when focus is on `body` or leaves the document.
-The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a step whose selector matches no visible element within 10 s, or a key press the browser rejects, is a finding that the screen could not be checked and never a pass.
+For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root, unless the state has a `dialog` (UI-WA-33): it ends when focus is on `body` or leaves the document.
+The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a step whose selector matches no visible element within 10 s, a key press the browser rejects, or a `setup` that fails (UI-WA-30), is a finding that the screen could not be checked and never a pass.
 
 ### UI-WA-20 — A screen's findings are the lines of UI-WA-7 with `-` as the component, `screen` as the element and the screen id as the state
 - **kind:** req
-- **depends:** UI-WA-7, UI-WA-19
+- **depends:** UI-WA-7, UI-WA-19, UI-WA-30, UI-WA-32, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37, UI-WA-41
 
 An axe or keyboard finding of a screen is `AXE - screen <id> <rule-id> <target>`, `KEYBOARD-UNREACHABLE - screen <id> <target>`, `KEYBOARD-FOCUS-NOT-VISIBLE - screen <id> <target>` or `KEYBOARD-TRAP - screen <id> <target>`: the same fields as UI-WA-7 with the component `-`, the element `screen` (an element ID is upper case, so it cannot clash) and the state the screen id. The targets of keyboard findings are written from the `body` element.
-A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>` or `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1. The lines are sorted with all others and the exit is 1.
+Four more lines have the same fields: UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37.
+A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30) or `SCREEN-FAILED - screen <id> dialog` (UI-WA-33). The lines are sorted with all others and the exit is 1.
+The state of a line is the screen id alone for an entry without `states`; for a named state it is `<id>/<state-name>` (UI-WA-32).
 
 ### UI-WA-21 — Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-4, UI-WA-5, UI-WA-17, UI-WA-19, UI-WEB-31
+- **depends:** UI-WA-3, UI-WA-4, UI-WA-5, UI-WA-17, UI-WA-19, UI-WA-39, UI-WA-41, UI-WEB-31
 
 The affected selection (UI-WEB-31) names components and elements, and no rule links a file of the application to a screen, so `ui-web-a11y` checks all listed screens on each merge request pipeline in which it runs, and `ui-web-a11y-release` on each of its pipelines, together with the elements each selects.
 So a merge request that touches no element still installs, starts the application and scans the listed screens, which is the cost of the list; a consumer who wants less lists fewer screens.
+With route coverage on (UI-WA-39), the route check of UI-WA-41 also runs on every run of both jobs, for the same reason.
 
 ### UI-WA-23 — Both a11y jobs run the Playwright version preflight first, before the self-test and the scan
 - **kind:** req
@@ -157,12 +168,12 @@ So a merge request that touches no element still installs, starts the applicatio
 `ui-web-a11y` and `ui-web-a11y-release` run Playwright on the image of `UI_WEB_IMAGE`, so each begins with the preflight of UI-WEB-49, before the fetch, `select`, the install, the Storybook build, the start of the application, the self-test and the scan.
 A version mismatch or an unreadable image tag fails the job with the same lines and the same exit code as UI-WEB-50, with nothing fetched, installed or built.
 
-### UI-WA-22 — The self-test also checks a broken screen, a clean screen and a screen that cannot be checked
+### UI-WA-22 — The self-test also checks a broken screen, a clean screen, a screen that cannot be checked, and the `fill` step and the `setup` script
 - **kind:** req
-- **depends:** UI-WA-12, UI-WA-19, UI-WA-20
+- **depends:** UI-WA-12, UI-WA-19, UI-WA-20, UI-WA-28, UI-WA-30, UI-WA-31, UI-WA-34
 
-The layer holds, as text in the same module as the fixtures of UI-WA-12, pages that the self-test writes to a scratch directory and serves over HTTP from a static server of its own, with no start command and no consumer config. It opens them as screens with `scan`'s own screen code: a broken screen, whose one `click` step shows a button with no accessible name; a clean screen; and a screen whose step selector matches nothing.
-The expected findings are fixed in the self-test: `AXE` with rule `button-name` for the broken screen, `SCREEN-FAILED` with `step 1` for the third, and none for the clean one. The self-test passes only when the screens give exactly these together with the results of UI-WA-12, and runs whenever the job scans anything, screens included.
+The layer holds, as text in the same module as the fixtures of UI-WA-12, pages that the self-test writes to a scratch directory and serves over HTTP from a static server of its own, with no start command and no consumer config. It opens them as screens with `scan`'s own screen code: a broken screen, whose one `click` step shows a button with no accessible name; a clean screen; and a screen whose step selector matches nothing. Three more: one whose `fill` step shows such a button, one whose `setup` script does, and one whose `setup` script throws.
+The expected findings are fixed in the self-test: `AXE` with rule `button-name` for the broken, `fill` and `setup` screens, `SCREEN-FAILED` with `step 1` for the third, `SCREEN-FAILED` with `setup` for the throwing one, and none for the clean one. The self-test passes only when the screens give exactly these together with the results of UI-WA-12 and UI-WA-34, and runs whenever the job scans anything, screens included.
 
 ### UI-WA-24 — The browser of the gate reaches only the origin of the application and local pages, and records every request it aborts
 - **kind:** req
@@ -183,3 +194,138 @@ So a reader of the artifact sees which states were only partly walked.
 - **depends:** UI-WA-12, UI-WA-22, UI-RNA-4
 
 The pages of the self-test (UI-WA-12, UI-WA-22) are held as text in the module `ui-a11y-fixtures.cjs` of `stack/ui/tooling`, which the React Native gate shares (UI-RNA-4), and the self-test writes them to a scratch directory for the run. The module takes the attribute that tags the root element from the layer's profile, `data-ds` here. The layer ships no `.html` file for them, because the bootstrap stamps a vendored `.html` file with a comment line and a fixture must reach the consumer byte for byte.
+
+### UI-WA-27 — A screen may list named states, each checked in a fresh browser context
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-19, UI-WA-32, UI-WEB-3
+
+`states` is a non-empty array of objects `{"name": "<slug>", "steps": [...], "path": "<path>"}`. `name` is required, matches `[a-z0-9]+(-[a-z0-9]+)*` and is unique within the screen; `steps` is optional, as in UI-WA-17; `path` is optional and replaces the `path` of the screen for that state only, by the same rule (it starts with `/`).
+An empty array, a state with an unknown key or a bad name, a duplicate name, or a screen with both `steps` and `states` is a usage error: exit 2 with one message naming the key (UI-WEB-3); the two are never merged.
+Each state is opened as UI-WA-19 says, in a fresh browser context of its own, so no cookie, web storage or service worker passes between states or screens, and the verdict does not depend on the order of `screens`. Its findings carry the state in the screen id (UI-WA-32).
+An entry without `states` is one unnamed state, and has the meaning and the finding lines it had before `states` existed.
+
+### UI-WA-28 — The `setup` of a screen is a script of the consumer, run in the page after the load and before the steps of every state
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-19, UI-WA-24, UI-WA-29, UI-WA-30
+
+`setup` is a string: the path of a JavaScript file the consumer owns, relative to the repository root. It applies to every state of the screen, the unnamed one included.
+For each state the gate opens `<UI_WEB_APP_URL><path>` and waits for the load as UI-WA-19 says, then evaluates the text of the file in the page as the body of an async function that receives one argument, `{screen, state, path}`, and waits for it to settle for at most 30 s; the steps run after that. `screen` is the screen id, `state` the name of the state, `null` for the unnamed state of an entry without `states`, and `path` the path opened for the state.
+The script may sign a user in through the application's own test seam and navigate inside the application without a reload. It runs under the request rule of UI-WA-24, like the page. The validation of the path is UI-WA-29 and the failure of the script, a script that does not settle in 30 s included, UI-WA-30.
+
+### UI-WA-29 — The `setup` path is validated when the config is read: relative, normalised, inside the repository, existing and readable
+- **kind:** req
+- **depends:** UI-WA-28, UI-WEB-3
+
+The path in `setup` must be relative, equal to its own normalised form, inside the repository, with no `..` segment, and name a file that exists and is readable. The check is made when the config is read, because the path comes from a file the gate does not control.
+An absolute path, a path with a `..` segment or one that leaves the repository, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error: exit 2 with one message naming the key (UI-WEB-3), before any browser starts.
+
+### UI-WA-30 — A `setup` script that throws, is rejected or does not settle in 30 s is a finding `SCREEN-FAILED` with `setup`, never a pass
+- **kind:** req
+- **depends:** UI-WA-19, UI-WA-20, UI-WA-28, UI-WA-32
+
+A throw in the script, or a promise it returns that is rejected, or a script that has not settled 30 s after it was started, makes the state a screen that could not be checked: `SCREEN-FAILED - screen <id> setup`, with the state written as UI-WA-32 says. The steps of that state are not run and its page is not scanned.
+The line is sorted with all others and the exit is 1. The other states and screens are still checked. A script that never settles is therefore the same line as a throw, never a hang of the scan until the job timeout.
+
+### UI-WA-31 — The `fill` step types a value into a visible field the way Playwright's `fill` does
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-19, UI-WA-20
+
+A `fill` step is exactly `{"fill": "<CSS selector>", "value": "<text>"}`: both keys are present, `fill` is a non-empty string and `value` a string that may be empty. Any other key, or a missing key, is a step of another shape and a usage error (UI-WA-17).
+Like `click`, it waits up to 10 s for a visible element that matches the selector, and then sets the value as Playwright's `fill` does. A selector that matches no visible element in time is `SCREEN-FAILED - screen <id> step <i>` (UI-WA-20).
+
+### UI-WA-32 — A finding of a named state writes `<screen-id>/<state-name>` wherever a screen id stands
+- **kind:** req
+- **depends:** UI-WA-20, UI-WA-24, UI-WA-26, UI-WA-27, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37
+
+For a state of `states`, every line that carries the screen id carries `<screen-id>/<state-name>` instead: `AXE - screen login/error <rule-id> <target>`, the three keyboard lines, `KEYBOARD-EMPTY - screen login/error` and the three dialog lines of UI-WA-33, UI-WA-35 and UI-WA-36, `SCREEN-FAILED - screen login/error status <n>`, `SCREEN-FAILED - screen login/error step <i>`, `SCREEN-FAILED - screen login/error setup`, the lines of `blocked-requests.txt` (UI-WA-24) and the lines of `walk-cut-off.txt` (UI-WA-26).
+The raw axe result of a screen without `states` is the file `axe/screens/<id>.json` in the artifact directory (`ui-web-a11y/`); that of a named state is `axe/screens/<id>/<state-name>.json`. A state that could not be checked has no such file.
+The unnamed state of an entry without `states` is written as the bare screen id, so every line of such an entry is exactly what it was before `states` existed.
+
+### UI-WA-33 — A screen state may name a `dialog`, a non-empty CSS selector that roots the keyboard walk in a modal dialog
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-19, UI-WA-20, UI-WA-27, UI-WA-35, UI-WA-36, UI-WA-37, UI-WEB-3
+
+`dialog` is an optional key of a `screens` entry besides those of UI-WA-17: a non-empty CSS selector on an object of `states` or on an entry without `states` (its one unnamed state). A value that is not a non-empty string, or the key on an entry that also has `states`, is a usage error: exit 2 with one message naming the key (UI-WEB-3).
+After the `setup` and the steps (UI-WA-19, UI-WA-20) the gate waits up to 10 s for a visible element that matches the selector; the first one is the dialog element. When none appears the state gets `DIALOG-MISSING - screen <id> <selector>`, the selector as in the config. A selector the browser rejects, or any browser failure while the dialog is looked for, is `SCREEN-FAILED - screen <id> dialog` instead, as for an invalid step selector; the page is not scanned.
+Neither passes: both skip the walk and the Escape check (UI-WA-35, UI-WA-36), so there is no keyboard line, `KEYBOARD-EMPTY` (UI-WA-37) included. After `DIALOG-MISSING` the axe scan still runs.
+
+### UI-WA-34 — The self-test also checks ten screens of the dialog checks and the empty walk, with exactly the expected findings
+- **kind:** req
+- **depends:** UI-WA-22, UI-WA-25, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37, UI-WA-38
+
+The layer holds, as text in the module of UI-WA-25, seven more pages that the self-test serves and opens as ten screens as UI-WA-22 says (the page of the correct modal also serves the two selector screens, and the empty page the `allowEmpty` one), each screen with its own state, and the expected findings are fixed in the self-test. A correct modal dialog gives none. A dialog that lets focus leave it, and one that opens without moving focus into it, give one `DIALOG-FOCUS-ESCAPED` each. A dialog Escape does not close gives `DIALOG-ESCAPE-NOT-CLOSED`; a `dialog` selector matching nothing gives `DIALOG-MISSING`, and one the browser rejects `SCREEN-FAILED` with `dialog`.
+A dialog whose start element has no focus ring gives `KEYBOARD-FOCUS-NOT-VISIBLE`; a dialog with no interactive element and focus on a container, and a screen with no interactive element, give `KEYBOARD-EMPTY` each; that screen with `allowEmpty: true` gives none. No other line may appear for these screens.
+
+### UI-WA-35 — With a `dialog` the keyboard walk is rooted in the dialog element: cycling inside it is its end
+- **kind:** req
+- **depends:** UI-WA-6, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-WA-33, UI-WA-36
+
+The root element of the walk of UI-WA-9 is the dialog element and not the page; the axe scan (UI-WA-6) still covers the whole document. The walk starts from the element focused after the steps, not from the document start, since opening a dialog moves focus into it; it counts its presses as UI-WA-9 says and ends when Tab lands on an element of the dialog already visited in this walk, which is the expected end of a modal and never a `KEYBOARD-TRAP` (UI-WA-11), or after 200 presses (UI-WA-26).
+The interactive elements of UI-WA-9 are those inside the dialog element only, so an element outside it is never a `KEYBOARD-UNREACHABLE` candidate (UI-WA-10). `KEYBOARD-UNREACHABLE` and `KEYBOARD-FOCUS-NOT-VISIBLE` inside the dialog are judged as UI-WA-10 says.
+The element focused at the start (by the application, not by Tab) counts as visited; its focus is judged for visibility only when Tab lands on it again and it is interactive, since script focus may show no ring.
+
+### UI-WA-36 — Focus outside the dialog is `DIALOG-FOCUS-ESCAPED`, and a dialog still visible after one Escape press is `DIALOG-ESCAPE-NOT-CLOSED`
+- **kind:** req
+- **depends:** UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-35
+
+When the focused element at the start of the walk of UI-WA-35, or the element a Tab press lands on, is outside the dialog element, `body` included (nothing focused), the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as in UI-WA-10. The rest of the dialog walk is skipped; the Escape check below still runs.
+After the walk of UI-WA-35, whatever ended it, the gate presses Escape once and waits for the page to settle as UI-WA-19 does. When the dialog element is still visible, the state gets `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element, written as in UI-WA-10. A dialog element that is detached or hidden is closed.
+
+### UI-WA-37 — A screen state whose walk reaches no element and whose root holds no interactive element is the finding `KEYBOARD-EMPTY`
+- **kind:** req
+- **depends:** UI-WA-2, UI-WA-9, UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-26, UI-WA-30, UI-WA-33, UI-WA-35, UI-WA-38
+
+The finding is `KEYBOARD-EMPTY - screen <id>`, with no target, once per state, and is sorted with all others (UI-WA-20). It is given when the walk of UI-WA-9 reaches no element and the root element holds no interactive element as UI-WA-9 defines them: the whole document, or the dialog element of a `dialog` (UI-WA-35). A root with an interactive element the walk does not reach is `KEYBOARD-UNREACHABLE` (UI-WA-10) and not empty.
+The element a dialog walk starts on (UI-WA-35) is not an element the walk reached: a dialog with no interactive element is empty even when a container holds focus, and one whose only interactive element holds focus is not.
+It is given for the states of `screens` only, never for a story state (UI-WA-2), whose element may have no tab stop by design. A state that could not be checked (UI-WA-19, UI-WA-30) or whose `dialog` is missing (UI-WA-33) is not walked and so not empty. `allowEmpty: true` (UI-WA-38) turns the finding off.
+
+### UI-WA-38 — The boolean `allowEmpty` on a screen state turns off `KEYBOARD-EMPTY`; any other value is a usage error
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-27, UI-WA-37, UI-WEB-3
+
+`allowEmpty` is optional, on an object of `states` or on an entry without `states`, where it means the one unnamed state. `true` makes the state give no `KEYBOARD-EMPTY` (UI-WA-37); `false` is the default and has the same meaning as an absent key.
+A value that is not a boolean, or the key on an entry that also has `states`, is a usage error: exit 2 with one message naming the key (UI-WEB-3), before any browser starts. The key has no effect on any other finding of the state.
+
+### UI-WA-39 — The consumer may give a command that prints the routes of the application, and the variable `UI_WEB_ROUTES` turns route coverage on
+- **kind:** req
+- **depends:** UI-WA-8, UI-WA-17, UI-WA-18, UI-WA-42, UI-WA-43, UI-WEB-33
+
+By the pattern of `UI_WEB_APP_START` (UI-WA-18), the variable `UI_WEB_ROUTES` is the whole shell command that prints the routes of the application; a consumer sets it in the project hook of each of the two a11y jobs. It has no default. The job runs it in the job's workspace after the install and before the start of the application.
+The standard output is the route list: one route per line, each starting with `/`; blank lines are ignored and any other line is malformed (UI-WA-42). The gate parses no router configuration of any framework: the command owns the list, including which routes are exempt, and a route it does not print is not checked.
+With the variable set and not empty, route coverage is on; unset or empty, it is off (UI-WA-43).
+
+### UI-WA-40 — A route matches a screen path or a state path when their segments are equal one to one, with `:name` matching any one non-empty segment
+- **kind:** req
+- **depends:** UI-WA-17, UI-WA-27, UI-WA-39
+
+A path and a route are split at `/` into segments. Before the split the query string (from the first `?`) is removed from both and a trailing `/` is dropped, so `/hero/` equals `/hero` and `/` has no segments. They match when they have the same number of segments and each pair is equal; a route segment of the form `:name` equals any one non-empty segment of the path, so the route `/hero/:id` matches `/hero/42` and `/hero/42/` but not `/hero` or `/hero/42/edit`. No other wildcard exists, and the match is case-sensitive.
+The paths matched are the `path` of every screen without `states` and, for every state of `states`, the effective path of the state: its own `path` (UI-WA-27) or, when it has none, the `path` of the screen. A screen whose states all have a `path` of their own does not match through its own `path`.
+
+### UI-WA-41 — A route that no screen or state matches is `ROUTE-NOT-COVERED`, and a screen or state path that no route matches is `SCREEN-NO-ROUTE`
+- **kind:** req
+- **depends:** UI-WA-7, UI-WA-20, UI-WA-32, UI-WA-39, UI-WA-40
+
+With route coverage on, each distinct printed route (UI-WA-39) that matches no path (UI-WA-40) is the finding `ROUTE-NOT-COVERED <route>`, the route as printed. Each screen without `states` and each state whose effective path matches no printed route is `SCREEN-NO-ROUTE - screen <id>[/<state-name>] <path>`: the state written as UI-WA-32 says, the path as the config gives it, with its query if any.
+The lines are sorted with all others by UI-WA-7 and the exit is 1. The check needs no browser and no started application, and its findings do not depend on whether a screen could be opened.
+
+### UI-WA-42 — A routes command that fails, prints no route or prints a malformed line fails the job, never a pass
+- **kind:** req
+- **depends:** UI-WA-8, UI-WA-39, UI-WA-41
+
+With route coverage on, the job exits 1, as for a failed run (UI-WA-8), with one message line to standard error, no OK line and no route finding, when the command exits with a status other than 0 (`ui-web-a11y: the routes command exited with status <n>`), when it prints no route, a blank output included (`ui-web-a11y: the routes command printed no route`), or when it prints a line that is neither blank nor starting with `/` (`ui-web-a11y: the routes command printed a line that is not a route: <line>`).
+The message comes before the application is started and before the scan. The variable has no config key, so it has no usage error of the exit 2 kind; a bad config keeps its exit 2.
+
+### UI-WA-43 — With the variable unset or empty route coverage is off, and the job says so in one output line and in a file of the artifact
+- **kind:** req
+- **depends:** UI-WA-5, UI-WA-39, UI-WA-4
+
+In a run that passes the early exit of UI-WA-4, with `UI_WEB_ROUTES` unset or empty, the job prints the line `ui-web-a11y: route coverage off (UI_WEB_ROUTES is unset or empty)` and writes the file `route-coverage.txt` in the artifact directory `ui-web-a11y/` (UI-WA-5) with the one line `off: UI_WEB_ROUTES is unset or empty`. The file is not written when coverage is on.
+Nothing else changes for a consumer who leaves the variable unset: no route is run, no route finding exists, and the run is what it was before route coverage existed. The early green exit prints its own line only, because that run checks nothing.
+
+### UI-WA-44 — With route coverage on and no screen listed, every route is `ROUTE-NOT-COVERED`, and the early green exit is not taken
+- **kind:** req
+- **depends:** UI-WA-4, UI-WA-5, UI-WA-17, UI-WA-18, UI-WA-39, UI-WA-41
+
+With route coverage on, the job does not end at UI-WA-4 although `select` finds no element and `screens` is empty: it installs, runs the routes command (UI-WA-39) and applies UI-WA-41, so every printed route is `ROUTE-NOT-COVERED` and the exit is 1. This is intended, since an application with routes and no listed screen has every route unchecked.
+The set of such a run counts as non-empty for the install (UI-WA-5), while the rules for the Storybook build (only with elements) and for the start of the application (only with screens) are unchanged.
+`UI_WEB_ROUTES` needs neither `UI_WEB_APP_START` nor `UI_WEB_APP_URL` (UI-WA-18): their exit 2 for an unset variable applies only with screens listed.

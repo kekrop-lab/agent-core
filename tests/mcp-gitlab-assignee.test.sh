@@ -98,6 +98,7 @@
 # running, before anything else — see tests/lib/mark-ran.sh for what this
 # writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -409,6 +410,7 @@ NODE_EOF
 # ===========================================================================
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const fs = require('fs');
 const path = require('path');
@@ -733,6 +735,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write('OK: config-present runner passed\n');
 }
 
@@ -756,6 +759,7 @@ NODE_EOF
 # ===========================================================================
 cat > "$RUNNER_ABSENT" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const fs = require('fs');
 const path = require('path');
@@ -827,6 +831,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write('OK: absent-config runner passed\n');
 }
 

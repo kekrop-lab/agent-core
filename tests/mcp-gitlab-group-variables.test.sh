@@ -44,6 +44,7 @@
 #   TOOL-MCPENF-11 — the second cross-project exception, on ancestor groups only
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -62,6 +63,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -487,6 +489,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-group-variables.test.sh cases passed (groupWrites boolean validation; default group = parent of projectPath and ancestor-only explicit groups; ' +
       'each tool refused with no request when the flag is off or the group is not an ancestor; list never carries a value; get returns the value and reports a hidden one unavailable; ' +

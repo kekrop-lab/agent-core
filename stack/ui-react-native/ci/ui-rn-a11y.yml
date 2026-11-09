@@ -8,7 +8,8 @@
 #      whole command of UI_RN_INSTALL), then the pinned Playwright, Storybook, react-native-web, @axe-core/playwright
 #      and axe-core of the table in .claude/stack/ui-react-native/README.md with the same tool, builds Storybook with
 #      UI_RN_STORYBOOK_BUILD (only when an element is selected), starts the web build of the application with
-#      UI_RN_APP_START and waits for UI_RN_APP_URL (only when screens are listed), runs `self-test` and then `scan`,
+#      UI_RN_APP_START and waits for UI_RN_APP_URL (only when screens are listed), runs the command UI_RN_ROUTES when it is
+#      set (route coverage: the early exit of 2. is then not taken), runs `self-test` and then `scan`,
 #      and stops the application.
 # Both are blocking (no allow_failure) and publish ui-rn-a11y/ (the element list and the raw axe result of each state)
 # as an artifact whether the job passes or fails. No emulator is involved.

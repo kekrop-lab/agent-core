@@ -85,3 +85,14 @@ What counts as a real install is SCR-14. Roles do not run a marked test locally:
 A real install is one command line, outside a trailing comment, that runs a `bootstrap.sh` of any path (`$BOOTSTRAP_SH`, `$BOOTSTRAP`, `$REPO_ROOT/bootstrap.sh`, `$ROOT/bootstrap.sh`, `./bootstrap.sh`, a bare `bootstrap.sh`) with `sh` or `bash` (by name or by absolute path such as `/bin/bash`, with or without options) and carries both `--target` and `--tag` and no `--dry-run`.
 A refusal or usage probe, a `--dry-run`, reading text out of `bootstrap.sh` and a stub `bootstrap.sh` in a fixture are not installs.
 It does NOT detect an install made through a shell function or wrapper defined elsewhere; such a test carries the marker by hand.
+
+### SCR-15 — A Node harness that a `tests/*.test.sh` runs and that stops before its own summary makes that test exit non-zero
+- **kind:** req
+
+Applies to every Node harness a `tests/*.test.sh` runs: a standalone `tests/lib/*-cases.cjs` file, a heredoc, a `node -e` string or a generated module. A module that only another file loads has no summary of its own and is covered by the file that loads it. The harness counts as failed from its start and counts as passed only once it has reached its own summary, and a deliberate skip line (a prerequisite such as Playwright or eslint is absent) counts as that summary. Stopping before the summary covers two cases: an await on a promise that never settles while nothing else holds the event loop, and an early natural exit with the remaining checks never run. In both the `.test.sh` ends non-zero, never 0.
+
+### SCR-16 — A CI test group whose `tests/*.test.sh` is red because its Node harness stopped before its summary is red too
+- **kind:** req
+- **depends:** SCR-15
+
+Consequently, when a `tests/*.test.sh` ends non-zero because its Node harness stopped before its own summary (SCR-15), the CI group that runs that test through `scripts/ci-run-test-group.sh` is red too and does not print its `OK: test group` line. The requirement holds for the whole class of harnesses and every shape, not for one file, and does not depend on the group runner reading anything but the exit status.

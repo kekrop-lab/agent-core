@@ -21,6 +21,7 @@
 #      state=opened (the validation does not reject valid words).
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
 
@@ -39,6 +40,7 @@ RUNNER="$WORK_DIR/run.cjs"
 
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
+const caseGuard = require(process.env.CASE_GUARD);
 
 const http = require('http');
 const fs = require('fs');
@@ -135,6 +137,7 @@ async function main() {
     process.stderr.write('\nERROR: ' + failures.length + ' case(s) failed\n');
     process.exit(1);
   }
+  caseGuard.reached();
   console.log(
     'OK: all mcp-gitlab-work-item-list-state.test.sh cases passed (work_item_list refuses an invalid state ' +
       'on both paths before any request, naming the state and the allowed values, and still passes "opened" through (#804))',

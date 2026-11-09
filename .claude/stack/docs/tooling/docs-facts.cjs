@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.22.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test
@@ -846,6 +846,56 @@ function loadBaseline(root, cfg) {
   return { path: rel, entries: r.entries, exists: true };
 }
 
+// With stack/ui selected, the design and palette directories hold the files of a design Task, which a fact never
+// lists as assets (stack/ui/design.md#routing): the doc-first gate treats an asset as a fact file, so a Designer's own
+// commit would be refused. Mirrors the Designer write-boundary hook's reading of its two configs, so a config
+// that hook refuses is refused here too. Returns {dirs} (lower-cased, '/'-separated), {error} or null (rule off).
+const UI_LAYER = 'stack/ui';
+const UI_DESIGN_CONFIG = '.claude/ui-design.json';
+const UI_LINKAGE_CONFIG = '.claude/ui-linkage.json';
+const UI_DESIGN_KEYS = ['styleLayer', 'designDir'];
+function uiRel(file, key, value) {
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${file}: "${key}" must be a non-empty string path`);
+  if (value.includes('\\')) throw new Error(`${file}: "${key}" ("${value}") must use "/" separators`);
+  const n = path.posix.normalize(value).replace(/\/+$/, '');
+  if (n === '' || n === '.' || n === '..' || n.startsWith('/') || n.startsWith('../') || /^[A-Za-z]:/.test(n)) {
+    throw new Error(`${file}: "${key}" ("${value}") must be a repo-relative path below the repository root`);
+  }
+  return n;
+}
+function uiReadJson(root, rel) {
+  const file = path.join(root, rel);
+  if (!fs.existsSync(file)) return {};
+  let doc;
+  try { doc = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${rel}: unreadable (${e.message})`); }
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw new Error(`${rel}: the top level must be a JSON object`);
+  return doc;
+}
+function uiDesignDirs(root) {
+  let layers = null;
+  try {
+    const m = /^# layers:(.*)$/m.exec(fs.readFileSync(path.join(root, '.claude', 'instructions.yml'), 'utf8'));
+    if (m) layers = m[1].split(',').map((x) => x.trim());
+  } catch (_) { /* no manifest: not selected */ }
+  if (!layers || !layers.includes(UI_LAYER)) return null;
+  try {
+    const design = uiReadJson(root, UI_DESIGN_CONFIG);
+    for (const k of Object.keys(design)) {
+      if (!UI_DESIGN_KEYS.includes(k)) throw new Error(`${UI_DESIGN_CONFIG}: unknown key "${k}" (allowed: ${UI_DESIGN_KEYS.join(', ')})`);
+    }
+    if (design.styleLayer !== undefined) {
+      if (!Array.isArray(design.styleLayer)) throw new Error(`${UI_DESIGN_CONFIG}: "styleLayer" must be an array of repo-relative paths`);
+      design.styleLayer.forEach((p) => uiRel(UI_DESIGN_CONFIG, 'styleLayer', p));
+    }
+    const designDir = design.designDir === undefined ? 'design' : uiRel(UI_DESIGN_CONFIG, 'designDir', design.designDir);
+    const linkage = uiReadJson(root, UI_LINKAGE_CONFIG);
+    const palette = linkage.palette === undefined ? 'design/palette' : uiRel(UI_LINKAGE_CONFIG, 'palette', linkage.palette);
+    return { dirs: [designDir, palette].map((d) => d.toLowerCase()) };
+  } catch (e) {
+    return { error: e.message };
+  }
+}
+
 function buildModel(root, cfg) {
   const errors = []; // {loc, msg, cls}
   const addErr = (file, line, msg, cls) => errors.push({ loc: loc(file, line), msg, cls });
@@ -972,11 +1022,19 @@ function buildModel(root, cfg) {
   const docSetForAssets = new Set(docFiles);
   const assetPaths = new Set();
   const hashCache = new Map();
+  const uiDirs = uiDesignDirs(root);
+  if (uiDirs && uiDirs.error) addErr('.claude', null, `stack/ui is selected but its configuration is refused: ${uiDirs.error}`, 'design-asset');
   for (const fact of factList) {
     fact.assetHashes = {};
     for (const a of fact.assets) {
       if (a.type !== 'path') continue;
       assetPaths.add(a.ref);
+      if (uiDirs && uiDirs.dirs) {
+        const low = a.ref.toLowerCase();
+        if (uiDirs.dirs.some((d) => low === d || low.startsWith(d + '/'))) {
+          addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} lies in the design or palette directory of stack/ui, whose files a fact never lists as assets; fix: remove ${a.ref} from the assets of ${fact.id}`, 'design-asset');
+        }
+      }
       const where = (msg) => addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} ${msg}`, 'asset');
       // Requirements check: the stamp of a requirement covers its assets, and the package is written by one role,
       // so a repo-file asset outside the package could not be changed without a second role.
