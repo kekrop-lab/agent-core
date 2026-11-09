@@ -6,7 +6,7 @@ Nine conventions for an Angular web frontend. Each is one section with a stable 
 ## The palette apart
 
 Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
-The helpers of a group are the non-element code of that group alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element.
+The helpers of a group are the non-element code of that group alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element. The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.
 
 <!-- id: unit-folder -->
 ## A folder per unit

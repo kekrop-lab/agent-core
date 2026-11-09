@@ -134,6 +134,7 @@ assert_has "UI-ANG-7 B1 nothing else lives in src/ui/" "$(section_body palette)"
 assert_has "UI-ANG-7 B1 the one exception is the helpers of a group" "$(section_body palette)" 'with one exception: the helpers of a group.'
 assert_has "UI-ANG-7 B1 the helpers live in src/ui/<group>/_support/ and nowhere else" "$(section_body palette)" 'They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element.'
 assert_has "UI-ANG-7 B1 the helpers are non-element code of that group alone" "$(section_body palette)" 'are the non-element code of that group alone'
+assert_has "UI-ANG-51 B1 the angular-structure job reports a non-element folder under the rule palette" "$(section_body palette)" 'The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.'
 assert_has "UI-ANG-8 B2 a folder per unit" "$(section_body unit-folder)" 'Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`'
 assert_has "UI-ANG-8 B2 a story file is required for a palette element only" "$(section_body unit-folder)" 'A palette element also has `<name>.stories.ts`, required for a palette element only;'
 assert_has "UI-ANG-8 B2 a feature component, a directive and a pipe have no story" "$(section_body unit-folder)" 'a feature component, a directive and a pipe have no story. Tests sit next to the unit.'
@@ -203,7 +204,7 @@ for r in coder reviewer; do
   assert_eq "UI-ANG-50 the $r has exactly one row naming the job angular-structure" "1" "$(printf '%s\n' "$INDEX" | grep -c "^| $r | structure.md | on-demand: .*angular-structure" || true)"
   ROW3="$(row $r 3)"
   assert_has "UI-ANG-50 the third $r row names the job being red" "$ROW3" "when the CI job \`angular-structure\` is red"
-  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
+  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
     assert_has "UI-ANG-50 the third $r row maps the rule ${pair%%:*}" "$ROW3" "\`${pair%%:*}\`"
     assert_has "UI-ANG-50 the third $r row names ${pair#*:}" "$ROW3" "${pair#*:}"
   done

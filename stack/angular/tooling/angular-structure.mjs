@@ -1,4 +1,4 @@
-// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-48): checks the source directory of a project against
+// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51): checks the source directory of a project against
 // structure.md and the inline-disable ban of invariants.md#linter that the ESLint config cannot check (UI-ANG-33).
 //
 //   node angular-structure.mjs <src-dir>
@@ -393,6 +393,15 @@ function check(root) {
     } else if (parts[0] !== 'pages' && parts[0] !== 'components') {
       add(rel, undefined, 'feature-layout', 'component outside pages/ and components/');
     }
+  }
+
+  // palette (UI-ANG-51): a folder directly under a group folder holds a component file or lives in `_support/`.
+  // Same component test as feature-layout, so a spec or a story carrying the decorator text does not count.
+  const componentDirs = new Set(components.map(dirOf));
+  for (const dir of dirs) {
+    // a `_support` directly in ui/ is no group, so nothing below it is a palette folder
+    if (!/^ui\/(?!_support\/)[^/]+\/[^/]+$/.test(dir) || nameOf(dir) === '_support') continue;
+    if (!componentDirs.has(dir)) add(dir, undefined, 'palette', 'folder holds no palette element; non-element helpers belong in _support/');
   }
 
   // description (UI-ANG-46)

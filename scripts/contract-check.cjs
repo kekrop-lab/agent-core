@@ -4741,6 +4741,23 @@ const MR_DISCUSSIONS_DISCOVERY_WINDOW = 20;
 // point must never emit (see standsFor on the entry below).
 const JOB_DISCOVERY_WINDOW = 20;
 
+// Task #1035 — the one MR discovery query the MR contract points share. A bare
+// `GET .../merge_requests?per_page=1` returns the most recently CREATED MR of
+// any state, and in this project a Draft MR opens at dispatch time, before its
+// first commit: head == base, so GitLab answers `changes_count: null` and the
+// shape check fails on a legitimate transient object (v2.24.0 tag pipeline).
+// Same race #292 fixed for rest-mr-discussions, same fix: only MERGED MRs
+// (never a draft/opened one, however new), newest-updated first. A merged MR
+// always carries a diff, so every field the shape check requires is present.
+async function discoverMergedMergeRequests(host, token, project) {
+  const found = await restGet(
+    host, token,
+    `/projects/${encodeURIComponent(project)}/merge_requests` +
+      `?state=merged&order_by=updated_at&sort=desc&per_page=${MR_DISCUSSIONS_DISCOVERY_WINDOW}`,
+  );
+  return Array.isArray(found) ? found : [];
+}
+
 function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrackingSource) {
   const TIME_TRACKING_QUERY = extractBacktickConst(timeTrackingSource, 'TIME_TRACKING_QUERY');
   const WORK_ITEM_TYPE_IDS_QUERY = extractBacktickConst(workItemsSource, 'WORK_ITEM_TYPE_IDS_QUERY');
@@ -4876,23 +4893,56 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
         'CORRECTED (rework #289 r3, line 520): the LIST response itself — which mr-list.cjs actually reads ' +
         '(iid/title/state/draft/source_branch/target_branch/web_url) — used to be fetched ONLY to discover an ' +
         'iid, never run through any assertion function at all. This contract point now ALSO checks the LIST ' +
-        'entry directly, via violationsForRestMergeRequestListEntry, alongside the single-GET check below.',
+        'entry directly, via violationsForRestMergeRequestListEntry, alongside the single-GET check below. ' +
+        'DISCOVERY (Task #1035): the MR is the newest-updated MERGED one (discoverMergedMergeRequests), never the ' +
+        'newest-created MR of any state. A Draft MR opened at dispatch time has head == base, so GitLab returns ' +
+        '`changes_count: null` for it and the shape check failed on a legitimate transient object (the v2.24.0 tag ' +
+        'pipeline). changes_count is null for ANY empty diff, so the walk takes the first merged candidate whose single-GET diff_refs differ (head != base), never one picked by a non-null changes_count; `changes_count` stays required on the chosen MR, unweakened. No SKIP ' +
+        'path: an empty merged list is a FAIL, same reasoning as rest-mr-discussions.',
       run: async (host, token, project) => {
-        const mrs = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests?per_page=1`);
-        if (!Array.isArray(mrs) || mrs.length === 0) {
-          return { evidence: null, violations: ['rest-merge-request: SKIPPED — project has no merge requests to discover an iid from'] };
+        const mrs = await discoverMergedMergeRequests(host, token, project);
+        if (mrs.length === 0) {
+          // No SKIP path, same reasoning as rest-mr-discussions: a project that reached a release checkpoint
+          // has merged MRs by construction, so an empty answer means the discovery query is broken.
+          return {
+            evidence: null,
+            violations: [
+              'rest-merge-request: FAILED — the state=merged discovery query returned zero merge requests; this ' +
+                'project has merged MRs by construction, so the query itself is broken (this contract point never SKIPs).',
+            ],
+          };
         }
-        const listViolations = violationsForRestMergeRequestListEntry(mrs[0]);
-        const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests/${mrs[0].iid}`);
-        const singleViolations = violationsForRestMergeRequest(body);
-        return { evidence: { list: mrs[0], single: body }, violations: [...listViolations, ...singleViolations] };
+        // GitLab sends changes_count null for ANY empty diff, a merged MR whose changes already sit in the
+        // target included. Pick the first candidate whose single-GET shows a non-empty diff by diff_refs
+        // (head != base) — never by "changes_count is non-null", which would hide a real regression where
+        // GitLab stops sending changes_count on a normal MR. The chosen MR then goes through both checks unchanged.
+        for (const mr of mrs) {
+          // eslint-disable-next-line no-await-in-loop -- bounded discovery walk, stops at the first non-empty-diff MR.
+          const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests/${mr.iid}`);
+          const refs = body && body.diff_refs;
+          if (refs && typeof refs === 'object' && refs.base_sha && refs.head_sha && refs.base_sha !== refs.head_sha) {
+            const listViolations = violationsForRestMergeRequestListEntry(mr);
+            const singleViolations = violationsForRestMergeRequest(body);
+            return { evidence: { list: mr, single: body }, violations: [...listViolations, ...singleViolations] };
+          }
+        }
+        return {
+          evidence: null,
+          violations: [
+            `rest-merge-request: FAILED — none of the ${mrs.length} most-recently-updated MERGED merge requests ` +
+              'has a non-empty diff (diff_refs.head_sha differs from base_sha) to check the shape against; this ' +
+              'contract point never SKIPs.',
+          ],
+        };
       },
     },
     {
       // agent-core Task #630 (child of Issue #628) — the live counterpart to
       // #629's own now-retired scripts/mergeability-check-probe.cjs. Reuses
-      // that MR discovery walk (rest-merge-request, above) rather than a
-      // second one, and reads the query text off
+      // the original bare newest-MR discovery (rest-merge-request, above, now
+      // discovers merged MRs instead; this point keeps the bare one because
+      // mergeabilityChecks is computed for an open MR, a draft included, and a
+      // merged MR may carry none, which would blind the status vocabulary), and reads the query text off
       // tools/lib/mergeability-checks.cjs's own MERGEABILITY_CHECKS_QUERY
       // (mergeabilityChecksSource, via extractBacktickConst) — never a
       // second, hand-typed copy of the same live GraphQL query.
@@ -5870,4 +5920,6 @@ module.exports = {
   violationsForSubagentUsage,
   findLocalSubagentUsageSample,
   extractBacktickConst,
+  discoverMergedMergeRequests,
+  buildContractPoints,
 };

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.0 — do not edit here; open a task in agent-core
 /*
  * powershell-guard - what the six PreToolUse shell guards that also cover the
  * PowerShell tool share (#903, parent #897): git-bans-guard,

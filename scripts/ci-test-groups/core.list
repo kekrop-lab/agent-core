@@ -59,6 +59,7 @@ sh tests/check-tests-wired.test.sh
 sh tests/check-contract-coverage.test.sh
 sh tests/post-mr-note.test.sh
 bash tests/repo-scripts.test.sh
+bash tests/contract-check-mr-discovery.test.sh
 sh tests/check-ci-params-drift.test.sh
 sh tests/check-script-api-facts-drift.test.sh
 sh tests/check-mcp-coverage-matrix-drift.test.sh

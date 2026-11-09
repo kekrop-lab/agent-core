@@ -125,6 +125,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `palette-size` | a folder at or below `src/ui/` holds more than 5 files; `_support/` is outside the count |
 | `feature-index` | a folder directly in `src/features/` has no `index.ts` |
 | `feature-layout` | a feature component sits outside `pages/` and `components/`, or directly in `pages/` |
+| `palette` | a folder directly in a `src/ui/<group>/`, other than `_support/`, holds no component file |
 | `description` | an exported component class is not preceded by a non-empty `/** */` comment |
 | `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |

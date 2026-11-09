@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Oracle for the structure checker of `stack/angular` (agent-core Task #1009; facts UI-ANG-42 to UI-ANG-48; the
+# Oracle for the structure checker of `stack/angular` (agent-core Task #1009; facts UI-ANG-42 to UI-ANG-51; the
 # edited facts UI-ANG-9, UI-ANG-26, UI-ANG-33, UI-ANG-36).
 #
 #   A — one clean tree exits 0 and prints the OK line alone; it holds the borderline cases of every rule that must NOT
@@ -69,9 +69,13 @@ EOF
   # the helper subfolder is outside the count, whatever it holds and however deep
   mkdir -p src/ui/inputs/_support/deep
   for i in 1 2 3 4 5 6 7; do : > "src/ui/inputs/_support/s$i.txt"; : > "src/ui/inputs/_support/deep/d$i.txt"; done
-  # a directive and a pipe: a folder and a test each, no story, no description
+  # a second group with a component (a palette folder needs one), and a directive and a pipe: a folder and a test
+  # each, no story, no description
   put src/ui/layout/gap/gap.ts <<'EOF'
-@Directive({ selector: '[dsGap]' })
+/**
+ * A gap. Input: size.
+ */
+@Component({ selector: 'ds-gap', template: '' })
 export class Gap {}
 EOF
   put src/ui/layout/gap/gap.spec.ts <<'EOF'
@@ -252,6 +256,74 @@ mv src/features/orders/pages/list/list.spec.ts src/features/orders/pages/list.sp
 rm -rf src/features/orders/pages/list
 expect_one "UI-ANG-45 feature-layout: a component directly in pages/" "src/features/orders/pages/list.ts" feature-layout "component directly in pages/, not in its own folder"
 
+# palette (UI-ANG-51)
+PALETTE_MSG="folder holds no palette element; non-element helpers belong in _support/"
+new_case
+put src/ui/kit/some-helper/some-helper.ts <<'EOF'
+export const helper = 1;
+EOF
+expect_one "UI-ANG-51 palette: a helper folder outside _support/" "src/ui/kit/some-helper" palette "$PALETTE_MSG"
+
+new_case
+put src/ui/kit/_support/some-helper/some-helper.ts <<'EOF'
+export const helper = 1;
+EOF
+put src/ui/kit/_support/some-helper.ts <<'EOF'
+export const helper = 1;
+EOF
+run
+assert_eq "UI-ANG-51 palette: the same helper folder under _support/ exits 0" "0" "$RC"
+assert_eq "UI-ANG-51 palette: the same helper folder under _support/ is clean" "angular-structure: OK" "$OUT"
+
+new_case
+put src/ui/kit/chip/chip.ts <<'EOF'
+/**
+ * A chip.
+ */
+@Component({ selector: 'ds-chip', template: '' })
+export class Chip {}
+EOF
+put src/ui/kit/chip/chip.spec.ts <<'EOF'
+describe('chip', () => {});
+EOF
+put src/ui/kit/chip/parts/part.ts <<'EOF'
+export const part = 1;
+EOF
+run
+assert_eq "UI-ANG-51 palette: an element folder with a component file, and a folder nested below it, exit 0" "0" "$RC"
+assert_eq "UI-ANG-51 palette: an element folder is clean" "angular-structure: OK" "$OUT"
+
+new_case
+put src/ui/_support/foo/foo.ts <<'EOF'
+export const foo = 1;
+EOF
+run
+assert_eq "UI-ANG-51 palette: a _support directly in ui/ is no group, nothing below it is reported" "angular-structure: OK" "$OUT"
+
+# several groups, mixed folders: only the helper folders are reported, sorted by path, counted in the summary; a file
+# lying directly in a group and a spec holding a host component do not make a folder an element
+new_case
+put src/ui/kit/some-helper/some-helper.ts <<'EOF'
+export const helper = 1;
+EOF
+put src/ui/kit/_support/x/x.ts <<'EOF'
+export const x = 1;
+EOF
+put src/ui/inputs/id-gen/id-gen.ts <<'EOF'
+export const id = 1;
+EOF
+put src/ui/layout/host-only/host-only.spec.ts <<'EOF'
+@Component({ selector: 'host', template: '' })
+class Host {}
+EOF
+: > src/ui/layout/loose.txt
+run
+assert_eq "UI-ANG-51 palette: several groups exit 1" "1" "$RC"
+assert_eq "UI-ANG-51 UI-ANG-43 palette: the helper folders of every group, sorted, and counted" "src/ui/inputs/id-gen: [angular-structure/palette] $PALETTE_MSG
+src/ui/kit/some-helper: [angular-structure/palette] $PALETTE_MSG
+src/ui/layout/host-only: [angular-structure/palette] $PALETTE_MSG
+angular-structure: 3 findings" "$OUT"
+
 row_ts() { # row_ts <text before the decorator> [<extra metadata line>]: the row component with that prefix
   {
     printf '%s\n' "$1"
@@ -385,4 +457,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT case(s)" >&2
   exit 1
 fi
-echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its nine rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"
+echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its ten rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"

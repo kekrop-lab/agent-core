@@ -7004,7 +7004,7 @@
         "UI-ANG-35": "1eb3c3f3d78d6599",
         "UI-ANG-36": "de7b0a5b9b911ee0",
         "UI-ANG-42": "2dedf5431540b33a",
-        "UI-ANG-43": "83bfb948b06b900f",
+        "UI-ANG-43": "262e2e1fa0eba7ce",
         "UI-ANG-44": "b18d7ffc623d0c45",
         "UI-ANG-45": "d5554013a9e4d13c",
         "UI-ANG-46": "2d5220af2ed188fd",
@@ -7180,13 +7180,13 @@
       "depends": {
         "UI-ANG-42": "2dedf5431540b33a"
       },
-      "fingerprint": "83bfb948b06b900f",
+      "fingerprint": "262e2e1fa0eba7ce",
       "kind": "req"
     },
     "UI-ANG-44": {
       "depends": {
         "UI-ANG-10": "66e1b4f6b0341e50",
-        "UI-ANG-43": "83bfb948b06b900f",
+        "UI-ANG-43": "262e2e1fa0eba7ce",
         "UI-ANG-8": "98f364b92be1607f"
       },
       "fingerprint": "b18d7ffc623d0c45",
@@ -7195,7 +7195,7 @@
     "UI-ANG-45": {
       "depends": {
         "UI-ANG-10": "66e1b4f6b0341e50",
-        "UI-ANG-43": "83bfb948b06b900f",
+        "UI-ANG-43": "262e2e1fa0eba7ce",
         "UI-ANG-44": "b18d7ffc623d0c45",
         "UI-ANG-9": "06869ed911338ef7"
       },
@@ -7205,7 +7205,7 @@
     "UI-ANG-46": {
       "depends": {
         "UI-ANG-14": "213858bfadba4f8a",
-        "UI-ANG-43": "83bfb948b06b900f"
+        "UI-ANG-43": "262e2e1fa0eba7ce"
       },
       "fingerprint": "2d5220af2ed188fd",
       "kind": "req"
@@ -7213,7 +7213,7 @@
     "UI-ANG-47": {
       "depends": {
         "UI-ANG-25": "bdc3c4802196d71c",
-        "UI-ANG-43": "83bfb948b06b900f"
+        "UI-ANG-43": "262e2e1fa0eba7ce"
       },
       "fingerprint": "772a574b5c0f2bd4",
       "kind": "req"
@@ -7222,7 +7222,7 @@
       "depends": {
         "UI-ANG-33": "1fee6a0a93725270",
         "UI-ANG-34": "10b086e4ce9ee031",
-        "UI-ANG-43": "83bfb948b06b900f"
+        "UI-ANG-43": "262e2e1fa0eba7ce"
       },
       "fingerprint": "54b205d4ef89a1e1",
       "kind": "req"
@@ -7255,10 +7255,20 @@
       "depends": {
         "UI-ANG-17": "292849b8d6cb118c",
         "UI-ANG-4": "50d2f32ad95d4cd1",
-        "UI-ANG-43": "83bfb948b06b900f",
+        "UI-ANG-43": "262e2e1fa0eba7ce",
         "UI-ANG-49": "1b284e197bf9de10"
       },
-      "fingerprint": "67d6fbaee2509dd7",
+      "fingerprint": "14ea8c7cf2575f7b",
+      "kind": "req"
+    },
+    "UI-ANG-51": {
+      "depends": {
+        "UI-ANG-43": "262e2e1fa0eba7ce",
+        "UI-ANG-44": "b18d7ffc623d0c45",
+        "UI-ANG-45": "d5554013a9e4d13c",
+        "UI-ANG-7": "a777a8ae8b4001ac"
+      },
+      "fingerprint": "e317a292af791773",
       "kind": "req"
     },
     "UI-ANG-6": {
@@ -12535,6 +12545,9 @@
     "tests/commit-message-file-advice.test.sh": {
       "TOOL-HOOKS-4": "c1d8382d5d3b4769"
     },
+    "tests/contract-check-mr-discovery.test.sh": {
+      "SCR-10": "8552e41224d4b65d"
+    },
     "tests/dispatch-guard.test.sh": {
       "MCP-LIVE-1": "0ce2079606c1c1b9",
       "MCP-LIVE-3": "18f404dc2b0447ff",
@@ -14310,7 +14323,8 @@
       "UI-ANG-42": "2dedf5431540b33a",
       "UI-ANG-49": "1b284e197bf9de10",
       "UI-ANG-5": "675f41bdb919a1f4",
-      "UI-ANG-50": "67d6fbaee2509dd7",
+      "UI-ANG-50": "14ea8c7cf2575f7b",
+      "UI-ANG-51": "e317a292af791773",
       "UI-ANG-6": "5fd0f9cfad83ef2c",
       "UI-ANG-7": "a777a8ae8b4001ac",
       "UI-ANG-8": "98f364b92be1607f",
@@ -14325,12 +14339,13 @@
       "UI-ANG-33": "1fee6a0a93725270",
       "UI-ANG-36": "de7b0a5b9b911ee0",
       "UI-ANG-42": "2dedf5431540b33a",
-      "UI-ANG-43": "83bfb948b06b900f",
+      "UI-ANG-43": "262e2e1fa0eba7ce",
       "UI-ANG-44": "b18d7ffc623d0c45",
       "UI-ANG-45": "d5554013a9e4d13c",
       "UI-ANG-46": "2d5220af2ed188fd",
       "UI-ANG-47": "772a574b5c0f2bd4",
       "UI-ANG-48": "54b205d4ef89a1e1",
+      "UI-ANG-51": "e317a292af791773",
       "UI-ANG-9": "06869ed911338ef7"
     },
     "tests/ui-design-review.test.sh": {

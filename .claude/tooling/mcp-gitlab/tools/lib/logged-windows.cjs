@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.23.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/logged-windows.cjs — `markLoggedWindowsAndPersist` (agent-core
  * Task #610). The Architect-side half of "the role writes its own time, the
