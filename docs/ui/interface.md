@@ -9,7 +9,7 @@ The principles hold for the web and for React Native alike, so the file names no
 - **kind:** req
 - **depends:** UI-IFC-1
 
-An interaction never shifts the layout: a change of state or locale, an appearing message or an appearing indicator changes no element's width and moves no container. Space for what can appear is reserved in advance.
+An interaction never shifts the layout: a change of state or locale, an appearing message or an appearing indicator changes no element's width and moves no container. Space for what can appear is reserved in advance. A message that appears about an element takes the place of the text already shown for that element and adds no space beside or below it. Each element has one reserved slot, sized for the longest single thing it can show, never for the sum of the things it can show; messages are written to fit the slot, and the slot does not grow to fit them.
 The screens of one flow share one frame: the same width and the same anchor on the page, in every locale.
 
 ### UI-IFC-3 — A2 Waiting: a fast action shows no indicator, a slow one shows the agreed indicator after a short delay and keeps it visible once shown
@@ -49,7 +49,7 @@ Where a task has a commonly accepted current solution, it is used rather than an
 - **kind:** req
 - **depends:** UI-IFC-1
 
-Room: generous spacing on one spacing scale, no crowded screen. Typography: one or two typefaces, hierarchy by size and weight. Colour: a neutral base and one accent, the accent for the primary action.
+Room: one spacing scale, neither crowded nor sparse; the density is the project's choice, recorded in the Designer's project patterns and in the project's spacing tokens. Typography: one or two typefaces, hierarchy by size and weight. Colour: a neutral base and one accent, the accent for the primary action.
 One primary action per screen stands out; the rest are secondary. Soft depth: thin shadows and borders, one set of corner radii. Icons come from one set and are of one weight.
 An empty state tells the user what to do. Each palette of the project (light, dark) looks finished, not recoloured.
 
@@ -89,7 +89,7 @@ No delay, duration or size appears in the principles: such values are decided in
 - **kind:** req
 - **depends:** UI-IFC-2, UI-IFC-11, UI-IFC-12
 
-`stack/ui/index.md` has a row for `reviewer` naming `interface.md`, read when the diff implements a screen or the interaction behaviour of a component. It names `interface.md#a1-stability`, which is binding in a code merge request as it is in a design merge request (UI-IFC-11): the Reviewer checks that an interaction in the diff shifts no layout and that space for what can appear is reserved.
+`stack/ui/index.md` has a row for `reviewer` naming `interface.md`, read when the diff implements a screen or the interaction behaviour of a component. It names `interface.md#a1-stability`, which is binding in a code merge request as it is in a design merge request (UI-IFC-11): the Reviewer checks that an interaction in the diff shifts no layout and that space for what can appear is reserved: a message takes the place of the text already shown for its element, each element has one slot sized for the longest single thing it can show, and messages are written to fit it.
 A2 to A8 stay orientation and raise no finding (UI-IFC-12). The row's `when` is non-empty.
 
 ### UI-IFC-15 — The `qa` reads `interface.md` when verifying the behaviour of an interface, and measures A1 in every state and locale

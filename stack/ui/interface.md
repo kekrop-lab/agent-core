@@ -5,7 +5,7 @@ Eight principles for the interface of a project, stack-neutral, so they hold for
 <!-- id: a1-stability -->
 ## A1. Stability (binding)
 
-An interaction never shifts the layout: a change of state or locale, an appearing message or an appearing indicator changes no element's width and moves no container. Space for what can appear is reserved in advance.
+An interaction never shifts the layout: a change of state or locale, an appearing message or an appearing indicator changes no element's width and moves no container. Space for what can appear is reserved in advance. A message that appears about an element takes the place of the text already shown for that element and adds no space beside or below it. Each element has one reserved slot, sized for the longest single thing it can show, never for the sum of the things it can show; messages are written to fit the slot, and the slot does not grow to fit them.
 The screens of one flow share one frame: the same width and the same anchor on the page, in every locale.
 
 <!-- id: a2-waiting -->
@@ -39,7 +39,7 @@ Where a task has a commonly accepted current solution, it is used rather than an
 <!-- id: a7-beautiful-and-current -->
 ## A7. Beautiful and current (orientation)
 
-* Room: generous spacing on one spacing scale, no crowded screen.
+* Room: one spacing scale, neither crowded nor sparse; the density is the project's choice, recorded in the Designer's project patterns and in the project's spacing tokens.
 * Typography: one or two typefaces, hierarchy by size and weight.
 * Colour: a neutral base and one accent, the accent for the primary action.
 * One primary action per screen stands out; the rest are secondary.

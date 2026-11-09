@@ -50,6 +50,9 @@ N_ANCHORS="$(grep -c '^<!-- id: ' "$IFC" || true)"
 # UI-IFC-2..9: the agreed wording of each principle
 assert_has "UI-IFC-2" "$IFC" "changes no element's width and moves no container"
 assert_has "UI-IFC-2" "$IFC" "Space for what can appear is reserved in advance."
+assert_has "UI-IFC-2" "$IFC" "takes the place of the text already shown for that element and adds no space beside or below it."
+assert_has "UI-IFC-2" "$IFC" "Each element has one reserved slot, sized for the longest single thing it can show, never for the sum of the things it can show;"
+assert_has "UI-IFC-2" "$IFC" "messages are written to fit the slot, and the slot does not grow to fit them."
 assert_has "UI-IFC-2" "$IFC" "the same width and the same anchor on the page, in every locale"
 assert_has "UI-IFC-3" "$IFC" "A fast action completes with no intermediate indicator."
 assert_has "UI-IFC-3" "$IFC" "so it never flickers"
@@ -59,6 +62,8 @@ assert_has "UI-IFC-5" "$IFC" "no default browser margins, no empty strips, no sy
 assert_has "UI-IFC-6" "$IFC" "it does not decorate"
 assert_has "UI-IFC-6" "$IFC" "reduce-motion setting on, animation is off"
 assert_has "UI-IFC-7" "$IFC" "commonly accepted current solution"
+assert_has "UI-IFC-8" "$IFC" "Room: one spacing scale, neither crowded nor sparse; the density is the project's choice, recorded in the Designer's project patterns and in the project's spacing tokens."
+assert_lacks_re "UI-IFC-8 generous" "$IFC" 'generous'
 assert_has "UI-IFC-8" "$IFC" "one or two typefaces"
 assert_has "UI-IFC-8" "$IFC" "the accent for the primary action"
 assert_has "UI-IFC-8" "$IFC" "An empty state tells the user what to do."
@@ -82,6 +87,12 @@ N_A1="$(printf '%s\n' "$REVIEW" | grep -c 'interface\.md#a1-stability' || true)"
 [ "$N_A1" = "1" ] || fail "UI-IFC-11 expected one A1 item in review-diff, found $N_A1"
 printf '%s\n' "$REVIEW" | grep -E 'interface\.md#a1-stability' | grep -q 'every state, every locale and every breakpoint' \
   || fail "UI-IFC-11 the A1 item does not span every state, locale and breakpoint"
+printf '%s\n' "$REVIEW" | grep -E 'interface\.md#a1-stability' | grep -qF 'takes the place of the text already shown for that element' \
+  || fail "UI-IFC-2 the A1 review item does not carry the take-the-place clause"
+printf '%s\n' "$REVIEW" | grep -E 'interface\.md#a1-stability' | grep -qF 'each element has one reserved slot, sized for the longest single thing it can show, never for the sum of the things it can show' \
+  || fail "UI-IFC-2 the A1 review item does not carry the one-slot-per-element clause"
+printf '%s\n' "$REVIEW" | grep -E 'interface\.md#a1-stability' | grep -qF 'messages are written to fit the slot, and the slot does not grow to fit them' \
+  || fail "UI-IFC-2 the A1 review item does not carry the messages-fit-the-slot clause"
 
 # UI-IFC-12: A2..A8 are orientation, no finding
 assert_has "UI-IFC-12" "$IFC" "A2 to A8 are orientation for the Designer"

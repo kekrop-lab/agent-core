@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.24.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.1 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable

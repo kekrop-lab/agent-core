@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.24.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/model-pin.cjs — the declaration-time model check (agent-core Task #811; facts REP-DISP-19 and
  * REP-DISP-21).
