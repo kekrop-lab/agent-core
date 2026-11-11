@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
 /*
  * tools/token-rotate.cjs — `token_rotate`. Rotates one project or group
  * access token through GitLab's rotate endpoint: the old value dies at once,

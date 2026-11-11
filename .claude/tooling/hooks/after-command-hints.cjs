@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
 /*
  * after-command-hints — the ONE shared after-command hint hook (Task #698).
  * A PostToolUse / PostToolUseFailure hook that, after a tool call, looks the
@@ -225,14 +225,15 @@ const HINTS = [
     hint:
       'A failed `git push` that says "Access denied" is almost never a bad or expired token — do not re-check ' +
       'the token, re-read the PAT file or suspect the role\'s permissions. Two causes, both about the ' +
-      'credential never reaching the request: (1) a pre-existing credential helper (Git Credential Manager ' +
-      'on Git-for-Windows is the common one) answered first with its own stored credential — the leading ' +
-      'empty `-c credential.helper=` in the push command resets it for that one invocation; (2) a ' +
-      '`VAR=$(cat file) git push ...` prefix assignment does not expand `${VAR}` in the same command\'s own ' +
-      'arguments (word expansion happens before the assignment takes effect), so the credential went out ' +
-      'empty — spell the PAT-file path as a plain literal instead, never a variable. To tell them apart, ' +
-      're-run the same command with the helper disabled for that one invocation: if it now succeeds the ' +
-      'helper was intercepting; if it fails identically the credential never reached the command.',
+      'credential never reaching the request: (1) the push did not go to a provisioned role remote ' +
+      '(`git push <role> HEAD:<branch>`; a push to `origin` or to any remote without the role\'s credential ' +
+      'section lets a pre-existing credential helper, Git Credential Manager on Git-for-Windows being ' +
+      'the common one, answer with its own stored credential); (2) the role remote\'s credential ' +
+      'routing in the repository config is missing or stale, or the role has no PAT file in the secrets ' +
+      'directory. Never add `-c`, a token or a path to the push. Run ' +
+      '`git remote -v` to see which remote the push used; a missing remote or section is fixed by ' +
+      '`sh .claude/tooling/provision-push-remotes.sh`, run once per clone from the main checkout by ' +
+      'the Architect or a human (a dispatched role escalates to the Architect).',
   },
   {
     // The user's standing rule for a failed commit or push: stop and report,
@@ -252,7 +253,7 @@ const HINTS = [
     tools: ['Bash'],
     on: 'success',
     match: (ctx) => ranGit(ctx, 'commit'),
-    hint: 'Commit means commit and push: push this commit now (a plain `git push` after the first push of the branch), never batch.',
+    hint: 'Commit means commit and push: push this commit now (`git push <role> HEAD:<branch>` to your role remote), never batch.',
   },
   {
     id: 'git-switch-own-branch',
@@ -272,7 +273,7 @@ const HINTS = [
       'This linked worktree is on a harness placeholder branch (`worktree-agent-*`), not your Task branch; the ' +
       'Task branch is held by another worktree, so checking it out here is refused. Recipe: `git fetch origin`, ' +
       '`git checkout -b <local-name> origin/<task-branch>`, confirm `git rev-parse HEAD` equals ' +
-      '`git rev-parse origin/<task-branch>`, commit there, push with `git push origin HEAD:<task-branch>`. ' +
+      '`git rev-parse origin/<task-branch>`, commit there, push with `git push <role> HEAD:<task-branch>` (your role remote). ' +
       'Never act on another worktree.',
   },
   {

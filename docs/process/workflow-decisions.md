@@ -130,3 +130,25 @@ When tests failed or were skipped, they are counted separately and only when non
 
 At most one `Note: <...>` line may follow, and only for an anomaly the QA role saw, for example fewer tests selected than in the previous run or an empty suite. It is the third evidence line, so the evidence never exceeds three lines.
 The evidence is chat text only: `handoff_signal` takes no field for it.
+
+### PROC-WF-21 — An item's planned milestone is any open version milestone or an explicit none, and several may be open
+- **kind:** info
+
+The planned milestone of an item is any open project-level version milestone `v<X.Y.Z>` or an explicit `none`. Any number of future version milestones may be open at once, and each is a plan hypothesis, exactly as the single upcoming one was.
+The value is asked and recorded at creation, never silently auto-assigned; a pure tracker chore never carries one; git truth corrects the hypothesis at reconcile.
+Nothing restricts the choice to the lowest open version milestone.
+
+### PROC-WF-22 — The cut renames the affected open version milestones first and the released milestone last
+- **kind:** info
+- **depends:** PROC-WF-21
+
+The affected set is every open version milestone, other than the one being released, whose title equals the tag actually cut or sorts below it in SemVer order. There is no "later" qualifier: an open milestone sorting below the cut tag is affected too, because no tag at or below the cut can be cut afterwards.
+The affected milestones are renamed FIRST; only then is the released milestone renamed to the cut tag. This keeps the "equals" case collision-free, since milestone titles are unique per project.
+Unaffected open milestones (sorting above the cut tag) keep their titles. Renames go through `milestone_update`, which leaves item assignments untouched, and every rename is named in the release report.
+
+### PROC-WF-23 — The new names of affected milestones sit strictly between the cut tag and the lowest unaffected one, and with no room the Architect asks
+- **kind:** info
+- **depends:** PROC-WF-22
+
+The affected milestones keep their planned order between them and take versions strictly above the cut tag and strictly below the lowest unaffected open version milestone (when there is one). Each new title is one that no milestone, open or closed, already carries, since a closed milestone's title cannot be reused. The new names are best-guess, like any planned milestone.
+When no such set of unused versions exists (for example `v1.0.0` cut while `v0.4.0` is affected and `v1.0.1` is open), the Architect asks the user before the cut; it never jumps over an unaffected milestone and never reuses a title.

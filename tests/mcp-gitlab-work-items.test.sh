@@ -309,6 +309,7 @@ const TYPE_NAME_BY_GID = { [TYPE_GIDS.Issue]: 'Issue', [TYPE_GIDS.Task]: 'Task' 
 const milestones = new Map([
   [5, { id: 5, title: 'v1.0', state: 'active' }],
   [6, { id: 6, title: 'v0.9', state: 'closed' }],
+  [7, { id: 7, title: 'v1.1', state: 'active' }],
 ]);
 
 function gidWI(iid) {
@@ -1003,6 +1004,20 @@ async function main() {
     'create-closed-milestone-refused',
     closedMilestone.isError === true && /not open/.test(textOf(closedMilestone)),
     JSON.stringify(closedMilestone),
+  );
+
+  // ===== Case 3b (#1045): any open milestone is accepted — a later open version milestone (id 7) beside v1.0 (id 5)
+  const laterOpenMilestone = await workItemCreate.handler(validCreateArgs({ title: 'Task in a later open milestone (#1045)', milestoneId: 7 }));
+  assertTrue(
+    'create-later-open-milestone-accepted',
+    laterOpenMilestone.isError !== true,
+    JSON.stringify(laterOpenMilestone),
+  );
+  // The recorded milestone is the property: an ignored milestoneId would leave the item without one.
+  assertTrue(
+    'create-later-open-milestone-recorded',
+    items.get(jsonOf(laterOpenMilestone).iid).milestoneId === 7,
+    JSON.stringify(jsonOf(laterOpenMilestone)),
   );
 
   // ===== Case 4: Task parented to a Task refused; Issue-with-parent refused

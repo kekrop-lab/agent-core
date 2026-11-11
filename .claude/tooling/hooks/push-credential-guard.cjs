@@ -1,232 +1,121 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash and PowerShell tools
- * (Task #449; PowerShell since #903: the same recipe and ownership legs on the
- * `git push` commands the shared PowerShell tokenizer resolves, through
- * `./powershell-guard.cjs`; a PowerShell command it cannot analyse is DENIED,
- * where the Bash path below fails open). Denies a resolved `git push` invocation unless its own command line
- * carries BOTH halves of the read-only credential-helper recipe (the one
- * its own deny message prints): a leading `-c credential.helper=`
- * reset (empty value), THEN a `-c credential.helper='!...'` entry naming a
- * PAT file. This is the fix for Issue #448: a dispatched role ran a
- * bare `git push origin HEAD:<branch>`, the ambient Git Credential Manager
- * answered with a cached token belonging to a DIFFERENT agent user, the
- * push succeeded, the commits were correctly authored, and the only trace
- * was the MR's "added N commits" system-note byline — no error, no red
- * pipeline.
+ * (Task #449; PowerShell since #903: the same legs on the `git push` commands
+ * the shared PowerShell tokenizer resolves, through `./powershell-guard.cjs`; a
+ * PowerShell command it cannot analyse is DENIED, where the Bash path below
+ * fails open). Rebuilt at Task #1042 (TOOL-CRED-4..8, 14): it denies a resolved
+ * `git push` unless the remote it names is a PROVISIONED ROLE REMOTE.
  *
- * WHY THIS IS THE FIX, NOT A FOURTH LEG BOLTED ONTO AN EXISTING
- * GUARD — the three neighbouring guards each stop one step short of this
- * property:
- *   - `commit-identity-guard.cjs` checks the COMMIT's author/committer —
- *     it passed, correctly, on the #448 incident: the commits themselves
- *     were never misattributed, only the PUSH was.
- *   - `git-bans-guard.cjs` denies the PRESENCE of a credential-shaped
- *     argument, a force-push, `--no-verify`, `remote set-url` — a bare
- *     `git push` carries none of those; there is nothing for that guard's
- *     four legs to catch here.
- *   - A shared-checkout isolation hook (withdrawn at #465, removed at #803)
- *     covered WHICH CHECKOUT a command runs in, not WHICH IDENTITY it runs
- *     as, and was scoped to a dispatched sub-session only — this guard is
- *     NOT so scoped (see "THE ARCHITECT IS NOT CARVED OUT" below).
+ * THE DEFECTS THIS GUARD EXISTS FOR.
+ *   - Issue #448: a dispatched role ran a bare `git push origin HEAD:<branch>`,
+ *     the ambient Git Credential Manager answered with a cached token belonging
+ *     to a DIFFERENT agent user, the push succeeded, the commits were correctly
+ *     authored, and the only trace was the MR's "added N commits" byline.
+ *   - Issue #1041: the guard's own earlier answer (a `-c credential.helper=`
+ *     reset plus a `-c credential.helper='!...'` entry on the push command line)
+ *     is refused by the Claude Code harness inside a worktree-isolated agent, so
+ *     no dispatched role could push at all. The credential routing is now
+ *     PERSISTENT repository configuration written once per clone by
+ *     `tooling/provision-push-remotes.sh` (TOOL-CRED-5), and a role selects its
+ *     identity only by the remote it names: `git push <role> HEAD:<branch>`.
  *
- * WHY A NEW SIBLING FILE, NOT A MERGE — same precedent `git-bans-guard.cjs`'s
- * own header already recorded for the identical question: every prior leg
- * of this hook class landed as its own file, never folded into a
- * neighbour, because each one's OWN property is genuinely distinct
- * (branch state / message content / author identity / network+gate-bypass
- * / now: push credential configuration).
+ * THE ALLOWANCE CHECK (TOOL-CRED-7). A `git push` is allowed only when the remote
+ * it names exists in the repository the command targets with a url
+ * `<scheme>://<role>@<host>[:<port>]/...` AND the repository-local config holds
+ * that url's `[credential "<scheme>://<role>@<host>[:<port>]"]` section with
+ * exactly the empty reset and then the agent helper. The reset matters: a
+ * `<role>@host` url with NO section falls through to the global credential
+ * manager and its stored human credential (measured at Task #1042, the #448 hole
+ * again). `origin`, a bare push, a url or path as remote, an unknown remote, a
+ * remote with a `pushurl` and a remote without that section are therefore denied.
+ *   - ANY `-c`/`--config-env` global option on a push is denied (round 1 of #1042:
+ *     not only `credential.*`): `remote.<name>.pushurl`, `url.<base>.insteadOf` or
+ *     `include` would redirect the push to an address whose credential routing is
+ *     not the role's. The old recipe is not accepted, so one push path exists. The
+ *     same for a `GIT_CONFIG`, `GIT_CONFIG_COUNT`/`_KEY_<n>`/`_VALUE_<n>`,
+ *     `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` name anywhere
+ *     in the command text (`resolveCommand` drops env assignments, so the text is
+ *     scanned); a variable exported by an earlier tool call is a known, unreachable limit.
+ *   - A `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` name in the command text of a
+ *     push is denied the same way (round 2 of #1042): they are the environment twins of
+ *     the global `--git-dir`/`--work-tree`, and git would operate on another repository
+ *     than the one whose config the check reads.
+ *   - KNOWN LIMIT, not inspected: a `HOME`/`XDG_CONFIG_HOME`/`USERPROFILE` override can
+ *     swap the GLOBAL config (and with it the credential manager) for a push; the guard
+ *     reads only the repository's own config and no environment value.
+ *   - git accepts any unambiguous PREFIX of a long option (`--rep=origin` is
+ *     `--repo=origin`), so a `--` push option that is not on the guard's list of
+ *     known flags is denied instead of guessed at; a bundled short cluster with `o` too.
+ *   - A global `-C`/`--git-dir`/`--work-tree`, a `cd`/`pushd` in the command, a
+ *     missing `cwd` and a failed or timed-out `git` call DENY: the repository the
+ *     check must read is then unknown, and a guard that cannot read the config
+ *     cannot vouch for the push.
+ *   - `--dry-run`/`-n` is a push attempt like any other (it still contacts the
+ *     remote). Every role is checked alike, the Architect's session included,
+ *     in the main checkout and in a linked worktree (they share one `.git/config`).
  *
- * THE ARCHITECT IS NOT CARVED OUT. The removed branch-state hook exempted
- * the interactive Architect session because recovering a corrupted shared
- * checkout is its own job and blocking it would remove the only recovery
- * path. No such argument exists here: an Architect pushing bare has the identical defect (#448's
- * own header names the orchestrating Architect explicitly — it works in
- * the main checkout and pushes merges/tags from there, which no
- * worktree-based measure ever reaches), and it has no legitimate need to
- * push without naming its own PAT. Every role is checked alike.
+ * THIS GUARD DOES NOT RESOLVE THE ACTING ROLE (Tasks #455, #879). No signal tells a
+ * dispatched role's identity while it runs: a dispatched sub-session's banner
+ * reaches the transcript only afterwards, so a banner scan would confidently
+ * return the orchestrating Architect and deny every correct push (or advise a
+ * role to push under the Architect's identity). The message therefore prints
+ * `<role>` as a placeholder and the commit-ownership leg below keys on the
+ * COMMITS' identity, never on who is acting.
  *
- * ALSO, UNLIKE a branch-state guard: this guard does NOT care
- * which checkout (main vs. a linked worktree) the call runs in — the
- * credential-configuration defect is identical either way, so there is no
- * `isMainCheckout()`-style cwd check here at all.
+ * THE COMMIT-OWNERSHIP LEG (Task #870, TOOL-CRED-14..18) runs after the allowance
+ * check. The role is the user of the remote's url; the pushed commits are computed
+ * from the command alone (`git rev-list <src>... --not --remotes`), each COMMITTER
+ * is resolved to a role through the shared section-7 table (`identity-table.cjs`),
+ * and the push is denied when a commit's role differs from the remote's role.
+ * `architect` is exempt (TOOL-CRED-12). It fails open in every case where the set
+ * or a role cannot be established (TOOL-CRED-16) and every git call is
+ * time-bounded. Known limits: TOOL-CRED-18. The exclusion is `--remotes` (every
+ * remote-tracking ref), not `--remotes=<remote>`: a role remote is push-only (no
+ * fetch refspec), so it has no tracking refs of its own and the narrower form
+ * would count the branch's whole history, other roles' commits included.
  *
- * RECIPE COMPLETENESS — the ONE check this guard performs. The resolved
- * `git push` invocation's own argv (global options only, i.e. BEFORE
- * the `push` subcommand word — `-c` is not a valid `push` argument in
- * real git) must carry, in order: a `-c` whose value is the literal
- * string `credential.helper=` (the empty-value reset), THEN a later
- * `-c` whose value matches `^credential\.helper=!` (a shell-command
- * helper entry). Order matters, not just presence: `credential.helper`
- * is a multi-valued git config key, and an empty value RESETS the
- * accumulated list up to that point in config-application order — a
- * helper entry configured BEFORE the reset is cleared away by it, not
- * the other way round. Either half missing, or the reset coming after
- * (or not before) the helper entry, denies with the recipe-missing
- * message.
+ * REUSED, NEVER RESTATED: `./shell-tokenize.cjs` (tokenizer, segments, substitution
+ * bodies, here-doc bodies), `./command-resolve.cjs` (env/wrapper/`sh -c`/`eval`/
+ * subshell resolution), `./identity-table.cjs`, `./native-path.cjs`. Each is
+ * `require()`d inside a try/catch; the guard fails open when the tokenizer, the
+ * resolver or the path module is missing (a missing identity table disables only
+ * the ownership leg).
  *
- * REMOVED, DELIBERATELY, AND NEVER TO BE RE-ADDED WITHOUT A NEW SIGNAL
- * (Task #455): this hook used to carry a SECOND, independent leg —
- * "PAT ownership" — that additionally required the helper entry's own
- * named PAT file to match the resolved acting role's `<role>.pat` (or the
- * shared `agent.pat`). It is gone because it CANNOT be implemented
- * correctly under this harness, not because the property it wanted
- * stopped mattering. The MEASURED mechanism, not just the conclusion:
- * role resolution for that leg scanned `input.transcript_path`
- * for the last `[Claude Log | <Role>]` banner inside a transcript entry of
- * type `assistant` (only `type === 'assistant'` entries were read). A DISPATCHED sub-session's own banner never lands in
- * the transcript as an `assistant` entry while that sub-session is
- * actually running — the harness only ever quotes it afterward, inside a
- * `user`-type completion-summary entry, once the dispatch has already
- * finished. So that scan does not FAIL inside a dispatched
- * sub-session — it SUCCEEDS, confidently, and returns the ORCHESTRATING
- * ARCHITECT's own banner (the last one an `assistant` entry actually
- * carries at that point), never the dispatched role's own. The removed
- * leg therefore denied every single correctly-configured push a
- * dispatched role ever made (a Coder pushing with its own `coder.pat`,
- * exactly per the recipe above, still got "expected `architect.pat`,
- * found `coder.pat`") — worse than the hole it was meant to close, and
- * #448's own description had already said as much before this leg was
- * ever added ("would close a second hole that has not yet been observed;
- * the observed one is the missing configuration, not a wrong file").
- * There is no signal available to this hook, from inside a dispatched
- * sub-session, that distinguishes "the Architect is acting" from "a role
- * the Architect dispatched is acting"; re-emitting or reformatting the
- * banner does not change where the harness writes it. Do not re-add a
- * role-ownership leg to this hook without first finding a transcript
- * signal that actually reflects a dispatched sub-session's own identity
- * WHILE it is running, not only after it has finished.
+ * Segment/recursion shape, modeled on `git-bans-guard.cjs`'s `checkSegment()`/
+ * `evaluateCommandString()`: every segment is resolved via `command-resolve.cjs`,
+ * and the guard recurses into a `sh -c`/`bash -c`/`eval` operand, every `$(...)`/
+ * backtick body and every here-doc BODY, bounded by the shared
+ * `MAX_RECURSION_DEPTH` and failing CLOSED once that bound is reached with content
+ * uninspected.
  *
- * THIS HOOK DOES NOT RESOLVE THE ACTING ROLE AT ALL, NOT EVEN FOR THE
- * REMEDY TEXT (Task #879). It once did, to name the acting role's PAT file
- * in the remedy; that was NOT cosmetic. Inside a dispatched sub-session the
- * resolution always yields the orchestrating Architect, so a denied Coder
- * was told to push with `architect.pat` — a file the commit-ownership leg
- * below exempts, so following the advice would pass every guard and push
- * silently under the Architect's identity (the #448 defect, produced by
- * this guard's own advice) while the same message said "never another
- * role's file". The remedy therefore always prints the generic
- * `<role>.pat (or agent.pat)` placeholder and the resolver module is gone.
+ * A DOCUMENT THAT MERELY QUOTES A `git push` COMMAND TRIPS THAT RECURSION (Task
+ * #471; TOOL-CRED-9) — a known, accepted false positive: the heredoc-body recursion
+ * cannot tell quoted text from a command about to run, and removing it would let a
+ * real push hide in a heredoc. The fix lives in how a document is authored (the
+ * `Edit`/`Write` tool, never a Bash heredoc); the deny message says so when the
+ * refused push sits inside a heredoc body.
  *
- * THE COMMIT-OWNERSHIP LEG (Task #870, TOOL-CRED-14..18) IS NOT THAT LEG
- * COMING BACK. It never asks "who is acting"; it keys on the COMMITS' identity:
- * the pushed commits are computed from the command alone, each committer is
- * resolved to a role through the shared §7 table (`identity-table.cjs`), and
- * the push is denied when a commit's role differs from the role of the
- * `<role>.pat` the push names (`architect.pat` exempt). It fails open in every
- * case where the set or a role cannot be established (TOOL-CRED-16) and every
- * git call is time-bounded. Known limits are stated in TOOL-CRED-18.
+ * THE DENY MESSAGE IS THE ONE HOME OF THE PUSH COMMAND (TOOL-CRED-8, Task #698). It
+ * prints `git push <role> <the denied push's own arguments>`; when provisioning is
+ * missing, the provisioning command and who runs it; the placeholder-branch route
+ * for a push with no explicit refspec; the heredoc-authoring rule. The failure side
+ * of a push (Access denied after it ran) is `after-command-hints.cjs`'s.
  *
- * `git push --dry-run`/`-n` IS STILL A PUSH ATTEMPT FOR THIS GUARD (Task
- * #449's own scope decision) — matches `git-bans-guard.cjs`'s own
- * documented reading of the identical flag (`push -n` is `--dry-run`, never
- * `--no-verify` — that hook's own `NO_VERIFY_FLAGS.push` deliberately
- * excludes `-n` for exactly this reason). This guard does not special-case
- * `--dry-run`/`-n` at all: any resolved `git push` invocation, dry-run or
- * not, is subject to the check above, since a real `--dry-run` still
- * contacts the remote to compute what it would push.
+ * The journal leg is still named `missing-recipe` (the rule-registry vocabulary the
+ * rule-hit journal and its report key on; renaming it would orphan history).
  *
- * READY-TO-PASTE REMEDY (Task #449's own scope decision: "the remedy has to
- * be cheaper to obey than to work around" — the observed #448 failure was a
- * SHORTENED command, not an attempt to bypass this guard). **Reworked at
- * Task #458 into a TWO-STEP remedy — the single-command `$SECRETS_DIR/<role>.pat`
- * form this hook used to print here is gone, because it does not run.**
- * Task #458 measured, from inside an actual dispatched worktree, that the
- * harness's own worktree-isolation sandbox refuses ANY command that
- * captures a `git` invocation via `$(...)` substitution — INCLUDING a bare
- * `SECRETS_DIR="$(dirname "$(git rev-parse ...)")"` assignment with no push
- * anywhere in the same command, the exact shape the old remedy pasted
- * verbatim. A role denied by this guard from inside a dispatched
- * worktree — the normal case Issue #448 is about — was being handed a
- * ready-to-paste command that would be refused AGAIN, by a different layer:
- * routed straight back into the trap this guard exists to close. The
- * literal `.claude/secrets/gitlab/<role>.pat` path this remedy used to
- * reject for the opposite reason (it only exists in the main checkout, not
- * in an isolated dispatch worktree) is STILL never printed bare — but a
- * dispatched role can resolve the main checkout's own root itself, from
- * `git`, without ever capturing a `git` invocation in a substitution: run
- * `git rev-parse --path-format=absolute --git-common-dir` as its own plain
- * command and take its PARENT directory. The remedy below is therefore TWO
- * commands, not one: (1) that standalone `git rev-parse`, to be run first
- * and read directly, its output never captured into a variable; (2) the
- * push command itself, with the PAT-file argument spelled out as
- * `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a template for the
- * caller to fill in with the PARENT directory step (1) just printed, never
- * a value this hook resolves for them (it has no shell of its own to run
- * step (1) in). `<role>.pat (or agent.pat)` is always the generic
- * placeholder, never a resolved role's file (see "THIS HOOK DOES NOT
- * RESOLVE THE ACTING ROLE" above). The trailing `push` arguments are reused
- * VERBATIM from the actual invocation being denied (so the remedy targets
- * the same remote/refspec the blocked command already named), and the
- * helper script path uses the portable, vendored form every role's own
- * `core/agents/<role>.md` repository-rules step already teaches
- * (`.claude/tooling/git-credential-agent.sh`) — the one concrete piece this
- * hook genuinely cannot resolve on the caller's behalf is the remote's own
- * host, left as the documented `<host>[:<port>]` placeholder (resolving it
- * would mean an extra `git remote`/`git config` shell-out on every single
- * `git push` this hook inspects, for a value Task #449's own scope line
- * never asked this hook to fill in).
+ * Known, accepted gaps, the same bounded best-effort direction every sibling accepts:
+ *   - Global git options this guard does not recognize (anything `-`-prefixed that is
+ *     not `-C`/`-c`/`--work-tree`/`--git-dir`/a self-contained `--foo=bar` token) are
+ *     skipped one token at a time (`git-bans-guard.cjs`'s `skipGlobalOptions()`).
+ *   - A shell variable in the push command is not resolved (undecidable), so a remote
+ *     spelled through a variable is read as the literal text.
  *
- * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
- * substitution bodies, here-doc bodies), `./command-resolve.cjs`
- * (env/wrapper/`sh -c`/`eval`/subshell resolution). `require()`d the
- * same defensive way as every sibling in this family: inside a try/catch
- * that fails open if either is missing or throws at load time.
- *
- * Segment/recursion shape — modeled directly on `git-bans-guard.cjs`'s own
- * `checkSegment()`/`evaluateCommandString()` pair (same task: "recognize a
- * `git <verb>`-shaped invocation, wrapped or not, and return a deny message
- * or `null`"): resolves every segment via `command-resolve.cjs`, recurses
- * into a `sh -c`/`bash -c`/`eval` wrapper's own operand string, into every
- * `$(...)`/backtick substitution body, and into every here-doc BODY
- * (`shellTokenize.collectHeredocs()`), bounded by the shared
- * `MAX_RECURSION_DEPTH` — fail CLOSED, not open, once that bound is reached
- * with content still left uninspected (`command-resolve.cjs`'s own header,
- * "Recursion bound — fail CLOSED, not open"), the same posture every
- * sibling in this family already applies.
- *
- * A DOCUMENT THAT MERELY QUOTES A `git push` RECIPE TRIPS THIS SAME
- * RECURSION (Task #471) — a known, accepted false positive, not a bug to
- * route around. The heredoc-body recursion above cannot tell document text
- * that QUOTES a push command apart from a real one about to run — the same
- * class of limit already accepted for `gitlab-fence.cjs`'s inability to see
- * through shell-variable expansion (this repo's `core/field-notes.md` §7).
- * Removing the recursion would close the false positive by reopening the
- * real hole it exists to close (a genuine push smuggled inside a heredoc,
- * never inspected), so the fix lives in HOW a document gets authored, not
- * in this hook: the deny message itself carries the rule when the refused
- * push sits inside a heredoc body (Task #698 — a document is written with
- * the `Edit`/`Write` tool, never through a Bash heredoc, and the two-step
- * route for a role whose tool allowlist has no `Write`).
- *
- * THE DENY MESSAGE IS THE ONE HOME OF THE PUSH RECIPES (Task #698). It
- * carries, where relevant to the refused command: how to resolve the
- * secrets directory from a worktree, the complete push command, the
- * placeholder-branch route (no explicit refspec on the refused push), and
- * the heredoc-authoring rule (refused text inside a heredoc body). The
- * instruction text no longer repeats them; the failure side of a push (a
- * credential helper intercepting, a prefix assignment not expanding) is
- * `after-command-hints.cjs`'s, a sibling hook that runs AFTER the command.
- *
- * Known, accepted gaps (documented, not silently uncovered) — the same
- * bounded, best-effort direction every sibling in this hook family already
- * accepts for the identical shapes:
- *   - Global git options this guard does not recognize as such (anything
- *     `-`-prefixed that is not `-C`/`-c`/`--work-tree`/`--git-dir`/a
- *     self-contained `--foo=bar` token) are skipped one token at a time —
- *     `git-bans-guard.cjs`'s own `skipGlobalOptions()` already documents and
- *     accepts the identical shape of gap.
- *   - Bundled short flags on `push` itself are not inspected at all — this
- *     guard's own check never looks at `push`'s own argv beyond reusing
- *     it verbatim in the remedy text, so there is nothing here for a
- *     bundled flag to hide from.
- *
- * Fails OPEN on: unparsable stdin JSON, a missing/absent
- * `tool_input.command`, any of the three required modules missing or
- * throwing at load time, and any exception anywhere in this guard's own
- * matching logic — the same discipline every sibling in this hook family
- * already applies.
+ * Fails OPEN on: unparsable stdin JSON, a missing `tool_input.command`, a missing
+ * tokenizer/resolver module, and any exception in the matching logic outside the
+ * config read (a failed config read is a deny, above).
  */
 
 'use strict';
@@ -251,8 +140,9 @@ try {
 // The ownership leg's two helpers (Task #870): the shared §7 reader
 // (`identity-table.cjs`, extracted from `commit-identity-guard.cjs` so the
 // table is never read by a second copy) and the MSYS path translation. A
-// load failure disables ONLY the ownership leg (fail open), never the
-// recipe check above it.
+// load failure of `identity-table.cjs` disables the ownership leg only; one of
+// `native-path.cjs` (the allowance check needs it to read the config) fails
+// the whole guard open.
 let identityTable;
 try {
   identityTable = require('./identity-table.cjs');
@@ -320,38 +210,66 @@ function readStdin() {
   }
 }
 
-// The empty-value reset — cleared exact-match, never a prefix/regex (an
-// empty value is the ONE git-documented way to reset the accumulated
-// credential.helper list, see header comment, "RECIPE COMPLETENESS").
-const RESET_VALUE = 'credential.helper=';
-// A shell-command helper entry — `!` marks it as "run this command",
-// git-credential(1)'s own documented shape for a non-builtin helper.
-const HELPER_ENTRY_RE = /^credential\.helper=!/;
+// Every git call here is bounded: a stuck git must never hang a push. In the
+// allowance check a timeout is a deny (the config could not be read); in the
+// ownership leg it is an allow (TOOL-CRED-19, item 4). The env override exists
+// only so the test can force the timeout path deterministically (a 1 ms bound)
+// instead of sleeping 5 s; an unset or non-positive value keeps the 5000 ms
+// default.
+const GIT_TIMEOUT_MS =
+  Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10) > 0
+    ? Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10)
+    : 5000;
+
+function runGit(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: GIT_TIMEOUT_MS,
+    windowsHide: true,
+  });
+}
 
 /**
  * Resolves `gitArgs` (the tokens AFTER the resolved command word `git`
- * itself) into `{ cValues, subIdx }`: `cValues` is every `-c`'s own VALUE
- * token, in left-to-right order, found among git's own GLOBAL options
- * (before the subcommand word — `-c` is never a valid `push`-subcommand
- * argument in real git, only a global one); `subIdx` is the index, into
- * `gitArgs`, of the first subcommand-candidate token (`gitArgs.length` when
- * none is present). Mirrors `git-bans-guard.cjs`'s own `skipGlobalOptions()`
- * global-option skip (same documented, accepted gap for an unrecognized
- * global-flag shape), widened here to also CAPTURE each `-c`'s own value
- * rather than merely skipping past it, since this guard needs those values.
+ * itself) into `{ cValues, relocated, subIdx }`: `cValues` is every `-c`'s own
+ * VALUE token (and every `--config-env`'s `name=ENV` value), `relocated` is true
+ * when a global `-C`/`--git-dir`/`--work-tree` moves the repository the command
+ * targets, and `subIdx` is the index, into `gitArgs`, of the first
+ * subcommand-candidate token (`gitArgs.length` when none is present). Mirrors
+ * `git-bans-guard.cjs`'s `skipGlobalOptions()` global-option skip (same
+ * documented, accepted gap for an unrecognized global-flag shape).
  */
-function collectGlobalDashC(gitArgs) {
+function collectGlobalOptions(gitArgs) {
   const cValues = [];
+  let relocated = false;
   let i = 0;
   while (i < gitArgs.length) {
     const t = gitArgs[i];
     if (t === '-C' || t === '--work-tree' || t === '--git-dir') {
+      relocated = true;
       i += 2; // these take a separate value token
       continue;
     }
     if (t === '-c') {
       cValues.push(gitArgs[i + 1]);
       i += 2;
+      continue;
+    }
+    if (t === '--config-env') {
+      cValues.push(gitArgs[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (t.startsWith('--config-env=')) {
+      cValues.push(t.slice('--config-env='.length));
+      i += 1;
+      continue;
+    }
+    if (/^--(git-dir|work-tree)=/.test(t) || /^-C./.test(t)) {
+      relocated = true;
+      i += 1;
       continue;
     }
     if (t.startsWith('--') && t.includes('=')) {
@@ -364,41 +282,184 @@ function collectGlobalDashC(gitArgs) {
     }
     break;
   }
-  return { cValues, subIdx: i };
+  return { cValues, relocated, subIdx: i };
+}
+
+// Environment names that inject git configuration. Matched anywhere in the command text (a prefix assignment, an
+// `export`, a `$env:` statement, a wrapped or heredoc string), because `resolveCommand` drops the assignments.
+// Known limit: a variable exported by an EARLIER tool call is invisible to a PreToolUse hook.
+const CONFIG_ENV_RE = /(^|[^A-Za-z0-9_])GIT_CONFIG(_COUNT|_KEY_\d+|_VALUE_\d+|_PARAMETERS|_GLOBAL|_SYSTEM)?(?![A-Za-z0-9_])/i;
+// The environment twins of `--git-dir`/`--work-tree`: git then operates on another repository than the one whose
+// config the allowance check reads from the cwd. Scanned the same way as the names above.
+const REPO_ENV_RE = /(^|[^A-Za-z0-9_])GIT_(DIR|WORK_TREE|COMMON_DIR)(?![A-Za-z0-9_])/i;
+// Known limit (not inspected): a `HOME` / `XDG_CONFIG_HOME` / `USERPROFILE` override can swap the GLOBAL config (and
+// with it the credential manager) without any of the names above; the guard reads only the repository's own config.
+
+// `git push` options that take a SEPARATE value token.
+const PUSH_VALUE_OPTIONS = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
+// Options after which the commit set is not "what the refspecs name".
+const PUSH_UNCOMPUTABLE_FLAGS = new Set(['--all', '--mirror', '--delete', '-d', '--tags', '--prune']);
+// The `--` options of `git push` this guard positively recognises. git's parse-options accepts any unambiguous
+// PREFIX of a long option (`--rep=origin` is `--repo=origin`, `--receive-p` is `--receive-pack`), so a token that
+// is merely prefix-like cannot be told from a remote-carrying option by name: every other `--` option is
+// unrecognised and the push is denied rather than guessed at (`unrecognisedPushOption`).
+const PUSH_KNOWN_LONG_FLAGS = new Set([
+  '--all', '--mirror', '--delete', '--tags', '--prune', '--dry-run', '--porcelain', '--force', '--force-with-lease',
+  '--force-if-includes', '--no-force-with-lease', '--no-force-if-includes', '--thin', '--no-thin', '--verbose',
+  '--quiet', '--progress', '--no-progress', '--set-upstream', '--follow-tags', '--no-follow-tags', '--atomic',
+  '--no-atomic', '--verify', '--no-verify', '--signed', '--no-signed', '--recurse-submodules',
+  '--no-recurse-submodules', '--ipv4', '--ipv6', '--receive-pack', '--exec', '--push-option', '--no-tags',
+]);
+// Of those, the ones whose `=value` form is accepted (a self-contained token).
+const PUSH_KNOWN_EQ_FLAGS = new Set(['--force-with-lease', '--force-if-includes', '--signed', '--recurse-submodules', '--receive-pack', '--exec', '--push-option']);
+
+/**
+ * The first push option the guard cannot positively place, or `null`: a `--` option that is not a known flag
+ * (exact, or exact before `=` for the flags that take one) and not the `--repo` family (which is handled as a
+ * remote taken from an option), or a bundled short-option cluster containing `o` (its value token would be read as
+ * the remote). Options after a bare `--` are positional.
+ */
+function unrecognisedPushOption(pushArgs) {
+  for (let i = 0; i < pushArgs.length; i++) {
+    const a = pushArgs[i];
+    if (a === '--') return null;
+    if (a === '--repo' || a.startsWith('--repo=')) continue;
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const name = eq === -1 ? a : a.slice(0, eq);
+      if (!PUSH_KNOWN_LONG_FLAGS.has(name) || (eq !== -1 && !PUSH_KNOWN_EQ_FLAGS.has(name))) return a;
+      if (eq === -1 && PUSH_VALUE_OPTIONS.has(name)) i += 1; // its value is the next token
+      continue;
+    }
+    if (/^-[A-Za-z]{2,}$/.test(a) && a.includes('o')) return a;
+    if (PUSH_VALUE_OPTIONS.has(a)) i += 1;
+  }
+  return null;
 }
 
 /**
- * Builds the TWO-STEP ready-to-paste remedy (header comment,
- * "READY-TO-PASTE REMEDY", reworked at Task #458). `pushArgs` is the ACTUAL
- * invocation's own argv after the `push` word — reused verbatim so the
- * remedy targets the same remote/refspec. Returns `{ resolveCmd, pushCmd }`,
- * never a single combined string — combining the two into one command is
- * exactly the shape the worktree-isolation sandbox refuses (see header
- * comment).
+ * Index, into `pushArgs`, of the remote the push names (the first positional),
+ * `-1` for a bare push, or `null` when the remote comes from `--repo` (not resolved).
  */
-function readyToPasteCommand(pushArgs) {
-  // `<checkout-root>/.claude/secrets/gitlab/<role>.pat` — a TEMPLATE for the
-  // caller to fill in with the PARENT directory `resolveCmd` below prints,
-  // never a value this hook resolves itself (it has no shell of its own to
-  // run `resolveCmd` in, and — as of Task #458 — no substitution is ever
-  // used to combine the two steps into one). Emitted with the placeholder
-  // literal on purpose: seeing `.claude/secrets/gitlab/` here is expected
-  // and correct now, unlike before Task #458 (see header comment).
-  // Always the generic placeholder (Task #879): no signal names the acting
-  // role reliably, and a wrong concrete file name is a security defect.
-  const patFile = '<checkout-root>/.claude/secrets/gitlab/<role>.pat (or agent.pat)';
-  const pushTail = pushArgs.length > 0 ? pushArgs.join(' ') : 'origin <branch>';
-  const pushCmd =
-    'git -c credential.helper= -c credential.helper=\'!".claude/tooling/git-credential-agent.sh" ' +
-    '"<host>[:<port>]" "' +
-    patFile +
-    '"\' push ' +
-    pushTail;
-  return {
-    resolveCmd: 'git rev-parse --path-format=absolute --git-common-dir',
-    pushCmd,
-  };
+function remoteIndexOf(pushArgs) {
+  for (let i = 0; i < pushArgs.length; i++) {
+    const a = pushArgs[i];
+    if (a === '--') return i + 1 < pushArgs.length ? i + 1 : -1;
+    if (a === '--repo' || a.startsWith('--repo=')) return null;
+    if (PUSH_VALUE_OPTIONS.has(a)) {
+      i += 1;
+      continue;
+    }
+    if (a.startsWith('-')) continue;
+    return i;
+  }
+  return -1;
 }
+
+// ---------------------------------------------------------------------------
+// The allowance check's repository reads.
+// ---------------------------------------------------------------------------
+
+// A remote name safe to put into a `remote.<name>.url` config key; a url, a path
+// or a drive letter never is (and is then "not a role remote" without any git call).
+const REMOTE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+// `<scheme>://<role>@<host>[:<port>]` plus an optional `/path`; the role is a plain name.
+const ROLE_URL_RE = /^(https?):\/\/([A-Za-z0-9-]+)@([^/@\s]+)(\/.*)?$/;
+
+/** `git config --local --get[-all] <key>` lines, or `null` when the key is unset (exit 1). Throws on any other failure. */
+function configLines(cwd, getFlag, key) {
+  try {
+    const out = runGit(cwd, ['config', '--local', getFlag, key]);
+    return out.replace(/\r?\n$/, '').split(/\r?\n/);
+  } catch (e) {
+    if (e && e.status === 1) return null;
+    throw e;
+  }
+}
+
+/**
+ * The provisioning state of the remote a push names, read from the repository
+ * `cwd` targets (a linked worktree shares the main checkout's `.git/config`).
+ * `{ ok: true, role }`, `{ ok: false, kind }` with kind one of `no-remote`,
+ * `not-role-remote`, `no-section`, or `{ ok: false, kind: 'error' }` when git failed.
+ */
+function provisionState(cwd, remote) {
+  if (!REMOTE_NAME_RE.test(remote)) return { ok: false, kind: 'not-role-remote' };
+  try {
+    const url = configLines(cwd, '--get', 'remote.' + remote + '.url');
+    if (url === null) return { ok: false, kind: 'no-remote' };
+    // A `pushurl` replaces the url for a push: the credential section checked
+    // below would then describe a url the push does not use.
+    if (configLines(cwd, '--get', 'remote.' + remote + '.pushurl') !== null) return { ok: false, kind: 'not-role-remote' };
+    const m = ROLE_URL_RE.exec(url[0]);
+    if (!m) return { ok: false, kind: 'not-role-remote' };
+    const role = m[2].toLowerCase();
+    const section = configLines(cwd, '--get-all', 'credential.' + m[1] + '://' + m[2] + '@' + m[3] + '.helper');
+    // Exactly the empty reset, then the agent helper: anything else lets another helper answer first.
+    if (
+      section === null ||
+      section.length !== 2 ||
+      section[0] !== '' ||
+      !section[1].startsWith('!') ||
+      !section[1].includes('git-credential-agent.sh')
+    ) {
+      return { ok: false, kind: 'no-section' };
+    }
+    return { ok: true, role };
+  } catch {
+    return { ok: false, kind: 'error' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The deny messages (TOOL-CRED-8). Each text is its own chain, so the largest
+// one stays under the hook-text ceiling of scripts/core-budgets.json.
+// ---------------------------------------------------------------------------
+
+const MSG_HEAD =
+  '**Blocked: `git push` that is not a push to a provisioned role remote.** A bare or `origin` push falls ' +
+  'through to the ambient credential manager and lands under another identity, silently (Issue #448); the ' +
+  'harness refuses a command-time `-c credential.helper` in a worktree (Issue #1041), so the credential ' +
+  'routing is repository configuration written once per clone, and your role is the remote you name. ';
+
+const MSG_PUSH_PLAIN =
+  'Never add `-c`, a token, a path or a command substitution to a push. `<role>` is your own role\'s name ' +
+  '(`coder`, `tech-writer`, `reviewer`, ...).';
+
+const MSG_PROVISION =
+  ' The remote is not provisioned (no such remote, or no credential section for its url). Run ' +
+  '`sh .claude/tooling/provision-push-remotes.sh` once per clone from the main checkout; a dispatched role ' +
+  'cannot run it and escalates to the Architect.';
+
+const MSG_CD =
+  ' This command changes the repository the push targets (`cd`/`pushd`, or a global `-C`, `--git-dir`, ' +
+  '`--work-tree`), so its remote configuration cannot be read: push from the checkout itself, with no ' +
+  '`cd` and no global option.';
+
+const MSG_CONFIG_OPTION =
+  ' A `-c` or `--config-env` option is not accepted on a push (any key): `credential.*` would replace the ' +
+  'routing, and `remote.<name>.pushurl`, `url.<base>.insteadOf` or `include` would send the push to an ' +
+  'address the role\'s credential section does not cover, where the global credential manager answers. ' +
+  'The routing is the remote\'s repository configuration, never a command-time injection.';
+
+const MSG_CONFIG_ENV =
+  ' A `GIT_CONFIG`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_PARAMETERS`, ' +
+  '`GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` setting in a command that pushes is not accepted: it injects ' +
+  'configuration (a `pushurl`, an `insteadOf`, a helper) exactly as `-c` does.';
+
+const MSG_REPO_ENV =
+  ' A `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` setting in a command that pushes is not accepted: it ' +
+  'makes git operate on another repository than the one whose remote configuration the guard reads, ' +
+  'exactly as a global `--git-dir` or `--work-tree` does.';
+
+const MSG_UNRECOGNISED_OPTION =
+  ' This push carries an option the guard cannot place (git accepts an abbreviated long option, so `--rep=...` ' +
+  'is `--repo=...` and would take the repository from the option): use only the full, standard push flags, ' +
+  'and name the role remote as the first non-option word.';
+
+const MSG_UNREADABLE =
+  ' The repository\'s remote configuration could not be read (a failed or timed-out `git` call, or no ' +
+  'working directory), and a push the guard cannot check is refused.';
 
 /**
  * Placeholder-branch route (Task #698; a worktree on a harness-named
@@ -415,108 +476,74 @@ function placeholderBranchNote(pushArgs) {
     ' If your worktree sits on a placeholder branch (`worktree-agent-<id>`) rather than the Task ' +
     'branch, the Task branch is held by another worktree and a plain `git push` refuses client-side ' +
     '(push.default=simple: local and upstream branch names differ): run `git fetch origin <task-branch>`, ' +
-    'then `git checkout -b <local-name> origin/<task-branch>`, and confirm `git rev-parse HEAD` equals ' +
-    '`git rev-parse origin/<task-branch>` before any work (a mismatch means someone else pushed: STOP, ' +
-    'never rebase past it); commit there and push by explicit refspec `HEAD:<task-branch>` with the command ' +
-    'above — never a bare `git push`, and never reach into the other worktree.'
+    'then `git checkout -b <local-name> origin/<task-branch>`, and confirm with `git status -sb` that the new ' +
+    'branch is neither ahead of nor behind `origin/<task-branch>` before any work (a mismatch means someone ' +
+    'else pushed: STOP, never rebase past it); commit there and push by explicit refspec ' +
+    '`HEAD:<task-branch>` with the command above — never a bare `git push`, and never reach into the ' +
+    'other worktree.'
   );
 }
 
 /**
  * Printed only when the refused push sits inside a here-doc body (Task
- * #698): a document that merely QUOTES a push recipe is read as a real push
+ * #698): a document that merely QUOTES a push command is read as a real push
  * (the recursion into every here-doc body is the point of the check —
  * without it a genuine push could hide there — and quoted text cannot be
  * told apart from a command).
  */
 const HEREDOC_NOTE =
-  ' The refused text sits inside a here-doc body: a document that merely quotes a push recipe is ' +
+  ' The refused text sits inside a here-doc body: a document that merely quotes a push command is ' +
   'denied the same way. Write such a document with the `Edit`/`Write` tool, never through a Bash ' +
   'here-doc; with no `Write` tool, create the file empty with a command that carries no push text ' +
   '(`: > path/to/file.md`), then fill it with `Edit`.';
 
-// Printed only for a refused PowerShell push (#903): the recipe above is the
-// same two `-c` entries; what changes is the quoting around the second one.
-const POWERSHELL_NOTE =
-  ' In PowerShell, write the `-c` entries as literal strings (single quotes around the whole ' +
-  '`credential.helper=!...` entry); this guard reads them after PowerShell quoting is resolved, and a ' +
-  'variable or subexpression in the entry hides the `credential.helper=!` text from it.';
+/**
+ * `git push <role> <the denied push's own arguments>`: the remote token of the
+ * denied push becomes `<role>`, every other argument is kept verbatim, and a
+ * push naming no refspec after the remote gets the `HEAD:<task-branch>` placeholder.
+ */
+function pushCommandFor(pushArgs, remoteIdx) {
+  let parts = pushArgs.slice();
+  let roleIdx = remoteIdx;
+  if (remoteIdx === null) {
+    // The remote came from `--repo`: drop that option and let the role stand where the remote belongs.
+    parts = [];
+    for (let i = 0; i < pushArgs.length; i++) {
+      if (pushArgs[i] === '--repo') i += 1;
+      else if (!pushArgs[i].startsWith('--repo=')) parts.push(pushArgs[i]);
+    }
+    roleIdx = parts.findIndex((a) => !a.startsWith('-'));
+    if (roleIdx === -1) roleIdx = parts.length;
+    parts.splice(roleIdx, 0, '<role>');
+  } else if (remoteIdx === -1) {
+    roleIdx = parts.length; // a bare push: the role goes last, after any flags
+    parts.push('<role>');
+  } else {
+    parts[remoteIdx] = '<role>';
+  }
+  if (roleIdx === parts.length - 1) parts.push('HEAD:<task-branch>');
+  return 'git push ' + parts.join(' ');
+}
 
-function missingRecipeMessage(problem, ctx, pushArgs) {
-  const { resolveCmd, pushCmd } = readyToPasteCommand(pushArgs);
+function notProvisionedMessage(extra, ctx, pushArgs, remoteIdx, provisioning) {
   return tag('missing-recipe',
-    '**Blocked: `git push` with no explicit credential configuration** (Issue #448 — a dispatched ' +
-    "role's bare push falls through to the ambient credential manager and lands under a DIFFERENT " +
-    'agent user\'s identity, silently: the push succeeds, the commits are correctly authored, and the ' +
-    'only trace is the MR\'s "added N commits" system-note byline — no error, no red pipeline).** ' +
-    'Every `git push` must carry BOTH halves of the read-only credential-helper recipe ' +
-    'on the SAME command line: a leading `-c credential.helper=` reset ' +
-    '(empty value), THEN a `-c credential.helper=\'!...\'` entry naming your own PAT file. Problem: ' +
-    problem +
-    '. Ready to paste, as TWO SEPARATE commands — never combine them into one, a worktree-isolation ' +
-    'sandbox refuses a `git` invocation captured via shell command substitution even standalone ' +
-    '(Task #458): (1) run `' +
-    resolveCmd +
-    '` and take its PARENT directory as `<checkout-root>`; (2) then run `' +
-    pushCmd +
-    '` with `<checkout-root>` replaced by that literal path. Spell every path as a plain literal — ' +
-    'never a shell variable and never a command substitution anywhere in the push command (this guard ' +
-    'reads the literal `credential.helper=!` text of the command line, and a variable hides it). ' +
-    "`<host>[:<port>]` is the `origin` remote's own host without the scheme; if your own PAT file does " +
-    "not exist, retry once with `agent.pat` in the same directory — never another role's file." +
+    MSG_HEAD +
+    'Push with the plain command `' + pushCommandFor(pushArgs, remoteIdx) + '`. ' +
+    MSG_PUSH_PLAIN +
+    extra +
+    (provisioning ? MSG_PROVISION : '') +
     placeholderBranchNote(pushArgs) +
-    (ctx.inHeredoc ? HEREDOC_NOTE : '') +
-    (ctx.shell === 'powershell' ? POWERSHELL_NOTE : '')
+    (ctx.inHeredoc ? HEREDOC_NOTE : '')
   );
 }
 
 // ---------------------------------------------------------------------------
 // COMMIT-OWNERSHIP LEG (Task #870; TOOL-CRED-14..18). Runs only AFTER the
-// recipe check passed. For a push whose helper entry names `<role>.pat`, the
-// commits being pushed are computed from the command alone
-// (`git rev-list <src>... --not --remotes=<remote>`, the shapes measured in
-// TOOL-CRED-11), each COMMITTER is resolved to a role through the shared §7
-// table (`identity-table.cjs`), and the push is denied when any commit's role
-// differs from the PAT's role. `architect.pat` is exempt (TOOL-CRED-12);
-// `agent.pat` (the shared fallback the recipe message itself offers) names no
-// role and is exempt too (TOOL-CRED-14, known limit TOOL-CRED-18 item 4). EVERY case where the set or a role cannot be
+// allowance check passed; EVERY case where the set or a role cannot be
 // established allows the push (TOOL-CRED-16): this leg is a tripwire for the
-// observed incident (a role pushing with another role's token), never a
-// reason to block a push it cannot reason about.
+// observed incident (a role pushing another role's commits), never a reason to
+// block a push it cannot reason about.
 // ---------------------------------------------------------------------------
-
-// Every git call here is bounded: a stuck git must never hang a push. A
-// timeout throws, the catch in `ownershipVerdict()` turns it into "allow"
-// (TOOL-CRED-19, item 5). The env override exists only so the test can force
-// the timeout path deterministically (a 1 ms bound) instead of sleeping 5 s;
-// an unset or non-positive value keeps the 5000 ms default.
-const OWNERSHIP_GIT_TIMEOUT_MS =
-  Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10) > 0
-    ? Number.parseInt(process.env.PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS, 10)
-    : 5000;
-
-// `git push` options that take a SEPARATE value token.
-const PUSH_VALUE_OPTIONS = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
-// Options after which the commit set is not "what the refspecs name".
-const PUSH_UNCOMPUTABLE_FLAGS = new Set(['--all', '--mirror', '--delete', '-d', '--tags', '--prune']);
-
-function runGit(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: OWNERSHIP_GIT_TIMEOUT_MS,
-    windowsHide: true,
-  });
-}
-
-/** `<role>` of the `<role>.pat` the helper entry names, or `null`. */
-function patRoleOf(cValues, helperIdx) {
-  const helper = cValues[helperIdx];
-  const matches = [...helper.matchAll(/([A-Za-z0-9_-]+)\.pat\b/g)];
-  if (matches.length === 0) return null;
-  return matches[matches.length - 1][1].toLowerCase();
-}
 
 /** Remote name and source refs the push command names, or `null` (uncomputable). */
 function pushTargets(pushArgs) {
@@ -538,9 +565,6 @@ function pushTargets(pushArgs) {
   }
   if (positional.length === 0) return null; // bare push: remote and branch come from config
   const remote = positional[0];
-  // A URL (or a path) has no remote-tracking refs: the exclusion would
-  // over-count (TOOL-CRED-11).
-  if (/[/:\\@]/.test(remote)) return null;
   const sources = [];
   for (const spec of positional.slice(1)) {
     const noForce = spec.startsWith('+') ? spec.slice(1) : spec;
@@ -554,59 +578,48 @@ function pushTargets(pushArgs) {
   return { remote, sources };
 }
 
-function ownershipDenyMessage(patRole, commitRoles) {
+function ownershipDenyMessage(remoteRole, commitRoles) {
   const roles = [...commitRoles].sort();
   if (roles.length > 1) {
     return tag('ownership',
-      '**Blocked: this push carries commits of several roles under one non-architect PAT** (Task #870). ' +
+      '**Blocked: this push carries commits of several roles to one non-architect remote** (Task #870). ' +
       'The commits being pushed belong to ' + roles.map((r) => '`' + r + '`').join(' and ') +
-      ' (by committer identity), the PAT you named is `' + patRole + '.pat`. One non-architect PAT ' +
-      'cannot carry both: push each role\'s commits separately with that role\'s own PAT ' +
-      '(' + roles.map((r) => '`' + r + '.pat`').join(', ') + '), or, for a release-branch push the ' +
-      'Architect owns, use `architect.pat`.'
+      ' (by committer identity), the remote is `' + remoteRole + '`. One non-architect remote ' +
+      'cannot carry both: push each role\'s commits separately to that role\'s own remote ' +
+      '(' + roles.map((r) => '`' + r + '`').join(', ') + '), or, for a release-branch push the ' +
+      'Architect owns, use the `architect` remote.'
     );
   }
   return tag('ownership',
-    '**Blocked: this push is made with `' + patRole + '.pat` but its commits belong to the `' + roles[0] +
-    '` role** (Task #870 — a role pushing with another role\'s token lands the push under the wrong ' +
+    '**Blocked: this push goes to the `' + remoteRole + '` remote but its commits belong to the `' + roles[0] +
+    '` role** (Task #870 — a role pushing through another role\'s remote lands the push under the wrong ' +
     'GitLab user). The commits being pushed are identified by committer identity in the project\'s ' +
-    'agent-identities table. Fix: push with the commits\' own role\'s PAT — replace `' + patRole +
-    '.pat` with `' + roles[0] + '.pat` in the credential-helper entry and re-run the same push.'
+    'agent-identities table. Fix: push to the commits\' own role\'s remote — replace `' + remoteRole +
+    '` with `' + roles[0] + '` in the same push command and re-run it.'
   );
 }
 
 /**
- * The ownership verdict for one push whose recipe already passed. Returns a
- * deny message or `null` (allow). Never throws: every failure is "allow".
+ * The ownership verdict for one push whose allowance check already passed.
+ * Returns a deny message or `null` (allow). Never throws: every failure is "allow".
  */
-function ownershipVerdict(gitArgs, subIdx, patRole, ctx) {
+function ownershipVerdict(pushArgs, remoteRole, cwd) {
   try {
-    if (!identityTable || !nativePath) return null;
-    if (patRole === null || patRole === 'architect' || patRole === 'agent') return null;
-    // A global `-C`/`--git-dir`/`--work-tree` or a `cd`/`pushd` anywhere in the
-    // command moves the repository the push targets: unresolvable here.
-    if (ctx.cdPresent) return null;
-    for (const t of gitArgs.slice(0, subIdx)) {
-      if (t === '-C' || t === '--git-dir' || t === '--work-tree' || /^--(git-dir|work-tree)=/.test(t) || /^-C./.test(t)) {
-        return null;
-      }
-    }
-    if (typeof ctx.cwd !== 'string' || ctx.cwd === '') return null;
-    const cwd = nativePath.toNativePath(ctx.cwd);
+    if (!identityTable) return null;
+    if (remoteRole === null || remoteRole === 'architect') return null;
 
-    const targets = pushTargets(gitArgs.slice(subIdx + 1));
+    const targets = pushTargets(pushArgs);
     if (targets === null) return null;
-    const remotes = runGit(cwd, ['remote']).split(/\r?\n/).map((r) => r.trim());
-    if (!remotes.includes(targets.remote)) return null;
 
     // One `--format` line per commit, marked with \x01 so a header line can
-    // never be mistaken for data.
+    // never be mistaken for data. `--remotes` (every remote-tracking ref), not
+    // the named remote's own: a role remote is push-only and has none.
     const out = runGit(cwd, [
       'rev-list',
       '--format=%x01%cn%x09%ce',
       ...targets.sources,
       '--not',
-      '--remotes=' + targets.remote,
+      '--remotes',
     ]);
     const committers = [];
     for (const line of out.split(/\r?\n/)) {
@@ -616,7 +629,7 @@ function ownershipVerdict(gitArgs, subIdx, patRole, ctx) {
     }
     if (committers.length === 0) return null;
 
-    const table = identityTable.loadIdentityTable(ctx.cwd);
+    const table = identityTable.loadIdentityTable(cwd);
     if (table.length === 0) return null;
     const commitRoles = new Set();
     for (const c of committers) {
@@ -625,8 +638,8 @@ function ownershipVerdict(gitArgs, subIdx, patRole, ctx) {
       // commit; the other commits are still checked (TOOL-CRED-16, item 3).
       if (row && row.role) commitRoles.add(row.role);
     }
-    if ([...commitRoles].every((r) => r === patRole)) return null;
-    return ownershipDenyMessage(patRole, commitRoles);
+    if ([...commitRoles].every((r) => r === remoteRole)) return null;
+    return ownershipDenyMessage(remoteRole, commitRoles);
   } catch {
     return null;
   }
@@ -635,49 +648,52 @@ function ownershipVerdict(gitArgs, subIdx, patRole, ctx) {
 /**
  * Checks one resolved `git <gitArgs...>` invocation (`gitArgs` = argv AFTER
  * the resolved command word `git`). Returns a deny-reason string, or `null`
- * when this is not a `push` invocation, or when it is and this guard's
- * check (header comment, "RECIPE COMPLETENESS") passes.
+ * when this is not a `push` invocation, or when it is and every leg passes.
  */
 function checkGitInvocation(gitArgs, ctx) {
-  const { cValues, subIdx } = collectGlobalDashC(gitArgs);
-  const subcommand = gitArgs[subIdx];
-  if (subcommand !== 'push') return null;
+  const { cValues, relocated, subIdx } = collectGlobalOptions(gitArgs);
+  if (gitArgs[subIdx] !== 'push') return null;
   const pushArgs = gitArgs.slice(subIdx + 1);
+  const remoteIdx = remoteIndexOf(pushArgs);
 
-  const resetIdx = cValues.findIndex((v) => v === RESET_VALUE);
-  const helperIdx = cValues.findIndex((v) => typeof v === 'string' && HELPER_ENTRY_RE.test(v));
+  // ANY `-c`/`--config-env` is denied, not only `credential.*`: `remote.<name>.pushurl`, `url.<base>.insteadOf` or an
+  // `include` redirect the push to an address whose credential routing is not the role's (the global credential
+  // manager answers), while this guard reads only the repository's own config.
+  if (cValues.length > 0) {
+    return notProvisionedMessage(MSG_CONFIG_OPTION, ctx, pushArgs, remoteIdx, false);
+  }
+  if (ctx.envConfig) {
+    return notProvisionedMessage(MSG_CONFIG_ENV, ctx, pushArgs, remoteIdx, false);
+  }
+  if (ctx.envRepo) {
+    return notProvisionedMessage(MSG_REPO_ENV, ctx, pushArgs, remoteIdx, false);
+  }
+  const badOption = unrecognisedPushOption(pushArgs);
+  if (badOption !== null) {
+    return notProvisionedMessage(MSG_UNRECOGNISED_OPTION, ctx, pushArgs, remoteIdx, false);
+  }
+  if (relocated || ctx.cdPresent) {
+    return notProvisionedMessage(MSG_CD, ctx, pushArgs, remoteIdx, false);
+  }
+  if (remoteIdx === null || remoteIdx === -1) {
+    // A bare push, or a remote taken from `--repo`: no named role remote.
+    return notProvisionedMessage('', ctx, pushArgs, remoteIdx, false);
+  }
+  // A library module that cannot load fails the guard OPEN (header, "Fails OPEN"), like every sibling.
+  if (!nativePath) return null;
+  if (typeof ctx.cwd !== 'string' || ctx.cwd === '') {
+    return notProvisionedMessage(MSG_UNREADABLE, ctx, pushArgs, remoteIdx, false);
+  }
+  const cwd = nativePath.toNativePath(ctx.cwd);
 
-  // Recipe completeness (header comment, "RECIPE COMPLETENESS"). Order
-  // matters: the reset must come BEFORE the helper entry.
-  if (resetIdx === -1 && helperIdx === -1) {
-    return missingRecipeMessage(
-      'no leading `-c credential.helper=` reset and no `-c credential.helper=\'!...\'` entry found ' +
-        'at all',
-      ctx,
-      pushArgs,
-    );
-  }
-  if (resetIdx === -1) {
-    return missingRecipeMessage('no leading `-c credential.helper=` reset found', ctx, pushArgs);
-  }
-  if (helperIdx === -1) {
-    return missingRecipeMessage(
-      'no `-c credential.helper=\'!...\'` entry naming a PAT file found',
-      ctx,
-      pushArgs,
-    );
-  }
-  if (resetIdx > helperIdx) {
-    return missingRecipeMessage(
-      'the `-c credential.helper=` reset must come BEFORE the `-c credential.helper=\'!...\'` entry, ' +
-        'not after',
-      ctx,
-      pushArgs,
-    );
+  const state = provisionState(cwd, pushArgs[remoteIdx]);
+  if (!state.ok) {
+    if (state.kind === 'error') return notProvisionedMessage(MSG_UNREADABLE, ctx, pushArgs, remoteIdx, false);
+    return notProvisionedMessage('', ctx, pushArgs, remoteIdx, state.kind === 'no-remote' || state.kind === 'no-section');
   }
 
-  // Recipe complete: the commit-ownership leg (TOOL-CRED-14).
-  return ownershipVerdict(gitArgs, subIdx, patRoleOf(cValues, helperIdx), ctx);
+  // Allowed so far: the commit-ownership leg (TOOL-CRED-14).
+  return ownershipVerdict(pushArgs, state.role, cwd);
 }
 
 /**
@@ -748,12 +764,12 @@ function evaluateCommandString(commandText, depth, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// PowerShell calls (#903). The same recipe check and ownership leg on the
+// PowerShell calls (#903). The same allowance check and ownership leg on the
 // `git push` commands the shared PowerShell tokenizer resolves (`git`,
-// `& git`, `Start-Process git`, `git.exe`); the `-c credential.helper=`
-// entries are read after PowerShell quoting is resolved. A command the
-// tokenizer cannot analyse, a missing shared module and any error on this path
-// are DENIED - the opposite of the Bash path's fail-open.
+// `& git`, `Start-Process git`, `git.exe`); the remote, the push arguments and
+// any `-c credential.*` option are read after PowerShell quoting is resolved. A
+// command the tokenizer cannot analyse, a missing shared module and any error
+// on this path are DENIED - the opposite of the Bash path's fail-open.
 // ---------------------------------------------------------------------------
 
 const PS_LOAD_FAILURE_MESSAGE =
@@ -763,8 +779,7 @@ const PS_LOAD_FAILURE_MESSAGE =
 
 // PowerShell moves the working directory with cd/chdir/sl/Set-Location,
 // pushd/Push-Location, or Start-Process -WorkingDirectory: the repository a
-// push targets is then unknowable from the hook's own cwd (the ownership leg
-// fails open, as for Bash).
+// push targets is then unknowable from the hook's own cwd (the push is denied).
 const PS_CD_RE = /(^|[\s;&|(`{])(cd|chdir|sl|pushd|set-location|push-location)(\s|$)|-workingdirectory/i;
 
 function loadPowershellGuard() {
@@ -798,7 +813,7 @@ function mainPowerShell(input, command) {
   if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
   let verdict;
   try {
-    const ctx = { inHeredoc: false, cwd: input.cwd, cdPresent: PS_CD_RE.test(command), shell: 'powershell' };
+    const ctx = { inHeredoc: false, cwd: input.cwd, cdPresent: PS_CD_RE.test(command), envConfig: CONFIG_ENV_RE.test(command), envRepo: REPO_ENV_RE.test(command), shell: 'powershell' };
     verdict = evaluatePowerShell(psGuard, command, ctx);
   } catch {
     verdict = { unanalysable: 'internal error' };
@@ -806,7 +821,7 @@ function mainPowerShell(input, command) {
   if (verdict === null) return allow();
   if (typeof verdict === 'object') {
     return deny(
-      psGuard.unanalysableMessage('push-credential-guard', 'a `git push` without the read-only credential-helper recipe', verdict.unanalysable),
+      psGuard.unanalysableMessage('push-credential-guard', 'a `git push` to a remote that is not a provisioned role remote', verdict.unanalysable),
       'powershell-unanalysable',
       input,
     );
@@ -839,9 +854,9 @@ function main() {
   let verdict;
   try {
     // `cdPresent`: a `cd`/`pushd` anywhere makes the repository a push
-    // targets unknowable from the hook's own cwd (the ownership leg fails open).
+    // targets unknowable from the hook's own cwd (the push is denied).
     const cdPresent = /(^|[\s;&|(`])(cd|pushd)(\s|$)/.test(command);
-    verdict = evaluateCommandString(command, 0, { inHeredoc: false, cwd: input.cwd, cdPresent });
+    verdict = evaluateCommandString(command, 0, { inHeredoc: false, cwd: input.cwd, cdPresent, envConfig: CONFIG_ENV_RE.test(command), envRepo: REPO_ENV_RE.test(command) });
   } catch {
     return allow();
   }

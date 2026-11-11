@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core -->
 # AGENTS.md — the always-loaded contract (TEMPLATE)
 
 **Fill-in template.** `bootstrap.sh` seeds everything below the `---` boundary into `.claude/AGENTS.md` on a first run and never overwrites it afterwards. Answer the `<...>` slots in the seeded file; do not edit this vendored copy (drift guard).

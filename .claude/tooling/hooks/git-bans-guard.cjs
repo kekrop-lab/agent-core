@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash and PowerShell tools (Task
  * #381; PowerShell since #903, see "POWERSHELL CALLS" below). Denies
@@ -92,10 +92,11 @@
  *      "never put the token on the `git push` command line, in ANY form"
  *      and its documented reason (session transcript + machine process
  *      list) for why there is no permission that makes this legitimate; the
- *      sanctioned route is the read-only credential helper recipe that same
- *      section documents, which never puts a credential shape on argv at
- *      all (verified below never to trip this guard — see
- *      "tests/git-bans-guard.test.sh").
+ *      sanctioned route is the plain `git push <role> HEAD:<branch>` to a
+ *      role remote that same section documents (Task #1042), whose
+ *      credential routing is repository configuration and never puts a
+ *      credential shape on argv at all (verified below never to trip this
+ *      guard — see "tests/git-bans-guard.test.sh").
  *   3. `git push --force` / `-f` / `--force-with-lease[=...]`, OR a
  *      force-moving `+<refspec>` positional (e.g. `git push origin
  *      +HEAD:branch`) — Task #381 asked this guard to decide explicitly
@@ -459,10 +460,10 @@ function checkGitInvocation(gitArgs) {
       'secret it is blocking into this same transcript. This form puts a live token in this ' +
       'session\'s own transcript AND in the machine\'s process list, where any other process on the ' +
       'host can read it (`.claude/field-notes.md` §7). There is no permission that makes this ' +
-      'legitimate — route the push through the read-only git credential helper instead: `git -c ' +
-      'credential.helper= -c credential.helper=\'!"<path-to>/git-credential-agent.sh" "<host>[:<port>]" ' +
-      '"<pat-file>"\' push origin <branch>` — the token is read from a file there, never passed as a ' +
-      'command-line argument at all.'
+      'legitimate — push to your role remote instead: `git push <role> HEAD:<branch>` — its credential ' +
+      'routing is repository configuration (written once per clone by ' +
+      '`sh .claude/tooling/provision-push-remotes.sh`), so no credential is ever passed on a ' +
+      'command line at all.'
     );
   }
 
@@ -476,9 +477,10 @@ function checkGitInvocation(gitArgs) {
       '**Blocked: `git remote set-url` is never run against this shared checkout.** Every worktree ' +
       'of this repository shares ONE `.git/config` (`.claude/field-notes.md` §7) — rewriting a remote ' +
       'URL here silently repoints every OTHER checkout\'s own pushes onto whatever credential this ' +
-      'command names. There is no permission that makes this legitimate; the push credential goes ' +
-      'inline, per invocation, through the read-only git credential helper recipe instead ' +
-      '(`.claude/field-notes.md` §7) — never by rewriting the remote itself.'
+      'command names. There is no permission that makes this legitimate; a push goes to your role ' +
+      'remote (`git push <role> HEAD:<branch>`, provisioned once per clone by ' +
+      '`sh .claude/tooling/provision-push-remotes.sh`, `.claude/field-notes.md` §7) — never by ' +
+      'rewriting a remote itself.'
     );
   }
 
@@ -491,10 +493,10 @@ function checkGitInvocation(gitArgs) {
         'consequence.** Every worktree of this repository shares ONE `.git/config` ' +
         '(`.claude/field-notes.md` §7) — setting `' + key + '` here silently repoints every OTHER ' +
         'checkout\'s own pushes onto whatever value this command names. There is no permission that ' +
-        'makes this legitimate; the push credential goes inline, per invocation, through the ' +
-        'read-only git credential helper instead (a push without it is refused by ' +
-        '`push-credential-guard.cjs`, whose refusal prints the exact command) — never by ' +
-        'rewriting the remote itself.'
+        'makes this legitimate; a push goes to your role remote (a push to any other remote is ' +
+        'refused by `push-credential-guard.cjs`, whose refusal prints the exact command; the ' +
+        'remotes are provisioned once per clone by `sh .claude/tooling/provision-push-remotes.sh`) ' +
+        '— never by rewriting a remote itself.'
       );
     }
   }

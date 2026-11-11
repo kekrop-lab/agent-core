@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -861,14 +861,12 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     **actually** in force for every item about to run concurrently — an item it cannot confirm is
     dispatched alone.
   * **Worktree dispatch has measured friction — named here rather than left for a project turning on the
-    default to hit one dispatch at a time.** The push recipe the push guard's refusal prints
-    resolves the secrets-directory path from a bare, standalone `git rev-parse` command whose printed
-    output is then spelled out as a plain literal — never captured into a shell variable via a `$(...)`
-    substitution — because the harness's own worktree-isolation sandbox refuses ANY command that nests a
-    `git` invocation inside a substitution from a dispatched worktree, even one with no push attached: a
-    git command judged too complex to verify it stays inside the worktree (verified empirically). That is also the one shape
-    verified to satisfy this project's own push-credential guard, whose tokenizer needs
-    the literal `-c credential.helper=!"..."` text to actually appear, unhidden behind a variable. A
+    default to hit one dispatch at a time.** A role pushes with a plain `git push <role> HEAD:<branch>`
+    to a role remote whose credential routing `tooling/provision-push-remotes.sh` wrote into the shared
+    `.git/config` once per clone, because the harness's own worktree-isolation sandbox refuses a
+    command-time `git -c credential.helper=...` and ANY command that nests a `git` invocation inside a
+    substitution from a dispatched worktree, even one with no push attached: a git command judged too
+    complex to verify it stays inside the worktree (verified empirically). A
     `SessionStart` hook never fires again for a role dispatched into a linked worktree (so no per-worktree
     state can be established by a `SessionStart` hook keyed to the dispatch itself). And a dispatched
     sub-session's own hooks execute out of the MAIN checkout, never the sub-session's own worktree — so a hook fix authored inside a worktree can never be verified

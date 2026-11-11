@@ -68,8 +68,10 @@ const BUILTIN_STEPS = [
     kind: 'check',
     instruction:
       'Finish every open item of milestone {tag}, or take it out of the milestone with the user (item_unschedule, or move it to ' +
-      'the next milestone). Milestones are named v<X.Y.Z> after the release tag, always project-level; the upcoming one may be ' +
-      'pre-created best-guess (rename it in place with milestone_update if the bump differs; milestone_create if none exists). ' +
+      'the next milestone). Milestones are named v<X.Y.Z> after the release tag, always project-level; any open one may be ' +
+      'pre-created best-guess (milestone_create if none exists; at the cut, first rename every other open milestone whose title equals or sorts below the cut tag (none is affected when there is no such milestone) ' +
+      'with milestone_update to unused titles strictly above the cut tag and below the lowest unaffected open milestone, keeping their order and naming every rename in the report ' +
+      '(no room: ask the user before the cut), then rename the released one to the cut tag if it differs). ' +
       'Nothing is cut over an unfinished milestone.',
   },
   {

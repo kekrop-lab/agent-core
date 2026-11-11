@@ -210,7 +210,7 @@ const server = http.createServer((req, res) => {
     let m;
 
     if (req.method === 'GET' && p === base) return failProjectWith500 ? json(500, { message: '500 Internal Server Error' }) : json(200, world.project);
-    if (req.method === 'GET' && p === base + '/milestones') return list(world.milestones.filter((x) => !q.title || x.title === q.title));
+    if (req.method === 'GET' && p === base + '/milestones') return list(world.returnAllMilestones ? world.milestones : world.milestones.filter((x) => !q.title || x.title === q.title));
     if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/milestones\/(\d+)\/issues$/))) return list(world.milestoneItems[m[1]] || []);
     if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/repository\/branches\/([^/]+)$/))) {
       const b = world.branches[decodeURIComponent(m[1])];
@@ -309,6 +309,21 @@ async function main() {
   assertTrue('c1-instruction-only-on-next', p1.steps.every((s) => s.instruction === undefined), 'a step carried its instruction without "explain"');
   assertEq('c1-summary', p1.summary, { done: 1, pending: 10, manual: 8, 'not-applicable': 2 });
   assertTrue('c1-get-only', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent: ' + JSON.stringify(requestLog.filter((r) => r.method !== 'GET')));
+
+  // Case 1b (#1045): a later open version milestone with open items never leaks into the plan for TAG —
+  // every check is keyed by the named tag, not by "the" open milestone.
+  world = emptyWorld();
+  world.milestones = [Object.assign(milestone('active'), { id: 188, iid: 88, title: 'v2.12.0' }), milestone('active')];
+  world.returnAllMilestones = true;
+  world.milestoneItems['187'] = [issue(701, 'closed')];
+  world.milestoneItems['188'] = [issue(801, 'opened')];
+  let p1b = await plan();
+  assertEq('c1b-later-milestone-ignored', stateOf(p1b, 'milestone-work-complete'), 'done');
+  assertTrue('c1b-no-later-evidence', !/#801|v2\.12\.0/.test(stepOf(p1b, 'milestone-work-complete').evidence), stepOf(p1b, 'milestone-work-complete').evidence);
+  // Restore case 1's world for the cases below.
+  world = emptyWorld();
+  world.milestones = [milestone('active')];
+  world.milestoneItems['187'] = [issue(701, 'opened'), issue(702, 'closed')];
 
   // =====================================================================
   // Case 2: milestone clean — manual steps and `confirmed`.

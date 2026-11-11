@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
