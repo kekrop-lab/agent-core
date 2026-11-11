@@ -31,8 +31,9 @@ A literal default applied by a resolver would be a non-empty string that `gitlab
 
 ### MCP-ID-7 — The shell push path reaches the main checkout's PAT through the credential helper, with no copy into a worktree
 - **kind:** info
+- **depends:** TOOL-CRED-4, TOOL-CRED-5
 
-`git` is the fence's one carve-out. A push goes through the read-only credential helper, which needs a PAT-file argument; each role's agent definition points at the main checkout's secrets directory, and the push guard's refusal prints how to compute it with the same `git rev-parse` call.
+`git` is the fence's one carve-out. A push goes to the role's remote (TOOL-CRED-4); the read-only credential helper selected by that remote's repository-local configuration reads the PAT from the main checkout's secrets directory, whose absolute path the provisioning script wrote once (TOOL-CRED-5). A worktree computes no path and needs no copy.
 
 ### MCP-ID-8 — Each role is a separate MCP server with namespaced tools, and a role's session is granted only its own server's tools
 - **kind:** info

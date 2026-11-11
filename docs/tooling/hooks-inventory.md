@@ -29,11 +29,11 @@ It does not resolve `-C`, `-c`, `--reuse-message`, `--reedit-message`, `--fixup`
 
 ### TOOL-HOOKS-5 — A git command that repoints a remote or carries a credential-shaped argument is denied in every session
 - **kind:** req
-- **depends:** TOOL-CRED-7
+- **depends:** TOOL-CRED-4, TOOL-CRED-5
 
 `git-bans-guard.cjs` denies `git remote set-url` and the `git config [--replace-all] remote.<name>.url`/`pushurl` set forms (a plain `--get` read stays allowed), and any argument of the shape `://<user>:<secret>@` anywhere on a resolved `git` command line, matched by regex shape only and never echoing the matched value.
 Every worktree shares one `.git/config`, so a rewritten remote URL repoints every other checkout's pushes. It binds the Architect's own session too, unlike a branch-state guard.
-The sanctioned route for a credential is the read-only credential-helper recipe (TOOL-CRED-7).
+The sanctioned route for a credential is a role remote with repository-local credential routing (TOOL-CRED-4); the provisioning script that writes those remotes (TOOL-CRED-5) is a script run, not a repoint command on a session's command line.
 
 ### TOOL-HOOKS-6 — A force push and a hook-skipping flag on git commit or push are denied unconditionally
 - **kind:** req

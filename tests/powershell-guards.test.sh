@@ -4,7 +4,7 @@
 #   TOOL-PSG-1  git-bans-guard applies its rules to a PowerShell call (force push, hook skipping, remote repoint, credential argument)
 #   TOOL-PSG-2  commit-message-guard applies its rules to a PowerShell call (closing keyword, non-Latin letter, here-string, stdin, -m quoting)
 #   TOOL-PSG-3  commit-identity-guard applies its rules to a PowerShell call (identity from `$env:NAME = 'value'` statements)
-#   TOOL-PSG-4  push-credential-guard applies its rules to a PowerShell call (recipe check and the commit-ownership leg)
+#   TOOL-PSG-4  push-credential-guard applies its rules to a PowerShell call (the provisioned-role-remote check and the commit-ownership leg)
 #   TOOL-PSG-5  script-allowlist-guard applies its rules to a PowerShell call (the allowlist of tooling scripts)
 #   TOOL-PSG-6  glab-identity applies its rule to a PowerShell call (`$env:GITLAB_TOKEN = ...` earlier in the call)
 #   TOOL-PSG-7  bash-host-guard stays on the Bash tool only, on purpose (a PowerShell payload is allowed)
@@ -92,6 +92,13 @@ git(work, ['init', '-q', '--bare', REMOTE]);
 git(work, ['init', '-q', REPO]);
 git(REPO, ['remote', 'add', 'origin', REMOTE]);
 git(REPO, ['config', 'core.autocrlf', 'false']);
+// Provisioned role remotes (the shape tooling/provision-push-remotes.sh writes) plus one role url without a credential section.
+for (const role of ['coder', 'reviewer', 'architect']) {
+  git(REPO, ['remote', 'add', role, 'http://' + role + '@localhost:8929/grp/proj.git']);
+  git(REPO, ['config', '--add', 'credential.http://' + role + '@localhost:8929.helper', '']);
+  git(REPO, ['config', '--add', 'credential.http://' + role + '@localhost:8929.helper', '!"/x/.claude/tooling/git-credential-agent.sh" "localhost:8929" --by-user "/x/pats"']);
+}
+git(REPO, ['remote', 'add', 'analyst', 'http://analyst@localhost:8929/grp/proj.git']);
 fs.mkdirSync(path.join(REPO, '.claude'), { recursive: true });
 fs.writeFileSync(path.join(REPO, '.claude', 'project_params.md'), PARAMS);
 function commitAs(name, email, file) {
@@ -269,28 +276,41 @@ add('TOOL-PSG-3', CI, 'non-git-command-allowed', 'Get-ChildItem', 'allow', ci);
 
 // --- TOOL-PSG-4 push-credential-guard ------------------------------------
 const PC = 'push-credential-guard';
-const helper = (pat) => "-c credential.helper= -c 'credential.helper=!\".claude/tooling/git-credential-agent.sh\" \"localhost:8929\" \"/x/.claude/secrets/gitlab/" + pat + "\"'";
-const pc = { cwd: PLAIN };
-add('TOOL-PSG-4', PC, 'bare-push-denied', 'git push origin main', 'deny', Object.assign({ contains: 'no explicit credential configuration' }, pc));
-add('TOOL-PSG-4', PC, 'bare-push-call-operator-denied', '& git push origin main', 'deny', pc);
-add('TOOL-PSG-4', PC, 'bare-push-start-process-denied', "Start-Process git -ArgumentList 'push','origin','main'", 'deny', pc);
-add('TOOL-PSG-4', PC, 'helper-without-reset-denied', "git -c 'credential.helper=!x.sh' push origin main", 'deny', pc);
-add('TOOL-PSG-4', PC, 'reset-without-helper-denied', 'git -c credential.helper= push origin main', 'deny', pc);
-add('TOOL-PSG-4', PC, 'reset-after-helper-denied', "git -c 'credential.helper=!x.sh' -c credential.helper= push origin main", 'deny', pc);
+const pc = { cwd: REPO };
+const NOT_PROVISIONED = 'not a push to a provisioned role remote';
+add('TOOL-PSG-4', PC, 'origin-push-denied', 'git push origin main', 'deny', Object.assign({ contains: NOT_PROVISIONED }, pc));
+add('TOOL-PSG-4', PC, 'origin-push-call-operator-denied', '& git push origin main', 'deny', pc);
+add('TOOL-PSG-4', PC, 'origin-push-start-process-denied', "Start-Process git -ArgumentList 'push','origin','main'", 'deny', pc);
+add('TOOL-PSG-4', PC, 'bare-push-denied', 'git push', 'deny', Object.assign({ contains: 'git push <role> HEAD:<task-branch>' }, pc));
+add('TOOL-PSG-4', PC, 'unprovisioned-role-url-denied', 'git push analyst main', 'deny', Object.assign({ contains: 'sh .claude/tooling/provision-push-remotes.sh' }, pc));
+add('TOOL-PSG-4', PC, 'old-recipe-denied', "git -c credential.helper= -c 'credential.helper=!x.sh' push coder main", 'deny', Object.assign({ contains: '`-c` or `--config-env` option is not accepted' }, pc));
+add('TOOL-PSG-4', PC, 'non-credential-config-option-denied', 'git -c remote.coder.pushurl=https://other-host/x.git push coder main', 'deny', pc);
+add('TOOL-PSG-4', PC, 'config-env-statement-denied', "$env:GIT_CONFIG_COUNT = '1'; git push coder main", 'deny', Object.assign({ contains: 'exactly as `-c` does' }, pc));
+add('TOOL-PSG-4', PC, 'config-env-set-item-denied', "Set-Item env:GIT_CONFIG_PARAMETERS \"'remote.coder.pushurl=x'\"; git push coder main", 'deny', pc);
+add('TOOL-PSG-4', PC, 'repo-env-statement-denied', "$env:GIT_DIR = 'C:/x/other/.git'; git push coder main", 'deny', Object.assign({ contains: 'exactly as a global `--git-dir`' }, pc));
+add('TOOL-PSG-4', PC, 'repo-env-work-tree-denied', "$env:GIT_WORK_TREE = 'C:/x/other'; git push coder main", 'deny', pc);
+add('TOOL-PSG-4', PC, 'repo-env-set-item-denied', "Set-Item env:GIT_COMMON_DIR 'C:/x/other/.git'; git push coder main", 'deny', pc);
+add('TOOL-PSG-4', PC, 'abbreviated-repo-option-denied', 'git push --rep=origin coder main', 'deny', Object.assign({ contains: 'abbreviated long option' }, pc));
+add('TOOL-PSG-4', PC, 'abbreviated-receive-pack-denied', 'git push --receive-p coder origin main', 'deny', pc);
+add('TOOL-PSG-4', PC, 'abbreviated-exec-denied', 'git push --ex coder origin main', 'deny', pc);
+add('TOOL-PSG-4', PC, 'known-flags-allowed', 'git push --dry-run coder main', 'allow', pc);
+add('TOOL-PSG-4', PC, 'credential-option-double-quoted-denied', 'git -c "credential.helper=!x.sh" push coder main', 'deny', pc);
 add('TOOL-PSG-4', PC, 'push-in-a-later-statement-denied', 'Get-Date; git push origin main', 'deny', pc);
 add('TOOL-PSG-4', PC, 'nested-bash-push-denied', "bash -c 'git push origin main'", 'deny', pc);
+add('TOOL-PSG-4', PC, 'set-location-denied', 'Set-Location . ; git push coder main', 'deny', Object.assign({ contains: 'no `cd` and no global option' }, pc));
+add('TOOL-PSG-4', PC, 'dash-C-denied', 'git -C . push coder main', 'deny', pc);
+add('TOOL-PSG-4', PC, 'not-a-repository-denied', 'git push coder main', 'deny', { cwd: PLAIN, contains: 'could not be read' });
 add('TOOL-PSG-4', PC, 'unanalysable-denied', '& $g push origin main', 'deny', Object.assign({ contains: UNANALYSABLE }, pc));
-add('TOOL-PSG-4', PC, 'recipe-push-allowed', 'git ' + helper('coder.pat') + ' push origin main', 'allow', pc);
-add('TOOL-PSG-4', PC, 'recipe-call-operator-push-allowed', '& git ' + helper('coder.pat') + ' push origin main', 'allow', pc);
-add('TOOL-PSG-4', PC, 'recipe-double-quoted-helper-allowed',
-  'git -c credential.helper= -c "credential.helper=!x.sh host /x/coder.pat" push origin main', 'allow', pc);
+add('TOOL-PSG-4', PC, 'role-remote-push-allowed', 'git push coder main', 'allow', pc);
+add('TOOL-PSG-4', PC, 'role-remote-call-operator-push-allowed', '& git push coder main', 'allow', pc);
+add('TOOL-PSG-4', PC, 'role-remote-start-process-push-allowed', "Start-Process git -ArgumentList 'push','coder','main'", 'allow', pc);
+add('TOOL-PSG-4', PC, 'role-remote-nested-bash-push-allowed', "bash -c 'git push coder main'", 'allow', pc);
 add('TOOL-PSG-4', PC, 'non-push-git-allowed', 'git fetch origin', 'allow', pc);
 add('TOOL-PSG-4', PC, 'non-git-allowed', 'Write-Output "git push origin main"', 'allow', pc);
-// The commit-ownership leg: a coder commit pushed with the reviewer's PAT.
-add('TOOL-PSG-4', PC, 'ownership-wrong-pat-denied', 'git ' + helper('reviewer.pat') + ' push origin feat', 'deny', { cwd: REPO, contains: 'belong to the `coder` role' });
-add('TOOL-PSG-4', PC, 'ownership-own-pat-allowed', 'git ' + helper('coder.pat') + ' push origin feat', 'allow', { cwd: REPO });
-add('TOOL-PSG-4', PC, 'ownership-architect-pat-allowed', 'git ' + helper('architect.pat') + ' push origin feat', 'allow', { cwd: REPO });
-add('TOOL-PSG-4', PC, 'ownership-unresolvable-after-set-location-allowed', 'Set-Location . ; git ' + helper('reviewer.pat') + ' push origin feat', 'allow', { cwd: REPO });
+// The commit-ownership leg: a coder commit pushed to the reviewer's remote.
+add('TOOL-PSG-4', PC, 'ownership-wrong-remote-denied', 'git push reviewer feat', 'deny', { cwd: REPO, contains: 'belong to the `coder` role' });
+add('TOOL-PSG-4', PC, 'ownership-own-remote-allowed', 'git push coder feat', 'allow', { cwd: REPO });
+add('TOOL-PSG-4', PC, 'ownership-architect-remote-allowed', 'git push architect feat', 'allow', { cwd: REPO });
 
 // --- TOOL-PSG-5 script-allowlist-guard -----------------------------------
 const SAG = 'script-allowlist-guard';

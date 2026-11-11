@@ -8,10 +8,15 @@
 # Case groups:
 #   1. The get/store/erase protocol, direct invocation, no git process
 #      involved: a known host answers, an unknown host is refused,
-#      store/erase are refused and never touch the PAT file, a missing PAT
+#      store/erase are silent no-ops (exit 0, no output, #1043) that never touch the PAT file, a missing PAT
 #      file is refused.
-#   2. The token never shows up in a traced command line for the real
-#      replacement invocation (`git -c credential.helper= -c
+#   1b. By-user mode (Task #1042): `<host> --by-user <secrets-dir> <op>` reads
+#      <secrets-dir>/<user>.pat for the username= line git sends (agent.pat
+#      fallback), answers `username=<user>`, and refuses a username that is
+#      not a plain role name (no path traversal), a missing username, an
+#      empty or absent PAT, a wrong host; store and erase stay silent no-ops.
+#   2. The token never shows up in a traced command line for the explicit-file
+#      invocation (`git -c credential.helper= -c
 #      credential.helper='!"<helper>" "<host>" "<pat-file>"' push origin
 #      <branch>`) — asserted by scanning `set -x` xtrace output.
 #   3. An end-to-end push against a local throwaway git repository — no
@@ -117,21 +122,26 @@ elif [ -n "$out" ]; then
   fail "get/lookalike-port-host: expected empty stdout on refusal, got: $out"
 fi
 
+# store / erase are silent no-ops (#1043): exit 0, empty stdout AND stderr, the PAT file is neither changed nor
+# deleted, and no file appears beside it (the helper never writes). Captured output goes to a subdirectory, so the
+# before/after listing of $TMPDIR sees only what the helper itself might create.
+mkdir "$TMPDIR/silent-out"
 before_content=$(cat "$PAT_FILE")
-if out=$(printf 'protocol=http\nhost=localhost:8929\nusername=token\npassword=newtoken\n\n' | sh "$HELPER" 'localhost:8929' "$PAT_FILE" store 2>/dev/null); then
-  fail "store: expected refusal (non-zero exit), got success"
-elif [ -n "$out" ]; then
-  fail "store: expected empty stdout on refusal, got: $out"
-fi
-after_content=$(cat "$PAT_FILE")
-[ "$before_content" = "$after_content" ] || fail "store: PAT file content changed after a refused store"
-
-if out=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$PAT_FILE" erase 2>/dev/null); then
-  fail "erase: expected refusal (non-zero exit), got success"
-elif [ -n "$out" ]; then
-  fail "erase: expected empty stdout on refusal, got: $out"
-fi
-[ -f "$PAT_FILE" ] || fail "erase: PAT file must not be deleted by a refused erase"
+before_listing=$(ls -A "$TMPDIR")
+silent_op() { # <name> <request-body> <helper args...>
+  name=$1 input=$2
+  shift 2
+  printf '%b' "$input" | sh "$HELPER" "$@" >"$TMPDIR/silent-out/stdout" 2>"$TMPDIR/silent-out/stderr" || fail "$name: expected exit 0, got $?"
+  if [ -s "$TMPDIR/silent-out/stdout" ]; then fail "$name: expected empty stdout, got: $(cat "$TMPDIR/silent-out/stdout")"; fi
+  if [ -s "$TMPDIR/silent-out/stderr" ]; then fail "$name: expected empty stderr, got: $(cat "$TMPDIR/silent-out/stderr")"; fi
+}
+silent_op store 'protocol=http\nhost=localhost:8929\nusername=token\npassword=newtoken\n\n' 'localhost:8929' "$PAT_FILE" store
+silent_op erase 'protocol=http\nhost=localhost:8929\n\n' 'localhost:8929' "$PAT_FILE" erase
+# A request for a host the helper is not configured for is a silent no-op too (nothing is read or answered), as is an empty stdin.
+silent_op store-other-host 'protocol=http\nhost=evil.example\n\n' 'localhost:8929' "$PAT_FILE" store
+silent_op store-empty-stdin '' 'localhost:8929' "$PAT_FILE" store
+if [ "$before_content" != "$(cat "$PAT_FILE")" ]; then fail "store/erase: PAT file content changed"; fi
+if [ "$before_listing" != "$(ls -A "$TMPDIR")" ]; then fail "store/erase: a file was created or removed"; fi
 
 if out=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$TMPDIR/missing.pat" get 2>/dev/null); then
   fail "get/missing-pat-file: expected non-zero exit, got success"
@@ -155,6 +165,69 @@ case "$err" in *Usage:*) ;; *) fail "wrong-arg-count: expected the usage on stde
 printf 'glpat-crlf-0002\r\n' > "$TMPDIR/crlf.pat"
 got=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' "$TMPDIR/crlf.pat" get)
 [ "$got" = "$(printf 'username=token\npassword=glpat-crlf-0002')" ] || fail "get/crlf-pat: CR/LF not stripped from the token, got: $got"
+
+# ---------------------------------------------------------------------------
+# Case group 1b — by-user mode (Task #1042): `<host> --by-user <secrets-dir> <op>` reads <secrets-dir>/<user>.pat for the
+# username= line git sends, falling back to agent.pat; a username that is not a plain role name is refused.
+# ---------------------------------------------------------------------------
+BU_DIR="$TMPDIR/by-user-pats"
+mkdir -p "$BU_DIR"
+printf 'glpat-coder-0003\n' > "$BU_DIR/coder.pat"
+printf 'glpat-agent-0004\r\n' > "$BU_DIR/agent.pat"
+: > "$BU_DIR/empty-role.pat"
+# A decoy OUTSIDE the secrets directory: a path built from `../decoy` would read it.
+printf 'glpat-decoy-0005\n' > "$TMPDIR/decoy.pat"
+
+by_user_get() { # <username-line-or-empty> <host> -> stdout; status via $?
+  if [ -n "$1" ]; then
+    printf 'protocol=http\nhost=%s\n%s\n\n' "$2" "$1" | sh "$HELPER" 'localhost:8929' --by-user "$BU_DIR" get 2>"$TMPDIR/bu.err"
+  else
+    printf 'protocol=http\nhost=%s\n\n' "$2" | sh "$HELPER" 'localhost:8929' --by-user "$BU_DIR" get 2>"$TMPDIR/bu.err"
+  fi
+}
+
+got=$(by_user_get 'username=coder' 'localhost:8929') || fail "by-user/own-pat: unexpected failure: $(cat "$TMPDIR/bu.err")"
+[ "$got" = "$(printf 'username=coder\npassword=glpat-coder-0003')" ] || fail "by-user/own-pat: got [$got]"
+got=$(by_user_get 'username=tech-writer' 'localhost:8929') || fail "by-user/agent-fallback: unexpected failure: $(cat "$TMPDIR/bu.err")"
+[ "$got" = "$(printf 'username=tech-writer\npassword=glpat-agent-0004')" ] || fail "by-user/agent-fallback: got [$got]"
+
+by_user_refused() { # <label> <username-line-or-empty> <host>
+  if out=$(by_user_get "$2" "$3"); then
+    fail "by-user/$1: expected non-zero exit, got success with output: $out"
+  elif [ -n "$out" ]; then
+    fail "by-user/$1: expected empty stdout on refusal, got: $out"
+  fi
+  case "$(cat "$TMPDIR/bu.err")" in ERROR:*) ;; *) fail "by-user/$1: expected an ERROR: line on stderr, got: $(cat "$TMPDIR/bu.err")" ;; esac
+  case "$(cat "$TMPDIR/bu.err")" in *glpat-*) fail "by-user/$1: a diagnostic printed a token" ;; esac
+}
+by_user_refused wrong-host 'username=coder' 'evil.example'
+by_user_refused no-username-line '' 'localhost:8929'
+by_user_refused empty-username 'username=' 'localhost:8929'
+by_user_refused empty-pat-file 'username=empty-role' 'localhost:8929'
+# Path traversal and other non-role names: refused, and the decoy outside the directory is never read.
+by_user_refused traversal-dotdot 'username=../decoy' 'localhost:8929'
+by_user_refused traversal-dotdot-only 'username=..' 'localhost:8929'
+by_user_refused slash 'username=a/b' 'localhost:8929'
+by_user_refused backslash 'username=a\b' 'localhost:8929'
+by_user_refused dot 'username=coder.pat' 'localhost:8929'
+by_user_refused colon 'username=C:coder' 'localhost:8929'
+by_user_refused space 'username=co der' 'localhost:8929'
+# No file for the user and no agent.pat at all -> refused.
+NO_AGENT_DIR="$TMPDIR/by-user-no-agent"
+mkdir -p "$NO_AGENT_DIR"
+if out=$(printf 'protocol=http\nhost=localhost:8929\nusername=coder\n\n' | sh "$HELPER" 'localhost:8929' --by-user "$NO_AGENT_DIR" get 2>/dev/null); then
+  fail "by-user/no-pat-at-all: expected non-zero exit, got success with output: $out"
+fi
+# store / erase are silent no-ops in by-user mode too and touch nothing.
+by_user_listing=$(ls -A "$BU_DIR")
+for op in store erase; do
+  silent_op "by-user/$op" 'protocol=http\nhost=localhost:8929\nusername=coder\npassword=x\n\n' 'localhost:8929' --by-user "$BU_DIR" "$op"
+done
+if [ "$(cat "$BU_DIR/coder.pat")" != "glpat-coder-0003" ]; then fail "by-user: store/erase changed the PAT file"; fi
+if [ "$by_user_listing" != "$(ls -A "$BU_DIR")" ]; then fail "by-user: store/erase created or removed a file"; fi
+# `--by-user` without its directory is a 3-argument call: the explicit-file mode, and no file is named `--by-user`.
+err=$(printf 'protocol=http\nhost=localhost:8929\n\n' | sh "$HELPER" 'localhost:8929' --by-user get 2>&1 >/dev/null) && fail "by-user/missing-dir: expected a non-zero exit"
+case "$err" in ERROR:*) ;; *) fail "by-user/missing-dir: expected an ERROR: line on stderr, got: $err" ;; esac
 
 # ---------------------------------------------------------------------------
 # Case group 2 — token absent from a traced command line
@@ -251,4 +324,4 @@ if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: all git-credential-agent.sh cases passed (get/store/erase protocol + host refusal + token absent from traced command line + end-to-end push against a local throwaway git repository)"
+echo "OK: all git-credential-agent.sh cases passed (get/store/erase protocol + host refusal + by-user mode with agent.pat fallback and plain-role-name check + token absent from traced command line + end-to-end push against a local throwaway git repository)"

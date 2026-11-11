@@ -1155,8 +1155,11 @@
       "kind": "info"
     },
     "MCP-ID-7": {
-      "depends": {},
-      "fingerprint": "4e53714d4655316e",
+      "depends": {
+        "TOOL-CRED-4": "94b76a0a7d2d1c5b",
+        "TOOL-CRED-5": "783cf2ebec41541d"
+      },
+      "fingerprint": "ded90a1dbd725298",
       "kind": "info"
     },
     "MCP-ID-8": {
@@ -5600,8 +5603,10 @@
       "kind": "info"
     },
     "TLS-7": {
-      "depends": {},
-      "fingerprint": "5d5a856763a31c98",
+      "depends": {
+        "TOOL-CRED-5": "783cf2ebec41541d"
+      },
+      "fingerprint": "5fd66c9246f7be41",
       "kind": "req"
     },
     "TLS-8": {
@@ -5646,7 +5651,7 @@
       "depends": {
         "TOOL-HOOKS-10": "3e28f2cddcba3422",
         "TOOL-HOOKS-12": "d03ad6a5d1a70e5a",
-        "TOOL-HOOKS-5": "17a1bb37c5522c37",
+        "TOOL-HOOKS-5": "0b4d41d02b3c41db",
         "TOOL-HOOKS-6": "bc80241d2fc8131f",
         "TOOL-HOOKS-8": "32a5bab1ed1bc122",
         "TOOL-MCPENF-1": "c0db7ecb816a8aa4"
@@ -5665,14 +5670,14 @@
       "depends": {
         "TOOL-HOOKS-15": "8a54eb3ae3dceb04",
         "TOOL-HOOKS-3": "a4a90cc7442d0461",
-        "TOOL-HOOKS-5": "17a1bb37c5522c37"
+        "TOOL-HOOKS-5": "0b4d41d02b3c41db"
       },
       "fingerprint": "2ccbcc1bb66b83c2",
       "kind": "info"
     },
     "TOOL-AUDIT-7": {
       "depends": {
-        "TOOL-HOOKS-5": "17a1bb37c5522c37",
+        "TOOL-HOOKS-5": "0b4d41d02b3c41db",
         "TOOL-HOOKS-8": "32a5bab1ed1bc122"
       },
       "fingerprint": "53f3a30a08ded31e",
@@ -5724,76 +5729,79 @@
     },
     "TOOL-CRED-1": {
       "depends": {
-        "TOOL-CRED-7": "7856aa848a96ace3"
+        "TOOL-CRED-4": "94b76a0a7d2d1c5b"
       },
-      "fingerprint": "3d07b4ce4b5226a0",
+      "fingerprint": "14d97b10e27bd31f",
       "kind": "req"
     },
     "TOOL-CRED-10": {
       "depends": {
-        "TOOL-CRED-14": "8215b00e5c130fdd"
+        "TOOL-CRED-14": "65fc2f6c957a056c"
       },
-      "fingerprint": "980e72b86cdebecf",
+      "fingerprint": "aa6123dbe60e9de5",
       "kind": "info"
     },
     "TOOL-CRED-11": {
       "depends": {},
-      "fingerprint": "0de331f10f843790",
+      "fingerprint": "7fede851e64f940a",
       "kind": "info"
     },
     "TOOL-CRED-12": {
       "depends": {},
-      "fingerprint": "44368d1c34e54165",
+      "fingerprint": "93a7654f5956c893",
       "kind": "info"
     },
     "TOOL-CRED-13": {
       "depends": {
-        "TOOL-CRED-14": "8215b00e5c130fdd",
-        "TOOL-CRED-16": "8d705479e6fad2e6"
+        "TOOL-CRED-14": "65fc2f6c957a056c",
+        "TOOL-CRED-16": "90d8e85bb18a297f"
       },
-      "fingerprint": "a3db7bb6dab67955",
+      "fingerprint": "58cfddc518c29f4b",
       "kind": "info"
     },
     "TOOL-CRED-14": {
       "depends": {
-        "TOOL-CRED-12": "44368d1c34e54165",
-        "TOOL-CRED-16": "8d705479e6fad2e6",
-        "TOOL-CRED-17": "d49f26aed036ce49",
-        "TOOL-CRED-7": "7856aa848a96ace3"
+        "TOOL-CRED-12": "93a7654f5956c893",
+        "TOOL-CRED-16": "90d8e85bb18a297f",
+        "TOOL-CRED-17": "16e7ab1dd472e881",
+        "TOOL-CRED-7": "dbb95ff46d4fdfcd"
       },
-      "fingerprint": "8215b00e5c130fdd",
+      "fingerprint": "65fc2f6c957a056c",
       "kind": "req"
     },
     "TOOL-CRED-15": {
       "depends": {
-        "TOOL-CRED-11": "0de331f10f843790"
+        "TOOL-CRED-11": "7fede851e64f940a"
       },
-      "fingerprint": "c37d3117151a7d9f",
+      "fingerprint": "4807657376cb5b75",
       "kind": "req"
     },
     "TOOL-CRED-16": {
       "depends": {
-        "TOOL-CRED-19": "e7db31f394b9a93a"
+        "TOOL-CRED-19": "b55935b456e54092",
+        "TOOL-CRED-7": "dbb95ff46d4fdfcd"
       },
-      "fingerprint": "8d705479e6fad2e6",
+      "fingerprint": "90d8e85bb18a297f",
       "kind": "req"
     },
     "TOOL-CRED-17": {
       "depends": {},
-      "fingerprint": "d49f26aed036ce49",
+      "fingerprint": "16e7ab1dd472e881",
       "kind": "req"
     },
     "TOOL-CRED-18": {
       "depends": {
-        "TOOL-CRED-13": "a3db7bb6dab67955",
-        "TOOL-CRED-14": "8215b00e5c130fdd"
+        "TOOL-CRED-13": "58cfddc518c29f4b",
+        "TOOL-CRED-14": "65fc2f6c957a056c"
       },
-      "fingerprint": "c1a21101b80a0665",
+      "fingerprint": "26b86c9b7fedb790",
       "kind": "info"
     },
     "TOOL-CRED-19": {
-      "depends": {},
-      "fingerprint": "e7db31f394b9a93a",
+      "depends": {
+        "TOOL-CRED-7": "dbb95ff46d4fdfcd"
+      },
+      "fingerprint": "b55935b456e54092",
       "kind": "req"
     },
     "TOOL-CRED-2": {
@@ -5810,28 +5818,37 @@
       "kind": "info"
     },
     "TOOL-CRED-4": {
-      "depends": {},
-      "fingerprint": "3fa0ffd13a2777be",
+      "depends": {
+        "TLS-7": "5fd66c9246f7be41",
+        "TOOL-CRED-5": "783cf2ebec41541d"
+      },
+      "fingerprint": "94b76a0a7d2d1c5b",
       "kind": "info"
     },
     "TOOL-CRED-5": {
       "depends": {},
-      "fingerprint": "b607c788a49c6599",
-      "kind": "info"
+      "fingerprint": "783cf2ebec41541d",
+      "kind": "req"
     },
     "TOOL-CRED-6": {
       "depends": {},
-      "fingerprint": "f769309071006eea",
-      "kind": "info"
+      "fingerprint": "5218c82def2aeb6c",
+      "kind": "req"
     },
     "TOOL-CRED-7": {
-      "depends": {},
-      "fingerprint": "7856aa848a96ace3",
+      "depends": {
+        "TOOL-CRED-14": "65fc2f6c957a056c",
+        "TOOL-CRED-5": "783cf2ebec41541d",
+        "TOOL-CRED-6": "5218c82def2aeb6c"
+      },
+      "fingerprint": "dbb95ff46d4fdfcd",
       "kind": "req"
     },
     "TOOL-CRED-8": {
-      "depends": {},
-      "fingerprint": "7134c0fedf97d694",
+      "depends": {
+        "TOOL-CRED-5": "783cf2ebec41541d"
+      },
+      "fingerprint": "f8a8d607c75397fd",
       "kind": "req"
     },
     "TOOL-CRED-9": {
@@ -6122,9 +6139,10 @@
     },
     "TOOL-HOOKS-5": {
       "depends": {
-        "TOOL-CRED-7": "7856aa848a96ace3"
+        "TOOL-CRED-4": "94b76a0a7d2d1c5b",
+        "TOOL-CRED-5": "783cf2ebec41541d"
       },
-      "fingerprint": "17a1bb37c5522c37",
+      "fingerprint": "0b4d41d02b3c41db",
       "kind": "req"
     },
     "TOOL-HOOKS-6": {
@@ -6411,7 +6429,7 @@
     },
     "TOOL-PSG-1": {
       "depends": {
-        "TOOL-HOOKS-5": "17a1bb37c5522c37",
+        "TOOL-HOOKS-5": "0b4d41d02b3c41db",
         "TOOL-HOOKS-6": "bc80241d2fc8131f",
         "TOOL-PS-1": "03d2b9babe7263df",
         "TOOL-PS-2": "1af73dec67e2e09f",
@@ -6446,14 +6464,14 @@
     },
     "TOOL-PSG-4": {
       "depends": {
-        "TOOL-CRED-14": "8215b00e5c130fdd",
-        "TOOL-CRED-7": "7856aa848a96ace3",
+        "TOOL-CRED-14": "65fc2f6c957a056c",
+        "TOOL-CRED-7": "dbb95ff46d4fdfcd",
         "TOOL-PS-1": "03d2b9babe7263df",
         "TOOL-PS-2": "1af73dec67e2e09f",
         "TOOL-PS-4": "2204be49f1705eeb",
         "TOOL-PS-6": "5e70d21eaa85e7e1"
       },
-      "fingerprint": "4594e5fd3e1bdb9b",
+      "fingerprint": "0e6c60eeed35ffb3",
       "kind": "req"
     },
     "TOOL-PSG-5": {
@@ -6485,7 +6503,7 @@
         "TOOL-PSG-1": "227fe4b1f109000e",
         "TOOL-PSG-2": "3fe07a06bca814aa",
         "TOOL-PSG-3": "77f34796b29d4def",
-        "TOOL-PSG-4": "4594e5fd3e1bdb9b",
+        "TOOL-PSG-4": "0e6c60eeed35ffb3",
         "TOOL-PSG-5": "1a4844d4f24d5dd3",
         "TOOL-PSG-6": "204961cb391d2e62"
       },
@@ -6498,7 +6516,7 @@
         "TOOL-PSG-1": "227fe4b1f109000e",
         "TOOL-PSG-2": "3fe07a06bca814aa",
         "TOOL-PSG-3": "77f34796b29d4def",
-        "TOOL-PSG-4": "4594e5fd3e1bdb9b",
+        "TOOL-PSG-4": "0e6c60eeed35ffb3",
         "TOOL-PSG-5": "1a4844d4f24d5dd3",
         "TOOL-PSG-6": "204961cb391d2e62",
         "TOOL-PSG-7": "d8cc4291ab1a01be"
@@ -12315,9 +12333,9 @@
     },
     "VEN-WIRE-11": {
       "depends": {
-        "TOOL-CRED-14": "8215b00e5c130fdd"
+        "TOOL-CRED-14": "65fc2f6c957a056c"
       },
-      "fingerprint": "f8aa821d91bde6fc",
+      "fingerprint": "bfb05f20b7cfff04",
       "kind": "info"
     },
     "VEN-WIRE-12": {
@@ -12641,11 +12659,11 @@
       "VEN-WIRE-13": "cb9a1d61982a2bac"
     },
     "tests/git-bans-guard.test.sh": {
-      "TOOL-HOOKS-5": "17a1bb37c5522c37",
+      "TOOL-HOOKS-5": "0b4d41d02b3c41db",
       "TOOL-HOOKS-6": "bc80241d2fc8131f"
     },
     "tests/git-credential-agent.test.sh": {
-      "TLS-7": "5d5a856763a31c98"
+      "TLS-7": "5fd66c9246f7be41"
     },
     "tests/gitignore-diagnostic-reports.test.sh": {
       "TOOL-IGN-1": "92388420a77ed6d2"
@@ -13997,7 +14015,7 @@
       "TOOL-PSG-1": "227fe4b1f109000e",
       "TOOL-PSG-2": "3fe07a06bca814aa",
       "TOOL-PSG-3": "77f34796b29d4def",
-      "TOOL-PSG-4": "4594e5fd3e1bdb9b",
+      "TOOL-PSG-4": "0e6c60eeed35ffb3",
       "TOOL-PSG-5": "1a4844d4f24d5dd3",
       "TOOL-PSG-6": "204961cb391d2e62",
       "TOOL-PSG-7": "d8cc4291ab1a01be",
@@ -14031,20 +14049,30 @@
       "VEN-PROV-2": "636776620f6fe82d",
       "VEN-PROV-3": "c883d4afb0b2022e"
     },
+    "tests/provision-push-remotes.test.sh": {
+      "TOOL-CRED-5": "783cf2ebec41541d"
+    },
     "tests/publish-release.test.sh": {
       "SCR-11": "51e0ec4762085479"
     },
+    "tests/push-by-role-remote.test.sh": {
+      "TLS-7": "5fd66c9246f7be41",
+      "TOOL-CRED-4": "94b76a0a7d2d1c5b",
+      "TOOL-CRED-5": "783cf2ebec41541d",
+      "TOOL-CRED-6": "5218c82def2aeb6c"
+    },
     "tests/push-credential-guard-ownership.test.sh": {
-      "TOOL-CRED-14": "8215b00e5c130fdd",
-      "TOOL-CRED-15": "c37d3117151a7d9f",
-      "TOOL-CRED-16": "8d705479e6fad2e6",
-      "TOOL-CRED-17": "d49f26aed036ce49",
-      "TOOL-CRED-19": "e7db31f394b9a93a"
+      "TOOL-CRED-14": "65fc2f6c957a056c",
+      "TOOL-CRED-15": "4807657376cb5b75",
+      "TOOL-CRED-16": "90d8e85bb18a297f",
+      "TOOL-CRED-17": "16e7ab1dd472e881",
+      "TOOL-CRED-19": "b55935b456e54092",
+      "TOOL-CRED-7": "dbb95ff46d4fdfcd"
     },
     "tests/push-credential-guard.test.sh": {
-      "TOOL-CRED-5": "b607c788a49c6599",
-      "TOOL-CRED-7": "7856aa848a96ace3",
-      "TOOL-CRED-8": "7134c0fedf97d694"
+      "TOOL-CRED-7": "dbb95ff46d4fdfcd",
+      "TOOL-CRED-8": "f8a8d607c75397fd",
+      "TOOL-CRED-9": "7d246b5ce27d3846"
     },
     "tests/qodana-local-dash-names.test.sh": {
       "VEN-QOD-11": "33720f7efd6ce483",
@@ -14261,7 +14289,7 @@
       "TLS-16": "6ab39a6224d6145f"
     },
     "tests/tooling-token-not-on-argv.test.sh": {
-      "TOOL-CRED-1": "3d07b4ce4b5226a0"
+      "TOOL-CRED-1": "14d97b10e27bd31f"
     },
     "tests/transcript-message-cache.test.sh": {
       "REP-TOKEN-19": "8c0a20d83d1332d3",

@@ -1,10 +1,10 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Facts checked here (docs/tooling/credentials.md): TOOL-CRED-14 (a push naming <role>.pat is denied when a pushed
-# commit's committer role differs; architect.pat exempt), TOOL-CRED-15 (commit set from the command alone, committer
-# resolved through the identities table), TOOL-CRED-16 (every fail-open case), TOOL-CRED-19 (the push shapes whose
-# commit set is not computed, plus a failing or timed-out git call) and TOOL-CRED-17 (the deny message names
-# both commit roles, the PAT's role and the fix).
+# Facts checked here (docs/tooling/credentials.md): TOOL-CRED-14 (a push to role remote <role> is denied when a pushed
+# commit's committer role differs from the remote's role; the architect remote exempt), TOOL-CRED-15 (commit set from the
+# command alone, committer resolved through the identities table), TOOL-CRED-16 (every fail-open case), TOOL-CRED-19 (the
+# push shapes whose commit set is not computed, a failing rev-list) and TOOL-CRED-17 (the deny message names both commit
+# roles, the remote's role and the fix); TOOL-CRED-7 (the allowance check comes first and denies what the leg cannot read).
 # ---------------------------------------------------------------------------
 # Oracle for the commit-ownership leg of tooling/hooks/push-credential-guard.cjs (Task #870). Every case runs the REAL
 # hook under Node against a SCRATCH repository (OS temp dir): a bare "remote", a clone with a project_params.md section 7
@@ -44,6 +44,14 @@ git init -q --bare "$REMOTE"
 git init -q "$REPO"
 git -C "$REPO" remote add origin "$REMOTE"
 git -C "$REPO" config core.autocrlf false
+# The provisioned role remotes (the shape tooling/provision-push-remotes.sh writes): push-only, no fetch refspec, so no
+# remote-tracking refs of their own.
+HELPER_VALUE='!"/x/.claude/tooling/git-credential-agent.sh" "localhost:8929" --by-user "/x/pats"'
+for role in coder tech-writer architect; do
+  git -C "$REPO" remote add "$role" "http://$role@localhost:8929/grp/proj.git"
+  git -C "$REPO" config --add "credential.http://$role@localhost:8929.helper" ''
+  git -C "$REPO" config --add "credential.http://$role@localhost:8929.helper" "$HELPER_VALUE"
+done
 mkdir -p "$REPO/.claude"
 cat > "$REPO/.claude/project_params.md" <<'EOF'
 # Params
@@ -95,11 +103,6 @@ fresh_branch() {
 # ---------------------------------------------------------------------------
 # Case runner
 # ---------------------------------------------------------------------------
-helper() {
-  # $1 = pat basename (coder.pat ...)
-  printf '%s' "-c credential.helper= -c credential.helper='!\".claude/tooling/git-credential-agent.sh\" \"localhost:8929\" \"/x/.claude/secrets/gitlab/$1\"'"
-}
-
 payload_for() {
   # $1 = command, $2 = cwd
   node -e '
@@ -141,122 +144,126 @@ expect_deny() {
 }
 
 push_with() {
-  # $1 = pat basename, rest = push args
-  pat="$1"; shift
-  printf 'git %s push %s' "$(helper "$pat")" "$*"
+  # $1 = the role remote the push goes to, rest = push args; the word `origin` among them stands for that remote
+  role="$1"; shift
+  cmd="git push"
+  for a in "$@"; do
+    [ "$a" = origin ] && a="$role"
+    cmd="$cmd $a"
+  done
+  printf '%s' "$cmd"
 }
 
 # ---------------------------------------------------------------------------
-# Oracle case 1 (TOOL-CRED-14, 17): Coder commits pushed with tech-writer.pat -> denied.
+# Oracle case 1 (TOOL-CRED-14, 17): Coder commits pushed to the tech-writer remote -> denied.
 # ---------------------------------------------------------------------------
 fresh_branch
 commit_as coder a.txt
-expect_deny "case1/coder-commits-tech-writer-pat" "$(push_with tech-writer.pat origin HEAD:feat)" \
-  'tech-writer.pat' '`coder` role' 'coder.pat'
+expect_deny "case1/coder-commits-tech-writer-pat" "$(push_with tech-writer origin HEAD:feat)" \
+  '`tech-writer` remote' '`coder` role' 'push to the commits'"'"' own role'"'"'s remote'
 
-# Case 2: the same commits with coder.pat -> allowed.
-expect_allow "case2/coder-commits-coder-pat" "$(push_with coder.pat origin HEAD:feat)"
+# Case 2: the same commits to the coder remote -> allowed.
+expect_allow "case2/coder-commits-coder-pat" "$(push_with coder origin HEAD:feat)"
 
-# Case 3: the same commits with architect.pat -> allowed (exempt).
-expect_allow "case3/coder-commits-architect-pat" "$(push_with architect.pat origin HEAD:feat)"
+# Case 3: the same commits to the architect remote -> allowed (exempt).
+expect_allow "case3/coder-commits-architect-pat" "$(push_with architect origin HEAD:feat)"
 
-# Case 4: mixed coder + tech-writer commits with coder.pat -> denied, message names both roles.
+# Case 4: mixed coder + tech-writer commits to the coder remote -> denied, message names both roles.
 commit_as tw b.txt
-expect_deny "case4/mixed-coder-pat" "$(push_with coder.pat origin HEAD:feat)" \
-  '`coder`' '`tech-writer`' 'separately' 'coder.pat'
-expect_deny "case4/mixed-tech-writer-pat" "$(push_with tech-writer.pat origin HEAD:feat)" \
+expect_deny "case4/mixed-coder-pat" "$(push_with coder origin HEAD:feat)" \
+  '`coder`' '`tech-writer`' 'separately' 'the remote is `coder`'
+expect_deny "case4/mixed-tech-writer-pat" "$(push_with tech-writer origin HEAD:feat)" \
   '`coder`' '`tech-writer`' 'separately'
-expect_allow "case4/mixed-architect-pat" "$(push_with architect.pat origin HEAD:feat)"
+expect_allow "case4/mixed-architect-pat" "$(push_with architect origin HEAD:feat)"
 
 # ---------------------------------------------------------------------------
 # Case 5 (TOOL-CRED-16): every fail-open case.
 # ---------------------------------------------------------------------------
-# 5a. an unlisted (human) identity only -> allowed even under the wrong PAT.
+# 5a. an unlisted (human) identity only -> allowed even to the wrong role's remote.
 fresh_branch
 commit_as human h.txt
-expect_allow "case5a/human-identity-only" "$(push_with tech-writer.pat origin HEAD:feat)"
+expect_allow "case5a/human-identity-only" "$(push_with tech-writer origin HEAD:feat)"
 # 5a'. per commit: a human commit is skipped, the coder commit beside it is still checked.
 commit_as coder c.txt
-expect_deny "case5a/human-plus-coder-wrong-pat" "$(push_with tech-writer.pat origin HEAD:feat)" '`coder`'
-expect_allow "case5a/human-plus-coder-own-pat" "$(push_with coder.pat origin HEAD:feat)"
+expect_deny "case5a/human-plus-coder-wrong-pat" "$(push_with tech-writer origin HEAD:feat)" '`coder`'
+expect_allow "case5a/human-plus-coder-own-pat" "$(push_with coder origin HEAD:feat)"
 
 # 5b. --all / --mirror -> allowed.
 fresh_branch
 commit_as coder d.txt
-expect_allow "case5b/all" "$(push_with tech-writer.pat --all origin)"
-expect_allow "case5b/mirror" "$(push_with tech-writer.pat --mirror origin)"
+expect_allow "case5b/all" "$(push_with tech-writer --all origin)"
+expect_allow "case5b/mirror" "$(push_with tech-writer --mirror origin)"
 
-# 5c. unresolvable -C / cd -> allowed.
-expect_allow "case5c/dash-C-unresolvable" "git -C $WORK_DIR/nowhere $(helper tech-writer.pat) push origin HEAD:feat" "$WORK_DIR"
-expect_allow "case5c/dash-C-resolvable-still-unresolved-by-hook" "git -C $REPO $(helper tech-writer.pat) push origin HEAD:feat" "$WORK_DIR"
-expect_allow "case5c/cd-prefix" "cd $REPO && git $(helper tech-writer.pat) push origin HEAD:feat" "$WORK_DIR"
-expect_allow "case5c/cwd-not-a-repo" "$(push_with tech-writer.pat origin HEAD:feat)" "$WORK_DIR"
-
-# 5d. a push to a URL with no tracking refs -> allowed.
-expect_allow "case5d/url-remote" "$(push_with tech-writer.pat "$REMOTE" HEAD:feat)"
-expect_allow "case5d/unknown-remote" "$(push_with tech-writer.pat nosuchremote HEAD:feat)"
+# 5c/5d. a push whose repository or remote the guard cannot read never reaches this leg: the allowance check
+# (TOOL-CRED-7) denies a global -C/--git-dir/--work-tree, a cd/pushd, a cwd that is not a repository, a url or path as
+# remote, an unknown remote and a bare push before any commit is looked at.
+expect_deny "case5c/dash-C" "git -C $REPO push tech-writer HEAD:feat" 'no `cd` and no global option'
+expect_deny "case5c/cd-prefix" "cd $REPO && git push tech-writer HEAD:feat" 'no `cd` and no global option'
+expect_deny "case5c/git-dir" "git --git-dir=$REPO/.git push tech-writer HEAD:feat" 'no `cd` and no global option'
+expect_deny "case5c/work-tree" "git --work-tree=$REPO push tech-writer HEAD:feat" 'no `cd` and no global option'
+expect_deny "case5c/pushd-prefix" "pushd $REPO && git push tech-writer HEAD:feat" 'no `cd` and no global option'
+run_hook "$(push_with tech-writer origin HEAD:feat)" "$WORK_DIR"
+case "$OUT" in *'"permissionDecision":"deny"'*) : ;; *) fail "case5c/cwd-not-a-repo: expected deny, got: [$OUT]" ;; esac
+expect_deny "case5d/url-remote" "$(push_with tech-writer "$REMOTE" HEAD:feat)" 'provisioned role remote'
+expect_deny "case5d/unknown-remote" "$(push_with tech-writer nosuchremote HEAD:feat)" 'provision-push-remotes.sh'
+expect_deny "case5d/origin" "git push origin HEAD:feat" 'git push <role> HEAD:feat'
+expect_deny "case5d/bare-push" "git push" 'git push <role> HEAD:<task-branch>'
 
 # 5e. an empty commit set (nothing new relative to the remote-tracking refs) -> allowed.
 git -C "$REPO" update-ref refs/remotes/origin/feat HEAD
-expect_allow "case5e/empty-set" "$(push_with tech-writer.pat origin HEAD:feat)"
+expect_allow "case5e/empty-set" "$(push_with tech-writer origin HEAD:feat)"
 git -C "$REPO" update-ref -d refs/remotes/origin/feat
 git -C "$REPO" tag v0.0.1 master
-expect_allow "case5e/tag-push" "$(push_with tech-writer.pat origin v0.0.1)"
+expect_allow "case5e/tag-push" "$(push_with tech-writer origin v0.0.1)"
 
 # 5f. the identities table missing or without a section 7 -> allowed.
 mv "$REPO/.claude/project_params.md" "$WORK_DIR/params.bak"
-expect_allow "case5f/table-missing" "$(push_with tech-writer.pat origin HEAD:feat)"
+expect_allow "case5f/table-missing" "$(push_with tech-writer origin HEAD:feat)"
 printf '# no identities here\n' > "$REPO/.claude/project_params.md"
-expect_allow "case5f/table-without-section-7" "$(push_with tech-writer.pat origin HEAD:feat)"
+expect_allow "case5f/table-without-section-7" "$(push_with tech-writer origin HEAD:feat)"
 mv "$WORK_DIR/params.bak" "$REPO/.claude/project_params.md"
-expect_deny "case5f/table-restored" "$(push_with tech-writer.pat origin HEAD:feat)" '`coder`'
+expect_deny "case5f/table-restored" "$(push_with tech-writer origin HEAD:feat)" '`coder`'
 
-# 5g. the shared fallback agent.pat names no role -> allowed; a bare push (no remote named) -> allowed.
-# TOOL-CRED-14: agent.pat is exempt - coder commits pushed with agent.pat are allowed, while the same push naming a
-# non-exempt wrong PAT is denied (so the allow is the exemption, not an empty commit set).
-expect_deny "case5g/agent-pat-baseline-wrong-pat" "$(push_with tech-writer.pat origin HEAD:feat)" '`coder`'
-expect_allow "case5g/agent-pat" "$(push_with agent.pat origin HEAD:feat)"
-expect_allow "case5g/bare-push" "$(push_with tech-writer.pat)"
+# 5g. the remote names the role even when the shared agent.pat serves it (TOOL-CRED-14): no PAT-file exemption exists. A
+# role remote provisioned only through agent.pat is checked like any other: coder commits to a `reviewer` remote are denied.
+git -C "$REPO" remote add reviewer "http://reviewer@localhost:8929/grp/proj.git"
+git -C "$REPO" config --add "credential.http://reviewer@localhost:8929.helper" ''
+git -C "$REPO" config --add "credential.http://reviewer@localhost:8929.helper" "$HELPER_VALUE"
+expect_deny "case5g/shared-pat-role-is-still-checked" "$(push_with reviewer origin HEAD:feat)" '`coder`'
 
 # ---------------------------------------------------------------------------
 # Case 6 (TOOL-CRED-19): each push shape whose commit set is not computed allows the push. The baseline just below
 # proves the same commits are denied under tech-writer.pat in the plain form, so each allow is the shape's own
 # fail-open and not an empty set.
 # ---------------------------------------------------------------------------
-expect_deny "case6/baseline" "$(push_with tech-writer.pat origin HEAD:feat)" '`coder`'
+expect_deny "case6/baseline" "$(push_with tech-writer origin HEAD:feat)" '`coder`'
 # item 1: --all/--mirror are case 5b; the rest of the list.
-expect_allow "case6/delete-long" "$(push_with tech-writer.pat --delete origin feat)"
-expect_allow "case6/delete-short" "$(push_with tech-writer.pat -d origin feat)"
-expect_allow "case6/tags" "$(push_with tech-writer.pat --tags origin)"
-expect_allow "case6/prune" "$(push_with tech-writer.pat --prune origin HEAD:feat)"
-# item 2: --repo= (bare push and URL / unknown remote are cases 5d and 5g).
-expect_allow "case6/repo-equals" "$(push_with tech-writer.pat --repo=origin HEAD:feat)"
+expect_allow "case6/delete-long" "$(push_with tech-writer --delete origin feat)"
+expect_allow "case6/delete-short" "$(push_with tech-writer -d origin feat)"
+expect_allow "case6/tags" "$(push_with tech-writer --tags origin)"
+expect_allow "case6/prune" "$(push_with tech-writer --prune origin HEAD:feat)"
+# item 2: --repo= names no remote the guard can read, so the allowance check denies it (case 5d covers the other
+# remote-less shapes).
+expect_deny "case6/repo-equals" "$(push_with tech-writer --repo=origin HEAD:feat)" 'git push <role>'
 # item 3: refspec shapes.
-expect_allow "case6/colon-dst-refspec" "$(push_with tech-writer.pat origin :feat)"
-expect_allow "case6/dash-prefixed-source" "$(push_with tech-writer.pat -- origin -weird:feat)"
-expect_allow "case6/glob-source" "$(push_with tech-writer.pat origin 'refs/heads/f*:feat')"
-# item 4: global --git-dir / --work-tree (-C and cd are case 5c) and pushd.
-expect_allow "case6/git-dir" "git --git-dir=$REPO/.git $(helper tech-writer.pat) push origin HEAD:feat"
-expect_allow "case6/work-tree" "git --work-tree=$REPO $(helper tech-writer.pat) push origin HEAD:feat"
-expect_allow "case6/pushd-prefix" "pushd $REPO && git $(helper tech-writer.pat) push origin HEAD:feat" "$WORK_DIR"
-# item 5: a failing git call (rev-list on an unknown source ref exits non-zero) allows.
-expect_allow "case6/git-call-fails" "$(push_with tech-writer.pat origin nosuchref:feat)"
-# item 5: a git call exceeding its bound allows. The hook reads the bound from an env override; a 1 ms bound makes
-# every git spawn time out deterministically, with no real sleep. Without the fail-open the same push is denied
-# (baseline above), so an allow here can only come from the timeout path.
-OUT="$(payload_for "$(push_with tech-writer.pat origin HEAD:feat)" "$REPO" | PUSH_CREDENTIAL_GUARD_GIT_TIMEOUT_MS=1 node "$HOOK" 2>&1)"
-[ -z "$OUT" ] || fail "case6/git-call-times-out: expected allow (empty output), got: [$OUT]"
+expect_allow "case6/colon-dst-refspec" "$(push_with tech-writer origin :feat)"
+expect_allow "case6/dash-prefixed-source" "$(push_with tech-writer -- origin -weird:feat)"
+expect_allow "case6/glob-source" "$(push_with tech-writer origin 'refs/heads/f*:feat')"
+# item 4: a failing rev-list (an unknown source ref exits non-zero) allows; a failing or timed-out git call in the
+# allowance check (-C, --git-dir, --work-tree, cd, pushd, an unreadable repository) is denied before this leg
+# (case 5c, and tests/push-credential-guard.test.sh for the timeout).
+expect_allow "case6/git-call-fails" "$(push_with tech-writer origin nosuchref:feat)"
 
 # The table is read from the repository root, not the cwd.
 mkdir -p "$REPO/sub/dir"
-run_hook "$(push_with tech-writer.pat origin HEAD:feat)" "$REPO/sub/dir"
+run_hook "$(push_with tech-writer origin HEAD:feat)" "$REPO/sub/dir"
 case "$OUT" in
   *'"permissionDecision":"deny"'*) : ;;
   *) fail "table-from-root/subdirectory-cwd: expected deny, got: [$OUT]" ;;
 esac
 
-# The recipe check still comes first: no recipe -> the recipe deny, not the ownership one.
-expect_deny "recipe-first/bare-push" "git push origin HEAD:feat" 'no explicit credential configuration'
+# The allowance check still comes first: not a role remote -> the allowance deny, not the ownership one.
+expect_deny "allowance-first/origin" "git push origin HEAD:feat" 'not a push to a provisioned role remote'
 
 # ---------------------------------------------------------------------------
 # Normal flows of this repository stay allowed.
@@ -272,35 +279,35 @@ git -C "$REPO" fetch -q origin
 git -C "$REPO" checkout -q feat
 GIT_AUTHOR_NAME=scr-coder GIT_AUTHOR_EMAIL=scr-coder@scr.local GIT_COMMITTER_NAME=scr-coder GIT_COMMITTER_EMAIL=scr-coder@scr.local \
   git -C "$REPO" merge -q --no-edit origin/master
-expect_allow "flow/coder-merge-origin-master" "$(push_with coder.pat origin HEAD:feat)"
-expect_deny "flow/coder-merge-origin-master-wrong-pat" "$(push_with tech-writer.pat origin HEAD:feat)" '`coder`'
+expect_allow "flow/coder-merge-origin-master" "$(push_with coder origin HEAD:feat)"
+expect_deny "flow/coder-merge-origin-master-wrong-pat" "$(push_with tech-writer origin HEAD:feat)" '`coder`'
 
 # A Tech-Writer pushing its fact commit with its own PAT.
 git -C "$REPO" checkout -q -B docs origin/master
 commit_as tw fact.md
-expect_allow "flow/tech-writer-fact-commit" "$(push_with tech-writer.pat origin HEAD:docs)"
+expect_allow "flow/tech-writer-fact-commit" "$(push_with tech-writer origin HEAD:docs)"
 
 # The Architect pushing a release branch holding several roles' commits with architect.pat.
 git -C "$REPO" checkout -q -B release origin/master
 commit_as coder r1.txt
 commit_as tw r2.txt
 commit_as arch r3.txt
-expect_allow "flow/architect-release-commits" "$(push_with architect.pat origin HEAD:release)"
-expect_allow "flow/architect-release-tag" "$(push_with architect.pat origin v0.0.1)"
+expect_allow "flow/architect-release-commits" "$(push_with architect origin HEAD:release)"
+expect_allow "flow/architect-release-tag" "$(push_with architect origin v0.0.1)"
 
 # The Architect's own commits under architect.pat, and under a wrong PAT (denied: its role is architect).
 git -C "$REPO" checkout -q -B archb origin/master
 commit_as arch g.txt
-expect_allow "flow/architect-own-commits" "$(push_with architect.pat origin HEAD:archb)"
-expect_deny "flow/architect-commits-coder-pat" "$(push_with coder.pat origin HEAD:archb)" '`architect`'
+expect_allow "flow/architect-own-commits" "$(push_with architect origin HEAD:archb)"
+expect_deny "flow/architect-commits-coder-pat" "$(push_with coder origin HEAD:archb)" '`architect`'
 
 # Wrapped forms are seen as well.
 git -C "$REPO" checkout -q -B wrap origin/master
 commit_as coder w.txt
-expect_deny "wrapped/sh-c" "sh -c \"$(push_with tech-writer.pat origin HEAD:wrap | sed 's/"/\\"/g')\"" '`coder`'
+expect_deny "wrapped/sh-c" "sh -c \"$(push_with tech-writer origin HEAD:wrap | sed 's/"/\\"/g')\"" '`coder`'
 
 if [ "$FAILED" -ne 0 ]; then
   exit 1
 fi
 
-echo "OK: push-credential-guard.cjs commit-ownership leg denies a push whose commits' committer role differs from the role of the <role>.pat it names (single and mixed roles, the message naming the roles and the fix), exempts architect.pat and the shared agent.pat, allows every case where the commit set or a role cannot be established (unlisted identity, --all/--mirror, -C/cd, URL or unknown remote, empty set, tag, missing or section-less table, bare push, --delete/--tags/--prune/--repo=, :dst/-prefixed/glob refspecs, --git-dir/--work-tree/pushd, a failing or timed-out git call), reads the table from the repository root, and lets this repository's normal flows (a Coder merge of origin/master, a Tech-Writer fact commit, the Architect's release commits) through"
+echo "OK: push-credential-guard.cjs commit-ownership leg denies a push whose commits' committer role differs from the role in the remote's url (single and mixed roles, the message naming the roles and the fix), exempts the architect remote only (a role served by the shared agent.pat is checked like any other), allows every case where the commit set or a role cannot be established (unlisted identity, --all/--mirror, empty set, tag, missing or section-less table, --delete/--tags/--prune, :dst/-prefixed/glob refspecs, a failing rev-list), lets the allowance check deny what it cannot read (-C/--git-dir/--work-tree/cd/pushd, a url, an unknown remote, --repo=, a bare push), reads the table from the repository root, and lets this repository's normal flows (a Coder merge of origin/master through a push-only remote with no tracking refs, a Tech-Writer fact commit, the Architect's release commits) through"

@@ -27,8 +27,8 @@ A PowerShell command the tokenizer cannot analyse is denied (TOOL-PS-6).
 - **kind:** req
 - **depends:** TOOL-CRED-7, TOOL-CRED-14, TOOL-PS-1, TOOL-PS-2, TOOL-PS-4, TOOL-PS-6
 
-`push-credential-guard.cjs` guards the PowerShell tool as well as Bash: a PowerShell `git push` is denied unless it carries the credential-helper recipe of TOOL-CRED-7, and the commit-ownership leg of TOOL-CRED-14 applies to it unchanged.
-The `-c credential.helper=` entries are read after PowerShell quoting is resolved, and a push reached as `& git` or `Start-Process git` is checked like a plain one.
+`push-credential-guard.cjs` guards the PowerShell tool as well as Bash: a PowerShell `git push` is denied unless its remote is a provisioned role remote (TOOL-CRED-7), and the commit-ownership leg of TOOL-CRED-14 applies to it unchanged.
+The remote, the push arguments, any `-c` option and any `$env:GIT_CONFIG*` name are read after PowerShell quoting is resolved, and a push reached as `& git` or `Start-Process git` is checked like a plain one.
 A PowerShell command the tokenizer cannot analyse is denied (TOOL-PS-6).
 
 ### TOOL-PSG-5 — script-allowlist-guard applies its rules to a PowerShell call

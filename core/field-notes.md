@@ -56,17 +56,21 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   where any other process on the host can read it (`ps`) — and the bare-URL form has a second, older
   defect on top: it sends the commits but does not update the `origin/<branch>` remote-tracking ref,
   since no named remote maps an anonymous URL, so `git status -sb` keeps reporting `[ahead N]` after a
-  successful push. Route the push through a **read-only git credential helper**
-  (`tooling/git-credential-agent.sh`) instead: it answers git's own `get` protocol on stdin/stdout by
-  reading the acting role's PAT file directly, and refuses `store`/`erase` outright (it is a view onto
-  an existing secret, never a credential manager) — the token never appears as a command-line argument
-  anywhere, on this process or its parent, because it is read from a file, not passed as one. The exact
-  command (a `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry naming the PAT
-  file) is printed by `push-credential-guard.cjs`'s refusal of any push that lacks it; it still pushes
-  through the named `origin` remote (tracking ref updates, status reads clean) while writing nothing to
-  `.git/config`, since the `-c` values live only for that one process. The helper also refuses to answer for any host other than the
-  one it was invoked for, so a `credential.helper` entry that ends up applying more broadly than
-  intended can never leak the token to an unrelated remote.
+  successful push. **Push to your role remote instead: a plain `git push <role> HEAD:<branch>`, no `-c`,
+  no token, no path, no substitution.** `<role>` is a push-only remote whose url carries your role as
+  its user, with the credential routing for that url written into the repository-local `.git/config`
+  once per clone by `sh .claude/tooling/provision-push-remotes.sh` (run from the main checkout by the
+  Architect or a human, never by a dispatched role): an empty `helper =` reset, then the **read-only git
+  credential helper** `tooling/git-credential-agent.sh`, which answers git's own `get` protocol by
+  reading the PAT file of the `username=` git sends (the url's user), answers `store`/`erase` as
+  silent no-ops (exit 0, nothing written or printed) and refuses any host but its own. The token is never a command-line argument, an environment
+  value or a file inside a worktree. Every linked worktree shares that `.git/config`, so a worktree
+  needs no setup, and the harness, which refuses a command-time `-c credential.helper` inside a
+  worktree-isolated agent, has nothing to refuse. `push-credential-guard.cjs` denies a push to any
+  other remote (`origin` included: an unprovisioned `<role>@host` url falls through to the global
+  credential manager) and prints the command with your own arguments; a `-c credential.*` on a push
+  is denied. A role remote has no fetch refspec, so a push through it updates no tracking ref: run
+  `git fetch origin` to see the branch's new state.
 * **A token never goes on any command line (argv) — not `git`'s, not `curl`'s, not any other binary's.** A
   token readable via a process listing (`ps`) or landing in a log line is exposed whichever command word
   carries it; it is read from a file or fed on stdin instead.
@@ -76,34 +80,27 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
   dispatch isolated in its own worktree can never hit this collision, and the Architect no longer has to
   correctly judge "is this one concurrent?" on every dispatch to avoid it. This applies to any orchestrating session's own git operations too — don't switch
   branches or stash in a shared working copy while a dispatched session is actively using it.
-* **A role dispatched into a linked worktree needs no PAT file copied into it — it resolves the secrets
-  directory itself, from `git`, instead of assuming a worktree-local copy.** `git rev-parse
-  --path-format=absolute --git-common-dir` names the SAME `.git` directory from the main checkout and
-  from every worktree linked to it alike (verified empirically: it equals `--git-dir` in the main
-  checkout, and still resolves to the main checkout's own `.git` — never the worktree's private
-  `.git/worktrees/<name>` administrative area — from a linked one), so its parent is always the main
-  checkout's own root. How to run it and spell the resulting path is not restated here: the push guard's
-  refusal (`push-credential-guard.cjs`) prints it together with the complete push command. What the
-  refusal cannot carry is the reason it is a standalone command with a literal result: a harness-level
-  worktree-isolation sandbox, a layer distinct from anything under this project's own `tooling/hooks/`,
-  refuses ANY command that nests a `git` invocation inside a substitution from a dispatched worktree —
-  EVEN a bare, standalone `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute
-  --git-common-dir)")/.claude/secrets/gitlab"` assignment with no push anywhere in the same command,
-  denied with "this command names git in a form too complex to verify that it stays inside the
-  worktree" — verified empirically, from inside an actual dispatched worktree.
-  A GitLab MCP server built on this project's own `tooling/mcp-gitlab/` conventions resolves the
-  identical fallback automatically on the READ side (its own `createClient()`), so nothing needs to be
-  composed by hand there at all — the shell/`git` side is the one a role still composes by hand, for
-  `git push` and (where no MCP server is adopted at all) for `glab`.
-* **The secrets path appears only inside a `git` command, as a literal, never through a variable.** The
+* **A role dispatched into a linked worktree needs no PAT file copied into it and composes no secrets
+  path.** The push credential reaches git through the role remote's repository-local routing (the
+  bullet above): the provisioning script wrote the secrets directory's absolute path once, from the
+  main checkout, into the helper entry, so a worktree never resolves it. The reason nothing is
+  resolved at push time: the harness's worktree-isolation sandbox refuses ANY command that nests a
+  `git` invocation inside a substitution from a dispatched worktree — EVEN a bare, standalone
+  `SECRETS_DIR="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/..."`
+  assignment, denied with "this command names git in a form too complex to verify that it stays inside
+  the worktree" (verified empirically, from inside an actual dispatched worktree), and it refuses a
+  command-time `-c credential.helper` the same way. A GitLab MCP server built on this project's own
+  `tooling/mcp-gitlab/` conventions resolves the secrets directory itself on the READ side (its own
+  `createClient()`).
+* **A secrets path never goes on a command line through a variable.** The
   fence exempts a `git`/`glab`-headed command wholesale and cannot see through shell-variable expansion, so
   a variable form (e.g. a standalone `cat "$SECRETS_DIR/x.pat"`) is invisible to it and would print the
   token: this is discipline, not fence coverage.
 * **A linked worktree is a fresh checkout: git-ignored files (the local agent config, credentials) are NOT
   in it.** A `.worktreeinclude` is the fix; a project without one must copy the git-ignored
   files its dispatched roles read into the worktree before dispatching (which files: `project_params.md`).
-  The PAT is the exception — a role resolves it itself, from `git`, and `.claude/secrets/` is never
-  listed in a `.worktreeinclude`.
+  The PAT is the exception — it is read from the main checkout's secrets directory through the role
+  remote's routing (above), and `.claude/secrets/` is never listed in a `.worktreeinclude`.
 * **Under `isolation: "worktree"`, a dispatched role's worktree may be checked out on a placeholder
   branch of the harness's own naming (e.g. `worktree-agent-<id>`), never on the Task branch itself.**
   This is not a defect of the dispatch mechanism — it is the only outcome available to it against a

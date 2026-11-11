@@ -59,12 +59,12 @@ the mandatory set from code. This project's `repo::` marker is declared in `.mcp
   automatically, no dispatch-time step needed. Add an entry there, never a manual copy, should another
   git-ignored file ever need the same treatment.
 * **`.claude/secrets/` is deliberately NOT copied into a worktree (#272).** A role resolves its own PAT
-  itself, from `git`, instead: the MCP server's `readPatFileInternal()` and each role's own
-  push-credential step both fall back to the MAIN worktree's `.claude/secrets/gitlab/<role>.pat` via
-  `git rev-parse --path-format=absolute --git-common-dir` (the same path from either the main checkout
-  or a linked worktree). The shell/`git push` side resolves `SECRETS_DIR` the identical way, consumed
-  only inside a `git`/`glab`-headed command per `field-notes.md#git-identity-and-workdir-isolation`'s discipline — never as a bare
-  standalone read. Verified empirically, including a five-case table-driven oracle
+  itself instead: the MCP server's `readPatFileInternal()` falls back to the MAIN worktree's
+  `.claude/secrets/gitlab/<role>.pat` via `git rev-parse --path-format=absolute --git-common-dir` (the same
+  path from either the main checkout or a linked worktree). The push side resolves nothing: a push goes to
+  the role remote, and the absolute secrets path was written once per clone into the shared `.git/config` by
+  `tooling/provision-push-remotes.sh` (TOOL-CRED-5, `field-notes.md#git-identity-and-workdir-isolation`).
+  Verified empirically, including a five-case table-driven oracle
   (`tests/mcp-gitlab-client.test.sh`, #quality-gate-commands below, added in MR !300's own rework round).
 * Shared state outside the worktree: **none** — no database, fixed port, build cache, licence server or
   cloud tenant to contend over; the only gate is the local drift-guard script (#quality-gate-commands below).

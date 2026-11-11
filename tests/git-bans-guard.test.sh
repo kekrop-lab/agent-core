@@ -238,12 +238,12 @@ run_case "allow/plain-commit" \
   'git commit -m "an ordinary commit"' allow
 run_case "allow/plain-branch" \
   "git branch other-branch2" allow
-# The project's own sanctioned, read-only credential-helper push recipe
-# (`.claude/field-notes.md` §7) — MUST stay allowed, it never puts a
-# credential shape on argv at all (the token is read from a file by the
-# helper script, never passed as an argument).
-run_case "allow/sanctioned-credential-helper-recipe" \
-  'git -c credential.helper= -c credential.helper='"'"'!"tooling/git-credential-agent.sh" "gitlab.example.com" "/path/to/coder.pat"'"'"' push origin task/1-x' allow
+# The project's own sanctioned push, a plain push to a role remote
+# (`.claude/field-notes.md` §7, Task #1042) — MUST stay allowed, it never puts a
+# credential shape on argv at all (the credential routing is repository
+# configuration, the token is read from a file by the helper script).
+run_case "allow/sanctioned-role-remote-push" \
+  'git push coder HEAD:task/1-x' allow
 
 # ---------------------------------------------------------------------------
 # #386 — recursion-bound fail-CLOSED posture, shared via command-resolve.cjs's

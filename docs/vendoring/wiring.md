@@ -65,7 +65,7 @@ PreToolUse guards include `session-hygiene`, `glab-identity`, `bash-host-guard`,
 - **depends:** TOOL-CRED-14
 
 The last `[Claude Log | <Role>]` transcript banner resolves to the orchestrating Architect from inside every dispatched sub-session, `CLAUDE_CODE_CHILD_SESSION` is also set in the top-level session, and no other signal is readable by a hook. So no worktree-isolation guard exists.
-`push-credential-guard.cjs` has two legs: one denying a `git push` lacking both halves of the credential-helper recipe (a leading `-c credential.helper=` reset, then a `-c credential.helper='!...'` entry), and a commit-ownership leg (TOOL-CRED-14) keyed on the pushed commits' committer identity against the PAT's role, never on the acting role.
+`push-credential-guard.cjs` has two legs: one denying a `git push` whose remote is not a provisioned role remote, and a commit-ownership leg (TOOL-CRED-14) keyed on the pushed commits' committer identity against the role in the remote's url, never on the acting role.
 It has no acting-role leg for the same reason.
 
 ### VEN-WIRE-12 — Notification and model settings are defaulted only when the key is absent

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (Task #449; PowerShell since #903: the same recipe and ownership legs on the

@@ -2608,7 +2608,7 @@ const PUSH_CREDENTIAL_GUARD = {
   type: 'command',
   shell: 'bash',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/push-credential-guard.cjs"',
-  statusMessage: 'push-credential-guard (deny a git push whose command line does not carry the full read-only credential-helper recipe)',
+  statusMessage: 'push-credential-guard (deny a git push whose remote is not a provisioned role remote)',
 };
 // after-command-hints.cjs (#698) — the one shared after-command hint hook,
 // wired UNCONDITIONALLY, same reasoning as the guards above (it reads only

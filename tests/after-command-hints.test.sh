@@ -85,18 +85,19 @@ expect_silent() {
   [ -z "$out" ] || fail "$label: expected silence, got: [$out]"
 }
 
-PUSH='git -c credential.helper= -c credential.helper='"'"'!"x" "h" "p"'"'"' push origin HEAD:task/1-x'
+PUSH='git push coder HEAD:task/1-x'
 DENIED='remote: HTTP Basic: Access denied. The provided password or token is incorrect'
 
 # --- push + Access denied: the credential hint (both failure shapes) ---------
 expect_hint "denied/PostToolUse-exit-128" 'pre-existing credential helper' PostToolUse "$PUSH" 128 "$DENIED"
 expect_hint "denied/PostToolUseFailure" 'pre-existing credential helper' PostToolUseFailure "$PUSH" 128 "$DENIED"
-expect_hint "denied/names-prefix-assignment" 'prefix assignment does not expand' PostToolUse "$PUSH" 128 "$DENIED"
-expect_hint "denied/names-empty-reset-fix" 'leading empty `-c credential.helper=`' PostToolUse "$PUSH" 128 "$DENIED"
-expect_hint "denied/names-how-to-tell-apart" 'if it fails identically the credential never reached' PostToolUse "$PUSH" 128 "$DENIED"
-expect_hint "denied/prefix-assignment-form-resolved" 'pre-existing credential helper' PostToolUse 'TOK=$(cat f) git push origin HEAD:task/1-x' 128 "$DENIED"
+expect_hint "denied/names-the-role-remote" 'did not go to a provisioned role remote' PostToolUse "$PUSH" 128 "$DENIED"
+expect_hint "denied/names-the-provisioning-command" 'sh .claude/tooling/provision-push-remotes.sh' PostToolUse "$PUSH" 128 "$DENIED"
+expect_not_in_hint "denied/never-teaches-the-old-recipe" 'credential.helper=' PostToolUse "$PUSH" 128 "$DENIED"
+expect_hint "denied/names-how-to-find-the-remote-used" 'to see which remote the push used' PostToolUse "$PUSH" 128 "$DENIED"
+expect_hint "denied/prefix-assignment-form-resolved" 'pre-existing credential helper' PostToolUse 'TOK=$(cat f) git push coder HEAD:task/1-x' 128 "$DENIED"
 expect_hint "denied/sh-c-wrapped" 'pre-existing credential helper' PostToolUse 'sh -c "git push origin HEAD:task/1-x"' 128 "$DENIED"
-expect_hint "denied/chained" 'pre-existing credential helper' PostToolUse 'echo hi && git push origin HEAD:task/1-x' 128 "$DENIED"
+expect_hint "denied/chained" 'pre-existing credential helper' PostToolUse 'echo hi && git push coder HEAD:task/1-x' 128 "$DENIED"
 
 # --- any failed commit or push: stop and report -------------------------------
 expect_hint "stop/push-rejected" 'STOP and report' PostToolUse 'git push origin HEAD:task/1-x' 1 'error: failed to push some refs'
@@ -258,4 +259,4 @@ fi
 # This exact line is a DECLARED FACT: the ci-job-facts registry
 # (scripts/registry/ci-job-facts.json) declares it verbatim as this job's successSignature (see
 # scripts/check-ci-params-drift.cjs).
-echo "OK: after-command-hints.cjs hands the push-now hint after a successful commit, the own-branch hint after a successful checkout or switch, the placeholder-branch recipe once per worktree per session after a git command in a linked worktree on a worktree-agent branch, hands the push credential hint (a pre-existing credential helper, a prefix assignment that does not expand, how to tell them apart) after a failed git push saying Access denied, whether the failure arrives as PostToolUseFailure or as a PostToolUse with a non-zero exit code, direct, env/assignment-prefixed, sh -c-wrapped and chained alike, hands the stop-and-report hint after any failed git commit or push, stays silent on a successful push (even one whose output mentions Access denied), on a failure with no exit information, on a failed command that is not a commit or push, and on another tool, hands the shell-trap hints (Out-File -Encoding utf8 BOM, curl piped into python reading sys.stdin, python -c in double quotes with a backtick, whole-string cp1251-to-utf-8 round-trip) on both the Bash and PowerShell tools while staying silent on their near-misses, and fails open on unparsable input"
+echo "OK: after-command-hints.cjs hands the push-now hint after a successful commit, the own-branch hint after a successful checkout or switch, the placeholder-branch recipe once per worktree per session after a git command in a linked worktree on a worktree-agent branch, hands the push credential hint (the push did not go to a provisioned role remote so a pre-existing credential helper answered, the remote's routing is missing or stale and the provisioning command, how to find the remote used, never the old -c recipe) after a failed git push saying Access denied, whether the failure arrives as PostToolUseFailure or as a PostToolUse with a non-zero exit code, direct, env/assignment-prefixed, sh -c-wrapped and chained alike, hands the stop-and-report hint after any failed git commit or push, stays silent on a successful push (even one whose output mentions Access denied), on a failure with no exit information, on a failed command that is not a commit or push, and on another tool, hands the shell-trap hints (Out-File -Encoding utf8 BOM, curl piped into python reading sys.stdin, python -c in double quotes with a backtick, whole-string cp1251-to-utf-8 round-trip) on both the Bash and PowerShell tools while staying silent on their near-misses, and fails open on unparsable input"

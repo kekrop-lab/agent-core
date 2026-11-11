@@ -37,9 +37,11 @@ Each line carries the five measured token numbers themselves, not only the trans
 
 ### TLS-7 — `tooling/git-credential-agent.sh` answers git's credential protocol from a role's PAT file
 - **kind:** req
+- **depends:** TOOL-CRED-5
 
-Agent-facing, invoked by git itself as `credential.helper` in the documented push recipe (printed by the push guard's refusal), never by CI. Arguments `<expected-host> <pat-file> <get|store|erase>`; input is git's `key=value` lines on stdin. Only `get` is answered, for exactly the expected host, with the file's token (CR and LF stripped) on stdout; the token is never an argument.
-Exit 1 with one `ERROR:` line on stderr for `store`/`erase`, an unknown operation, a wrong argument count, a host other than the expected one, a missing or empty PAT file. No diagnostic prints the token and nothing is written anywhere.
+Agent-facing; git invokes it as the `credential.helper` the provisioning script writes (TOOL-CRED-5), never CI. Input is git's `key=value` lines on stdin. Only `get` is answered, for exactly the expected host, with the token (CR and LF stripped) on stdout; the token is never an argument. `store`/`erase` exit 0 silently.
+Two shapes: `<expected-host> <pat-file> <op>` reads the named file; `<expected-host> --by-user <secrets-dir> <op>` reads `<secrets-dir>/<user>.pat` for git's `username=` line, else `<secrets-dir>/agent.pat`. A user that is not a plain role name (letters, digits, hyphen) is refused, so no path is built from it. The answer's `username=` is `<user>` in `--by-user` mode, `token` in file mode.
+Exit 1 with one `ERROR:` line on stderr for an unknown operation, a wrong argument count, a host other than the expected one, a missing `username=` in `--by-user` mode, no PAT file for the user, an empty PAT file. No diagnostic prints the token and nothing is written anywhere.
 
 ### TLS-8 — `tooling/merge-gate-legs.sh` reports which merge-gate legs the host enforces and which rest on discipline
 - **kind:** req

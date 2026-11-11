@@ -185,7 +185,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.24.3   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.25.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -655,6 +655,13 @@ A dispatched role whose own PAT file **and** the shared `agent.pat` fallback are
 empty HALTs with "agent identity not configured" rather than falling back further, to the ambient `glab`
 config — that config is shared, user-global machine state, so a silent fallback would run the whole
 dispatch under whatever identity happens to be logged in and misattribute everything it writes.
+
+**Push remotes, once per clone.** A role pushes with a plain `git push <role> HEAD:<branch>` to a push-only
+remote named for its PAT file's stem (`coder` for `coder.pat`), whose credential routing lives in the
+repository-local `.git/config`. After the identities exist, run `sh .claude/tooling/provision-push-remotes.sh`
+once in the main checkout of every clone, before the first dispatch (a re-run converges; a dispatched role
+never runs it, and the push guard's refusal says so). A consumer that scripted the old
+`-c credential.helper` push recipe must switch to this form; see `adoption/v2.25.0.md`.
 
 ### Step 8 — Provision the tracker label taxonomy
 

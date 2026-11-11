@@ -79,6 +79,8 @@ bash tests/bootstrap-modules-layer.test.sh
 sh tests/agent-layers-ci-extends.test.sh
 sh tests/push-credential-guard.test.sh
 sh tests/push-credential-guard-ownership.test.sh
+sh tests/provision-push-remotes.test.sh
+sh tests/push-by-role-remote.test.sh
 sh tests/after-command-hints.test.sh
 sh tests/session-hygiene.test.sh
 sh tests/tooling-token-not-on-argv.test.sh

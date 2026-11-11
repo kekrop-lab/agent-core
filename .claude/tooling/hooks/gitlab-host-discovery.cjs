@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.24.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.24.3 — do not edit here; open a task in agent-core
 /*
  * gitlab-host-discovery — the SINGLE definition of "does this project have
  * a determinable GitLab host", extracted out of `gitlab-fence.cjs` in #259

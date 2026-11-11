@@ -28,7 +28,6 @@
   "maxToolDescription": 2048,
   "maxHookText": 1000,
   "namedHookTexts": {
-    "push-credential-guard.cjs: **Blocked: `git push` with no explicit credential configurat": 1361,
     "commit-message-guard.cjs: **Blocked: `git commit` message carries a closing-keyword re": 1106,
     "commit-identity-guard.cjs: **Blocked:": 1099
   }
