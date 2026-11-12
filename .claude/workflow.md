@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.27.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -490,6 +490,22 @@ off the MR's own `review::approved` label, never off the Task's status.
     yes (a one-line rename) — a `follow-up` Task. A parked answer on a Task turns out to require a whole
     new authentication flow spanning several Tasks of its own — Q1 is no (new scope, not a defect), Q2
     is no (does not fit one Task) — a new Issue.
+* **Work continuity — an Issue in work always has an open Task, and what comes next is in the tracker
+  before the close.** Three points, read together:
+  1. An open Issue past `issue::backlog` always has at least one open child Task. An Issue enters
+     `issue::planned` only with one, and a Task close that would leave a planned Issue with none either
+     closes the Issue or names the next open Task.
+  2. When a Task's outcome needs further work, that work is filed as a Task **before** the current Task
+     closes; the fork above is unchanged. Work that is the next step of the same Issue's own goal (the
+     next lifecycle step, an approval) is a child Task of that Issue. Anything else (an out-of-scope
+     finding, a noticed improvement, new scope) takes the shape the fork gives it: child Task,
+     `follow-up` Task or new Issue. Filing it first keeps point 1 true at the moment of the close.
+  3. When that further work is the user's (an approval, a decision, an access grant), its Task is
+     created at its entry status and parked at once at `status::awaiting-answer` (#orchestrated-dispatch;
+     parked from that entry status) with the question recorded. This is the one named exception to the
+     fork's `status::backlog` entry for a created Task; the fork's other constraints are unchanged. The
+     user's answer resumes it like any park. It is never left as an unwritten expectation in chat, where
+     nothing in the tracker shows the Issue waits on the user.
 * **A second named case of direct creation: bugs — two channels, by where found, not severity:**
   * **Found outside an active Task run** (after close, in production, or reported from a sibling
     project) is filed as an ordinary `kind::bug` Task (#work-item-taxonomy) under the ordinary creation authority above —

@@ -105,6 +105,7 @@ bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
 sh tests/ui-estimate.test.sh
 sh tests/ui-pseudo-locale.test.sh
+sh tests/ui-inline-script-safe.test.sh
 bash tests/ui-designer-hook.test.sh
 bash tests/ui-designer-layer.test.sh
 bash tests/ui-design-review.test.sh

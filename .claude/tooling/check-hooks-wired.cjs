@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.27.0 — do not edit here; open a task in agent-core
 /*
  * tooling/check-hooks-wired.cjs — proves, from the two real artifacts a
  * live Claude Code session actually reads, that every hook path

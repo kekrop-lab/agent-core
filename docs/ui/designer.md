@@ -163,7 +163,7 @@ A baseline screenshot is produced in the CI image, because a pixel-exact compari
 - **kind:** info
 - **depends:** UI-MCK-3, UI-DSG-13, UI-DSG-30, UI-DSG-31, UI-DSG-32
 
-For approval the Designer publishes the mockup as a Claude artifact with the palette CSS and the fonts bundled into it, so that it opens on a phone and on a desktop. It publishes it with its own `Artifact` tool (UI-DSG-30), once per design Task (UI-DSG-31). The artifact is only a viewer of the repository files.
+For approval the Designer publishes the mockup as a Claude artifact, so that it opens on a phone and on a desktop: the entry HTML is the page, and every file the published pages reference (scripts, stylesheets, fonts, images, the mockup's further pages) goes through the `files` of the `Artifact` tool at the same relative path, with nothing pasted inline (UI-MCK-3). It publishes it with its own `Artifact` tool (UI-DSG-30), once per design Task (UI-DSG-31). The artifact is only a viewer of the repository files.
 Where the tool is absent or the publish fails, the hand-off carries the local files instead (UI-DSG-32).
 The pipeline hosts no per-merge-request preview of a mockup.
 
@@ -194,6 +194,13 @@ The rendered screenshots stay outside the repository or in a git-ignored directo
 
 The routing text of `kind::design` tells the Architect that the user compares design options through the Designer's artifact link, or, on the fallback of UI-DSG-32, by the Architect showing the local files the Designer named.
 A design Task's text never asks for screenshots attached to the merge request or committed in it.
+
+### UI-DSG-37 — After every publish the Designer lists the published files and confirms every relative reference resolves to one
+- **kind:** req
+- **depends:** UI-MCK-3, UI-DSG-20, UI-DSG-22, UI-DSG-31, UI-WEB-21
+
+After every publish, the first and every republish, the Designer lists the artifact's published files (the `Artifact` list with scope `files`) and confirms that every relative reference in every published HTML and CSS file resolves to a published file: a script `src`, a stylesheet `href`, a CSS `url()`, an image `src` and a link between the mockup's pages. A reference that does not resolve is fixed and the artifact republished before the hand-off.
+The Designer has no browser on the published page, so this checks the completeness of what was published, not rendered behaviour; rendered behaviour stays with the local self-check (UI-WEB-21).
 
 ### UI-DSG-23 — The Architect's additions are rows of the layer's index for the architect role, never core text
 - **kind:** req

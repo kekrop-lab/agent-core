@@ -1,7 +1,7 @@
 // ui-pseudo-locale.js — the pseudo-locale toggle of a mockup (shared `stack/ui` layer).
 //
 // A classic script with no dependency, no configuration, no network and no module syntax: include it
-// with <script src="ui-pseudo-locale.js"></script> or paste it inline. It never reads its own address,
+// by a script element whose src is this file, or paste its text inline. It never reads its own address,
 // so both forms behave the same, from file:// and inside a Claude artifact alike.
 //
 // It makes every visible string about 40% longer and puts a diacritic on every ASCII letter, so a

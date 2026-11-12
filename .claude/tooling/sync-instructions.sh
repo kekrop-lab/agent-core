@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.27.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core sync — the entry point behind a consumer's `sync-instructions`
 # manual CI job (the "button"). Wired into a consumer's .gitlab-ci.yml by

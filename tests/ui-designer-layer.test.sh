@@ -28,6 +28,7 @@
 #   UI-DSG-31 — one artifact per design Task, republished to the same URL, the URL recorded in the merge request description
 #   UI-DSG-32 — without the tool or on a failed publish: a Warning line with local paths, nothing extra committed
 #   UI-DSG-33 — the routing text tells the Architect how option comparison reaches the user
+#   UI-DSG-37 — the approval rule publishes the mockup folder through the Artifact tool's files and checks the published references after every publish
 #   UI-DSG-4  — the skill stamps the banner `[Claude Log | Designer]`
 #   UI-DSG-10 — the kind `design` with the route Designer then Reviewer
 #   UI-DSG-11 — the kind `design` follows `chore`
@@ -157,6 +158,15 @@ check('UI-DSG-32 without the tool or on a failed publish the hand-off goes on an
 check('UI-DSG-32 the Warning line names the failure, the error verbatim, and the absolute paths', /`Warning:` line naming the failure/.test(approval) && /error verbatim/.test(approval) && /absolute paths of the mockup's entry HTML file and of the rendered screenshots/.test(approval), approval);
 check('UI-DSG-32 screenshots stay outside the repository; only an approved-state baseline is committed', /outside the repository or in a git-ignored directory/.test(approval) && /approved-state baseline fetched from the CI job artifact/.test(approval), approval);
 check('UI-DSG-32 a missing artifact tool is no longer a STOP-and-ask', !/STOP and ask/.test(approval), approval);
+// UI-DSG-22 / UI-MCK-3: the mockup folder is published as it is through `files`; nothing is bundled or pasted inline.
+check('UI-DSG-22 the entry HTML is the page and the referenced files go through the tool\'s files at the same relative path', /the entry HTML is the page/.test(approval) && /through the tool's `files` at the same relative path/.test(approval) && /ui-pseudo-locale\.js` included/.test(approval), approval);
+check('UI-DSG-22 nothing is pasted inline and the old bundled wording is gone', /Paste nothing inline/.test(approval) && !/bundled/i.test(approval), approval);
+// UI-DSG-37: the post-publish check of the published references, with its honest limit.
+check('UI-DSG-37 after every publish the published files are listed with the Artifact list of scope files', /After every publish, the first and every republish, list the artifact's published files \(the `Artifact` list with scope `files`\)/.test(approval), approval);
+check('UI-DSG-37 every relative reference of every published HTML and CSS file must resolve to a published file', /every relative reference in every published HTML and CSS file/.test(approval) && ['script `src`', 'stylesheet `href`', 'CSS `url()`', 'image `src`', 'link between the mockup\'s pages'].every((k) => approval.includes(k)), approval);
+check('UI-DSG-37 an unresolved reference is fixed and republished before the hand-off', /Fix a reference that does not resolve and republish before the hand-off \(UI-DSG-37\)/.test(approval), approval);
+check('UI-DSG-37 the text states the limit: completeness of what was published, not rendered behaviour', /no browser on the published page/.test(approval) && /not rendered behaviour/.test(approval), approval);
+check('UI-DSG-37 the agent file carries the same publish and check rules', /through the tool's `files` at the same relative path/.test(read(LAYER, entry.agent)) && /\(UI-DSG-37\)/.test(read(LAYER, entry.agent)), 'agent.md');
 // The agent file's generated contract is the skill's body, as the Translator's layer checks.
 const skillBody = skillText.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^\n+/, '');
 const agentContract = read(LAYER, entry.agent).split('\n## Role contract\n')[1] || '';
@@ -257,4 +267,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-designer-layer.test.sh"
   exit 1
 fi
-echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-18, UI-DSG-30, UI-DSG-31, UI-DSG-32, UI-DSG-33, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"
+echo "OK: ui-designer-layer.test.sh -- $OUT (UI-DSG-2, UI-DSG-3, UI-DSG-18, UI-DSG-30, UI-DSG-31, UI-DSG-32, UI-DSG-33, UI-DSG-37, UI-DSG-4, UI-DSG-9, UI-DSG-10, UI-DSG-11, UI-DSG-23, UI-DSG-24)"

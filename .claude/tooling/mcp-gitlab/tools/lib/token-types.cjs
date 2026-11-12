@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.27.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-types.cjs — the table of token TYPES the four token tools
  * (`token_list`, `token_create`, `token_rotate`, `token_revoke`) dispatch on.

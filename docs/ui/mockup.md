@@ -16,7 +16,7 @@ No script checks this fact; the Reviewer judges it.
 - **kind:** info
 - **depends:** UI-MCK-2, UI-DSG-31
 
-The approval view of a mockup is a Claude artifact the Designer publishes from the folder, with the palette styles and fonts bundled into it; the design Task keeps one artifact for all its rounds (UI-DSG-31). The artifact loads no resource outside the content-delivery networks that the artifact host allows.
+The approval view of a mockup is a Claude artifact the Designer publishes from the folder: the entry HTML is the artifact page, and every file the published pages reference (scripts, `ui-pseudo-locale.js` included, stylesheets, fonts, images and the mockup's further pages) is published through the `files` of the `Artifact` tool at the same relative path, so the folder runs unchanged. Nothing is pasted inline into the page. The design Task keeps one artifact for all its rounds (UI-DSG-31). The artifact loads no resource outside the content-delivery networks that the artifact host allows.
 The repository folder is the record; the artifact is only a viewer. Because of UI-MCK-2 a mockup needs no change to run in either place.
 
 ### UI-MCK-4 — Mockup text is written in the project's language and carries no translation key

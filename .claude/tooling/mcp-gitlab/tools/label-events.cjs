@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.27.0 — do not edit here; open a task in agent-core
 /*
  * tools/label-events.cjs — the `resource_label_events` feed that becomes
  * `stage_seconds` (#257's own Scope line). Out of scope for THIS tool: the
