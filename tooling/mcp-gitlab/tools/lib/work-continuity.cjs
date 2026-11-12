@@ -10,13 +10,18 @@
 
 const wi = require('../../work-items.cjs');
 
+const MAX_SUPERSEDED_BY = 20;
+
 const PARENT_OUTCOME_SCHEMA = {
   type: ['string', 'object'],
-  properties: { next: { type: 'integer' }, supersededBy: { type: 'integer' } },
+  // supersededBy: one iid or an array of iids. The array's entry type, its 1-20 length and its distinctness are all
+  // checked by parseParentOutcome (one refusal naming the problem): this schema dialect has no maxItems/uniqueItems,
+  // and an "items" declaration would only restate the entry check at a cost in the size-budgeted tools/list payload.
+  properties: { next: { type: 'integer' }, supersededBy: { type: ['integer', 'array'] } },
   additionalProperties: false,
   description:
     'Task arm. Required when the Task is its parent\'s last open child: "close", {"next": <open Task of the same ' +
-    'parent>} or {"supersededBy": <open Issue the parent\'s work moved to>}. Optional if other children are open ' +
+    'parent>} or {"supersededBy": <open Issue iid or array of 1-20 distinct iids>}. Optional if other children are open ' +
     '("close" and supersededBy refused); refused without a parent.',
 };
 
@@ -30,8 +35,9 @@ function openChildrenOf(node) {
 
 /**
  * Shape-checks a `parentOutcome` value: absent, the string "close", or an object `{next: <positive integer>}` or
- * `{supersededBy: <positive integer>}` (that one key only).
- * Returns `{ok:true, mode:'none'|'close'|'next'|'superseded', next?, supersededBy?}` or `{ok:false, reason}`.
+ * `{supersededBy: <positive integer or array of 1-20 distinct positive integers>}` (that one key only; an integer is a
+ * one-element array). Returns `{ok:true, mode:'none'|'close'|'next'|'superseded', next?, supersededBy?}` (`supersededBy`
+ * always an array) or `{ok:false, reason}`.
  */
 function parseParentOutcome(value) {
   if (value === undefined) return { ok: true, mode: 'none' };
@@ -39,17 +45,34 @@ function parseParentOutcome(value) {
   if (value && typeof value === 'object' && !Array.isArray(value) && Number.isInteger(value.next) && value.next > 0 && value.supersededBy === undefined) {
     return { ok: true, mode: 'next', next: value.next };
   }
+  if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && Array.isArray(value.supersededBy)) {
+    const list = value.supersededBy;
+    let problem = null;
+    if (list.length === 0) problem = 'the array is empty';
+    else if (list.length > MAX_SUPERSEDED_BY) problem = `the array has ${list.length} entries`;
+    else if (list.some((n) => !Number.isInteger(n) || n <= 0)) problem = 'an entry is not a positive integer';
+    else if (new Set(list).size !== list.length) problem = 'the array holds a duplicate';
+    if (problem) {
+      return {
+        ok: false,
+        reason:
+          `"parentOutcome" {"supersededBy": [...]} must be an array of 1 to ${MAX_SUPERSEDED_BY} distinct positive integers (iids of open Issues) — ${problem}; ` +
+          `got ${JSON.stringify(value)} — nothing was written`,
+      };
+    }
+    return { ok: true, mode: 'superseded', supersededBy: list.slice() };
+  }
   if (
     value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 &&
     Number.isInteger(value.supersededBy) && value.supersededBy > 0
   ) {
-    return { ok: true, mode: 'superseded', supersededBy: value.supersededBy };
+    return { ok: true, mode: 'superseded', supersededBy: [value.supersededBy] };
   }
   return {
     ok: false,
     reason:
       `"parentOutcome" must be "close", {"next": <iid of an open Task of the same parent>} or ` +
-      `{"supersededBy": <iid of an open Issue>} — got ${JSON.stringify(value)}` +
+      `{"supersededBy": <iid of an open Issue, or an array of 1 to ${MAX_SUPERSEDED_BY} distinct iids>} — got ${JSON.stringify(value)}` +
       // The sentence belongs to the supersededBy refusals only (a shape naming supersededBy, valid or not).
       (value && typeof value === 'object' && !Array.isArray(value) && 'supersededBy' in value ? ' — nothing was written' : ''),
   };

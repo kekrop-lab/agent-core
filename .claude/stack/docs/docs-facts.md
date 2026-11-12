@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.28.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core -->
 # Docs Facts — Contract for Fact-Based Project Documentation
 
 Opt-in layer `stack/docs`. A project that selects it keeps its docs as a graph of small, checkable **facts**. A script checks the corpus mechanically; this file is the contract that script and every author follow. The checker, the hook and the CI wiring are separate pieces — this file states what they must enforce, precisely enough that none of them has to guess.

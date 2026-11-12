@@ -1,14 +1,17 @@
 #!/bin/sh
 # Report facts checked here (docs/report/*.md):
-#   REP-CLOSE-15 - parentOutcome {"supersededBy": B}: accepted where "close" is, only for a valid open Issue B
-#   REP-CLOSE-16 - the parent's requirements must be a subset of B's (layer on); the parent's delivery checks do not run
-#   REP-CLOSE-17 - Task and parent close, comment and relates-to link on the parent, the parent key names B;
+#   REP-CLOSE-15 - parentOutcome {"supersededBy": <iid or array of 1-20 distinct iids>}: accepted where "close" is, only for
+#                  valid open Issues; one refusal names every failing successor
+#   REP-CLOSE-16 - the parent's requirements must be covered by the union of the successors' fields (layer on); the
+#                  parent's delivery checks do not run
+#   REP-CLOSE-17 - Task and parent close, one comment and one relates-to link per successor on the parent, the parent key
+#                  names the successors (always an array) with a per-successor link status;
 #                  a failed comment or link write is reported, not thrown; an existing link counts as present
-#   REP-CLOSE-18 - with the layer on, an unreadable layer state / parent field / B field refuses before any write
+#   REP-CLOSE-18 - with the layer on, an unreadable layer state / parent field / any successor field refuses before any write
 # Also checked: MCP-WI-38 (the empty-field guard does not apply to a superseded parent),
 #   REP-CLOSE-12 / REP-CLOSE-14 (the placement refusals the outcome shares with "close")
 # ---------------------------------------------------------------------------
-# Oracle for item-close.cjs's third parent outcome `supersededBy` (agent-core Task #1053).
+# Oracle for item-close.cjs's third parent outcome `supersededBy` (agent-core Tasks #1053, #1054: array form).
 #
 # Covered, each by its own named case (every refusal also asserts that nothing
 # was written: no PUT on the Task or the parent, no note, no link, both open):
@@ -20,6 +23,10 @@
 #   - success: Task and parent close (one coupled PUT each), "superseded by #B" comment and
 #     relates-to link on the parent, the result's parent key names B, no delivery gate ran
 #   - malformed shapes (two keys, zero, string)                -> refused
+#   - array form (#1054): integer = one-element array; two successors close, one comment naming both, both linked;
+#     empty / 21 entries / duplicate / non-integer entry -> refused; two bad successors named in one refusal;
+#     requirements split across successors pass, an ID covered by none is refused; an unreadable successor
+#     field refuses; one failing link write reports link:false for that successor only
 #
 # Same stub-server technique as tests/mcp-gitlab-parent-outcome.test.sh. The requirements layer is
 # stubbed on its module (loadState = on/off switch, checkClose and the empty-field guard count calls).
@@ -115,6 +122,7 @@ const links = []; // {source, target, type} of every link written
 const existingLinks = []; // {source, target}: links that already exist before the close
 let failNotePost = false;
 let failLinkPost = false;
+let failLinkFor = null; // fail the link write for this one successor iid only
 let layerLoadThrows = false;
 let nextIid = 1000;
 // A requirement block whose body is not valid JSON: the field reads back as unreadable.
@@ -219,6 +227,7 @@ const server = http.createServer((req, res) => {
       send(200, rows);
       return;
     }
+    if (m && req.method === 'POST' && failLinkFor !== null && body.target_issue_iid === failLinkFor) { send(500, { message: 'stub: link write failed for one successor' }); return; }
     if (m && req.method === 'POST' && failLinkPost) { send(500, { message: 'stub: link write failed' }); return; }
     if (m && req.method === 'POST' && existingLinks.some((l) => l.source === Number(m[1]) && l.target === body.target_issue_iid)) {
       send(409, { message: 'Issue(s) already assigned' });
@@ -280,6 +289,7 @@ function reset() {
   existingLinks.length = 0;
   failNotePost = false;
   failLinkPost = false;
+  failLinkFor = null;
   layerLoadThrows = false;
   deliveryGateCalls = 0;
 }
@@ -382,7 +392,7 @@ async function main() {
     const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: f.b } });
     const pk = res.isError === false ? jsonOf(res).parent : null;
     assertTrue('comment-fails-call-succeeds', res.isError === false && items.get(f.task).state === 'closed' && items.get(f.parent).state === 'closed', textOf(res));
-    assertTrue('comment-fails-flag-and-error', pk && pk.closed === true && pk.comment === false && typeof pk.commentError === 'string' && pk.commentError !== '' && pk.link === true, JSON.stringify(pk));
+    assertTrue('comment-fails-flag-and-error', pk && pk.closed === true && pk.comment === false && typeof pk.commentError === 'string' && pk.commentError !== '' && pk.links.length === 1 && pk.links[0].link === true, JSON.stringify(pk));
     assertTrue('comment-fails-nothing-undone', putsFor(f.task).length === 1 && putsFor(f.parent).length === 1 && links.length === 1, JSON.stringify(requestLog.filter((r) => r.method === 'PUT')));
 
     const g = fixture(['RQ-1'], ['RQ-1']);
@@ -391,14 +401,14 @@ async function main() {
     const res2 = await itemClose.handler({ iid: g.task, parentOutcome: { supersededBy: g.b } });
     const pk2 = res2.isError === false ? jsonOf(res2).parent : null;
     assertTrue('link-fails-call-succeeds', res2.isError === false && items.get(g.task).state === 'closed' && items.get(g.parent).state === 'closed', textOf(res2));
-    assertTrue('link-fails-flag-and-error', pk2 && pk2.closed === true && pk2.link === false && typeof pk2.linkError === 'string' && pk2.linkError !== '' && pk2.comment === true, JSON.stringify(pk2));
+    assertTrue('link-fails-flag-and-error', pk2 && pk2.closed === true && pk2.links.length === 1 && pk2.links[0].iid === g.b && pk2.links[0].link === false && typeof pk2.links[0].linkError === 'string' && pk2.links[0].linkError !== '' && pk2.comment === true, JSON.stringify(pk2));
 
     const h = fixture(['RQ-1'], ['RQ-1']);
     reset();
     existingLinks.push({ source: h.parent, target: h.b });
     const res3 = await itemClose.handler({ iid: h.task, parentOutcome: { supersededBy: h.b } });
     const pk3 = res3.isError === false ? jsonOf(res3).parent : null;
-    assertTrue('existing-link-counts-as-present', pk3 && pk3.closed === true && pk3.link === true && pk3.linkError === undefined && pk3.comment === true, JSON.stringify(pk3));
+    assertTrue('existing-link-counts-as-present', pk3 && pk3.closed === true && pk3.links.length === 1 && pk3.links[0].link === true && pk3.links[0].linkError === undefined && pk3.comment === true, JSON.stringify(pk3));
   }
 
   // ---- REP-CLOSE-16: a superset, an empty parent field, no layer ----------
@@ -436,9 +446,144 @@ async function main() {
     const parentKey = jsonOf(res).parent;
     assertTrue(
       'success-result-names-b',
-      parentKey && parentKey.iid === f.parent && parentKey.closed === true && parentKey.outcome === 'superseded' && parentKey.supersededBy === f.b && parentKey.comment === true && parentKey.link === true,
+      parentKey && parentKey.iid === f.parent && parentKey.closed === true && parentKey.outcome === 'superseded' && Array.isArray(parentKey.supersededBy) && parentKey.supersededBy.length === 1 && parentKey.supersededBy[0] === f.b && parentKey.comment === true && parentKey.links.length === 1 && parentKey.links[0].iid === f.b && parentKey.links[0].link === true,
       JSON.stringify(parentKey),
     );
+  }
+
+  // ---- REP-CLOSE-15 (array form): shape refusals before any write -----------
+  {
+    const f = fixture([], []);
+    const dup = newIssue([]);
+    const many = [];
+    for (let i = 0; i < 21; i += 1) many.push(newIssue([]));
+    const shapes = [
+      ['array-empty', []],
+      ['array-21-entries', many],
+      ['array-duplicate', [dup, f.b, dup]],
+      ['array-string-entry', [f.b, 'x']],
+      ['array-float-entry', [f.b, 1.5]],
+      ['array-zero-entry', [f.b, 0]],
+      ['array-negative-entry', [f.b, -3]],
+      ['array-nested', [[f.b]]],
+    ];
+    for (const [label, value] of shapes) {
+      reset();
+      assertRefusedBeforeWrite(label, await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: value } }), ['supersededBy', '1 to 20'], [f.task, f.parent, f.b, dup]);
+    }
+    // The bound is inclusive: exactly 20 distinct valid successors are accepted.
+    const g = fixture([], []);
+    const twenty = [];
+    for (let i = 0; i < 20; i += 1) twenty.push(newIssue([]));
+    reset();
+    const res = await itemClose.handler({ iid: g.task, parentOutcome: { supersededBy: twenty } });
+    assertTrue('array-20-entries-accepted', res.isError === false && jsonOf(res).parent.supersededBy.length === 20 && links.length === 20, textOf(res));
+    // The array form shares the other shape rules: no extra key beside it.
+    const h = fixture([], []);
+    reset();
+    const res2 = await itemClose.handler({ iid: h.task, parentOutcome: { supersededBy: [h.b], next: h.b } });
+    assertTrue('array-extra-key-refused', res2.isError === true && /nothing was written/.test(textOf(res2)) && items.get(h.task).state === 'opened', textOf(res2));
+  }
+
+  // ---- REP-CLOSE-15 / REP-CLOSE-17 (array form): success and the integer form ----
+  {
+    const f = fixture(['RQ-1'], ['RQ-1']);
+    reset();
+    const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: f.b } });
+    assertTrue('integer-form-accepted', res.isError === false, textOf(res));
+    assertTrue('integer-form-result-is-one-element-array', JSON.stringify(jsonOf(res).parent.supersededBy) === JSON.stringify([f.b]), textOf(res));
+
+    const g = fixture(['RQ-1', 'RQ-2'], ['RQ-1']);
+    const b2 = newIssue(['RQ-2']);
+    reset();
+    const res2 = await itemClose.handler({ iid: g.task, parentOutcome: { supersededBy: [g.b, b2] } });
+    assertTrue('array-two-succeeds', res2.isError === false, textOf(res2));
+    assertTrue('array-two-task-and-parent-closed', items.get(g.task).state === 'closed' && items.get(g.parent).state === 'closed', 'task/parent not closed');
+    assertTrue('array-two-successors-untouched', putsFor(g.b).length === 0 && putsFor(b2).length === 0 && items.get(g.b).state === 'opened' && items.get(b2).state === 'opened', JSON.stringify(requestLog));
+    assertTrue('array-two-one-comment-naming-both', posted.length === 1 && posted[0].issue === g.parent && posted[0].body === 'superseded by #' + g.b + ', #' + b2, JSON.stringify(posted));
+    assertTrue('array-two-both-linked', links.length === 2 && links.every((l) => l.source === g.parent && l.type === 'relates_to') && links[0].target === g.b && links[1].target === b2, JSON.stringify(links));
+    const pk = jsonOf(res2).parent;
+    assertTrue(
+      'array-two-result',
+      pk.outcome === 'superseded' && JSON.stringify(pk.supersededBy) === JSON.stringify([g.b, b2]) && pk.comment === true &&
+        JSON.stringify(pk.links) === JSON.stringify([{ iid: g.b, link: true }, { iid: b2, link: true }]),
+      JSON.stringify(pk),
+    );
+    assertTrue('array-two-no-delivery-gate', deliveryGateCalls === 0, String(deliveryGateCalls));
+
+    // The comment keeps the order given.
+    const h = fixture([], []);
+    const h2 = newIssue([]);
+    reset();
+    await itemClose.handler({ iid: h.task, parentOutcome: { supersededBy: [h2, h.b] } });
+    assertTrue('array-comment-order-as-given', posted.length === 1 && posted[0].body === 'superseded by #' + h2 + ', #' + h.b, JSON.stringify(posted));
+  }
+
+  // ---- REP-CLOSE-15 (array form): every failing successor named in one refusal ----
+  {
+    const f = fixture(['RQ-1'], ['RQ-1']);
+    const aTask = newTask(null);
+    const closedIssue = newIssue(['RQ-1'], 'closed');
+    reset();
+    const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: [f.b, aTask, 99998, closedIssue, f.parent] } });
+    assertRefusedBeforeWrite('multi-bad', res, ['#' + aTask + ' is a', 'not an Issue', '#99998 does not exist', '#' + closedIssue + ' is already', '#' + f.parent + ' is the parent Issue itself', 'supersededBy'], [f.task, f.parent, f.b]);
+    assertTrue('multi-bad-does-not-name-the-valid-one', !new RegExp('#' + f.b + '\\b').test(textOf(res)), textOf(res));
+    assertTrue('multi-bad-single-refusal', res.isError === true && (textOf(res).match(/nothing was written/g) || []).length === 1, textOf(res));
+  }
+
+  // ---- REP-CLOSE-16 (array form): coverage by the union ---------------------
+  {
+    const f = fixture(['RQ-1', 'RQ-2', 'RQ-3'], ['RQ-1']);
+    const b2 = newIssue(['RQ-2', 'RQ-3']);
+    reset();
+    const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: [f.b, b2] } });
+    assertTrue('union-split-passes', res.isError === false && items.get(f.parent).state === 'closed', textOf(res));
+
+    const g = fixture(['RQ-1', 'RQ-2', 'RQ-3'], ['RQ-1']);
+    const g2 = newIssue(['RQ-2']);
+    reset();
+    const res2 = await itemClose.handler({ iid: g.task, parentOutcome: { supersededBy: [g.b, g2] } });
+    assertRefusedBeforeWrite('union-missing-id', res2, ['RQ-3', 'work_item_update', 'requirements', '#' + g.b, '#' + g2], [g.task, g.parent, g.b, g2]);
+    assertTrue('union-missing-id-names-only-the-uncovered', !/RQ-1/.test(textOf(res2)) && !/RQ-2/.test(textOf(res2)), textOf(res2));
+  }
+
+  // ---- REP-CLOSE-18 (array form): an unreadable successor field refuses, naming that successor ----
+  {
+    const f = fixture(['RQ-1'], ['RQ-1']);
+    const b2 = newIssue(['RQ-1']);
+    breakField(b2);
+    reset();
+    const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: [f.b, b2] } });
+    assertRefusedBeforeWrite('failclosed-second-successor-field', res, ['#' + b2 + ': its requirement field is unreadable'], [f.task, f.parent, f.b, b2]);
+    assertTrue('failclosed-second-successor-does-not-name-readable-one', !new RegExp('#' + f.b + '\\b').test(textOf(res)), textOf(res));
+  }
+
+  // ---- REP-CLOSE-17 (array form): one failing link write is reported for that successor only ----
+  {
+    const f = fixture(['RQ-1'], ['RQ-1']);
+    const b2 = newIssue(['RQ-1']);
+    reset();
+    failLinkFor = b2;
+    const res = await itemClose.handler({ iid: f.task, parentOutcome: { supersededBy: [f.b, b2] } });
+    failLinkFor = null;
+    const pk = res.isError === false ? jsonOf(res).parent : null;
+    assertTrue('one-link-fails-call-succeeds', res.isError === false && items.get(f.task).state === 'closed' && items.get(f.parent).state === 'closed', textOf(res));
+    assertTrue(
+      'one-link-fails-reported-per-successor',
+      pk && pk.comment === true && pk.links.length === 2 && pk.links[0].iid === f.b && pk.links[0].link === true && pk.links[0].linkError === undefined &&
+        pk.links[1].iid === b2 && pk.links[1].link === false && typeof pk.links[1].linkError === 'string' && pk.links[1].linkError !== '',
+      JSON.stringify(pk),
+    );
+    assertTrue('one-link-fails-other-link-written', links.length === 1 && links[0].target === f.b, JSON.stringify(links));
+
+    // An existing link for one successor counts as present, the other is written.
+    const g = fixture([], []);
+    const g2 = newIssue([]);
+    reset();
+    existingLinks.push({ source: g.parent, target: g2 });
+    const res2 = await itemClose.handler({ iid: g.task, parentOutcome: { supersededBy: [g.b, g2] } });
+    const pk2 = res2.isError === false ? jsonOf(res2).parent : null;
+    assertTrue('one-existing-link-present', pk2 && pk2.links.length === 2 && pk2.links.every((l) => l.link === true && l.linkError === undefined) && links.length === 1 && links[0].target === g.b, JSON.stringify(pk2));
   }
 
   // ---- MCP-WI-38: the empty-field guard does not stop a superseded parent --
@@ -462,9 +607,10 @@ async function main() {
   }
   caseGuard.reached();
   process.stdout.write(
-    'OK: item_close parentOutcome supersededBy (agent-core Task #1053) -- refused before any write: B a Task / closed / nonexistent / the parent, ' +
+    'OK: item_close parentOutcome supersededBy (agent-core Tasks #1053, #1054) -- refused before any write: B a Task / closed / nonexistent / the parent, ' +
       'other open children, closed parent, no parent, malformed, a requirement ID missing in B (layer on); succeeds: superset, empty or absent parent field, ' +
-      'layer off; writes the coupled parent close, the "superseded by" comment and the relates-to link, names B in the parent key, runs no delivery gate\n',
+      'layer off; array form: integer = one-element array, two successors, shape refusals, every bad successor named once, union coverage, ' +
+      'unreadable successor field, per-successor link status; writes the coupled parent close, the "superseded by" comment and the relates-to links, names the successors in the parent key, runs no delivery gate\n',
   );
 }
 

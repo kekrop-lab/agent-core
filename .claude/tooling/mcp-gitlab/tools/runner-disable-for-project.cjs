@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.28.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
 /*
  * tools/runner-disable-for-project.cjs — `runner_disable_for_project`. Detaches a runner from a project
  * (`DELETE /projects/:id/runners/:runner_id`); the runner itself stays. Same project rule as

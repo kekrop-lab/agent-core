@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.28.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/requirements-close-guard.cjs — the empty-requirement-field guard of `item_close` on an Issue
  * (MCP-WI-38, MCP-WI-39; Task #1049). Where the requirements layer is configured, an Issue whose requirement

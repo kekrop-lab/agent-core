@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
 argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.28.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 

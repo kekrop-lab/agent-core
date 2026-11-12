@@ -110,10 +110,10 @@
  *     parent closes through `closeIssueCoupled` below, the EXACT SAME coupled
  *     classifier transition the Issue arm implements, with its gates evaluated
  *     BEFORE the Task is written), {next: <iid>} (an open Task of the same
- *     parent; the parent stays open) or {supersededBy: <issueIid>} (#1053: the
- *     parent's work moved to another open Issue; the parent closes with a
- *     "superseded by #B" comment and a relates-to link, without the delivery
- *     gates, which B's own close runs). Absent, the call is refused before any
+ *     parent; the parent stays open) or {supersededBy: <issueIid or array of 1-20
+ *     issueIids>} (#1053, array form #1054: the parent's work moved to one or more other open Issues; the parent
+ *     closes with one "superseded by #A, #B" comment and a relates-to link to each, without the delivery
+ *     gates, which the successors' own closes run). Absent, the call is refused before any
  *     write. `planParentOutcome` / `applyParentOutcome` own the two halves.
  *   - a genuine GitLab-side failure closing the parent AFTER the Task's own
  *     close succeeded (rework r1): reported as `parent.closed: false` with a
@@ -285,26 +285,41 @@ async function clearUnblockedDependents(client, projectId, closedIid) {
 }
 
 /**
- * `parentOutcome` `{supersededBy: B}`, read-only: B must be an open Issue of this project other than the parent, and,
- * where the requirements layer is configured, B's requirement field must contain every ID the parent's lists (an
- * empty or absent parent field passes). The parent's delivery gates deliberately do not run: the parent hands its
- * requirements to B, whose own close runs them. Returns `{ok:true}` or `{ok:false, reason}`.
+ * `parentOutcome` `{supersededBy: [B1, B2, ...]}`, read-only: every successor must be an open Issue of this project
+ * other than the parent, and, where the requirements layer is configured, every ID the parent's field lists must sit
+ * in at least one successor's field (coverage by the union; an empty or absent parent field passes). One refusal names
+ * every failing successor. The parent's delivery gates deliberately do not run: the parent hands its requirements to
+ * its successors, whose own closes run them. Returns `{ok:true}` or `{ok:false, reason}`.
  */
-async function checkSuccessor(client, projectId, fullPath, { parentIid, parentNode, successorIid }) {
-  const hint = `pass the iid of another open Issue of this project as "supersededBy", or use "close" / {"next": <iid>}`;
-  const head = `parentOutcome.supersededBy #${successorIid}`;
-  if (successorIid === parentIid) {
-    return { ok: false, reason: `${head} is the parent Issue itself — ${hint}` };
+async function checkSuccessors(client, projectId, fullPath, { parentIid, parentNode, successorIids }) {
+  const hint = `pass the iids of other open Issues of this project as "supersededBy" (one iid or an array of 1 to 20), or use "close" / {"next": <iid>}`;
+  const nodes = new Map();
+  const problems = [];
+  for (const iid of successorIids) {
+    if (iid === parentIid) {
+      problems.push(`#${iid} is the parent Issue itself`);
+      continue;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    const node = await wi.fetchWorkItemNodeByIid(client, fullPath, iid);
+    if (!node) {
+      problems.push(`#${iid} does not exist on this project`);
+      continue;
+    }
+    const type = node.workItemType && node.workItemType.name;
+    const labels = wi.parseWidgets(node).labelTitles;
+    if (type !== 'Issue' || !labels.some((l) => wi.ISSUE_STATUS_LABEL_RE.test(l))) {
+      problems.push(`#${iid} is a "${type}" without an issue::* label, not an Issue`);
+      continue;
+    }
+    if (node.state !== wi.GRAPHQL_STATE_OPEN) {
+      problems.push(`#${iid} is already "${node.state}", not open`);
+      continue;
+    }
+    nodes.set(iid, node);
   }
-  const bNode = await wi.fetchWorkItemNodeByIid(client, fullPath, successorIid);
-  if (!bNode) return { ok: false, reason: `${head} does not exist on this project — ${hint}` };
-  const type = bNode.workItemType && bNode.workItemType.name;
-  const bLabels = wi.parseWidgets(bNode).labelTitles;
-  if (type !== 'Issue' || !bLabels.some((l) => wi.ISSUE_STATUS_LABEL_RE.test(l))) {
-    return { ok: false, reason: `${head} is a "${type}" without an issue::* label, not an Issue — ${hint}` };
-  }
-  if (bNode.state !== wi.GRAPHQL_STATE_OPEN) {
-    return { ok: false, reason: `${head} is already "${bNode.state}", not open — ${hint}` };
+  if (problems.length > 0) {
+    return { ok: false, reason: `parentOutcome.supersededBy refused: ${problems.join('; ')} — ${hint}` };
   }
 
   const parentShape = wi.shapeWorkItem(parentNode);
@@ -332,21 +347,31 @@ async function checkSuccessor(client, projectId, fullPath, { parentIid, parentNo
         'fix it with work_item_update (requirements) first',
     };
   }
-  const bShape = wi.shapeWorkItem(bNode);
-  if (bShape.requirementsError) {
+  // Fail closed per successor: any unreadable field refuses, every such successor named.
+  const covered = new Set();
+  const unreadable = [];
+  for (const iid of successorIids) {
+    const shape = wi.shapeWorkItem(nodes.get(iid));
+    if (shape.requirementsError) {
+      unreadable.push(`#${iid}: its requirement field is unreadable (${shape.requirementsError})`);
+      continue;
+    }
+    for (const id of Array.isArray(shape.requirements) ? shape.requirements : []) covered.add(id);
+  }
+  if (unreadable.length > 0) {
     return {
       ok: false,
-      reason: `${head}: its requirement field is unreadable (${bShape.requirementsError}); fix it with work_item_update (requirements) first`,
+      reason: `parentOutcome.supersededBy refused: ${unreadable.join('; ')}; fix it with work_item_update (requirements) first`,
     };
   }
-  const bIds = Array.isArray(bShape.requirements) ? bShape.requirements : [];
-  const missing = parentIds.filter((id) => !bIds.includes(id));
+  const missing = parentIds.filter((id) => !covered.has(id));
   if (missing.length > 0) {
+    const names = successorIids.map((i) => `#${i}`).join(', ');
     return {
       ok: false,
       reason:
-        `${head} does not carry requirement(s) ${missing.map((m) => JSON.stringify(m)).join(', ')} of Issue #${parentIid} in its requirement field; ` +
-        `add ${missing.length === 1 ? 'it' : 'them'} to #${successorIid} with work_item_update (requirements), then retry`,
+        `no successor (${names}) carries requirement(s) ${missing.map((m) => JSON.stringify(m)).join(', ')} of Issue #${parentIid} in its requirement field; ` +
+        `add ${missing.length === 1 ? 'it' : 'them'} to any of ${names} with work_item_update (requirements), then retry`,
     };
   }
   return { ok: true };
@@ -379,7 +404,7 @@ async function planParentOutcome(client, projectId, fullPath, taskIid, parentIid
   const bothOptions =
     `pass parentOutcome "close" to close parent Issue #${parentIid} too, {"next": <iid>} naming an open Task of ` +
     `#${parentIid} that carries the work on (work_item_create with "parent": ${parentIid} files one), or ` +
-    `{"supersededBy": <issueIid>} when the work of #${parentIid} moved to another open Issue`;
+    `{"supersededBy": <issueIid or array of issueIids>} when the work of #${parentIid} moved to other open Issues`;
 
   if (outcome.mode === 'none') {
     if (isLast && parentOpen) {
@@ -414,7 +439,7 @@ async function planParentOutcome(client, projectId, fullPath, taskIid, parentIid
         reason: `parentOutcome {"supersededBy"} is refused: Issue #${parentIid} is already "${parentNode.state}", not open — omit parentOutcome${nothing}`,
       };
     }
-    const successor = await checkSuccessor(client, projectId, fullPath, { parentIid, parentNode, successorIid: outcome.supersededBy });
+    const successor = await checkSuccessors(client, projectId, fullPath, { parentIid, parentNode, successorIids: outcome.supersededBy });
     if (!successor.ok) return { ok: false, reason: `${successor.reason}${nothing}` };
     // The parent's classifier move must be legal, as for "close", so the parent close cannot fail after the Task's own.
     if (parentStatus !== 'issue::resolved') {
@@ -443,7 +468,7 @@ async function planParentOutcome(client, projectId, fullPath, taskIid, parentIid
   // half done, and it names the way out that needs no parent close.
   const alternative =
     `file the next Task (work_item_create with "parent": ${parentIid}) and pass it as parentOutcome {"next": <iid>}, ` +
-    `or, when the work of #${parentIid} moved to another open Issue, pass parentOutcome {"supersededBy": <issueIid>} (it does not run these delivery gates)`;
+    `or, when the work of #${parentIid} moved to one or more other open Issues, pass parentOutcome {"supersededBy": <issueIid or array of issueIids>} (it does not run these delivery gates)`;
   const shapedParent = wi.shapeWorkItem(parentNode);
   const gate = await checkIssueCloseGates(client, projectId, {
     iid: parentIid,
@@ -490,29 +515,34 @@ async function applyParentOutcome(client, projectId, plan) {
   if (!closeRes.ok) return { iid: parentIid, closed: false, reason: closeRes.check.reason };
   if (plan.mode === 'superseded') {
     // The mark is written after the close it explains; a failed mark is reported, never undone or thrown.
-    const b = plan.supersededBy;
-    const superseded = { iid: parentIid, closed: true, outcome: 'superseded', supersededBy: b, from: plan.parentStatus, to: 'issue::resolved' };
+    const successors = plan.supersededBy;
+    const superseded = { iid: parentIid, closed: true, outcome: 'superseded', supersededBy: successors, from: plan.parentStatus, to: 'issue::resolved' };
     try {
-      await createNote(client, projectId, parentIid, `superseded by #${b}`);
+      await createNote(client, projectId, parentIid, `superseded by ${successors.map((b) => `#${b}`).join(', ')}`);
       superseded.comment = true;
     } catch (e) {
       superseded.comment = false;
       superseded.commentError = e instanceof Error ? e.message : String(e);
     }
-    try {
-      await wi.createRelatesToLinksForIids(client, projectId, parentIid, [b]);
-      superseded.link = true;
-    } catch (e) {
-      // A link between the two that already exists makes the POST fail although the mark is in place: that counts as
-      // present (link: true). Any other failure, or a failed read of the existing links, is reported as a failed link.
-      let present = false;
+    // One link per successor, each reported on its own: one failed write never hides another's success.
+    superseded.links = [];
+    for (const b of successors) {
       try {
-        present = (await wi.fetchIssueLinks(client, projectId, parentIid)).some((l) => l.sameProject && l.targetIid === b);
-      } catch (readErr) {
-        present = false;
+        // eslint-disable-next-line no-await-in-loop
+        await wi.createRelatesToLinksForIids(client, projectId, parentIid, [b]);
+        superseded.links.push({ iid: b, link: true });
+      } catch (e) {
+        // A link between the two that already exists makes the POST fail although the mark is in place: that counts as
+        // present (link: true). Any other failure, or a failed read of the existing links, is reported as a failed link.
+        let present = false;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          present = (await wi.fetchIssueLinks(client, projectId, parentIid)).some((l) => l.sameProject && l.targetIid === b);
+        } catch (readErr) {
+          present = false;
+        }
+        superseded.links.push(present ? { iid: b, link: true } : { iid: b, link: false, linkError: e instanceof Error ? e.message : String(e) });
       }
-      superseded.link = present;
-      if (!present) superseded.linkError = e instanceof Error ? e.message : String(e);
     }
     return superseded;
   }
@@ -601,7 +631,7 @@ module.exports = {
     'current status (e.g. the park state). Task arm: also refused, before any mutation, when the Task carries ' +
     'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
     'profile (the missing step or field path is named). A Task that is its parent Issue\'s last open child ' +
-    'needs "parentOutcome": "close" (parent gates run before any write), {"next": iid} or {"supersededBy": open Issue iid}; the parent never ' +
+    'needs "parentOutcome": "close" (parent gates run before any write), {"next": iid} or {"supersededBy": open Issue iid or iid array}; the parent never ' +
     'closes unasked, and the result names its outcome (no parent: no "parent" key). ' +
     'With stack/ui a kind::design Task is also refused while a DEBT element is named by no other open Task\'s uiElements, and a Task while an element it names is still DEBT. ' +
     'With the requirements layer an Issue with a kind::requirements child and an empty requirement field needs requirementsRejectedNoteId (the owner\'s rejection comment). ' +
