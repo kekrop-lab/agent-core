@@ -105,16 +105,16 @@
  *   - parent still has other open children: left untouched, `parent.closed:
  *     false`, naming what is still open (so the caller never has to guess
  *     why nothing happened).
- *   - the Task was the last open child: the parent is closed through
- *     `closeIssueCoupled` below — the EXACT SAME coupled classifier
- *     transition the Issue arm already implements, reused rather than
- *     reimplemented, per #468's own instruction.
- *   - a genuine GitLab-side failure reading or closing the parent (rework
- *     r1): reported the same way, `parent.closed: false` with a `reason`
- *     naming which half failed — never propagated into `isError:true` for
- *     the whole call, since the Task's own close has already succeeded by
- *     the time this sweep runs. See `closeParentIfLastOpenChild`'s own
- *     header for why this is now genuinely true rather than aspirational.
+ *   - the Task was the last open child: SINCE #1048 the parent is no longer
+ *     closed unasked. The caller must pass `parentOutcome` — "close" (the
+ *     parent closes through `closeIssueCoupled` below, the EXACT SAME coupled
+ *     classifier transition the Issue arm implements, with its gates evaluated
+ *     BEFORE the Task is written) or {next: <iid>} (an open Task of the same
+ *     parent; the parent stays open). Absent, the call is refused before any
+ *     write. `planParentOutcome` / `applyParentOutcome` own the two halves.
+ *   - a genuine GitLab-side failure closing the parent AFTER the Task's own
+ *     close succeeded (rework r1): reported as `parent.closed: false` with a
+ *     `reason` — never propagated into `isError:true` for the whole call.
  * Children are read via `parseWidgets`' hierarchy widget (the same one
  * `work_item_children` already uses), NEVER REST `issues/<iid>/links` —
  * that REST endpoint returns only RELATED links, never hierarchy children.
@@ -147,7 +147,8 @@
  *     (`dependents.error` / `dependents.failed`), never as `isError`.
  *
  * DECISION — silent vs. explicit parent closure (#468's own "decide, don't
- * default" line): EXPLICIT. `parent` is reported in the Task's own
+ * default" line): EXPLICIT (#1048 made the INPUT explicit too: the parent
+ * closes only on the caller's `parentOutcome`). `parent` is reported in the Task's own
  * `item_close` result whenever a parent exists and was checked (both the
  * "left open" and the "closed" outcomes), never folded silently into the
  * Task's own `closed: true`. Closing an Issue is an event, not a side
@@ -171,7 +172,9 @@ const { findReportNote, validateFinalizedCompleteness } = require('./lib/report-
 const { validateReportForPersist } = require('./lib/report-persist.cjs');
 const closeConfig = require('./lib/close-config.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
+const closeGuard = require('./lib/requirements-close-guard.cjs');
 const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
+const continuity = require('./lib/work-continuity.cjs');
 
 const HANDOFF_LABEL = 'handoff::done';
 
@@ -198,6 +201,29 @@ async function closeIssueCoupled(client, projectId, iid, currentStatus) {
     stateEvent: 'close',
   });
   return { ok: true };
+}
+
+/**
+ * The Issue's whole close gate, shared by the direct Issue arm and a Task's `parentOutcome: "close"`: the requirement
+ * check (MCP-WI-22 to MCP-WI-28) and, once that passed with the layer on and an explicit `[]` field, the empty-field
+ * guard (MCP-WI-38, MCP-WI-39). `children` are the Issue's hierarchy children, any state. Returns the refusal
+ * (`{ok:false, reason, ...}`) or `{ok:true, requirementsRejectedNoteId?}`; reads only, so a refusal writes nothing.
+ */
+async function checkIssueCloseGates(client, projectId, { iid, shaped, children, noteId }) {
+  const gate = await requirementsLayer.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+    iid,
+    requirements: shaped.requirements,
+    requirementsError: shaped.requirementsError,
+  });
+  if (!gate.ok) return gate;
+  if (!gate.layerActive || !Array.isArray(shaped.requirements) || shaped.requirements.length !== 0) return { ok: true };
+  const guard = await closeGuard.checkEmptyFieldGuard(client, projectId, {
+    iid,
+    childIids: (children || []).map((c) => Number(c.iid)),
+    noteId,
+  });
+  if (!guard.ok) return guard;
+  return guard.guarded ? { ok: true, requirementsRejectedNoteId: guard.requirementsRejectedNoteId } : { ok: true };
 }
 
 /**
@@ -256,76 +282,112 @@ async function clearUnblockedDependents(client, projectId, closedIid) {
 }
 
 /**
- * Task arm helper (#468, rework r1 — a genuine GitLab-side failure here
- * used to propagate uncaught and turn the WHOLE item_close result into
- * isError:true, even though the Task's own close PUT had already
- * succeeded by the time this runs; a Reviewer-caught regression, not a
- * theoretical one). Checks whether the just-closed Task's parent Issue has
- * any open children left and, if not, closes it via `closeIssueCoupled`
- * above. GENUINELY never throws now: EVERY step that can reach GitLab —
- * the read (`fetchWorkItemNodeByIid`) and the write (`closeIssueCoupled`,
- * which itself calls `wi.patchIssue`) — is its own try/catch, each
- * reporting failure in the same `{closed:false, reason}` shape the
- * already-handled "not found" / "illegal transition" cases use, rather
- * than letting a `GitlabRequestError`/`GitlabVerificationError` (or
- * anything else) escape this function. The read and write failures are
- * reported with DISTINCTLY WORDED reasons ("could not be read: ..." vs.
- * "close failed: ...") — a caller may want to tell "the parent could not
- * even be checked" apart from "the parent was checked, needed closing, and
- * that close attempt itself failed". A Task's own close must never be
- * reported as failed because its parent turned out to be unreachable or in
- * a state this sweep cannot act on; that fact is reported back in the
- * returned shape instead, always alongside the Task's own `closed: true`.
+ * Task arm, BEFORE any write: validates the caller's `parentOutcome` against the parent Issue as it stands and,
+ * for "close", runs every gate the parent's own close has (requirement check, classifier move) so a parent close
+ * that would be refused refuses the Task close too and nothing is written (the explicit-outcome rule replaced the
+ * former silent sweep, which closed the parent unasked and reported a refused parent close only after the Task
+ * was already closed). Returns `{ok:true, plan}` for `applyParentOutcome`, or `{ok:false, reason, detail?}`.
+ * A parent that cannot be read at all is a refusal too: the decision cannot be checked, so nothing is written.
  */
-async function closeParentIfLastOpenChild(client, projectId, fullPath, parentIid) {
-  let parentNode;
-  try {
-    parentNode = await wi.fetchWorkItemNodeByIid(client, fullPath, parentIid);
-  } catch (e) {
-    return { iid: parentIid, closed: false, reason: `parent #${parentIid} could not be read: ${e.message}` };
-  }
+async function planParentOutcome(client, projectId, fullPath, taskIid, parentIid, parentOutcome, noteId) {
+  const outcome = continuity.parseParentOutcome(parentOutcome);
+  if (!outcome.ok) return { ok: false, reason: outcome.reason };
+
+  const parentNode = await wi.fetchWorkItemNodeByIid(client, fullPath, parentIid);
   if (!parentNode) {
-    return { iid: parentIid, closed: false, reason: `parent #${parentIid} could not be read` };
-  }
-
-  const { labelTitles: parentLabelTitles, children } = wi.parseWidgets(parentNode);
-  const openChildren = (children || []).filter((c) => c.state === wi.GRAPHQL_STATE_OPEN);
-
-  if (openChildren.length > 0) {
     return {
-      iid: parentIid,
-      closed: false,
-      openChildren: openChildren.map((c) => ({ iid: Number(c.iid), title: c.title })),
+      ok: false,
+      reason: `parent #${parentIid} of Task #${taskIid} does not exist or could not be read — nothing was written; retry the close`,
     };
   }
+  const { labelTitles } = wi.parseWidgets(parentNode);
+  const parentStatus = labelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
+  const parentOpen = parentNode.state === wi.GRAPHQL_STATE_OPEN;
+  const otherOpen = continuity.openChildrenOf(parentNode).filter((c) => c.iid !== taskIid);
+  const isLast = otherOpen.length === 0;
+  const bothOptions =
+    `pass parentOutcome "close" to close parent Issue #${parentIid} too, or {"next": <iid>} naming an open Task of ` +
+    `#${parentIid} that carries the work on (work_item_create with "parent": ${parentIid} files one)`;
 
-  const parentCurrentStatus = parentLabelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l)) || null;
-
-  // The requirement check (MCP-WI-27) is not bypassed by the sweep: a parent Issue whose listed requirements are not
-  // implemented stays open, with the refusal text as the reason, exactly as a direct item_close would refuse it.
-  let gate;
-  try {
-    const shapedParent = wi.shapeWorkItem(parentNode);
-    gate = await requirementsLayer.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
-      iid: parentIid,
-      requirements: shapedParent.requirements,
-      requirementsError: shapedParent.requirementsError,
-    });
-  } catch (e) {
-    return { iid: parentIid, closed: false, reason: `parent #${parentIid} requirement check failed: ${e.message}` };
+  if (outcome.mode === 'none') {
+    if (isLast && parentOpen) {
+      return {
+        ok: false,
+        reason: `Task #${taskIid} is the last open child of Issue #${parentIid}; closing it needs an explicit decision about the parent — ${bothOptions}`,
+      };
+    }
+    return { ok: true, plan: { mode: 'none', parentIid, parentOpen, openChildren: otherOpen } };
   }
-  if (!gate.ok) return { iid: parentIid, closed: false, reason: gate.reason };
 
+  if (outcome.mode === 'next') {
+    const nextCheck = await continuity.validateNextTask(client, fullPath, { taskIid, parentIid, nextIid: outcome.next });
+    if (!nextCheck.ok) return { ok: false, reason: nextCheck.reason };
+    return { ok: true, plan: { mode: 'next', parentIid, next: outcome.next } };
+  }
+
+  // mode 'close'
+  if (!isLast) {
+    return {
+      ok: false,
+      reason:
+        `parentOutcome "close" is refused: Issue #${parentIid} still has other open children ` +
+        `(${otherOpen.map((c) => `#${c.iid}`).join(', ')}); close those first, or omit parentOutcome to leave the parent open`,
+    };
+  }
+  if (!parentOpen) {
+    return { ok: false, reason: `parentOutcome "close" is refused: Issue #${parentIid} is already "${parentNode.state}", not open — omit parentOutcome` };
+  }
+  // The parent's own close gates, evaluated BEFORE the Task is written: the requirement check (MCP-WI-27) and the
+  // graph legality of its classifier move. A refusal here refuses the Task close too, so nothing is ever left
+  // half done, and it names the way out that needs no parent close.
+  const alternative = `file the next Task (work_item_create with "parent": ${parentIid}) and pass it as parentOutcome {"next": <iid>}`;
+  const shapedParent = wi.shapeWorkItem(parentNode);
+  const gate = await checkIssueCloseGates(client, projectId, {
+    iid: parentIid,
+    shaped: shapedParent,
+    children: wi.parseWidgets(parentNode).children,
+    noteId,
+  });
+  // The requirement gates' reasons already open with this very phrase while the status-transition reason does not,
+  // so the prefix is added only where it is missing (a doubled "cannot be closed: Issue #N cannot be closed:" otherwise).
+  const closePrefix = `Issue #${parentIid} cannot be closed`;
+  const withPrefix = (reason) => (String(reason).startsWith(closePrefix) ? reason : `${closePrefix}: ${reason}`);
+  if (!gate.ok) {
+    return { ok: false, reason: `${withPrefix(gate.reason)} — alternative: ${alternative}`, detail: gate };
+  }
+  if (parentStatus !== 'issue::resolved') {
+    const check = policy.validateStatusTransition('issue', { from: parentStatus, to: 'issue::resolved' });
+    if (!check.ok) {
+      return { ok: false, reason: `${withPrefix(check.reason)} — alternative: ${alternative}`, detail: check };
+    }
+  }
+  return { ok: true, plan: { mode: 'close', parentIid, parentStatus, requirementsRejectedNoteId: gate.requirementsRejectedNoteId } };
+}
+
+/**
+ * Task arm, AFTER the Task's own close has been written: carries out the plan `planParentOutcome` made and
+ * reports the parent's outcome. NEVER throws (the Task's close already succeeded): a write failure on the parent is
+ * reported as `{closed:false, reason}` beside the Task's own `closed: true`, as it always was.
+ */
+async function applyParentOutcome(client, projectId, plan) {
+  const { parentIid } = plan;
+  if (plan.mode === 'next') {
+    return { iid: parentIid, closed: false, outcome: 'next', next: plan.next };
+  }
+  if (plan.mode === 'none') {
+    if (!plan.parentOpen) return { iid: parentIid, closed: false, reason: `parent #${parentIid} is already closed` };
+    return { iid: parentIid, closed: false, openChildren: plan.openChildren };
+  }
   let closeRes;
   try {
-    closeRes = await closeIssueCoupled(client, projectId, parentIid, parentCurrentStatus);
+    closeRes = await closeIssueCoupled(client, projectId, parentIid, plan.parentStatus);
   } catch (e) {
     return { iid: parentIid, closed: false, reason: `parent #${parentIid} close failed: ${e.message}` };
   }
-  if (!closeRes.ok) {
-    return { iid: parentIid, closed: false, reason: closeRes.check.reason };
-  }
-  return { iid: parentIid, closed: true, from: parentCurrentStatus, to: 'issue::resolved' };
+  if (!closeRes.ok) return { iid: parentIid, closed: false, reason: closeRes.check.reason };
+  const closed = { iid: parentIid, closed: true, outcome: 'close', from: plan.parentStatus, to: 'issue::resolved' };
+  if (plan.requirementsRejectedNoteId !== undefined) closed.requirementsRejectedNoteId = plan.requirementsRejectedNoteId;
+  return closed;
 }
 
 /**
@@ -407,9 +469,11 @@ module.exports = {
     'issue::resolved is added and kept (an open Issue already at issue::resolved closes with no label write). Refused when the item is not open, or when closing is illegal from its ' +
     'current status (e.g. the park state). Task arm: also refused, before any mutation, when the Task carries ' +
     'no kekrop-task-report/1 report, the report is still a draft, or it fails the finalized completeness ' +
-    'profile (the missing step or field path is named). Closing a Task also closes its parent Issue when it ' +
-    'was the parent\'s last open child; the result names the parent\'s outcome (no parent: no "parent" key). ' +
+    'profile (the missing step or field path is named). A Task that is its parent Issue\'s last open child ' +
+    'needs "parentOutcome": "close" (parent gates run before any write) or {"next": iid}; the parent never ' +
+    'closes unasked, and the result names its outcome (no parent: no "parent" key). ' +
     'With stack/ui a kind::design Task is also refused while a DEBT element is named by no other open Task\'s uiElements, and a Task while an element it names is still DEBT. ' +
+    'With the requirements layer an Issue with a kind::requirements child and an empty requirement field needs requirementsRejectedNoteId (the owner\'s rejection comment). ' +
     'With the requirements layer an Issue is also refused (the parent sweep keeps it open) when its requirement ' +
     'field is absent, unknown, not this repository\'s, or not named by an "implements:" line on the default branch, or (package in this repository) has a stale implements pin there. ' +
     'Both arms clear "blocked" on every open dependent this close fully unblocks (every bare-iid dependency ' +
@@ -421,6 +485,11 @@ module.exports = {
     type: 'object',
     properties: {
       iid: { type: 'integer', description: 'The Task or Issue to close.' },
+      parentOutcome: continuity.PARENT_OUTCOME_SCHEMA,
+      requirementsRejectedNoteId: {
+        type: 'integer',
+        description: 'Comment id on this Issue recording the owner\'s rejection.',
+      },
     },
     required: ['iid'],
     additionalProperties: false,
@@ -429,6 +498,9 @@ module.exports = {
     const a = args || {};
     if (!Number.isInteger(a.iid) || a.iid <= 0) {
       return ctxLib.refusedResult('item_close requires a positive integer "iid"');
+    }
+    if (a.requirementsRejectedNoteId !== undefined && (!Number.isInteger(a.requirementsRejectedNoteId) || a.requirementsRejectedNoteId <= 0)) {
+      return ctxLib.refusedResult('"requirementsRejectedNoteId" must be a positive integer comment id');
     }
 
     return ctxLib.asToolResult(async () => {
@@ -477,6 +549,27 @@ module.exports = {
         });
         if (!uiGate.ok) return ctxLib.refusedResult(uiGate.reason, uiGate);
 
+        // REP-CLOSE-12 / REP-CLOSE-13: the parent outcome is validated, and for "close" the parent's own gates are
+        // evaluated, BEFORE the first write — see planParentOutcome. parent.iid comes off the raw GraphQL node (a
+        // string), cast once here so every iid in the returned `parent` shape is a number.
+        let parentPlan = null;
+        if (parent) {
+          const planned = await planParentOutcome(client, projectId, fullPath, a.iid, Number(parent.iid), a.parentOutcome, a.requirementsRejectedNoteId);
+          if (!planned.ok) return ctxLib.refusedResult(planned.reason, planned.detail);
+          parentPlan = planned.plan;
+        } else if (a.parentOutcome !== undefined) {
+          return ctxLib.refusedResult(
+            `Task #${a.iid} has no parent Issue, so "parentOutcome" has nothing to decide — omit it`,
+          );
+        }
+
+        // A rejection note id has a meaning only for an Issue close; ignoring it silently would hide a mistaken call.
+        if (a.requirementsRejectedNoteId !== undefined && !(parentPlan && parentPlan.mode === 'close')) {
+          return ctxLib.refusedResult(
+            `"requirementsRejectedNoteId" applies to an Issue close only; Task #${a.iid} does not close its parent Issue (parentOutcome "close") — omit it`,
+          );
+        }
+
         // #302 gap 2: sweep handoff::done in the SAME coupled PUT, if the
         // Task still carries it — see this module's own header for why the
         // Issue arm below never does this.
@@ -498,13 +591,8 @@ module.exports = {
         // closure is reported explicitly rather than silently. `parent`
         // was already read off the node fetched above, before this close —
         // a Task's parent does not change as a side effect of closing it.
-        if (parent) {
-          // parent.iid comes straight off the raw GraphQL node (a string,
-          // like every other iid `parseWidgets` leaves untouched) — cast
-          // once here, the same way `shapeWorkItem` does for every other
-          // read tool, so every iid in the returned `parent` shape below is
-          // a number, not a string a caller would have to coerce itself.
-          result.parent = await closeParentIfLastOpenChild(client, projectId, fullPath, Number(parent.iid));
+        if (parentPlan) {
+          result.parent = await applyParentOutcome(client, projectId, parentPlan);
           if (result.parent.closed) {
             result.parent.dependents = await clearUnblockedDependents(client, projectId, result.parent.iid);
           }
@@ -528,10 +616,12 @@ module.exports = {
       // against the default branch on the server BEFORE any mutation, so a refusal changes nothing (no label, no
       // state, no dependent) and has no flag that skips it. Without the layer this is a no-op read of one file.
       const shaped = wi.shapeWorkItem(node);
-      const requirementsGate = await requirementsLayer.checkClose(client, projectId, ctxLib.getProjectConfig().defaultBranch, {
+      // MCP-WI-38 / MCP-WI-39: the same evaluation then runs the empty-field guard, still before any write.
+      const requirementsGate = await checkIssueCloseGates(client, projectId, {
         iid: a.iid,
-        requirements: shaped.requirements,
-        requirementsError: shaped.requirementsError,
+        shaped,
+        children: wi.parseWidgets(node).children,
+        noteId: a.requirementsRejectedNoteId,
       });
       if (!requirementsGate.ok) return ctxLib.refusedResult(requirementsGate.reason, requirementsGate);
 
@@ -539,7 +629,9 @@ module.exports = {
       if (!closeRes.ok) return ctxLib.refusedResult(closeRes.check.reason, closeRes.check);
 
       const dependents = await clearUnblockedDependents(client, projectId, a.iid);
-      return ctxLib.textResult({ iid: a.iid, itemType: 'Issue', from: currentStatus, to: 'issue::resolved', closed: true, dependents });
+      const issueResult = { iid: a.iid, itemType: 'Issue', from: currentStatus, to: 'issue::resolved', closed: true, dependents };
+      if (requirementsGate.requirementsRejectedNoteId !== undefined) issueResult.requirementsRejectedNoteId = requirementsGate.requirementsRejectedNoteId;
+      return ctxLib.textResult(issueResult);
     });
   },
 };

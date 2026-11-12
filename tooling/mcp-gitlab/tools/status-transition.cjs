@@ -166,6 +166,7 @@ const admissibility = require('./lib/admissibility.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
 const modelPin = require('./lib/model-pin.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
+const continuity = require('./lib/work-continuity.cjs');
 
 const HANDOFF_ANSWERED = 'handoff::answered';
 const HANDOFF_QUESTION = 'handoff::question';
@@ -253,6 +254,22 @@ module.exports = {
 
       const check = policy.validateStatusTransition(itemType, { from: currentStatus, to: a.to, parkedFrom: a.parkedFrom });
       if (!check.ok) return ctxLib.refusedResult(check.reason, check);
+
+      // MCP-STAT-19: an Issue planned with no open Task hangs with nothing to work on, so the edge into
+      // issue::planned needs an open child Task. Read from the hierarchy widget, refused before any write.
+      if (itemType === 'issue' && a.to === 'issue::planned' && continuity.openChildrenOf(node).length === 0) {
+        const planRefusal = {
+          ok: false,
+          rule: 'planned-needs-open-task',
+          reason:
+            `Issue #${a.iid} cannot move to issue::planned: it has no open child Task — file one first with ` +
+            `work_item_create ("type": "Task", "parent": ${a.iid}), then retry`,
+          itemType,
+          from: currentStatus,
+          to: a.to,
+        };
+        return ctxLib.refusedResult(planRefusal.reason, planRefusal);
+      }
 
       // ---- Issue-intake language-block gate (#323 — see file header) ----
       if (itemType === 'issue' && policy.ISSUE_GRAPH.entryStates.includes(currentStatus)) {

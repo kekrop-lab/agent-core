@@ -94,6 +94,14 @@ Only `kind::change` and `kind::feature` Tasks are checked. A `kind::bug` or `kin
 
 The description the tool publishes says the result may carry `warnings` from the doc-first check and that they never block the accept.
 
+### MCP-STAT-19 — `status_transition` of an Issue into `issue::planned` is refused while the Issue has no open child Task
+- **kind:** req
+- **depends:** MCP-POL-3
+
+The check reads the Issue's children and counts the open Tasks; with none, the transition is refused before any write.
+The refusal names `work_item_create` with `parent` as the way to give the Issue an open Task first.
+An Issue with at least one open child Task passes this check and is judged by the graph rules of MCP-POL-3 alone.
+
 ### MCP-STAT-17 — `status_transition` refuses the target `issue::resolved` on an Issue and names `item_close`
 - **kind:** req
 - **depends:** MCP-POL-3, MCP-WI-19

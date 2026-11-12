@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/handler-utils.cjs — the small result-shaping helpers every
  * report/park/comment tool handler in this family (#254) shares, so each

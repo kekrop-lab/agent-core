@@ -212,6 +212,8 @@
 #   MCP-WI-2 — children come from the hierarchy widget
 #   MCP-WI-3 — state is compared in the GraphQL OPEN/CLOSED vocabulary
 #   MCP-WI-4 — labels are added or removed individually
+#   MCP-WI-36 — work_item_update refuses to take the last open Task out of an issue::planned Issue
+#   MCP-WI-37 — work_item_create with park creates a Task already parked with its question posted
 #   MCP-WI-7 — work_item_update keeps relates_to links in step with dependsOn
 #   MCP-WI-8 — assigning a parent that is still a dependency is refused
 #   MCP-WI-9 — a GitLab-side parent refusal reports what was already written
@@ -534,6 +536,11 @@ let forceNextEstimateFailure = false;
 // honestly rather than swallowing it or failing the whole call.
 let forceNextLinkFailure = false;
 
+// #1048: the notes the stub holds, and the one-shot toggle failing the NEXT note POST.
+const notesStore = new Map();
+let nextNoteId = 9000;
+let forceNextNoteFailure = false;
+
 // #646 rework r1 (Reviewer, MR !692, Critical): a one-shot toggle forcing
 // the NEXT workItemUpdate hierarchy-widget GraphQL mutation to refuse for a
 // reason OUTSIDE the up-front pre-check's own two cases (never "still
@@ -830,6 +837,30 @@ const server = http.createServer((req, res) => {
       item.humanTimeEstimate = null;
       send(200, { time_estimate: 0, total_time_spent: 0, human_time_estimate: null, human_total_time_spent: null });
       return;
+    }
+
+    // #1048: notes (the park question work_item_create posts) — POST stores, the post-write verify GET reads it
+    // back; a one-shot toggle forces the NEXT POST to fail after the item and its label move already exist.
+    const noteMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)\\/notes(?:\\/(\\d+))?$'));
+    if (noteMatch) {
+      const noteIid = Number(noteMatch[1]);
+      if (req.method === 'POST') {
+        if (forceNextNoteFailure) {
+          forceNextNoteFailure = false;
+          send(500, { message: 'stub: forced note POST failure (#1048)' });
+          return;
+        }
+        const id = nextNoteId++;
+        notesStore.set(id, { id, iid: noteIid, body: parsedBody.body });
+        send(201, { id, body: parsedBody.body });
+        return;
+      }
+      if (req.method === 'GET' && noteMatch[2]) {
+        const n = notesStore.get(Number(noteMatch[2]));
+        if (!n) send(404, { message: '404 Note Not Found' });
+        else send(200, { id: n.id, body: n.body });
+        return;
+      }
     }
 
     const issueMatch = pathname.match(new RegExp('^' + projectBase.replace(/\//g, '\\/') + '\\/issues\\/(\\d+)$'));
@@ -2936,6 +2967,70 @@ async function main() {
   assertTrue('c21e-russian-project-update-ok', ruUpdateRes.isError === false, textOf(ruUpdateRes));
   process.env.MCP_GITLAB_AGENT_CONFIG = NO_AGENT_CONFIG;
   setWorkItemsConfig(undefined);
+
+  // ===== Case 24 (#1048, MCP-WI-36): re-parenting the last open Task out of an issue::planned Issue is refused =====
+  seed(700, 'Issue', 'Planned Issue with one open Task (#1048)', ['kind::chore', 'issue::planned', REPO_LABEL]);
+  seed(701, 'Task', 'Sole open child of the planned Issue (#1048)', ['kind::chore', 'status::backlog', REPO_LABEL], 700);
+  seed(702, 'Issue', 'Move target Issue (#1048)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+  seed(703, 'Issue', 'Planned Issue with two open Tasks (#1048)', ['kind::chore', 'issue::planned', REPO_LABEL]);
+  seed(704, 'Task', 'First open child (#1048)', ['kind::chore', 'status::backlog', REPO_LABEL], 703);
+  seed(705, 'Task', 'Second open child (#1048)', ['kind::chore', 'status::backlog', REPO_LABEL], 703);
+  seed(706, 'Issue', 'Backlog Issue with one open Task (#1048)', ['kind::chore', 'issue::backlog', REPO_LABEL]);
+  seed(707, 'Task', 'Sole open child of a backlog Issue (#1048)', ['kind::chore', 'status::backlog', REPO_LABEL], 706);
+  const putsBefore = issuePutRequests.length;
+  const reparentLast = await workItemUpdate.handler({ iid: 701, parent: 702 });
+  assertTrue('wi36-last-open-child-moved-to-another-issue-refused', reparentLast.isError === true && /#700/.test(textOf(reparentLast)) && /issue::planned/.test(textOf(reparentLast)), textOf(reparentLast));
+  const clearLast = await workItemUpdate.handler({ iid: 701, parent: null });
+  assertTrue('wi36-last-open-child-parent-cleared-refused', clearLast.isError === true && /#700/.test(textOf(clearLast)), textOf(clearLast));
+  assertTrue('wi36-refusals-wrote-nothing', items.get(701).parentIid === 700 && issuePutRequests.length === putsBefore, 'parent ' + items.get(701).parentIid);
+  const reparentNotLast = await workItemUpdate.handler({ iid: 705, parent: 702 });
+  assertTrue('wi36-not-the-last-open-child-passes', reparentNotLast.isError === false && items.get(705).parentIid === 702, textOf(reparentNotLast));
+  const reparentBacklog = await workItemUpdate.handler({ iid: 707, parent: 702 });
+  assertTrue('wi36-last-child-of-a-backlog-issue-passes', reparentBacklog.isError === false && items.get(707).parentIid === 702, textOf(reparentBacklog));
+
+  // ===== Case 25 (#1048, MCP-WI-37): work_item_create with "park" =====
+  const itemCountBeforePark = items.size;
+  const parkIssue = await workItemCreate.handler(
+    validCreateArgs({ type: 'Issue', status: 'issue::backlog', english: 'Body', summary: 'Body', park: { role: 'architect', text: 'Which way?' } }),
+  );
+  assertTrue('wi37-park-refused-on-an-issue', parkIssue.isError === true && /park/.test(textOf(parkIssue)), textOf(parkIssue));
+  const parkEmptyText = await workItemCreate.handler(validCreateArgs({ park: { role: 'architect', text: '   ' } }));
+  assertTrue('wi37-park-empty-text-refused', parkEmptyText.isError === true && /text/.test(textOf(parkEmptyText)), textOf(parkEmptyText));
+  const parkBadRole = await workItemCreate.handler(validCreateArgs({ park: { role: 'wizard', text: 'Which way?' } }));
+  assertTrue('wi37-park-unknown-role-refused', parkBadRole.isError === true && /role/.test(textOf(parkBadRole)), textOf(parkBadRole));
+  assertTrue('wi37-refusals-create-nothing', items.size === itemCountBeforePark, 'items grew from ' + itemCountBeforePark + ' to ' + items.size);
+
+  const parked = await workItemCreate.handler(validCreateArgs({ title: 'Parked at birth', park: { role: 'architect', text: 'Which way, left or right?' } }));
+  assertTrue('wi37-park-create-succeeds', parked.isError === false, textOf(parked));
+  const parkedIid = jsonOf(parked).iid;
+  const parkedLabels = Array.from(items.get(parkedIid).labels);
+  assertTrue(
+    'wi37-created-task-is-parked-not-at-entry-status',
+    parkedLabels.includes('status::awaiting-answer') && !parkedLabels.includes('status::backlog'),
+    parkedLabels.join(','),
+  );
+  assertTrue('wi37-result-reports-park-ok', jsonOf(parked).park && jsonOf(parked).park.ok === true && jsonOf(parked).park.parkedFrom === 'status::backlog', textOf(parked));
+  const parkNotes = Array.from(notesStore.values()).filter((n) => n.iid === parkedIid);
+  assertTrue('wi37-one-question-posted', parkNotes.length === 1, JSON.stringify(parkNotes));
+  const parkBody = parkNotes.length === 1 ? parkNotes[0].body : '';
+  assertTrue(
+    'wi37-question-has-the-park-ask-shape-with-the-entry-status-as-stage',
+    /kekrop-task-park\/1/.test(parkBody) && /"kind":"question"/.test(parkBody) && /"role":"architect"/.test(parkBody) && /"stage":"status::backlog"/.test(parkBody) && /Which way, left or right\?/.test(parkBody),
+    parkBody,
+  );
+
+  // A failure after the item exists is reported, never rolled back, and names the call that finishes the job.
+  forceNextNoteFailure = true;
+  const parkedNoNote = await workItemCreate.handler(validCreateArgs({ title: 'Parked, question fails', park: { role: 'coder', text: 'A question' } }));
+  assertTrue('wi37-note-failure-does-not-fail-the-create', parkedNoNote.isError === false, textOf(parkedNoNote));
+  const noNoteIid = jsonOf(parkedNoNote).iid;
+  const noNotePark = jsonOf(parkedNoNote).park;
+  assertTrue(
+    'wi37-note-failure-reported-with-the-finishing-call',
+    noNotePark && noNotePark.ok === false && noNotePark.moved === true && /park_ask/.test(noNotePark.finish) && /awaiting-answer/.test(noNotePark.written),
+    JSON.stringify(noNotePark),
+  );
+  assertTrue('wi37-note-failure-keeps-the-item-parked', items.get(noNoteIid).labels.has('status::awaiting-answer'), Array.from(items.get(noNoteIid).labels).join(','));
 
   server.close();
 

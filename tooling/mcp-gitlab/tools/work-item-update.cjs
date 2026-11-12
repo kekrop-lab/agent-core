@@ -163,6 +163,7 @@ const uiElementsField = require('./lib/ui-elements-field.cjs');
 const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
 const requirementsField = require('./lib/requirements-field.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
+const continuity = require('./lib/work-continuity.cjs');
 
 module.exports = {
   name: 'work_item_update',
@@ -180,7 +181,7 @@ module.exports = {
     'remains, left alone for an unchanged opaque reference. The result carries "linkSync" {added, removed, ' +
     'failed}. A non-null "parent" is refused up front, before any write, when the proposed parent is still in ' +
     'the effective dependsOn or linked by a relates_to link that would survive the call; the refusal names ' +
-    'the fix. "estimateSeconds" (0 clears) is applied by a second, best-effort request after every other ' +
+    'the fix. A "parent" change taking the last open Task out of an issue::planned Issue is refused. "estimateSeconds" (0 clears) is applied by a second, best-effort request after every other ' +
     'change: the result\'s "estimate" is {ok:true, seconds, human} or {ok:false, requestedSeconds, error}, and ' +
     'a failure there never undoes the rest. "facts" (Tasks only) replaces the Facts field and is ' +
     'checked against the fact corpus when the docs layer is on; omitted, the field is kept. Returns the work_item_get structure plus those additions.',
@@ -505,6 +506,30 @@ module.exports = {
         }
         parentGid = parentNode.id;
         parentGidGiven = true;
+      }
+
+      // MCP-WI-36: moving the last open Task out of an issue::planned Issue would leave that Issue planned with no
+      // open Task, so the move is refused here, before any write. Only a real change of parent counts: re-assigning
+      // the current parent takes nothing out of it.
+      if (parentGidGiven && itemType === 'Task' && existing.state === wi.GRAPHQL_STATE_OPEN) {
+        const currentParent = wi.parseWidgets(existing).parent;
+        if (currentParent && Number(currentParent.iid) !== a.parent) {
+          const oldParentIid = Number(currentParent.iid);
+          const oldParentNode = await wi.fetchWorkItemNodeByIid(client, fullPath, oldParentIid);
+          if (oldParentNode && oldParentNode.state === wi.GRAPHQL_STATE_OPEN) {
+            const oldStatus = wi.parseWidgets(oldParentNode).labelTitles.find((l) => wi.ISSUE_STATUS_LABEL_RE.test(l));
+            const othersOpen = continuity.openChildrenOf(oldParentNode).filter((c) => c.iid !== a.iid);
+            if (oldStatus === 'issue::planned' && othersOpen.length === 0) {
+              return ctxLib.refusedResult(
+                `Task #${a.iid} is the last open child of Issue #${oldParentIid}, which is at issue::planned; moving it ` +
+                  `to ${a.parent === null ? 'no parent' : `#${a.parent}`} would leave #${oldParentIid} planned with no open ` +
+                  `Task — file the replacement Task under #${oldParentIid} first (work_item_create with "parent": ${oldParentIid}), ` +
+                  'then retry',
+                { rule: 'planned-needs-open-task', issue: oldParentIid },
+              );
+            }
+          }
+        }
       }
 
       if (a.milestoneId !== undefined) {

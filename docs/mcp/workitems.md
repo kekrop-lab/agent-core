@@ -38,6 +38,21 @@ A same-project link is created for every internal (bare-iid) entry missing one, 
 
 `work_item_update` refuses a non-null `parent` when the proposed parent is still named in the effective `dependsOn` (the new list if given in the same call, otherwise the existing one) or linked by a `relates_to` link that would survive the call. The message names whether to drop the `dependsOn` entry or call `work_item_link_remove`. `work_item_create` refuses a Task given both `parent` and a `dependsOn` naming that same parent, before the item exists.
 
+### MCP-WI-36 — `work_item_update` refuses a `parent` change that takes the last open Task out of an `issue::planned` Issue
+- **kind:** req
+- **depends:** MCP-STAT-19
+
+The refusal applies to an open Task that is the last open child of an Issue at `issue::planned` when `parent` is set to another Issue or to null, and it happens before any write.
+The message names that Issue, because the move would leave a planned Issue with no open Task (MCP-STAT-19).
+
+### MCP-WI-37 — `work_item_create` with `park` creates a Task already parked at `status::awaiting-answer` with its question posted
+- **kind:** req
+- **depends:** MCPT-26
+
+`park` is `{role, text}` and is refused on an Issue. `role` and `text` are validated before the item exists, so an unknown role or an empty text creates nothing.
+The Task is created at its entry status, then moved to `status::awaiting-answer` parked from that entry status, and the question is posted in the comment shape of `park_ask` (MCPT-26) with the entry status as the stage.
+A failure after the item exists is reported in the result, naming what was written and which call finishes the job; nothing is rolled back, as with `linkSync`.
+
 ### MCP-WI-9 — A GitLab-side refusal of a parent change reports what the call already wrote
 - **kind:** req
 
@@ -110,15 +125,15 @@ The layer is configured when `.claude/docs-facts.json` at the project's default 
 
 ### MCP-WI-22 — `item_close` on an Issue checks the requirement field only where the requirements layer is configured
 - **kind:** req
-- **depends:** MCP-WI-20, MCP-WI-21, MCP-WI-23, MCP-WI-26, MCP-WI-28
+- **depends:** MCP-WI-20, MCP-WI-21, MCP-WI-23, MCP-WI-26, MCP-WI-28, MCP-WI-38
 
-The check of MCP-WI-23 to MCP-WI-26 and of MCP-WI-28 runs only when `.claude/docs-facts.json` at the default branch has `requirements.path` or `requirements.linked`. A project without the layer closes an Issue exactly as before, whether or not the Issue carries the field. With the layer, an Issue whose field is `[]` closes with no further check, and a field listing only requirements that pass every check that applies closes as before. A config read that fails other than with a 404 fails closed, refusing the close naming the failed read.
+The check of MCP-WI-23 to MCP-WI-26 and of MCP-WI-28 runs only when `.claude/docs-facts.json` at the default branch has `requirements.path` or `requirements.linked`. A project without the layer closes an Issue exactly as before, whether or not the Issue carries the field. With the layer, an Issue whose field is `[]` closes with no further check of its listed requirements, only the guard of MCP-WI-38 applying, and a field listing only requirements that pass every check that applies closes as before. A config read that fails other than with a 404 fails closed, refusing the close naming the failed read.
 
 ### MCP-WI-23 — With the layer, `item_close` refuses an Issue whose requirement field is absent
 - **kind:** req
-- **depends:** MCP-WI-22
+- **depends:** MCP-WI-22, MCP-WI-38
 
-The refusal names the Issue and the fix: set the field with `work_item_update`, listing the requirement IDs the Issue delivers, or an explicit `[]` when it delivers none. An Issue opened before the layer was configured gets the field the same way; no migration is needed.
+The refusal names the Issue and the fix: set the field with `work_item_update`, listing the requirement IDs the Issue delivers, or an explicit `[]` when it delivers none. An explicit `[]` on an Issue that has a `kind::requirements` child Task closes only under the guard of MCP-WI-38. An Issue opened before the layer was configured gets the field the same way; no migration is needed.
 
 ### MCP-WI-24 — With the layer, `item_close` refuses a listed ID that is not a requirement known to the repository
 - **kind:** req
@@ -146,9 +161,25 @@ The check applies where `requirements.path` is set, the package and the implemen
 
 ### MCP-WI-27 — A refusal of the requirement check is never worked around by the tool
 - **kind:** req
-- **depends:** MCP-WI-22
+- **depends:** MCP-WI-22, MCP-WI-38, MCP-WI-39
 
-`item_close` has no flag that skips the check. A refusal changes nothing: no label is written, the Issue stays open and no dependent is cleared. A fact file that cannot be read at the default branch (other than as an absent file) fails closed, refusing the close naming the failed read.
+`item_close` has no flag that skips the check; the `requirementsRejectedNoteId` of MCP-WI-39 lifts only the guard of MCP-WI-38 and no other check. A refusal changes nothing: no label is written, the Issue stays open and no dependent is cleared. A fact file that cannot be read at the default branch (other than as an absent file) fails closed, refusing the close naming the failed read.
+
+### MCP-WI-38 — With the layer, an Issue close is refused while the Issue has a `kind::requirements` child and an empty requirement field, unless the owner's rejection comment is named
+- **kind:** req
+- **depends:** MCP-WI-22, MCP-WI-23, REP-CLOSE-13, MCP-WI-39
+
+The guard applies where the requirements layer is configured (the condition of MCP-WI-22) to a direct Issue close and to the close of a parent Issue through a Task's `parentOutcome` `"close"` (REP-CLOSE-13), which runs it before any write. It holds while the Issue has at least one `kind::requirements` child Task, open or closed, and its requirement field is `[]`; an absent field is refused by MCP-WI-23, and a non-empty field is not guarded.
+Without the layer the guard does not exist and an Issue closes exactly as before.
+The refusal and the way past it are in MCP-WI-39.
+
+### MCP-WI-39 — The guard's refusal names the field, the children and both ways forward, and `requirementsRejectedNoteId` passes it only for a comment on that Issue
+- **kind:** req
+- **depends:** MCP-WI-38, MCP-WI-27, REQ-LIFE-5
+
+`item_close` takes the optional `requirementsRejectedNoteId`, the id of a comment on the Issue being closed. The close passes the guard of MCP-WI-38 when that comment exists on that Issue, and the result reports the note id used. A note id that names no comment on that Issue is refused.
+The refusal names the empty requirement field, the `kind::requirements` children and both ways forward: list the requirement IDs with `work_item_update`, or pass `requirementsRejectedNoteId` naming the comment that records the owner's rejection (REQ-LIFE-5). It writes nothing.
+The id lifts only that guard and opens no other skip (MCP-WI-27).
 
 ### MCP-WI-29 — A Task's UI-elements field is a fenced `kekrop-ui-elements/1` block written by `work_item_create` / `work_item_update` and returned parsed by `work_item_get`, for Tasks only
 - **kind:** req

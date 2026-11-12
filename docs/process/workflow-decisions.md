@@ -152,3 +152,25 @@ Unaffected open milestones (sorting above the cut tag) keep their titles. Rename
 
 The affected milestones keep their planned order between them and take versions strictly above the cut tag and strictly below the lowest unaffected open version milestone (when there is one). Each new title is one that no milestone, open or closed, already carries, since a closed milestone's title cannot be reused. The new names are best-guess, like any planned milestone.
 When no such set of unused versions exists (for example `v1.0.0` cut while `v0.4.0` is affected and `v1.0.1` is open), the Architect asks the user before the cut; it never jumps over an unaffected milestone and never reuses a title.
+
+### PROC-WF-24 — An open Issue past `issue::backlog` always has an open child Task
+- **kind:** info
+
+An Issue is worked through its child Tasks, so an Issue that has left `issue::backlog` and is still open with no open child Task has no route to any further work and stalls unseen.
+An Issue therefore enters `issue::planned` only with at least one open child Task. A Task close that would leave a planned Issue without one either closes the Issue or names the next open Task.
+
+### PROC-WF-25 — The next Task for follow-up work is filed before the current Task closes
+- **kind:** info
+- **depends:** PROC-WF-24
+
+When a Task's outcome needs further work, that work is a Task filed before the current Task closes. The loose-end fork of `workflow.md#creating-work-items` is unchanged.
+Work that is the next step of the same Issue's own goal (the next lifecycle step, an approval) is a child Task of that Issue. Anything else (an out-of-scope finding, a noticed improvement, new scope) takes the shape the fork gives it: child Task, follow-up Task or new Issue.
+Filing it first keeps the continuity of PROC-WF-24 intact at the moment of the close, and leaves the follow-up in the tracker instead of in chat.
+
+### PROC-WF-26 — Work owed by the user is a Task parked at once at `status::awaiting-answer`
+- **kind:** info
+- **depends:** PROC-WF-25
+
+When the further work is the user's (an approval, a decision, an access grant), its Task is created at its entry status and parked at once at `status::awaiting-answer` (parked from that entry status) with the question recorded.
+This is the one named exception to the fork's `status::backlog` entry for a created Task; the fork's other constraints are unchanged.
+The user's answer resumes it like any other park. It is never left as an unwritten expectation in chat, where nothing in the tracker shows that the Issue waits on the user.

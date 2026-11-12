@@ -43,18 +43,21 @@ A `status::review -> status::review` self-loop is not used: GitLab emits no labe
 An uncoupled `handoff::done` removal in `handoff_accept` is not used because it blunts the `handoff_without_advance` finding of `tooling/check-status-transitions.cjs`, which is the signature of the coupled mechanic breaking.
 The close always carries a `status::*` remove event, which that checker already counts as the coupling honoured.
 
-### REP-CLOSE-7 — Closing a Task reports on its parent Issue and closes it when the Task was the last open child
+### REP-CLOSE-7 — Closing a Task reports on its parent Issue and closes it only on the caller's explicit parent outcome
 - **kind:** req
+- **depends:** REP-CLOSE-12
 
 `item_close` reads the parent's children from the hierarchy widget.
 With no parent the result has no `parent` key.
 With another open child the parent is left untouched and reported by name.
-When the Task was the last open child the parent is closed through `closeIssueCoupled`, the same function the direct Issue-close arm uses; the `parent` key is present on both outcomes.
+When the Task was the last open child, the caller's `parentOutcome` (REP-CLOSE-12) decides: `close` closes the parent through `closeIssueCoupled`, the same function the direct Issue-close arm uses; `{next}` leaves the parent open. The `parent` key is present on both outcomes and states which happened. The parent is never closed without that explicit input.
 
 ### REP-CLOSE-8 — The parent outcome is reported explicitly because closing an Issue is an event
 - **kind:** info
+- **depends:** REP-CLOSE-12
 
 A result that states a closure that did happen makes a missing one visible; an absent closure can otherwise go unnoticed.
+The tool does not close the parent on its own: an Issue closed as an unrequested side effect would end work that may still be owed, so the close is always the caller's explicit `parentOutcome` (REP-CLOSE-12).
 The no-parent case stays silent because a field saying "nothing happened" on every close is one readers learn to ignore.
 The tool acts only on tracker facts it can read mechanically.
 
@@ -77,3 +80,30 @@ Derivations are specified in MCP-CLOSE-1 to MCP-CLOSE-8.
 
 Posting the finalized report is not followed by any tool-side step; dashboards mine the reports on their own schedule.
 A project that wants a step after finalize or after close declares `closeSteps` (`afterFinalize`, `afterClose`) in its config, and the result of `report_finalize` or `item_close` then names it after the tool's own next step.
+
+### REP-CLOSE-12 — The Task arm of `item_close` takes `parentOutcome`, required exactly when the Task is the last open child of its parent Issue
+- **kind:** req
+
+The input is `"close"` or `{"next": <iid>}`, and the requirement holds for an open parent Issue at any status.
+`next` must name an open Task that is a child of the same parent and is not the Task being closed; a closed item, a child of another parent, an Issue, the same Task and a nonexistent iid are each refused.
+Absent while the Task is the last open child is refused, and the refusal names both options.
+While the parent has other open children `parentOutcome` is optional: `"close"` is refused and names the open children, and `next` is validated as above.
+A Task with no parent refuses a given `parentOutcome` and is otherwise unchanged.
+Every one of these refusals happens before any write, names the reason and states what to pass instead.
+
+### REP-CLOSE-13 — With `parentOutcome` `close` the parent Issue's close gates are evaluated before any write
+- **kind:** req
+- **depends:** REP-CLOSE-12, MCP-WI-22
+
+The parent closes through the path of a direct Issue close with every gate that close has, the requirement check of MCP-WI-22 included.
+Those gates run before the Task's own close writes anything: when the parent close would be refused, the Task close is refused too and nothing is written.
+The refusal names the parent's reason and the alternative: file the next Task and pass it as `next` (REP-CLOSE-12).
+
+### REP-CLOSE-14 — The parent outcome is checked against a readable parent, and `close` is refused for a parent that is not open
+- **kind:** req
+- **depends:** REP-CLOSE-12
+
+When the parent Issue cannot be read (it does not exist or its read fails), the Task close is refused before any write, because the parent outcome cannot be checked; the refusal says nothing was written and to retry the close.
+`parentOutcome` `"close"` on a parent that is already closed is always refused; which refusal applies depends on its other open children. With none, the refusal names the parent's state and tells the caller to omit `parentOutcome`; with some, the open-children refusal of REP-CLOSE-12 applies and names them.
+`{"next": <iid>}` stays allowed for a closed parent and is validated as in REP-CLOSE-12, because a non-open parent has no close to perform.
+For a closed parent no `parentOutcome` is required, even when the Task is its last open child.

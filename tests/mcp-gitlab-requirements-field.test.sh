@@ -47,7 +47,7 @@
 #   MCP-WI-24 (an unknown ID is refused)
 #   MCP-WI-25 (a requirement that does not name this repository is refused where implemented-by is readable)
 #   MCP-WI-26 (a requirement no implements line names on the default branch is refused)
-#   MCP-WI-27 (a refusal changes nothing and has no bypass)
+#   MCP-WI-27 (a refusal changes nothing; no flag skips the check, the note id of MCP-WI-39 lifts only the guard of MCP-WI-38, see tests/mcp-gitlab-requirements-close-guard.test.sh)
 #   MCP-WI-28 (with requirements.path, a listed requirement whose implements pin on the default branch is stale is refused)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -814,20 +814,20 @@ async function closeCases() {
     expectClosed('D-layer-off-' + label, await closeWith(undefined));
   }
 
-  // ---- the parent sweep of a Task close does not bypass the check
+  // ---- closing the last child with parentOutcome "close" does not bypass the parent's requirement check, and the
+  // refusal happens before any write (REP-CLOSE-13): the Task stays open and the parent too
   useRepo(packageRepo());
   seed(600, 'Issue', ['kind::feature', 'issue::backlog', REPO_LABEL], descriptionWith(['RQ-4']));
   seed(601, 'Task', ['kind::feature', 'status::review', REPO_LABEL], descriptionWith(undefined), 600);
   injectFinalReport(601);
-  const swept = await itemClose.handler({ iid: 601 });
-  assertTrue('D-sweep-task-closed', swept.isError === false && jsonOf(swept).closed === true, textOf(swept));
-  const sweptParent = jsonOf(swept).parent;
-  assertTrue('D-sweep-parent-kept-open', sweptParent && sweptParent.closed === false && /RQ-4/.test(sweptParent.reason || ''), JSON.stringify(sweptParent));
+  const swept = await itemClose.handler({ iid: 601, parentOutcome: 'close' });
+  assertTrue('D-sweep-task-refused', swept.isError === true && /RQ-4/.test(textOf(swept)) && /parentOutcome/.test(textOf(swept)), textOf(swept));
+  assertTrue('D-sweep-task-still-open', items.get(601).state === 'opened', '');
   assertTrue('D-sweep-parent-still-open', items.get(600).state === 'opened', '');
   seed(602, 'Issue', ['kind::feature', 'issue::backlog', REPO_LABEL], descriptionWith(['RQ-1']));
   seed(603, 'Task', ['kind::feature', 'status::review', REPO_LABEL], descriptionWith(undefined), 602);
   injectFinalReport(603);
-  const swept2 = await itemClose.handler({ iid: 603 });
+  const swept2 = await itemClose.handler({ iid: 603, parentOutcome: 'close' });
   assertTrue('D-sweep-implemented-parent-closes', swept2.isError === false && jsonOf(swept2).parent && jsonOf(swept2).parent.closed === true, textOf(swept2));
 }
 

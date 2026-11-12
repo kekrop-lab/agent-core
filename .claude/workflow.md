@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -429,9 +429,11 @@ off the MR's own `review::approved` label, never off the Task's status.
   opaque reference is still named); a close clears it on the dependents it unblocks (#status-lifecycle).
 * **The milestone value** (where the project uses milestones, `project_params.md#release-and-versioning`; the
   creating tool refuses an item with neither a milestone nor an explicit "none") is asked and recorded
-  at creation — never silently auto-assigned. It is the open upcoming milestone (opened at creation,
-  best-guess `v<X.Y.Z>`, if none is open yet — renamed at the cut without disturbing assignments already
-  made) or an explicit `none` (backlog items; a pure tracker chore never carries one, per #release-and-versioning).
+  at creation — never silently auto-assigned. It is any open project-level version milestone `v<X.Y.Z>`
+  (opened at creation, best-guess, if none is open yet) or an explicit `none` (backlog items; a pure tracker
+  chore never carries one, per #release-and-versioning). Any number of future version milestones may be open
+  at once, each a plan hypothesis; nothing restricts the choice to the lowest open one, and git truth corrects
+  the hypothesis at reconcile. The cut's rename rule for the other open milestones is in #release-and-versioning.
 * `temp_md/`'s surviving use is #orchestrated-dispatch's durable
   run state, not a required staging step for creating work items.
 * **Loose ends — a fork of three shapes, decided at the moment one is found, never one shape by
@@ -996,9 +998,19 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   (never group-level — release cycles are per-project). Source of truth is git: a Task carries the
   milestone of the release whose MR merged it; an Issue carries the milestone of the release that closed it
   (its last Task's release). An item with no merged MR carries no milestone. **Mid-cycle assignment is a
-  plan hypothesis, never a shipped fact:** #creating-work-items makes the field mandatory at creation (the upcoming milestone
-  MAY be pre-created, best-guess, renamed at the cut without disturbing assignments), and the plan's
-  reconcile step corrects the hypothesis in both directions against git truth.
+  plan hypothesis, never a shipped fact:** #creating-work-items makes the field mandatory at creation (any open
+  version milestone, several may be open, each MAY be pre-created best-guess), and the plan's
+  reconcile step corrects the hypothesis in both directions against git truth. **The cut renames the affected
+  open version milestones first and the released milestone last.** The affected set is every open version
+  milestone, other than the one being released, whose title equals the tag actually cut or sorts below it in
+  SemVer order (no tag at or below the cut can be cut afterwards); renaming them first keeps the "equals" case
+  collision-free, since milestone titles are unique per project. Unaffected open milestones (sorting above the
+  cut tag) keep their titles. Renames go through `milestone_update` (item assignments untouched) and every
+  rename is named in the release report. The affected milestones keep their planned order and take versions
+  strictly above the cut tag and strictly below the lowest unaffected open milestone, each a title no
+  milestone, open or closed, already carries; the new names are best-guess. With no such set of unused
+  versions (for example `v1.0.0` cut while `v0.4.0` is affected and `v1.0.1` is open), the Architect asks
+  the user before the cut, never jumping over an unaffected milestone and never reusing a title.
 * **Release-branch hardening.** Once cut, the release branch stays open (not same-day, #branch-per-task), receiving
   `kind::bug` fix branches (#merge-gate's exception), its own pipeline re-running the expensive tier (#commit-discipline) on every
   such merge until green. Two platform-enforced rubrics, recorded in `project_params.md` the same

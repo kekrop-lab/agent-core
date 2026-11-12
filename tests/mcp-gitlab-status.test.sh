@@ -1,6 +1,9 @@
 #!/bin/sh
 # Report facts checked here (docs/report/*.md):
-#   REP-CLOSE-7 - item_close parent sweep: reported, left open with another open child, closed as the last child
+#   REP-CLOSE-7 - item_close parent outcome: reported, left open with another open child, closed as the last child on parentOutcome "close"
+# Docs facts checked here (docs/mcp/*.md):
+#   MCP-STAT-19 - status_transition into issue::planned is refused while the Issue has no open child Task
+# Report facts checked here (docs/report/*.md), continued:
 #   REP-TIME-2 - handoff_signal bills the role's own windows and reports loggedWindows/failedWindows (3a2)
 #   REP-TIME-3 - the label is added first and billing second, so a retry never bills twice (3a6)
 #   REP-TIME-5 - the label history is read once before the signal's own label add, with no clock comparison (3a8)
@@ -215,7 +218,9 @@
 #      failed: ...") — both leave the Task's own result reporting
 #      itemType/closed:true untouched, with the parent outcome reported
 #      honestly as attempted-and-failed rather than folded into a blanket
-#      refusal.
+#      refusal. (#1048: the READ half is now checked before the Task is
+#      written, so an unreadable parent refuses the call with nothing
+#      written; the write half is unchanged.)
 #   9. item_reopen (#270, extended to Issue at rework r1): single-request
 #      coupling — exactly ONE PUT. Task arm: reopening (state_event: reopen)
 #      AND adding the entry-state status:: label together. Issue arm: the
@@ -647,6 +652,22 @@ seed(950, 'Issue', 'status_transition to issue::resolved refused from backlog (M
 seed(951, 'Issue', 'status_transition to issue::resolved refused from planned (MCP-STAT-17)', ['kind::chore', 'issue::planned', 'repo::agent-core']);
 seed(952, 'Issue', 'item_close from planned adds issue::resolved (MCP-WI-19 regression)', ['kind::chore', 'issue::planned', 'repo::agent-core']);
 seed(953, 'Issue', 'status_transition coupling: backlog to planned', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+
+// MCP-STAT-19: an Issue moves into issue::planned only with an open child Task, so every fixture a case moves there
+// gets one. The dedicated refusal/pass cases (954-957) are seeded after this loop.
+let nextPlannedChildIid = 7000;
+function giveOpenChild(issueIid) {
+  seed(nextPlannedChildIid, 'Task', 'open child of #' + issueIid + ' (MCP-STAT-19)', ['kind::chore', 'status::backlog', 'repo::agent-core'], dependsOnDescription([]));
+  items.get(nextPlannedChildIid).parentIid = issueIid;
+  nextPlannedChildIid += 1;
+}
+for (const iid of [50, 90, 91, 96, 97, 98, 101, 102, 103, 104, 953]) giveOpenChild(iid);
+seed(954, 'Issue', 'MCP-STAT-19: backlog Issue with no child at all', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+seed(955, 'Issue', 'MCP-STAT-19: backlog Issue whose only child is closed', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+giveOpenChild(955);
+items.get(nextPlannedChildIid - 1).state = 'closed';
+seed(956, 'Issue', 'MCP-STAT-19: backlog Issue with one open child', ['kind::chore', 'issue::backlog', 'repo::agent-core']);
+giveOpenChild(956);
 
 // item_close handoff::done sweep fixture (#302 gap 2): a Task closed while
 // still carrying handoff::done (the state #300 actually hit) must have it
@@ -1371,6 +1392,20 @@ async function main() {
     assertEq('coupling-status-transition-add-labels', b.add_labels, 'issue::planned');
     assertEq('coupling-status-transition-remove-labels', b.remove_labels, 'issue::backlog');
   }
+
+  // MCP-STAT-19: the edge into issue::planned needs an open child Task. No child at all and only a closed child
+  // are refused before any write, the refusal names work_item_create with parent; one open child passes.
+  for (const c of [{ iid: 954, what: 'no-child' }, { iid: 955, what: 'only-closed-child' }]) {
+    requestLog.length = 0;
+    const refused = await statusTransition.handler({ iid: c.iid, to: 'issue::planned' });
+    assertTrue('stat19-planned-refused-' + c.what, refused.isError === true, JSON.stringify(refused));
+    assertTrue('stat19-names-work_item_create-with-parent-' + c.what, /work_item_create/.test(textOf(refused)) && new RegExp('parent\\\\?": ' + c.iid).test(textOf(refused)), textOf(refused));
+    assertEq('stat19-no-put-' + c.what, requestsMatching('PUT', new RegExp('/issues/' + c.iid + '$')).length, 0);
+    assertTrue('stat19-stays-backlog-' + c.what, items.get(c.iid).labels.has('issue::backlog') && !items.get(c.iid).labels.has('issue::planned'), Array.from(items.get(c.iid).labels).join(','));
+  }
+  requestLog.length = 0;
+  const plannedPass = await statusTransition.handler({ iid: 956, to: 'issue::planned' });
+  assertTrue('stat19-planned-passes-with-open-child', plannedPass.isError === false && items.get(956).labels.has('issue::planned'), JSON.stringify(plannedPass));
 
   // MCP-STAT-17: the target issue::resolved is refused on an Issue from backlog and from planned,
   // no label write, and the refusal names item_close.
@@ -2560,7 +2595,7 @@ async function main() {
   // PUT the direct Issue arm above already performs — asserted the same
   // way (one PUT, all three fields together).
   requestLog.length = 0;
-  const closeParentLastChild = await itemClose.handler({ iid: 114 });
+  const closeParentLastChild = await itemClose.handler({ iid: 114, parentOutcome: 'close' });
   assertTrue('item-close-parent-sweep-last-child-ok', closeParentLastChild.isError === false, JSON.stringify(closeParentLastChild));
   const parentClosePuts = requestsMatching('PUT', /\/issues\/113$/);
   assertEq('item-close-parent-sweep-last-child-exactly-one-parent-put', parentClosePuts.length, 1);
@@ -2595,29 +2630,13 @@ async function main() {
   // actually closed.
   // =====================================================================
 
-  // Parent's own GraphQL read fails (#115/#116): the Task (#116) still
-  // closes and is reported as closed; the parent outcome is reported as a
-  // read failure, distinctly worded from the write-failure case below.
+  // REP-CLOSE-14: parent's own GraphQL read fails (#115/#116). Since the explicit parentOutcome (REP-CLOSE-12) the parent is read BEFORE the Task is written, so an unreadable
+  // parent refuses the whole call: the decision cannot be checked, and nothing is written to either item.
   requestLog.length = 0;
-  const closeParentReadFails = await itemClose.handler({ iid: 116 });
-  assertTrue('item-close-parent-sweep-read-fails-overall-ok', closeParentReadFails.isError === false, JSON.stringify(closeParentReadFails));
-  assertTrue('item-close-parent-sweep-read-fails-child-closed-state', items.get(116).state === 'closed', items.get(116).state);
-  const closeParentReadFailsJson = jsonOf(closeParentReadFails);
-  assertTrue(
-    'item-close-parent-sweep-read-fails-task-itself-reported-closed',
-    closeParentReadFailsJson.itemType === 'Task' && closeParentReadFailsJson.closed === true,
-    JSON.stringify(closeParentReadFailsJson),
-  );
-  assertTrue(
-    'item-close-parent-sweep-read-fails-parent-reported-not-closed',
-    !!closeParentReadFailsJson.parent && closeParentReadFailsJson.parent.closed === false && closeParentReadFailsJson.parent.iid === 115,
-    JSON.stringify(closeParentReadFailsJson),
-  );
-  assertTrue(
-    'item-close-parent-sweep-read-fails-reason-names-read',
-    typeof closeParentReadFailsJson.parent.reason === 'string' && closeParentReadFailsJson.parent.reason.indexOf('could not be read:') !== -1,
-    JSON.stringify(closeParentReadFailsJson.parent),
-  );
+  const closeParentReadFails = await itemClose.handler({ iid: 116, parentOutcome: 'close' });
+  assertTrue('item-close-parent-sweep-read-fails-refused', closeParentReadFails.isError === true, JSON.stringify(closeParentReadFails));
+  assertTrue('item-close-parent-sweep-read-fails-child-still-open', items.get(116).state === 'opened', items.get(116).state);
+  assertEq('item-close-parent-sweep-read-fails-no-child-put', requestsMatching('PUT', /\/issues\/116$/).length, 0);
   assertTrue('item-close-parent-sweep-read-fails-parent-untouched', items.get(115).state === 'opened', items.get(115).state);
 
   // Parent's own close PUT fails AFTER the child's close PUT already
@@ -2627,7 +2646,7 @@ async function main() {
   // (write) failure, distinctly worded from the read-failure case above.
   requestLog.length = 0;
   poisonNextPutForIid = 117;
-  const closeParentWriteFails = await itemClose.handler({ iid: 118 });
+  const closeParentWriteFails = await itemClose.handler({ iid: 118, parentOutcome: 'close' });
   assertTrue('item-close-parent-sweep-write-fails-overall-ok', closeParentWriteFails.isError === false, JSON.stringify(closeParentWriteFails));
   assertTrue('item-close-parent-sweep-write-fails-poison-consumed', poisonNextPutForIid === null, 'the one-shot poison switch should self-reset');
   const childClosePuts = requestsMatching('PUT', /\/issues\/118$/);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Oracle for the feature-lifecycle text of the `stack/requirements` layer (facts REQ-LIFE-1 .. REQ-LIFE-16)
+# Oracle for the feature-lifecycle text of the `stack/requirements` layer (facts REQ-LIFE-1 .. REQ-LIFE-17)
 # and for the draft-requirements condition in stack/ui/design.md#routing (UI-DSG-13, REQ-LIFE-6).
 # Reads the WORKING TREE layer text only; no install, no network. Needs bash and node on PATH.
 #
@@ -76,8 +76,17 @@ check('UI-DSG-34 flow step 4: with the layer implementation follows the recorded
 check('UI-DSG-13 the text for a project without the layer keeps its steps', /recorded as `docs\/` facts by the Tech-Writer, like any feature\./.test(flow) && /Approval is the closing of the design Task\./.test(flow), flow);
 
 // REQ-LIFE-7: approval is the owner's recorded word; a requirements Task sets approved.
-check('REQ-LIFE-7 approval is recorded on the Issue and a requirements Task under it sets approved', /owner's approving words on the Issue/.test(step(4)) && /approval-record/.test(step(4)) && /kind::requirements` Task under that Issue that sets `approved`/.test(step(4)), step(4));
+check('REQ-LIFE-7 approval is recorded on the Issue and a requirements Task under it sets approved', /owner's approving words on the Issue/.test(step(4)) && /approval-record/.test(step(4)) && /kind::requirements` Task under the Issue that sets `approved`/.test(step(4)) && /resume the Task/.test(step(4)), step(4));
 check('REQ-LIFE-7 no agent decides approval', /No agent decides approval/.test(step(4)), step(4));
+
+// REQ-LIFE-17 (successor rule, parked approval Task): the drafting Task closes only into its successor; the approval
+// Task is created parked with the owner's question.
+check('REQ-LIFE-17 step 2 closes only into its successor, filed before the close under the same Issue, passed as next', /closes only into its successor/.test(step(2)) && /filed before the close as a child of the same Issue/.test(step(2)) && /design Task where step 3 applies, otherwise the approval Task of step 4/.test(step(2)) && /passes the successor as `next`/.test(step(2)), step(2));
+check('REQ-LIFE-17 step 4 is created already parked at awaiting-answer, the question asks approval naming the draft IDs', /created already parked at `status::awaiting-answer`/.test(step(4)) && /`park`/.test(step(4)) && /asks the owner to approve and names the draft requirement IDs/.test(step(4)), step(4));
+check('REQ-LIFE-17 on the owner answer the approval is recorded on the Issue, then the Task resumes', /On the owner's answer, record the owner's approving words on the Issue/.test(step(4)) && /then resume the Task/.test(step(4)), step(4));
+check('REQ-LIFE-17 the design step closes with next set to the approval Task', /closes with `next` set to the approval Task of step 4/.test(step(3)), step(3));
+// REQ-LIFE-5 (MCP-WI-38, MCP-WI-39): the reject branch closes the Issue only with the owner's rejection recorded, named by the close.
+check('REQ-LIFE-5 the reject close names the recorded rejection comment (requirementsRejectedNoteId)', /closes only with the owner's rejection recorded on it/.test(step(3)) && /comment quoting the owner's words/.test(step(3)) && /`requirementsRejectedNoteId`/.test(step(3)), step(3));
 
 // REQ-LIFE-8 / REQ-LIFE-9: implementation Tasks per implemented-by; sibling Issue; named in the package MR.
 check('REQ-LIFE-8 Tasks in every repository that implemented-by names', /every repository that `implemented-by` names/.test(step(5)), step(5));
@@ -111,5 +120,5 @@ check('REQ-LIFE-14 it links a touched baseline file and removes the entry', /lis
 check('REQ-LIFE-14 it never edits a file of the package; a needed change is a request to the Architect', /never edit a file of the package/.test(duty) && /request to the Architect/.test(duty), duty);
 
 if (fails.length) { console.error(fails.join('\n')); console.error(`FAILED: ${fails.length} case(s)`); process.exit(1); }
-console.log('OK: requirements-lifecycle.test.sh -- the lifecycle section, its index row, the draft-requirements condition in stack/ui and the Tech-Writer duties (REQ-LIFE-1 .. REQ-LIFE-16, UI-DSG-13, UI-DSG-34)');
+console.log('OK: requirements-lifecycle.test.sh -- the lifecycle section, its index row, the draft-requirements condition in stack/ui and the Tech-Writer duties (REQ-LIFE-1 .. REQ-LIFE-17, UI-DSG-13, UI-DSG-34)');
 JS

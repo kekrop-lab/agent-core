@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.25.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.26.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/park-schema.cjs — validation and rendering for the
  * `kekrop-task-park/1` question/answer comment `core/workflow.md` documents

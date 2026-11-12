@@ -325,6 +325,9 @@ const uiElementsField = require('./lib/ui-elements-field.cjs');
 const uiStaleGuard = require('./lib/ui-stale-guard.cjs');
 const requirementsField = require('./lib/requirements-field.cjs');
 const requirementsLayer = require('./lib/requirements-layer.cjs');
+const { createNote } = require('./lib/notes.cjs');
+const { validateAskArgs, renderQuestion } = require('./lib/park-schema.cjs');
+const assigneeLib = require('./lib/assignee.cjs');
 
 // A bare "#<digits>" reference — workflow.md §7's "plain `#N` reference".
 // Deliberately NARROWER than closing-keyword-guard.sh's own REF_RE (which
@@ -437,7 +440,8 @@ module.exports = {
     '"estimateSeconds" (0 clears) is applied by a second, best-effort request after the item exists; ' +
     'its failure never rolls back the item, and the result still carries the new iid plus "estimate" ' +
     '({ok:true, seconds, human} or {ok:false, requestedSeconds, error}). "facts" (Tasks only) names fact IDs ' +
-    'and is checked against the fact corpus when the docs layer is on. Returns the work_item_get ' +
+    'and is checked against the fact corpus when the docs layer is on. "park" (Task only) creates it parked ' +
+    'with its question posted; a failure after it exists is reported in "park", never rolled back. Returns the work_item_get ' +
     'structure plus those additions.',
   inputSchema: {
     type: 'object',
@@ -499,6 +503,16 @@ module.exports = {
       facts: factsField.INPUT_SCHEMA,
       uiElements: uiElementsField.INPUT_SCHEMA,
       requirements: requirementsField.INPUT_SCHEMA,
+      park: {
+        type: 'object',
+        description: 'Task only: created parked at status::awaiting-answer, question posted as park_ask does.',
+        properties: {
+          role: { type: 'string' },
+          text: { type: 'string' },
+        },
+        required: ['role', 'text'],
+        additionalProperties: false,
+      },
       labels: {
         type: 'array',
         description:
@@ -619,6 +633,18 @@ module.exports = {
 
     if (itemType === 'Issue' && a.parent !== undefined && a.parent !== null) {
       return ctxLib.refusedResult('an Issue takes no parent (workflow.md\'s own hierarchy rule)');
+    }
+
+    // MCP-WI-37: "park" is Task-only and validated before anything exists, with the SAME validator park_ask runs
+    // (an unknown role, an empty text); the stage is the entry status the Task is created at.
+    if (a.park !== undefined && a.park !== null) {
+      if (itemType !== 'Task') {
+        return ctxLib.refusedResult(
+          '"park" creates a Task already parked with its question — an Issue has no park state; omit "park" for an Issue',
+        );
+      }
+      const parkShape = validateAskArgs({ role: a.park.role, stage: a.status, text: a.park.text });
+      if (!parkShape.ok) return ctxLib.refusedResult(`${parkShape.rule}: ${parkShape.reason}`, parkShape);
     }
 
     // #646 (child of Issue #643): a Task's own proposed parent must not
@@ -857,9 +883,52 @@ module.exports = {
         linkSync = { added, failed };
       }
 
+      // MCP-WI-37: a parked create. The item already exists, so a failure of either step is REPORTED with the call
+      // that finishes the job and never rolled back (the linkSync doctrine). Order: the move to the park status
+      // first, the question second, so a question never sits on a Task that is not parked.
+      let parkOutcome = null;
+      if (a.park !== undefined && a.park !== null) {
+        const stage = a.status;
+        const parkIid = createResult.iid;
+        const finishMove =
+          `status_transition {"iid": ${parkIid}, "to": "${policy.STATUS_PARK_LABEL}"} and then park_ask ` +
+          `{"taskIid": ${parkIid}, "role": "${a.park.role}", "stage": "${stage}", "text": <the question>}`;
+        let moved = false;
+        try {
+          const assigneeResult = await assigneeLib.resolveAssigneeIds(
+            client,
+            projectId,
+            assigneeLib.deriveAssigneeRole({ itemType: itemTypeLower, to: policy.STATUS_PARK_LABEL, declCheck: null }),
+          );
+          await wi.patchIssue(client, projectId, parkIid, {
+            addLabels: [policy.STATUS_PARK_LABEL],
+            removeLabels: [stage],
+            assigneeIds: assigneeResult.assigneeIds,
+          });
+          moved = true;
+          const asked = new Date().toISOString();
+          const note = await createNote(
+            client,
+            projectId,
+            parkIid,
+            renderQuestion({ taskIid: parkIid, role: a.park.role, stage, text: a.park.text, asked }),
+          );
+          parkOutcome = { ok: true, parkedFrom: stage, noteId: note.id, asked };
+        } catch (e) {
+          parkOutcome = {
+            ok: false,
+            moved,
+            error: e instanceof Error ? e.message : String(e),
+            written: moved ? `the Task #${parkIid} was created and moved to ${policy.STATUS_PARK_LABEL}` : `the Task #${parkIid} was created at ${stage}`,
+            finish: moved ? `park_ask {"taskIid": ${parkIid}, "role": "${a.park.role}", "stage": "${stage}", "text": <the question>}` : finishMove,
+          };
+        }
+      }
+
       const node = await wi.fetchWorkItemNodeByIid(client, fullPath, createResult.iid);
       const shaped = wi.shapeWorkItem(node);
       if (linkSync) shaped.linkSync = linkSync;
+      if (parkOutcome) shaped.park = parkOutcome;
 
       // #570: the estimate write is a SECOND, physically separate request
       // (time_estimate is not a PUT field — see work-items.cjs's own header

@@ -1,6 +1,6 @@
 ### REQ-LIFE-1 — The layer document has a feature-lifecycle section that names six steps in order
 - **kind:** req
-- **depends:** REQ-LAY-8, REQ-ANL-14, REQ-ANL-22, REQ-XR-11, REQ-LIFE-10
+- **depends:** REQ-LAY-8, REQ-ANL-14, REQ-ANL-22, REQ-XR-11, REQ-LIFE-10, REQ-LIFE-17
 
 The layer document has a third named section, for the Architect, besides the writing and the using sections (REQ-LAY-8). It names the six steps of a feature in this order:
 1. Idea: an Issue.
@@ -9,6 +9,8 @@ The layer document has a third named section, for the Architect, besides the wri
 4. Approval: the owner's word, recorded on the Issue.
 5. Implementation: Tasks in the repositories that `implemented-by` names.
 6. Done: the feature Issue closes under the `item_close` check of its listed requirements (REQ-LIFE-10), with `check` green apart from the debt line.
+
+The Task of step 2 closes only into its successor, and the Task of step 4 is created already parked for the owner's answer (REQ-LIFE-17).
 
 ### REQ-LIFE-2 — The layer's index routes the Architect to the lifecycle section
 - **kind:** req
@@ -19,10 +21,11 @@ No core file is edited for the row, so a project without the layer reads none of
 
 ### REQ-LIFE-3 — The idea is an Issue with the owner's wording and the clarified answers, and a `requirements` Task writes the drafts
 - **kind:** req
-- **depends:** REQ-LIFE-1, REQ-ANL-14, REQ-ANL-8, REQ-ANL-22
+- **depends:** REQ-LIFE-1, REQ-ANL-14, REQ-ANL-8, REQ-ANL-22, REQ-LIFE-17
 
 The Issue holds the owner's own wording and the answers the Architect clarified with the owner. The `requirements` Task is a child of that Issue, so that the approval record of REQ-ANL-22 can be read on its parent.
 The Analyst writes the requirements of the feature as `draft`.
+The drafting Task closes only into its successor Task under the same Issue, filed before the close (REQ-LIFE-17).
 
 ### REQ-LIFE-4 — The design step applies only where the feature is visible on screen and ends in accept, rework or reject
 - **kind:** req
@@ -33,9 +36,10 @@ The outcome of the design Task is one of: accept, which goes on to approval; rew
 
 ### REQ-LIFE-5 — A rejected feature has its drafts removed by a `requirements` Task and its Issue closed
 - **kind:** req
-- **depends:** REQ-LIFE-4, REQ-ANL-14, REQ-ANL-16
+- **depends:** REQ-LIFE-4, REQ-ANL-14, REQ-ANL-16, MCP-WI-38, MCP-WI-39
 
 Reject removes the draft requirements the feature added, in a `requirements` Task, because only the Analyst edits the package (REQ-ANL-16); then the Issue is closed.
+The Issue closes only with the owner's rejection recorded on it, a comment that quotes the owner's words, and the close names that comment (MCP-WI-38, MCP-WI-39).
 Rework changes the drafts in a `requirements` Task and the design is drawn again; the drafts stay `draft` until approval.
 
 ### REQ-LIFE-6 — Where the layer is selected, a design Task draws against the draft requirements
@@ -47,9 +51,17 @@ In a project that does not select it, the rule of UI-DSG-13 stands unchanged: a 
 
 ### REQ-LIFE-7 — Approval is the owner's recorded word, and a `requirements` Task sets `approved`
 - **kind:** req
-- **depends:** REQ-LIFE-1, REQ-ANL-8, REQ-ANL-9, REQ-ANL-22
+- **depends:** REQ-LIFE-1, REQ-ANL-8, REQ-ANL-9, REQ-ANL-22, REQ-LIFE-17
 
-The Architect records the owner's approving words on the Issue in the form of REQ-ANL-9, and files a `requirements` Task under that Issue that sets `approved`. No agent decides approval, and no requirement is `approved` without the record (REQ-ANL-22).
+The Architect records the owner's approving words on the Issue in the form of REQ-ANL-9, and the `requirements` Task under that Issue that sets `approved` is the parked approval Task of REQ-LIFE-17, which the Architect resumes after the record. No agent decides approval, and no requirement is `approved` without the record (REQ-ANL-22).
+
+### REQ-LIFE-17 — The drafting Task closes only into its successor, and the approval Task is created parked with the owner's question
+- **kind:** req
+- **depends:** REQ-LIFE-1, REQ-LIFE-3, REQ-LIFE-4, REQ-LIFE-7, REQ-ANL-9, REP-CLOSE-12, MCP-WI-37
+
+The `requirements` Task that drafts (step 2 of REQ-LIFE-1) closes only into its successor, filed before the close as a child of the same Issue. Where the design step applies (REQ-LIFE-4) the successor is the design Task; otherwise it is the approval Task of step 4. The close passes the successor as `next` (REP-CLOSE-12).
+The approval Task is a `requirements` Task created already parked at `status::awaiting-answer` with `park` (MCP-WI-37). Its question asks the owner to approve and names the draft requirement IDs. The Task that closes the design step closes with `next` set to that approval Task.
+On the owner's answer the Architect records the approval on the Issue in the form of REQ-ANL-9, quoting the owner's words, and then resumes the approval Task. The record rules do not change.
 
 ### REQ-LIFE-8 — Implementation Tasks are cut in every repository that `implemented-by` names, in another repository as a sibling Issue
 - **kind:** req

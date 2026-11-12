@@ -393,9 +393,9 @@ async function main() {
     JSON.stringify(outIssue),
   );
 
-  // ---- parent closure: closing the last open child closes the parent Issue,
+  // ---- parent closure: closing the last open child with parentOutcome "close" closes the parent Issue (REP-CLOSE-12),
   // and the parent's own dependents are cleared too ------------------------
-  const resParent = await itemClose.handler({ iid: 703 });
+  const resParent = await itemClose.handler({ iid: 703, parentOutcome: 'close' });
   assertTrue('parent-close-succeeds', resParent.isError === false, textOf(resParent));
   assertTrue('parent-issue-closed', items.get(704).state === 'closed', JSON.stringify(items.get(704)));
   assertTrue('parent-dependent-cleared', !hasBlocked(831), 'blocked still on 831');

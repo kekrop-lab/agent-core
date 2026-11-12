@@ -16,8 +16,9 @@ A `from` that names no state of the graph (`status::bogus-typo`) is refused with
 
 ### MCP-POL-3 — The Issue status graph is linear, enters at `issue::backlog`, and has no removal-based close
 - **kind:** req
+- **depends:** MCP-STAT-19
 
-An Issue enters only at `issue::backlog`; entering at `issue::planned` is refused. `issue::backlog` to `issue::planned` is legal and `issue::planned` back to `issue::backlog` is refused.
+An Issue enters only at `issue::backlog`; entering at `issue::planned` is refused. `issue::backlog` to `issue::planned` is legal at the policy level and `issue::planned` back to `issue::backlog` is refused. The edge into `issue::planned` also needs an open child Task of the Issue, which `status_transition` enforces (MCP-STAT-19).
 `issue::resolved` is the terminal label, reached and kept, so a close by removing the label (target none) is refused.
 
 ### MCP-POL-4 — A full label set must carry exactly one status, one repo and one kind label
