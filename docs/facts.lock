@@ -2773,7 +2773,7 @@
         "MCP-WI-23": "424d0b3962d495c6",
         "MCP-WI-26": "f50ea6563f2b7c89",
         "MCP-WI-28": "5731a92d03984d0a",
-        "MCP-WI-38": "f33a1b6882bf556c"
+        "MCP-WI-38": "6150f6e09ee4c7af"
       },
       "fingerprint": "2deb350eaf9b9694",
       "kind": "req"
@@ -2781,7 +2781,7 @@
     "MCP-WI-23": {
       "depends": {
         "MCP-WI-22": "2deb350eaf9b9694",
-        "MCP-WI-38": "f33a1b6882bf556c"
+        "MCP-WI-38": "6150f6e09ee4c7af"
       },
       "fingerprint": "424d0b3962d495c6",
       "kind": "req"
@@ -2814,7 +2814,7 @@
     "MCP-WI-27": {
       "depends": {
         "MCP-WI-22": "2deb350eaf9b9694",
-        "MCP-WI-38": "f33a1b6882bf556c",
+        "MCP-WI-38": "6150f6e09ee4c7af",
         "MCP-WI-39": "17684c53f52b243c"
       },
       "fingerprint": "b45229c703ca4d18",
@@ -2928,15 +2928,16 @@
         "MCP-WI-22": "2deb350eaf9b9694",
         "MCP-WI-23": "424d0b3962d495c6",
         "MCP-WI-39": "17684c53f52b243c",
-        "REP-CLOSE-13": "4901fa4fada6825a"
+        "REP-CLOSE-13": "c07e85e072353cef",
+        "REP-CLOSE-15": "d2647cb249aafb9d"
       },
-      "fingerprint": "f33a1b6882bf556c",
+      "fingerprint": "6150f6e09ee4c7af",
       "kind": "req"
     },
     "MCP-WI-39": {
       "depends": {
         "MCP-WI-27": "b45229c703ca4d18",
-        "MCP-WI-38": "f33a1b6882bf556c",
+        "MCP-WI-38": "6150f6e09ee4c7af",
         "REQ-LIFE-5": "0d9497c3bcb19f0f"
       },
       "fingerprint": "17684c53f52b243c",
@@ -3755,12 +3756,12 @@
     },
     "PROC-WF-24": {
       "depends": {},
-      "fingerprint": "031050c88b588ff1",
+      "fingerprint": "dcf93f80f60345bd",
       "kind": "info"
     },
     "PROC-WF-25": {
       "depends": {
-        "PROC-WF-24": "031050c88b588ff1"
+        "PROC-WF-24": "dcf93f80f60345bd"
       },
       "fingerprint": "f90864b36f14d45e",
       "kind": "info"
@@ -3836,23 +3837,62 @@
       "kind": "info"
     },
     "REP-CLOSE-12": {
-      "depends": {},
-      "fingerprint": "0d6e9684a135bc3e",
+      "depends": {
+        "REP-CLOSE-15": "d2647cb249aafb9d"
+      },
+      "fingerprint": "d1f3e14b54cc2b8f",
       "kind": "req"
     },
     "REP-CLOSE-13": {
       "depends": {
         "MCP-WI-22": "2deb350eaf9b9694",
-        "REP-CLOSE-12": "0d6e9684a135bc3e"
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+        "REP-CLOSE-15": "d2647cb249aafb9d"
       },
-      "fingerprint": "4901fa4fada6825a",
+      "fingerprint": "c07e85e072353cef",
       "kind": "req"
     },
     "REP-CLOSE-14": {
       "depends": {
-        "REP-CLOSE-12": "0d6e9684a135bc3e"
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f"
       },
-      "fingerprint": "a7a378a4f1b25d5f",
+      "fingerprint": "4f64151cbf561626",
+      "kind": "req"
+    },
+    "REP-CLOSE-15": {
+      "depends": {
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+        "REP-CLOSE-14": "4f64151cbf561626"
+      },
+      "fingerprint": "d2647cb249aafb9d",
+      "kind": "req"
+    },
+    "REP-CLOSE-16": {
+      "depends": {
+        "MCP-WI-22": "2deb350eaf9b9694",
+        "MCP-WI-23": "424d0b3962d495c6",
+        "MCP-WI-28": "5731a92d03984d0a",
+        "MCP-WI-38": "6150f6e09ee4c7af",
+        "REP-CLOSE-15": "d2647cb249aafb9d"
+      },
+      "fingerprint": "71826a0fc0b8ee02",
+      "kind": "req"
+    },
+    "REP-CLOSE-17": {
+      "depends": {
+        "REP-CLOSE-15": "d2647cb249aafb9d",
+        "REP-CLOSE-16": "71826a0fc0b8ee02",
+        "REP-CLOSE-7": "dc85c38e884b944a",
+        "REP-CLOSE-8": "326da0abb3ce8a36"
+      },
+      "fingerprint": "12a8e937d6b6bb59",
+      "kind": "req"
+    },
+    "REP-CLOSE-18": {
+      "depends": {
+        "REP-CLOSE-16": "71826a0fc0b8ee02"
+      },
+      "fingerprint": "6ff82ad667a9e1b8",
       "kind": "req"
     },
     "REP-CLOSE-2": {
@@ -3884,16 +3924,17 @@
     },
     "REP-CLOSE-7": {
       "depends": {
-        "REP-CLOSE-12": "0d6e9684a135bc3e"
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+        "REP-CLOSE-15": "d2647cb249aafb9d"
       },
-      "fingerprint": "f073a3e16878e6e8",
+      "fingerprint": "dc85c38e884b944a",
       "kind": "req"
     },
     "REP-CLOSE-8": {
       "depends": {
-        "REP-CLOSE-12": "0d6e9684a135bc3e"
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f"
       },
-      "fingerprint": "11217e9661af54e3",
+      "fingerprint": "326da0abb3ce8a36",
       "kind": "info"
     },
     "REP-CLOSE-9": {
@@ -5182,7 +5223,7 @@
     "REQ-LIFE-17": {
       "depends": {
         "MCP-WI-37": "3c88b9554a2eb5d6",
-        "REP-CLOSE-12": "0d6e9684a135bc3e",
+        "REP-CLOSE-12": "d1f3e14b54cc2b8f",
         "REQ-ANL-9": "9697bf06dee1984f",
         "REQ-LIFE-1": "7be1f4470c13d744",
         "REQ-LIFE-3": "5e87601991acea1a",
@@ -5225,7 +5266,7 @@
     },
     "REQ-LIFE-5": {
       "depends": {
-        "MCP-WI-38": "f33a1b6882bf556c",
+        "MCP-WI-38": "6150f6e09ee4c7af",
         "MCP-WI-39": "17684c53f52b243c",
         "REQ-ANL-14": "7633e96a8c5480ef",
         "REQ-ANL-16": "1e10535b52c9394d",
@@ -13538,7 +13579,7 @@
       "MCP-CLOSE-8": "0ae11a81a97f450f",
       "MCP-WI-14": "47d4149f30289ac5",
       "MCP-WI-22": "2deb350eaf9b9694",
-      "REP-CLOSE-12": "0d6e9684a135bc3e",
+      "REP-CLOSE-12": "d1f3e14b54cc2b8f",
       "REP-CLOSE-9": "f180c115f51835e3"
     },
     "tests/mcp-gitlab-item-close-handoff-terminal.test.sh": {
@@ -13655,12 +13696,21 @@
       "MCPT-28": "ba42b500c0acacd4"
     },
     "tests/mcp-gitlab-parent-close-refusal.test.sh": {
-      "REP-CLOSE-13": "4901fa4fada6825a"
+      "REP-CLOSE-13": "c07e85e072353cef"
     },
     "tests/mcp-gitlab-parent-outcome.test.sh": {
-      "REP-CLOSE-12": "0d6e9684a135bc3e",
-      "REP-CLOSE-13": "4901fa4fada6825a",
-      "REP-CLOSE-14": "a7a378a4f1b25d5f"
+      "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+      "REP-CLOSE-13": "c07e85e072353cef",
+      "REP-CLOSE-14": "4f64151cbf561626"
+    },
+    "tests/mcp-gitlab-parent-superseded.test.sh": {
+      "MCP-WI-38": "6150f6e09ee4c7af",
+      "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+      "REP-CLOSE-14": "4f64151cbf561626",
+      "REP-CLOSE-15": "d2647cb249aafb9d",
+      "REP-CLOSE-16": "71826a0fc0b8ee02",
+      "REP-CLOSE-17": "12a8e937d6b6bb59",
+      "REP-CLOSE-18": "6ff82ad667a9e1b8"
     },
     "tests/mcp-gitlab-permissions.test.sh": {
       "MCP-ADM-21": "fc11ce07c0ede89a",
@@ -13882,7 +13932,7 @@
     },
     "tests/mcp-gitlab-requirements-close-guard.test.sh": {
       "MCP-WI-27": "b45229c703ca4d18",
-      "MCP-WI-38": "f33a1b6882bf556c",
+      "MCP-WI-38": "6150f6e09ee4c7af",
       "MCP-WI-39": "17684c53f52b243c",
       "REQ-LIFE-17": "532ea275e45fd672"
     },
@@ -13897,9 +13947,9 @@
       "MCP-WI-26": "f50ea6563f2b7c89",
       "MCP-WI-27": "b45229c703ca4d18",
       "MCP-WI-28": "5731a92d03984d0a",
-      "MCP-WI-38": "f33a1b6882bf556c",
+      "MCP-WI-38": "6150f6e09ee4c7af",
       "MCP-WI-39": "17684c53f52b243c",
-      "REP-CLOSE-13": "4901fa4fada6825a"
+      "REP-CLOSE-13": "c07e85e072353cef"
     },
     "tests/mcp-gitlab-requirements-gate.test.sh": {
       "MCP-MR-17": "4c11ece9b070347b",
@@ -13982,9 +14032,9 @@
       "MCPT-10": "a3d7580410729597",
       "MCPT-11": "61dcb3aae9b8c810",
       "MCPT-9": "27b383ca30c0fd61",
-      "REP-CLOSE-12": "0d6e9684a135bc3e",
-      "REP-CLOSE-14": "a7a378a4f1b25d5f",
-      "REP-CLOSE-7": "f073a3e16878e6e8",
+      "REP-CLOSE-12": "d1f3e14b54cc2b8f",
+      "REP-CLOSE-14": "4f64151cbf561626",
+      "REP-CLOSE-7": "dc85c38e884b944a",
       "REP-TIME-10": "576f71353ff3d584",
       "REP-TIME-2": "cfc693b76fcd9022",
       "REP-TIME-3": "bf59e679c575c5c9",
@@ -14341,7 +14391,7 @@
     "tests/requirements-lifecycle.test.sh": {
       "MCP-STAT-18": "7242ae47d20d0fda",
       "MCP-WI-20": "5decbbb72c8b3b85",
-      "MCP-WI-38": "f33a1b6882bf556c",
+      "MCP-WI-38": "6150f6e09ee4c7af",
       "MCP-WI-39": "17684c53f52b243c",
       "REQ-LIFE-1": "7be1f4470c13d744",
       "REQ-LIFE-10": "0acec9ec35dd1cfc",

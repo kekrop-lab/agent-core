@@ -12,11 +12,12 @@ const wi = require('../../work-items.cjs');
 
 const PARENT_OUTCOME_SCHEMA = {
   type: ['string', 'object'],
-  properties: { next: { type: 'integer' } },
+  properties: { next: { type: 'integer' }, supersededBy: { type: 'integer' } },
   additionalProperties: false,
   description:
-    'Task arm. Required when the Task is its parent\'s last open child: "close" or {"next": <open Task of the same ' +
-    'parent>}. Optional if other children are open ("close" refused); refused without a parent.',
+    'Task arm. Required when the Task is its parent\'s last open child: "close", {"next": <open Task of the same ' +
+    'parent>} or {"supersededBy": <open Issue the parent\'s work moved to>}. Optional if other children are open ' +
+    '("close" and supersededBy refused); refused without a parent.',
 };
 
 /** The open children of a raw work-item node, as `{iid, title}` with a numeric iid. */
@@ -28,19 +29,29 @@ function openChildrenOf(node) {
 }
 
 /**
- * Shape-checks a `parentOutcome` value: absent, the string "close", or an object `{next: <positive integer>}`.
- * Returns `{ok:true, mode:'none'|'close'|'next', next?}` or `{ok:false, reason}`.
+ * Shape-checks a `parentOutcome` value: absent, the string "close", or an object `{next: <positive integer>}` or
+ * `{supersededBy: <positive integer>}` (that one key only).
+ * Returns `{ok:true, mode:'none'|'close'|'next'|'superseded', next?, supersededBy?}` or `{ok:false, reason}`.
  */
 function parseParentOutcome(value) {
   if (value === undefined) return { ok: true, mode: 'none' };
   if (value === 'close') return { ok: true, mode: 'close' };
-  if (value && typeof value === 'object' && !Array.isArray(value) && Number.isInteger(value.next) && value.next > 0) {
+  if (value && typeof value === 'object' && !Array.isArray(value) && Number.isInteger(value.next) && value.next > 0 && value.supersededBy === undefined) {
     return { ok: true, mode: 'next', next: value.next };
+  }
+  if (
+    value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 &&
+    Number.isInteger(value.supersededBy) && value.supersededBy > 0
+  ) {
+    return { ok: true, mode: 'superseded', supersededBy: value.supersededBy };
   }
   return {
     ok: false,
     reason:
-      `"parentOutcome" must be "close" or {"next": <iid of an open Task of the same parent>} — got ${JSON.stringify(value)}`,
+      `"parentOutcome" must be "close", {"next": <iid of an open Task of the same parent>} or ` +
+      `{"supersededBy": <iid of an open Issue>} — got ${JSON.stringify(value)}` +
+      // The sentence belongs to the supersededBy refusals only (a shape naming supersededBy, valid or not).
+      (value && typeof value === 'object' && !Array.isArray(value) && 'supersededBy' in value ? ' — nothing was written' : ''),
   };
 }
 

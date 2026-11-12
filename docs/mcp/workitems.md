@@ -167,9 +167,9 @@ The check applies where `requirements.path` is set, the package and the implemen
 
 ### MCP-WI-38 — With the layer, an Issue close is refused while the Issue has a `kind::requirements` child and an empty requirement field, unless the owner's rejection comment is named
 - **kind:** req
-- **depends:** MCP-WI-22, MCP-WI-23, REP-CLOSE-13, MCP-WI-39
+- **depends:** MCP-WI-22, MCP-WI-23, REP-CLOSE-13, REP-CLOSE-15, MCP-WI-39
 
-The guard applies where the requirements layer is configured (the condition of MCP-WI-22) to a direct Issue close and to the close of a parent Issue through a Task's `parentOutcome` `"close"` (REP-CLOSE-13), which runs it before any write. It holds while the Issue has at least one `kind::requirements` child Task, open or closed, and its requirement field is `[]`; an absent field is refused by MCP-WI-23, and a non-empty field is not guarded.
+The guard applies where the requirements layer is configured (the condition of MCP-WI-22) to a direct Issue close and to the close of a parent Issue through a Task's `parentOutcome` `"close"` (REP-CLOSE-13), which runs it before any write. It does not apply to a parent closed through `parentOutcome` `{"supersededBy"}` (REP-CLOSE-15), which hands its requirements to another Issue instead of claiming delivery. It holds while the Issue has at least one `kind::requirements` child Task, open or closed, and its requirement field is `[]`; an absent field is refused by MCP-WI-23, and a non-empty field is not guarded.
 Without the layer the guard does not exist and an Issue closes exactly as before.
 The refusal and the way past it are in MCP-WI-39.
 

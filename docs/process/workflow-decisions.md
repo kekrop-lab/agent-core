@@ -157,7 +157,7 @@ When no such set of unused versions exists (for example `v1.0.0` cut while `v0.4
 - **kind:** info
 
 An Issue is worked through its child Tasks, so an Issue that has left `issue::backlog` and is still open with no open child Task has no route to any further work and stalls unseen.
-An Issue therefore enters `issue::planned` only with at least one open child Task. A Task close that would leave a planned Issue without one either closes the Issue or names the next open Task.
+An Issue therefore enters `issue::planned` only with at least one open child Task. A Task close that would leave a planned Issue without one either closes the Issue, closes it as handed over to another open Issue, or names the next open Task.
 
 ### PROC-WF-25 — The next Task for follow-up work is filed before the current Task closes
 - **kind:** info
