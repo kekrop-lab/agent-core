@@ -4,7 +4,7 @@
 # contract-check.cjs and install.sh.in. Every case runs the REAL script as a child process. Local fake HTTP
 # servers (node, loopback, ephemeral port) stand in for GitLab; nothing here needs a token or the network.
 #
-#   Part A - scripts/cheap-gate.sh: the real script is copied into a scratch tree whose nine checks are stubs
+#   Part A - scripts/cheap-gate.sh: the real script is copied into a scratch tree whose ten checks are stubs
 #     (pass or fail on demand). Asserts the order, PASS/FAIL lines, the sweep continuing after a failure, the
 #     verdict line, the exit code and that the run writes nothing.
 #   Part B - scripts/check-merge-gate-legs.cjs: self-test only; a live run against the fake (match, divergence,
@@ -17,7 +17,7 @@
 #     prerequisite in one pass (curl only warns); -h exits 0 with the usage; an unknown argument exits 1.
 #
 # Docs facts (docs/tooling) checked here:
-#   SCR-1  - cheap-gate.sh runs the nine light checks and prints one verdict line
+#   SCR-1  - cheap-gate.sh runs the ten light checks (the tenth is docs-facts check) and prints one verdict line
 #   SCR-9  - check-merge-gate-legs.cjs compares the merge-gate record with the live project settings
 #   SCR-10 - contract-check.cjs compares the MCP server's response-shape assumptions with the live instance
 #   SCR-12 - install.sh.in refuses to run unrendered and reports every missing prerequisite at once
@@ -97,7 +97,7 @@ run() { # <cmd...>: sets RC, OUT (stdout+stderr)
 # ===========================================================================
 # Part A - cheap-gate.sh
 # ===========================================================================
-GATE_NAMES="instructions-drift check-task-numbers check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage check-ci-proven-tests"
+GATE_NAMES="instructions-drift check-task-numbers check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage check-ci-proven-tests docs-facts-check"
 GT="$WORK_DIR/gate-tree"
 mkdir -p "$GT/scripts" "$GT/tooling"
 cp "$REPO_ROOT/scripts/cheap-gate.sh" "$GT/scripts/cheap-gate.sh"
@@ -117,23 +117,44 @@ EOF
 stub_sh "$GT/tooling/instructions-drift.sh" instructions-drift
 stub_sh "$GT/scripts/check-task-numbers.sh" check-task-numbers
 stub_sh "$GT/scripts/check-ci-proven-tests.sh" check-ci-proven-tests
+mkdir -p "$GT/.claude/stack/docs/tooling"
+stub_cjs "$GT/.claude/stack/docs/tooling/docs-facts.cjs" docs-facts-check
 for n in check-ci-params-drift check-script-api-facts-drift check-mcp-coverage-matrix-drift check-core-budget check-references check-contract-coverage; do
   stub_cjs "$GT/scripts/$n.cjs" "$n"
 done
 BEFORE="$(cd "$GT" && find . -type f | sort | xargs cksum)"
 
 STUB_FAIL="" run sh "$GT/scripts/cheap-gate.sh"
-expect "cheap-gate all pass" 0 "cheap-gate: OK (9/9 checks passed)"
-[ "$(printf '%s\n' "$OUT" | tail -1)" = "cheap-gate: OK (9/9 checks passed)" ] || fail "cheap-gate: the verdict is not the last line: $OUT"
+expect "cheap-gate all pass" 0 "cheap-gate: OK (10/10 checks passed)"
+[ "$(printf '%s\n' "$OUT" | tail -1)" = "cheap-gate: OK (10/10 checks passed)" ] || fail "cheap-gate: the verdict is not the last line: $OUT"
 GOT_ORDER="$(printf '%s\n' "$OUT" | sed -n 's/^PASS  //p' | tr '\n' ' ' | sed 's/ $//')"
-[ "$GOT_ORDER" = "$GATE_NAMES" ] || fail "cheap-gate: PASS lines '$GOT_ORDER' are not the nine checks in order '$GATE_NAMES'"
+[ "$GOT_ORDER" = "$GATE_NAMES" ] || fail "cheap-gate: PASS lines '$GOT_ORDER' are not the ten checks in order '$GATE_NAMES'"
 
 STUB_FAIL="instructions-drift check-core-budget" run sh "$GT/scripts/cheap-gate.sh"
-expect "cheap-gate two failures" 1 "cheap-gate: FAILED (2 of 9 checks failed: instructions-drift check-core-budget)"
+expect "cheap-gate two failures" 1 "cheap-gate: FAILED (2 of 10 checks failed: instructions-drift check-core-budget)"
 case "$OUT" in *"FAIL  instructions-drift"*"        boom from instructions-drift"*) ;; *) fail "cheap-gate: a failing check must print FAIL plus its indented output: $OUT" ;; esac
 case "$OUT" in *"FAIL  instructions-drift"*"PASS  check-contract-coverage"*) ;; *) fail "cheap-gate: a failing check must not stop the sweep: $OUT" ;; esac
 AFTER="$(cd "$GT" && find . -type f | sort | xargs cksum)"
 [ "$BEFORE" = "$AFTER" ] || fail "cheap-gate: the run changed files in the tree"
+
+# The tenth check with the REAL docs-facts.cjs (not a stub): a fact over the body limit must fail the gate on that
+# step, and a clean fact tree must pass it. Every other check stays a passing stub.
+GR="$WORK_DIR/gate-real-tree"
+mkdir -p "$GR"
+cp -R "$GT/." "$GR/"
+cp "$REPO_ROOT/.claude/stack/docs/tooling/docs-facts.cjs" "$GR/.claude/stack/docs/tooling/docs-facts.cjs"
+cp "$REPO_ROOT/.claude/docs-facts.json" "$GR/.claude/docs-facts.json"
+mkdir -p "$GR/docs/x" "$GR/tests"
+printf '### T-1 \342\200\224 A fact\n- **kind:** info\n\nA short body.\n' > "$GR/docs/x/a.md"
+(cd "$GR" && node .claude/stack/docs/tooling/docs-facts.cjs init >/dev/null 2>&1) || fail "cheap-gate: could not init the scratch facts tree"
+STUB_FAIL="" run sh "$GR/scripts/cheap-gate.sh"
+expect "cheap-gate real facts clean" 0 "PASS  docs-facts-check"
+[ "$(printf '%s\n' "$OUT" | tail -1)" = "cheap-gate: OK (10/10 checks passed)" ] || fail "cheap-gate: a clean facts tree must end 10/10: $OUT"
+LONG_BODY="$(head -c 1200 /dev/zero | tr '\0' a)"
+printf '### T-1 \342\200\224 A fact\n- **kind:** info\n\n%s\n' "$LONG_BODY" > "$GR/docs/x/a.md"
+STUB_FAIL="" run sh "$GR/scripts/cheap-gate.sh"
+expect "cheap-gate real facts over the limit" 1 "cheap-gate: FAILED (1 of 10 checks failed: docs-facts-check)"
+case "$OUT" in *"FAIL  docs-facts-check"*"over the limit"*) ;; *) fail "cheap-gate: an over-limit fact must fail the docs-facts-check step with its message: $OUT" ;; esac
 
 # ===========================================================================
 # Part B - check-merge-gate-legs.cjs

@@ -32,7 +32,7 @@ Defaults and the four config keys are in `palette.md#project-config`. An empty p
 
 ## Mockup helpers
 
-* **Palette impact estimate:** `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json]` reads every `*.html` of a mockup folder, takes the elements tagged `data-ds="DS-<NAME>@<version>"` (plus `data-ds-change="..."` for what the mockup changes of an existing element) and reports reused, extended, new and untagged elements. It reads the palette the way the linkage check does.
+* **Palette impact estimate:** `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged]` reads every `*.html` of a mockup folder, takes the elements tagged `data-ds="DS-<NAME>@<version>"` (plus `data-ds-change="..."` for what the mockup changes of an existing element) and reports reused, extended, new and untagged elements. By default an untagged element is a finding (`UNTAGGED <file>:<line> <element>`, no report, exit 1); `--allow-untagged` keeps it a report entry (exit 0). It reads the palette the way the linkage check does.
 * **Pseudo-locale toggle:** copy `.claude/stack/ui/tooling/ui-pseudo-locale.js` into the mockup folder and include it with `<script src="ui-pseudo-locale.js"></script>`. A button makes every visible string 40% longer with diacritics and restores it on the second click; it works from `file://` and inside a Claude artifact, where the file is published alongside the page through the `Artifact` tool's `files`.
 
 ## The Translator role

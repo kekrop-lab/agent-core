@@ -84,10 +84,10 @@ Why this format was adopted: `docs/process/project-params.md` (PROC-PARAMS-2).
   `sh scripts/cheap-gate.sh`. One line per check, in order: the drift guard (the SOURCE copy,
   `tooling/instructions-drift.sh`; agent-core's own `.claude/` is pinned to the last tag between
   releases), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`,
-  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`, `check-ci-proven-tests`. It runs all of them even after a failure and
+  `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`, `check-ci-proven-tests`, `docs-facts-check` (`node .claude/stack/docs/tooling/docs-facts.cjs check`: fact size limits, staleness, `req` coverage). It runs all of them even after a failure and
   exits non-zero if any failed; no test suites (they stay in the MR pipeline). Clean-success signature
-  (last line): `cheap-gate: OK (9/9 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
-  failed checks. About 5 s locally, no runner time. CI: the `instructions-drift`
+  (last line): `cheap-gate: OK (10/10 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
+  failed checks. About 1 min locally (Windows, measured #1066), no runner time. CI: the `instructions-drift`
   job runs the vendored copy on every MR pipeline (see `scripts/registry/ci-job-facts.json` for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
   (`workflow.md#merge-gate`).

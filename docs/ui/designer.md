@@ -106,9 +106,9 @@ The flow of UI-DSG-13 then runs in this sequence:
 
 ### UI-DSG-14 — The repository keeps the mockup, the screenshots of the approved state and the palette impact estimate
 - **kind:** info
-- **depends:** UI-MCK-1, UI-EST-1, UI-DSG-13
+- **depends:** UI-MCK-1, UI-EST-1, UI-EST-9, UI-DSG-13
 
-When the design Task is closed, the design directory holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup. The repository files are the record; the approval viewer is not.
+When the design Task is closed, the design directory holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup, produced without `--allow-untagged`, so it carries no `UNTAGGED` entry (UI-EST-9). The repository files are the record; the approval viewer is not.
 
 ### UI-DSG-15 — The Architect cuts the implementation Tasks from the estimate
 - **kind:** info
@@ -227,9 +227,9 @@ It checks that every colour, size, spacing and font in a style is a design token
 
 ### UI-DSG-26 — The checklist checks the element tags, the estimate, the screen coverage and the version linkage
 - **kind:** req
-- **depends:** UI-MCK-5, UI-EST-1, UI-DSG-14, UI-LNK-2, UI-LNK-27, UI-WEB-53, UI-WEB-61, UI-DSG-24
+- **depends:** UI-MCK-5, UI-EST-1, UI-EST-9, UI-DSG-14, UI-LNK-2, UI-LNK-27, UI-WEB-53, UI-WEB-61, UI-DSG-24
 
-The Reviewer checks that every mockup element that is an instance of a palette element carries `data-ds` (UI-MCK-5), and that the output of `ui-estimate.cjs` (UI-EST-1) for the mockup is committed in the design directory (UI-DSG-14) and is current: it was produced from the mockup as it stands in the diff.
+The Reviewer checks that every mockup element that is an instance of a palette element carries `data-ds` (UI-MCK-5), and that the output of `ui-estimate.cjs` (UI-EST-1) for the mockup is committed in the design directory (UI-DSG-14) and is current: it was produced from the mockup as it stands in the diff, `UNTAGGED`-free (UI-EST-9).
 It checks that the mockup covers every screen fact the Task names, and that each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`, UI-LNK-2) in the merge request.
 The review accepts the `DEBT` lines (UI-LNK-27) that a version bump introduces: a component still declaring the older version is the expected catch-up work of a later Task, and the design merge request carries no code for it. It also accepts the `DEBT-MISMATCH` (UI-WEB-53) and `DEBT-MISSING-STORY` (UI-WEB-61) lines of the merge request's runs. Any other line of the check (`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`) is a finding.
 

@@ -7,7 +7,7 @@ How a screen goes from requirements to implementation Tasks, and what the Archit
 
 1. The screen's functional requirements are recorded as `docs/` facts by the Tech-Writer, like any feature. Where `stack/requirements` is selected, the Analyst writes them as `draft` in a `requirements` Task instead.
 2. A Task of kind `design` goes to the Designer, who draws the mockup and the new or changed palette elements against those facts (where `stack/requirements` is selected, against those draft requirements) and iterates with the user through the merge request and the artifact.
-3. Approval is the closing of the design Task. The design directory then holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup.
+3. Approval is the closing of the design Task. The design directory then holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup, produced without `--allow-untagged`.
 4. Only then are the implementation Tasks cut (where `stack/requirements` is selected, after the owner's approval is recorded on the Issue and a `requirements` Task sets `approved`).
 
 A feature is always an Issue; the design Task is one of its Tasks. A purely visual change of an existing element (restyling only; no change of states, events, text slots or screen behaviour) needs no facts and no implementation Tasks: it is a design Task alone.
@@ -39,7 +39,7 @@ The Designer cuts nothing. A layout the mockup does not show is a question to th
 <!-- id: mockup -->
 ## 4. The Designer's tools and config (Designer)
 
-* Palette impact estimate: `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json]`. Pseudo-locale toggle: copy `.claude/stack/ui/tooling/ui-pseudo-locale.js` into the mockup folder and include it with `<script src="ui-pseudo-locale.js"></script>`. Linkage check: `node .claude/stack/ui/tooling/ui-linkage.cjs check`.
+* Palette impact estimate: `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged]`. Pseudo-locale toggle: copy `.claude/stack/ui/tooling/ui-pseudo-locale.js` into the mockup folder and include it with `<script src="ui-pseudo-locale.js"></script>`. Linkage check: `node .claude/stack/ui/tooling/ui-linkage.cjs check`.
 * The write boundary reads `.claude/ui-design.json`, every key optional; an absent file means the defaults. The palette directory is read from `.claude/ui-linkage.json` and is writable too.
 
 | key | type | default | meaning |
@@ -60,7 +60,7 @@ The checklist below is the whole review of a `kind::design` merge request; it ad
 4. **Tokens.** Every colour, size, spacing and font in a style is a design token; a raw value is a failed item.
 5. **Accessibility.** Check each accessibility rule in every state of the state matrix, not in one state or one palette only: contrast meets WCAG AA in every state and in each palette of the project; every interactive element can be reached and used with the keyboard alone, in a logical order; focus is visible in every state that can take it. A rule that fails in any state or palette is a failed item. The bar the rules come from is `accessibility.md#wcag-aa`.
 6. **Element tags.** Every mockup element that is an instance of a palette element carries `data-ds`.
-7. **Estimate.** The output of `ui-estimate.cjs` for the mockup is committed in the design directory and is current: it was produced from the mockup as it stands in the diff.
+7. **Estimate.** The output of `ui-estimate.cjs` for the mockup is committed in the design directory and is current: it was produced from the mockup as it stands in the diff, without `--allow-untagged`, so it carries no `UNTAGGED` entry.
 8. **Screen coverage.** The mockup covers every screen fact the Task names.
 9. **Version linkage.** Each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`) in the merge request. The review accepts the `DEBT` lines that a bump introduces (a component still declaring the older version is the catch-up work of a later Task) and likewise the `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines that the screenshot and accessibility runs of the merge request print for those components, counting none of them as a failed item; any other line of the check (`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`) is a failed item.
 10. **Baselines.** A baseline screenshot changes only in the design Task, and the changed files are the ones the CI job published as its job artifact, not a screenshot rendered on the Designer's machine. A baseline changed in a Task of another kind, or differing from the artifact, is a failed item.

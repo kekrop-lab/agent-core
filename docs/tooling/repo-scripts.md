@@ -1,8 +1,8 @@
-### SCR-1 — `scripts/cheap-gate.sh` runs the nine light CI checks in one command and prints one verdict line
+### SCR-1 — `scripts/cheap-gate.sh` runs ten light checks in one command and prints one verdict line
 - **kind:** req
 
-Agent-facing, run by an implementer before every commit; it writes nothing and needs no token or network. It runs, in order, `instructions-drift` (source copy), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage` and `check-ci-proven-tests`, each printing `PASS <name>` or `FAIL <name>` followed by the indented output of the failure. A failing check never stops the sweep.
-Exit 0 and the last line `cheap-gate: OK (9/9 checks passed)`, or exit 1 and `cheap-gate: FAILED (<n> of 9 checks failed: <names>)`. No test suite runs here, and `check-core-reads`, `check-default-output-paths` and `check-tests-wired` are not part of it (they run only in their own CI jobs).
+Agent-facing, run by an implementer before every commit; it writes nothing and needs no token or network. It runs, in order, `instructions-drift` (source copy), `check-task-numbers`, `check-ci-params-drift`, `check-script-api-facts-drift`, `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`, `check-ci-proven-tests` and `node .claude/stack/docs/tooling/docs-facts.cjs check` (fact size limits, staleness and `req` coverage; it fails the gate when it fails), each printing `PASS <name>` or `FAIL <name>` followed by the indented output of the failure. A failing check never stops the sweep.
+Exit 0 and the last line `cheap-gate: OK (10/10 checks passed)`, or exit 1 and `cheap-gate: FAILED (<n> of 10 checks failed: <names>)`. No test suite runs here, and `check-core-reads`, `check-default-output-paths` and `check-tests-wired` are not part of it (they run only in their own CI jobs).
 
 ### SCR-2 — `scripts/check-core-budget.cjs` fails when a core or a tool text outgrows its character budget
 - **kind:** req

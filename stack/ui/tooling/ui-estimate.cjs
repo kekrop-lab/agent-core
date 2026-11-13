@@ -11,9 +11,10 @@
 // judgement of the mockup's quality (UI-EST-13), execution of the mockup, and any write.
 //
 // Node core only (no third-party dependency), no build step; reads only the working tree.
-//   node ui-estimate.cjs <mockup> [--json] [--root <dir>]
-// Exit: 0 the report was printed; 1 findings (MALFORMED / EMPTY / BADTAG / STALE lines, no report);
-// 2 usage error.
+//   node ui-estimate.cjs <mockup> [--json] [--allow-untagged] [--root <dir>]
+// Exit: 0 the report was printed; 1 findings (MALFORMED / EMPTY / BADTAG / STALE lines and, unless
+// --allow-untagged is given, UNTAGGED lines; no report); 2 usage error. --allow-untagged keeps the
+// untagged elements as entries of the report (exit 0) instead of findings.
 //
 // The HTML reader is a tokenizer written after the HTML tokenization rules, not a regex over the file,
 // because a tag must be neither hidden nor faked: markup inside a comment, a raw-text element, an
@@ -548,7 +549,7 @@ function splitChanges(value) {
   return value.split('|').map((c) => c.trim()).filter((c) => c !== '');
 }
 
-function estimate(root, mockupArg) {
+function estimate(root, mockupArg, allowUntagged) {
   const palette = linkage.readPalette(root);
   const abs = path.resolve(root, mockupArg);
   let isDir = false;
@@ -582,6 +583,8 @@ function estimate(root, mockupArg) {
       if (el && t.change !== null) for (const c of splitChanges(t.change)) e.changes.add(c);
     }
   }
+  // by default an untagged element is a finding like BADTAG / STALE (UI-EST-9); --allow-untagged keeps it a report entry
+  if (!allowUntagged) for (const u of untagged) findings.push(`UNTAGGED ${u.file}:${u.line} ${u.element}`);
   const unique = [...new Set(findings)].sort(cmp);
   if (unique.length > 0) return { findings: unique };
 
@@ -616,6 +619,7 @@ function jsonForm(r) {
 function parseArgs(argv) {
   let root = process.cwd();
   let json = false;
+  let allowUntagged = false;
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -624,6 +628,8 @@ function parseArgs(argv) {
       root = path.resolve(argv[++i]);
     } else if (a === '--json') {
       json = true;
+    } else if (a === '--allow-untagged') {
+      allowUntagged = true;
     } else if (a.startsWith('-')) {
       throw new UsageError(`unknown option ${a}`);
     } else {
@@ -632,13 +638,13 @@ function parseArgs(argv) {
   }
   if (positional.length === 0) throw new UsageError('missing <mockup> folder');
   if (positional.length > 1) throw new UsageError(`unexpected argument ${JSON.stringify(positional[1])}`);
-  return { mockup: positional[0], root, json };
+  return { mockup: positional[0], root, json, allowUntagged };
 }
 
 function main() {
   try {
-    const { mockup, root, json } = parseArgs(process.argv.slice(2));
-    const r = estimate(root, mockup);
+    const { mockup, root, json, allowUntagged } = parseArgs(process.argv.slice(2));
+    const r = estimate(root, mockup, allowUntagged);
     if (r.findings) {
       process.stdout.write(r.findings.join('\n') + '\n');
       process.exitCode = 1;

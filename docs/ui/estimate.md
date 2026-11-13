@@ -1,9 +1,9 @@
 ### UI-EST-1 — `ui-estimate.cjs` reads one mockup and reports its palette impact
 - **kind:** req
-- **depends:** UI-LAY-3, UI-MCK-1, UI-EST-2, UI-EST-3, UI-EST-5, UI-EST-10, UI-EST-11
+- **depends:** UI-LAY-3, UI-MCK-1, UI-EST-2, UI-EST-3, UI-EST-5, UI-EST-9, UI-EST-10, UI-EST-11
 
-The layer ships the script at `.claude/stack/ui/tooling/ui-estimate.cjs`, run as `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--root <dir>]`. `<mockup>` is the mockup folder, resolved against `--root` (default: the current directory). Without `--json` the output is the text form of UI-EST-10, with it the JSON form of UI-EST-11.
-Like the linkage script it is a Node-core-only `.cjs` that reads only the working tree. Exit 0: the report was printed, whatever the groups hold. Exit 1: findings (UI-EST-2, UI-EST-3, UI-EST-5). Exit 2: usage error (an unknown option, a missing or extra `<mockup>`, a `<mockup>` that is not a directory, or a bad linkage config).
+The layer ships the script at `.claude/stack/ui/tooling/ui-estimate.cjs`, run as `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged] [--root <dir>]`. `<mockup>` is the mockup folder, resolved against `--root` (default: the current directory). Without `--json` the output is the text form of UI-EST-10, with it the JSON form of UI-EST-11.
+Like the linkage script it is a Node-core-only `.cjs` that reads only the working tree. Exit 0: the report was printed, with no untagged element or with `--allow-untagged` (UI-EST-9). Exit 1: findings (UI-EST-2, UI-EST-3, UI-EST-5, and by default an untagged element, UI-EST-9). Exit 2: usage error (an unknown option, a missing or extra `<mockup>`, a `<mockup>` that is not a directory, or a bad linkage config); the usage line names `--allow-untagged`.
 
 ### UI-EST-2 — The palette is read in the element spec format, from the linkage config's palette directory
 - **kind:** req
@@ -55,23 +55,23 @@ The group `new` holds each tagged ID with no element in the palette. Its entry c
 
 ### UI-EST-9 — An interactive or structural element outside every tagged element is untagged
 - **kind:** req
-- **depends:** UI-EST-4, UI-MCK-5, UI-EST-15, UI-EST-17, UI-EST-19, UI-EST-20
+- **depends:** UI-EST-4, UI-EST-5, UI-EST-10, UI-EST-11, UI-MCK-5, UI-EST-15, UI-EST-17, UI-EST-19, UI-EST-20
 
 The candidates are the HTML elements `a`, `button`, `input` (except `type="hidden"`), `select`, `textarea`, `img`, `table`, `dialog`, `nav`, `form`, `ul` and `ol`. A candidate that has no `data-ds` itself and lies inside no tagged element (between its start and end tag, as UI-EST-19 and UI-EST-20 decide) is untagged.
-An element of `svg` or `math` content is never a candidate, an `a` included (UI-EST-15), while HTML inside an integration point is (UI-EST-17). Layout containers such as `div` and `section` are never candidates. An untagged element is a finding of the report, not an error: it never changes the exit code.
+An element of `svg` or `math` content is never a candidate, an `a` included (UI-EST-15), while HTML inside an integration point is (UI-EST-17). Layout containers such as `div` and `section` are never candidates. By default an untagged element is a finding: it is printed as `UNTAGGED <file>:<line> <element>`, sorted as in UI-EST-10, the estimate prints no report and the exit code is 1, as for UI-EST-5, also with `--json`. With `--allow-untagged` it is only an entry of the report (UI-EST-10, UI-EST-11) and the exit code stays 0.
 
 ### UI-EST-10 — The text form is one summary line followed by one line per entry
 - **kind:** req
 - **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9
 
-The first line is `ui-estimate: <R> reused, <E> extended, <N> new, <U> untagged`. Then come the entries of the groups in that order: `REUSED <ID>@<version> x<count>`, `EXTENDED <ID>@<version> x<count>: <change> | <change>`, `NEW <ID> x<count>` and `UNTAGGED <file>:<line> <element>`.
+With `--allow-untagged` (without it an untagged element is a finding and no report is printed, UI-EST-9), the first line is `ui-estimate: <R> reused, <E> extended, <N> new, <U> untagged`. Then come the entries of the groups in that order: `REUSED <ID>@<version> x<count>`, `EXTENDED <ID>@<version> x<count>: <change> | <change>`, `NEW <ID> x<count>` and `UNTAGGED <file>:<line> <element>`.
 Entries within a group are sorted by ID in byte order (untagged ones by file in byte order, then line ascending); changes are sorted in byte order. The element is the lowercase tag name.
 
 ### UI-EST-11 — The JSON form is one document with six fixed top-level keys
 - **kind:** req
 - **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9, UI-EST-1
 
-`--json` prints an object with `version` (the integer 1), `mockup` (the folder path relative to the root, `/` separators), and the four arrays `reused`, `extended`, `new` and `untagged`. An empty group is an empty array, never absent.
+With `--allow-untagged` (UI-EST-9), `--json` prints an object with `version` (the integer 1), `mockup` (the folder path relative to the root, `/` separators), and the four arrays `reused`, `extended`, `new` and `untagged`. An empty group is an empty array, never absent.
 The document is indented by 2 spaces, has object keys in byte order and ends with a single trailing newline, so equal inputs give identical bytes. Nothing but the document is printed.
 
 ### UI-EST-12 — Each JSON entry has a fixed shape per group

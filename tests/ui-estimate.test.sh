@@ -38,11 +38,12 @@ fail() { FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
 FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 
-# est <root> <args...>: runs the script with --root <root>; sets OUT (stdout) and RC
+# est <root> <args...>: runs the script with --root <root> and --allow-untagged (the report-only mode the
+# older cases were written for; the default strict mode is covered by est_strict); sets OUT (stdout) and RC
 est() {
   _root="$1"; shift
   RC=0
-  OUT="$(node "$EST" --root "$_root" "$@" 2>"$WORK_DIR/stderr")" || RC=$?
+  OUT="$(node "$EST" --root "$_root" --allow-untagged "$@" 2>"$WORK_DIR/stderr")" || RC=$?
 }
 
 # ---- A: the four groups in text form, one mockup ------------------------------------------
@@ -670,6 +671,51 @@ UNTAGGED m/B/y.html:1 a
 UNTAGGED m/a.html:1 a
 UNTAGGED m/z.html:1 a" "$OUT"
 assert_eq "UI-EST-13 the estimate writes nothing into the mockup" "a.html B/y.html z.html" "$(cd "$R/m" && find . -type f | sed 's|^\./||' | sort -f | tr '\n' ' ' | sed 's/ $//')"
+
+# ---- H: an untagged element is a finding by default, --allow-untagged keeps the report (UI-EST-9) ------
+# est_strict runs without --allow-untagged, i.e. the default mode
+est_strict() {
+  _root="$1"; shift
+  RC=0
+  OUT="$(node "$EST" --root "$_root" "$@" 2>"$WORK_DIR/stderr")" || RC=$?
+}
+json_untagged() { printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).untagged)))'; }
+R="$(new_root h-strict)"
+spec "$R" DS-BUTTON 1
+put "$R" bad/index.html '<button data-ds="DS-BUTTON@1">ok</button>
+<button>bare</button>'
+put "$R" good/index.html '<button data-ds="DS-BUTTON@1">ok</button>'
+
+est_strict "$R" bad
+assert_eq "UI-EST-1 UI-EST-9 default: an untagged button is a finding, exit 1" "1" "$RC"
+assert_eq "UI-EST-9 default: only the UNTAGGED line, no report" "UNTAGGED bad/index.html:2 button" "$OUT"
+est "$R" bad
+assert_eq "UI-EST-9 --allow-untagged: exit 0" "0" "$RC"
+assert_eq "UI-EST-9 UI-EST-10 --allow-untagged: the report carries the UNTAGGED entry" "ui-estimate: 1 reused, 0 extended, 0 new, 1 untagged
+REUSED DS-BUTTON@1 x1
+UNTAGGED bad/index.html:2 button" "$OUT"
+est_strict "$R" good
+assert_eq "UI-EST-9 default: a fully tagged mockup exits 0" "0" "$RC"
+assert_eq "UI-EST-10 default: a fully tagged mockup prints the report" "ui-estimate: 1 reused, 0 extended, 0 new, 0 untagged
+REUSED DS-BUTTON@1 x1" "$OUT"
+est "$R" good
+assert_eq "UI-EST-9 --allow-untagged: a fully tagged mockup exits 0" "0" "$RC"
+assert_eq "UI-EST-9 --allow-untagged: a fully tagged mockup prints the same report" "ui-estimate: 1 reused, 0 extended, 0 new, 0 untagged
+REUSED DS-BUTTON@1 x1" "$OUT"
+
+est_strict "$R" bad --json
+assert_eq "UI-EST-1 UI-EST-9 UI-EST-11 default --json: an untagged button is a finding, exit 1" "1" "$RC"
+assert_eq "UI-EST-9 UI-EST-11 default --json: findings are text lines, no JSON report" "UNTAGGED bad/index.html:2 button" "$OUT"
+est "$R" bad --json
+assert_eq "UI-EST-9 UI-EST-11 --allow-untagged --json: exit 0" "0" "$RC"
+assert_eq "UI-EST-9 UI-EST-11 --allow-untagged --json: the untagged array has the entry" '[{"element":"button","file":"bad/index.html","line":2}]' "$(json_untagged)"
+est_strict "$R" good --json
+assert_eq "UI-EST-9 UI-EST-11 default --json: a fully tagged mockup exits 0" "0" "$RC"
+assert_eq "UI-EST-11 default --json: a fully tagged mockup has an empty untagged array" '[]' "$(json_untagged)"
+est "$R" good --json
+assert_eq "UI-EST-9 UI-EST-11 --allow-untagged --json: a fully tagged mockup exits 0" "0" "$RC"
+est_strict "$R" bad --nope --allow-untagged
+assert_eq "UI-EST-1 an unknown option still exits 2 next to --allow-untagged" "2" "$RC"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2

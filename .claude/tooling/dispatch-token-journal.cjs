@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.31.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.31.1 — do not edit here; open a task in agent-core
 /*
  * dispatch-token-journal — the ONE implementation of the durable local
  * dispatch-token-journal format (Task #539, Issue #537's SETTLED design).
