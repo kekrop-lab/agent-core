@@ -19,6 +19,12 @@ const INSTALL_HINT = 'install it as the README of the layer describes: npm insta
 // options repeat it for the engine's own animations.
 const DETERMINISM_CSS = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}';
 
+// The longest settle() waits for the images a stylesheet draws (mask-image, -webkit-mask-image, background-image). A file served
+// by the local server or read from disk loads in well under a second; 5 s leaves room for a slow CI runner and a large icon set
+// yet stays far below the per-test timeout, so a url() whose server never answers costs a few seconds, not the run. On expiry
+// the wait ends like a failed image: the capture goes ahead without it.
+const CSS_IMAGE_WAIT_MS = 5000;
+
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
@@ -79,13 +85,63 @@ const HIDE_TOGGLE_CSS = '[data-pseudo-skip]{display:none!important}';
 async function settle(page, options) {
   const hide = options && options.hideToggle ? HIDE_TOGGLE_CSS : '';
   await page.addStyleTag({ content: DETERMINISM_CSS + hide });
-  await page.evaluate(async () => {
+  await page.evaluate(async (ceilingMs) => {
     await document.fonts.ready;
     await Promise.all(Array.from(document.images).map((img) => (img.complete ? null : new Promise((resolve) => {
       img.addEventListener('load', resolve);
       img.addEventListener('error', resolve);
     }))));
-  });
+    // Images a stylesheet draws: the computed mask-image, -webkit-mask-image and background-image of every rendered element and of its
+    // ::before and ::after, every url() of a list. An element that is not rendered (display none, itself or in an ancestor) and a
+    // pseudo-element without a box (display none, content none/normal) paint nothing and are skipped. Out of scope: the string form
+    // of image-set() (no url()) and elements inside shadow roots (querySelectorAll does not pierce them, as for document.images).
+    // Mask images are fetched in CORS mode, so the probe asks the same way (crossOrigin) to land on the entry the page paints
+    // from, not on a second no-cors one; a failed load resolves like a failed <img> and a data: URL needs no wait.
+    const URL_RE = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)'"\s]*))\s*\)/g;
+    const pending = new Map();
+    const collect = (style, cors) => {
+      for (const prop of cors ? ['mask-image', '-webkit-mask-image'] : ['background-image']) {
+        const value = style.getPropertyValue(prop);
+        if (!value || value === 'none') continue;
+        for (const m of value.matchAll(URL_RE)) {
+          const url = (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]).replace(/\\(.)/g, '$1');
+          if (url === '' || url.startsWith('data:') || url.startsWith('#')) continue;
+          pending.set(`${cors ? 'cors' : 'plain'} ${url}`, { url, cors });
+        }
+      }
+    };
+    // Not rendered = computed display:none on the element or an ancestor. Never judged by the box (checkVisibility(),
+    // getClientRects()): display:contents has no box of its own yet its ::before/::after and descendants are painted.
+    const hiddenCache = new Map();
+    const hidden = (el) => {
+      if (el === null) return false;
+      if (!hiddenCache.has(el)) hiddenCache.set(el, getComputedStyle(el).display === 'none' || hidden(el.parentElement));
+      return hiddenCache.get(el);
+    };
+    for (const el of Array.from(document.querySelectorAll('*'))) {
+      if (hidden(el)) continue;
+      for (const pseudo of [null, '::before', '::after']) {
+        const style = getComputedStyle(el, pseudo);
+        if (style.display === 'none') continue;
+        if (pseudo !== null && (style.content === 'none' || style.content === 'normal')) continue;
+        collect(style, true);
+        collect(style, false);
+      }
+    }
+    const probes = Array.from(pending.values()).map(({ url, cors }) => new Promise((resolve) => {
+      const probe = new Image();
+      if (cors) probe.crossOrigin = 'anonymous';
+      probe.addEventListener('load', resolve);
+      probe.addEventListener('error', resolve);
+      probe.src = url;
+    }));
+    // A response that never ends must not hang the capture: the wait is raced against the ceiling.
+    let timer = null;
+    await Promise.race([Promise.all(probes), new Promise((resolve) => { timer = setTimeout(resolve, ceilingMs); })]);
+    clearTimeout(timer);
+    // One frame so the loaded images are painted before the capture.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }, CSS_IMAGE_WAIT_MS);
 }
 
 // The first element in document order whose `attribute` value is <id> or <id>@<version>, or null. The
@@ -131,4 +187,4 @@ function serveStatic(dir) {
   });
 }
 
-module.exports = { BrowserError, launch, newContext, settle, findRoot, shootRoot, serveStatic };
+module.exports = { CSS_IMAGE_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, shootRoot, serveStatic };

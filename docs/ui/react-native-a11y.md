@@ -40,10 +40,10 @@ A state is checked whether or not it has a baseline. The Designer's samples are 
 
 ### UI-RNA-6 — The job `ui-react-native-a11y` runs on merge request pipelines and `ui-react-native-a11y-release` on the release checkpoints, both blocking
 - **kind:** req
-- **depends:** UI-RNA-5, UI-WA-3, UI-RN-21, UI-RN-25, UI-RN-26, UI-RN-28
+- **depends:** UI-RNA-5, UI-RNA-11, UI-WA-3, UI-RN-21, UI-RN-25, UI-RN-26, UI-RN-28
 
 `.claude/stack/ui-react-native/ci/ui-rn-a11y.yml` defines `ui-react-native-a11y`, with a `rules:` entry for merge-request-event pipelines only, and `ui-react-native-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; the first is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-RN-26).
-Both run `.claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh`, with the mode `mr` (`select --target` with the merge request's target branch) or `full` (`select --full`), as UI-RN-21 says. Each job extends the hook `.<job>-project` (UI-RN-28).
+Both run `.claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh`, with the mode `mr` (`select --target` with the merge request's target branch) or `full` (`select --full`), as UI-RN-21 says. Only the release job passes `--release` to `scan` (UI-RNA-11). Each job extends the hook `.<job>-project` (UI-RN-28).
 
 ### UI-RNA-7 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req
@@ -75,10 +75,10 @@ A version mismatch or an unreadable image tag fails the job with the same lines 
 
 ### UI-RNA-11 — Findings are printed one per line, sorted in byte order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-RNA-4, UI-RNA-5, UI-RNA-13, UI-RNA-14, UI-WA-7, UI-RN-20
+- **depends:** UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-WA-7, UI-WA-46, UI-RN-20, UI-WEB-61
 
-The command is `node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>]` (default `storybook-static`), the file being the element list of `select`. The finding lines are those of UI-WA-7 with the same fields: `AXE <component> <ID> <state> <rule-id> <target>`, the three `KEYBOARD-` lines, and `MISSING-STORY` and `NO-ROOT` as UI-RN-20 prints them.
-All lines are sorted by line text in byte order. With none, the output is `ui-rn-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0. `scan` and `self-test` have no option and read no variable that skips a check or substitutes a stub browser.
+The command is `node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>]` (default `storybook-static`), the file being the element list of `select`. The finding lines are those of UI-WA-7 with the same fields: `AXE <component> <ID> <state> <rule-id> <target>`, the three `KEYBOARD-` lines, and `MISSING-STORY` and `NO-ROOT` as UI-RN-20 prints them, and the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61 in a run without `--release`. `scan` takes `[--release]`, which only `ui-react-native-a11y-release` passes (UI-RNA-6) and which `self-test` and `check-routes` refuse with exit 2 (UI-WA-46).
+All lines are sorted by line text in byte order. With none, or with only `DEBT-MISSING-STORY` lines, the output is `ui-rn-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0. `scan` and `self-test` have no option and read no variable that skips a check or substitutes a stub browser.
 
 ### UI-RNA-12 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
 - **kind:** req

@@ -6,7 +6,7 @@
 // are described); this file passes the web layer's profile: its config, the attribute `data-ds` that tags a root
 // element, the two body attributes of a story and the variable UI_WEB_APP_URL.
 //
-//   node ui-web-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--root <dir>]
+//   node ui-web-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--release] [--root <dir>]
 //   node ui-web-a11y.cjs self-test
 //
 // No option and no variable skips a check or substitutes a browser: `runScan` takes its browser driver as a

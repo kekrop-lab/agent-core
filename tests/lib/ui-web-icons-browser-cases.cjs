@@ -1,0 +1,71 @@
+// tests/lib/ui-web-icons-browser-cases.cjs — the cases of tests/ui-web-icons-browser.test.sh (facts UI-WEB-54, UI-WEB-56,
+// UI-MCK-8): a sample page that links the generated copy of a stylesheet (`<name>.inline.css`, built by
+// ui-web-icons.cjs) and is rendered from file:// by the real ui-web-shot.cjs shows the icon pixels. The icon is a
+// CSS mask over a red square: its left half is opaque, its right half empty, so a mask that did not load would show
+// a red right half (and a copy that kept the file URL would lose the mask from file://).
+//
+// CI-only: it needs Playwright and its Chromium (the job tests-playwright installs them). Without them it prints a SKIP
+// line and exits 0, unless UI_WEB_A11Y_REQUIRE_BROWSER=1 (set by that job for its browser tests), where their absence is a
+// failure. Node core only apart from Playwright.
+
+'use strict';
+
+const path = require('path');
+const fs = require('fs');
+const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+
+const REPO = path.resolve(__dirname, '..', '..');
+const ICONS = path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-icons.cjs');
+const SHOT = path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-shot.cjs');
+const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
+
+function available(name) {
+  for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
+    try { return attempt(); } catch (_) { /* try the next */ }
+  }
+  return null;
+}
+
+// The pixel [r, g, b] of an 8-bit RGB or RGBA image, the two formats Chromium writes.
+function pixel(img, x, y) {
+  const channels = img.colorType === 6 ? 4 : 3;
+  if (img.bitDepth !== 8 || (img.colorType !== 2 && img.colorType !== 6)) throw new Error(`unexpected PNG format: colorType ${img.colorType}, bitDepth ${img.bitDepth}`);
+  const row = img.rows[y];
+  return [row[x * channels], row[x * channels + 1], row[x * channels + 2]];
+}
+
+async function main() {
+  const playwright = available('playwright');
+  let launchable = false;
+  if (playwright !== null) {
+    try { await (await playwright.chromium.launch({ headless: true })).close(); launchable = true; } catch (_) { /* no browser */ }
+  }
+  if (!launchable) {
+    if (process.env.UI_WEB_A11Y_REQUIRE_BROWSER === '1') {
+      process.stderr.write('FAIL [UI-MCK-8 the CI job has Playwright and its browser]: the browser cannot start\n');
+      process.exit(1);
+    }
+    process.stdout.write('SKIP: ui-web-icons browser cases need Playwright and its Chromium (CI-only: the tests-playwright job)\n');
+    return;
+  }
+
+  const root = tmp('ui-web-icons-browser');
+  put(root, 'design/style/icons/half.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="2" height="4"/></svg>');
+  put(root, 'design/style/a.css', '* { margin: 0; }\nbody { background: #fff; }\n.icon { width: 40px; height: 40px; background: #f00; mask-image: url("icons/half.svg"); mask-size: 100% 100%; mask-repeat: no-repeat; }\n');
+  const built = run(ICONS, ['--root', root, 'build']);
+  eq('UI-WEB-55 the copy is built (exit)', 0, built.status);
+  put(root, 'design/samples/s.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="../style/a.inline.css"><div class="icon" data-ds="DS-ICON@1"></div>\n');
+
+  const out = path.join(root, 'out');
+  const shot = run(SHOT, ['--root', root, path.join(root, 'design/samples/s.html'), '--out', out], { cwd: REPO });
+  eq('UI-WEB-21 the sample is rendered from file:// (exit)', 0, shot.status);
+  check('UI-WEB-21 the render wrote the PNG', fs.existsSync(path.join(out, 's.png')), shot.stderr);
+  if (fs.existsSync(path.join(out, 's.png'))) {
+    const img = png.decode(fs.readFileSync(path.join(out, 's.png')));
+    eq('UI-WEB-56 UI-MCK-8 the opaque half of the inlined mask shows the icon pixels (red)', '255,0,0', pixel(img, 10, 20).join(','));
+    eq('UI-WEB-56 UI-MCK-8 the empty half of the inlined mask shows the page behind it (white), so the mask is applied', '255,255,255', pixel(img, 30, 20).join(','));
+  }
+  finish('a sample that links the generated copy of a stylesheet and is rendered from file:// shows the icon pixels of its mask');
+}
+
+main();

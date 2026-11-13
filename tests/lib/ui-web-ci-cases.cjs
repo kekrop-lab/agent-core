@@ -40,14 +40,14 @@ const SD = table['Style Dictionary'];
 {
   const checks = (readme.match(/Selecting it makes (\w+) CI checks/) || [])[1];
   const named = /Selecting it makes[^\n]*\n/.exec(readme)[0].match(/`ui-[a-z-]+`/g).filter((n, i, a) => a.indexOf(n) === i && !/screenshots|a11y/.test(n));
-  eq('UI-WEB-23 the README counts the blocking checks it lists', 'four', checks);
-  eq('UI-WEB-23 the README lists four blocking checks', 4, named.length);
+  eq('UI-WEB-23 the README counts the blocking checks it lists', 'five', checks);
+  eq('UI-WEB-23 the README lists five blocking checks', 5, named.length);
   check('UI-WEB-7 UI-WEB-36 the README says what the first pipeline needs: tokens.css and .claude/ui-affected.json', /first pipeline is red until/.test(readme) && /ui-web-tokens\.cjs build/.test(readme) && /\.claude\/ui-affected\.json/.test(readme));
   check('UI-WEB-37 the README lists .storybook/ under globalBase', /globalBase[^\n]*\.storybook\//.test(readme));
 }
 
 // ---- UI-WEB-23: the fragments ---------------------------------------------------------------------------
-eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-web-tokens');
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));
@@ -63,12 +63,25 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-screenshots.
   eq('UI-WEB-23 the stylelint job installs the recorded stylelint into its own workspace', `npm install --no-save --no-audit --no-fund stylelint@${table.stylelint}`, sjob.script[0]);
   eq('UI-WEB-13 the stylelint job runs the runner', 'node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs', sjob.script[1]);
   eq('UI-WEB-23 the stylelint image is Node of the recorded version', `node:${table.Node}-alpine`, styl['.ui-web-stylelint-defaults'].image);
-  for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob]]) {
+  const icons = fragment('ui-web-icons');
+  eq('UI-WEB-59 UI-WEB-23 the icons fragment defines the job and its defaults', '.ui-web-icons-defaults ui-web-icons', Object.keys(icons).sort().join(' '));
+  const ijob = icons['ui-web-icons'];
+  eq('UI-WEB-59 UI-WEB-23 the icons job extends the defaults, then the project hook', '.ui-web-icons-defaults .ui-web-icons-project', ijob.extends.join(' '));
+  eq('UI-WEB-59 the icons job runs check, and nothing else: no install, no browser', 'node .claude/stack/ui-web/tooling/ui-web-icons.cjs check', ijob.script.join(' && '));
+  eq('UI-WEB-59 UI-WEB-23 the icons image is Node of the recorded version', `node:${table.Node}-alpine`, icons['.ui-web-icons-defaults'].image);
+  for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob], ['ui-web-icons', icons, ijob]]) {
     eq(`UI-WEB-23 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-WEB-23 ${name} is interruptible`, true, j.interruptible);
     check(`UI-WEB-23 ${name} runs on every pipeline: no rules, only/except or allow_failure`, !('rules' in j) && !('only' in j) && !('except' in j) && !('allow_failure' in j) && !('when' in j), Object.keys(j));
     check(`UI-WEB-23 ${name} defines no job but itself and its defaults`, Object.keys(doc).every((k) => k === name || k.startsWith('.')));
   }
+}
+
+// ---- UI-WEB-13: the generated style copies are not linted ----------------------------------------------------------
+{
+  const configModule = require(path.join(LAYER, 'tooling', 'stylelint.config.cjs'));
+  const config = configModule.build(fx.project({ layer: false }));
+  check('UI-WEB-13 UI-WEB-55 the shipped config ignores the generated *.inline.css copies, in the style directory and below', config.ignoreFiles.includes('**/*.inline.css'), config.ignoreFiles);
 }
 
 // ---- UI-WEB-33, UI-WEB-34, UI-WEB-35: the screenshot fragment --------------------------------------------------

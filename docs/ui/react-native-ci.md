@@ -36,10 +36,10 @@ Rendering is made deterministic and two images are equal as UI-WEB-28 defines it
 
 ### UI-RN-20 — A run compares each sample with its baseline and each state story with the same baseline, and prints one finding per line
 - **kind:** req
-- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-RN-21
+- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-RN-21
 
 `compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
-The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` line of UI-WEB-53, which the run without `--release` prints in place of a `MISMATCH` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -75,10 +75,10 @@ It publishes the `--out` directory as a job artifact whether the job passes or f
 
 ### UI-RN-26 — The job `ui-react-native-screenshots-release` runs the full react-native-web set on the release checkpoint pipelines, whether or not the emulator ran
 - **kind:** req
-- **depends:** UI-RN-20, UI-RN-25, UI-RN-30, UI-WEB-34, UI-WEB-53
+- **depends:** UI-RN-20, UI-RN-25, UI-RN-30, UI-WEB-34, UI-WEB-53, UI-WEB-61
 
 The same fragment defines `ui-react-native-screenshots-release`, running `select --full` and `compare --release` on the pipelines and with the artifact of UI-WEB-34, and never on a merge request or a task branch. Its run does not depend on the emulator job (UI-RN-30), so the release checkpoint always has the full set rendered by react-native-web.
-With `--release` a mismatch of a component declaring an older version of the element is a failing `MISMATCH`, never a `DEBT-MISMATCH` (UI-WEB-53); the emulator leg is unchanged and strict.
+With `--release` a mismatch or a missing story of a component declaring an older version of the element is a failing `MISMATCH` or `MISSING-STORY`, never a `DEBT-MISMATCH` (UI-WEB-53) or a `DEBT-MISSING-STORY` (UI-WEB-61); the emulator leg is unchanged and strict.
 A finding of this run is a defect of the release and is handled by the existing mechanism for a red release run.
 
 ### UI-RN-27 — The screenshot jobs run in one image, chosen by a variable whose default is the Playwright image of the recorded version

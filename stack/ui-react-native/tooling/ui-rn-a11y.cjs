@@ -7,7 +7,7 @@
 // `data-testid` (the form a testID takes in react-native-web, UI-RN-19) that tags a root element, the two body
 // attributes of a story and the variable UI_RN_APP_URL.
 //
-//   node ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--root <dir>]
+//   node ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--release] [--root <dir>]
 //   node ui-rn-a11y.cjs self-test
 //
 // No option and no variable skips a check or substitutes a browser: `runScan` takes its browser driver as a

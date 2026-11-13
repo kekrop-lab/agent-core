@@ -395,4 +395,34 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-WEB-53 --release belongs to compare: select refuses it', 2, shots(root, ['select', '--full', '--release']).status);
 }
 
+{
+  // UI-WEB-61 DEBT-MISSING-STORY: a component declaring an older version of the element (DS-BTN@1, current 2) with no story for a state
+  // is a non-failing DEBT-MISSING-STORY on a merge request run and an ordinary MISSING-STORY with --release
+  const root = compareProject({ 'btn--hover': null });
+  compare(root);
+  adoptBaselines(root);
+  fs.rmSync(path.join(root, 'result'), { recursive: true });
+  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+  const mr = compare(root);
+  const mrLines = out(mr).split('\n');
+  eq('UI-WEB-61 UI-WEB-62 a missing story of a component declaring an older version is exactly one DEBT-MISSING-STORY line', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2', mrLines.filter((l) => l.startsWith('DEBT-MISSING-STORY')).join('\n'));
+  eq('UI-WEB-61 the debt line is followed by the OK line and the run exits 0', true, mrLines.length === 2 && /^ui-rn-screenshots: OK \(\d+ images\)$/.test(mrLines[1]) && mr.status === 0);
+  const rel = compare(root, ['--release']);
+  eq('UI-WEB-61 UI-RN-26 with --release the same finding is a failing MISSING-STORY', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(rel));
+  eq('UI-WEB-61 UI-RN-26 with --release the run exits 1', 1, rel.status);
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
+  for (const args of [[], ['--release']]) {
+    const cur = compare(root, args);
+    eq(`UI-WEB-63 a missing story of a component at the current version is a failing MISSING-STORY (${args.join('') || 'merge request run'})`, 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(cur));
+    eq(`UI-WEB-63 the current-version missing story exits 1 (${args.join('') || 'merge request run'})`, 1, cur.status);
+  }
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@3\nexport const Btn = 1;\n');
+  eq('UI-WEB-63 a declaration DEBT does not cover (NEWER) keeps the missing story failing', 1, compare(root).status);
+  put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+  fx.storybook(root, { 'btn--hover': null, 'card--default': { color: null } });
+  const noRoot = compare(root);
+  eq('UI-WEB-63 NO-ROOT stays failing next to a debt line', true, out(noRoot).includes('NO-ROOT src/card/card.stories.tsx DS-CARD default') && noRoot.status === 1);
+}
+
 finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines; an emulator baseline selects nothing) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

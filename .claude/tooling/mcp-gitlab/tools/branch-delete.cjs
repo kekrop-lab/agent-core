@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
 /*
  * tools/branch-delete.cjs — deletes a branch by name (#257's own Scope
  * line). No naming-rule check here (unlike branch_create): deleting an

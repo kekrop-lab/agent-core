@@ -4,7 +4,7 @@
 // pass its profile to `bind`. Not a command: it is required. The specification of record is those fact sets; where
 // this file and that contract differ, the contract wins.
 //
-//   <script> scan --elements <file> --out <dir> [--storybook <dir>] [--routes <file>] [--root <dir>]
+//   <script> scan --elements <file> --out <dir> [--storybook <dir>] [--routes <file>] [--release] [--root <dir>]
 //   <script> check-routes --routes <file>
 //   <script> self-test
 //
@@ -13,7 +13,11 @@
 //            finding per line, sorted in byte order, and exits 1; with none it prints `<name>: OK (<N> states)`. --out
 //            receives the raw axe result of every state. --routes <file> turns route coverage on (UI-WA-39..41): the
 //            file holds the output of the consumer's routes command, and the findings ROUTE-NOT-COVERED and
-//            SCREEN-NO-ROUTE join the others. A run with no element and no screen opens no browser.
+//            SCREEN-NO-ROUTE join the others. A run with no element and no screen opens no browser. Without --release a
+//            MISSING-STORY of a component that declares the element at a plain-integer version below the current one is the
+//            non-failing `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` (UI-WA-46,
+//            UI-WEB-61); only the release jobs pass --release, which keeps it a failing MISSING-STORY (UI-WEB-34). NO-ROOT and
+//            the MISSING-STORY of a component at the current version stay failing (UI-WEB-63).
 // check-routes  reads the routes file and exits 1 with one message when it holds no route or a malformed line
 //            (UI-WA-42); the job runs it before it starts the application.
 // self-test  runs the same checks on a broken and a clean fixture and on sixteen screens and fails unless the findings are
@@ -556,7 +560,7 @@ async function runScan(p, o, createDriverFn) {
       for (const id of ids) {
         for (const state of palette.get(id).states) {
           for (const component of (map.elements[id] || { components: [] }).components) {
-            if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(`MISSING-STORY ${component} ${id} ${state.name}`);
+            if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
           }
         }
       }
@@ -590,10 +594,13 @@ async function runScan(p, o, createDriverFn) {
   return { lines: sortedUnique(findings), count };
 }
 
-// UI-WA-7: the findings, one per line, with exit 1; with none the single OK line.
+// UI-WA-7: the findings, one per line, with exit 1; with none the single OK line. UI-WA-46: debt lines are printed but are
+// no finding, so a run with only such lines prints them and then the OK line and exits 0.
 function renderScan(p, { lines, count }) {
-  if (lines.length > 0) return { text: lines.join('\n') + '\n', status: 1 };
-  return { text: `${p.name}: OK (${count} states)\n`, status: 0 };
+  const failing = lines.some((l) => !core.isDebtLine(l));
+  const head = lines.length > 0 ? lines.join('\n') + '\n' : '';
+  if (failing) return { text: head, status: 1 };
+  return { text: `${head}${p.name}: OK (${count} states)\n`, status: 0 };
 }
 
 function cmdCheckRoutes(o) {
@@ -704,7 +711,7 @@ async function cmdSelfTest(p) {
 const COMMANDS = ['scan', 'check-routes', 'self-test'];
 
 function parseArgs(argv) {
-  const o = { command: null, root: process.cwd(), elements: null, out: null, storybook: 'storybook-static', routes: null };
+  const o = { command: null, root: process.cwd(), elements: null, out: null, storybook: 'storybook-static', routes: null, release: false };
   const value = (i, name) => {
     if (i + 1 >= argv.length) throw new UsageError(`option ${name} needs a value`);
     return argv[i + 1];
@@ -716,12 +723,14 @@ function parseArgs(argv) {
     else if (a === '--out') o.out = value(i++, a);
     else if (a === '--storybook') o.storybook = value(i++, a);
     else if (a === '--routes') o.routes = value(i++, a);
+    else if (a === '--release') o.release = true;
     else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
     else if (o.command === null) o.command = a;
     else throw new UsageError(`unexpected argument ${JSON.stringify(a)}`);
   }
   if (!COMMANDS.includes(o.command)) throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: ${COMMANDS.join(', ')})`);
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  if (o.release && o.command !== 'scan') throw new UsageError('--release belongs to scan only');
   if (o.command === 'scan') {
     if (o.elements === null) throw new UsageError('scan needs --elements <file> (the output of select)');
     if (o.out === null) throw new UsageError('scan needs --out <dir>');

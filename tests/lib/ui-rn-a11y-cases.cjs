@@ -105,6 +105,13 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   eq('UI-RNA-6 the tag rule matches vX.Y.Z and no other tag', true, tagRe.test('v2.19.0') && !tagRe.test('v2.19.0-rc1') && !tagRe.test('2.19.0'));
   eq('UI-RNA-6 the merge-request job runs the shared body in its mr mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh mr', mr.script.join(' && '));
   eq('UI-RNA-6 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh full', rel.script.join(' && '));
+  {
+    const body = read('tooling/ui-rn-a11y-job.sh');
+    const full = body.split('\n  full)')[1].split(';;')[0];
+    const mrMode = body.split('\n  mr)')[1].split(';;')[0];
+    check('UI-RNA-11 UI-RNA-6 only the full mode (the release job) sets scan_args to --release', full.includes('scan_args="--release"') && mrMode.includes('scan_args=""') && !mrMode.includes('--release'));
+    check('UI-RNA-11 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
+  }
   eq('UI-RNA-8 both jobs take their image from the variable UI_RN_IMAGE', '$UI_RN_IMAGE', defaults.image);
   eq('UI-RNA-8 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_RN_IMAGE);
   check('UI-RNA-8 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
@@ -329,6 +336,8 @@ function loadOutcome(value) {
   eq('UI-RNA-12 an unknown option is a usage error', 2, cli(['scan', '--elements', 'elements.txt', '--out', 'o', '--stub']).status);
   eq('UI-RNA-12 scan without --elements is a usage error', 2, cli(['scan', '--out', 'o']).status);
   eq('UI-RNA-12 scan without --out is a usage error', 2, cli(['scan', '--elements', 'elements.txt']).status);
+  eq('UI-RNA-11 UI-WA-46 --release belongs to scan: self-test refuses it', 2, cli(['self-test', '--release']).status);
+  eq('UI-RNA-11 UI-WA-46 --release belongs to scan: check-routes refuses it', 2, cli(['check-routes', '--routes', 'r.txt', '--release']).status);
   eq('UI-RNA-12 self-test takes no option', 2, cli(['self-test', '--out', 'o']).status);
   const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'design/screenshots/a11y')]);
   eq('UI-RNA-12 an --out inside the baselines directory is exit 2', 2, inside.status);
@@ -391,7 +400,7 @@ function stubDriver(root, stories, screens, log) {
     };
   };
 }
-async function scan(root, elements, stories, screens, env, routesText) {
+async function scan(root, elements, stories, screens, env, routesText, release) {
   put(root, 'elements.txt', elements);
   const routes = routesText === undefined ? undefined : path.join(root, 'routes.txt');
   if (routes !== undefined) put(root, 'routes.txt', routesText);
@@ -399,7 +408,7 @@ async function scan(root, elements, stories, screens, env, routesText) {
   const saved = process.env.UI_RN_APP_URL;
   if (env && env.UI_RN_APP_URL !== undefined) process.env.UI_RN_APP_URL = env.UI_RN_APP_URL; else delete process.env.UI_RN_APP_URL;
   try {
-    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes }, stubDriver(root, stories, screens || {}, log));
+    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes, release: release === true }, stubDriver(root, stories, screens || {}, log));
     return { out, log };
   } catch (e) {
     return { error: e, log };
@@ -452,6 +461,32 @@ async function scan(root, elements, stories, screens, env, routesText) {
     const r2 = await scan(root2, 'DS-CARD\n', { 'card--default': null });
     eq('UI-RNA-11 a story without the tagged element is NO-ROOT <file> <ID> <state>, as UI-RN-20 prints it', 'NO-ROOT src/card/card.stories.tsx DS-CARD default', r2.out.lines.join('\n'));
     eq('UI-RNA-11 a story without a root counts no state', 0, r2.out.count);
+  }
+  {
+    // UI-RNA-11: a component declaring DS-BTN@1 while the element is at 2, with no story for a state
+    const root = fx.project();
+    fx.storybook(root, { 'btn--hover': null });
+    put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+    const mr = await scan(root, 'DS-BTN\n', { 'btn--default': {} });
+    eq('UI-RNA-11 UI-WEB-61 without --release the missing story is exactly one DEBT-MISSING-STORY line', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2', mr.out.lines.join('\n'));
+    eq('UI-RNA-11 a run with only debt lines prints them, then the OK line, and exits 0', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2\nui-rn-a11y: OK (1 states)\n', gate.renderScan(mr.out).text);
+    eq('UI-RNA-11 the debt run exits 0', 0, gate.renderScan(mr.out).status);
+    const rel = await scan(root, 'DS-BTN\n', { 'btn--default': {} }, undefined, undefined, undefined, true);
+    eq('UI-RNA-11 UI-WEB-34 with --release it is a failing MISSING-STORY', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', rel.out.lines.join('\n'));
+    eq('UI-RNA-11 with --release the run exits 1', 1, gate.renderScan(rel.out).status);
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
+    for (const release of [false, true]) {
+      const cur = await scan(root, 'DS-BTN\n', { 'btn--default': {} }, undefined, undefined, undefined, release);
+      eq(`UI-WEB-63 UI-RNA-11 a component at the current version keeps MISSING-STORY failing (release ${release})`, 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', cur.out.lines.join('\n'));
+      eq(`UI-WEB-63 the current-version missing story exits 1 (release ${release})`, 1, gate.renderScan(cur.out).status);
+    }
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@3\nexport const Btn = 1;\n');
+    eq('UI-WEB-63 a declaration DEBT does not cover (NEWER) keeps MISSING-STORY failing', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', (await scan(root, 'DS-BTN\n', { 'btn--default': {} })).out.lines.join('\n'));
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+    fx.storybook(root, { 'btn--hover': null, 'btn--default': { color: null } });
+    const noRoot = await scan(root, 'DS-BTN\n', { 'btn--default': null });
+    eq('UI-WEB-63 UI-RNA-11 NO-ROOT stays failing next to a debt line', 1, gate.renderScan(noRoot.out).status);
   }
   {
     const root = fx.project();
@@ -795,15 +830,15 @@ async function jobCases() {
     const root = jobProject();
     const r = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-RNA-6 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
-    eq('UI-RNA-6 the full mode runs the self-test and the scan', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-RNA-6 the full mode runs the self-test and the scan with --release (UI-RNA-11)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
   }
   // ---- UI-RNA-8: the Storybook build command is the consumer's variable, else the default of the screenshot jobs
   {
     const root = jobProject();
     const unset = job(root, 'full', { UI_RN_STORYBOOK_BUILD: '' });
-    eq('UI-RNA-8 an empty variable falls back to the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, SCAN].join('\n'), unset.calls.join('\n'));
+    eq('UI-RNA-8 an empty variable falls back to the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
     const own = job(root, 'full');
-    eq('UI-RNA-8 the consumer\'s value is run as written', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), own.calls.join('\n'));
+    eq('UI-RNA-8 the consumer\'s value is run as written', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
   }
   // ---- UI-RNA-10: the Playwright version preflight of the screenshot job runs first, in both modes
   {

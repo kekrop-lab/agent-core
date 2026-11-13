@@ -81,10 +81,10 @@ The closure is applied to every seed of every rule (an element style or spec inc
 
 ### UI-AFF-12 — A path under a declared global base forces a full run
 - **kind:** req
-- **depends:** UI-AFF-8, UI-AFF-9
+- **depends:** UI-AFF-8, UI-AFF-9, UI-AFF-23
 
 A changed path matching a `globalBase` entry (reset, fonts, base tokens, anything every element renders on) yields `full run`, with the reason naming the path and the entry.
-Which paths are the global base is the project's declaration alone; the script has no default for it. An empty `globalBase` means no path is a global base.
+Which paths are the global base is the project's declaration alone; the script has no default for it. An empty `globalBase` means no path is a global base. A changed generated style copy is judged as its source stylesheet (UI-AFF-23).
 
 ### UI-AFF-13 — A token path forces a full run, because the map does not say which elements use a token
 - **kind:** req
@@ -146,6 +146,13 @@ When `--root` is the repository root the list is unchanged.
 - **depends:** UI-AFF-9
 
 When several entries of one config key match a changed path, the `<entry>` named in the reason is the first of the matching entries in byte order. The same entry is named on every run for the same config, whatever order the entries are written in.
+
+### UI-AFF-23 — A changed generated style copy is judged as its source stylesheet
+- **kind:** req
+- **depends:** UI-AFF-10, UI-AFF-12, UI-AFF-14, UI-AFF-17, UI-WEB-55
+
+A changed path whose name ends in `.inline.css` (the generated copy of UI-WEB-55) is replaced, before the rules of UI-AFF-10 apply, by the same path with `.inline.css` replaced by `.css`. Every rule, `globalBase` (UI-AFF-12), `tokens`, `ignore` (UI-AFF-17) and an element's `styles` pointer (UI-AFF-14) included, therefore sees the original, and a regenerated copy triggers the same run its source does.
+A config entry is written against the original; an entry that matches only the copy path has no effect. A changed icon file is not a stylesheet and gets no special treatment: its regenerated copy is in the same change.
 
 ### UI-AFF-22 — A change to a tsconfig file that the linkage reads forces a full run
 - **kind:** req

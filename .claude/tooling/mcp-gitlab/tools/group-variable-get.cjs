@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
 /*
  * tools/group-variable-get.cjs — `group_variable_get`. Reads ONE group
  * CI/CD variable by key and environment scope, INCLUDING its value (the

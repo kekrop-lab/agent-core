@@ -45,3 +45,11 @@ An element with a `data-ds-change` that has at least one change is an extension 
 - **depends:** UI-MCK-6, UI-PAL-3, UI-EST-1
 
 A `data-ds-change` records what the Designer intends; the palette specs and their versions change only when the Designer edits the palette (UI-PAL-3). The estimate (UI-EST-1) is the reading of that intent, not a check that the palette was updated.
+
+### UI-MCK-8 — A mockup and a sample link the generated copies of the style layer, never the originals
+- **kind:** info
+- **depends:** UI-MCK-2, UI-MCK-3, UI-WEB-4, UI-WEB-21, UI-WEB-29, UI-WEB-55, UI-WEB-60
+
+Each stylesheet of the style layer a mockup or a sample uses is linked as its copy `<name>.inline.css` (UI-WEB-55), so the icons show when the page opens from `file://` with no server, and UI-MCK-2 holds. The copies are files the published pages reference, so the artifact publishes them with the rest (UI-MCK-3).
+The `styles` pointer of an element spec keeps naming the original stylesheet (UI-WEB-4), and the screenshot run (UI-WEB-21, UI-WEB-29) renders the samples as they link, icons included. Only the production application links the originals (UI-WEB-60).
+No script checks this fact; the Reviewer judges it.

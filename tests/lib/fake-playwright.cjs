@@ -39,6 +39,9 @@ async function withDocument(fn, arg) {
   };
   const hadDocument = 'document' in globalThis;
   const hadWindow = 'window' in globalThis;
+  // settle() also waits two animation frames after the CSS images; the stub has no stylesheet, so a frame is a timer tick.
+  const hadFrame = 'requestAnimationFrame' in globalThis;
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   globalThis.document = stub;
   globalThis.window = process.env.FAKE_PW_PSEUDO === '1' ? { pseudoLocale: { enable: () => log({ call: 'pseudo.enable' }) } } : {};
   try {
@@ -46,6 +49,7 @@ async function withDocument(fn, arg) {
   } finally {
     if (!hadDocument) delete globalThis.document;
     if (!hadWindow) delete globalThis.window;
+    if (!hadFrame) delete globalThis.requestAnimationFrame;
   }
 }
 

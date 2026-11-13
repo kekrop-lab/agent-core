@@ -169,7 +169,7 @@ eq('UI-WEB-40 a colour function is still rejected in a *.fonts.css file', 'funct
 eq('UI-WEB-12 UI-WEB-40 a raw variable is still rejected in a *.fonts.css file', 'disallowed-list', reject('color', 'var(--nope)', 'design/style/inter.fonts.css'));
 
 // UI-WEB-12: tokens.css itself is not judged; the conditions of at-rules are not declarations.
-eq('UI-WEB-12 tokens.css of the style directory is ignored', 1, config.ignoreFiles.length);
+eq('UI-WEB-12 UI-WEB-13 tokens.css of the style directory and the generated copies are ignored: two entries', 2, config.ignoreFiles.length);
 check('UI-WEB-12 the ignored file is <root>/design/style/tokens.css', config.ignoreFiles[0].endsWith('/design/style/tokens.css'), config.ignoreFiles);
 eq('UI-WEB-12 no rule judges an at-rule condition', undefined, config.rules['media-feature-name-value-allowed-list']);
 check('UI-WEB-13 the shipped config enables no rule of another family', Object.keys(config.rules).sort().join(' ') === 'color-named color-no-hex declaration-property-value-allowed-list declaration-property-value-disallowed-list function-disallowed-list', Object.keys(config.rules));
@@ -282,6 +282,9 @@ if (stylelint !== null) {
     eq('stylelint accepts @font-face descriptors in a *.fonts.css file', false, await lint('design/style/inter.fonts.css', '@font-face { font-family: "Inter"; font-weight: 400; src: url(fonts/inter.woff2) format("woff2"); font-display: swap; unicode-range: U+0000-00FF; }'));
     eq('stylelint rejects @font-face descriptors in an ordinary file', true, await lint('design/style/inter.css', '@font-face { font-family: "Inter"; src: url(a.woff2); }'));
     const t = await stylelint.lint({ files: [path.join(real, 'design/style/tokens.css')], configFile: path.join(real, 'stylelint.config.cjs') });
+    put(real, 'design/style/a.inline.css', '.a { color: #fff; }\n');
+    const inl = await stylelint.lint({ files: [path.join(real, 'design/style/a.inline.css')], configFile: path.join(real, 'stylelint.config.cjs') });
+    eq('UI-WEB-13 stylelint does not judge a generated *.inline.css copy', true, inl.results[0].ignored === true);
     eq('stylelint does not judge tokens.css', true, t.results[0].ignored === true);
     finish('the stylelint config rejects raw colours, sizes, bare numbers, undefined var() and non-token font-family, accepts tokens and keywords, and the runner picks the style and component files (also run through the real stylelint)');
   })();

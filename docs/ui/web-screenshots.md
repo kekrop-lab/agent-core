@@ -35,11 +35,18 @@ So a component equals the Designer's sample through the baseline. A state whose 
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-53
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62
 
 The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
-One exception, in a run without the flag `--release`: a `MISMATCH` of a component that declares an older version of the element is printed as the non-failing `DEBT-MISMATCH` line of UI-WEB-53.
+In a run without the flag `--release` two findings are printed as non-failing debt lines (UI-WEB-62).
+
+### UI-WEB-62 — In a run without `--release` a `MISMATCH` and a `MISSING-STORY` of a component that declares an older version are printed as non-failing debt lines
+- **kind:** req
+- **depends:** UI-WEB-30, UI-WEB-34, UI-WEB-53, UI-WEB-61
+
+Two exceptions to the findings of UI-WEB-30, in a run without the flag `--release`: a `MISMATCH` of a component that declares an older version of the element is printed as the non-failing `DEBT-MISMATCH` line of UI-WEB-53, and a `MISSING-STORY` of such a component as the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61.
+With `--release` (UI-WEB-34) neither exception applies, and both findings are failing.
 
 ### UI-WEB-53 — A mismatch of a component that declares an older version of the element is a non-failing DEBT-MISMATCH line, except in the release run
 - **kind:** req
@@ -47,6 +54,20 @@ One exception, in a run without the flag `--release`: a `MISMATCH` of a componen
 
 In a run without the flag `--release`, a `MISMATCH` whose component declares the element at a plain-integer version below the element's current version (the `DEBT` condition of UI-LNK-27, judged by the same parser of `ui-linkage.cjs`) is printed instead as `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>`. It sits in the same sorted list, is not a failure and does not change the exit status, so a run with only such lines prints the OK line of UI-WEB-30 and exits 0.
 Any other `MISMATCH`, in particular one of a component that declares the current version, and every other finding are unchanged. With `--release` (UI-WEB-34) the exception does not apply: the same mismatch is an ordinary failing `MISMATCH`.
+
+### UI-WEB-61 — A missing story of a component that declares an older version of the element is a non-failing DEBT-MISSING-STORY line, except in the release run
+- **kind:** req
+- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-34, UI-WEB-53
+
+In a run without the flag `--release`, a `MISSING-STORY <component> <ID> <state>` whose component declares the element at a plain-integer version below the element's current version (the `DEBT` condition of UI-LNK-27, judged by the same parser of `ui-linkage.cjs` as the `DEBT-MISMATCH` of UI-WEB-53) is printed instead as `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>`. It sits in the same sorted list, is not a failure and does not change the exit status, so a run with only debt lines prints the OK line of UI-WEB-30 and exits 0.
+Any state without a story counts, not only a state added since the declared version: the palette keeps no per-version state history, as for UI-WEB-53, and the release run catches the rest. With `--release` (UI-WEB-34) the exception does not apply: the same finding is an ordinary failing `MISSING-STORY`.
+
+### UI-WEB-63 — A `MISSING-STORY` of a component at the current version or at a declaration `DEBT` does not cover, and every `NO-ROOT`, stay failing in every run
+- **kind:** req
+- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-61, UI-RN-20, UI-RN-42, UI-WA-46, UI-RNA-11
+
+A `MISSING-STORY` of a component that declares the current version of the element, or a declaration the `DEBT` condition of UI-LNK-27 does not cover (`STALE`, `NEWER`, a non-integer version), is an ordinary failing `MISSING-STORY` in every run, as is every other finding of UI-WEB-30. `NO-ROOT <file> <ID> <state>` stays failing in every run: a story that exists but renders no tagged element is not catch-up debt.
+The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the gates, so it covers the screenshot compare of the web leg and of the react-native-web leg (UI-RN-20) and the accessibility scans (UI-WA-46, UI-RNA-11). The React Native emulator leg (UI-RN-42) runs on the release checkpoint only and is unchanged and strict.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -72,10 +93,10 @@ The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolv
 
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
 - **kind:** req
-- **depends:** UI-AFF-18, UI-WEB-33, UI-WEB-53
+- **depends:** UI-AFF-18, UI-WEB-33, UI-WEB-53, UI-WEB-61
 
 The same fragment defines `ui-web-screenshots-release`, running `select --full` and `compare --release` on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), and never on a merge request or a task branch. It publishes the same artifact.
-The flag `--release` is the only way the run learns it is a release run, never an environment variable: with it, a mismatch of a component that declares an older version of the element is a failing `MISMATCH`, not the `DEBT-MISMATCH` of UI-WEB-53, so a debt the merge requests tolerated cannot pass the checkpoint.
+The flag `--release` is the only way the run learns it is a release run, never an environment variable: with it, a mismatch or a missing story of a component that declares an older version of the element is a failing `MISMATCH` or `MISSING-STORY`, not the `DEBT-MISMATCH` of UI-WEB-53 or the `DEBT-MISSING-STORY` of UI-WEB-61, so a debt the merge requests tolerated cannot pass the checkpoint.
 A finding of this run is a defect of the release and is handled by the existing mechanism for a red release run.
 
 ### UI-WEB-35 — Both screenshot jobs run in one image, chosen by a variable whose default is the Playwright image of the recorded version

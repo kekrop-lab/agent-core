@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
 /*
  * tools/comments-list.cjs — `comments_list`: reads a Task's conversation —
  * every comment EXCEPT the report comment, which `report_get` owns

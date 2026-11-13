@@ -21,9 +21,9 @@ Paths are repo-root-relative with `/` separators. An absent file means all defau
 
 ### UI-WEB-4 — The style layer is CSS that the Designer owns, and a component renders its markup and classes
 - **kind:** info
-- **depends:** UI-LAY-2, UI-PAL-9, UI-WEB-3, UI-WEB-13
+- **depends:** UI-LAY-2, UI-PAL-9, UI-WEB-3, UI-WEB-13, UI-MCK-8
 
-The `styles` pointers of an element spec (UI-PAL-9) name `.css` files inside the `style` directory, and a sample is an HTML file that uses them.
+The `styles` pointers of an element spec (UI-PAL-9) name `.css` files inside the `style` directory, and a sample is an HTML file that uses them; the sample links the generated copy of each (UI-MCK-8), while the pointer keeps naming the original.
 The Designer writes the CSS; the Coder writes the component, which renders the markup and the class names the Designer's samples use and carries no CSS of its own. The lint of UI-WEB-13 applies to both, so a component can reach a colour or a size only through a token.
 
 ### UI-WEB-5 — Design tokens are JSON files in the W3C design token format under the `tokens` directory
@@ -84,9 +84,9 @@ Not checked: `tokens.css` itself, the conditions of `@media`, `@container` and `
 
 ### UI-WEB-13 — A shipped stylelint config applies the rules to the style layer and to every component CSS file
 - **kind:** req
-- **depends:** UI-WEB-3, UI-WEB-12, UI-LNK-1
+- **depends:** UI-WEB-3, UI-WEB-12, UI-LNK-1, UI-WEB-55
 
-The layer ships `.claude/stack/ui-web/tooling/stylelint.config.cjs`; a consumer extends it from its own stylelint config and sets no rule of this layer to off. The check covers `*.css` under `style` and under every `components` directory of the linkage config.
+The layer ships `.claude/stack/ui-web/tooling/stylelint.config.cjs`; a consumer extends it from its own stylelint config and sets no rule of this layer to off. The check covers `*.css` under `style` and under every `components` directory of the linkage config, except the generated copies named `*.inline.css` (UI-WEB-55), which are the same stylesheets with icons inlined and are not linted.
 The config uses only rules built into stylelint, so a consumer installs stylelint and nothing else. The rejected value of a failing declaration is named in stylelint's own report, with file and line.
 
 ### UI-WEB-14 — The lint bans raw values and does not prove that a component has no styles of its own
@@ -105,9 +105,9 @@ Such a file declares no element and is no component: the scan of the linkage ski
 
 ### UI-WEB-16 — The Storybook preview loads the token CSS and the style layer, and nothing else styles a story
 - **kind:** req
-- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39
+- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60
 
-The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the style layer files, so a story looks as the Designer's samples do.
+The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the style layer files, so a story looks as the Designer's samples do. It imports the original files and never a generated copy (UI-WEB-60).
 The framework builder (Angular, React, others) and Storybook itself are the consumer's own dependencies, at the version recorded by UI-WEB-22.
 For an Angular workspace the preview file has no CSS import, because the Angular builder does not apply one: `stack/angular` ships its own preview template (UI-ANG-39) and the `styles` option that loads the token CSS and the style layer (UI-ANG-38).
 
@@ -155,11 +155,11 @@ With `stack/angular` selected, its table lists `@storybook/angular` at the versi
 
 ### UI-WEB-23 — The CI jobs follow the fragment rules and install the recorded tool versions themselves
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10
+- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-59
 
-The fragments are `ui-web-tokens.yml` (job `ui-web-tokens`), `ui-web-stylelint.yml` (job `ui-web-stylelint`) and `ui-web-screenshots.yml` with the per-merge-request and release screenshot jobs, and `ui-web-a11y.yml` with the jobs `ui-web-a11y` and `ui-web-a11y-release`, under `.claude/stack/ui-web/ci/`. Each job extends the hook `.<job>-project`.
-A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens` and `ui-web-stylelint` run on every pipeline, are blocking and carry no `rules:` filter.
-Each job that runs Playwright begins with the version preflight of UI-WEB-49; the two jobs that do not run it, `ui-web-tokens` and `ui-web-stylelint`, run on a Node image and need none.
+The fragments are `ui-web-tokens.yml` (job `ui-web-tokens`), `ui-web-stylelint.yml` (job `ui-web-stylelint`), `ui-web-icons.yml` (job `ui-web-icons`, UI-WEB-59) and `ui-web-screenshots.yml` with the per-merge-request and release screenshot jobs, and `ui-web-a11y.yml` with the jobs `ui-web-a11y` and `ui-web-a11y-release`, under `.claude/stack/ui-web/ci/`. Each job extends the hook `.<job>-project`.
+A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons` run on every pipeline, are blocking and carry no `rules:` filter.
+Each job that runs Playwright begins with the version preflight of UI-WEB-49; the three jobs that do not run it, `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons`, run on a Node image and need none.
 
 ### UI-WEB-24 — The i18n checks of a web project are those of `stack/ui`
 - **kind:** info
@@ -194,3 +194,59 @@ The `coder` and `reviewer` rows of that index are unchanged.
 
 Next to the version table (UI-WEB-22) the README states that the versions are the ones this layer was tested with, that a consumer's own Node and pnpm pins (its image tags set in the project hooks of the jobs, its `UI_WEB_INSTALL`) take precedence over the table, and that a difference between a pin and the table is not an error.
 No check of the layer compares a consumer's pin with the table. The one pairing that is checked is that of Playwright with the CI image (UI-WEB-50), because that pairing decides whether the browser starts.
+
+### UI-WEB-54 — A style icon is a `url()` in a style-layer stylesheet that points by a relative path to a local `.svg` file inside the style directory
+- **kind:** info
+- **depends:** UI-WEB-3, UI-WEB-11, UI-WEB-55, UI-WEB-60
+
+A consumer whose production policy forbids `data:` images delivers an icon as a file, for example `mask-image: url("icons/<name>.svg")` in a stylesheet under `style` (UI-WEB-3), with the file in the `style` directory or below it. The lint accepts such a `url()` (UI-WEB-11).
+Chromium does not load a CSS mask image from `file://`, so a mockup or a sample opened from there loses every such icon. The layer's answer is the generated copies of UI-WEB-55; production keeps the files (UI-WEB-60).
+
+### UI-WEB-55 — `ui-web-icons.cjs build` writes beside every style-layer stylesheet a copy named `<name>.inline.css`
+- **kind:** req
+- **depends:** UI-WEB-3, UI-WEB-54, UI-WEB-56, UI-WEB-6
+
+`node .claude/stack/ui-web/tooling/ui-web-icons.cjs [--root <dir>] build` takes every `.css` file under `style`, nested directories included, except a file whose name ends in `.inline.css`, and writes next to it the copy whose name is the stylesheet's name with `.css` replaced by `.inline.css`. In the same directory every relative `url()` that is not replaced still resolves to the same file.
+Every stylesheet gets a copy, one without an icon too (then byte-identical), so a mockup links copies alone. The suffix `.inline.css` is reserved for generated copies. The build needs no network, prints `ui-web-icons: wrote <N> files` and exits 0.
+
+### UI-WEB-56 — In a copy every icon `url()` becomes a `data:image/svg+xml,` URL of the file's content, and every other byte stays
+- **kind:** req
+- **depends:** UI-WEB-54, UI-WEB-55, UI-MCK-2, UI-WEB-57
+
+An icon is a `url()` outside a comment whose argument, bare or quoted with `"` or `'`, is a relative path ending in `.svg` in any letter case (`.SVG`, `.Svg`), with or without a `?` query or a `#` fragment after it: no scheme, no leading `/` or `//`. The path resolves against the directory of the stylesheet. The argument of an icon without a query or a fragment (with one it is an error, UI-WEB-57) is replaced by `data:image/svg+xml,<E>`, the quotes as written, where `<E>` is the file's bytes with every byte other than `A-Za-z0-9-_.~` written as `%XX` in upper-case hexadecimal, so it holds inside any quoting.
+Every other byte is copied unchanged: fonts and other image types, absolute, `http:`, `https:` and `data:` URLs, comments. The tool adds no header and no marker. The output is deterministic: the same stylesheets and files give the same bytes. A copy therefore references no network resource, as UI-MCK-2 requires.
+
+### UI-WEB-57 — An icon `url()` to a missing file or to a file outside the style directory is an error, and nothing is passed through silently
+- **kind:** req
+- **depends:** UI-WEB-3, UI-WEB-55, UI-WEB-56
+
+An icon `url()` (UI-WEB-56, `.svg` in any letter case) whose file does not exist, whose resolved path lies outside the `style` directory (`../outside.svg`), or which carries a `?` query or a `#` fragment (such an icon cannot be inlined and would be lost from `file://`), prints one line `ui-web-icons: <stylesheet>: <url>: <reason>` with the stylesheet repo-root-relative and the URL as written, and the run exits 1. Every such `url()` of the run gets its line, and `build` then writes and removes no file at all.
+A usage error is exit 2 with one message: an unknown command or option, an unreadable or invalid `.claude/ui-web.json` (UI-WEB-3), a `style` directory that does not exist.
+
+### UI-WEB-58 — `ui-web-icons.cjs check` fails with exit 1 when a committed copy differs from a fresh build or is absent
+- **kind:** req
+- **depends:** UI-WEB-7, UI-WEB-55, UI-WEB-56, UI-WEB-57, UI-WEB-64
+
+The copies stay in the repository, because a mockup opens from `file://` with no build step (UI-WEB-7). `ui-web-icons.cjs check` builds every copy again in memory and prints one line naming each copy whose committed bytes differ or which is absent, and each orphan copy (UI-WEB-64), then exits 1; it prints `ui-web-icons: OK (<N> files)` and exits 0 otherwise. An error of UI-WEB-57 is reported by `check` in the same lines and exit code.
+Nobody edits a copy by hand: a change is made in the stylesheet or the icon file and rebuilt.
+
+### UI-WEB-59 — The job `ui-web-icons` runs `check` on every pipeline and is blocking
+- **kind:** req
+- **depends:** UI-WEB-23, UI-WEB-58
+
+The fragment is `.claude/stack/ui-web/ci/ui-web-icons.yml` with the job `ui-web-icons`, which extends the hook `.ui-web-icons-project`, runs `ui-web-icons.cjs check`, is blocking and carries no `rules:` filter, so it runs on every merge request pipeline.
+It runs on a Node image and installs no browser, so it needs no version preflight (UI-WEB-23).
+
+### UI-WEB-60 — Production never links a generated copy, only the original stylesheets
+- **kind:** info
+- **depends:** UI-WEB-54, UI-WEB-55, UI-WEB-16, UI-MCK-8
+
+The application, its components and the Storybook preview (UI-WEB-16) link the original stylesheets with their icon files. A copy holds the icons as `data:` images, which a production policy that forbids them (`img-src 'self'`) blocks, and the icons would vanish. Copies are for mockups and samples alone (UI-MCK-8).
+No script checks this fact; the Reviewer judges it.
+
+### UI-WEB-64 — A copy whose source stylesheet no longer exists is an orphan: `build` removes it and `check` reports it
+- **kind:** req
+- **depends:** UI-WEB-55, UI-WEB-57, UI-WEB-58
+
+A file under `style` (nested directories included) whose name ends in `.inline.css` and whose source `<name>.css` in the same directory no longer exists, deleted or renamed, is an orphan copy: it is stale, and a mockup that still links it would show an out-of-date style. The suffix is reserved for generated copies (UI-WEB-55), so removing it never loses a hand-written file.
+`build` removes every orphan copy and prints `ui-web-icons: wrote <N> files` as UI-WEB-55 says, followed by `, removed <M> orphans` when M is above zero. A removal counts as a write: on an error of UI-WEB-57 `build` removes nothing. `check` prints one line naming each orphan copy and exits 1, as for a differing or an absent copy (UI-WEB-58).

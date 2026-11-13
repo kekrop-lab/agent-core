@@ -207,6 +207,35 @@ check "UI-AFF-12 a path under a global base directory forces a full run, naming 
   "$(nl 'full run' 'reason: design/base/reset.css: global base (design/base)')"
 
 reset_base
+put "$R" design/base/reset.inline.css "changed"
+commit_all
+check "UI-AFF-23 UI-AFF-12 a changed generated copy under a global base is judged as its source: full run naming the source path" \
+  "$(nl 'full run' 'reason: design/base/reset.css: global base (design/base)')"
+
+reset_base
+put "$R" design/styles/ds-button.inline.css "changed"
+commit_all
+check "UI-AFF-23 UI-AFF-14 a changed generated copy selects what its source stylesheet selects (the element's components and their composers)" \
+  "$(nl components src/button/index.tsx src/form/login.tsx src/page/page.tsx)"
+
+reset_base
+put "$R" design/tokens/t.inline.css "changed"
+commit_all
+check "UI-AFF-23 a copy of a token stylesheet is judged as the token entry of its source" \
+  "$(nl 'full run' 'reason: design/tokens/t.css: token (design/tokens/t.css)')"
+
+reset_base
+put "$R" design/base/ignored.inline.css "changed"
+commit_all
+check "UI-AFF-23 UI-AFF-10 a copy of a file in both globalBase and ignore is judged as its source: full run" \
+  "$(nl 'full run' 'reason: design/base/ignored.css: global base (design/base)')"
+
+reset_base
+put "$R" design/styles/ds-chip.inline.css "changed"
+commit_all
+check "UI-AFF-23 UI-AFF-14 a copy of a style no component declares selects nothing, like its source" "none"
+
+reset_base
 put "$R" design/tokens/t.css "changed"
 commit_all
 check "UI-AFF-13 a token path forces a full run, naming path and entry" \

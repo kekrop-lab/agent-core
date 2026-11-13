@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
 /*
  * tools/branch-create.cjs — creates a branch (#257, "branch_create (from the
  * default branch, or a named ref for workflow.md §4's release-branch

@@ -170,7 +170,9 @@ function select(paths, map, cfg, lcfg, tsconfigFiles) {
   const specToId = new Map();
   for (const id of Object.keys(map.elements)) specToId.set(`${palette}/${id}.json`, id);
 
-  for (const p of paths) {
+  for (const original of paths) {
+    // UI-AFF-23: a generated style copy is judged as its source stylesheet, before every rule below.
+    const p = original.endsWith('.inline.css') ? `${original.slice(0, -'.inline.css'.length)}.css` : original;
     // Step 1 (UI-AFF-19, UI-AFF-12, UI-AFF-13): the full-run rules come before everything, so no
     // `ignore` entry can hide a configuration file, the global base or a token.
     if (CONFIG_FILES.includes(p) || tsconfigFiles.includes(p)) { reasons.add(`${p}: configuration (${p})`); continue; }

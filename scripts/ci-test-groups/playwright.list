@@ -1,3 +1,5 @@
 sh tests/ui-rn-renderer.test.sh
 sh tests/ui-web-a11y-browser.test.sh
+sh tests/ui-web-icons-browser.test.sh
 sh tests/ui-rn-a11y-browser.test.sh
+sh tests/ui-browser-settle.test.sh

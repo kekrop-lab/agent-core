@@ -18,7 +18,10 @@
 //          the baselines directory (exit 2). Without --release, a MISMATCH of a component that declares the element at a
 //          plain-integer version below the current one (the DEBT condition of ui-linkage.cjs, read from its map) is
 //          printed as the non-failing `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>`
-//          (UI-WEB-30); --release, which only the release jobs pass, makes it an ordinary failing MISMATCH (UI-WEB-34).
+//          (UI-WEB-53, UI-WEB-62); a MISSING-STORY of such a component is likewise the non-failing
+//          `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` (UI-WEB-61); --release,
+//          which only the release jobs pass, makes both ordinary failing findings (UI-WEB-34). NO-ROOT, and a finding of a
+//          component at the current version or at a declaration DEBT does not cover, stay failing (UI-WEB-63).
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -45,6 +48,7 @@ const { isInside } = require('./ui-files.cjs');
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
 const DEBT_MISMATCH = 'DEBT-MISMATCH ';
+const DEBT_MISSING_STORY = 'DEBT-MISSING-STORY ';
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 
 class FailError extends Error {}
@@ -171,17 +175,22 @@ function write(file, data) {
   fs.writeFileSync(file, data);
 }
 
-// UI-WEB-30: the DEBT-MISMATCH line for a component that declares the element at an older plain-integer version, else
-// null (a failing MISMATCH). The map is the one ui-linkage.cjs builds: a canonical version is a number there and any
-// other spelling stays a string, so a declaration DEBT would not cover (STALE, NEWER) is never tolerated here.
-// An integer beyond the safe range cannot be ordered exactly through the map, so it stays strict too.
-function debtMismatch(map, component, id, state, release) {
+// UI-WEB-53, UI-WEB-61: the debt line (`prefix` is DEBT-MISMATCH or DEBT-MISSING-STORY, one judgement for both) for
+// a component that declares the element at an older plain-integer version, else null (the failing finding). The map is
+// the one ui-linkage.cjs builds: a canonical version is a number there and any other spelling stays a string, so a
+// declaration DEBT would not cover (STALE, NEWER) is never tolerated here. An integer beyond the safe range cannot be
+// ordered exactly through the map, so it stays strict too.
+function debtLine(prefix, map, component, id, state, release) {
   if (release) return null;
   const declared = ((map.components[component] || {}).implements || {})[id];
   const current = map.elements[id].version;
   if (!Number.isSafeInteger(declared) || !Number.isSafeInteger(current) || declared >= current) return null;
-  return `${DEBT_MISMATCH}${component} ${id}@${declared} ${state}, current version is ${current}`;
+  return `${prefix}${component} ${id}@${declared} ${state}, current version is ${current}`;
 }
+const debtMismatch = (map, component, id, state, release) => debtLine(DEBT_MISMATCH, map, component, id, state, release);
+const debtMissingStory = (map, component, id, state, release) => debtLine(DEBT_MISSING_STORY, map, component, id, state, release);
+// A line that is catch-up debt, not a failure (UI-WEB-53, UI-WEB-61).
+const isDebtLine = (l) => l.startsWith(DEBT_MISMATCH) || l.startsWith(DEBT_MISSING_STORY);
 
 async function cmdCompare(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
@@ -236,7 +245,7 @@ async function cmdCompare(profile, o) {
             const info = await storyOf(story.id);
             if (info.ds === id && info.state === state.name) matches.push({ story, info });
           }
-          if (matches.length === 0) { findings.push(`MISSING-STORY ${component} ${id} ${state.name}`); continue; }
+          if (matches.length === 0) { findings.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`); continue; }
           for (const { story, info } of matches) {
             if (info.png === null) { findings.push(`NO-ROOT ${story.importPath} ${id} ${state.name}`); continue; }
             write(path.join(outDir, 'stories', ...component.split('/'), id, `${state.name}.png`), info.png);
@@ -257,8 +266,8 @@ async function cmdCompare(profile, o) {
   }
   const unique = [...new Set(findings)].sort(cmp);
   if (unique.length > 0) process.stdout.write(unique.join('\n') + '\n');
-  // A DEBT-MISMATCH is printed with the findings but is not a failure; a run with only such lines is clean.
-  if (unique.some((l) => !l.startsWith(DEBT_MISMATCH))) return 1;
+  // A DEBT-MISMATCH or DEBT-MISSING-STORY is printed with the findings but is not a failure; a run with only such lines is clean.
+  if (unique.some((l) => !isDebtLine(l))) return 1;
   process.stdout.write(`${profile.name}: OK (${images} images)\n`);
   return 0;
 }
@@ -321,4 +330,4 @@ async function main(profile) {
 
 // The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
 // UI-WA-2), which enumerates the same elements and stories.
-module.exports = { main, FailError, loadProject, readElements, readStoryIndex, storyFilesOf, write };
+module.exports = { main, FailError, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };

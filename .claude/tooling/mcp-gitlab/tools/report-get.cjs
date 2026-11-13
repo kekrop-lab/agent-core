@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.29.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-get.cjs — `report_get`: returns a Task's parsed
  * kekrop-task-report/1 report object, including its `adoptionEntryText`/

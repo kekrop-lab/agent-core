@@ -14,10 +14,10 @@ A state is checked whether or not it has a baseline, because the check judges th
 
 ### UI-WA-3 — The job `ui-web-a11y` runs on merge request pipelines and `ui-web-a11y-release` on the release checkpoints, both blocking
 - **kind:** req
-- **depends:** UI-WA-2, UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-33, UI-WEB-34
+- **depends:** UI-WA-2, UI-WA-46, UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-33, UI-WEB-34
 
 `.claude/stack/ui-web/ci/ui-web-a11y.yml` defines `ui-web-a11y`, with a `rules:` entry for merge-request-event pipelines only, and `ui-web-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; `ui-web-a11y` is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-WEB-34).
-`ui-web-a11y` runs `select --target` with the merge request's target branch and the release job runs `select --full`, as UI-WEB-31 says. Each job extends the hook `.<job>-project` (UI-WEB-23).
+`ui-web-a11y` runs `select --target` with the merge request's target branch and the release job runs `select --full`, as UI-WEB-31 says. The release job passes `--release` to `scan` and `ui-web-a11y` never does (UI-WA-46). Each job extends the hook `.<job>-project` (UI-WEB-23).
 
 ### UI-WA-4 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req
@@ -42,12 +42,12 @@ Every node of every violation is a finding, with no allowlist and no severity th
 
 ### UI-WA-7 — Findings are printed one per line, sorted in byte order, with exit 1; a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WA-6, UI-WEB-30
+- **depends:** UI-WA-6, UI-WA-46, UI-WEB-30
 
-The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>]` (default `storybook-static`), the file being the element list of `select`. The finding lines are, each with the fields separated by one space:
+The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--release]` (default `storybook-static`), the file being the element list of `select`. The finding lines are, each with the fields separated by one space:
 - `AXE <component> <ID> <state> <rule-id> <target>`: `rule-id` is axe's rule id, `target` the entries of axe's target joined with ` >> `;
 - `KEYBOARD-UNREACHABLE <component> <ID> <state> <target>`, `KEYBOARD-FOCUS-NOT-VISIBLE <component> <ID> <state> <target>` and `KEYBOARD-TRAP <component> <ID> <state> <target>`, as the keyboard walk defines them;
-- `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`, exactly as UI-WEB-30 prints them.
+- `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`, exactly as UI-WEB-30 prints them (`DEBT-MISSING-STORY`: UI-WA-46).
 `component` is named as UI-WEB-30 names it. All lines are sorted by line text in byte order. With none, the output is `ui-web-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0.
 
 ### UI-WA-8 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
@@ -329,3 +329,11 @@ Nothing else changes for a consumer who leaves the variable unset: no route is r
 With route coverage on, the job does not end at UI-WA-4 although `select` finds no element and `screens` is empty: it installs, runs the routes command (UI-WA-39) and applies UI-WA-41, so every printed route is `ROUTE-NOT-COVERED` and the exit is 1. This is intended, since an application with routes and no listed screen has every route unchecked.
 The set of such a run counts as non-empty for the install (UI-WA-5), while the rules for the Storybook build (only with elements) and for the start of the application (only with screens) are unchanged.
 `UI_WEB_ROUTES` needs neither `UI_WEB_APP_START` nor `UI_WEB_APP_URL` (UI-WA-18): their exit 2 for an unset variable applies only with screens listed.
+
+### UI-WA-46 — The scan takes `--release`, and without it a missing story of a component declaring an older version of the element is a non-failing DEBT-MISSING-STORY line
+- **kind:** req
+- **depends:** UI-WA-3, UI-WA-7, UI-WEB-34, UI-WEB-61, UI-WEB-63
+
+`scan` prints the `MISSING-STORY` of UI-WA-7 as the `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` line of UI-WEB-61 when the run is without the flag `--release` and the component declares the element at an older plain-integer version. The line is not a finding for the exit status, so a run with only such lines prints the OK line of UI-WA-7 and exits 0. The cases that stay failing (UI-WEB-63) are the same as for the screenshot compare.
+With `--release` the line stays a failing `MISSING-STORY`. Only the job `ui-web-a11y-release` passes `--release` and the merge request job `ui-web-a11y` never does (UI-WA-3): the flag is the only way a run learns it is a release run, never an environment variable (UI-WEB-34).
+`--release` is accepted by `scan` only: `self-test` and `check-routes` exit 2 on it, a usage error as for any unknown option.

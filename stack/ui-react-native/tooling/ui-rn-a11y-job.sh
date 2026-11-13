@@ -5,7 +5,7 @@
 #
 #   sh ui-rn-a11y-job.sh mr        the elements of the merge request: select --target
 #                                  origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME, plus every listed screen
-#   sh ui-rn-a11y-job.sh full      the whole palette: select --full, plus every listed screen
+#   sh ui-rn-a11y-job.sh full      the whole palette: select --full, plus every listed screen, and scan --release
 #   sh ui-rn-a11y-job.sh install   only the install step, in the current directory (for tests)
 #
 # select runs first (the one of the screenshot jobs, UI-RNA-7); when it prints "skipped (no affected element)" and
@@ -137,10 +137,13 @@ case "$mode" in
     fi
     git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
     select_args="--target origin/$branch"
+    scan_args=""
     ;;
   full)
     sh "$SHOTS_JOB" preflight
     select_args="--full"
+    # The release run is strict about a DEBT-MISSING-STORY (UI-WA-46): the flag is the only way scan learns it.
+    scan_args="--release"
     ;;
   *)
     echo "usage: sh ui-rn-a11y-job.sh mr|full|install" >&2
@@ -227,7 +230,9 @@ fi
 # UI-RNA-19: a harness that passes everything turns the job red here, before any result is trusted.
 node "$TOOL" self-test
 if [ "$ROUTES_ON" = yes ]; then
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt"
+  # shellcheck disable=SC2086  # scan_args is empty or the one word --release
+  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt" $scan_args
 else
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT"
+  # shellcheck disable=SC2086  # scan_args is empty or the one word --release
+  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" $scan_args
 fi

@@ -46,7 +46,7 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md a11y.md layer.json templates/storybook-preview.ts ci/ui-web-tokens.yml ci/ui-web-stylelint.yml ci/ui-web-screenshots.yml ci/ui-web-a11y.yml tooling/ui-web-a11y.cjs tooling/ui-web-a11y-job.sh tooling/ui-web-config.cjs tooling/ui-web-tokens.cjs tooling/stylelint.config.cjs tooling/ui-web-stylelint.cjs tooling/ui-web-shot.cjs tooling/ui-web-screenshots.cjs tooling/ui-web-screenshots-job.sh tooling/ui-web-renderer.cjs"
+FILES="README.md index.md style.md a11y.md layer.json templates/storybook-preview.ts ci/ui-web-tokens.yml ci/ui-web-stylelint.yml ci/ui-web-icons.yml ci/ui-web-screenshots.yml ci/ui-web-a11y.yml tooling/ui-web-a11y.cjs tooling/ui-web-a11y-job.sh tooling/ui-web-config.cjs tooling/ui-web-tokens.cjs tooling/ui-web-icons.cjs tooling/stylelint.config.cjs tooling/ui-web-stylelint.cjs tooling/ui-web-shot.cjs tooling/ui-web-screenshots.cjs tooling/ui-web-screenshots-job.sh tooling/ui-web-renderer.cjs"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do
@@ -88,10 +88,10 @@ done
 assert_eq "UI-WEB-2 the layers line records the effective set" "1" "$(grep -c '^# layers:.*stack/ui-web' "$T/.claude/instructions.yml" || true)"
 assert_eq "UI-WEB-2 the layers line records stack/ui too" "1" "$(grep -c '^# layers:.*stack/ui\b' "$T/.claude/instructions.yml" || true)"
 assert_eq "UI-WEB-16 the TypeScript template is stamped with a // header" "1" "$(head -n 1 "$T/.claude/stack/ui-web/templates/storybook-preview.ts" | grep -c '^// ' || true)"
-for j in ui-web-tokens ui-web-stylelint ui-web-screenshots ui-web-screenshots-release ui-web-a11y ui-web-a11y-release ui-linkage-check ui-locale-check; do
+for j in ui-web-tokens ui-web-stylelint ui-web-icons ui-web-screenshots ui-web-screenshots-release ui-web-a11y ui-web-a11y-release ui-linkage-check ui-locale-check; do
   assert_eq "UI-WEB-23 UI-WEB-24 the job $j is in .gitlab-ci.yml" "1" "$(job_count "$T" "$j")"
 done
-for h in .ui-web-tokens-project .ui-web-stylelint-project .ui-web-screenshots-project .ui-web-screenshots-release-project .ui-web-a11y-project .ui-web-a11y-release-project; do
+for h in .ui-web-tokens-project .ui-web-stylelint-project .ui-web-icons-project .ui-web-screenshots-project .ui-web-screenshots-release-project .ui-web-a11y-project .ui-web-a11y-release-project; do
   assert_eq "UI-WEB-23 the hook $h is seeded once" "1" "$(grep -c "^$h:" "$T/.gitlab-ci.yml" || true)"
 done
 BLOCK="$(awk 'index($0, "agent-core managed block") { c++ } c == 1 { print } index($0, "agent-core managed block") && c == 2 { exit }' "$T/.gitlab-ci.yml")"

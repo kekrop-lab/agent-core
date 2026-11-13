@@ -95,8 +95,9 @@ function build(root) {
   };
   const slash = (p) => p.split(path.sep).join('/');
   return {
-    // The generated file is the one place a value is written down.
-    ignoreFiles: [slash(path.join(root, ...cfg.style.split('/'), 'tokens.css'))],
+    // The generated file is the one place a value is written down. A generated style copy (`*.inline.css`,
+    // UI-WEB-55) is its stylesheet with icons inlined as data: URLs; the original is what is linted.
+    ignoreFiles: [slash(path.join(root, ...cfg.style.split('/'), 'tokens.css')), '**/*.inline.css'],
     rules: {
       'color-no-hex': true,
       'color-named': 'never',

@@ -96,6 +96,13 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
   eq('UI-WA-3 the tag rule matches vX.Y.Z and no other tag', true, tagRe.test('v2.19.0') && !tagRe.test('v2.19.0-rc1') && !tagRe.test('2.19.0'));
   eq('UI-WA-3 the merge-request job runs the shared body in its mr mode', 'sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh mr', mr.script.join(' && '));
   eq('UI-WA-3 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh full', rel.script.join(' && '));
+  {
+    const body = read('tooling/ui-web-a11y-job.sh');
+    const full = body.split('\n  full)')[1].split(';;')[0];
+    const mrMode = body.split('\n  mr)')[1].split(';;')[0];
+    check('UI-WA-46 UI-WA-3 only the full mode (the release job) sets scan_args to --release', full.includes('scan_args="--release"') && mrMode.includes('scan_args=""') && !mrMode.includes('--release'));
+    check('UI-WA-46 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
+  }
   eq('UI-WA-5 both jobs take their image from the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', defaults.image);
   eq('UI-WA-5 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_WEB_IMAGE);
   check('UI-WA-5 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
@@ -287,6 +294,8 @@ function loadOutcome(value) {
   eq('UI-WA-8 an unknown option is a usage error', 2, cli(['scan', '--elements', 'elements.txt', '--out', 'o', '--stub']).status);
   eq('UI-WA-8 scan without --elements is a usage error', 2, cli(['scan', '--out', 'o']).status);
   eq('UI-WA-8 scan without --out is a usage error', 2, cli(['scan', '--elements', 'elements.txt']).status);
+  eq('UI-WA-46 --release belongs to scan: self-test refuses it', 2, cli(['self-test', '--release']).status);
+  eq('UI-WA-46 --release belongs to scan: check-routes refuses it', 2, cli(['check-routes', '--routes', 'r.txt', '--release']).status);
   eq('UI-WA-8 self-test takes no option', 2, cli(['self-test', '--out', 'o']).status);
   const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'design/screenshots/a11y')]);
   eq('UI-WA-8 an --out inside the baselines directory is exit 2', 2, inside.status);
@@ -349,7 +358,7 @@ function stubDriver(root, stories, screens, log) {
     };
   };
 }
-async function scan(root, elements, stories, screens, env, routesText) {
+async function scan(root, elements, stories, screens, env, routesText, release) {
   put(root, 'elements.txt', elements);
   const routes = routesText === undefined ? undefined : path.join(root, 'routes.txt');
   if (routes !== undefined) put(root, 'routes.txt', routesText);
@@ -357,7 +366,7 @@ async function scan(root, elements, stories, screens, env, routesText) {
   const saved = process.env.UI_WEB_APP_URL;
   if (env && env.UI_WEB_APP_URL !== undefined) process.env.UI_WEB_APP_URL = env.UI_WEB_APP_URL; else delete process.env.UI_WEB_APP_URL;
   try {
-    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes }, stubDriver(root, stories, screens || {}, log));
+    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes, release: release === true }, stubDriver(root, stories, screens || {}, log));
     return { out, log };
   } catch (e) {
     return { error: e, log };
@@ -410,6 +419,32 @@ async function scan(root, elements, stories, screens, env, routesText) {
     const r2 = await scan(root2, 'DS-CARD\n', { 'card--default': null });
     eq('UI-WA-7 a story without the tagged element is NO-ROOT <file> <ID> <state>, as UI-WEB-30 prints it', 'NO-ROOT src/card/card.stories.tsx DS-CARD default', r2.out.lines.join('\n'));
     eq('UI-WA-7 a story without a root counts no state', 0, r2.out.count);
+  }
+  {
+    // UI-WA-46: a component declaring DS-BTN@1 while the element is at 2, with no story for a state
+    const root = fx.project();
+    fx.storybook(root, { 'btn--hover': null });
+    put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+    const mr = await scan(root, 'DS-BTN\n', { 'btn--default': {} });
+    eq('UI-WA-46 UI-WEB-61 without --release the missing story is exactly one DEBT-MISSING-STORY line', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2', mr.out.lines.join('\n'));
+    eq('UI-WA-46 a run with only debt lines prints them, then the OK line, and exits 0', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2\nui-web-a11y: OK (1 states)\n', gate.renderScan(mr.out).text);
+    eq('UI-WA-46 the debt run exits 0', 0, gate.renderScan(mr.out).status);
+    const rel = await scan(root, 'DS-BTN\n', { 'btn--default': {} }, undefined, undefined, undefined, true);
+    eq('UI-WA-46 UI-WEB-34 with --release it is a failing MISSING-STORY', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', rel.out.lines.join('\n'));
+    eq('UI-WA-46 with --release the run exits 1', 1, gate.renderScan(rel.out).status);
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
+    for (const release of [false, true]) {
+      const cur = await scan(root, 'DS-BTN\n', { 'btn--default': {} }, undefined, undefined, undefined, release);
+      eq(`UI-WEB-63 UI-WA-46 a component at the current version keeps MISSING-STORY failing (release ${release})`, 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', cur.out.lines.join('\n'));
+      eq(`UI-WEB-63 the current-version missing story exits 1 (release ${release})`, 1, gate.renderScan(cur.out).status);
+    }
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@3\nexport const Btn = 1;\n');
+    eq('UI-WEB-63 a declaration DEBT does not cover (NEWER) keeps MISSING-STORY failing', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', (await scan(root, 'DS-BTN\n', { 'btn--default': {} })).out.lines.join('\n'));
+    put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
+    fx.storybook(root, { 'btn--hover': null, 'btn--default': { color: null } });
+    const noRoot = await scan(root, 'DS-BTN\n', { 'btn--default': null });
+    eq('UI-WEB-63 UI-WA-46 NO-ROOT stays failing next to a debt line', 1, gate.renderScan(noRoot.out).status);
   }
   {
     const root = fx.project();
@@ -753,18 +788,18 @@ async function jobCases() {
     const root = jobProject();
     const r = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-WA-3 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
-    eq('UI-WA-3 the full mode runs the self-test and the scan', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-WA-3 the full mode runs the self-test and the scan with --release (UI-WA-46)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
   }
   // ---- UI-WA-5, UI-WEB-33: the Storybook build command is resolved by the screenshot job body, as for every job
   {
     const root = jobProject();
     const unset = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
-    eq('UI-WEB-33 no variable and no stack/angular: the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, SCAN].join('\n'), unset.calls.join('\n'));
+    eq('UI-WEB-33 no variable and no stack/angular: the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
     put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', '#!/bin/sh\necho angular-built >> "$STUB_LOG"\n');
     const ng = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
-    eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, INSTALL, 'angular-built', SELF, SCAN].join('\n'), ng.calls.join('\n'));
+    eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, INSTALL, 'angular-built', SELF, `${SCAN} --release`].join('\n'), ng.calls.join('\n'));
     const own = job(root, 'full');
-    eq('UI-WEB-33 the consumer\'s value wins over the Angular script, as written', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), own.calls.join('\n'));
+    eq('UI-WEB-33 the consumer\'s value wins over the Angular script, as written', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
     check('UI-WEB-33 the job script holds no second copy of the default command', !/storybook build/.test(fs.readFileSync(JOB, 'utf8').replace(/^\s*#.*$/gm, '')));
   }
   // ---- UI-WA-23: the Playwright version preflight of the screenshot job runs first, in both modes
@@ -785,7 +820,7 @@ async function jobCases() {
     const host = job(root, 'full', { CI_JOB_IMAGE: wrong });
     eq('UI-WA-23 the image the host chose (CI_JOB_IMAGE) is the one checked', 2, host.status);
     const ok = job(root, 'full');
-    eq('UI-WA-23 a matching tag proceeds: the self-test and the scan run', true, ok.status === 0 && ok.calls.includes(SELF) && ok.calls.includes(SCAN));
+    eq('UI-WA-23 a matching tag proceeds: the self-test and the scan run', true, ok.status === 0 && ok.calls.includes(SELF) && ok.calls.includes(`${SCAN} --release`));
   }
   // ---- screens and the application (UI-WA-18, UI-WA-21)
   {

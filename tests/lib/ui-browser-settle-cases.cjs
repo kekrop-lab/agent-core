@@ -1,0 +1,177 @@
+// tests/lib/ui-browser-settle-cases.cjs — the cases of tests/ui-browser-settle.test.sh (fact UI-WEB-28): settle() of
+// stack/ui/tooling/ui-browser.cjs with a REAL Chromium waits for the icon files a stylesheet loads through the computed
+// mask-image, -webkit-mask-image and background-image, ::before and ::after included, several url()s in one property included.
+// The server answers the icon after a delay, so a capture taken too early has no icon pixels and settle() returns before the
+// response is served. CI-only like the other real-browser tests: without Playwright and a browser it prints SKIP and exits 0,
+// unless UI_WEB_A11Y_REQUIRE_BROWSER=1 (set by the CI job tests-playwright). Node core only apart from Playwright.
+
+'use strict';
+
+const path = require('path');
+const http = require('http');
+const { check, eq, finish } = require('./ui-assert.cjs');
+
+const REPO = path.resolve(__dirname, '..', '..');
+const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
+const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
+
+const DELAY_MS = 300;
+const RUNS = 3;
+// Slack on top of the ceiling of settle() before a capture counts as hung.
+const MARGIN_MS = 5000;
+const CEILING_AND_MARGIN = browserLib.CSS_IMAGE_WAIT_MS + MARGIN_MS;
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#f00"/></svg>';
+// The same icon inline: a data: URL needs no wait.
+const ICON_DATA = `data:image/svg+xml;base64,${Buffer.from(ICON).toString('base64')}`;
+
+// The icon is a red square, so red pixels in the capture are the icon. A box 40x40, white, with the icon (24x24) painted by the rule under test; red pixels in the capture are the icon.
+const box = (rule) => `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#fff}
+#box{position:relative;width:40px;height:40px;background:#fff}
+${rule}
+</style></head><body><div id="box" data-ds="X@1"></div></body></html>`;
+const ICON_BOX = 'content:"";position:absolute;left:8px;top:8px;width:24px;height:24px;background:#f00;';
+
+const PAGES = {
+  'before-mask': box(`#box::before{${ICON_BOX}mask-image:url("icon.svg");mask-size:24px 24px}`),
+  'before-webkit-mask': box(`#box::before{${ICON_BOX}-webkit-mask-image:url("icon.svg");-webkit-mask-size:24px 24px}`),
+  'after-mask': box(`#box::after{${ICON_BOX}mask-image:url("icon.svg");mask-size:24px 24px}`),
+  'background': box('#box{background:url("icon.svg") 8px 8px/24px 24px no-repeat #fff}'),
+  // Two url()s in one property: both are delayed files and both must be awaited.
+  'several': box(`#box::before{${ICON_BOX}mask-image:url("other.svg"),url("icon.svg");mask-size:24px 24px,24px 24px;mask-composite:add}`),
+  'missing': box(`#box::before{${ICON_BOX}mask-image:url("missing.svg");mask-size:24px 24px}`),
+  // A display:contents element has no box, yet its ::before is painted: the icon must be waited for and captured.
+  'contents': `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;background:#fff}
+#box{position:relative;width:40px;height:40px;background:#fff}
+#wrap{display:contents}
+#wrap::before{${ICON_BOX}mask-image:url("icon.svg");mask-size:24px 24px}
+</style></head><body><div id="box" data-ds="X@1"><div id="wrap"></div></div></body></html>`,
+  // An icon whose response starts and never ends: settle() gives up at its ceiling and the capture goes ahead.
+  'stalled': box(`#box::before{${ICON_BOX}mask-image:url("stall.svg");mask-size:24px 24px}`),
+  // The same stalled file on elements that are not rendered: nothing is fetched for them, so settle() does not wait at all.
+  'hidden': box(`#box{background:#fff}#gone{display:none;background:url("stall.svg")}#gone2::before{content:"";display:none;background:url("stall.svg")}`).replace('></div>', '></div><div id="gone"><p style="background:url(stall.svg)">x</p></div><div id="gone2"></div>'),
+  'data': box(`#box::before{${ICON_BOX}mask-image:url("${ICON_DATA}");mask-size:24px 24px}`),
+};
+
+function available(name) {
+  for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
+    try { return attempt(); } catch (_) { /* try the next */ }
+  }
+  return null;
+}
+
+// Pages are answered at once, the .svg files after DELAY_MS; `served` counts the finished icon responses so a case can tell
+// whether settle() returned before the file was served.
+function server() {
+  const state = { served: 0 };
+  const s = http.createServer((req, res) => {
+    const name = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
+    if (PAGES[name] !== undefined) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGES[name]); return; }
+    if (name === 'icon.svg' || name === 'other.svg') {
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+        res.end(ICON, () => { state.served++; });
+      }, DELAY_MS);
+      return;
+    }
+    if (name === 'stall.svg') {
+      // Headers sent, body never ended; the sockets are destroyed at close().
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
+      res.write(ICON.slice(0, 20));
+      return;
+    }
+    // missing.svg and everything else: a failed icon, answered after the same delay.
+    setTimeout(() => { res.writeHead(404).end(); }, DELAY_MS);
+  });
+  const sockets = new Set();
+  s.on('connection', (socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  return new Promise((resolve) => s.listen(0, '127.0.0.1', () => resolve({
+    state,
+    url: `http://127.0.0.1:${s.address().port}`,
+    // A stalled response keeps its socket open: destroy them or close() never returns.
+    close: () => new Promise((d) => { s.close(d); for (const socket of sockets) socket.destroy(); }),
+  })));
+}
+
+// The number of pure red pixels of a PNG (the icon, painted red through the mask).
+function redPixels(buf) {
+  const img = png.decode(buf);
+  const ch = img.colorType === 6 ? 4 : 3;
+  let n = 0;
+  for (const row of img.rows) {
+    for (let x = 0; x < img.width; x++) {
+      if (row[x * ch] === 255 && row[x * ch + 1] === 0 && row[x * ch + 2] === 0) n++;
+    }
+  }
+  return n;
+}
+
+async function capture(browser, base, name, expectedIcons) {
+  const context = await browserLib.newContext(browser, { width: 200, height: 100 });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${base.url}/${name}`, { waitUntil: 'domcontentloaded' });
+    const before = base.state.served;
+    const started = Date.now();
+    // settle() gets its own stop: a regression that hangs it fails this case in seconds, by name, instead of waiting for the
+    // per-test timeout of the CI runner.
+    let stop = null;
+    const guard = new Promise((resolve) => { stop = setTimeout(() => resolve('timeout'), browserLib.CSS_IMAGE_WAIT_MS + MARGIN_MS); });
+    const outcome = await Promise.race([browserLib.settle(page).then(() => 'settled'), guard]);
+    clearTimeout(stop);
+    const settled = { ms: Date.now() - started, servedDuring: base.state.served - before, expected: expectedIcons, timedOut: outcome === 'timeout' };
+    if (settled.timedOut) return { settled, red: -1 };
+    const shot = await browserLib.shootRoot(page, 'X');
+    return { settled, red: redPixels(shot) };
+  } finally {
+    await context.close();
+  }
+}
+
+async function main() {
+  const playwright = available('playwright');
+  let browser = null;
+  if (playwright !== null) {
+    try { browser = await browserLib.launch(); } catch (_) { /* no browser */ }
+  }
+  if (browser === null) {
+    if (process.env.UI_WEB_A11Y_REQUIRE_BROWSER === '1') {
+      process.stderr.write('FAIL [UI-WEB-28 the CI job has Playwright and its browser]: the browser cannot start\n');
+      process.exit(1);
+    }
+    process.stdout.write('SKIP: ui-browser settle cases need Playwright and its Chromium (CI-only: the tests-playwright job)\n');
+    return;
+  }
+  const base = await server();
+  try {
+    for (let run = 1; run <= RUNS; run++) {
+      for (const [name, files] of [['before-mask', 1], ['before-webkit-mask', 1], ['after-mask', 1], ['background', 1], ['several', 2], ['contents', 1]]) {
+        const r = await capture(browser, base, name, files);
+        const label = `UI-WEB-28 ${name} (run ${run})`;
+        check(`${label}: settle() returns only after every icon response is served`, r.settled.servedDuring >= files, `served during settle: ${r.settled.servedDuring}, expected ${files}`);
+        check(`${label}: the captured element carries the icon pixels`, r.red >= 24 * 24 - 8, `red pixels: ${r.red}`);
+      }
+      // A failed icon: settle() resolves within the ceiling plus margin (the capture's own stop), no icon is drawn.
+      const missing = await capture(browser, base, 'missing', 0);
+      check(`UI-WEB-28 a 404 icon lets settle() resolve, no hang (run ${run})`, !missing.settled.timedOut, `settle() still pending after ${CEILING_AND_MARGIN} ms`);
+      eq(`UI-WEB-28 a 404 icon draws no icon (run ${run})`, 0, missing.red);
+      // An icon whose response never ends: settle() gives up at its ceiling, not before, and the capture goes ahead.
+      const stalled = await capture(browser, base, 'stalled', 0);
+      check(`UI-WEB-28 a stalled icon response does not hang settle() (run ${run})`, !stalled.settled.timedOut, `settle() still pending after ${CEILING_AND_MARGIN} ms`);
+      check(`UI-WEB-28 a stalled icon response is waited for up to the ceiling (run ${run})`, stalled.settled.ms >= browserLib.CSS_IMAGE_WAIT_MS - 250, `settled after ${stalled.settled.ms} ms`);
+      // Elements that are not rendered fetch nothing: a stalled file on them costs no wait.
+      const hidden = await capture(browser, base, 'hidden', 0);
+      check(`UI-WEB-28 a stalled file on a display:none element or pseudo-element is not waited for (run ${run})`, !hidden.settled.timedOut && hidden.settled.ms < browserLib.CSS_IMAGE_WAIT_MS / 2, `settled after ${hidden.settled.ms} ms`);
+      // A data: URL needs no wait: it resolves well before the delay of a served file.
+      const data = await capture(browser, base, 'data', 0);
+      check(`UI-WEB-28 a data: icon is painted and needs no wait (run ${run})`, data.red >= 24 * 24 - 8 && data.settled.ms < DELAY_MS, `red ${data.red}, settle ${data.settled.ms} ms`);
+    }
+  } finally {
+    await browser.close();
+    await base.close();
+  }
+}
+
+main().then(() => finish('settle() waits for the icon files of mask-image, -webkit-mask-image and background-image, on ::before, ::after and the element itself and with several url()s, in a real browser; a 404 icon never hangs it and a data: icon needs no wait'))
+  .catch((e) => { process.stderr.write(`FAIL [UI-WEB-28 settle cases]: ${e && e.stack || e}\n`); process.exit(1); });
