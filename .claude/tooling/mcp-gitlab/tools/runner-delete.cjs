@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.31.0 — do not edit here; open a task in agent-core
 /*
  * tools/runner-delete.cjs — `runner_delete`. Removes ONE runner by id (`DELETE /runners/:id`), e.g. the
  * duplicate a failed registration leaves behind. Same scope rule as runner_update: the runner is read

@@ -53,9 +53,13 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const MAX_TABS = 200;
 const FOCUS_MARGIN = 8;
 const STEP_TIMEOUT_MS = 10000;
-const STORY_TIMEOUT_MS = 60000;
+const { STORY_TIMEOUT_MS } = browserLib;
 // UI-WA-28: the longest a `setup` script may take to settle.
 const SETUP_TIMEOUT_MS = 30000;
+// UI-WA-19: a state with no `setup` is scanned once the network is idle and the DOM has had no mutation for SETTLE_QUIET_MS, the
+// whole wait bounded by SETTLE_TIMEOUT_MS. Fixed constants: no environment variable, no config key.
+const SETTLE_QUIET_MS = 300;
+const SETTLE_TIMEOUT_MS = 10000;
 const BLOCKED_FILE = 'blocked-requests.txt';
 const CUT_OFF_FILE = 'walk-cut-off.txt';
 const SELF_TEST_VIEWPORT = { width: 1280, height: 800 };
@@ -318,6 +322,61 @@ async function settlesWithin(promise, ms) {
   }
 }
 
+// UI-WA-19: the requests of a page in flight, and when the last one started or ended. Attached right after the page is
+// created, so a request made while the document loads is counted. A failed (aborted) request ends like a finished one.
+function trackRequests(page) {
+  const open = new Set();
+  const state = { lastChange: Date.now(), inFlight: () => open.size };
+  const started = (r) => { open.add(r); state.lastChange = Date.now(); };
+  const ended = (r) => { open.delete(r); state.lastChange = Date.now(); };
+  page.on('request', started);
+  page.on('requestfinished', ended);
+  page.on('requestfailed', ended);
+  return state;
+}
+
+// The in-page calls of a page are answered only when its main thread is free: a page that is busy for good never answers
+// one. The promise is raced against the deadline (a time in ms); EXPIRED on expiry, else its value, or its rejection. On
+// expiry the call stays pending in the page (the context is closed by the caller) and its late rejection is read by the
+// race, never left unhandled. The timer is always cleared.
+const EXPIRED = Symbol('settle wait expired');
+async function raceDeadline(promise, deadline) {
+  let timer;
+  const expiry = new Promise((resolve) => { timer = setTimeout(() => resolve(EXPIRED), Math.max(deadline - Date.now(), 0)); });
+  try {
+    return await Promise.race([promise, expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// UI-WA-19: true when, for SETTLE_QUIET_MS together, no request is in flight and the DOM has had no mutation, before
+// `deadline` (the end of the 10 s of the state, SETTLE_TIMEOUT_MS after its load, shared with the settle of fonts and images
+// that runs first); false when that does not happen. One condition, so a request that starts after the page went quiet
+// restarts the window. The DOM side is a MutationObserver of the page that keeps the time of the last mutation; a
+// navigation (a redirect) discards it, and it is installed again with a fresh window.
+async function waitSettled(page, requests, deadline) {
+  while (Date.now() < deadline) {
+    let domQuietMs = 0;
+    try {
+      const answer = await raceDeadline(page.evaluate(() => {
+        if (window.__uiA11ySettle === undefined) {
+          const s = { last: performance.now() };
+          new MutationObserver(() => { s.last = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+          Object.defineProperty(window, '__uiA11ySettle', { value: s });
+        }
+        return performance.now() - window.__uiA11ySettle.last;
+      }), deadline);
+      if (answer === EXPIRED) return false;
+      domQuietMs = answer;
+    } catch (_) { /* the page is navigating: the context is gone, ask again */ }
+    const netQuietMs = requests.inFlight() > 0 ? 0 : Date.now() - requests.lastChange;
+    if (domQuietMs >= SETTLE_QUIET_MS && netQuietMs >= SETTLE_QUIET_MS) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
 // setupTimeoutMs: the bound of a `setup` script, SETUP_TIMEOUT_MS unless a test of the driver narrows it.
 async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS }) {
   const rootMarkAttr = `data-${p.name}-root`;
@@ -333,8 +392,9 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       onBlocked: (url) => blocked.push({ url, label }),
     });
     const page = await context.newPage();
-    const checkRoot = async (ds) => {
-      const root = await browserLib.findRoot(page, ds, p.rootAttr);
+    // With `wait`, a root that is absent is waited for (UI-WEB-65, browserLib.waitForRoot); null only after that.
+    const checkRoot = async (ds, wait) => {
+      const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
       return checkOpenPage(p, page, viewport, rootMarkAttr);
@@ -360,7 +420,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         if (params.ds && params.state) label.text = `${params.ds} ${params.state}`;
         return params.ds && params.state ? params : { ds: null, state: null };
       },
-      checkStory: checkRoot,
+      checkStory: (ds) => checkRoot(ds, true),
       async checkUrl(url, ds) {
         label = { text: `self-test ${ds}` };
         await page.goto(url);
@@ -377,6 +437,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         });
         try {
           const sp = await stateContext.newPage();
+          const requests = trackRequests(sp);
           let response;
           try {
             response = await sp.goto(`${baseUrl}${screen.path}`, { waitUntil: 'load' });
@@ -385,7 +446,15 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
             throw new browserLib.BrowserError(`the screen ${screen.id} cannot be opened at ${baseUrl}${screen.path}: ${String(e.message).split('\n')[0]}`);
           }
           if (response !== null && response.status() >= 400) return { failed: `status ${response.status()}` };
-          await browserLib.settle(sp);
+          // UI-WA-19 UI-WA-47: with no setup the page must settle before the scan, else the screen could not be checked and is not
+          // scanned; one deadline of 10 s covers the settle of fonts and images and the wait for quiet, so a page that is blocked from
+          // the start ends as the same finding. A setup is the declared readiness and skips the wait.
+          if (screen.setup === null || screen.setup === undefined) {
+            const deadline = Date.now() + SETTLE_TIMEOUT_MS;
+            if ((await raceDeadline(browserLib.settle(sp), deadline)) === EXPIRED || !(await waitSettled(sp, requests, deadline))) return { failed: 'settle' };
+          } else {
+            await browserLib.settle(sp);
+          }
           // UI-WA-28: the script of the consumer runs in the page after the load, before the steps, and is bounded. The
           // text is sent as an expression, not built with the Function constructor in the page, so a content security
           // policy that forbids eval does not stop it.

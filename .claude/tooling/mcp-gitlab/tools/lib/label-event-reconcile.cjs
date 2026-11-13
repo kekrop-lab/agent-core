@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.31.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/label-event-reconcile.cjs — the ONE shared reconciliation
  * primitive against a Task's `resource_label_events` feed (agent-core Task

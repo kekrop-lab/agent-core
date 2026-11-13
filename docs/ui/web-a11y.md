@@ -139,19 +139,32 @@ The job runs the start command in the background in the job's workspace, after t
 
 ### UI-WA-19 — A screen is opened at its path, its steps are run, and the whole page is scanned and walked
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WEB-28, UI-WEB-3
+- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WA-47, UI-WEB-28, UI-WEB-3
 
-For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root, unless the state has a `dialog` (UI-WA-33): it ends when focus is on `body` or leaves the document.
-The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a step whose selector matches no visible element within 10 s, a key press the browser rejects, or a `setup` that fails (UI-WA-30), is a finding that the screen could not be checked and never a pass.
+For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, waits, with no `setup`, for the page to settle (UI-WA-47), runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root, unless the state has a `dialog` (UI-WA-33): it ends when focus is on `body` or leaves the document.
+The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a state that does not settle (UI-WA-47), a step whose selector matches no visible element within 10 s, a key press the browser rejects, or a `setup` that fails (UI-WA-30), is a finding that the screen could not be checked and never a pass.
+
+### UI-WA-47 — A state with no `setup` waits, bounded to 10 s, for the network to be idle and the DOM to be quiet for 300 ms before it is scanned, and one that does not settle is a finding
+- **kind:** req
+- **depends:** UI-WA-19, UI-WA-20, UI-WA-28, UI-WA-48, UI-WEB-28
+
+A state with no `setup` first waits for the page to settle: after the load event and fonts (UI-WEB-28), the network is idle and the DOM has had no mutation for 300 ms, the whole wait bounded to 10 s. Both numbers are fixed constants of the gate, with no environment variable and no config key. A state with a `setup` (UI-WA-28) skips this wait, since its `setup` is the declared readiness, and so is the way out for a screen that never goes quiet (polling, a live widget, an animation driven by script).
+A state with no `setup` that has not settled within the 10 s is a finding that the screen could not be checked (`SCREEN-FAILED - screen <id> settle`, UI-WA-48) and never a pass; a page that has not settled is not scanned.
 
 ### UI-WA-20 — A screen's findings are the lines of UI-WA-7 with `-` as the component, `screen` as the element and the screen id as the state
 - **kind:** req
-- **depends:** UI-WA-7, UI-WA-19, UI-WA-30, UI-WA-32, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37, UI-WA-41
+- **depends:** UI-WA-7, UI-WA-19, UI-WA-30, UI-WA-32, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37, UI-WA-41, UI-WA-48
 
 An axe or keyboard finding of a screen is `AXE - screen <id> <rule-id> <target>`, `KEYBOARD-UNREACHABLE - screen <id> <target>`, `KEYBOARD-FOCUS-NOT-VISIBLE - screen <id> <target>` or `KEYBOARD-TRAP - screen <id> <target>`: the same fields as UI-WA-7 with the component `-`, the element `screen` (an element ID is upper case, so it cannot clash) and the state the screen id. The targets of keyboard findings are written from the `body` element.
 Four more lines have the same fields: UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37.
-A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30) or `SCREEN-FAILED - screen <id> dialog` (UI-WA-33). The lines are sorted with all others and the exit is 1.
+A screen that could not be checked is a `SCREEN-FAILED` line (UI-WA-48).
 The state of a line is the screen id alone for an entry without `states`; for a named state it is `<id>/<state-name>` (UI-WA-32).
+
+### UI-WA-48 — A screen that could not be checked is a `SCREEN-FAILED` line with `status`, `settle`, `step`, `setup` or `dialog`
+- **kind:** req
+- **depends:** UI-WA-19, UI-WA-20, UI-WA-30, UI-WA-33, UI-WA-47
+
+A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle` (a state with no `setup` that did not settle, UI-WA-19), `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30) or `SCREEN-FAILED - screen <id> dialog` (UI-WA-33). The lines are sorted with all others and the exit is 1. The state of a line is written as UI-WA-20 says.
 
 ### UI-WA-21 — Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen
 - **kind:** req
@@ -237,7 +250,7 @@ Like `click`, it waits up to 10 s for a visible element that matches the selecto
 - **kind:** req
 - **depends:** UI-WA-20, UI-WA-24, UI-WA-26, UI-WA-27, UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37
 
-For a state of `states`, every line that carries the screen id carries `<screen-id>/<state-name>` instead: `AXE - screen login/error <rule-id> <target>`, the three keyboard lines, `KEYBOARD-EMPTY - screen login/error` and the three dialog lines of UI-WA-33, UI-WA-35 and UI-WA-36, `SCREEN-FAILED - screen login/error status <n>`, `SCREEN-FAILED - screen login/error step <i>`, `SCREEN-FAILED - screen login/error setup`, the lines of `blocked-requests.txt` (UI-WA-24) and the lines of `walk-cut-off.txt` (UI-WA-26).
+For a state of `states`, every line that carries the screen id carries `<screen-id>/<state-name>` instead: `AXE - screen login/error <rule-id> <target>`, the three keyboard lines, `KEYBOARD-EMPTY - screen login/error` and the three dialog lines of UI-WA-33, UI-WA-35 and UI-WA-36, `SCREEN-FAILED - screen login/error status <n>`, `SCREEN-FAILED - screen login/error settle`, `SCREEN-FAILED - screen login/error step <i>`, `SCREEN-FAILED - screen login/error setup`, the lines of `blocked-requests.txt` (UI-WA-24) and the lines of `walk-cut-off.txt` (UI-WA-26).
 The raw axe result of a screen without `states` is the file `axe/screens/<id>.json` in the artifact directory (`ui-web-a11y/`); that of a named state is `axe/screens/<id>/<state-name>.json`. A state that could not be checked has no such file.
 The unnamed state of an entry without `states` is written as the bare screen id, so every line of such an entry is exactly what it was before `states` existed.
 

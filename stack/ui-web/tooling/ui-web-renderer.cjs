@@ -1,5 +1,5 @@
 // ui-web-renderer.cjs — the default renderer of ui-web-screenshots.cjs: the images of the samples and of
-// the stories, taken in headless Chromium (facts UI-WEB-27, UI-WEB-28). Not a command: it is required.
+// the stories, taken in headless Chromium (facts UI-WEB-27, UI-WEB-28, UI-WEB-65). Not a command: it is required.
 //
 // A renderer is a module exporting `create({viewport, storybookDir})`, which returns (a promise of)
 //   sample(file, id)   the PNG buffer of the first element tagged with the element ID in the HTML file at
@@ -21,7 +21,7 @@
 const { pathToFileURL } = require('url');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
 
-const STORY_TIMEOUT_MS = 60000;
+const { STORY_TIMEOUT_MS } = browserLib;
 
 async function create({ viewport, storybookDir }) {
   const browser = await browserLib.launch();
@@ -47,6 +47,8 @@ async function create({ viewport, storybookDir }) {
           state: document.body.getAttribute('data-ui-web-state'),
         }));
         if (!params.ds || !params.state) return { ds: null, state: null, png: null };
+        // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
+        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, state: params.state, png: null };
         return { ds: params.ds, state: params.state, png: await browserLib.shootRoot(page, params.ds) };
       },
       async close() {

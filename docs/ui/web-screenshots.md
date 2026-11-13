@@ -19,6 +19,13 @@ A pixel-exact image of one machine differs from another's in fonts and rendering
 The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
 So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; the page margins and the surroundings of the element never count.
 
+### UI-WEB-65 — A story is given at most 10 s after `sb-show-main` for its root element, and `NO-ROOT` means the root is still absent after that wait
+- **kind:** req
+- **depends:** UI-WEB-27
+
+A story page counts as present once Storybook marks it with the class `sb-show-main`, but that class appears when the story starts to mount, not when its component has rendered. So after the class the story is given at most 10 s for the root element of UI-WEB-27 to appear, a fixed bound with no variable and no config key behind it, in the screenshot renderer and in the accessibility gate alike.
+`NO-ROOT` means the root is still absent after that wait, so a story that never renders its root stays `NO-ROOT`, bounded at about 10 s, and is never a pass.
+
 ### UI-WEB-28 — Rendering is made deterministic, and the comparison allows a bounded tolerance
 - **kind:** req
 - **depends:** UI-WEB-27, UI-WEB-3, UI-PSL-3

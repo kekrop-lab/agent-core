@@ -55,16 +55,38 @@ cleanup() {
     ROUTES_DIR=""
   fi
 }
-# Stops the application whatever the result: its whole process group when setsid made one, else the process.
+# Signals the application: its whole process group when setsid made one, else the process.
+signal_app() {
+  if [ "$APP_GROUPED" = yes ]; then
+    kill "-$1" -- "-$2" 2>/dev/null || true
+  else
+    kill "-$1" "$2" 2>/dev/null || true
+  fi
+}
+# The start wrapper writes $APP_DIR/status once the application is gone. Removing the directory before that write races
+# it (rm: Directory not empty, which set -e turns into the exit status of the job), so the stop waits for the file, bounded
+# to 5 s (50 steps of 0.1 s, 5 of 1 s where sleep takes no fraction).
+wait_app_gone() {
+  step=0.1
+  ticks=50
+  sleep 0.1 2>/dev/null || { step=1; ticks=5; }
+  n=0
+  while [ ! -f "$APP_DIR/status" ] && [ "$n" -lt "$ticks" ]; do
+    sleep "$step"
+    n=$((n + 1))
+  done
+}
+# Stops the application whatever the result: TERM, a bounded wait for the wrapper, KILL for an application that ignores TERM.
 stop_app() {
   if [ -n "$APP_DIR" ]; then
     if [ -f "$APP_DIR/pid" ]; then
       pid="$(cat "$APP_DIR/pid")"
       if [ -n "$pid" ]; then
-        if [ "$APP_GROUPED" = yes ]; then
-          kill -TERM -- "-$pid" 2>/dev/null || true
-        else
-          kill -TERM "$pid" 2>/dev/null || true
+        signal_app TERM "$pid"
+        wait_app_gone
+        if [ ! -f "$APP_DIR/status" ]; then
+          signal_app KILL "$pid"
+          wait_app_gone
         fi
       fi
     fi

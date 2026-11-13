@@ -14,11 +14,15 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
+const http = require('http');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
+const GREEN_PNG = require('../../stack/ui/tooling/ui-png.cjs').encodeRgba(8, 8, Buffer.from(Array.from({ length: 64 }, () => [0, 255, 0, 255]).flat()));
 const fx = require('./ui-web-fixture.cjs');
 
 const SCRIPT = path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y.cjs');
 const { serveStatic } = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
+
+const { runBlockedCases } = require('./ui-a11y-settle-blocked.cjs');
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -27,14 +31,17 @@ function available(name) {
   return null;
 }
 
-function node(args, env) {
+// limitMs: kill the run when it has not ended in that time (timedOut: true), so a gate that hangs fails its case instead of the test.
+function node(args, env, limitMs) {
   return new Promise((resolve) => {
     const child = cp.spawn(process.execPath, [SCRIPT, ...args], { env: Object.assign({}, process.env, env || {}) });
     let stdout = '';
     let stderr = '';
+    let timedOut = false;
+    const timer = limitMs === undefined ? null : setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, limitMs);
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
-    child.on('close', (status) => resolve({ status, stdout, stderr }));
+    child.on('close', (status) => { if (timer !== null) clearTimeout(timer); resolve({ status, stdout, stderr, timedOut }); });
   });
 }
 
@@ -78,6 +85,48 @@ document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { dl
   'storage.html': page('Storage', '<h1>Storage</h1><script>if (localStorage.getItem("signed")) { var b = document.createElement("button"); b.type = "button"; document.body.appendChild(b); }</script>'),
   'clean.html': page('Clean', '<h1>Clean</h1><p><button type="button">Save</button></p>'),
 };
+
+// The settle wait of a screen with no setup (UI-WA-19): a server that answers /api/labels 1.5 s after it is asked and /api/poll at
+// once, besides the files of a directory.
+const SETTLE_PAGES = {
+  // The labels of the button and of the field arrive through a fetch answered 1.5 s after the page asked: until then the button
+  // has no name and the field no label.
+  'delayed.html': page('Delayed', `<h1>Delayed</h1><p><button id="b" type="button"></button></p><p><label for="n" id="ln"></label> <input id="n" type="text"></p>
+<script>fetch('/api/labels').then(function (r) { return r.json(); }).then(function (l) { document.getElementById('b').textContent = l.save; document.getElementById('ln').textContent = l.name; });</script>`),
+  // Never settles: a request every 100 ms and a DOM change with every answer, and a button with a name all the while.
+  'polling.html': page('Polling', `<h1>Polling</h1><p><button type="button">Save</button></p><p id="tick">0</p>
+<script>setInterval(function () { fetch('/api/poll').then(function (r) { return r.text(); }).then(function (t) { document.getElementById('tick').textContent = t + Math.random(); }); }, 100);</script>`),
+  // A page that stays busy with its own DOM (a counter changes every 150 ms for 750 ms) and asks for its labels at 700 ms, after the
+  // network was idle for a while; the answer comes 1.5 s later. A request that starts while the page is still changing must be waited
+  // for, not missed because the network was idle a moment earlier.
+  'late.html': page('Late', `<h1>Late</h1><p><button id="b" type="button"></button></p><p id="tick">0</p>
+<script>var n = 0; var t = setInterval(function () { document.getElementById('tick').textContent = String(++n); if (n >= 5) clearInterval(t); }, 150);
+setTimeout(function () { fetch('/api/labels').then(function (r) { return r.json(); }).then(function (l) { document.getElementById('b').textContent = l.save; }); }, 700);</script>`),
+  // Settled, and broken for good: a button with no name.
+  'broken.html': page('Broken', '<h1>Broken</h1><p><button type="button"></button></p>'),
+};
+
+async function serveSettle(dir) {
+  const http = require('http');
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/api/labels') {
+      setTimeout(() => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"save":"Save","name":"Name"}'); }, 1500);
+      return;
+    }
+    if (url.pathname === '/api/poll') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('tick'); return; }
+    fs.readFile(path.join(dir, url.pathname), (err, data) => {
+      if (err) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(data);
+    });
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((done) => { server.close(() => done()); if (server.closeAllConnections) server.closeAllConnections(); }),
+  };
+}
 
 async function main() {
   const playwright = available('playwright');
@@ -229,10 +278,84 @@ if (!s) { document.body.className = 'sb-show-errordisplay'; } else {
     eq('UI-WA-8 a story that fails to render is exit 1', 1, broken.status);
     check('UI-WA-8 one message names the story, no OK line', broken.stderr.trim() === 'ui-web-a11y: the story btn--default failed to render' && !/OK/.test(broken.stdout), broken.stderr + broken.stdout);
 
+    // UI-WEB-65: Storybook marks the body when the story STARTS to mount; the component can appear later. A root that shows up
+    // 1.5 s after the class is found (not NO-ROOT), a broken label in it still fails, and a root that never shows up stays NO-ROOT
+    // after a bounded wait of about 10 s, never the 60 s story timeout.
+    const lateIframe = (html) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sb</title></head><body>
+<div id="storybook-root"></div>
+<script>
+document.body.setAttribute('data-ui-web-ds', 'DS-BTN');
+document.body.setAttribute('data-ui-web-state', 'default');
+document.body.className = 'sb-show-main';
+var html = ${JSON.stringify(html)};
+if (html !== null) setTimeout(function () { document.getElementById('storybook-root').innerHTML = html; }, 1500);
+</script></body></html>
+`;
+    put(sb, 'iframe.html', lateIframe('<div data-ds="DS-BTN@1"><button type="button">Go</button></div>'));
+    const late = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out6')], { UI_WEB_APP_URL: server.url });
+    check('UI-WEB-27 UI-WEB-65 a root that appears 1.5 s after sb-show-main is found: no NO-ROOT, exit 0', late.status === 0 && !/NO-ROOT/.test(late.stdout) && late.stdout.startsWith('ui-web-a11y: OK ('), late.stdout + late.stderr);
+    put(sb, 'iframe.html', lateIframe('<div data-ds="DS-BTN@1"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="24" height="24"></div>'));
+    const lateBroken = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out7')], { UI_WEB_APP_URL: server.url });
+    check('UI-WEB-65 a broken label in a late root still fails the gate', lateBroken.status === 1 && lateBroken.stdout.trim().startsWith('AXE src/btn/btn.tsx DS-BTN default image-alt ') && !/NO-ROOT/.test(lateBroken.stdout), lateBroken.stdout + lateBroken.stderr);
+    // UI-WEB-28: a late root starts its images only when it is inserted, after the first settle of the page. The image comes from a
+    // server that answers after 0.8 s (the root is inserted at 1.5 s, the image arrives at about 2.3 s); when it has loaded, it
+    // adds a button without a name to the root. The gate sees that button only if it settled again after the root appeared.
+    const slow = http.createServer((req, res) => setTimeout(() => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(GREEN_PNG); }, 800));
+    await new Promise((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    try {
+      put(sb, 'iframe.html', lateIframe(`<div data-ds="DS-BTN@1"><img alt="" width="8" height="8" src="http://127.0.0.1:${slow.address().port}/slow.png" onload="var b = document.createElement('button'); b.type = 'button'; this.parentNode.appendChild(b);"></div>`));
+      const lateImage = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out9')], { UI_WEB_APP_URL: server.url });
+      check('UI-WEB-28 the image of a late root is awaited: the button it adds on load is judged', lateImage.status === 1 && lateImage.stdout.split('\n').some((l) => l.startsWith('AXE src/btn/btn.tsx DS-BTN default button-name ')), lateImage.stdout + lateImage.stderr);
+    } finally {
+      slow.closeAllConnections();
+      await new Promise((resolve) => slow.close(resolve));
+    }
+    put(sb, 'iframe.html', lateIframe(null));
+    const startedAt = Date.now();
+    const never = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out8')], { UI_WEB_APP_URL: server.url });
+    const waited = Date.now() - startedAt;
+    check('UI-WEB-27 UI-WEB-65 a story that never renders its root is NO-ROOT, never a pass', never.status === 1 && never.stdout.trim().startsWith('NO-ROOT ') && never.stdout.trim().endsWith('/btn/btn.stories.tsx DS-BTN default'), never.stdout + never.stderr);
+    check('UI-WEB-65 the wait for the root is bounded at about 10 s, not the 60 s story timeout', waited >= 9000 && waited < 40000, String(waited));
+
     // A screen on a base URL that does not answer at all is a failed run, not a finding.
     put(root, 'none.txt', 'ui-web-screenshots: skipped (no affected element)\n');
     const dead = await node(['scan', '--root', root, '--elements', path.join(root, 'none.txt'), '--out', path.join(root, 'out5')], { UI_WEB_APP_URL: 'http://127.0.0.1:1' });
     check('UI-WA-8 an application that does not answer is exit 1 with one message', dead.status === 1 && /cannot be opened/.test(dead.stderr) && !/OK/.test(dead.stdout), dead.stderr);
+
+    // UI-WA-19 UI-WA-20 UI-WA-32: the settle wait of a state with no setup, through the real command. A screen whose labels arrive 1.5 s after the
+    // load is scanned once they are there; one that never goes quiet within 10 s is SCREEN-FAILED settle (a named state too) and is
+    // not scanned; the same page with a setup is scanned; a label broken for good on a settled page is still an AXE finding.
+    const settleDir = tmp('ui-web-a11y-settle');
+    for (const [n, html] of Object.entries(SETTLE_PAGES)) put(settleDir, n, html);
+    put(root, 'e2e/ready.js', '// the application is ready: the setup is the declared readiness\n');
+    put(root, '.claude/ui-web.json', {
+      screens: [
+        { id: 'delayed', path: '/delayed.html' },
+        { id: 'late', path: '/late.html' },
+        { id: 'broken', path: '/broken.html' },
+        { id: 'polled', path: '/polling.html' },
+        { id: 'polled-states', path: '/polling.html', states: [{ name: 'live' }] },
+        { id: 'polled-setup', path: '/polling.html', setup: 'e2e/ready.js' },
+      ],
+    });
+    const settleServer = await serveSettle(settleDir);
+    try {
+      const began = Date.now();
+      const se = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-settle')], { UI_WEB_APP_URL: settleServer.url });
+      const took = Date.now() - began;
+      eq('UI-WA-19 UI-WA-47 UI-WA-48 a screen that never settles and a broken label are findings (exit)', 1, se.status);
+      eq('UI-WA-19 UI-WA-20 UI-WA-32 UI-WA-47 UI-WA-48 the labels that arrive late are waited for, a screen that never settles with no setup is SCREEN-FAILED settle (also for a named state) and is not scanned, the same page with a setup is scanned, a broken label is AXE', [
+        'AXE - screen broken button-name',
+        'SCREEN-FAILED - screen polled settle',
+        'SCREEN-FAILED - screen polled-states/live settle',
+      ].join('\n'), se.stdout.trim().split('\n').map((l) => (l.startsWith('AXE ') ? l.split(' ').slice(0, 5).join(' ') : l)).join('\n'));
+      check('UI-WA-19 UI-WA-47 UI-WA-48 a screen that did not settle has no raw axe result, one that settled or has a setup has', !fs.existsSync(path.join(root, 'out-settle/axe/screens/polled.json')) && !fs.existsSync(path.join(root, 'out-settle/axe/screens/polled-states/live.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/delayed.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/late.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/polled-setup.json')));
+      check('UI-WA-19 UI-WA-47 the wait is bounded: two screens that never settle cost about 10 s each, not more', took < 50000, String(took));
+      // UI-WA-47 UI-WA-48: a page whose main thread is blocked for good (tests/lib/ui-a11y-settle-blocked.cjs).
+      await runBlockedCases({ fs, path, check, eq, put, node, root, settleDir, configFile: '.claude/ui-web.json', envName: 'UI_WEB_APP_URL', url: settleServer.url });
+    } finally {
+      await settleServer.close();
+    }
   } finally {
     await server.close();
   }

@@ -1,5 +1,5 @@
 // ui-browser.cjs — the one place that drives the headless browser, shared by the platform layers that
-// screenshot in a browser (stack/ui-web: facts UI-WEB-20, UI-WEB-21, UI-WEB-27, UI-WEB-28; stack/ui-react-native:
+// screenshot in a browser (stack/ui-web: facts UI-WEB-20, UI-WEB-21, UI-WEB-27, UI-WEB-28, UI-WEB-65; stack/ui-react-native:
 // UI-RN-19). Playwright and its Chromium build are a dependency of the layer, installed with the versions of
 // the table in its README; this module loads them when a browser is needed and nowhere else, so every other
 // script runs on Node core only. Not a command: it is required.
@@ -24,6 +24,9 @@ const DETERMINISM_CSS = '*,*::before,*::after{animation:none!important;transitio
 // yet stays far below the per-test timeout, so a url() whose server never answers costs a few seconds, not the run. On expiry
 // the wait ends like a failed image: the capture goes ahead without it.
 const CSS_IMAGE_WAIT_MS = 5000;
+
+// The longest a Storybook story page may take to show its root; defined once here so every renderer shares the same ceiling.
+const STORY_TIMEOUT_MS = 60000;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -158,6 +161,26 @@ async function findRoot(page, id, attribute) {
   return handle.asElement();
 }
 
+// UI-WEB-65: the longest a story is given, after Storybook marks it shown, for its root element to appear. A fixed bound, shared
+// by the screenshot renderer and the accessibility gate: no variable and no config key. The class marks the START of the mount;
+// the framework bootstraps the component later.
+const ROOT_WAIT_MS = 10000;
+const ROOT_POLL_MS = 100;
+
+// findRoot, repeated until the root appears or ROOT_WAIT_MS has passed: the root element, or null (NO-ROOT) only after that
+// wait. A root that appeared late starts its fonts and images only now, after the settle of the page that ran before it, so the
+// page is settled again (UI-WEB-28); `options` are those of settle.
+async function waitForRoot(page, id, attribute, options) {
+  let root = await findRoot(page, id, attribute);
+  if (root !== null) return root;
+  for (const deadline = Date.now() + ROOT_WAIT_MS; root === null && Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, ROOT_POLL_MS));
+    root = await findRoot(page, id, attribute);
+  }
+  if (root !== null) await settle(page, options);
+  return root;
+}
+
 async function shootRoot(page, id, attribute) {
   const root = await findRoot(page, id, attribute);
   if (root === null) return null;
@@ -187,4 +210,4 @@ function serveStatic(dir) {
   });
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, shootRoot, serveStatic };
+module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, shootRoot, serveStatic };

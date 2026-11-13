@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.30.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.31.0 — do not edit here; open a task in agent-core
 /*
  * tools/project-settings-set.cjs — `project_settings_set` (#627, child of
  * Issue #626). The write counterpart `project_settings_get.cjs` never had:

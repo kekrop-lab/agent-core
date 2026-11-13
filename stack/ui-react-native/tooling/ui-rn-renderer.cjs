@@ -25,7 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
 
-const STORY_TIMEOUT_MS = 60000;
+const { STORY_TIMEOUT_MS } = browserLib;
 const TESTID = 'data-testid';
 const SAMPLES_FILE = '.ui-rn-samples/samples.stories.tsx';
 

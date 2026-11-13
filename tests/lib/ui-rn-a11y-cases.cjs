@@ -731,6 +731,8 @@ function stubs(dir) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   for (const name of ['npm', 'npx', 'pnpm', 'yarn']) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$STUB_LOG"\n`, { mode: 0o755 });
+  // A pass-through for rm unless RACE_APP_RM is set (UI-RNA-16: the forced interleaving of the stop, tests/lib/ui-a11y-stop-race.cjs).
+  fs.writeFileSync(path.join(bin, 'rm'), require('./ui-a11y-stop-race.cjs').rmStandIn(), { mode: 0o755 });
   // The two commands of ui-rn-a11y.cjs need a browser: log them and exit with the chosen status. Every other
   // `node` call (select, the config reader, the readiness probe, an application) is the real one.
   fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh
@@ -908,6 +910,32 @@ async function jobCases() {
     eq('UI-RNA-8 a failing self-test with an application running is exit 1', 1, failing.status);
     const refused2 = await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
     eq('UI-RNA-16 and the application is stopped', true, refused2);
+
+    // The stop of the application races the status write of the start wrapper: the stand-in for rm forces the interleaving.
+    const refusedAt = () => new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
+    // An application that needs a second to die after TERM, as a real one that closes its connections does: the wrapper's status
+    // write lands a second after the stop began, so a stop that removes the directory at once races it.
+    const slowDie = `trap 'kill $s 2>/dev/null; sleep 1; exit 0' TERM; ${server} & s=$!; wait $s`;
+    const tdir = tmp('ui-rn-a11y-tmpdir');
+    const race = job(root, 'mr', { UI_RN_APP_START: slowDie, UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30', RACE_APP_RM: '1', TMPDIR: tdir });
+    eq('UI-RNA-16 a stop that races the status write leaves a clean run exit 0', 0, race.status);
+    check('UI-RNA-16 and rm never reports a directory that is not empty', !race.stderr.includes('Directory not empty'), race.stderr);
+    eq('UI-RNA-16 and the temporary directory of the application is removed', '', fs.readdirSync(tdir).join(','));
+    eq('UI-RNA-16 and the application is stopped (raced stop)', true, await refusedAt());
+    const raceFail = job(root, 'mr', { UI_RN_APP_START: slowDie, UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30', STUB_SELFTEST_STATUS: '1', RACE_APP_RM: '1', TMPDIR: tdir });
+    eq('UI-RNA-8 UI-RNA-16 a failing self-test keeps its own status through a raced stop', 1, raceFail.status);
+    eq('UI-RNA-16 and the temporary directory is removed after a failing run too', '', fs.readdirSync(tdir).join(','));
+    // An application that ignores TERM must not hang the stop: it is bounded, then killed. The shell that runs it is the one pid
+    // the stop can name (it and its server child end themselves after 15-20 s, so a stop that never kills them still lets this test end).
+    const deafPid = path.join(root, 'deaf.pid').replace(/\\/g, '/');
+    const deafServer = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(${port},'127.0.0.1');setTimeout(()=>process.exit(0),15000)"`;
+    const stubborn = `exec >/dev/null 2>&1; echo $$ > ${JSON.stringify(deafPid)}; trap '' TERM; ${deafServer} & i=0; while [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done`;
+    const t0 = Date.now();
+    const deaf = job(root, 'mr', { UI_RN_APP_START: stubborn, UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30', RACE_APP_RM: '1', TMPDIR: tdir });
+    eq('UI-RNA-16 an application that ignores TERM still lets a clean run end with exit 0', 0, deaf.status);
+    check('UI-RNA-16 and the stop of it is bounded', Date.now() - t0 < 60000, `${Date.now() - t0} ms`);
+    check('UI-RNA-16 and it is stopped anyway', await dead(Number(fs.readFileSync(deafPid, 'utf8').trim())));
+    eq('UI-RNA-16 and its temporary directory is removed', '', fs.readdirSync(tdir).join(','));
   }
   {
     const root = jobProject({ screens: [{ id: 'home', path: 'oops' }] });
