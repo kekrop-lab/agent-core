@@ -78,5 +78,6 @@ java-verified-tree-probe:
   script:
     # A failed install is not an error here: the probe script itself reports a missing curl as the
     # verdict "not-verified" and exits 0.
-    - apk add --no-cache curl git >/dev/null 2>&1 || echo "verified-tree-probe: apk add curl git failed"
+    # Single-quoted whole line: a plain scalar holding ": " is a YAML mapping and fails the consumer's pipeline at creation.
+    - 'apk add --no-cache curl git >/dev/null 2>&1 || echo "verified-tree-probe: apk add curl git failed"'
     - sh .claude/tooling/verified-tree-probe.sh --out verified-tree.env

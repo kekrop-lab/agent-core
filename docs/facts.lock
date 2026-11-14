@@ -13246,6 +13246,10 @@
     "tests/check-tests-wired.test.sh": {
       "SCR-8": "d6a7600a9d2a5216"
     },
+    "tests/ci-fragments-script-strings.test.sh": {
+      "VEN-VTP-3": "1361e2d71bcb0767",
+      "VEN-VTP-6": "e959e9ed808d9221"
+    },
     "tests/ci-skip-intermediate-push-text.test.sh": {
       "PROC-WF-27": "a007987d9bb9279f",
       "PROC-WF-28": "82387e8de3d7ada2",
@@ -13568,6 +13572,10 @@
     },
     "tests/lib/case-guard.cjs": {
       "SCR-15": "52356d8ad11f610f"
+    },
+    "tests/lib/ci-fragments-script-strings-cases.cjs": {
+      "VEN-VTP-3": "1361e2d71bcb0767",
+      "VEN-VTP-6": "e959e9ed808d9221"
     },
     "tests/lib/ci-rules-eval.cjs": {
       "CI-FP-1": "c9731a6e7590ef77"
@@ -14063,6 +14071,9 @@
       "UI-WEB-40": "a6bc8be5e4935ced",
       "UI-WEB-8": "5006730cc957ccb7",
       "UI-WEB-9": "2b75558deadbfdaa"
+    },
+    "tests/lib/ui-web-stylelint-extends-cases.cjs": {
+      "UI-WEB-13": "7fd27298e2eb8568"
     },
     "tests/lib/ui-web-tokens-cases.cjs": {
       "UI-WEB-3": "8343450facfa2620",
@@ -15571,6 +15582,9 @@
       "UI-WEB-21": "0b66d75a2e57a3da",
       "UI-WEB-27": "09410585428ecfc9",
       "UI-WEB-28": "2a30943c1fd3364c"
+    },
+    "tests/ui-web-stylelint-extends.test.sh": {
+      "UI-WEB-13": "7fd27298e2eb8568"
     },
     "tests/ui-web-stylelint.test.sh": {
       "UI-WEB-8": "5006730cc957ccb7"

@@ -113,6 +113,7 @@ bash tests/ui-designer-layer.test.sh
 bash tests/ui-design-review.test.sh
 sh tests/ui-locale.test.sh
 sh tests/ui-web-stylelint.test.sh
+sh tests/ui-web-stylelint-extends.test.sh
 sh tests/ui-web-tokens.test.sh
 sh tests/ui-web-icons.test.sh
 sh tests/ui-web-screenshots.test.sh
@@ -145,3 +146,4 @@ sh tests/ui-index-routing.test.sh
 bash tests/case-guard.test.sh
 bash tests/inline-harness-guard.test.sh
 sh tests/ci-workflow-rules-block.test.sh
+sh tests/ci-fragments-script-strings.test.sh

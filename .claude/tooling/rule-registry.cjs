@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -114,6 +114,7 @@ const TOOL_REFUSALS = {
     'not-applicable-diff',
     'pipeline',
     'pipeline-awaiting-action',
+    'pipeline-not-run',
     'pipeline-running',
     'sha',
     'unresolved-threads',
@@ -194,6 +195,7 @@ const PROCEDURAL = {
     'not-applicable-diff',
     'pipeline',
     'pipeline-awaiting-action',
+    'pipeline-not-run',
     'pipeline-running',
     'sha',
     'unresolved-threads',

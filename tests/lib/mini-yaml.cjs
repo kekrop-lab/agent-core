@@ -1,6 +1,6 @@
 // tests/lib/mini-yaml.cjs — a small reader for the YAML subset the shipped CI fragments use, so a test
 // can parse a fragment with Node core only (this repository's CI test images have no npm packages).
-// Supported: block mappings, block lists, `- key: value` list items that are mappings, flow lists
+// Supported: block mappings, block lists, `- key: value` list items that are mappings (as YAML does: any plain item holding `: ` or ending in `:`), flow lists
 // `[a, b]`, plain / single-quoted / double-quoted scalars, `|` block scalars (as mapping values and as list
 // items), full-line comments and trailing ` #` comments of plain scalars. Anything else is not parsed:
 // the reader throws on a tab indent or a line it cannot classify, so a fragment that leaves the subset
@@ -50,6 +50,14 @@ function parse(text) {
     return mapping(ind);
   }
 
+  // YAML reads a plain (not quoted, not flow, not a block scalar) list item as a one-key mapping as soon as the
+  // scalar holds `: ` or ends in `:` (a trailing ` #` comment is not part of the scalar). A reader laxer than
+  // that would call `- echo "x: y"` a string and hide the very defect the CI fragments must not have (Task #1087).
+  function isMappingItem(body) {
+    if (body === '' || /^['"[{|>&*!%@`#]/.test(body)) return false;
+    return /:(?:\s|$)/.test(body.replace(/\s+#.*$/, ''));
+  }
+
   function list(ind) {
     const out = [];
     for (;;) {
@@ -57,7 +65,7 @@ function parse(text) {
       if (i >= raw.length || indentOf(raw[i]) !== ind || !raw[i].trim().startsWith('-')) break;
       const body = raw[i].trim().slice(1).trim();
       if (body === '|') { i++; out.push(blockScalar(ind)); continue; }
-      if (/^[A-Za-z0-9_.$-]+:(?:\s|$)/.test(body)) {
+      if (isMappingItem(body)) {
         // A mapping item: re-read the rest of the line as the first key of a mapping two columns deeper.
         raw[i] = `${' '.repeat(ind + 2)}${body}`;
         out.push(mapping(ind + 2));

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-children.cjs — `work_item_children` (#252). Children come
  * from the hierarchy widget, NEVER REST links (the REST

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
  * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate
@@ -161,7 +161,9 @@ module.exports = {
       if (coveredResult.ok) {
         covered = coveredResult.covered;
         pipelineLegResult = covered.length === 0
-          ? mergeGate.evaluateNoCoveredPipelineLeg(mr, a.mrIid)
+          ? mergeGate.evaluateNoCoveredPipelineLeg(mr, a.mrIid, mergeGate.headGraceState(
+            await mergeGate.readHeadPushedAtMs({ client, mrPath: basePath, headSha: mr.sha }),
+          ))
           : await mergeGate.evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid: a.mrIid });
       }
       legs.push(toLegEntry('pipeline', pipelineLegResult));

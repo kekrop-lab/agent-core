@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 /*
  * tools/job-artifact-get.cjs — downloads one CI job's artifact (one file, or
  * the whole archive unpacked) to temp_md/artifacts/<jobId>/ of the server's

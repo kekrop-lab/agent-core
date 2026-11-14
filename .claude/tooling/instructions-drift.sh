@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -398,6 +398,32 @@ while IFS= read -r sel_layer; do
   ' "$sel_manifest" >> "$DECLARED_PROJECT_FILES"
 done < "$DRIFT_TMP"/instructions-drift-selected-layers.txt
 
+# Two list lookups below (declared project files, vendored stack layers) are
+# in-shell, never a `grep` per tracked file: a process start costs ~60 ms on a
+# Windows checkout, times ~300 tracked files. Each list is loaded once into a
+# newline-delimited string ("\nA\nB\n"); in_list() is the whole-line fixed-string
+# match `grep -qxF` was, as a `case` pattern (quoted, so every character literal).
+load_list() { # $1 = file; sets LOADED_LIST to "\nline1\nline2\n"
+  LOADED_LIST="
+"
+  while IFS= read -r ll || [ -n "$ll" ]; do
+    LOADED_LIST="$LOADED_LIST$ll
+"
+  done < "$1"
+}
+in_list() { # $1 = line to find, $2 = list built by load_list
+  case "$2" in
+    *"
+$1
+"*) return 0 ;;
+  esac
+  return 1
+}
+load_list "$DECLARED_PROJECT_FILES"
+DECLARED_LIST="$LOADED_LIST"
+load_list "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt
+STACK_LAYERS_LIST="$LOADED_LIST"
+
 # Paths under .claude/ that must NEVER be reported as vendored, however the
 # `git ls-files` walk below enumerates the TRACKED tree. This is the "once
 # a year" side of the inversion described in the header comment above.
@@ -412,7 +438,7 @@ is_project_owned() {
   # Asked first, before the fixed set below, because a declared path can sit anywhere under .claude/ --
   # including under a vendored .claude/stack/<layer>/ directory, where the inclusion branch of category 5
   # would otherwise claim it. Read from the selected layers' manifests above; this function names none.
-  if grep -qxF -- "$1" "$DECLARED_PROJECT_FILES"; then
+  if in_list "$1" "$DECLARED_LIST"; then
     return 0
   fi
   case "$1" in
@@ -560,8 +586,7 @@ is_project_owned() {
     .claude/stack/*)
       sn="${1#.claude/stack/}"
       sn="${sn%%/*}"
-      if [ -s "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt ] \
-        && grep -qxF "$sn" "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt; then
+      if in_list "$sn" "$STACK_LAYERS_LIST"; then
         return 1 # a genuinely vendored agent-core stack/<name> layer -- check normally
       fi
       return 0 # a foreign stack/<artifactId> tree -- never reported as vendored

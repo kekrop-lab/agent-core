@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core -->
 # DevOps — Project Patterns (TEMPLATE)
 
 **Fill-in template — seeded, not copied by hand.** `bootstrap.sh` seeds this content straight into
@@ -51,6 +51,7 @@ steps, not DevOps'.
 ## CI
 
 * Pipeline file: `<.gitlab-ci.yml>`; stages: `<...>`
+* `workflow:rules`: `<adopted from `.claude/ci-workflow-rules.md`, or the deviation and why>` (the recommended block: no push pipeline on a task branch, a release-branch push runs, a merge-request pipeline and a release tag run)
 * Runner constraints: `<image, tags, network reachability quirks>`
 * `<Any managed block owned by external tooling that must not be hand-edited — e.g. the agent-core
   block written by bootstrap.sh.>`

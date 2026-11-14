@@ -82,8 +82,12 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
 // ---- UI-WEB-13: the generated style copies are not linted ----------------------------------------------------------
 {
   const configModule = require(path.join(LAYER, 'tooling', 'stylelint.config.cjs'));
-  const config = configModule.build(fx.project({ layer: false }));
-  check('UI-WEB-13 UI-WEB-55 the shipped config ignores the generated *.inline.css copies, in the style directory and below', config.ignoreFiles.includes('**/*.inline.css'), config.ignoreFiles);
+  const projectRoot = fx.project({ layer: false });
+  const config = configModule.build(projectRoot);
+  // The copy entry is anchored at the project root and the style directory (a relative glob would not match
+  // in a consumer that extends the config); a glob metacharacter of the root is wrapped in a one-character class.
+  const anchored = projectRoot.split(path.sep).join('/').replace(/[()[\]{}!@+?*|]/g, '[$&]') + '/design/style/**/*.inline.css';
+  check('UI-WEB-13 UI-WEB-55 the shipped config ignores the generated *.inline.css copies, in the style directory and below', config.ignoreFiles.includes(anchored), config.ignoreFiles);
 }
 
 // ---- UI-WEB-33, UI-WEB-34, UI-WEB-35: the screenshot fragment --------------------------------------------------

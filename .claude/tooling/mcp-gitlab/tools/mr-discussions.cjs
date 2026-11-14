@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-discussions.cjs — the "mr_discussions" tool (#255, child of the
  * mcp-gitlab server Issue #248). Returns a TRUTHFUL unresolved-thread count

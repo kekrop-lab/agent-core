@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.33.0 — do not edit here; open a task in agent-core
 /*
  * push-credential-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (Task #449; PowerShell since #903: the same legs on the `git push` commands
@@ -296,28 +296,31 @@ const REPO_ENV_RE = /(^|[^A-Za-z0-9_])GIT_(DIR|WORK_TREE|COMMON_DIR)(?![A-Za-z0-
 // with it the credential manager) without any of the names above; the guard reads only the repository's own config.
 
 // `git push` options that take a SEPARATE value token.
-const PUSH_VALUE_OPTIONS = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
+const PUSH_VALUE_OPTIONS = new Set(['-o', '--push-option', '--repo']);
+// The one push option value the guard lets through (TOOL-CRED-21), as `-o`, `--push-option=` or `--push-option `.
+const ALLOWED_PUSH_OPTION = 'ci.skip';
 // Options after which the commit set is not "what the refspecs name".
 const PUSH_UNCOMPUTABLE_FLAGS = new Set(['--all', '--mirror', '--delete', '-d', '--tags', '--prune']);
 // The `--` options of `git push` this guard positively recognises. git's parse-options accepts any unambiguous
-// PREFIX of a long option (`--rep=origin` is `--repo=origin`, `--receive-p` is `--receive-pack`), so a token that
+// PREFIX of a long option (`--rep=origin` is `--repo=origin`), so a token that
 // is merely prefix-like cannot be told from a remote-carrying option by name: every other `--` option is
 // unrecognised and the push is denied rather than guessed at (`unrecognisedPushOption`).
+// `--receive-pack` and `--exec` are deliberately absent (TOOL-CRED-23): each runs a program.
 const PUSH_KNOWN_LONG_FLAGS = new Set([
   '--all', '--mirror', '--delete', '--tags', '--prune', '--dry-run', '--porcelain', '--force', '--force-with-lease',
   '--force-if-includes', '--no-force-with-lease', '--no-force-if-includes', '--thin', '--no-thin', '--verbose',
   '--quiet', '--progress', '--no-progress', '--set-upstream', '--follow-tags', '--no-follow-tags', '--atomic',
   '--no-atomic', '--verify', '--no-verify', '--signed', '--no-signed', '--recurse-submodules',
-  '--no-recurse-submodules', '--ipv4', '--ipv6', '--receive-pack', '--exec', '--push-option', '--no-tags',
+  '--no-recurse-submodules', '--ipv4', '--ipv6', '--push-option', '--no-tags',
 ]);
 // Of those, the ones whose `=value` form is accepted (a self-contained token).
-const PUSH_KNOWN_EQ_FLAGS = new Set(['--force-with-lease', '--force-if-includes', '--signed', '--recurse-submodules', '--receive-pack', '--exec', '--push-option']);
+const PUSH_KNOWN_EQ_FLAGS = new Set(['--force-with-lease', '--force-if-includes', '--signed', '--recurse-submodules', '--push-option']);
 
 /**
  * The first push option the guard cannot positively place, or `null`: a `--` option that is not a known flag
  * (exact, or exact before `=` for the flags that take one) and not the `--repo` family (which is handled as a
- * remote taken from an option), or a bundled short-option cluster containing `o` (its value token would be read as
- * the remote). Options after a bare `--` are positional.
+ * remote taken from an option), a `-o` / `--push-option` whose value is not exactly `ci.skip` (TOOL-CRED-21), or a
+ * short-option cluster containing `o` (its value token would be read as the remote). Options after a bare `--` are positional.
  */
 function unrecognisedPushOption(pushArgs) {
   for (let i = 0; i < pushArgs.length; i++) {
@@ -328,10 +331,21 @@ function unrecognisedPushOption(pushArgs) {
       const eq = a.indexOf('=');
       const name = eq === -1 ? a : a.slice(0, eq);
       if (!PUSH_KNOWN_LONG_FLAGS.has(name) || (eq !== -1 && !PUSH_KNOWN_EQ_FLAGS.has(name))) return a;
+      // TOOL-CRED-21: a push option is a server-side directive; `ci.skip` is the only value let through.
+      if (name === '--push-option') {
+        const value = eq === -1 ? pushArgs[i + 1] : a.slice(eq + 1);
+        if (value !== ALLOWED_PUSH_OPTION) return a;
+      }
       if (eq === -1 && PUSH_VALUE_OPTIONS.has(name)) i += 1; // its value is the next token
       continue;
     }
-    if (/^-[A-Za-z]{2,}$/.test(a) && a.includes('o')) return a;
+    if (a === '-o') {
+      if (pushArgs[i + 1] !== ALLOWED_PUSH_OPTION) return a; // also a missing value
+      i += 1;
+      continue;
+    }
+    // A short cluster with `o` (`-fo`) or an attached value (`-oci.skip`): its value token would be read as the remote.
+    if (/^-[A-Za-z]*o/.test(a)) return a;
     if (PUSH_VALUE_OPTIONS.has(a)) i += 1;
   }
   return null;
@@ -455,7 +469,7 @@ const MSG_REPO_ENV =
 const MSG_UNRECOGNISED_OPTION =
   ' This push carries an option the guard cannot place (git accepts an abbreviated long option, so `--rep=...` ' +
   'is `--repo=...` and would take the repository from the option): use only the full, standard push flags, ' +
-  'and name the role remote as the first non-option word.';
+  'and name the role remote as the first non-option word. The only push option accepted is `-o ci.skip`.';
 
 const MSG_UNREADABLE =
   ' The repository\'s remote configuration could not be read (a failed or timed-out `git` call, or no ' +

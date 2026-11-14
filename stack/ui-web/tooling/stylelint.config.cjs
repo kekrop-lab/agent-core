@@ -81,6 +81,12 @@ function fontFamilyPart() {
   return `(?:var\\(\\s*--[\\w-]+\\s*(?:,\\s*var\\(\\s*--[\\w-]+\\s*\\))?\\)|${KEYWORD_FONT_FAMILIES.map(escapeRegExp).join('|')})`;
 }
 
+// A path as literal glob text: each metacharacter goes into a one-character class. A backslash escape does not
+// work (measured with stylelint 17.16.0: the glob then matches nothing), the class does.
+function globLiteral(p) {
+  return p.replace(/[()[\]{}!@+?*|]/g, '[$&]');
+}
+
 function build(root) {
   const cfg = loadConfig(root);
   const defined = definedCustomProperties(root, cfg.style);
@@ -97,7 +103,15 @@ function build(root) {
   return {
     // The generated file is the one place a value is written down. A generated style copy (`*.inline.css`,
     // UI-WEB-55) is its stylesheet with icons inlined as data: URLs; the original is what is linted.
-    ignoreFiles: [slash(path.join(root, ...cfg.style.split('/'), 'tokens.css')), '**/*.inline.css'],
+    // Both entries are absolute: stylelint resolves a relative glob against the directory of the config file
+    // that declares it, and a consumer extends this config from the vendored directory, so `**/*.inline.css`
+    // would match nothing under the consumer's style directory (UI-WEB-13).
+    // The root is literal text inside a glob, so its metacharacters are neutralised (a Windows checkout under
+    // `Program Files (x86)` otherwise matches nothing).
+    ignoreFiles: [
+      `${globLiteral(slash(path.join(root, ...cfg.style.split('/'))))}/tokens.css`,
+      `${globLiteral(slash(path.join(root, ...cfg.style.split('/'))))}/**/*.inline.css`,
+    ],
     rules: {
       'color-no-hex': true,
       'color-named': 'never',
