@@ -72,7 +72,9 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob], ['ui-web-icons', icons, ijob]]) {
     eq(`UI-WEB-23 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-WEB-23 ${name} is interruptible`, true, j.interruptible);
-    check(`UI-WEB-23 ${name} runs on every pipeline: no rules, only/except or allow_failure`, !('rules' in j) && !('only' in j) && !('except' in j) && !('allow_failure' in j) && !('when' in j), Object.keys(j));
+    // UI-WEB-67: the job carries the input filter of a merge request and runs unfiltered everywhere else; it is still
+    // blocking, with no only/except and no allow_failure. The rules themselves are evaluated in ui-web-ci-rules-cases.cjs.
+    check(`UI-WEB-23 UI-WEB-67 ${name} has the merge-request input filter and one unfiltered rule for every other pipeline, no only/except or allow_failure`, Array.isArray(j.rules) && j.rules.length === 2 && 'changes' in j.rules[0] && !('changes' in j.rules[1]) && !('only' in j) && !('except' in j) && !('allow_failure' in j) && !('when' in j), Object.keys(j));
     check(`UI-WEB-23 ${name} defines no job but itself and its defaults`, Object.keys(doc).every((k) => k === name || k.startsWith('.')));
   }
 }
@@ -95,9 +97,11 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   eq('UI-WEB-23 UI-WEB-34 the release job extends the defaults, then its own hook', '.ui-web-screenshots-defaults .ui-web-screenshots-release-project', rel.extends.join(' '));
   eq('UI-WEB-33 the merge-request job is in the verify stage', 'verify', mr.stage);
   eq('UI-WEB-33 the merge-request job is interruptible', true, mr.interruptible);
-  eq('UI-WEB-33 the merge-request job has one rule: merge-request-event pipelines only', '$CI_PIPELINE_SOURCE == "merge_request_event"', mr.rules.length === 1 ? mr.rules[0].if : null);
+  eq('UI-WEB-33 UI-WEB-67 the merge-request job has two rules: the merge-request-event pipelines, with the input filter, and the push to the default branch', 2, mr.rules.length);
+  eq('UI-WEB-33 UI-WEB-67 the first rule is the merge-request-event rule, with an input filter', '$CI_PIPELINE_SOURCE == "merge_request_event"', mr.rules[0].if);
+  check('UI-WEB-67 the first rule carries the input filter and the second does not', 'changes' in mr.rules[0] && !('changes' in mr.rules[1]));
   check('UI-WEB-33 the merge-request job is blocking', !('allow_failure' in mr) && !('when' in mr));
-  eq('UI-WEB-33 the merge-request job runs the shared body in its mode', 'sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh mr', mr.script.join(' && '));
+  eq('UI-WEB-33 UI-WEB-67 the merge-request job runs the shared body in its auto mode: mr on a merge request, push on the default branch', 'sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh auto', mr.script.join(' && '));
   eq('UI-WEB-34 the release job is in the verify stage', 'verify', rel.stage);
   eq('UI-WEB-34 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh full', rel.script.join(' && '));
   check('UI-WEB-34 the release job is not interruptible: a release checkpoint is never cancelled for a newer pipeline', !('interruptible' in rel) || rel.interruptible !== true);
@@ -114,7 +118,7 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   eq('UI-WEB-35 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_WEB_IMAGE);
   check('UI-WEB-35 the default image is not latest', !/latest/.test(defaults.variables.UI_WEB_IMAGE));
   eq('UI-WEB-33 the fragment sets no default for the Storybook build command', false, 'UI_WEB_STORYBOOK_BUILD' in defaults.variables);
-  eq('UI-WEB-33 UI-WEB-34 both jobs publish the output directory whether the job passes or fails', 'always ui-web-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
+  eq('UI-WEB-33 UI-WEB-34 UI-WEB-68 both jobs publish the output directory whether the job passes or fails', 'always ui-web-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
   check('UI-WEB-35 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   const all = Object.values(doc).map((j) => JSON.stringify(j)).join('');
   check('UI-WEB-19 no job of the layer hosts a preview: no environment, pages job, deploy or release keyword', !/"environment"|"pages"|"release"|"deploy"/.test(all) && !('pages' in doc));
@@ -256,6 +260,29 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const none = job(root, 'full');
   eq('UI-WEB-42 a package.json without a lock file fails the job with exit 2', 2, none.status);
   eq('UI-WEB-42 the refused job runs no install and no build', '', none.calls);
+}
+// ---- UI-WEB-67: the push to the default branch runs the whole palette without --release; auto follows the pipeline source
+{
+  const { root } = jobProject();
+  const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-WEB-67 the push mode selects the whole palette, with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
+  eq('UI-WEB-67 the push mode installs and builds like the full mode', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
+  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
+  const pushMode = body.split('\n  push)')[1].split(';;')[0];
+  check('UI-WEB-67 the push mode never passes --release to compare, and fetches nothing from origin', pushMode.includes('compare_args=""') && !pushMode.includes('--release') && !/fetch/.test(pushMode));
+  // The release-only strictness (the --release flag) is the one difference from the full mode: the check above reads it
+  // from the mode body, the only place the flag can come from.
+  const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-WEB-67 the auto mode on a push pipeline is the push mode', r.stdout, auto.stdout);
+  eq('UI-WEB-67 the auto mode on a push pipeline needs no merge request target', r.status, auto.status);
+}
+{
+  const { root } = jobProject();
+  put(root, 'README.md', 'changed\n');
+  fx.commitAll(root, 'docs only');
+  const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' });
+  eq('UI-WEB-67 the auto mode on a merge request pipeline is the mr mode: a documentation change selects nothing', 'ui-web-screenshots: skipped (no affected element)', auto.stdout.trim());
+  eq('UI-WEB-67 the auto mode on a merge request pipeline still needs the merge request target', 1, job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
 }
 {
   const { root } = jobProject();

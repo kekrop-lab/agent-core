@@ -83,7 +83,8 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
   eq('UI-WA-3 the release job is in the verify stage', 'verify', rel.stage);
   eq('UI-WA-3 the merge-request job is interruptible', true, mr.interruptible);
   check('UI-WA-3 the release job is not interruptible', !('interruptible' in rel) || rel.interruptible !== true);
-  eq('UI-WA-3 the merge-request job has one rule: merge-request-event pipelines only', '$CI_PIPELINE_SOURCE == "merge_request_event"', mr.rules.length === 1 ? mr.rules[0].if : null);
+  eq('UI-WA-3 UI-WEB-67 the merge-request job has two rules: merge-request-event pipelines with the input filter, and the push to the default branch with none', '$CI_PIPELINE_SOURCE == "merge_request_event" | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', mr.rules.map((r) => r.if).join(' | '));
+  check('UI-WA-3 CI-FP-3 only the merge-request rule carries an input filter', 'changes' in mr.rules[0] && !('changes' in mr.rules[1]));
   check('UI-WA-3 the merge-request job is blocking', !('allow_failure' in mr) && !('when' in mr));
   check('UI-WA-3 the release job is blocking', !('allow_failure' in rel) && !('when' in rel));
   check('UI-WA-3 the defaults do not allow failure either', !('allow_failure' in defaults));
@@ -94,7 +95,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
   const tagRe = new RegExp(/\$CI_COMMIT_TAG =~ \/(.*)\/$/.exec(tagRule)[1]);
   eq('UI-WA-3 the branch rule matches chore/release-vX.Y.Z and no task branch', true, branchRe.test('chore/release-v2.19.0') && !branchRe.test('task/1005-x') && !branchRe.test('chore/release-v2.19.0-x'));
   eq('UI-WA-3 the tag rule matches vX.Y.Z and no other tag', true, tagRe.test('v2.19.0') && !tagRe.test('v2.19.0-rc1') && !tagRe.test('2.19.0'));
-  eq('UI-WA-3 the merge-request job runs the shared body in its mr mode', 'sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh mr', mr.script.join(' && '));
+  eq('UI-WA-3 UI-WEB-67 the merge-request job runs the shared body in its auto mode: mr on a merge request, push on the default branch', 'sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh auto', mr.script.join(' && '));
   eq('UI-WA-3 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh full', rel.script.join(' && '));
   {
     const body = read('tooling/ui-web-a11y-job.sh');
@@ -791,6 +792,26 @@ async function jobCases() {
     const r = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-WA-3 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
     eq('UI-WA-3 the full mode runs the self-test and the scan with --release (UI-WA-46)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
+  }
+  // ---- UI-WEB-67, UI-WA-3, UI-WA-46: the push to the default branch runs the whole palette WITHOUT --release; auto follows the pipeline
+  {
+    const root = jobProject();
+    const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+    eq('UI-WEB-67 UI-WA-3 the push mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
+    eq('UI-WEB-67 UI-WA-46 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-WEB-67 the push mode passes the status of scan through', 1, job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '', STUB_SCAN_STATUS: '1' }).status);
+    const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+    eq('UI-WEB-67 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    eq('UI-WEB-67 the auto mode on a push pipeline selects the whole palette', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
+  }
+  {
+    const root = jobProject();
+    put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
+    fx.commitAll(root, 'card');
+    const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' });
+    eq('UI-WEB-67 the auto mode on a merge request pipeline is the mr mode: the elements of the change only', 'DS-CARD\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
+    eq('UI-WEB-67 the auto mode on a merge request pipeline scans without --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    check('UI-WEB-67 the auto mode on a merge request pipeline still needs the target branch', job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status === 1);
   }
   // ---- UI-WA-5, UI-WEB-33: the Storybook build command is resolved by the screenshot job body, as for every job
   {

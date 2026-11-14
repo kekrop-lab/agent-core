@@ -348,7 +348,7 @@ assert_contains "installs_missing_claim: finding" "$RUN_OUT" "installs_mismatch	
 
 # ---------------------------------------------------------------------------
 # Case 6 (CI-REG-4): rules_mismatch, and rules canonical variety (tag,
-# tag-or-release-branch, mr-tag-or-release-branch, manual, default) each correctly
+# tag-or-release-branch, tag-or-release-mr, mr-tag-or-release-branch, manual, default) each correctly
 # classified; the variable-gated classes are Cases 13 and 14 (CI-REG-14).
 # ---------------------------------------------------------------------------
 CASE_DIR="$WORK_DIR/rules_mismatch"
@@ -411,6 +411,15 @@ tag-or-branch-job:
   script:
     - echo tag-or-branch
 
+tag-or-release-mr-job:
+  stage: .pre
+  image: alpine:3.20
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+  script:
+    - echo tag-or-release-mr
+
 mr-tag-or-branch-job:
   stage: verify
   image: alpine:3.20
@@ -438,6 +447,7 @@ cat > "$CASE_DIR/ci-job-facts.json" <<'EOF'
 [
   { "job": "tag-job", "stage": "publish", "image": "alpine:3.20", "installs": [], "rules": "tag", "command": ["echo tag"], "successSignature": null },
   { "job": "tag-or-branch-job", "stage": "publish", "image": "alpine:3.20", "installs": [], "rules": "tag-or-release-branch", "command": ["echo tag-or-branch"], "successSignature": null },
+  { "job": "tag-or-release-mr-job", "stage": ".pre", "image": "alpine:3.20", "installs": [], "rules": "tag-or-release-mr", "command": ["echo tag-or-release-mr"], "successSignature": null },
   { "job": "mr-tag-or-branch-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "mr-tag-or-release-branch", "command": ["echo mr-tag-or-branch"], "successSignature": null },
   { "job": "manual-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "manual", "command": ["echo manual"], "successSignature": null },
   { "job": "default-job", "stage": "verify", "image": "alpine:3.20", "installs": [], "rules": "default", "command": ["echo default"], "successSignature": null }
@@ -445,7 +455,7 @@ cat > "$CASE_DIR/ci-job-facts.json" <<'EOF'
 EOF
 run_checker "$CASE_DIR"
 assert_eq "rules_variety: exit code" "0" "$RUN_RC"
-assert_contains "rules_variety: OK line" "$RUN_OUT" "OK: 5 ci-job-facts entries match"
+assert_contains "rules_variety: OK line" "$RUN_OUT" "OK: 6 ci-job-facts entries match"
 
 # ---------------------------------------------------------------------------
 # Case 7: command_mismatch (CI-REG-6).

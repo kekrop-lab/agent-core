@@ -18,6 +18,9 @@
 #                            test-selection.txt): a line "skip <group>" makes this script run nothing,
 #                            write tests/.markers/<test>.skipped for each test and exit 0 (Task #945).
 #         TEST_GROUP_MARKERS_DIR  where those markers go (default tests/.markers).
+#         TEST_GROUP_VERIFIED_TREE_FILE  the verified-tree probe's verdict file (default
+#                            verified-tree.env): when it exists and tooling/verified-tree-skip.sh accepts
+#                            it for this group, the group is skipped like a selection skip.
 # Each test runs in the repository root with a private TMPDIR and RULE_HIT_JOURNAL_DIR (tests
 # that used to be isolated by a container of their own must not share scratch state), its
 # output captured to its own log. When all tests finished - or when the job is interrupted by
@@ -76,10 +79,27 @@ done < "$LIST"
 # expanded above first, so a broken list still fails a skipped group. Each test file of the list gets
 # an empty <name>.skipped marker (scripts/check-tests-wired.cjs counts it as accounted for) and a
 # skipped JUnit case.
+#
+# The verified-tree probe (job verified-tree-probe, tooling/verified-tree-skip.sh) is the second,
+# independent reason to skip: on a tag pipeline whose tree the release merge request pipeline already
+# verified green, or on a release merge request pipeline whose commit the release branch's push pipeline
+# already verified green (Task #1074), with a verdict nonce equal to this pipeline's id and this group
+# named in the probe's list. The release merge request pipeline runs the FULL set (ci-select-tests.sh: a
+# merge request from chore/release-v* selects every group) and so does the release branch push pipeline
+# (not a merge request pipeline), so a skip here never drops coverage. The skip script reads the
+# probe's verdict FILE only (never environment variables) and is only consulted when that file exists
+# (a tag or release merge request pipeline whose probe ran); FORCE_FULL_TESTS=1 (or VERIFIED_TREE_FORCE_FULL) disables the skip;
+# it prints the "tree already verified at pipeline <id> (job <name>)" line itself.
 SELECTION="${TEST_SELECTION_FILE:-test-selection.txt}"
+SKIP_REASON=""
 if [ -f "$SELECTION" ] && grep -qx "skip $GROUP" "$SELECTION" 2>/dev/null; then
+  SKIP_REASON="selection"
+elif [ -f "${TEST_GROUP_VERIFIED_TREE_FILE:-verified-tree.env}" ] && sh tooling/verified-tree-skip.sh "$GROUP" "${TEST_GROUP_VERIFIED_TREE_FILE:-verified-tree.env}"; then
+  SKIP_REASON="verified-tree"
+fi
+if [ -n "$SKIP_REASON" ]; then
   if [ "$EXPAND_FAIL" -ne 0 ]; then
-    echo "FAIL: test group $GROUP is skipped by the selection but its list has errors (see above)" >&2
+    echo "FAIL: test group $GROUP is skipped ($SKIP_REASON) but its list has errors (see above)" >&2
     exit 1
   fi
   MARKERS="${TEST_GROUP_MARKERS_DIR:-tests/.markers}"
@@ -94,8 +114,12 @@ if [ -f "$SELECTION" ] && grep -qx "skip $GROUP" "$SELECTION" 2>/dev/null; then
     printf '    <testcase classname="%s" name="%s" time="0"><skipped message="not affected by this change"/></testcase>\n' "$GROUP" "$(printf '%s' "$file" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')" >> "$JUNIT"
   done
   printf '  </testsuite>\n</testsuites>\n' >> "$JUNIT"
-  echo "$(head -n 1 "$SELECTION")"
-  echo "SKIPPED: test group $GROUP - ${#PAIRS[@]} test file(s) not run: the change cannot affect them (set FORCE_FULL_TESTS=1 on a pipeline to run every group)"
+  if [ "$SKIP_REASON" = "selection" ]; then
+    echo "$(head -n 1 "$SELECTION")"
+    echo "SKIPPED: test group $GROUP - ${#PAIRS[@]} test file(s) not run: the change cannot affect them (set FORCE_FULL_TESTS=1 on a pipeline to run every group)"
+  else
+    echo "SKIPPED: test group $GROUP - ${#PAIRS[@]} test file(s) not run: the tagged tree was verified by the release merge request pipeline"
+  fi
   exit 0
 fi
 

@@ -3,7 +3,23 @@
 # under `<tokens>` and committed, because a mockup opens from file:// with no build step; when the committed
 # bytes differ from a fresh build, or the file is absent, the pipeline turns red. Nobody edits tokens.css by
 # hand: change a source and run `node .claude/stack/ui-web/tooling/ui-web-tokens.cjs build`.
-# Runs on every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+# No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a
+# merge request (facts CI-FP-1..4, UI-WEB-67): a merge request pipeline holds the job only when the merge
+# request changes a path of the input list below, so a documentation-only merge request does not pay for an
+# install it cannot affect. Every other pipeline (the push to the default branch, a release branch, a tag, a task
+# branch with no merge request) runs it with no filter, so a list that omits a path the job reads is caught on the
+# default branch right after the merge (CI-FP-7).
+#
+# The input list is the machinery that decides the verdict (this fragment, the layer under .claude/stack/ui-web/
+# and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, .npmrc which steers the install
+# of Style Dictionary; not overridable) plus the
+# two layout-dependent paths below. A consumer whose directories differ from the defaults, or who set `style` or
+# `tokens` in .claude/ui-web.json, sets the matching variable in the `.ui-web-tokens-project` hook. A variable
+# holds ONE glob, so several directories are written with braces: "{design/tokens,brand/tokens}/**/*".
+#   UI_WEB_TOKENS_INPUT  the token sources    default design/tokens/**/*
+#   UI_WEB_STYLE_INPUT   the style layer      default design/style/**/*   (tokens.css lives there)
+# Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
+# defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
 # The job installs the Style Dictionary version of the table in .claude/stack/ui-web/README.md into its own
 # workspace, so a consumer's package.json need not list it for CI. The versions below repeat that table and
@@ -12,12 +28,30 @@
 # last, so a value set in the hook wins).
 .ui-web-tokens-defaults:
   image: node:26.13.0-alpine
+  variables:
+    UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
+    UI_WEB_STYLE_INPUT: "design/style/**/*"
 
 ui-web-tokens:
   extends: [.ui-web-tokens-defaults, .ui-web-tokens-project]
   stage: verify
   # Reads and computes only; a superseded pipeline's run is safe to kill.
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-web/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-web.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '.npmrc'
+          - '$UI_WEB_TOKENS_INPUT'
+          - '$UI_WEB_STYLE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     - npm install --no-save --no-audit --no-fund style-dictionary@5.7.1
     - node .claude/stack/ui-web/tooling/ui-web-tokens.cjs check

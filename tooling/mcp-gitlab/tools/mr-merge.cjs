@@ -344,13 +344,23 @@ module.exports = {
       if (!coveredResult.ok) return refusalFromLeg(coveredResult);
       let covered = coveredResult.covered;
       if (covered.length === 0) {
+        // A head with no pipeline is waited on only within the bounded grace
+        // period after its push (MCP-MR-47); past it nothing will appear on
+        // its own, so refuse at once with the next step instead of waiting.
+        const pushedAtMs = await mergeGate.readHeadPushedAtMs({ client, mrPath: basePath, headSha: mr.sha });
+        const grace = mergeGate.headGraceState(pushedAtMs);
+        if (grace.pastGrace) return refusalFromLeg(mergeGate.evaluateNoCoveredPipelineLeg(mr, a.mrIid, grace));
         const appeared = await mergeGate.waitForCoveredPipelines({
           client, projectId, mr, mrIid: a.mrIid, mrPath: basePath,
-          deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+          deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds, pushedAtMs,
         });
         if (!appeared.ok) return refusalFromLeg(appeared);
         covered = appeared.covered;
       }
+      // A skipped covered pipeline can never turn green by waiting: refuse it
+      // here, before the currency and barrier legs, with the next step (MCP-MR-47).
+      const skippedResult = mergeGate.evaluateSkippedCoveredLeg(covered, a.mrIid, mr.sha);
+      if (!skippedResult.ok) return refusalFromLeg(skippedResult);
 
       // ---- leg: source branch carries the target's current tip (#693) ----
       // Before the barrier leg on purpose: that leg PLAYS an expensive CI

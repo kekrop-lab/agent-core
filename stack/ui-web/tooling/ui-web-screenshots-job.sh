@@ -5,11 +5,15 @@
 #
 #   sh ui-web-screenshots-job.sh mr     the elements of the merge request: select --target
 #                                       origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-#   sh ui-web-screenshots-job.sh full   the whole palette: select --full
+#   sh ui-web-screenshots-job.sh full   the whole palette: select --full, compare --release
+#   sh ui-web-screenshots-job.sh push   the whole palette on a push to the default branch: select --full, compare
+#                                       without --release (UI-WEB-67)
+#   sh ui-web-screenshots-job.sh auto   mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event),
+#                                       push on any other
 #   sh ui-web-screenshots-job.sh install   only the install step below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
 #
-# mr and full run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
+# mr, full and push run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
 # UI_WEB_IMAGE) must equal PLAYWRIGHT_VERSION; a mismatch or an unreadable tag is exit 2, before anything else.
 #
 # select runs first and costs seconds; when it prints "skipped (no affected element)" the script ends
@@ -134,6 +138,15 @@ install_all() {
 }
 
 mode="${1:-}"
+# `auto` is the mode of the merge-request job: it runs on two kinds of pipeline, and the mode follows the pipeline
+# (UI-WEB-67). A merge request pipeline runs `mr`; the push to the default branch runs `push`.
+if [ "$mode" = auto ]; then
+  if [ "${CI_PIPELINE_SOURCE:-}" = merge_request_event ]; then
+    mode=mr
+  else
+    mode=push
+  fi
+fi
 case "$mode" in
   install)
     # Only the install step, in the current directory; the tests of the layer run it with stand-ins for the
@@ -173,8 +186,15 @@ case "$mode" in
     # The release run is strict about a DEBT-MISMATCH (UI-WEB-34): the flag is the only way compare learns it.
     compare_args="--release"
     ;;
+  push)
+    # The default-branch push (UI-WEB-67): the whole palette like the release run, but not strict about a debt line,
+    # as on a merge request; a later release checkpoint is where a debt line turns red.
+    preflight
+    select_args="--full"
+    compare_args=""
+    ;;
   *)
-    echo "usage: sh ui-web-screenshots-job.sh mr|full|install|preflight|build" >&2
+    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|install|preflight|build" >&2
     exit 2
     ;;
 esac

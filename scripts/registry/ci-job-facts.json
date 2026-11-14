@@ -92,6 +92,20 @@
     "successSignature": null
   },
   {
+    "job": "verified-tree-probe",
+    "stage": ".pre",
+    "image": "agent-core-ci:1",
+    "installs": [
+      "curl"
+    ],
+    "rules": "tag-or-release-mr",
+    "command": [
+      "apk add --no-cache curl >/dev/null",
+      "sh tooling/verified-tree-probe.sh --out verified-tree.env"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "tests-core",
     "stage": "verify",
     "image": "agent-core-ci:1",

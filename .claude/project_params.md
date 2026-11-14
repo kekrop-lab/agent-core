@@ -87,7 +87,7 @@ Why this format was adopted: `docs/process/project-params.md` (PROC-PARAMS-2).
   `check-mcp-coverage-matrix-drift`, `check-core-budget`, `check-references`, `check-contract-coverage`, `check-ci-proven-tests`, `docs-facts-check` (`node .claude/stack/docs/tooling/docs-facts.cjs check`: fact size limits, staleness, `req` coverage). It runs all of them even after a failure and
   exits non-zero if any failed; no test suites (they stay in the MR pipeline). Clean-success signature
   (last line): `cheap-gate: OK (10/10 checks passed)`; a failure ends `cheap-gate: FAILED (...)` naming the
-  failed checks. About 1 min locally (Windows, measured #1066), no runner time. CI: the `instructions-drift`
+  failed checks. About 6 s locally (Windows, median of 3, measured #1070), no runner time. CI: the `instructions-drift`
   job runs the vendored copy on every MR pipeline (see `scripts/registry/ci-job-facts.json` for its exact
   image/script/rules/`successSignature`) and counts toward the merge gate's "green MR pipeline" leg
   (`workflow.md#merge-gate`).

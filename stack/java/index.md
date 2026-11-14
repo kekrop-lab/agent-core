@@ -14,6 +14,7 @@
 | architect | agent-layer.md | always |
 | devops | ci/java-verify.yml | always |
 | devops | ci/qodana.yml | always |
+| devops | ci/verified-tree-probe.yml | always |
 | devops | qodana.md | on-demand: at the release checkpoint |
 | architect | qodana.md | on-demand: at the release checkpoint |
 | devops | devops.md | always |

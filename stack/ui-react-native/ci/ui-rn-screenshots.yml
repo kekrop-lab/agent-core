@@ -15,11 +15,37 @@
 # or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
 # nothing pushes them. No emulator is involved in these jobs.
 #
-# - ui-rn-screenshots: merge-request pipelines only; covers the elements of the components ui-affected.cjs
-#   selects plus the elements whose own files changed (a full run when the change cannot be limited).
-# - ui-rn-screenshots-release: the full react-native-web set on a push to the release branch
-#   (chore/release-vX.Y.Z) and on the release tag (vX.Y.Z); never on a merge request or a task branch, and
-#   independent of the emulator job (ci/ui-rn-emulator.yml), which may be skipped. Not interruptible.
+# - ui-react-native-screenshots: a merge-request pipeline that changes one of the inputs listed below (facts
+#   CI-FP-1..4, UI-RN-25); covers the elements of the components ui-affected.cjs selects plus the elements whose own
+#   files changed (a full run when the change cannot be limited). And a push to the default branch, with no input
+#   filter: the whole palette (`select --full`, mode `push` of the job script) but WITHOUT `--release`, so the debt lines
+#   stay tolerated as on a merge request. This push run is what catches a merge request that was left out wrongly
+#   because the input list omitted a path the job reads (CI-FP-7). No report-only mode: when the job runs it blocks.
+# - ui-react-native-screenshots-release: the full react-native-web set on a push to the release branch
+#   (chore/release-vX.Y.Z) and on the release tag (vX.Y.Z); never on a merge request or a task branch, never with an
+#   input filter, and independent of the emulator job (ci/ui-rn-emulator.yml), which may be skipped. Not interruptible.
+#
+# The input list of ui-react-native-screenshots is the machinery that decides the verdict (this fragment, the layer under
+# .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files,
+# every package.json, the lock files the job installs from and the files that steer the install and the build: .npmrc,
+# .yarnrc, .yarnrc.yml, .browserslistrc, .babelrc*, babel.config.*, metro.config.*, .postcssrc*, postcss.config.*,
+# tsconfig*.json, app.json, app.config.*, .nvmrc, .node-version, .env*, which Storybook and Metro read at build time),
+# every .storybook/ and .rnstorybook/ directory; not overridable) plus the layout-dependent paths below. A consumer
+# whose directories differ from the defaults, or who set `style`, `tokens` or `baselines` in
+# .claude/ui-react-native.json or `palette` in .claude/ui-linkage.json, sets the matching variable in the
+# `.ui-react-native-screenshots-project` hook (the release job has no input filter, so its hook needs none). A variable holds ONE glob, so
+# several directories are written with braces: "{design/style,brand/style}/**/*".
+#   UI_RN_STYLE_INPUT      the style layer             default design/style/**/*
+#   UI_RN_TOKENS_INPUT     the token sources           default design/tokens/**/*
+#   UI_RN_BASELINES_INPUT  the screenshot baselines    default design/screenshots/**/*
+#   UI_RN_PALETTE_INPUT    the element specs           default design/palette/**/*
+#   UI_RN_SOURCE_INPUT     what the Storybook build reads: the source, the stories, the assets and the mockups of
+#                          the application, by file kind from the repository root; default is every file of the
+#                          kinds ts tsx js jsx mjs cjs mts cts vue svelte astro css scss sass less html htm svg
+#                          json mdx and the image and font kinds. A Markdown file is not among them: a change
+#                          that touches only .md files (documentation, requirements) does not start the job.
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
+# hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
 # One image for both: UI_RN_IMAGE, whose default is the official Playwright image of the version in the table,
 # with an exact tag. A baseline is valid only for the image that rendered it, so a consumer that changes
@@ -32,6 +58,11 @@
   variables:
     UI_RN_IMAGE: "mcr.microsoft.com/playwright:v1.64.1-noble"
     UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
+    UI_RN_STYLE_INPUT: "design/style/**/*"
+    UI_RN_TOKENS_INPUT: "design/tokens/**/*"
+    UI_RN_BASELINES_INPUT: "design/screenshots/**/*"
+    UI_RN_PALETTE_INPUT: "design/palette/**/*"
+    UI_RN_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
   artifacts:
     when: always
     expire_in: "14 days"
@@ -44,8 +75,46 @@ ui-react-native-screenshots:
   interruptible: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-react-native/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '**/.storybook/**/*'
+          - '**/.rnstorybook/**/*'
+          - '**/package.json'
+          - 'package-lock.json'
+          - 'pnpm-lock.yaml'
+          - 'pnpm-workspace.yaml'
+          - 'yarn.lock'
+          - '**/.npmrc'
+          - '.yarnrc'
+          - '.yarnrc.yml'
+          - '**/.browserslistrc'
+          - '**/.babelrc*'
+          - '**/babel.config.*'
+          - '**/metro.config.*'
+          - '**/.postcssrc*'
+          - '**/postcss.config.*'
+          - '**/tsconfig*.json'
+          - '**/app.json'
+          - '**/app.config.*'
+          - '.nvmrc'
+          - '.node-version'
+          - '**/.env*'
+          - '$UI_RN_STYLE_INPUT'
+          - '$UI_RN_TOKENS_INPUT'
+          - '$UI_RN_BASELINES_INPUT'
+          - '$UI_RN_PALETTE_INPUT'
+          - '$UI_RN_SOURCE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
-    - sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh mr
+    # `auto` is `mr` on a merge request pipeline and `push` (the full set, no --release) on a push to the default branch.
+    - sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh auto
 
 ui-react-native-screenshots-release:
   extends: [.ui-react-native-screenshots-defaults, .ui-react-native-screenshots-release-project]

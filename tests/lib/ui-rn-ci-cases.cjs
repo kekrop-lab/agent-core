@@ -72,7 +72,9 @@ eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-emulator.yml ui
   for (const [name, doc, j] of [['ui-react-native-tokens', tokens, job], ['ui-react-native-lint', lint, ljob]]) {
     eq(`UI-RN-28 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-RN-28 ${name} is interruptible`, true, j.interruptible);
-    check(`UI-RN-28 ${name} runs on every pipeline: no rules, only/except or allow_failure`, !('rules' in j) && !('only' in j) && !('except' in j) && !('allow_failure' in j) && !('when' in j), Object.keys(j));
+    // UI-RN-28 CI-FP-1 CI-FP-3: the job carries the input filter of a merge request and runs unfiltered everywhere else; it is
+    // still blocking, with no only/except and no allow_failure. The rules themselves are evaluated in ci-rules-rn-java-cases.cjs.
+    check(`UI-RN-28 CI-FP-3 ${name} has the merge-request input filter and one unfiltered rule for every other pipeline, no only/except or allow_failure`, Array.isArray(j.rules) && j.rules.length === 2 && 'changes' in j.rules[0] && !('changes' in j.rules[1]) && !('only' in j) && !('except' in j) && !('allow_failure' in j) && !('when' in j), Object.keys(j));
     check(`UI-RN-28 ${name} defines no job but itself and its defaults`, Object.keys(doc).every((k) => k === name || k.startsWith('.')));
   }
 }
@@ -104,9 +106,10 @@ function releaseRules(label, job) {
   eq('UI-RN-26 UI-RN-28 the release job extends the defaults, then its own hook', '.ui-react-native-screenshots-defaults .ui-react-native-screenshots-release-project', rel.extends.join(' '));
   eq('UI-RN-25 the merge-request job is in the verify stage', 'verify', mr.stage);
   eq('UI-RN-25 the merge-request job is interruptible', true, mr.interruptible);
-  eq('UI-RN-25 the merge-request job has one rule: merge-request-event pipelines only', '$CI_PIPELINE_SOURCE == "merge_request_event"', mr.rules.length === 1 ? mr.rules[0].if : null);
+  eq('UI-RN-25 CI-FP-3 the merge-request job has two rules: the merge-request-event pipelines, with the input filter, and the push to the default branch, with none', '$CI_PIPELINE_SOURCE == "merge_request_event" | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', mr.rules.map((r) => r.if).join(' | '));
+  check('UI-RN-25 CI-FP-3 only the merge-request rule carries an input filter', 'changes' in mr.rules[0] && !('changes' in mr.rules[1]));
   check('UI-RN-25 the merge-request job is blocking', !('allow_failure' in mr) && !('when' in mr));
-  eq('UI-RN-25 the merge-request job runs the shared body in its mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh mr', mr.script.join(' && '));
+  eq('UI-RN-25 CI-FP-3 the merge-request job runs the shared body in its auto mode: mr on a merge request, push on the default branch', 'sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh auto', mr.script.join(' && '));
   eq('UI-RN-26 the release job is in the verify stage', 'verify', rel.stage);
   eq('UI-RN-26 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh full', rel.script.join(' && '));
   releaseRules('UI-RN-26 the release react-native-web job', rel);
@@ -172,7 +175,7 @@ function releaseRules(label, job) {
   const names = Object.keys(jobs).filter((n) => !n.startsWith('.')).sort();
   eq('UI-RN-28 UI-RNA-6 the layer defines exactly seven jobs', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
   eq('UI-RN-29 UI-RN-26 only the three release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
-  eq('UI-RN-25 only the screenshot and the accessibility job run on a merge request', 'ui-react-native-a11y ui-react-native-screenshots', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).join(' '));
+  eq('UI-RN-25 only the screenshot, the accessibility, the tokens and the lint job run on a merge request', 'ui-react-native-a11y ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
   check('UI-RN-28 every job of the layer extends its own .<job>-project hook last', names.every((n) => jobs[n].extends[jobs[n].extends.length - 1] === `.${n}-project`));
   check('UI-RN-28 every job namespaced ui-react-native- (VEN-SEAM-9, the layer basename)', names.every((n) => n.startsWith('ui-react-native-')));
 }
@@ -287,6 +290,27 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-RN-48 the refused job runs no install, no sample stories and no build', '', none.calls);
   eq('UI-RN-48 the refused job writes no sample stories', false, fs.existsSync(path.join(root, '.ui-rn-samples')));
 }
+// ---- UI-RN-25, CI-FP-3: the push to the default branch runs the whole palette without --release; auto follows the pipeline source
+{
+  const { root } = jobProject();
+  const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-RN-25 the push mode selects the whole palette, with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
+  eq('UI-RN-25 the push mode installs like the full mode', job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n').slice(0, 3).join('\n'), r.calls.split('\n').slice(0, 3).join('\n'));
+  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'), 'utf8');
+  const pushMode = body.split('\n  push)')[1].split(';;')[0];
+  check('UI-RN-25 the push mode never passes --release to compare, and fetches nothing from origin', pushMode.includes('compare_args=""') && pushMode.includes('select_args="--full"') && !pushMode.includes('--release') && !/fetch/.test(pushMode));
+  const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-RN-25 the auto mode on a push pipeline is the push mode', r.stdout, auto.stdout);
+  eq('UI-RN-25 the auto mode on a push pipeline needs no merge request target', r.status, auto.status);
+}
+{
+  const { root } = jobProject();
+  put(root, 'README.md', 'changed\n');
+  fx.commitAll(root, 'docs only');
+  const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' });
+  eq('UI-RN-25 the auto mode on a merge request pipeline is the mr mode: a documentation change selects nothing', 'ui-rn-screenshots: skipped (no affected element)', auto.stdout.trim());
+  eq('UI-RN-25 the auto mode on a merge request pipeline still needs the merge request target', 1, job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
+}
 {
   const { root } = jobProject();
   eq('UI-RN-25 the mr mode needs the target branch of the merge request (exit)', 1, job(root, 'mr', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
@@ -324,8 +348,8 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-RN-52 UI-RN-53 CI_JOB_IMAGE is read before UI_RN_IMAGE, and the line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: other, UI_RN_IMAGE: table['CI image'] }).stderr.trim());
   eq('UI-RN-53 the unreadable-tag line names CI_JOB_IMAGE when it was read', UNREADABLE('x/playwright:latest', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: 'x/playwright:latest' }).stderr.trim());
   eq('UI-RN-52 with CI_JOB_IMAGE unset the preflight falls back to UI_RN_IMAGE', MISMATCH(other, '1.0.0'), pre({ CI_JOB_IMAGE: '', UI_RN_IMAGE: other }).stderr.trim());
-  // Both modes run it first: nothing is fetched, selected, installed or built after a refusal.
-  for (const mode of ['mr', 'full']) {
+  // Every mode that runs the compare (mr, full, push) runs it first: nothing is fetched, selected, installed or built after a refusal.
+  for (const mode of ['mr', 'full', 'push']) {
     const r = job(root, mode, { UI_RN_IMAGE: other });
     eq(`UI-RN-52 the ${mode} mode refuses a mismatch (exit)`, 2, r.status);
     eq(`UI-RN-53 the ${mode} mode writes the mismatch line and nothing else`, MISMATCH(other, '1.0.0'), r.stderr.trim());

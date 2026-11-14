@@ -1,0 +1,82 @@
+# java-verified-tree-probe - the verified-tree probe of a release TAG pipeline and of a release MERGE
+# REQUEST pipeline (opt-in contract for heavy jobs; ci/qodana.yml's java-qodana already uses it).
+#
+# Release merge request case (Task #1074): on a merge request pipeline whose source branch is
+# chore/release-vX.Y.Z the probe looks for the newest PUSH pipeline of that branch for exactly this
+# commit and declares the tree verified only if it is `success` and every declared heavy job succeeded
+# in it. A running, missing, other-commit, failed or missing-job case is "not verified" and the heavy
+# jobs run in full; the probe never waits. The release branch's own push pipeline is the discovery
+# pass and runs first, so the merge request pipeline normally finds it green. A push after the merge
+# request opened leaves no push pipeline for that commit (GitLab's push/merge request dedup), so that
+# merge request pipeline runs in full. Push-only jobs (dependency check, UI release jobs) are untouched.
+#
+# Why (tag case): the tag pipeline re-runs the expensive tier even when the tagged tree is byte-identical to the
+# tree the release merge request's pipeline already verified green. This one small job asks the
+# GitLab API (tooling/verified-tree-probe.sh, vendored as .claude/tooling/verified-tree-probe.sh)
+# whether that is the case and publishes a verdict file; a heavy job that needs it may then finish
+# early (tooling/verified-tree-skip.sh). When the default branch moved after the release merge
+# request merged, the trees differ and every heavy job runs in full, as before.
+#
+# Guarantees: the probe never fails the pipeline (allow_failure plus a script that exits 0 whatever it
+# finds - an API error, a missing merge request, a red pipeline, a missing job or a tree mismatch is
+# the verdict "not-verified" with a one-line reason); it exists on the vX.Y.Z tag pipeline and on a
+# release merge request pipeline and nowhere else, so task-branch merge request, task branch and release
+# branch push pipelines are untouched; and a skip needs
+# the verdict file of this very pipeline's probe (verified, with a nonce equal to the heavy job's own
+# CI_PIPELINE_ID). The verdict is a FILE artifact and the skip script reads nothing else: a dotenv value
+# would be an ordinary job variable that a project or pipeline variable of the same name outranks, so a
+# hand-set variable could stand in for it. A hand-set VERIFIED_TREE_FORCE_FULL (or FORCE_FULL_TESTS)
+# variable can only turn a skip off.
+#
+# Reading the API: the job token (JOB-TOKEN header) is the only credential - no token is provisioned.
+# It reads merge requests, pipelines (by sha and ref) and pipeline jobs; the tree comparison does not use the API
+# (the job token is refused on the repository compare and tree endpoints of the measured instance):
+# the probe `git fetch`es the merge request head with the job's own checkout credentials and
+# compares the two trees.
+# The API base is VERIFIED_TREE_API_URL, else PRIVATE_API_V4_URL_OVERRIDE (a runner-reachable host,
+# when the instance's external URL is not reachable from a job container), else CI_API_V4_URL.
+#
+# Opting a consumer's own heavy job in (three steps; a job not named stays untouched):
+#   1. Name it in VERIFIED_TREE_JOBS in the `.java-verified-tree-probe-project` hook (space
+#      separated; the probe requires each to have SUCCEEDED in the evidence pipeline: the release merge request pipeline
+#      on a tag, the release branch push pipeline on a release merge request).
+#   2. Nothing to add for ordering: the probe's file reaches every job of a later stage through
+#      GitLab's default artifact dependencies. A job that declares its own `dependencies:` or `needs:`
+#      must include java-verified-tree-probe in it (with `optional: true` under `needs:`), or the file
+#      never reaches it and it simply runs in full.
+#   3. Make the first line of its `script:`:
+#        - if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi
+# A consumer that does nothing sees no change from these steps; java-qodana is wired in
+# ci/qodana.yml already.
+.java-verified-tree-probe-defaults:
+  image: alpine:3.20
+  variables:
+    # The heavy jobs whose success in the release merge request pipeline the probe requires. Extend
+    # it in the project hook (the hook's variables: block wins), keeping java-qodana.
+    VERIFIED_TREE_JOBS: "java-qodana"
+
+java-verified-tree-probe:
+  # Defaults first, project hook second: the last-listed extends target wins on a colliding key
+  # (see ci/java-verify.yml's header).
+  extends: [.java-verified-tree-probe-defaults, .java-verified-tree-probe-project]
+  # `.pre` precedes every other stage, so its artifact reaches a heavy job of any stage by default.
+  stage: .pre
+  interruptible: true
+  # The probe must never turn a pipeline red; the script exits 0 itself, this covers the runner-level
+  # failures around it (image pull, artifact upload).
+  allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+    # Release merge request pipeline (Task #1074): the source branch is a release branch. A task-branch
+    # merge request pipeline never matches, so the probe job does not exist there.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+  artifacts:
+    when: always
+    expire_in: "1 day"
+    paths:
+      - verified-tree.env
+  script:
+    # A failed install is not an error here: the probe script itself reports a missing curl as the
+    # verdict "not-verified" and exits 0.
+    - apk add --no-cache curl git >/dev/null 2>&1 || echo "verified-tree-probe: apk add curl git failed"
+    - sh .claude/tooling/verified-tree-probe.sh --out verified-tree.env

@@ -35,9 +35,9 @@ A closing keyword auto-closes through two independent channels (MR title/descrip
 
 ### MCP-MR-8 — `mr_merge` waits on a running or delayed covered pipeline and on running declared barrier jobs within one call-wide budget
 - **kind:** req
-- **depends:** MCP-MR-38
+- **depends:** MCP-MR-38, MCP-MR-47
 
-A covered pipeline (MCP-MR-38: the head pipeline or the latest branch pipeline, of the MR head sha) genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. So is the absence of any covered pipeline: `mr_merge` waits for one to appear within the same budget, and when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, without calling the GitLab merge API. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
+A covered pipeline (MCP-MR-38: the head pipeline or the latest branch pipeline, of the MR head sha) genuinely `running` or `delayed` (`scheduled`, `waiting_for_resource`) is waited on, never refused on sight, and so is the declared-barrier-jobs leg's "still running" bucket. So is the absence of any covered pipeline for a just-pushed head, only within a bounded grace period (MCP-MR-47): `mr_merge` waits for one to appear within the same budget, and when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, without calling the GitLab merge API. Both share the poll loop in `tools/lib/pipeline-poll.cjs`. A caller merging repeat-calls `mr_merge` between attempts.
 
 ### MCP-MR-9 — `mr_merge` refuses at once on a pipeline that is manual or blocked, naming the blocking jobs
 - **kind:** req
@@ -218,9 +218,9 @@ Each job declared in `barrier.jobs` is looked up by name in each covered pipelin
 
 ### MCP-MR-40 — A refusal on a covered pipeline names that pipeline's id and URL; with no branch pipeline for the sha the covered set is the head pipeline of that sha alone
 - **kind:** req
-- **depends:** MCP-MR-9, MCP-MR-38, MCP-MR-42
+- **depends:** MCP-MR-9, MCP-MR-38, MCP-MR-42, MCP-MR-47
 
-A covered pipeline that is `failed`, `canceled`, `skipped`, `manual` or `blocked` (any terminal or resting status other than `success`) refuses `mr_merge`, and `mr_merge_checks` reports the leg failed; both name that pipeline's id and web URL and say whether it is the head pipeline or the branch pipeline. The manual/blocked refusal keeps the rule `pipeline-awaiting-action` (MCP-MR-9). When no `push` pipeline exists for the head sha, the covered set is the head pipeline alone, provided its sha is the head sha, and its outcomes are the ones above, including for a project whose MR pipelines carry every job. When neither exists, the leg is not passing (MCP-MR-42). An API failure reading the branch pipelines refuses rather than passes.
+A `skipped` pipeline of the head sha is ignored while any non-skipped pipeline of that sha exists (MCP-MR-47). A covered pipeline that is `failed`, `canceled`, `manual` or `blocked` (any terminal or resting status other than `success`) refuses `mr_merge`, and `mr_merge_checks` reports the leg failed; both name that pipeline's id and web URL and say whether it is the head pipeline or the branch pipeline. The manual/blocked refusal keeps the rule `pipeline-awaiting-action` (MCP-MR-9). When no `push` pipeline exists for the head sha, the covered set is the head pipeline alone, provided its sha is the head sha, and its outcomes are the ones above, including for a project whose MR pipelines carry every job. When neither exists, the leg is not passing (MCP-MR-42, MCP-MR-47). An API failure reading the branch pipelines refuses rather than passes.
 
 ### MCP-MR-41 — The doc-first legs `doc-first-code-needs-docs` and `doc-first-facts-first` count a changed path as code unless it is a fact file, the lock, a translation, a linked lock copy or a non-Markdown file under a docs path
 - **kind:** req
@@ -237,9 +237,9 @@ Where a docs path is `.` (the repository root) the last item does not apply, sin
 
 ### MCP-MR-42 — With no pipeline for the MR head sha the pipeline leg does not pass: `mr_merge` waits for one, `mr_merge_checks` reports it, both naming the sha
 - **kind:** req
-- **depends:** MCP-MR-8, MCP-MR-13, MCP-MR-38
+- **depends:** MCP-MR-8, MCP-MR-13, MCP-MR-38, MCP-MR-47
 
-When no covered pipeline exists (GitLab has not yet created the pipeline for the new head sha), the leg does not pass. `mr_merge` waits for one to appear within the call-wide budget of MCP-MR-8; when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, and never calls the GitLab merge API. `mr_merge_checks` never waits (MCP-MR-13): it reports the leg failed at once, naming that head sha.
+When no covered pipeline exists and the head is still within the bounded grace period of MCP-MR-47 (GitLab has not yet created the pipeline for the new head sha), the leg does not pass. `mr_merge` waits for one to appear within the call-wide budget of MCP-MR-8; when none appears before the budget ends it refuses with a retryable outcome naming the head sha that has no pipeline, and never calls the GitLab merge API. `mr_merge_checks` never waits (MCP-MR-13): it reports the leg failed at once, naming that head sha.
 
 ### MCP-MR-43 — The doc-first legs read `.claude/docs-facts.json` at both the MR base and the MR head, and a path is not code unless neither config says it is
 - **kind:** req
@@ -264,3 +264,15 @@ A path is exempt from the code count (fact file, lock, translation path, linked 
 - **depends:** MCP-MR-41, MCP-MR-43, MCP-MR-44, MCP-STAT-11
 
 The `handoff_accept` warning (MCP-STAT-11) and the merge gate classify paths identically, both through `evaluateDocFirstLegs`. Each item of MCP-MR-41 is judged under the base and the head config together (MCP-MR-43, MCP-MR-44): a path is exempt only when exempt under both (`doc-first-facts-first` evaluates each config separately, MCP-MR-44).
+
+### MCP-MR-47 — `mr_merge` and `mr_merge_checks` refuse a head whose pipelines are all `skipped`, or that has none once a bounded grace period has passed, under the rule `pipeline-not-run`
+- **kind:** req
+- **depends:** MCP-MR-8, MCP-MR-13, MCP-MR-38
+
+A `skipped` pipeline of the head sha (push or MR source) counts as "not run" only while no non-skipped pipeline exists for that sha; once one exists, every skipped pipeline of that sha is ignored by the pipeline legs and the normal rules apply. A head whose pipelines are all `skipped`, or that has no pipeline after a bounded grace period for a just-pushed head, can never go green by waiting. Both tools refuse it under the rule `pipeline-not-run`, not a running or awaiting-action rule. `mr_merge` refuses without calling the GitLab merge API and without waiting out the rest of its call-wide budget (MCP-MR-8); `mr_merge_checks` reports the leg failed under the same rule at once (MCP-MR-13).
+
+### MCP-MR-48 — The refusal of MCP-MR-47 names the sha and the next step: start a merge-request pipeline for the MR with `mr_pipeline_create`
+- **kind:** req
+- **depends:** MCP-MR-8, MCP-MR-42, MCP-MR-47, MCP-PIPE-10
+
+The `pipeline-not-run` refusal names the head sha and its state (all pipelines `skipped`, or no pipeline past the grace period) and states the next step: the Architect starts a merge-request pipeline for the MR with `mr_pipeline_create` (MCP-PIPE-10) and then repeats the merge. A head with no pipeline still within the grace period keeps reading as running (MCP-MR-8, MCP-MR-42), so a pipeline GitLab is genuinely about to create is never refused early.

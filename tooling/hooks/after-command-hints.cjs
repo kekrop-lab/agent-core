@@ -252,7 +252,7 @@ const HINTS = [
     tools: ['Bash'],
     on: 'success',
     match: (ctx) => ranGit(ctx, 'commit'),
-    hint: 'Commit means commit and push: push this commit now (`git push <role> HEAD:<branch>` to your role remote), never batch.',
+    hint: 'Commit means commit and push: push this commit now (`git push <role> HEAD:<branch>` to your role remote; add `-o ci.skip` only when your prompt says "intermediate push"), never batch.',
   },
   {
     id: 'git-switch-own-branch',

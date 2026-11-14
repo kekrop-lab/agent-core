@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Facts checked here (docs/tooling/credentials.md): TOOL-CRED-4 (a role pushes with a plain `git push <role> HEAD:<branch>`
-# to a role remote, carrying no -c; git sends the url's user to the helper, which reads that role's PAT), TOOL-CRED-5 (the
+# Facts checked here (docs/tooling/credentials.md): TOOL-CRED-4 (a role pushes with `git push <role> HEAD:<branch>`, plain
+# unless its prompt says intermediate push - the plain push is what runs here - to a role remote, carrying no -c; git sends the url's user to the helper, which reads that role's PAT), TOOL-CRED-5 (the
 # provisioning script writes that routing once per clone) and TOOL-CRED-6 (the credential routing is persistent
 # configuration, so a linked worktree needs nothing of its own); docs/tooling/vendored-scripts.md: TLS-7 (the helper's
 # by-user mode answers from the username= line git sends).

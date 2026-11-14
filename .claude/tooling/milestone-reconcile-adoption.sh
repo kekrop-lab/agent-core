@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.31.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # Adoption-notes reconciliation guard — a sibling of
 # tooling/milestone-reconcile.sh, for the OTHER "document versus reality"

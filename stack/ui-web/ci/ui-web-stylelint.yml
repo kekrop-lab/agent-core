@@ -2,8 +2,24 @@
 # time or angle, a bare number in four properties, an undefined var()) sits in the style layer or in a
 # component's CSS (facts UI-WEB-8..13, UI-WEB-23). Runs the shipped stylelint config
 # (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
-# directory and the component directories, with the project's own stylelint config when it has one. Runs on
-# every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+# directory and the component directories, with the project's own stylelint config when it has one.
+# No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a
+# merge request (facts CI-FP-1..4, UI-WEB-67): a merge request pipeline holds the job only when the merge
+# request changes a path of the input list below. Every other pipeline (the push to the default branch, a
+# release branch, a tag, a task branch with no merge request) runs it with no filter, so a list that omits a path
+# the job reads is caught on the default branch right after the merge (CI-FP-7).
+#
+# The input list is the machinery that decides the verdict (this fragment, the layer under .claude/stack/ui-web/
+# and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the stylelint config files
+# of the project, .stylelintignore (it decides which files are linted), .npmrc (it steers the install of stylelint) and
+# the package.json whose `stylelint` key may hold a config; not overridable) plus the two
+# layout-dependent paths below. A consumer whose directories differ from the defaults, or who set `style` in
+# .claude/ui-web.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
+# `.ui-web-stylelint-project` hook. A variable holds ONE glob, so several directories are written with braces.
+#   UI_WEB_STYLE_INPUT       the style layer            default design/style/**/*
+#   UI_WEB_COMPONENTS_INPUT  the component stylesheets  default src/**/*.css
+# Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
+# defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
 # The job installs the stylelint version of the table in .claude/stack/ui-web/README.md into its own
 # workspace, so a consumer's package.json need not list it for CI. The version below repeats that table and
@@ -12,12 +28,34 @@
 # hook last, so a value set in the hook wins).
 .ui-web-stylelint-defaults:
   image: node:26.13.0-alpine
+  variables:
+    UI_WEB_STYLE_INPUT: "design/style/**/*"
+    UI_WEB_COMPONENTS_INPUT: "src/**/*.css"
 
 ui-web-stylelint:
   extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
   stage: verify
   # Reads and reports only; a superseded pipeline's run is safe to kill.
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-web/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-web.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - 'stylelint.config.*'
+          - '.stylelintrc*'
+          - '.stylelintignore'
+          - '.npmrc'
+          - 'package.json'
+          - '$UI_WEB_STYLE_INPUT'
+          - '$UI_WEB_COMPONENTS_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     - npm install --no-save --no-audit --no-fund stylelint@17.16.0
     - node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs

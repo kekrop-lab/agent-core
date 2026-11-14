@@ -92,7 +92,8 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   eq('UI-RNA-6 the release job is in the verify stage', 'verify', rel.stage);
   eq('UI-RNA-6 the merge-request job is interruptible', true, mr.interruptible);
   check('UI-RNA-6 the release job is not interruptible', !('interruptible' in rel) || rel.interruptible !== true);
-  eq('UI-RNA-6 the merge-request job has one rule: merge-request-event pipelines only', '$CI_PIPELINE_SOURCE == "merge_request_event"', mr.rules.length === 1 ? mr.rules[0].if : null);
+  eq('UI-RNA-6 CI-FP-3 the merge-request job has two rules: merge-request-event pipelines with the input filter, and the push to the default branch with none', '$CI_PIPELINE_SOURCE == "merge_request_event" | $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', mr.rules.map((r) => r.if).join(' | '));
+  check('UI-RNA-6 CI-FP-3 only the merge-request rule carries an input filter', 'changes' in mr.rules[0] && !('changes' in mr.rules[1]));
   check('UI-RNA-6 the merge-request job is blocking', !('allow_failure' in mr) && !('when' in mr));
   check('UI-RNA-6 the release job is blocking', !('allow_failure' in rel) && !('when' in rel));
   check('UI-RNA-6 the defaults do not allow failure either', !('allow_failure' in defaults));
@@ -103,13 +104,14 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   const tagRe = new RegExp(/\$CI_COMMIT_TAG =~ \/(.*)\/$/.exec(tagRule)[1]);
   eq('UI-RNA-6 the branch rule matches chore/release-vX.Y.Z and no task branch', true, branchRe.test('chore/release-v2.19.0') && !branchRe.test('task/1005-x') && !branchRe.test('chore/release-v2.19.0-x'));
   eq('UI-RNA-6 the tag rule matches vX.Y.Z and no other tag', true, tagRe.test('v2.19.0') && !tagRe.test('v2.19.0-rc1') && !tagRe.test('2.19.0'));
-  eq('UI-RNA-6 the merge-request job runs the shared body in its mr mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh mr', mr.script.join(' && '));
+  eq('UI-RNA-6 CI-FP-3 the merge-request job runs the shared body in its auto mode: mr on a merge request, push on the default branch', 'sh .claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh auto', mr.script.join(' && '));
   eq('UI-RNA-6 the release job runs the shared body in its full mode', 'sh .claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh full', rel.script.join(' && '));
   {
     const body = read('tooling/ui-rn-a11y-job.sh');
     const full = body.split('\n  full)')[1].split(';;')[0];
     const mrMode = body.split('\n  mr)')[1].split(';;')[0];
-    check('UI-RNA-11 UI-RNA-6 only the full mode (the release job) sets scan_args to --release', full.includes('scan_args="--release"') && mrMode.includes('scan_args=""') && !mrMode.includes('--release'));
+    const pushMode = body.split('\n  push)')[1].split(';;')[0];
+    check('UI-RNA-11 UI-RNA-6 only the full mode (the release job) sets scan_args to --release', full.includes('scan_args="--release"') && mrMode.includes('scan_args=""') && !mrMode.includes('--release') && pushMode.includes('scan_args=""') && !pushMode.includes('--release'));
     check('UI-RNA-11 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
   }
   eq('UI-RNA-8 both jobs take their image from the variable UI_RN_IMAGE', '$UI_RN_IMAGE', defaults.image);
@@ -834,6 +836,16 @@ async function jobCases() {
     eq('UI-RNA-6 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
     eq('UI-RNA-6 the full mode runs the self-test and the scan with --release (UI-RNA-11)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
   }
+  // ---- UI-RNA-6, CI-FP-3: the push to the default branch runs the whole palette WITHOUT --release; auto follows the pipeline
+  {
+    const root = jobProject();
+    const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+    eq('UI-RNA-6 the push mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
+    eq('UI-RNA-6 UI-RNA-11 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+    eq('UI-RNA-6 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    eq('UI-RNA-6 the auto mode on a merge request pipeline still needs the target branch', 1, job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
+  }
   // ---- UI-RNA-8: the Storybook build command is the consumer's variable, else the default of the screenshot jobs
   {
     const root = jobProject();
@@ -848,9 +860,10 @@ async function jobCases() {
     const other = 'mcr.microsoft.com/playwright:v1.0.0-noble';
     const MISMATCH = (img, variable = 'UI_RN_IMAGE') => `ui-rn-screenshots: Playwright image version 1.0.0 does not match playwright package version ${table.Playwright}; ${variable} chose the image ${img}`;
     const UNREADABLE = (img, variable = 'UI_RN_IMAGE') => `ui-rn-screenshots: no Playwright version can be read from the tag of the image ${img} chosen by ${variable}; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`;
-    for (const mode of ['mr', 'full']) {
+    for (const mode of ['mr', 'full', 'push']) {
+      // UI-RN-52: the push mode of the default-branch run refuses a mismatch as the other two do.
       const r = job(root, mode, { UI_RN_IMAGE: other });
-      eq(`UI-RNA-10 the ${mode} mode refuses a mismatched image tag (exit)`, 2, r.status);
+      eq(`UI-RNA-10 UI-RN-52 the ${mode} mode refuses a mismatched image tag (exit)`, 2, r.status);
       eq(`UI-RNA-10 the ${mode} mode writes the one line of UI-RN-53 and nothing else`, MISMATCH(other), r.stderr.trim());
       eq(`UI-RNA-10 the ${mode} mode prints nothing on standard output after a refusal`, '', r.stdout);
       eq(`UI-RNA-10 the ${mode} mode installs, builds and scans nothing after a refusal`, '', r.calls.join('\n'));
@@ -868,7 +881,7 @@ async function jobCases() {
     eq('UI-RNA-10 a matching tag proceeds to the end (exit)', 0, ok.status);
     eq('UI-RNA-10 a matching tag adds no output of its own', '', ok.stderr);
     const body0 = body.replace(/^\s*#.*$/gm, '');
-    check('UI-RNA-10 the script runs the preflight mode of the screenshot script, in the mr and the full mode', (body0.match(/sh "\$SHOTS_JOB" preflight/g) || []).length === 2);
+    check('UI-RNA-10 the script runs the preflight mode of the screenshot script, in the mr, the full and the push mode', (body0.match(/sh "\$SHOTS_JOB" preflight/g) || []).length === 3);
     check('UI-RNA-10 the script holds no copy of the tag parsing', !body0.includes('%%[@]*') && !body0.includes('does not match playwright package version'));
     check('UI-RNA-10 the screenshot script has the preflight mode the a11y script calls', /^  preflight\)/m.test(fs.readFileSync(path.join(TOOLING, 'ui-rn-screenshots-job.sh'), 'utf8')));
   }

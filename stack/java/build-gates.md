@@ -53,12 +53,18 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   on; (3) the release tag's own pipeline — where publish/deploy runs (the release plan's publish step), so a red
   expensive-tier result blocks shipping by gating the publish/deploy job's `needs:`. Case 3 is not
   redundant with case 2: the default branch can move between the release MR landing and the tag being cut,
-  so other merges can ship in that window without running through this job unless case 3 exists. An
+  so other merges can ship in that window without running through this job unless case 3 exists. When
+  the tag commit's tree IS the tree of the release MR's head and `java-qodana` succeeded in that MR's
+  own pipeline, case 3 finishes the job at once, naming that pipeline (the verified-tree probe, see "Verified-tree
+  probe" in `stack/java/README.md`); otherwise it runs in full. An
   MR-pipelines-only consumer (one that does not wire branch-creation pipelines in `.gitlab-ci.yml`) has
   cases 2 and 3; a full consumer has all three.
   
   **Operational consequence of case 3.** If the expensive tier is red on the tag pipeline, publishing is
   blocked (the publish/deploy job's `needs:` prevents it from starting) and the tag already exists in git.
+  A red result on the tag is possible only when the trees differ (the default branch moved after the
+  release MR merged) or the probe could not prove the tree verified; an identical, verified tree relies
+  on the release MR pipeline's verdict instead of a run of its own.
   This leaves a recoverable but visible state: "tag cut, nothing published". Recovery requires fixing the
   underlying issue and committing that fix to the release branch. Re-using the same tag requires either
   force-pushing the tag or deleting it, both of which are destructive operations needing explicit

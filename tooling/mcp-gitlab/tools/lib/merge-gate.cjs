@@ -116,8 +116,22 @@ function evaluateMrStateLeg(mr, mrIid) {
  * entry is the normalized `{ id, status, kind: 'head'|'branch', webUrl }`.
  */
 
-function normalizePipeline(raw, kind) {
-  return { id: raw.id, status: raw.status, kind, webUrl: raw.web_url || raw.webUrl || null };
+// Every covered pipeline is of the MR head sha by construction, so `sha` is carried
+// on it: a refusal names the head sha without every caller threading it through.
+function normalizePipeline(raw, kind, sha) {
+  return { id: raw.id, status: raw.status, kind, sha: sha || raw.sha || null, webUrl: raw.web_url || raw.webUrl || null };
+}
+
+/**
+ * A `skipped` pipeline of the head sha means "not run" only while NO non-skipped
+ * pipeline of that sha exists (MCP-MR-47). Once one does (e.g. the MR pipeline
+ * started by mr_pipeline_create after a ci.skip push), every skipped one — push
+ * or merge-request source, which can never change — judges nothing and is
+ * dropped from the covered set; the normal rules then apply to the rest.
+ * All skipped (or empty): the set is returned unchanged.
+ */
+function dropSkippedWhenRun(covered) {
+  return covered.some((p) => p.status !== 'skipped') ? covered.filter((p) => p.status !== 'skipped') : covered;
 }
 
 function pipelineLabel(pipeline) {
@@ -156,7 +170,7 @@ async function resolveCoveredPipelines({ client, projectId, mr, mrIid }) {
     return fail('pipeline', `MR !${mrIid} reports no head sha — cannot tell which pipelines cover it.`);
   }
   // A head pipeline of another sha is not covered: it can neither pass nor block.
-  const head = headPipeline && headPipeline.sha === headSha ? normalizePipeline(headPipeline, 'head') : null;
+  const head = headPipeline && headPipeline.sha === headSha ? normalizePipeline(headPipeline, 'head', headSha) : null;
   if (!branch) return ok('pipeline', { covered: head ? [head] : [] });
 
   let listed;
@@ -193,15 +207,98 @@ async function resolveCoveredPipelines({ client, projectId, mr, mrIid }) {
   }
   if (!newest) return ok('pipeline', { covered: head ? [head] : [] });
   if (head && newest.id === head.id) return ok('pipeline', { covered: [head] });
-  const branchPipeline = normalizePipeline(newest, 'branch');
-  return ok('pipeline', { covered: head ? [head, branchPipeline] : [branchPipeline] });
+  const branchPipeline = normalizePipeline(newest, 'branch', headSha);
+  return ok('pipeline', { covered: dropSkippedWhenRun(head ? [head, branchPipeline] : [branchPipeline]) });
+}
+
+/**
+ * Grace period (#1081, MCP-MR-47) for a just-pushed head that has no pipeline
+ * yet. Measured on this GitLab CE (a `git push -o ci.skip` and a normal push
+ * alike): the push pipeline row exists within ~0 s of the push and the
+ * merge-request pipeline row within ~4 s. 120 s is about thirty times that:
+ * generous for a loaded host, short enough that a head which will never get a
+ * pipeline is refused with a next step within three repeat calls of mr_merge
+ * (one call waits MR_MERGE_WAIT_BUDGET, 40 s).
+ */
+const NO_PIPELINE_GRACE_SECONDS = 120;
+
+/**
+ * When the MR's current head sha was pushed, from the MR's own version list
+ * (`GET .../merge_requests/:iid/versions`: one entry per push, newest first,
+ * `head_commit_sha` + `created_at`): the PUSH time, not the commit's author
+ * date, which can be hours older than the push of a rebased or amended head.
+ * Returns epoch ms, or `null` when it cannot be established (the read failed,
+ * no version carries the sha, the date is unparsable). `null` is read as
+ * "still within the grace period": the gate then keeps waiting exactly as it
+ * did before this rule (never refusing early on a guess); the wait stays
+ * bounded by the call's own budget.
+ */
+async function readHeadPushedAtMs({ client, mrPath, headSha }) {
+  let versions;
+  try {
+    versions = (await client.rest({ method: 'GET', path: `${mrPath}/versions` })).json;
+  } catch (err) {
+    return null;
+  }
+  if (!Array.isArray(versions)) return null;
+  const entry = versions.find((v) => v && v.head_commit_sha === headSha);
+  const ms = entry && typeof entry.created_at === 'string' ? Date.parse(entry.created_at) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Where a head with no pipeline stands against the grace period; `pastGrace` only when the push time is known. */
+function headGraceState(pushedAtMs, nowMs) {
+  if (pushedAtMs === null || pushedAtMs === undefined) return { pastGrace: false, ageSeconds: null };
+  const ageSeconds = Math.max(0, Math.round(((nowMs === undefined ? Date.now() : nowMs) - pushedAtMs) / 1000));
+  return { pastGrace: ageSeconds > NO_PIPELINE_GRACE_SECONDS, ageSeconds };
+}
+
+/** The next step every pipeline-not-run refusal names (MCP-MR-48). */
+function startPipelineNextStep(mrIid) {
+  return 'Waiting cannot fix this. Next step: the Architect starts a merge-request pipeline with mr_pipeline_create ' +
+    `{"mrIid": ${mrIid}}, waits for it, then repeats mr_merge.`;
+}
+
+/** Rule "pipeline-not-run": the head sha has a `skipped` pipeline (e.g. a `ci.skip` push). */
+function skippedFail(mrIid, pipeline, headSha) {
+  const sha = headSha || pipeline.sha || null;
+  return fail(
+    'pipeline-not-run',
+    `MR !${mrIid}'s ${pipelineLabel(pipeline)} #${pipeline.id} for head sha ${sha} is "skipped"${urlSuffix(pipeline)}: ` +
+      `no job ever ran for this head. ${startPipelineNextStep(mrIid)}`,
+    Object.assign(pipelineExtra(pipeline, 'skipped'), { headSha: sha }),
+  );
+}
+
+/** Rule "pipeline-not-run": no pipeline for the head sha although the grace period has passed. */
+function noPipelinePastGraceFail(mrIid, headSha, grace) {
+  return fail(
+    'pipeline-not-run',
+    `MR !${mrIid} has no pipeline for its head sha ${headSha}, ${grace.ageSeconds}s after the push (grace period ` +
+      `${NO_PIPELINE_GRACE_SECONDS}s): GitLab created none. ${startPipelineNextStep(mrIid)}`,
+    { headSha, ageSeconds: grace.ageSeconds, graceSeconds: NO_PIPELINE_GRACE_SECONDS },
+  );
+}
+
+/**
+ * A `skipped` covered pipeline refuses as "pipeline-not-run" (the first one,
+ * head pipeline first); `ok` otherwise. Pure and read-free, so mr_merge can run
+ * it before the barrier leg, which would otherwise misread a skipped pipeline
+ * as one whose declared jobs were never created.
+ */
+function evaluateSkippedCoveredLeg(covered, mrIid, headSha) {
+  const skipped = covered.find((p) => p && p.status === 'skipped');
+  return skipped ? skippedFail(mrIid, skipped, headSha) : ok('pipeline');
 }
 
 /**
  * The dry run's reading of an empty covered set (mr_merge_checks never waits):
  * the leg does not pass, and the reason names the head sha without a pipeline.
+ * A `grace` (from headGraceState) past the grace period turns it into the
+ * dedicated "pipeline-not-run" refusal with its next step (MCP-MR-47).
  */
-function evaluateNoCoveredPipelineLeg(mr, mrIid) {
+function evaluateNoCoveredPipelineLeg(mr, mrIid, grace) {
+  if (grace && grace.pastGrace) return noPipelinePastGraceFail(mrIid, mr.sha, grace);
   return fail('pipeline', `${noCoveredPipelineReason(mrIid, mr.sha)}.`, { headSha: mr.sha });
 }
 
@@ -215,7 +312,7 @@ function evaluateNoCoveredPipelineLeg(mr, mrIid) {
  * spent with nothing created — `fail` rule `"pipeline-running"` (retryable,
  * "call mr_merge again"), naming the head sha.
  */
-async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, deadlineMs, pollIntervalSeconds }) {
+async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, deadlineMs, pollIntervalSeconds, pushedAtMs }) {
   const polled = await pipelinePoll.pollWithDeadline({
     deadlineMs,
     pollIntervalSeconds,
@@ -233,6 +330,9 @@ async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, d
     },
   });
   if (polled.snapshot.result.ok && polled.snapshot.result.covered.length === 0) {
+    // The wait itself may have carried the head past the grace period.
+    const grace = headGraceState(pushedAtMs);
+    if (grace.pastGrace) return noPipelinePastGraceFail(mrIid, mr.sha, grace);
     return fail(
       'pipeline-running',
       `${noCoveredPipelineReason(mrIid, mr.sha)} after waiting ${polled.elapsedSeconds}s (${polled.pollCount} poll(s)) — ` +
@@ -271,6 +371,7 @@ function awaitingActionFail(mrIid, pipeline, status, waitingJobs) {
 }
 
 function notSuccessFail(mrIid, pipeline, status) {
+  if (status === 'skipped') return skippedFail(mrIid, pipeline);
   return fail(
     'pipeline',
     `MR !${mrIid}'s ${pipelineLabel(pipeline)} #${pipeline.id} status is "${status}", not "success"${urlSuffix(pipeline)}.`,
@@ -1074,6 +1175,10 @@ module.exports = {
   resolveLogicPaths,
   pathTouchesLogic,
   evaluateMrStateLeg,
+  NO_PIPELINE_GRACE_SECONDS,
+  readHeadPushedAtMs,
+  headGraceState,
+  evaluateSkippedCoveredLeg,
   evaluateNoCoveredPipelineLeg,
   waitForCoveredPipelines,
   evaluatePipelineStatusLeg,

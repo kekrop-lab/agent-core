@@ -1986,6 +1986,17 @@ function violationsForRestIssue(obj) {
  * entry directly above, just on the subset side of it rather than the
  * superset side.
  *
+ * TASK #1081 — also stands for `mr-pipeline-create.cjs`'s own
+ * `mr_pipeline_create` tool, which reads this IDENTICAL
+ * `GET /projects/:id/merge_requests/:iid` endpoint (`state` alone, a SUBSET
+ * of the fields checked below) before the one `POST .../merge_requests/:iid/pipelines`
+ * that starts the pipeline, refusing a merged or closed MR first. The merge
+ * gate's push-time read (`merge-gate.cjs`'s `readHeadPushedAtMs`,
+ * `GET .../merge_requests/:iid/versions`, fields `head_commit_sha` and
+ * `created_at`) is NOT live-checked here, disclosed: an unreadable or
+ * unmatched answer degrades to "push time unknown", which keeps the gate
+ * waiting as before, never refusing early. No new assertion function.
+ *
  * TASK #633 — also stands for `pipeline-wait.cjs`'s own `pipeline_wait`
  * tool, which calls this IDENTICAL `GET /projects/:id/merge_requests/:iid`
  * endpoint when resolving its optional `mrIid` argument, reading

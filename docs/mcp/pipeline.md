@@ -42,3 +42,9 @@ With `mrIid` the MR's head pipeline is read once at the start and never re-resol
 - **kind:** info
 
 `mr_merge` waits on its own pipeline leg, so a caller about to merge repeat-calls `mr_merge`. `pipeline_wait` is for a release or tag pipeline watched for findings, someone else's pipeline, or CI on a branch nobody is about to merge. `tooling/pipeline-wait.sh` remains for a wait longer than the cap, and a slow poll does not starve a concurrent `tools/call` on the same server process.
+
+### MCP-PIPE-10 — `mr_pipeline_create`, Architect-only, starts a merge-request pipeline for an open MR and returns its id and URL
+- **kind:** req
+- **depends:** MCP-MR-47, MCP-MR-48
+
+Architect-only, via GitLab's create-MR-pipeline API. It takes the MR iid, reads the MR first and refuses a merged or closed MR, naming its state, before any POST. On success it returns the new pipeline's id and web URL. It is the next step the merge gate names for a head whose pipelines are all `skipped` or absent (MCP-MR-48); once it runs, the skipped ones are ignored by the gate (MCP-MR-47). One MR per call, no cascade.

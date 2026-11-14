@@ -3,7 +3,22 @@
 # `<tokens>` and committed; when the committed bytes differ from a fresh build, or the file is absent, the
 # pipeline turns red. Nobody edits tokens.ts by hand: change a source and run
 # `node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build`.
-# Runs on every pipeline, merge-request and default branch alike: no rules: filter, no report-only mode.
+# No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a merge
+# request (facts CI-FP-1..4, UI-RN-28): a merge request pipeline holds the job only when the merge request changes a
+# path of the input list below. Every other pipeline (the push to the default branch, a release branch, a tag, a task
+# branch with no merge request) runs it with no filter, so a list that omits a path the job reads is caught on the
+# default branch right after the merge (CI-FP-7).
+#
+# The input list is the machinery that decides the verdict (this fragment, the layer under
+# .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files,
+# .nvmrc and .node-version (the Node the build runs on) and .npmrc; not overridable) plus the two layout-dependent
+# paths below. A consumer whose directories differ from the defaults, or who set `style` or `tokens` in
+# .claude/ui-react-native.json, sets the matching variable in the `.ui-react-native-tokens-project` hook. A variable
+# holds ONE glob, so several directories are written with braces: "{design/tokens,brand/tokens}/**/*".
+#   UI_RN_TOKENS_INPUT  the token sources    default design/tokens/**/*
+#   UI_RN_STYLE_INPUT   the style layer      default design/style/**/*   (tokens.ts lives there)
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
+# hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
 # The build needs no package (Node core only), so the job installs nothing: the recorded tool is the Node of the
 # image, the version of the table in .claude/stack/ui-react-native/README.md, which tests/ui-rn-ci.test.sh keeps
@@ -11,11 +26,31 @@
 # in the `.ui-react-native-tokens-project` hook (extends order: defaults first, hook last, so a value set in the hook wins).
 .ui-react-native-tokens-defaults:
   image: node:26.13.0-alpine
+  variables:
+    UI_RN_TOKENS_INPUT: "design/tokens/**/*"
+    UI_RN_STYLE_INPUT: "design/style/**/*"
 
 ui-react-native-tokens:
   extends: [.ui-react-native-tokens-defaults, .ui-react-native-tokens-project]
   stage: verify
   # Reads and computes only; a superseded pipeline's run is safe to kill.
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-react-native/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '.npmrc'
+          - '.nvmrc'
+          - '.node-version'
+          - '$UI_RN_TOKENS_INPUT'
+          - '$UI_RN_STYLE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     - node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs check

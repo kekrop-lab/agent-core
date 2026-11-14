@@ -341,7 +341,7 @@ mutant own-claude 'lit:if (shipped && p.startsWith(=>if (p.startsWith(' 'See `.c
 mutant rule-tag-everywhere "lit:rel.startsWith('stack/modules/') ? line.replace(RULE_TAG_RUN, '\$1') : line=>line.replace(RULE_TAG_RUN, '\$1')" '* §6 document set of record' core/case.md
 # directory-only gitignore rule not matched without the trailing slash: the ignored path then reads as
 # missing, so here the faulty copy must REJECT a reference the real script accepts
-node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],"utf8").split("[p, p + \x27/\x27].some").join("[p].some"))' "$CHECK" "$WORK_DIR/mutant-ignore-dir.cjs"
+node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],fs.readFileSync(process.argv[1],"utf8").split("[p, p + \x27/\x27].some").join("[p].some").split("asked.push(p, p + \x27/\x27)").join("asked.push(p)"))' "$CHECK" "$WORK_DIR/mutant-ignore-dir.cjs"
 if cmp -s "$CHECK" "$WORK_DIR/mutant-ignore-dir.cjs"; then
   FAIL_COUNT=$((FAIL_COUNT + 1))
   FAILURES="$FAILURES

@@ -1921,6 +1921,11 @@ const ARCHITECT_ONLY_TOOLS = [
   // same object as mr_merge immediately above (workflow.md §6) — no
   // non-Architect role's ROLE_TOOL_MATRIX entry names it either.
   'mr_close',
+  // #1081's mr_pipeline_create: starting a merge-request pipeline for a head the
+  // gate refused as pipeline-not-run (skipped or never created) is the same
+  // Architect authority as pipeline_retry/job_play below; no other role's
+  // ROLE_TOOL_MATRIX entry names it.
+  'mr_pipeline_create',
   // #263's work_item_migrate_legacy: the one-off migration of currently-open
   // legacy items mutates tracker items exactly like work_item_create/
   // work_item_update above — the Architect's exclusive authority

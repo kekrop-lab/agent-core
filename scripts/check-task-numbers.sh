@@ -153,12 +153,26 @@ if [ "$FILE_COUNT" -eq 0 ]; then
   exit 1
 fi
 
+# One grep -l over ALL files finds which of them hit at all (a per-file
+# three-process pipeline costs ~60 ms per process start on Windows x 87 files);
+# on a clean tree that is the only process. Only the files it lists are then
+# read line by line: grep -n of that single file (so grep's own text for a
+# binary file, "Binary file <path> matches", is kept), the exemption marker
+# dropped from the grep output of that file alone (never from the path), and
+# every surviving line prefixed with the file path by printf, which leaves
+# "&", "\" and "#" in a path as they are.
+set --
 while IFS= read -r f; do
   [ -z "$f" ] && continue
-  # grep -n line, drop any line carrying the explicit exemption marker,
-  # prefix each surviving line with its own file path.
-  grep -nE "$HIT_RE" "$f" 2>/dev/null | grep -vF "$EXEMPT_MARKER" | sed "s#^#$f:#" >> "$HITS_FILE" || true
+  set -- "$@" "$f"
 done < "$FILES_LIST"
+if [ $# -gt 0 ]; then
+  grep -lE "$HIT_RE" "$@" /dev/null 2>/dev/null | while IFS= read -r f; do
+    grep -nE "$HIT_RE" "$f" 2>/dev/null | grep -vF "$EXEMPT_MARKER" | while IFS= read -r l || [ -n "$l" ]; do
+      printf '%s:%s\n' "$f" "$l"
+    done >> "$HITS_FILE" || true
+  done || true
+fi
 
 HIT_COUNT="$(wc -l < "$HITS_FILE" | tr -d ' ')"
 

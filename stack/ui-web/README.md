@@ -7,7 +7,8 @@
 A web project with a user interface that follows a design system: the Designer's CSS style layer and design tokens, and the Coder's components built from them. This layer is the web platform on top of the stack-neutral `stack/ui` (palette format, linkage, affected-component selection, mockup tools, locale check). It adds CSS as the style layer, design tokens built with Style Dictionary, a stylelint config that bans raw values, Storybook as the coder palette, pixel screenshot checks, an accessibility gate (axe-core and a keyboard walk) and the headless browser the Designer renders with.
 
 * **Selecting it:** `--layers core,tooling,stack/ui-web`. It requires `stack/ui`, which bootstrap adds on its own and announces on one line; a selection that keeps `stack/ui-web` and drops `stack/ui` is refused.
-* **Selecting it makes five CI checks blocking from the first pipeline**, with no report-only mode: `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons` and, through `stack/ui`, `ui-linkage-check` and `ui-locale-check`. The two screenshot jobs and the two accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`, blocking too) run on merge requests and the release checkpoint.
+* **Selecting it makes five CI checks blocking from the first pipeline**, with no report-only mode: `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons` and, through `stack/ui`, `ui-linkage-check` and `ui-locale-check`. The two screenshot jobs and the two accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`, blocking too) run on merge requests (when the merge request changes an input, below), on the push to the default branch (the two that are not release jobs) and on the release checkpoint (the two release jobs).
+* **The five heavy jobs skip a merge request that changes none of their inputs.** A merge request pipeline holds `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots` and `ui-web-a11y` only when the merge request changes a path they read (the next section); a push to the default branch runs all five with no filter. Read the section before you rely on a green merge request, and set the variables of your layout.
 * **The first pipeline is red until two things exist.** Run `node .claude/stack/ui-web/tooling/ui-web-tokens.cjs build` and commit `design/style/tokens.css` (`ui-web-tokens` fails with "tokens.css is absent" otherwise), and create `.claude/ui-affected.json` covering the token and the style directory (`select` in both screenshot jobs exits 2 otherwise; step 4 below shows the keys).
 * **No preview of a merge request is hosted.** The only thing a job of this layer publishes is the artifact of the screenshot jobs and of the accessibility jobs.
 
@@ -43,6 +44,36 @@ Node is the image tag `node:26.13.0-alpine` of the tokens, stylelint and icons j
 | the style layer, the token sources, the screenshot baselines | `design/style`, `design/tokens`, `design/screenshots` | the Designer |
 | `tokens.css`, generated from the token sources and committed | `design/style/tokens.css` | built, never hand-edited |
 | `<name>.inline.css`, the copy of each style stylesheet with its icons inlined, committed | beside each stylesheet under `design/style` | built, never hand-edited |
+
+## The merge request fast path
+
+A merge request that changes only documentation or a requirements package would otherwise run five jobs that read none of the changed files, once per review round. So each of the five heavy jobs (`ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots`, `ui-web-a11y`) declares the paths it reads and, **on a merge request pipeline only**, is created only when the merge request changes at least one of them, compared with the default branch. Nothing else changes about a job that runs: it is blocking and has no report-only mode.
+
+* **Everywhere else the jobs run with no filter.** The push to the default branch runs all five, so a list that omits a path a job reads is caught on the default branch right after the merge. `ui-web-screenshots` and `ui-web-a11y` are new on that push: they run over the whole palette (`select --full`) and **without** `--release`, so the debt lines (`DEBT-MISMATCH`, `DEBT-MISSING-STORY`) stay tolerated there as on a merge request. The release jobs `ui-web-screenshots-release` and `ui-web-a11y-release` (release branch and tag) carry no filter and are unchanged. The light guard jobs (`docs-facts-check`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate`, `docs-linked-*`) carry no filter either.
+* **The price, stated plainly.** A path a job reads that its list omits lets a merge request merge with the job skipped, and the default-branch pipeline turns red right after the merge. The lists err wide for that reason; when it happens, add the path to the variable of the job (below) and fix the finding.
+* **What every list holds, not overridable:** `.gitlab-ci.yml`, `.claude/stack/ui-web/**` (the fragment, the tooling, the config schema), `.claude/stack/ui/**` (the shared tooling), `.claude/ui-web.json`, `.claude/ui-affected.json`, `.claude/ui-linkage.json`. `ui-web-tokens` adds `.npmrc` (it steers the install of Style Dictionary); `ui-web-stylelint` adds `stylelint.config.*`, `.stylelintrc*`, `.stylelintignore`, `.npmrc` and `package.json`; the two Storybook jobs add `.claude/stack/angular/**`, every `**/.storybook/**`, every `package.json`, the lock files they install from (`package-lock.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `yarn.lock`) and the files that steer the install and the build: `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.browserslistrc`, `.babelrc*`, `.postcssrc*`, `.nvmrc`, `.node-version`, `**/.env*` (Storybook reads them at build time).
+* **What depends on your layout, overridable with a variable.** Each variable holds ONE glob (several directories are written with braces, for example `{design/style,brand/style}/**/*`):
+
+| variable | default | read by |
+|---|---|---|
+| `UI_WEB_STYLE_INPUT` | `design/style/**/*` | all five |
+| `UI_WEB_TOKENS_INPUT` | `design/tokens/**/*` | `ui-web-tokens`, `ui-web-screenshots`, `ui-web-a11y` |
+| `UI_WEB_COMPONENTS_INPUT` | `src/**/*.css` | `ui-web-stylelint` |
+| `UI_WEB_BASELINES_INPUT` | `design/screenshots/**/*` | `ui-web-screenshots`, `ui-web-a11y` |
+| `UI_WEB_PALETTE_INPUT` | `design/palette/**/*` | `ui-web-screenshots`, `ui-web-a11y` |
+| `UI_WEB_SOURCE_INPUT` | every file of the kinds `ts tsx js jsx mjs cjs mts cts vue svelte astro css scss sass less html htm svg json mdx png jpg jpeg gif webp avif ico woff woff2 ttf otf eot`, at any depth | `ui-web-screenshots`, `ui-web-a11y` |
+
+  The defaults are the defaults of `.claude/ui-web.json` (`style`, `tokens`, `baselines`) and of `.claude/ui-linkage.json` (`palette`); a project that moved a directory there sets the matching variable too, **in the `.<job>-project` hook of each job that reads it** (the hook seeded once in your `.gitlab-ci.yml`), the same place that sets `UI_WEB_IMAGE`; for example, in `.gitlab-ci.yml`:
+
+  ```yaml
+  .ui-web-icons-project:
+    variables:
+      UI_WEB_STYLE_INPUT: "assets/css/**/*"
+  ```
+
+  `UI_WEB_SOURCE_INPUT` covers the source, the stories, the assets and the mockups of the application by file kind from the repository root; a Markdown file is not among the kinds, so a documentation-only change never starts the Storybook jobs, while a mockup (`html`, `svg`, an image) under `docs/` does. Widen it if your Storybook build reads another kind (an `.md` page, a `.yaml` data file).
+* **How the variable reaches the filter.** Measured on a self-hosted GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the layer's defaults, then your hook), so a hook override takes effect. Two things it does not do: a variable that is undefined matches nothing (never remove a default, only replace it), and the `variables:` of a single rule are not seen by `changes:`. Your own `rules:` in a hook replace the whole list, so do not redefine them.
+* **A job of your own.** A consumer-owned heavy per-commit job follows the same shape: a `rules:` entry `if: $CI_PIPELINE_SOURCE == "merge_request_event"` with `changes: {paths: [...], compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'}` naming the job's inputs and its own machinery (its script, its CI file, `.gitlab-ci.yml`, the manifest and lock file it installs from, its config), a second entry with no filter for every pipeline that must run it unconditionally (the default-branch push at least), and no report-only mode. GitLab accepts at most 50 patterns in one `paths` list. Such a job is never a barrier job of the merge gate: a barrier job is unconditionally created.
 
 ## Using it
 

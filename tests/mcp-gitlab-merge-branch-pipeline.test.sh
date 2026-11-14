@@ -32,7 +32,7 @@
 #      pipeline of the sha decides over an older failed one.
 #   4. The head pipeline that is itself the push pipeline is counted once.
 #   5. No push pipeline for the sha: the head pipeline alone, as before.
-#   6. canceled / skipped / failed branch pipeline refuse as "pipeline";
+#   6. canceled / failed branch pipeline refuse as "pipeline", skipped as "pipeline-not-run" (MCP-MR-47);
 #      manual / blocked refuse as "pipeline-awaiting-action" naming the jobs;
 #      both through mr_merge and mr_merge_checks.
 #   7. An API failure (or a non-list body) reading the branch pipelines
@@ -56,13 +56,15 @@
 #      refreshed head pipeline) and then succeeds lets ONE mr_merge call
 #      proceed and merge; one that appears and fails refuses as "pipeline".
 #      A head pipeline without any sha is not covered either.
+#  12. CI-FP-6: a green head pipeline that lacks a heavy job its input filter left out passes the pipeline
+#      leg (the leg reads the pipeline status, never an expected job list) and mr_merge merges.
 #
 # Usage: sh tests/mcp-gitlab-merge-branch-pipeline.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
 #
 # Docs facts checked here (docs/mcp):
-#   MCP-MR-8 — a running or delayed covered pipeline is waited on
+#   MCP-MR-8 — a running or delayed covered pipeline, or none for a just-pushed head, is waited on
 #   MCP-MR-9 — a manual or blocked covered pipeline is refused at once
 #   MCP-MR-12 — mr_merge_checks is a read-only dry run
 #   MCP-MR-13 — mr_merge_checks never waits
@@ -71,6 +73,8 @@
 #   MCP-MR-40 — a refusal names the pipeline's id and URL; with no branch pipeline for the sha the head pipeline of that sha alone is covered
 #   MCP-CONF-8 — barrier.jobs checks each named job in the covered pipelines
 #   MCP-MR-42 — with no pipeline for the head sha the leg does not pass: mr_merge waits then refuses, mr_merge_checks reports it, both naming the sha
+#   MCP-MR-47 — a skipped covered pipeline is refused under the dedicated rule pipeline-not-run (case 6; the grace-period cases live in mcp-gitlab-merge-no-run-pipeline.test.sh)
+#   CI-FP-6 — a job left out of a merge request pipeline by its input filter is not a failure of the merge gate (the pipeline leg half)
 #   TOOL-MCPENF-5 —mr_merge's pipeline leg waits for a pipeline of the head sha to appear, then refuses before any mutation
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -385,10 +389,15 @@ async function main() {
   for (const status of ['failed', 'canceled', 'skipped']) {
     reset();
     branchPipelines = [pipe(BRANCH_ID, status)];
+    // A skipped push pipeline alone is ignored next to a run head pipeline (MCP-MR-47); the whole sha must be skipped.
+    const headStaysGreen = status !== 'skipped';
+    if (!headStaysGreen) headStatus = 'skipped';
     const r = await merge();
-    assertTrue('status-' + status + '-refused', r.isError === true && /\(pipeline\)/.test(text(r)) && text(r).includes('#' + BRANCH_ID) && mergeCalls === 0, JSON.stringify(r));
+    // A skipped covered pipeline carries the dedicated rule of MCP-MR-47; the other terminal statuses keep "pipeline".
+    const expectedRule = status === 'skipped' ? 'pipeline-not-run' : 'pipeline';
+    assertTrue('status-' + status + '-refused', r.isError === true && text(r).includes('(' + expectedRule + ')') && text(r).includes('#' + (status === 'skipped' ? HEAD_ID : BRANCH_ID)) && mergeCalls === 0, JSON.stringify(r));
     const leg = legOf(await checks(), 'pipeline');
-    assertTrue('status-' + status + '-checks-fail', leg.status === 'fail' && leg.rule === 'pipeline' && (leg.extra || {}).status === status, JSON.stringify(leg));
+    assertTrue('status-' + status + '-checks-fail', leg.status === 'fail' && leg.rule === expectedRule && (leg.extra || {}).status === status, JSON.stringify(leg));
   }
   for (const status of ['manual', 'blocked']) {
     reset();
@@ -574,6 +583,30 @@ async function main() {
   const r11d = await merge();
   assertTrue('wait-unreadable-list-refused', r11d.isError === true && /\(pipeline\)/.test(text(r11d)) && /branch pipelines/.test(text(r11d)) && mergeCalls === 0, JSON.stringify(r11d));
 
+  // ===== Case 12: CI-FP-6 — a job left out of the MR pipeline by its input filter is not a failure ======
+  // The head pipeline is green and lists only the light guard jobs: a filtered heavy job (ui-web-a11y and the
+  // like) was never created. The gate reads the pipeline status, never a list of expected jobs.
+  reset();
+  jobsByPipeline[HEAD_ID] = [job(1, 'docs-facts-check', 'success'), job(2, 'ui-linkage-check', 'success'), job(3, 'ui-locale-check', 'success')];
+  const rep12 = await checks();
+  const leg12 = legOf(rep12, 'pipeline');
+  assertTrue('filtered-job-absent-pipeline-leg-passes', leg12.status === 'pass' && (jobsReads[HEAD_ID] || 0) === 0, JSON.stringify(leg12) + ' jobs reads: ' + jobsReads[HEAD_ID]);
+  assertTrue('filtered-job-absent-no-leg-fails', rep12.legs.filter((l) => l.status === 'fail').length === 0 || rep12.legs.filter((l) => l.status === 'fail').every((l) => l.rule !== 'pipeline' && l.rule !== 'barrier' && l.rule !== 'barrier-broken'), JSON.stringify(rep12.legs.filter((l) => l.status === 'fail')));
+  const leg12b = legOf(rep12, 'barrier');
+  assertTrue('filtered-job-absent-no-barrier-declared-barrier-leg-not-applicable', leg12b.status !== 'fail', JSON.stringify(leg12b));
+  const r12 = await merge();
+  assertTrue('filtered-job-absent-merges', r12.isError === false && mergeCalls === 1, JSON.stringify(r12));
+  // 12b. CI-FP-6 / MCP-MR-39: the same absence, but the project declared the job as a barrier job. A job its rules
+  // filtered out is indistinguishable from a misspelled name, so the gate still refuses "barrier-broken": a barrier job
+  // must be unconditionally created, and a filtered job is never declared as one.
+  reset();
+  setBarrier(['ui-web-a11y']);
+  jobsByPipeline[HEAD_ID] = [job(1, 'docs-facts-check', 'success'), job(2, 'ui-linkage-check', 'success')];
+  const leg12c = legOf(await checks(), 'barrier');
+  assertTrue('filtered-barrier-job-absent-checks-refused', leg12c.status === 'fail' && leg12c.rule === 'barrier-broken', JSON.stringify(leg12c));
+  const r12c = await merge();
+  assertTrue('filtered-barrier-job-absent-merge-refused', r12c.isError === true && /\(barrier-broken\)/.test(text(r12c)) && text(r12c).includes('ui-web-a11y') && mergeCalls === 0, JSON.stringify(r12c));
+
   server.close();
   if (failCount > 0) {
     process.stderr.write(failures.join('\n') + '\n');
@@ -587,11 +620,11 @@ async function main() {
       'mr_merge and fails the mr_merge_checks row naming id and URL; a running one is waited on and then merges, ' +
       'its ceiling is "pipeline-running", the dry run never waits; another sha or source is ignored and the newest ' +
       'push pipeline decides; the head pipeline that is the push pipeline counts once; no branch pipeline behaves as ' +
-      'before; canceled/skipped refuse, manual/blocked refuse as "pipeline-awaiting-action" naming the jobs; an ' +
+      'before; canceled refuses as "pipeline", skipped as "pipeline-not-run", manual/blocked refuse as "pipeline-awaiting-action" naming the jobs; an ' +
       'unreadable branch-pipeline list refuses; barrier.jobs is looked up across both pipelines; one pipeline row ' +
       'keeps the 21-leg report; a head pipeline of another sha is never covered: mr_merge_checks fails the leg naming ' +
       'the head sha, mr_merge waits then refuses as "pipeline-running" with no merge call, and a pipeline of the head ' +
-      'sha appearing mid-wait lets one call merge)\n',
+      'sha appearing mid-wait lets one call merge; a green pipeline without a filtered heavy job passes the pipeline leg and merges)\n',
   );
 }
 

@@ -30,9 +30,10 @@ Checked with two real `bootstrap.sh --tag HEAD` runs over one scratch git reposi
 
 ### VEN-STK-6 — `java-agent-layers-check` extends the same two hooks in the same order as `java-verify` and shadows nothing they supply
 - **kind:** req
+- **depends:** VEN-STK-19
 
 In `stack/java/ci/agent-layers-sync.yml` the job has `extends: [.java-verify-defaults, .java-verify-project]`, identical to `java-verify` in `stack/java/ci/java-verify.yml`, so the one documented place to pin `JAVA_VERIFY_IMAGE`, the project hook, reaches both jobs.
-The job declares no `image:` and no `variables.JAVA_VERIFY_IMAGE` of its own, and `.java-verify-defaults` carries no `script`, `before_script`, `rules` or `artifacts` key that could leak into the job through `extends`.
+The job declares no `image:` and no `variables.JAVA_VERIFY_IMAGE` of its own, and `.java-verify-defaults` carries no `script`, `before_script`, `rules` or `artifacts` key that could leak into the job through `extends`. The `rules:` of both jobs are their own, as VEN-STK-19 says.
 Checked structurally on the real fragment text; GitLab's own merge algorithm is not re-implemented.
 
 ### VEN-STK-7 — `docs-facts.cjs check` fails a fact whose body names another existing fact that its `depends` omits
@@ -119,6 +120,18 @@ The hook reads it from its own process environment, set by whoever launches the 
 
 After an `Edit`, `Write` or `MultiEdit` in a project that has `.claude/docs-facts.json`, the hook inspects the uncommitted changes (staged or not) of the edited file's worktree. When they hold at least one governed fact file and at least one other path (VEN-STK-18), it returns one hint in the same `additionalContext` channel as VEN-STK-2. The hint names both sets as bounded lists and says to commit the fact files alone first, because the doc-first facts-first check refuses the merge otherwise.
 It is silent while a merge is in progress (`MERGE_HEAD` present), outside a git worktree, and when the set is not mixed (facts and lock only, or no fact file). It never blocks and never fails the edit: the hook still exits 0.
+
+### VEN-STK-19 — `java-verify` and `java-agent-layers-check` run on a merge request pipeline only when the merge request changes one of their inputs
+- **kind:** req
+- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6
+
+Each of the two jobs has its own `rules:` in its fragment, `stack/java/ci/java-verify.yml` and `stack/java/ci/agent-layers-sync.yml`: the input filter of CI-FP-1 on a merge-request-event pipeline, and none on any other pipeline (CI-FP-3), a default-branch push, a release branch and a tag included. The list of `java-verify` is its fragment, `.claude/stack/java/`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, every `settings*.xml` and the source files of the kinds java kt kts groovy scala xml properties (CI-FP-2); that of `java-agent-layers-check` is its fragment's machinery, every file under `.claude/stack/`, `.claude/instructions.yml`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, and every `settings*.xml`. Neither is a barrier job (CI-FP-6).
+
+### VEN-STK-20 — The only override of the merge request filter of the two Java jobs is the variable `JAVA_VERIFY_SOURCE_INPUT`
+- **kind:** req
+- **depends:** CI-FP-4, VEN-STK-19
+
+A `rules:` set in the hook `.java-verify-project` changes neither filter of VEN-STK-19, because a job's own `rules:` wins over an extended hook. The one override is the variable `JAVA_VERIFY_SOURCE_INPUT` (default `**/src/**/*`, in `.java-verify-defaults`), set in that hook, which adds layout-dependent source paths to the list of `java-verify` only; `java-agent-layers-check` has no overridable variable.
 
 ### VEN-STK-18 — The "other paths" of the `docs-facts-impact.cjs` mixed-commit hint are the paths MCP-MR-41 counts as code
 - **kind:** req

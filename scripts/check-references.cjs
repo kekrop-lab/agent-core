@@ -222,14 +222,36 @@ const CONSUMER_DOCS_CONVENTIONS = ['docs/assets', 'docs/facts.lock'];
 // --- git-ignored / consumer-side paths -------------------------------------
 const VENDORED_SUBTREES = ['tooling', 'skills', 'agents', 'commands', 'templates', 'stack', 'output-styles'];
 const ignoredCache = new Map();
-function gitIgnored(p) {
-  if (ignoredCache.has(p)) return ignoredCache.get(p);
-  let r = false;
+// A `git check-ignore` process costs ~60 ms to start on Windows, so the paths are not asked one by one:
+// the scan runs twice. The first run only COLLECTS the paths gitIgnored() is asked about (the set is the
+// same whatever the answers are: every call site queries a path derived from the text alone), then
+// prefetchIgnored() asks git once for all of them, and the second run reads the answers from the cache.
+let collectingIgnored = false;
+const collectedIgnored = new Set();
+function gitIgnoredNow(p) {
   try {
     const cp = require('child_process');
     // A directory-only rule ("/dir/") matches a path that does not exist only with the trailing slash.
-    r = [p, p + '/'].some((q) => cp.spawnSync('git', ['-C', REPO, 'check-ignore', '-q', '--', q], { stdio: 'ignore' }).status === 0);
-  } catch (e) { r = false; }
+    return [p, p + '/'].some((q) => cp.spawnSync('git', ['-C', REPO, 'check-ignore', '-q', '--', q], { stdio: 'ignore' }).status === 0);
+  } catch (e) { return false; }
+}
+function prefetchIgnored(paths) {
+  if (paths.size === 0) return;
+  const cp = require('child_process');
+  const asked = [];
+  for (const p of paths) asked.push(p, p + '/');
+  const r = cp.spawnSync('git', ['-C', REPO, 'check-ignore', '--stdin', '-z'], { input: asked.join('\0') + '\0', encoding: 'utf8', maxBuffer: 1 << 28 });
+  // Status 1 = none of the paths is ignored. Anything else (git missing, or one path git refuses, e.g. one
+  // outside the repository, which aborts the whole batch) leaves the cache empty: gitIgnored() then asks per path,
+  // exactly as before.
+  if (r.error || (r.status !== 0 && r.status !== 1)) return;
+  const hit = new Set(String(r.stdout).split('\0'));
+  for (const p of paths) ignoredCache.set(p, hit.has(p) || hit.has(p + '/'));
+}
+function gitIgnored(p) {
+  if (collectingIgnored) { collectedIgnored.add(p); return false; }
+  if (ignoredCache.has(p)) return ignoredCache.get(p);
+  const r = gitIgnoredNow(p);
   ignoredCache.set(p, r);
   return r;
 }
@@ -419,6 +441,11 @@ if (scanned.length === 0) {
   process.stderr.write(`ERROR: no in-scope *.md files under '${REPO}' (core/, stack/, tooling/, README.md, project-owned .claude/)\n`);
   process.exit(1);
 }
+// Collecting run (findings discarded; only scanFile() asks gitIgnored()), one batched git call, then the real run: see gitIgnored().
+collectingIgnored = true;
+for (const f of scanned) scanFile(f, []);
+collectingIgnored = false;
+prefetchIgnored(collectedIgnored);
 for (const f of scanned) scanFile(f, findings);
 const scannedNonMd = allFiles.filter((f) => NON_MD_RE.test(f) && /^(core|stack|tooling)\//.test(f)).sort();
 for (const f of scannedNonMd) scanDocsOnly(f, findings);

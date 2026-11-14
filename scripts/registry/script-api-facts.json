@@ -113,6 +113,19 @@
     "trackedBy": null
   },
   {
+    "script": "tooling/verified-tree-probe.sh",
+    "executionContext": "ci-only",
+    "endpoints": [
+      "GET /projects/:id/merge_requests (state=merged, by source and target branch)",
+      "GET /projects/:id/pipelines (by sha)",
+      "GET /projects/:id/pipelines/:pipeline_id/jobs"
+    ],
+    "credential": "CI_JOB_TOKEN, sent as a JOB-TOKEN header through a `curl -K -` config on stdin (never argv); nothing is provisioned.",
+    "reasonKind": "no-tool-possible",
+    "reason": "Runs only inside the verified-tree-probe CI job (and a consumer's java-verified-tree-probe) on a tag pipeline, where no MCP server is reachable and the credential is the job's own token; its verdict is a dotenv artifact for the same pipeline's later jobs, which no MCP tool call can produce.",
+    "trackedBy": null
+  },
+  {
     "script": "scripts/contract-check.cjs",
     "executionContext": "ci-only-by-directory",
     "endpoints": [

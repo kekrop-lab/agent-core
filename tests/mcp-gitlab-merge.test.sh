@@ -139,7 +139,7 @@
 # Docs facts checked here (docs/mcp):
 #   MCP-MR-6 — mr_merge sends the full sha
 #   MCP-MR-7 — closing keywords refused in title, description and commits
-#   MCP-MR-8 — a running or delayed covered pipeline, or none yet for the head sha, is waited on
+#   MCP-MR-8 — a running or delayed covered pipeline, or none yet for a just-pushed head (within the grace period of MCP-MR-47), is waited on
 #   MCP-MR-9 — a manual or blocked pipeline is refused at once
 #   MCP-MR-10 — a stale source branch is refused
 #   MCP-MR-11 — declared barrier jobs are played and a failure is reported

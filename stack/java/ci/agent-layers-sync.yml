@@ -9,6 +9,16 @@
 # feature is simply off) -- see that script's own header for the full
 # contract and stack/java/agent-layers.md for the consumer-facing one.
 #
+# On a merge-request pipeline the job is in the pipeline only when the merge request changes one of its inputs, compared
+# with the default branch (facts CI-FP-1..4, VEN-STK-6): this fragment and the layer under .claude/stack/java/,
+# .gitlab-ci.yml, .claude/instructions.yml (the `# agent-layers:` line), every synced layer under .claude/stack/, every
+# pom.xml, the Maven wrapper and its directory (mvnw*, .mvn/) and every Maven settings file (settings*.xml): what
+# `mvn dependency:list` resolves from. Not overridable, and no layout-dependent path (the job reads no source file).
+# Every other pipeline (the push to the default branch, a release branch, a tag, a task branch with no merge request)
+# runs it with no filter, so a list that omits a path the job reads is caught on the default branch right after the merge
+# (CI-FP-7). Blocking either way: no report-only mode. Like the `rules:` of java-verify, these `rules:` are the job's
+# own and a `rules:` in `.java-verify-project` does not replace them.
+#
 # Reuses JAVA_VERIFY_IMAGE (ci/java-verify.yml), deliberately, rather than
 # adding a second mandatory placeholder image a consumer would have to
 # configure independently: this stack layer already requires that variable
@@ -49,6 +59,19 @@ java-agent-layers-check:
   extends: [.java-verify-defaults, .java-verify-project]
   stage: verify
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/instructions.yml'
+          - '.claude/stack/**/*'
+          - '**/pom.xml'
+          - '**/mvnw*'
+          - '**/.mvn/**/*'
+          - '**/settings*.xml'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   cache:
     key: java-verify-$CI_COMMIT_REF_SLUG
     paths:

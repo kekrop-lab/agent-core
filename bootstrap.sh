@@ -1398,6 +1398,9 @@ preflight_ci_stages() {
     for frag_path in "${CI_FRAGMENT_PATHS[@]}"; do
       while IFS= read -r stage; do
         [ -n "$stage" ] || continue
+        # GitLab's own `.pre` and `.post` stages exist in every pipeline and are never listed in a
+        # `stages:` block (listing them is not required); only a stage a consumer must declare is checked.
+        case "$stage" in .pre|.post) continue ;; esac
         if ! grep -qxF "$stage" <<<"$declared"; then
           rm -f "$remainder"
           echo "ERROR: the layer CI fragment $frag_path uses stage '$stage', which the 'stages:' list in" >&2

@@ -36,6 +36,7 @@ as role content; plus the two plug-in files this README belongs to:
 | `agent-layers.md` | the consumer-side pickup of a third-party library's own Maven-shipped agent rules: the `# agent-layers:` manifest key, `tooling/agent-layers-sync.sh`, `ci/agent-layers-sync.yml`, and the Coder bump-then-sync rule |
 | `ci/java-verify.yml` | this layer's own CI verify-gate job (`java-verify`) — routed to `devops` via `index.md` like any other content file, AND separately discovered and spliced into a consumer's `.gitlab-ci.yml` by `bootstrap.sh`, like any other `<layer>/ci/*.yml` fragment — the one file here that is both read by a role and executed by CI |
 | `ci/qodana.yml` | this layer's own Qodana IDE-inspection producer job (`java-qodana`), following `core/publish-layout.md`'s report-layout contract — same dual nature as `ci/java-verify.yml` above: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
+| `ci/verified-tree-probe.yml` | this layer's own verified-tree probe job (`java-verified-tree-probe`) on the release tag pipeline, which lets a heavy job finish early on a tree the release merge request pipeline already verified green — same dual nature: routed to `devops` via `index.md` AND spliced by `bootstrap.sh`; the opt-in contract for a consumer's own heavy jobs is in its header and in "Verified-tree probe" below |
 | `ci/agent-layers-sync.yml` | this layer's own agent-layer drift-check job (`java-agent-layers-check`) — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `ci/dependency-check.yml` | this layer's own OPT-IN OWASP Dependency-Check job (`java-dependency-check`), on the same release-checkpoint pipelines as `java-qodana` and absent unless the consumer sets `JAVA_DEPENDENCY_CHECK` — same dual nature again: routed to `devops` via `index.md` AND spliced by `bootstrap.sh` |
 | `tooling/dependency-check.sh` | the one place the dependency-check Maven command line is written; `ci/dependency-check.yml` calls it and a developer runs it locally — not routed through `index.md` (a script a CI job or a person runs, never content a role reads) |
@@ -64,14 +65,14 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   `cache:` at all — that is a job-level mapping, not a variable.
 * **The project-owned hook, `.java-verify-project`** — seeded once, empty, outside the agent-core managed
   block on first sync (the seeding mechanism; `bootstrap.sh` never touches it again after that). It is a
-  real `extends:` target, so it can do everything the variable channel cannot: add `services:`, `rules:`,
+  real `extends:` target, so it can do everything the variable channel cannot: add `services:`,
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
 **This hook is extended by BOTH `java-verify` AND `java-agent-layers-check`** (`ci/agent-layers-sync.yml`)
 — the same `extends: [.java-verify-defaults, .java-verify-project]`, in the same order, on both jobs.
 Anything put in this hook therefore applies to both, not only `java-verify`: a
-`services:`/`rules:`/`before_script:` entry, or an override of `image`/`variables:`/`cache:`, reaches
+`services:`/`before_script:` entry, or an override of `image`/`variables:`/`cache:`, reaches
 `java-agent-layers-check` too, whether or not that was the intent. There is no narrower, `java-verify`-only
 hook — if a future need ever calls for one, that is a new decision, not something this hook already does.
 
@@ -167,6 +168,24 @@ See `ci/java-verify.yml`'s own header comment for why the job had to be split in
 on.
 
 <!-- id: parameterizing-java-qodana -->
+## The merge request fast path
+
+A merge request that changes only documentation would otherwise run a full `mvn verify` and the agent-layer drift check for files neither reads, once per review round. So `java-verify` and `java-agent-layers-check` declare the paths they read and, **on a merge request pipeline only**, are created only when the merge request changes at least one of them, compared with the default branch. Nothing else changes about a job that runs: it is blocking and has no report-only mode.
+
+* **Everywhere else the jobs run with no filter:** the push to the default branch, a release branch, a tag and a task branch with no merge request. A list that omits a path a job reads is therefore caught on the default branch right after the merge. `java-qodana` and `java-dependency-check` are release-only jobs and are not touched.
+* **The price, stated plainly.** A path a job reads that its list omits lets a merge request merge with the job skipped, and the default-branch pipeline turns red right after the merge. The lists err wide for that reason; when it happens, add the path to the variable (below) and fix the finding.
+* **`java-verify` always holds, not overridable:** `.gitlab-ci.yml`, `.claude/stack/java/**` (the fragment and the layer's tooling), every `pom.xml`, `mvnw*`, every `.mvn/` directory, every `settings*.xml` (a Maven settings file) and every file of the kinds `java kt kts groovy scala xml properties` at any depth.
+* **`java-agent-layers-check` always holds, not overridable:** `.gitlab-ci.yml`, `.claude/instructions.yml` (the `# agent-layers:` line), everything under `.claude/stack/` (the layers the sync wrote), every `pom.xml`, `mvnw*`, every `.mvn/` directory and every `settings*.xml`. It reads no source file and no variable.
+* **What depends on your layout, overridable with a variable** (one glob; several directories are written with braces):
+
+| variable | default | read by |
+|---|---|---|
+| `JAVA_VERIFY_SOURCE_INPUT` | `**/src/**/*` | `java-verify` |
+
+  It covers every file under a `src` directory (sources, resources, test fixtures) of any module. A project whose sources or resources sit elsewhere sets it in the `.java-verify-project` hook, for example `variables: {JAVA_VERIFY_SOURCE_INPUT: "{app,lib}/**/*"}`. Set it in the hook, not as a CI/CD variable: the default lives in the layer's hidden defaults job, and a hook value wins over it by the `extends:` order.
+* **How the variable reaches the filter.** Measured on a self-hosted GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the layer's defaults, then your hook). A variable that is undefined matches nothing, so never remove the default, only replace it.
+* **A `rules:` in the `.java-verify-project` hook does not replace the filter.** The jobs carry their own `rules:`, and a job's own key wins over the same key of an extended hook (the exact-collision rule above). Use the variable to widen the filter; the hook still reaches both jobs for everything else.
+
 ## Parameterizing `java-qodana`
 
 Same two channels as `java-verify` above, same non-interchangeable split: a project CI/CD variable can
@@ -207,6 +226,52 @@ path shape, with `latest/` refreshed and retention pruned. Which value a given G
 `REPORTS_ROOT` actually holds, and the report host set up on that instance to mount it, are
 project/instance facts this layer carries no opinion on — see `core/publish-layout.md` for the full
 contract.
+
+<!-- id: verified-tree-probe -->
+## Verified-tree probe (tag pipeline)
+
+On a `vX.Y.Z` tag pipeline the job `java-verified-tree-probe` (`ci/verified-tree-probe.yml`, runs
+`.claude/tooling/verified-tree-probe.sh`) asks the GitLab API whether the tagged tree was already verified
+green by the release merge request's pipeline: a merged merge request from `chore/release-<tag>` into the
+default branch exists, the newest pipeline of that merge request itself (source `merge_request_event`, ref
+`refs/merge-requests/<iid>/head`) for its head commit is `success`, the tag commit's tree equals that
+head's tree, and every job named in `VERIFIED_TREE_JOBS` succeeded there. It writes a verdict FILE,
+`verified-tree.env`, as a plain artifact (never a dotenv report: a dotenv value is a job variable that a
+project or pipeline variable of the same name outranks). On `verified` the file holds
+`VERIFIED_TREE_VERDICT`, `VERIFIED_TREE_EVIDENCE_PIPELINE`, `VERIFIED_TREE_NONCE` (the probe's own
+`CI_PIPELINE_ID`) and `VERIFIED_TREE_JOBS_VERIFIED`; on `not-verified` only the verdict and
+`VERIFIED_TREE_REASON`. It never fails the pipeline: any API error, missing merge
+request, red pipeline, missing job or tree mismatch is the verdict `not-verified` with a one-line reason in
+the job log. It reads with the job token only (the `JOB-TOKEN` header); no credential is provisioned. The
+tree comparison uses `git` in the job's own checkout (`git fetch` of the merge request head, then the two
+trees), not the compare API, which refuses a job token on the measured instance. The
+API host is `VERIFIED_TREE_API_URL`, else `PRIVATE_API_V4_URL_OVERRIDE`, else `CI_API_V4_URL`, so an
+instance whose external URL a job container cannot reach sets one of the first two.
+
+`java-qodana` is wired already: on the tag pipeline it finishes at once with `tree already verified at
+pipeline <id> (job java-qodana)` when the verdict file says `verified` AND its nonce equals its own
+`CI_PIPELINE_ID`; otherwise (a differing tree because the default branch moved after the release merge
+request merged, or any not-verified verdict) it runs in full. Release-branch and merge request pipelines
+never have the probe, and `java-qodana` gains no `needs:`, so they are unchanged. The file reaches
+`java-qodana` through GitLab's default artifact dependencies (every earlier stage, `.pre` included); a
+hook that gives `java-qodana` its own `dependencies:` or `needs:` must include
+`java-verified-tree-probe` (`optional: true` under `needs:`), or the job simply runs in full.
+`VERIFIED_TREE_FORCE_FULL` (or `FORCE_FULL_TESTS`) set to anything but empty or `0`, as a pipeline
+variable, disables the skip and forces a full run. A skipped `java-qodana` publishes no report of its
+own, so its environment link is dead; the report is the one of the pipeline named in its log line.
+
+**Opting a consumer's own heavy job in** (a job not named is never skipped; doing nothing changes
+nothing):
+1. Name it in `VERIFIED_TREE_JOBS` in the `.java-verified-tree-probe-project` hook's `variables:` block
+   (space separated; keep `java-qodana`). The probe requires each named job to have succeeded in the
+   release merge request pipeline, so the job must run there in full.
+2. Make this the first line of its `script:`:
+   `- if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi`
+   The script reads the verdict file only (never environment variables) and exits 0 (skip) only on a
+   `verified` verdict with a matching nonce, a numeric evidence pipeline and a job named in the probe's
+   list; any other case exits 1 inside the `if`, which means "run in full", never an error.
+3. Nothing to add for ordering. Only a job with its own `dependencies:` or `needs:` must list
+   `java-verified-tree-probe`.
 
 <!-- id: parameterizing-java-dependency-check -->
 ## Parameterizing `java-dependency-check`

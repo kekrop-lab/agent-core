@@ -21,14 +21,23 @@ A future script copies the shape from an existing vendored `curl_auth()` instead
 Verified empirically against a real instance: the header read from a temp file and a non-ASCII body sent from a separate file reached GitLab with the body intact byte for byte.
 The temp-file shape is therefore not assumed by analogy with the stdin form.
 
-### TOOL-CRED-4 — A role pushes with a plain `git push <role> HEAD:<branch>` to a role remote, carrying no `-c`, no substitution and no path
+### TOOL-CRED-4 — A role pushes with `git push <role> HEAD:<branch>` to a role remote, plain unless its prompt says intermediate push, carrying no `-c`, no substitution and no path
 - **kind:** info
-- **depends:** TOOL-CRED-5, TLS-7
+- **depends:** TOOL-CRED-5, TOOL-CRED-6, TOOL-CRED-7, TOOL-CRED-20, TOOL-CRED-23, TLS-7
 
 The role remote `<role>` is a push-only remote whose url is `<scheme>://<role>@<host>[:<port>]/<path>.git`, scheme, host, port and path taken from `origin`; the credential routing for that url is repository-local configuration (TOOL-CRED-5), so the push command says nothing about credentials.
 Every linked worktree shares the main checkout's `.git/config`, so a worktree needs no setup of its own, and a role selects its identity only by the remote it names.
 Git sends the url's user as `username=` to the helper (TLS-7), which reads that role's PAT; the token is never an argument, an environment value or a file inside a worktree.
 The role name is the stem of the PAT file name in the identities table of `project_params.md` (`tech-writer` for `tech-writer.pat`), not the GitLab username.
+The one option a role's push may add is `-o ci.skip`, and only for an intermediate push (TOOL-CRED-20); every other option and name stays as TOOL-CRED-6, TOOL-CRED-7 and TOOL-CRED-23 list.
+
+### TOOL-CRED-20 — An execution role pushes with `-o ci.skip` only when its dispatch prompt says "intermediate push", and with a plain push otherwise
+- **kind:** req
+- **depends:** TOOL-CRED-4, TOOL-CRED-21, PROC-WF-27
+
+When the dispatch prompt says "intermediate push" (PROC-WF-27), the role pushes with `git push <role> HEAD:<branch> -o ci.skip`, which starts no pipeline for that push.
+Without that line in the prompt the role does a plain `git push <role> HEAD:<branch>` (TOOL-CRED-4), which runs CI. A role never adds `-o ci.skip` on its own judgment.
+The same rule binds every execution role, including the role's push reminder after a commit; the guard allows the option (TOOL-CRED-21).
 
 ### TOOL-CRED-5 — `tooling/provision-push-remotes.sh` writes each role's push remote and credential section into the repository-local config once per clone
 - **kind:** req
@@ -44,6 +53,24 @@ A re-run converges and duplicates no entry; a remote name already held by a diff
 Observed in a worktree: the sandbox refuses a `git` command carrying `-c credential.helper=...` and one captured by substitution (`X="$(git rev-parse ...)"`); a plain git command is allowed. The sandbox enforces a real boundary (the main checkout's secrets lie outside the worktree) and is not loosened.
 The guard resolves no variables and accepts no command-time configuration; each of these is denied, since it can redirect the push to a url with no credential section, into the global credential manager: any `-c` or `--config-env` option; a `GIT_CONFIG` name or its `_COUNT`, `_KEY_<n>`, `_VALUE_<n>`, `_PARAMETERS`, `_GLOBAL`, `_SYSTEM` variants in the command text (prefix, export, `env`, `sh -c`, heredoc, `$env:`); a `--` push option not on the known list (git accepts abbreviated long options); a short cluster with `o`; the `--repo` family. A variable exported by an earlier call, and a `HOME`, `XDG_CONFIG_HOME` or `USERPROFILE` override swapping the global config, are invisible.
 
+### TOOL-CRED-23 — The guard denies `--receive-pack` and `--exec` on a push in every option spelling, like the other command-time redirections of TOOL-CRED-6
+- **kind:** req
+- **depends:** TOOL-CRED-6, TOOL-CRED-22
+
+Both options are denied: `--receive-pack=<cmd>` and `--exec=<cmd>` (the `=` form), `--receive-pack <cmd>` and `--exec <cmd>` (the space-separated form), and every abbreviated long-option prefix of either (`--receive-p=x`, `--ex=x`), since git accepts abbreviated long options.
+A token after a bare `--` is a positional argument, not an option, and is not inspected: git stops option parsing there, so `--receive-pack=x` after it is a refspec.
+Neither option is on the guard's known-option list: a role push to a provisioned role remote never needs one, so each is attack surface with no use, and the guard does not rely on the harness refusing them (TOOL-CRED-22).
+
+### TOOL-CRED-22 — A push carrying `--receive-pack` or `--exec` was refused by the harness in one worktree-isolated session and ran in the main checkout under bypass-permissions
+- **kind:** info
+- **depends:** TOOL-CRED-6
+
+Measured with git 2.55.0.windows.5, as `git push --dry-run <option> <role> HEAD:<branch>`, next to the `-c credential.helper` observation of TOOL-CRED-6.
+In one worktree-isolated session the Claude Code harness refused a `git push` carrying `--receive-pack=<cmd>` and one carrying `--exec=<cmd>`, saying the option runs a program that cannot be verified. The permission mode of that session could not be determined.
+In one run in the main checkout, in bypass-permissions mode, both pushes ran: neither the harness nor the guard refused them. Other permission modes were not measured.
+The `-c credential.helper` comparison push was refused by the guard before the harness was reached, so the harness's own `-c` refusal was not re-observed in that run.
+The guard does not rely on the harness refusing either option.
+
 ### TOOL-CRED-7 — A git push is denied unless its remote is a provisioned role remote
 - **kind:** req
 - **depends:** TOOL-CRED-5, TOOL-CRED-6, TOOL-CRED-14
@@ -52,6 +79,15 @@ The guard resolves no variables and accepts no command-time configuration; each 
 A remote with a `pushurl` is denied, as is every option and name TOOL-CRED-6 lists; the `-c credential.helper` recipe is not accepted: one push path exists and the deny message teaches no recipe a worktree role cannot run.
 `--dry-run`/`-n` is checked; every role alike, in any checkout. A global `-C`, `--git-dir`, `--work-tree`, a `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` name, a `cd` or a failed `git` call denies. A passing push meets TOOL-CRED-14.
 The guard fails open if a library module cannot load and fails closed when its recursion bound is reached with content uninspected.
+
+### TOOL-CRED-21 — The push guard allows exactly the push option `ci.skip` and denies every other push option
+- **kind:** req
+- **depends:** TOOL-CRED-6, TOOL-CRED-7, TOOL-CRED-14, TOOL-CRED-20, TOOL-CRED-23, PROC-WF-28
+
+The guard allows exactly three spellings of the one option: `-o ci.skip`, `--push-option=ci.skip` and `--push-option ci.skip`.
+Every other `-o` or `--push-option` value (such as `ci.variable=...`, `merge_request.create`, `foo`) is denied, and every other unknown option stays denied as TOOL-CRED-6 and TOOL-CRED-23 list, including a bundled short cluster with `o` (`-fo`).
+The existing rules are unchanged: the remote must be a provisioned role remote (TOOL-CRED-7), and the commit-ownership leg (TOOL-CRED-14) applies to a push carrying the allowed option as to any other.
+A push option is a server-side directive, so `ci.skip` is the single one let through: it only skips the pipeline of that push, and the merge gate covers a head left without one (PROC-WF-28).
 
 ### TOOL-CRED-8 — The push guard's denial prints the push command to run, with the denied push's own arguments, and the provisioning command when provisioning is missing
 - **kind:** req

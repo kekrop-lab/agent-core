@@ -131,7 +131,11 @@ itself (the release plan's expensive-tier step). The expensive tier runs on thre
    time to absorb initial findings before opening it.
 2. **Release MR pipeline** — gates the merge to the default branch. A red result blocks the merge.
 3. **Release tag pipeline** — where publish/deploy runs. A red result blocks publishing via the
-   publish/deploy job's `needs:` dependency.
+   publish/deploy job's `needs:` dependency. On a tree identical to the release MR head's, whose own
+   pipeline ran `java-qodana` green, this run finishes at once and names that pipeline instead of
+   scanning again; it scans in full whenever the trees differ (see "Verified-tree probe" in
+   `stack/java/README.md`). The skipped job publishes no report of its own, so its environment link
+   is dead: the report is the one of the pipeline it names.
 
 (See `build-gates.md` for the operational consequence of case 3 and the branch-pipeline dependency that
 determines whether case 1 runs in your pipeline.)

@@ -12,12 +12,12 @@ The gate is the web platform's own terms for those rules, as `stack/ui/accessibi
 The gate always checks, for each element of the run and each state of its current spec, the story with that `ds` and `state` (UI-WEB-18) of each component that declares the element, in the built Storybook, as UI-WEB-29 pairs them. The elements of the run are those of `select` (UI-WEB-31).
 A state is checked whether or not it has a baseline, because the check judges the story and not its pixels. The Designer's sample files are not checked: the gate judges the product. A screen of the application is checked besides the element states only when the consumer lists it (UI-WA-17).
 
-### UI-WA-3 — The job `ui-web-a11y` runs on merge request pipelines and `ui-web-a11y-release` on the release checkpoints, both blocking
+### UI-WA-3 — The job `ui-web-a11y` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and `ui-web-a11y-release` on the release checkpoints, both blocking
 - **kind:** req
-- **depends:** UI-WA-2, UI-WA-46, UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-33, UI-WEB-34
+- **depends:** UI-WA-2, UI-WA-46, UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-33, UI-WEB-34, CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4
 
-`.claude/stack/ui-web/ci/ui-web-a11y.yml` defines `ui-web-a11y`, with a `rules:` entry for merge-request-event pipelines only, and `ui-web-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; `ui-web-a11y` is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-WEB-34).
-`ui-web-a11y` runs `select --target` with the merge request's target branch and the release job runs `select --full`, as UI-WEB-31 says. The release job passes `--release` to `scan` and `ui-web-a11y` never does (UI-WA-46). Each job extends the hook `.<job>-project` (UI-WEB-23).
+`.claude/stack/ui-web/ci/ui-web-a11y.yml` defines `ui-web-a11y`, with a `rules:` entry for merge-request-event pipelines, filtered by its input list (CI-FP-1, CI-FP-2, CI-FP-4), and one for a push to the default branch, unfiltered (CI-FP-3), and `ui-web-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; `ui-web-a11y` is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-WEB-34).
+`ui-web-a11y` runs `select --target` with the merge request's target branch on a merge request pipeline and `select --full` on a default-branch push, and the release job runs `select --full`, as UI-WEB-31 says. The release job passes `--release` to `scan` and `ui-web-a11y` never does, on a default-branch push too (UI-WA-46). Each job extends the hook `.<job>-project` (UI-WEB-23).
 
 ### UI-WA-4 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req

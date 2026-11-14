@@ -6,6 +6,10 @@
 #   sh ui-rn-a11y-job.sh mr        the elements of the merge request: select --target
 #                                  origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME, plus every listed screen
 #   sh ui-rn-a11y-job.sh full      the whole palette: select --full, plus every listed screen, and scan --release
+#   sh ui-rn-a11y-job.sh push      the whole palette on a push to the default branch: select --full, plus every
+#                                  listed screen, and scan WITHOUT --release (UI-RNA-6, CI-FP-3)
+#   sh ui-rn-a11y-job.sh auto      mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event), push
+#                                  on any other
 #   sh ui-rn-a11y-job.sh install   only the install step, in the current directory (for tests)
 #
 # select runs first (the one of the screenshot jobs, UI-RNA-7); when it prints "skipped (no affected element)" and
@@ -139,6 +143,15 @@ wait_for_app() {
 }
 
 mode="${1:-}"
+# `auto` is the mode of the merge-request job: it runs on two kinds of pipeline, and the mode follows the pipeline
+# (UI-RNA-6). A merge request pipeline runs `mr`; the push to the default branch runs `push`.
+if [ "$mode" = auto ]; then
+  if [ "${CI_PIPELINE_SOURCE:-}" = merge_request_event ]; then
+    mode=mr
+  else
+    mode=push
+  fi
+fi
 case "$mode" in
   install)
     install_all
@@ -167,8 +180,15 @@ case "$mode" in
     # The release run is strict about a DEBT-MISSING-STORY (UI-WA-46): the flag is the only way scan learns it.
     scan_args="--release"
     ;;
+  push)
+    # The default-branch push (UI-RNA-6): the whole palette like the release run, but not strict about a debt line
+    # (UI-WA-46), as on a merge request; scan learns it from the empty flag.
+    sh "$SHOTS_JOB" preflight
+    select_args="--full"
+    scan_args=""
+    ;;
   *)
-    echo "usage: sh ui-rn-a11y-job.sh mr|full|install" >&2
+    echo "usage: sh ui-rn-a11y-job.sh mr|full|push|auto|install" >&2
     exit 2
     ;;
 esac

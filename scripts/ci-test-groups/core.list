@@ -70,6 +70,7 @@ sh tests/check-core-limits.test.sh
 sh tests/check-hooks-wired.test.sh
 sh tests/hook-child-timeouts.test.sh
 sh tests/check-task-numbers.test.sh
+sh tests/check-task-numbers-path-chars.test.sh
 sh tests/check-ci-proven-tests.test.sh
 sh tests/check-references.test.sh
 sh tests/gitignore-diagnostic-reports.test.sh
@@ -79,6 +80,7 @@ bash tests/bootstrap-modules-layer.test.sh
 sh tests/agent-layers-ci-extends.test.sh
 sh tests/push-credential-guard.test.sh
 sh tests/push-credential-guard-ownership.test.sh
+sh tests/ci-skip-intermediate-push-text.test.sh
 sh tests/provision-push-remotes.test.sh
 sh tests/push-by-role-remote.test.sh
 sh tests/after-command-hints.test.sh
@@ -115,6 +117,8 @@ sh tests/ui-web-tokens.test.sh
 sh tests/ui-web-icons.test.sh
 sh tests/ui-web-screenshots.test.sh
 sh tests/ui-web-ci.test.sh
+sh tests/ui-web-ci-rules.test.sh
+sh tests/rn-java-ci-rules.test.sh
 sh tests/ui-web-a11y.test.sh
 sh tests/ui-rn-a11y.test.sh
 sh tests/ui-a11y-pid-probe.test.sh
@@ -140,3 +144,4 @@ sh tests/ui-accessibility.test.sh
 sh tests/ui-index-routing.test.sh
 bash tests/case-guard.test.sh
 bash tests/inline-harness-guard.test.sh
+sh tests/ci-workflow-rules-block.test.sh

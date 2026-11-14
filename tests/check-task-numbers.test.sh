@@ -238,6 +238,40 @@ FAIL [structural: multi-file-clean]: expected a clean OK naming 3 scanned files 
 $(printf '%s\n' "$MULTI_OUTPUT" | sed 's/^/    /')"
 fi
 
+# Binary *.md (a NUL byte): grep reports it with its own text; the finding line must still carry the
+# "<path>:" prefix every other finding has.
+BIN_REPO="$WORK_DIR/repo-binary"
+mkdir -p "$BIN_REPO/core"
+printf 'a\000 see #12\n' > "$BIN_REPO/core/bin.md"
+set +e
+BIN_OUTPUT="$(sh "$GUARD" --repo "$BIN_REPO" 2>&1)"
+BIN_RC=$?
+set -e
+if [ "$BIN_RC" -ne 1 ] || ! printf '%s\n' "$BIN_OUTPUT" | grep -qF "FOUND: $BIN_REPO/core/bin.md:"; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [binary-md-prefixed]: expected a finding line starting with 'FOUND: <path>:'; guard exited $BIN_RC:
+$(printf '%s\n' "$BIN_OUTPUT" | sed 's/^/    /')"
+fi
+
+# The exemption marker exempts a LINE's content only: a scanned path that itself spells the marker must not
+# hide a finding. Skipped where the file system cannot hold such a name (Windows rejects "<", ">" and "?").
+MARK_REPO="$WORK_DIR/repo-marker-path"
+MARK_DIR="$MARK_REPO/core/<!-- task-number-guard: allow -->"
+if mkdir -p "$MARK_DIR" 2>/dev/null; then
+  printf 'See Task #254 here.\n' > "$MARK_DIR/x.md"
+  set +e
+  MARK_OUTPUT="$(sh "$GUARD" --repo "$MARK_REPO" 2>&1)"
+  MARK_RC=$?
+  set -e
+  if [ "$MARK_RC" -ne 1 ] || ! printf '%s\n' "$MARK_OUTPUT" | grep -qF 'x.md:1:See Task #254 here.'; then
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    FAILURES="$FAILURES
+FAIL [marker-in-path-not-exempt]: a path spelling the exemption marker hid a finding; guard exited $MARK_RC:
+$(printf '%s\n' "$MARK_OUTPUT" | sed 's/^/    /')"
+  fi
+fi
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""

@@ -1,10 +1,11 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the CI job templates of stack/ui-web and the Storybook preview template (agent-core Task #931;
-# facts UI-WEB-16..19, UI-WEB-22, UI-WEB-23, UI-WEB-32..35): the three fragments are PARSED (a small YAML
-# reader in tests/lib/mini-yaml.cjs, no package needed) and checked rule by rule: stage, hooks, image,
-# rules of the per-merge-request and the release screenshot job, artifact, blocking jobs without a rules
-# filter; the exact versions of the README table are held equal to every fragment, the job body and the
+# facts UI-WEB-16..19, UI-WEB-22, UI-WEB-23, UI-WEB-32..35, UI-WEB-67, UI-WEB-68): the fragments are PARSED (a
+# small YAML reader in tests/lib/mini-yaml.cjs, no package needed) and checked rule by rule: stage, hooks, image,
+# rules of the per-merge-request and the release screenshot job, artifact, blocking jobs (the shape of the
+# merge-request input filter; which pipelines each job is in is tests/ui-web-ci-rules.test.sh); the exact
+# versions of the README table are held equal to every fragment, the job body and the
 # install commands. The body of the two screenshot jobs (tooling/ui-web-screenshots-job.sh) is RUN in a
 # fixture git repository with an origin and stand-ins for npm and npx: on an empty selection it ends green
 # and installs, builds and renders nothing; on a selected set it installs the recorded tools, builds

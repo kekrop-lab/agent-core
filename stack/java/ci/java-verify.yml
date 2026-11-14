@@ -27,6 +27,24 @@
 # for this job: it needs converting the report to another format, extra
 # machinery beyond the two surfaces above.
 #
+# When the job is in the pipeline (facts CI-FP-1..4, VEN-STK-6): the job is blocking and has no report-only mode;
+# its `rules:` decide only whether it is in the pipeline. A merge-request pipeline holds it only when the merge
+# request changes a path of the input list below, compared with the default branch, so a documentation-only merge
+# request does not pay for a full `mvn verify`. Every other pipeline (the push to the default branch, a release
+# branch, a tag, a task branch with no merge request) runs it with no filter, so a list that omits a path the job reads
+# is caught on the default branch right after the merge (CI-FP-7). The input list is the machinery that decides the
+# verdict, not overridable: this fragment and the layer under .claude/stack/java/, .gitlab-ci.yml, every pom.xml, the
+# Maven wrapper and its directory (mvnw*, .mvn/), every Maven settings file (settings*.xml), and the source files
+# of the kinds java kt kts groovy scala xml properties at any depth; plus the one layout-dependent path below. A
+# consumer whose sources or resources do not sit under a `src/` directory sets the variable in the
+# `.java-verify-project` hook (it is read by this job only; java-agent-layers-check reads none of it). A variable
+# holds ONE glob, so several directories are written with braces: "{app,lib}/**/*".
+#   JAVA_VERIFY_SOURCE_INPUT  every file under a src directory: sources, resources, test fixtures   default **/src/**/*
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job, then the hook), and
+# an undefined variable matches nothing, so the default stays in `.java-verify-defaults` (measured on GitLab CE).
+# The job carries its own `rules:`: a `rules:` set in the hook does NOT replace it (a job's own key wins on an exact
+# collision, as for `artifacts: paths:` below), so the variable is the override channel.
+#
 # Two parameterization channels, deliberately kept apart (this job was split
 # in two to make BOTH channels actually work — see below):
 #
@@ -217,6 +235,9 @@
     # can actually persist it between pipeline runs. Override only together
     # with the matching `paths:` entry if you also override this.
     MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+    # The layout-dependent part of the java-verify input filter (see "When the job is in the pipeline" above). It lives
+    # here, never on the job, so the hook can override it; the job's rules read it by name.
+    JAVA_VERIFY_SOURCE_INPUT: "**/src/**/*"
   cache:
     key: java-verify-$CI_COMMIT_REF_SLUG
     paths:
@@ -241,6 +262,20 @@ java-verify:
   # deliberately left unmarked for the opposite reason (see that file's own
   # header for why).
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/java/**/*'
+          - '**/pom.xml'
+          - '**/mvnw*'
+          - '**/.mvn/**/*'
+          - '**/settings*.xml'
+          - '**/*.{java,kt,kts,groovy,scala,xml,properties}'
+          - '$JAVA_VERIFY_SOURCE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   # HTML report: globbed to cover both a single-module project (report under
   # the root target/) and a reactor (one report per module) with the same
   # pattern. GitLab does not fail the job when an artifacts path matches

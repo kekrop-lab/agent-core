@@ -66,12 +66,28 @@ FOUND=0
 MARKED=0
 FILES=0
 
+# One awk process for ALL files: a per-file awk is ~60 ms of process start each
+# on Windows (x 278 files). FNR == 1 starts a file's state; its verdict line
+# "<has_marker><has_install> <path>" is flushed when the next file starts and at
+# END. A file with no records (empty) prints nothing, which counts as "00" —
+# the same as a per-file awk over it gave.
+set --
 for f in "$TESTS_DIR"/*.test.sh; do
   [ -f "$f" ] || continue
   FILES=$((FILES + 1))
-  # One awk pass prints "<has_marker> <has_install>" (each 0/1).
-  verdict="$(awk -v marker="$MARKER" '
-    BEGIN { header = 1; has_marker = 0; has_install = 0; carry = "" }
+  set -- "$@" "$f"
+done
+
+verdicts=""
+if [ "$FILES" -gt 0 ]; then
+  verdicts="$(awk -v marker="$MARKER" '
+    function flush() {
+      if (cur != "") print has_marker has_install " " cur
+    }
+    FNR == 1 {
+      flush()
+      cur = FILENAME; header = 1; has_marker = 0; has_install = 0; carry = ""
+    }
     {
       sub(/\r$/, "")
       # Header = the leading run of comment/blank lines; the marker counts only there.
@@ -84,6 +100,9 @@ for f in "$TESTS_DIR"/*.test.sh; do
       if (line ~ /\\$/) { sub(/\\$/, " ", line); carry = carry line; next }
       line = carry line; carry = ""
       if (line ~ /^[ \t]*#/) next
+      # Cheap pre-filter, same verdict: an install line must carry both flags
+      # outside the cut-off comment, so a line without them in full cannot match.
+      if (index(line, "--target") == 0 || index(line, "--tag") == 0) next
       # A trailing " # ..." comment is not part of the command: cut it first, so a
       # "--dry-run" mentioned there neither hides an install nor creates one.
       sub(/[ \t]+#.*$/, "", line)
@@ -91,10 +110,14 @@ for f in "$TESTS_DIR"/*.test.sh; do
       if (line ~ /(^|[^A-Za-z0-9_.-])(ba)?sh([ \t]+-[^ \t]+)*[ \t]+"?(\$\{?(BOOTSTRAP_SH|BOOTSTRAP)\}?|([^ \t"]*\/)?bootstrap\.sh)"?([ \t]|$)/ \
           && line ~ /--target/ && line ~ /--tag/ && line !~ /--dry-run/) has_install = 1
     }
-    END { print has_marker, has_install }
-  ' "$f")"
-  has_marker="${verdict% *}"
-  has_install="${verdict#* }"
+    END { flush() }
+  ' "$@")"
+fi
+
+while IFS=' ' read -r bits f; do
+  [ -n "$bits" ] || continue
+  has_marker="${bits%?}"
+  has_install="${bits#?}"
   [ "$has_marker" = 1 ] && MARKED=$((MARKED + 1))
   if [ "$has_install" = 1 ] && [ "$has_marker" = 0 ]; then
     echo "FOUND: $f: unmarked real install — it runs bootstrap.sh with --target and --tag; add the header line '$MARKER' (roles do not run such a test locally; the MR pipeline proves it)"
@@ -103,7 +126,9 @@ for f in "$TESTS_DIR"/*.test.sh; do
     echo "FOUND: $f: marker without a real install — the header carries '$MARKER' but no command line runs bootstrap.sh with --target and --tag (and without --dry-run); drop the marker or fix the detection rule in scripts/check-ci-proven-tests.sh"
     FOUND=$((FOUND + 1))
   fi
-done
+done <<EOF
+$verdicts
+EOF
 
 if [ "$FOUND" -ne 0 ]; then
   echo "check-ci-proven-tests: FAILED ($FOUND finding(s))"

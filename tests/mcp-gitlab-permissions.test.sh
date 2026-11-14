@@ -461,6 +461,14 @@ assert_contains "routing: architect allowed pipeline_cancel" '"ok":true' "$CLI_O
 run_cli architect job_cancel '{"jobId":1}'
 assert_contains "routing: architect allowed job_cancel" '"ok":true' "$CLI_OUT"
 
+# #1081's mr_pipeline_create: starting an MR pipeline is the Architect's act, the
+# same default-deny posture as pipeline_retry/pipeline_cancel above.
+run_cli coder mr_pipeline_create '{"mrIid":1}'
+assert_contains "routing: coder refused mr_pipeline_create (Architect-only)" '"ok":false' "$CLI_OUT"
+assert_contains "routing: refusal names the default posture" 'default posture is deny' "$CLI_OUT"
+run_cli architect mr_pipeline_create '{"mrIid":1}'
+assert_contains "routing: architect allowed mr_pipeline_create" '"ok":true' "$CLI_OUT"
+
 # #427's job_play — Architect-only, same authority as job_retry/job_cancel/
 # pipeline_retry/pipeline_cancel right beside it: a non-Architect role is
 # refused by the same default-deny posture, the Architect is allowed.

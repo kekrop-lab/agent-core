@@ -6,7 +6,9 @@
 # checked, every role alike, in the main checkout and a linked worktree) and TOOL-CRED-8 (the deny message prints
 # `git push <role> <the denied push's own arguments>` and, when provisioning is missing, the provisioning command and who
 # runs it; never a -c recipe, a git rev-parse step or a PAT path); TOOL-CRED-9 (a heredoc that quotes a push is denied and
-# the message names the Edit/Write route).
+# the message names the Edit/Write route); TOOL-CRED-21 (the push option ci.skip is allowed in its three spellings, every
+# other -o / --push-option value and a bundled short cluster with o is denied); TOOL-CRED-23 (--receive-pack and --exec
+# are denied in the `=`, space-separated and abbreviated spellings).
 # ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/push-credential-guard.cjs (Task #449, rebuilt at Task #1042 around the role remote). Every case
 # runs the REAL hook script under Node against a SCRATCH repository (OS temp dir) whose repository-local config carries
@@ -252,6 +254,30 @@ expect_allow "option/known-flags-pass" 'git push --dry-run --set-upstream --foll
 expect_allow "option/force-with-lease-eq-passes" 'git push --force-with-lease=main:abc coder HEAD:task/1-x'
 expect_allow "option/push-option-with-value-passes" 'git push --push-option ci.skip coder HEAD:task/1-x'
 expect_allow "option/short-o-with-value-passes" 'git push -o ci.skip coder HEAD:task/1-x'
+# TOOL-CRED-21: the one push option let through is ci.skip, in exactly three spellings; every other value is denied.
+expect_allow "push-option/ci-skip-eq-passes" 'git push --push-option=ci.skip coder HEAD:task/1-x'
+expect_allow "push-option/ci-skip-after-refspec-passes" 'git push coder HEAD:task/1-x -o ci.skip'
+expect_allow "push-option/ci-skip-eq-after-refspec-passes" 'git push coder HEAD:task/1-x --push-option=ci.skip'
+for pushargs in '-o ci.variable=X coder HEAD:x' 'coder HEAD:x -o ci.variable=X' '-o merge_request.create coder HEAD:x' \
+  '--push-option=foo coder HEAD:x' '--push-option foo coder HEAD:x' '--push-option=ci.skip2 coder HEAD:x' \
+  '-o ci.skipx coder HEAD:x' '-o CI.SKIP coder HEAD:x' '-oci.skip coder HEAD:x' '-oci.variable=X coder HEAD:x' \
+  '-fo ci.skip coder HEAD:x' '-fo coder HEAD:x' '-o coder HEAD:x' 'coder HEAD:x -o' '--push-option coder HEAD:x' \
+  '-o ci.skip -o ci.variable=X coder HEAD:x' '--push-option=ci.variable=X --push-option=ci.skip coder HEAD:x'; do
+  expect_deny "push-option/$pushargs" "git push $pushargs"
+done
+# TOOL-CRED-23: --receive-pack and --exec run a program, so the guard denies both in every spelling: `=` form,
+# space-separated form and every abbreviated prefix, even with a well-formed role remote and refspec.
+for pushargs in 'coder HEAD:task/x --receive-pack=x' 'coder HEAD:task/x --receive-pack x' 'coder HEAD:task/x --exec=x' \
+  'coder HEAD:task/x --exec x' 'coder HEAD:task/x --receive-p=x' 'coder HEAD:task/x --ex=x' \
+  '--receive-pack=x coder HEAD:task/x' '--exec=x coder HEAD:task/x' '--receive-pack x coder HEAD:task/x' '--exec x coder HEAD:task/x' \
+  '--receive-p=x coder HEAD:task/x' '--ex=x coder HEAD:task/x' '--receive-p x coder HEAD:task/x' '--ex x coder HEAD:task/x' \
+  '--receive coder HEAD:task/x' '--e=x coder HEAD:task/x' \
+  '-o ci.skip --receive-pack=x coder HEAD:task/x' '--receive-pack=x -o ci.skip coder HEAD:task/x' \
+  '-o ci.skip --exec=x coder HEAD:task/x' 'coder HEAD:task/x -o ci.skip --exec=x' \
+  '--push-option=ci.skip --receive-pack=x coder HEAD:task/x' 'coder HEAD:task/x --push-option=ci.skip --exec=x' \
+  '--push-option=ci.skip --exec x coder HEAD:task/x' 'coder HEAD:task/x -o ci.skip --receive-pack x'; do
+  expect_deny "receive-pack-exec/$pushargs" "git push $pushargs"
+done
 expect_allow "option/after-double-dash-is-positional" 'git push -- coder HEAD:task/1-x'
 
 # The message never teaches a -c recipe, a rev-parse step, a substitution or a PAT path.

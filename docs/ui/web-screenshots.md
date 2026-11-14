@@ -90,13 +90,18 @@ The second part covers a new or restyled element that no component declares yet,
 When the verdict is `none` and no element file changed and no case of UI-WEB-39 applies, the set of UI-WEB-31 is empty: `select` prints the single line `ui-web-screenshots: skipped (no affected element)` and exits 0, and the job ends green without building Storybook or starting a browser.
 `select` is Node-only and takes seconds; the expensive steps follow it and only run for a non-empty set.
 
-### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines only and is blocking
+### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines that change one of its inputs, and is blocking
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-ANG-37
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-WEB-67, UI-ANG-37
 
-`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
-It publishes the `--out` directory as a job artifact whether the job passes or fails.
+`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with `rules:` entries for merge-request-event and default-branch push pipelines (UI-WEB-67), in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
 The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolves the command, and every job of the layer that builds Storybook does the same: the non-empty value the consumer set, as written; else, when the directory `.claude/stack/angular/` exists, `sh .claude/stack/angular/tooling/angular-storybook-build.sh` (UI-ANG-37); else `npx storybook build -o storybook-static`. The output directory is `storybook-static` in every case.
+
+### UI-WEB-68 — The job `ui-web-screenshots` publishes its `--out` directory as a job artifact whether it passes or fails
+- **kind:** req
+- **depends:** UI-WEB-33
+
+The artifact is the directory the job's `compare` run writes to, published on a green job and on a red one alike.
 
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
 - **kind:** req

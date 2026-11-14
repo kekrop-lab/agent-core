@@ -2,8 +2,24 @@
 # `*.styles.android.ts`) imports the token file only and holds no raw colour, font, weight or size (facts
 # UI-RN-5, UI-RN-10..13, UI-RN-28). Runs ESLint with the shipped config
 # (.claude/stack/ui-react-native/tooling/eslint.config.cjs) over those files under the style directory and the
-# component directories, with the project's own ESLint config when it has one. Runs on every pipeline,
-# merge-request and default branch alike: no rules: filter, no report-only mode.
+# component directories, with the project's own ESLint config when it has one.
+# No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a merge
+# request (facts CI-FP-1..4, UI-RN-28): a merge request pipeline holds the job only when the merge request changes a
+# path of the input list below. Every other pipeline (the push to the default branch, a release branch, a tag, a task
+# branch with no merge request) runs it with no filter, so a list that omits a path the job reads is caught on the
+# default branch right after the merge (CI-FP-7).
+#
+# The input list is the machinery that decides the verdict (this fragment, the layer under
+# .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the
+# ESLint config files of the project (it decides which rules run), tsconfig*.json (the TypeScript parser reads it),
+# .npmrc (it steers the install of ESLint) and every package.json; not overridable) plus the two layout-dependent
+# paths below. A consumer whose directories differ from the defaults, or who set `style` in
+# .claude/ui-react-native.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
+# `.ui-react-native-lint-project` hook. A variable holds ONE glob, so several directories are written with braces.
+#   UI_RN_STYLE_INPUT       the style layer               default design/style/**/*
+#   UI_RN_COMPONENTS_INPUT  the component style files     default src/**/*.styles*.ts
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
+# hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
 # The job installs the ESLint, TypeScript parser and TypeScript versions of the table in
 # .claude/stack/ui-react-native/README.md into its own workspace, so a consumer's package.json need not list them
@@ -12,12 +28,35 @@
 # order: defaults first, hook last, so a value set in the hook wins).
 .ui-react-native-lint-defaults:
   image: node:26.13.0-alpine
+  variables:
+    UI_RN_STYLE_INPUT: "design/style/**/*"
+    UI_RN_COMPONENTS_INPUT: "src/**/*.styles*.ts"
 
 ui-react-native-lint:
   extends: [.ui-react-native-lint-defaults, .ui-react-native-lint-project]
   stage: verify
   # Reads and reports only; a superseded pipeline's run is safe to kill.
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-react-native/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - 'eslint.config.*'
+          - '**/package.json'
+          - '**/tsconfig*.json'
+          - '.npmrc'
+          - '.nvmrc'
+          - '.node-version'
+          - '$UI_RN_STYLE_INPUT'
+          - '$UI_RN_COMPONENTS_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
     - npm install --no-save --no-audit --no-fund eslint@10.13.0 @typescript-eslint/parser@8.72.1 typescript@6.0.3
     - node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs

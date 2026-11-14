@@ -155,10 +155,10 @@ With `stack/angular` selected, its table lists `@storybook/angular` at the versi
 
 ### UI-WEB-23 — The CI jobs follow the fragment rules and install the recorded tool versions themselves
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-59
+- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-59, UI-WEB-67
 
 The fragments are `ui-web-tokens.yml` (job `ui-web-tokens`), `ui-web-stylelint.yml` (job `ui-web-stylelint`), `ui-web-icons.yml` (job `ui-web-icons`, UI-WEB-59) and `ui-web-screenshots.yml` with the per-merge-request and release screenshot jobs, and `ui-web-a11y.yml` with the jobs `ui-web-a11y` and `ui-web-a11y-release`, under `.claude/stack/ui-web/ci/`. Each job extends the hook `.<job>-project`.
-A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons` run on every pipeline, are blocking and carry no `rules:` filter.
+A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons` are blocking and carry the input filter of UI-WEB-67.
 Each job that runs Playwright begins with the version preflight of UI-WEB-49; the three jobs that do not run it, `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons`, run on a Node image and need none.
 
 ### UI-WEB-24 — The i18n checks of a web project are those of `stack/ui`
@@ -230,12 +230,20 @@ A usage error is exit 2 with one message: an unknown command or option, an unrea
 The copies stay in the repository, because a mockup opens from `file://` with no build step (UI-WEB-7). `ui-web-icons.cjs check` builds every copy again in memory and prints one line naming each copy whose committed bytes differ or which is absent, and each orphan copy (UI-WEB-64), then exits 1; it prints `ui-web-icons: OK (<N> files)` and exits 0 otherwise. An error of UI-WEB-57 is reported by `check` in the same lines and exit code.
 Nobody edits a copy by hand: a change is made in the stylesheet or the icon file and rebuilt.
 
-### UI-WEB-59 — The job `ui-web-icons` runs `check` on every pipeline and is blocking
+### UI-WEB-59 — The job `ui-web-icons` runs `check` and is blocking, and on a merge request pipeline only when the merge request changes one of its inputs
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-58
+- **depends:** UI-WEB-23, UI-WEB-58, CI-FP-1, CI-FP-2, CI-FP-3
 
-The fragment is `.claude/stack/ui-web/ci/ui-web-icons.yml` with the job `ui-web-icons`, which extends the hook `.ui-web-icons-project`, runs `ui-web-icons.cjs check`, is blocking and carries no `rules:` filter, so it runs on every merge request pipeline.
+The fragment is `.claude/stack/ui-web/ci/ui-web-icons.yml` with the job `ui-web-icons`, which extends the hook `.ui-web-icons-project`, runs `ui-web-icons.cjs check` and is blocking.
+Its `rules:` carry the input filter of CI-FP-1 on merge-request-event pipelines, with the style layer and the icon files among its inputs, and no filter on any other pipeline it runs on (CI-FP-3).
 It runs on a Node image and installs no browser, so it needs no version preflight (UI-WEB-23).
+
+### UI-WEB-67 — The five heavy jobs of the layer run on a merge request pipeline only when the merge request changes one of their inputs
+- **kind:** req
+- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4
+
+`ui-web-a11y`, `ui-web-tokens`, `ui-web-stylelint`, `ui-web-screenshots` and `ui-web-icons` each declare an input list in their fragment under `.claude/stack/ui-web/ci/`, as CI-FP-1 and CI-FP-2 say, and a merge request that changes none of its paths gets a pipeline without the job.
+The layout-dependent part of each list (style sources, token sources, stories, mockups) is set by the consumer as CI-FP-4 says. Each of the five also runs, with no filter, on a push to the default branch (CI-FP-3), `ui-web-a11y` and `ui-web-screenshots` included. On that push these two run `select --full`, the full set as the release jobs do, and never pass `--release`, so the debt lines (`DEBT-MISMATCH`, `DEBT-MISSING-STORY`, the a11y debt handling) are tolerated as on a merge request. The release jobs `ui-web-a11y-release` and `ui-web-screenshots-release` never carry a filter.
 
 ### UI-WEB-60 — Production never links a generated copy, only the original stylesheets
 - **kind:** info

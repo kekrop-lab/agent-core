@@ -19,7 +19,8 @@
 # script still loads and the cases then fail on what it writes).
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
-#   VEN-WIRE-4 (own content without stages: the block declares them; own stages: kept and a missing fragment stage refused; repeated runs identical)
+#   VEN-WIRE-4 (own content without stages: the block declares them; own stages: kept and a missing fragment stage refused, except the built-in .pre and .post which are never refused; repeated runs identical)
+#   VEN-WIRE-14 (a top-level include: without stages: - the block writes no stages: key and warns)
 #   TOOL-PHOOK-5 (a seeded project hook never flips the stage plan between runs)
 # Needs bash, git, awk. Usage: bash tests/bootstrap-ci-stage-plan.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
@@ -183,6 +184,42 @@ T="$(new_target c4b 'stages: [build, test]\nmy-own-job:\n  script: [a]\n')"
 run_fn "$T" preflight_ci_stages 1
 assert_eq "own inline stages without verify plus fragments: refused" "1" "$RC"
 
+# --- Case 4c: GitLab built-in stages .pre and .post are never refused; any other undeclared stage still is ---
+# (VEN-WIRE-4) Synthetic fragments in a scratch source repo: the real layer fragments all sit on verify.
+SRC_SCRATCH="$WORK_DIR/stage-src"
+mkdir -p "$SRC_SCRATCH"
+git -C "$SRC_SCRATCH" init -q
+git -C "$SRC_SCRATCH" config core.autocrlf false
+for st in pre post foo; do
+  case "$st" in pre) real=.pre ;; post) real=.post ;; *) real=foo ;; esac
+  mkdir -p "$SRC_SCRATCH/stack/x/ci"
+  printf "x-job-%s:\n  stage: %s\n  script:\n    - echo x\n" "$st" "$real" > "$SRC_SCRATCH/stack/x/ci/$st.yml"
+done
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.local GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.local git -C "$SRC_SCRATCH" add -A
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.local GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.local git -C "$SRC_SCRATCH" commit -q -m frags
+run_stage_frag() { # <target> <fragment file name under stack/x/ci>
+  RC=0
+  OUT="$(TARGET="$1" TAG=HEAD SOURCE_REPO="$SRC_SCRATCH" FRAG="stack/x/ci/$2" bash -c '
+      set -eu
+      . "'"$FNS"'"
+      CI_FRAGMENT_PATHS=("$FRAG"); CI_FRAGMENT_LAYERS=(stack/x); CI_PROJECT_HOOKS=()
+      preflight_ci_stages
+    ' 2>&1)" || RC=$?
+}
+T="$(new_target c4c "$OWN_STAGES_NO_VERIFY")"
+cp "$T/.gitlab-ci.yml" "$WORK_DIR/c4c.before"
+run_stage_frag "$T" pre.yml
+assert_eq "fragment on .pre with an own stages: lacking it: accepted" "0" "$RC"
+run_stage_frag "$T" post.yml
+assert_eq "fragment on .post with an own stages: lacking it: accepted" "0" "$RC"
+assert_same_file "fragments on .pre/.post: the file is untouched" "$WORK_DIR/c4c.before" "$T/.gitlab-ci.yml"
+run_stage_frag "$T" foo.yml
+assert_eq "fragment on an undeclared foo stage: still refused" "1" "$RC"
+assert_has "undeclared foo stage: names the stage" "'foo'" "$OUT"
+assert_has "undeclared foo stage: names the fix" "Add 'foo' to that 'stages:' list" "$OUT"
+assert_has "undeclared foo stage: says nothing was written" "written nothing" "$OUT"
+assert_same_file "undeclared foo stage: the file is untouched" "$WORK_DIR/c4c.before" "$T/.gitlab-ci.yml"
+
 # --- Case 5: comment-only content, and no file at all - exactly stages: verify -----------------------------------
 T="$(new_target c5 '# just a note\n')"
 run_fn "$T" wire_gitlab_ci; cp "$T/.gitlab-ci.yml" "$WORK_DIR/c5.run1"
@@ -194,7 +231,7 @@ T="$WORK_DIR/c5b"; mkdir -p "$T"
 run_fn "$T" wire_gitlab_ci
 assert_eq "no file: stages is exactly verify" "verify" "$(declared_of "$T/.gitlab-ci.yml" | tr '\n' ' ' | sed 's/ $//')"
 
-# --- Case 6: a top-level include: and no stages: - a stages: here would REPLACE the included list ------------------
+# --- Case 6 (VEN-WIRE-14): a top-level include: and no stages: - a stages: here would REPLACE the included list ---
 INC='include:\n  - local: ci/stages.yml\n\nmy-own-job:\n  script:\n    - echo mine\n'
 T="$(new_target c6 "$INC")"
 run_fn "$T" preflight_ci_stages 1; assert_eq "include without stages: preflight passes" "0" "$RC"

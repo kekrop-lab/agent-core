@@ -43,6 +43,7 @@
   {"kind": "tool", "name": "mr_list"},
   {"kind": "tool", "name": "mr_merge"},
   {"kind": "tool", "name": "mr_merge_checks"},
+  {"kind": "tool", "name": "mr_pipeline_create"},
   {"kind": "tool", "name": "mr_thread_create"},
   {"kind": "tool", "name": "mr_thread_list"},
   {"kind": "tool", "name": "mr_thread_reply"},
@@ -116,5 +117,6 @@
   {"kind": "script", "path": "tooling/post-mr-note.sh"},
   {"kind": "script", "path": "tooling/provision-identities.sh"},
   {"kind": "script", "path": "tooling/provision-tracker.sh"},
-  {"kind": "script", "path": "tooling/sync-instructions.sh"}
+  {"kind": "script", "path": "tooling/sync-instructions.sh"},
+  {"kind": "script", "path": "tooling/verified-tree-probe.sh"}
 ]

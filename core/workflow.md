@@ -226,6 +226,25 @@ off the MR's own `review::approved` label, never off the Task's status.
   `workflow_overrides.md#commit-discipline-override`. **Do not invent a gate command** — asserting one that does not run is
   worse than admitting there is none. Classifying a check into one of the three placements is a per-check
   obligation, using the criterion above, every time — never a one-time policy statement.
+* **A heavy per-commit job declares its inputs and skips a merge-request pipeline that does not touch them.** A job
+  that costs minutes of runner time on every commit (an install, a build, a browser run) reads a known set of files;
+  a merge request that changes none of them (a documentation-only change, a requirements package) pays for it for
+  nothing, once per review round. A vendored layer's heavy jobs therefore carry a `rules:` entry that puts the job
+  into a merge-request pipeline only when the merge request changes a path of the job's input list
+  (`changes: {paths: [...], compare_to: refs/heads/$CI_DEFAULT_BRANCH}`), and a consumer-owned heavy job follows the
+  same shape. Rules of the shape: **(1)** the list always names the job's own machinery — its CI fragment, the
+  layer directory under `.claude/stack/`, `.gitlab-ci.yml`, the package manifest and lock file it installs from,
+  its config files — and errs wide; a folder is never dropped by its name (`docs/` may hold mockups or specs a job
+  reads); **(2)** only the merge-request entry carries the filter: the push to the default branch, a release
+  branch and a tag run the job with no filter, so a list that omits a path the job reads is caught on the default
+  branch right after the merge — that delayed red is the accepted price, and the cure is to widen the list;
+  **(3)** a job with no report-only mode keeps none, the filter only decides whether it is in the pipeline;
+  **(4)** the part of the list that depends on the consumer's layout is a job-level `variables:` entry with a default
+  in the fragment, which the consumer overrides in the job's project hook (GitLab expands `$VAR` and `${VAR}` in
+  `changes:paths` from the job's variables; an undefined variable matches nothing, so the default must exist);
+  **(5)** the light guard jobs that read docs or IDs and cost seconds stay unconditional; **(6)** a job whose rules
+  carry the filter can be absent from a green merge-request pipeline, which is not a failure of the pipeline leg of
+  the merge gate, and it is never a declared barrier job (#merge-gate: a barrier job is unconditionally created).
 * **Escalate on warnings — do NOT auto-commit.** Any warning: STOP, list it, hand the decision to the
   user. Never suppress a warning to make the gate pass.
 * **Proof of work.** The portable minimum a role reports at handoff (gate result line, MR iid, pipeline
@@ -738,6 +757,12 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   so. Ambiguity about which applies is resolved by asking (`manifesto.md#zero-hallucination`).
 * **Dispatch prompt language.** Agent-to-agent plumbing, not a `communication_language` surface
   (`manifesto.md#communication-language`) — English, except a verbatim quote of the user's own wording.
+* **Intermediate push.** When another round on the same branch follows ahead of any gate or reviewer pipeline
+  check (a fix-up before review, a chained role, a park answer resumed at once), the dispatch prompt says
+  "intermediate push: push with ci.skip" and the role pushes with `-o ci.skip`; the last push of the chain
+  carries no such line and runs CI, as does any push without it. A chain that breaks after a skipped push
+  leaves a head with no pipeline: the merge gate refuses it and the Architect starts one with
+  `mr_pipeline_create`.
 * **Dispatch label.** English regardless of `communication_language`; the grammar is enforced on every
   fresh spawn by `dispatch-guard.cjs` (#hooks-and-session-hygiene), which prints it on refusal. A rework pass names its round
   inside `<subject>`, never a fourth key: `reviewer · #<iid> · rework r1`. A dispatch keyed to a merge
@@ -879,7 +904,7 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     dispatched alone.
   * **Worktree dispatch has measured friction — named here rather than left for a project turning on the
     default to hit one dispatch at a time.** A role pushes with a plain `git push <role> HEAD:<branch>`
-    to a role remote whose credential routing `tooling/provision-push-remotes.sh` wrote into the shared
+    (plus `-o ci.skip` on an intermediate push) to a role remote whose credential routing `tooling/provision-push-remotes.sh` wrote into the shared
     `.git/config` once per clone, because the harness's own worktree-isolation sandbox refuses a
     command-time `git -c credential.helper=...` and ANY command that nests a `git` invocation inside a
     substitution from a dispatched worktree, even one with no push attached: a git command judged too
@@ -1036,3 +1061,19 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   is protected above an execution role's own identity, a role dispatched to commit there commits and
   returns without pushing, told so before it starts, and the Architect performs the push; where no such
   protection exists every role pushes its own commits.
+* **Tag pipeline on an already-verified tree.** A project may let the tag pipeline's expensive-tier jobs finish
+  early through a verified-tree probe: one read-only job that finds the merged release MR and succeeds only
+  when the tag commit's tree equals that MR's head tree and the named jobs succeeded in its newest pipeline;
+  a skipping job names the pipeline that verified the tree. **Trade-off:** on an identical tree the tag
+  relies on the release MR pipeline's verdict instead of a run of its own. Whenever the default branch
+  moved after the release MR merged the trees differ and the tag pipeline runs the tier in full, as it does
+  whenever the probe cannot decide (API error, no MR, red pipeline). The probe never fails the pipeline, and
+  a variable set by hand cannot trigger a skip.
+* **Release MR on an already-verified commit.** The same probe has a release-MR case: on the release MR's
+  pipeline a heavy job relies on the release branch's push pipeline for the identical commit, when that
+  pipeline succeeded and the named jobs succeeded in it; the skipping job names that pipeline. The release
+  order is unchanged: the branch pipeline is the discovery pass and the MR opens after it is green. A push
+  after the MR opened leaves no push pipeline for that commit (GitLab suppresses it while an MR pipeline
+  exists), and a running, failed or missing push pipeline is no evidence either, so the MR pipeline then
+  runs the tier in full; the probe never waits. Push-only jobs and task-branch pipelines are untouched,
+  and the MR pipeline still holds the heavy jobs, so the host's merge gate keeps keying on it.

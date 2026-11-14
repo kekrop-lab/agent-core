@@ -16,6 +16,10 @@ const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser
 const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
 
 const DELAY_MS = 300;
+// The delay of the served twin the data: case is compared against. Far above DELAY_MS: settle() has fixed costs of its own
+// (a bound of 300 ms was crossed at 601 ms on a runner with 8 test files in parallel), so 300 ms is no margin. A settle() that
+// waited for a data: icon like for a served file would take at least this long; under load it must stay well below.
+const SLOW_DELAY_MS = 2000;
 const RUNS = 3;
 // Slack on top of the ceiling of settle() before a capture counts as hung.
 const MARGIN_MS = 5000;
@@ -51,6 +55,8 @@ body{margin:0;background:#fff}
   'stalled': box(`#box::before{${ICON_BOX}mask-image:url("stall.svg");mask-size:24px 24px}`),
   // The same stalled file on elements that are not rendered: nothing is fetched for them, so settle() does not wait at all.
   'hidden': box(`#box{background:#fff}#gone{display:none;background:url("stall.svg")}#gone2::before{content:"";display:none;background:url("stall.svg")}`).replace('></div>', '></div><div id="gone"><p style="background:url(stall.svg)">x</p></div><div id="gone2"></div>'),
+  // The twin of 'data' with a served file instead of the data: URL: how long a settle() that waits for the icon takes.
+  'data-twin': box(`#box::before{${ICON_BOX}mask-image:url("slow.svg");mask-size:24px 24px}`),
   'data': box(`#box::before{${ICON_BOX}mask-image:url("${ICON_DATA}");mask-size:24px 24px}`),
 };
 
@@ -68,11 +74,11 @@ function server() {
   const s = http.createServer((req, res) => {
     const name = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
     if (PAGES[name] !== undefined) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGES[name]); return; }
-    if (name === 'icon.svg' || name === 'other.svg') {
+    if (name === 'icon.svg' || name === 'other.svg' || name === 'slow.svg') {
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml' });
         res.end(ICON, () => { state.served++; });
-      }, DELAY_MS);
+      }, name === 'slow.svg' ? SLOW_DELAY_MS : DELAY_MS);
       return;
     }
     if (name === 'stall.svg') {
@@ -163,9 +169,12 @@ async function main() {
       // Elements that are not rendered fetch nothing: a stalled file on them costs no wait.
       const hidden = await capture(browser, base, 'hidden', 0);
       check(`UI-WEB-28 a stalled file on a display:none element or pseudo-element is not waited for (run ${run})`, !hidden.settled.timedOut && hidden.settled.ms < browserLib.CSS_IMAGE_WAIT_MS / 2, `settled after ${hidden.settled.ms} ms`);
-      // A data: URL needs no wait: it resolves well before the delay of a served file.
+      // A data: URL needs no wait: it resolves well before a served file of the same icon (SLOW_DELAY_MS). The twin proves the
+      // bound is a real wait; the data: case must stay under it, not under a figure settle()'s own cost on a loaded runner can reach.
+      const twin = await capture(browser, base, 'data-twin', 1);
+      check(`UI-WEB-28 the served twin of the data: icon is waited for (run ${run})`, twin.settled.servedDuring >= 1 && twin.settled.ms >= SLOW_DELAY_MS - 250, `served during settle: ${twin.settled.servedDuring}, settle ${twin.settled.ms} ms`);
       const data = await capture(browser, base, 'data', 0);
-      check(`UI-WEB-28 a data: icon is painted and needs no wait (run ${run})`, data.red >= 24 * 24 - 8 && data.settled.ms < DELAY_MS, `red ${data.red}, settle ${data.settled.ms} ms`);
+      check(`UI-WEB-28 a data: icon is painted and needs no wait (run ${run})`, data.red >= 24 * 24 - 8 && data.settled.ms < SLOW_DELAY_MS, `red ${data.red}, settle ${data.settled.ms} ms`);
     }
   } finally {
     await browser.close();

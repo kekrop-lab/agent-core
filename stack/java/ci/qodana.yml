@@ -66,6 +66,31 @@
 # third case as a redundant duplicate of the second, silently reopening the
 # exact gap it exists to close.
 #
+# The verified-tree probe (ci/verified-tree-probe.yml) narrows the third
+# case to exactly that gap. When the tag commit's tree IS the tree of the
+# release merge request's head and that pipeline's java-qodana succeeded,
+# the tag run would only repeat the second case, so the job still exists on
+# the tag pipeline (the publish/deploy `needs:` keeps something to attach
+# to) but finishes at once with "tree already verified at pipeline <id>".
+# When the trees differ - the default branch moved after the release merge
+# request merged - or the probe cannot prove anything (API error, red
+# pipeline, no merge request), the job runs in full as before. So the third
+# case is non-redundant exactly when the trees differ; on identical trees
+# the tag relies on the release merge request pipeline's verdict.
+#
+# The same probe narrows the second case (Task #1074). The release branch's
+# push pipeline (the first case) runs before the release merge request opens;
+# when the merge request pipeline's commit is exactly the commit of the newest
+# push pipeline of that branch and that pipeline succeeded with this job
+# green, the second run would only repeat the first, so the job still exists
+# on the merge request pipeline (only_allow_merge_if_pipeline_succeeds keeps
+# its gate) but finishes at once with "tree already verified at pipeline
+# <id>". A push after the merge request opened leaves no push pipeline for
+# that commit (GitLab's push/merge request dedup), so the merge request
+# pipeline then runs in full; so does a running, failed or missing push
+# pipeline. The accepted triple run therefore costs three full runs only when
+# the trees really differ at each step.
+#
 # So this job runs three times in the ordinary case at release-cut time
 # (the branch push, its MR, and the tag), and twice more — branch push plus
 # MR, no tag — on every hardening push after that. Deliberately NOT
@@ -253,6 +278,13 @@ java-qodana:
   # ordering. Do not reorder it.
   extends: [.java-qodana-defaults, .java-qodana-project]
   stage: verify
+  # Verified-tree probe (ci/verified-tree-probe.yml), tag and release merge request pipelines only: the
+  # probe job exists there alone and this job declares NO `needs:` for it, so ordering and artifacts are
+  # exactly as before on every pipeline. On those pipelines the probe's verdict FILE reaches this job
+  # through the default artifact dependencies of earlier stages, and the first script line below
+  # finishes the job early, but only on a verified verdict file with a matching nonce. A consumer
+  # whose hook gives this job its own `dependencies:` or `needs:` must include
+  # java-verified-tree-probe, or the file never arrives and the job runs in full.
   # interruptible: deliberately left unmarked, unlike
   # ci/java-verify.yml's own `java-verify` job. The read/compute-vs-push line
   # drawn for agent-core's own pipeline puts this job on the "push"
@@ -316,6 +348,11 @@ java-qodana:
     paths:
       - qodana/
   script:
+    # Tag and release merge request pipelines only in effect: exits 0 here when the verified-tree probe proved this very tree
+    # green in the release merge request pipeline (verdict verified AND nonce == this CI_PIPELINE_ID).
+    # Without a matching verdict (every other pipeline, a differing tree, a wrong nonce) it exits 1
+    # inside the `if`, which is the normal "run in full" answer, never a failure.
+    - if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi
     - |
       # In-script guard — normally UNREACHABLE,
       # not the primary mechanism: GitLab Runner resolves `image.name`

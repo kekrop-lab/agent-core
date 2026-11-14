@@ -66,11 +66,11 @@ When the set of UI-RN-21 is empty, `select` prints the single line `ui-rn-screen
 
 A consumer lists the Storybook configuration directory `.storybook/` and the style files every element renders on under `globalBase` of `.claude/ui-affected.json`, as UI-WEB-37 says for the web layer; a changed story file also yields a full run (UI-AFF-15).
 
-### UI-RN-25 — The job `ui-react-native-screenshots` runs on merge request pipelines only and is blocking
+### UI-RN-25 — The job `ui-react-native-screenshots` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and is blocking
 - **kind:** req
-- **depends:** UI-RN-20, UI-RN-22, UI-RN-27, UI-RN-48, UI-WEB-33
+- **depends:** UI-RN-20, UI-RN-22, UI-RN-27, UI-RN-48, UI-WEB-33, UI-RN-55
 
-`.claude/stack/ui-react-native/ci/ui-rn-screenshots.yml` defines `ui-react-native-screenshots` with a `rules:` entry for merge-request-event pipelines only, in the `verify` stage and `interruptible`. It runs `select` with the target branch and ends there when the set is empty; otherwise it installs the consumer's dependencies (UI-RN-48), then builds Storybook with the command of the variable `UI_RN_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
+`.claude/stack/ui-react-native/ci/ui-rn-screenshots.yml` defines `ui-react-native-screenshots` with a `rules:` entry for merge-request-event pipelines, filtered as UI-RN-55 says, and one for a push to the default branch, in the `verify` stage and `interruptible`. It runs `select` with the target branch, and, in the mode `push` on a default-branch push, `select --full`, and ends there when the set is empty; otherwise it installs the consumer's dependencies (UI-RN-48), then builds Storybook with the command of the variable `UI_RN_STORYBOOK_BUILD` (default `npx storybook build -o storybook-static`) and runs `compare`.
 It publishes the `--out` directory as a job artifact whether the job passes or fails. It is the only screenshot job that runs on a merge request, and no emulator is involved.
 
 ### UI-RN-26 — The job `ui-react-native-screenshots-release` runs the full react-native-web set on the release checkpoint pipelines, whether or not the emulator ran
@@ -91,7 +91,7 @@ The image comes from the variable `UI_RN_IMAGE`, which a consumer sets in the pr
 - **kind:** req
 - **depends:** UI-RN-27, UI-RN-35, UI-RN-50, UI-WEB-49
 
-`ui-react-native-screenshots` and `ui-react-native-screenshots-release` run the preflight of UI-WEB-49 with the names of this layer. In the modes `mr` and `full` of `.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh` it runs first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
+`ui-react-native-screenshots` and `ui-react-native-screenshots-release` run the preflight of UI-WEB-49 with the names of this layer. In the modes `mr`, `push` and `full` of `.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh` it runs first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
 The version of the job is the exact Playwright version the script installs (UI-RN-50), the one of the README table (UI-RN-35). The image reference is the value of the variable `CI_JOB_IMAGE`, or of `UI_RN_IMAGE` (UI-RN-27) when `CI_JOB_IMAGE` is not set; its tag is read by the rule of UI-WEB-49 and installs nothing.
 
 ### UI-RN-53 — A version mismatch or an unreadable image tag fails the React Native job at once with one line, exit 2
@@ -109,12 +109,19 @@ The `<variable>` is `CI_JOB_IMAGE` or `UI_RN_IMAGE`, whichever UI-RN-52 read the
 
 The reading of the tag and the comparison of UI-WEB-49 are one shell file of the shared layer, `.claude/stack/ui/tooling/ui-playwright-preflight.sh`, which takes the message prefix, the version of the job and the names of the image variables in the order they are tried. `ui-web-screenshots-job.sh` calls it with `ui-web-screenshots`, its version, `CI_JOB_IMAGE` and `UI_WEB_IMAGE`; `ui-rn-screenshots-job.sh` calls it with `ui-rn-screenshots`, its version, `CI_JOB_IMAGE` and `UI_RN_IMAGE`. `stack/ui-react-native` requires `stack/ui` and not `stack/ui-web`, so the shared layer is the one place both can read it from. No script holds a second copy of the parsing.
 
-### UI-RN-28 — The tokens and lint jobs run on every pipeline, are blocking, and install the recorded tool versions themselves
+### UI-RN-28 — The tokens and lint jobs run on every pipeline that holds them, are blocking, and install the recorded tool versions themselves
 - **kind:** req
-- **depends:** UI-RN-9, UI-RN-10, UI-RN-35, VEN-SEAM-9, VEN-SEAM-10
+- **depends:** UI-RN-9, UI-RN-10, UI-RN-35, VEN-SEAM-9, VEN-SEAM-10, UI-RN-55
 
-The fragments `ui-rn-tokens.yml` (job `ui-react-native-tokens`, running `check` of UI-RN-9) and `ui-rn-lint.yml` (job `ui-react-native-lint`, running ESLint with the config of UI-RN-10) lie under `.claude/stack/ui-react-native/ci/`. Each job extends the hook `.<job>-project` (`.ui-react-native-tokens-project` for the first), installs the exact versions of UI-RN-35 into its own workspace, and carries no `rules:` filter.
+The fragments `ui-rn-tokens.yml` (job `ui-react-native-tokens`, running `check` of UI-RN-9) and `ui-rn-lint.yml` (job `ui-react-native-lint`, running ESLint with the config of UI-RN-10) lie under `.claude/stack/ui-react-native/ci/`. Each job extends the hook `.<job>-project` (`.ui-react-native-tokens-project` for the first), installs the exact versions of UI-RN-35 into its own workspace, and carries a `rules:` filter on the merge-request-event pipeline only, as UI-RN-55 says.
 Every job of the layer, the screenshot and emulator jobs included, follows the fragment rules of VEN-SEAM-9 and VEN-SEAM-10.
+
+### UI-RN-55 — The four heavy jobs of the layer run on a merge request pipeline only when the merge request changes one of their inputs
+- **kind:** req
+- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6
+
+`ui-react-native-a11y`, `ui-react-native-tokens`, `ui-react-native-lint` and `ui-react-native-screenshots` each declare an input list in their fragment under `.claude/stack/ui-react-native/ci/`, as CI-FP-1 and CI-FP-2 say, and a merge request that changes none of its paths gets a pipeline without the job. The layout-dependent part is set as CI-FP-4 says, in the variables `UI_RN_STYLE_INPUT`, `UI_RN_TOKENS_INPUT`, `UI_RN_BASELINES_INPUT`, `UI_RN_PALETTE_INPUT`, `UI_RN_SOURCE_INPUT` and `UI_RN_COMPONENTS_INPUT`, set in the `.<job>-project` hook of the job that reads them.
+Each of the four also runs with no filter on a push to the default branch (CI-FP-3), `ui-react-native-a11y` and `ui-react-native-screenshots` included: they run in the mode `push` (full selection, no `--release`), so the debt lines are tolerated as on a merge request. Tokens and lint run unfiltered on every other pipeline too. The release jobs carry no filter, and none of the four is a barrier job (CI-FP-6).
 
 ### UI-RN-29 — The job `ui-react-native-emulator-release` runs on the release checkpoint pipelines only
 - **kind:** req

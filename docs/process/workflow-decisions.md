@@ -174,3 +174,19 @@ Filing it first keeps the continuity of PROC-WF-24 intact at the moment of the c
 When the further work is the user's (an approval, a decision, an access grant), its Task is created at its entry status and parked at once at `status::awaiting-answer` (parked from that entry status) with the question recorded.
 This is the one named exception to the fork's `status::backlog` entry for a created Task; the fork's other constraints are unchanged.
 The user's answer resumes it like any other park. It is never left as an unwritten expectation in chat, where nothing in the tracker shows that the Issue waits on the user.
+
+### PROC-WF-27 — The Architect's dispatch prompt carries the line "intermediate push: push with ci.skip" when another round on the same branch follows before any gate or reviewer reads the pipeline
+- **kind:** req
+- **depends:** PROC-WF-28, TOOL-CRED-20
+
+Another round on the same branch follows before any gate or reviewer reads the pipeline in these cases: a fix-up before review, a chained role, a park answer resumed at once. In each of them the Architect's dispatch prompt for the round says "intermediate push: push with ci.skip".
+The last push of the chain carries no such line. Without the line, a push runs CI: the default is a pipeline per push, and skipping it is opt-in per dispatch.
+The role's side of the rule is TOOL-CRED-20.
+
+### PROC-WF-28 — A chain that breaks after a ci.skip push leaves a head with no run pipeline, and the Architect starts an MR pipeline
+- **kind:** req
+- **depends:** MCP-MR-47, MCP-MR-48, MCP-PIPE-10, PROC-WF-27
+
+A chain can break after an intermediate push (a round that ends in a question, a round that fails) and leave a head whose last push was skipped, so no pipeline ever ran for it.
+That head is refused by the merge gate under the rule `pipeline-not-run` (MCP-MR-47), which names the next step (MCP-MR-48): the Architect starts a merge-request pipeline with `mr_pipeline_create` (MCP-PIPE-10) and repeats the merge.
+This refusal is the safety net that makes the intermediate push (PROC-WF-27) safe; it is not restated here.

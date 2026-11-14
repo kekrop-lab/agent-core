@@ -40,6 +40,9 @@
  *                      "tag" (the vX.Y.Z / this-project-only tag rule),
  *                      "tag-or-release-branch" (that tag rule OR the
  *                      chore/release-vX.Y.Z branch rule),
+ *                      "tag-or-release-mr" (that tag rule OR a merge-request
+ *                      pipeline whose source branch is chore/release-vX.Y.Z,
+ *                      this-project-only - Task #1074: the verified-tree probe),
  *                      "mr-tag-or-release-branch" (the merge-request rule
  *                      PLUS both of those two - Task #945: the test groups
  *                      and test-selection run on every MR and on the full
@@ -228,6 +231,11 @@ const LINKED_RELEASE_MR =
   LINKED_MR + " && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\\/release-v[0-9]+\\.[0-9]+\\.[0-9]+$/";
 const LINKED_RELEASE_TAG =
   LINKED_GATE + " && $CI_COMMIT_TAG =~ /^v[0-9]+\\.[0-9]+\\.[0-9]+$/";
+
+// A merge-request pipeline from a release branch, this project only (Task #1074).
+const RELEASE_MR_THIS_PROJECT =
+  RULES_MR +
+  " && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\\/release-v[0-9]+\\.[0-9]+\\.[0-9]+$/ && $CI_PROJECT_ID == \"3\"";
 
 // True when the entries (no when:) are exactly the given if texts, in any order.
 function entriesAreExactly(entries, ifTexts) {
@@ -451,6 +459,8 @@ function classifyRules(rules) {
         e.when === null,
     );
     if (hasTag && hasReleaseBranch) return 'tag-or-release-branch';
+    const hasReleaseMr = entries.some((e) => e.if === RELEASE_MR_THIS_PROJECT && e.when === null);
+    if (hasTag && hasReleaseMr) return 'tag-or-release-mr';
   }
   if (entries.length === 3) {
     const hasMr = entries.some((e) => e.if === RULES_MR && e.when === null);

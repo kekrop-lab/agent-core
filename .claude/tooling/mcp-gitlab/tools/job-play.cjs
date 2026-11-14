@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.31.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.32.0 — do not edit here; open a task in agent-core
 /*
  * tools/job-play.cjs — `job_play` (#427, child of the #426 audit). Plays
  * (starts) one manual job (`POST projects/:id/jobs/:job_id/play`) — the
