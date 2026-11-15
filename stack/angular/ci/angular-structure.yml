@@ -1,7 +1,8 @@
 # angular-structure — this layer's blocking CI check of the project structure of structure.md and of the inline
 # disable ban of invariants.md#linter that the ESLint config cannot report (facts UI-ANG-42 to UI-ANG-49): a unit
 # without its own folder or its test, a palette folder over 5 files, a feature without `index.ts` or with a
-# misplaced component, a public component without its description, a style in a feature component, and an inline
+# misplaced component, a public component without its description, a style in a feature component, a palette
+# component whose linked stylesheets differ from its element spec or that carries styles of its own, and an inline
 # disable naming the ban rule or a boundaries rule. Runs the vendored checker over `src` on every pipeline,
 # merge-request and default branch alike: no rules: filter, no report-only mode, like ui-linkage-check.
 #

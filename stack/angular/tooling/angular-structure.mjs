@@ -1,17 +1,25 @@
-// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51): checks the source directory of a project against
-// structure.md and the inline-disable ban of invariants.md#linter that the ESLint config cannot check (UI-ANG-33).
+// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51, UI-ANG-54 to UI-ANG-56): checks the source directory
+// of a project against structure.md, the styles of a palette component against invariants.md#styles-and-behaviour and
+// the inline-disable ban of invariants.md#linter that the ESLint config cannot check (UI-ANG-33).
 //
 //   node angular-structure.mjs <src-dir>
 //
 // One finding per stdout line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then a summary line.
 // Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error (message on stderr, nothing on stdout).
+// The repository root is the current directory: the element specs and their `styles` pointers are repo-root-relative.
 // It reads files and writes nothing. It checks no literal user-visible text: that stays with `ui-locale-check`.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { posix, relative, resolve } from 'node:path';
 
 const BAN_RULE = '@eslint-community/eslint-comments/no-restricted-disable';
 const SCRIPT_EXT = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const STYLE_EXT = /\.(?:css|scss|sass|less)$/;
 const MAX_PALETTE_FILES = 5;
+// The element declaration of UI-LNK-3 (read on comment lines only) and the palette key of the linkage config (UI-LNK-1).
+const DECL_RE = /\bimplements[ \t]+(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@\S+/g;
+const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/;
+const LINKAGE_CONFIG = '.claude/ui-linkage.json';
+const DEFAULT_PALETTE = 'design/palette';
 
 // A `/` starts a regular expression where an expression may begin: at the start of the file, after an operator or an
 // opening bracket, a comma, a colon, a semicolon or a brace, and after a keyword such as `return`. After an identifier,
@@ -293,8 +301,9 @@ function hasDescription(text, comments, first) {
   return false;
 }
 
-// Properties `styles`, `styleUrl` and `styleUrls` of the object passed to `@Component(` at `at`: their offsets.
-function styleProperties(parsed, at) {
+// Properties `styles`, `styleUrl` and `styleUrls` (or the key names given) of the object passed to `@Component(` at
+// `at`: their offsets.
+function styleProperties(parsed, at, names = 'styles|styleUrls?') {
   const { blank, bare, mask } = parsed;
   const open = bare.indexOf('(', at);
   const close = matchClose(bare, open, '(', ')');
@@ -302,7 +311,7 @@ function styleProperties(parsed, at) {
   const brace = bare.indexOf('{', open);
   if (brace === -1 || brace > close) return [];
   const found = [];
-  const isKey = /^(?:(['"])(?:styles|styleUrls?)\1\s*:|(?:styles|styleUrls?)(?![\w$])\s*[:,}])/;
+  const isKey = new RegExp(`^(?:(['"])(?:${names})\\1\\s*:|(?:${names})(?![\\w$])\\s*[:,}])`);
   let depth = 0;
   for (let i = brace; i < close; i++) {
     if (mask[i]) {
@@ -324,14 +333,149 @@ function keyPosition(blank, from, i) {
   return prev !== null && (prev[1] === '{' || prev[1] === ',');
 }
 
+// ---- palette-styles (UI-ANG-54 to UI-ANG-60) -------------------------------------------------------------------------
+class ConfigError extends Error {}
+
+// The IDs of the elements a file declares: `implements DS-<NAME>@<version>` on a comment line (UI-LNK-3).
+function declaredElements(text) {
+  const ids = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    if (!COMMENT_LINE_RE.test(line)) continue;
+    for (const m of line.matchAll(DECL_RE)) ids.add(m[1]);
+  }
+  return [...ids].sort();
+}
+
+// A repo-root-relative path in the normal form of `normalizeRel` of ui-linkage (UI-ANG-60): `/` separators, `.` and
+// `..` resolved, a trailing slash stripped. Null for a value that is not a string, has a backslash, or is absolute or
+// outside the repository after normalizing.
+function normalizeRel(value) {
+  if (typeof value !== 'string' || value.trim() === '' || value.includes('\\')) return null;
+  const n = posix.normalize(value).replace(/\/+$/, '') || '.';
+  if (n.startsWith('/') || /^[A-Za-z]:/.test(n) || n === '..' || n.startsWith('../')) return null;
+  return n;
+}
+
+// The element spec directory (UI-ANG-57): the `palette` key of the linkage config, `design/palette` when the file or
+// the key is absent. A file that cannot be parsed, or a key that is present and not a non-empty string, is a config
+// error, never a fallback.
+function paletteDir(repoRoot) {
+  let text;
+  try {
+    text = readFileSync(`${repoRoot}/${LINKAGE_CONFIG}`, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return DEFAULT_PALETTE;
+    throw new ConfigError(`${LINKAGE_CONFIG} cannot be read: ${e.message}`);
+  }
+  let cfg;
+  try {
+    cfg = JSON.parse(text.replace(/^﻿/, ''));
+  } catch (e) {
+    throw new ConfigError(`${LINKAGE_CONFIG} cannot be parsed: ${e.message}`);
+  }
+  if (cfg === null || typeof cfg !== 'object' || Array.isArray(cfg)) {
+    throw new ConfigError(`${LINKAGE_CONFIG} must be a JSON object`);
+  }
+  if (!('palette' in cfg)) return DEFAULT_PALETTE;
+  if (typeof cfg.palette !== 'string' || cfg.palette.trim() === '') {
+    throw new ConfigError(`${LINKAGE_CONFIG}: key "palette" must be a non-empty string`);
+  }
+  // a palette directory outside the repository is not read: every spec is then reported as unreadable
+  return normalizeRel(cfg.palette) ?? cfg.palette;
+}
+
+function isFileAt(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The string literal at `p` in `blank` (comments blanked, strings kept). `value` is null when the text there is not a
+// readable literal: an expression, a template with a substitution, a literal followed by an operator. A literal with a
+// backslash comes back with `backslash` set and its raw `body`.
+function literalAt(blank, p) {
+  const q = blank[p];
+  if (q !== '"' && q !== "'" && q !== '`') return { end: p, value: null };
+  let j = p + 1;
+  while (j < blank.length && blank[j] !== q && !(q !== '`' && blank[j] === '\n')) j += blank[j] === '\\' ? 2 : 1;
+  if (blank[j] !== q) return { end: j, value: null };
+  const body = blank.slice(p + 1, j);
+  const end = j + 1;
+  const closed = /^\s*(?:[,\]}]|$)/.test(blank.slice(end, end + 20));
+  if (!closed || (q === '`' && body.includes('${'))) return { end, value: null };
+  if (body.includes('\\')) return { end, value: null, backslash: true, body };
+  return { end, value: body };
+}
+
+// Offset of the value of the property whose key starts at `at`, or -1 for a shorthand property.
+function valueStart(blank, at) {
+  const colon = /^(?:(['"])[\w$]+\1|[\w$]+)\s*:\s*/.exec(blank.slice(at, at + 80));
+  return colon === null ? -1 : at + colon[0].length;
+}
+
+// The files named by the `styleUrl` (one literal) or `styleUrls` (an array of literals) property at `at`, and the
+// problems of the value: `nonliteral` for a part that cannot be read statically, `backslash` with the value as written.
+function styleUrlValues(blank, at, plural) {
+  const values = [];
+  const problems = [];
+  const take = (r) => {
+    if (r.value !== null) values.push(r.value);
+    else if (r.backslash) problems.push({ kind: 'backslash', value: r.body });
+    else problems.push({ kind: 'nonliteral' });
+    return r.value !== null || r.backslash === true;
+  };
+  let p = valueStart(blank, at);
+  if (p === -1) return { values, problems: [{ kind: 'nonliteral' }] };
+  if (!plural) {
+    take(literalAt(blank, p));
+    return { values, problems };
+  }
+  if (blank[p] !== '[') return { values, problems: [{ kind: 'nonliteral' }] };
+  p++;
+  for (;;) {
+    while (/\s/.test(blank[p] ?? '')) p++;
+    if (blank[p] === ']') return { values, problems };
+    const r = literalAt(blank, p);
+    if (!take(r)) return { values, problems };
+    p = r.end;
+    while (/\s/.test(blank[p] ?? '')) p++;
+    if (blank[p] === ',') p++;
+  }
+}
+
+// Offsets of the spreads in the object passed to `@Component(` at `at`.
+function metadataSpreads(parsed, at) {
+  const { bare } = parsed;
+  const open = bare.indexOf('(', at);
+  const close = matchClose(bare, open, '(', ')');
+  if (open === -1 || close === -1) return [];
+  const brace = bare.indexOf('{', open);
+  if (brace === -1 || brace > close) return [];
+  const found = [];
+  let depth = 0;
+  for (let i = brace; i < close; i++) {
+    const ch = bare[i];
+    if (ch === '{' || ch === '[' || ch === '(') depth++;
+    else if (ch === '}' || ch === ']' || ch === ')') depth--;
+    else if (depth === 1 && ch === '.' && bare.startsWith('...', i)) {
+      found.push(i);
+      i += 2;
+    }
+  }
+  return found;
+}
+
 function check(root) {
   const { files, dirs } = walk(root);
   const out = new Map(); // key -> finding, one place and rule once
   const add = (rel, line, rule, message) => {
     const path = rel === '' ? root : `${root}/${rel}`;
     const loc = line === undefined ? path : `${path}:${line}`;
-    if (out.has(`${loc}\0${rule}`)) return;
-    out.set(`${loc}\0${rule}`, { path, line: line ?? 0, rule, text: `${loc}: [angular-structure/${rule}] ${message}` });
+    const key = `${loc}\0${rule}`;
+    if (out.has(key)) return;
+    out.set(key, { path, line: line ?? 0, rule, text: `${loc}: [angular-structure/${rule}] ${message}` });
   };
 
   const fileSet = new Set(files);
@@ -442,6 +586,132 @@ function check(root) {
     }
   }
 
+  // palette-styles (UI-ANG-54 to UI-ANG-60). The repository root is the current directory, like the linkage check.
+  // The problems of one place are collected and printed as ONE line (UI-ANG-58): `order` is the fact of the problem
+  // (54, 55, 56, 59 as 1 to 4) and its position in the list of the fact, `n` the order of discovery.
+  const repoRoot = process.cwd();
+  const palette = paletteDir(repoRoot);
+  const places = new Map();
+  let seq = 0;
+  const problem = (rel, line, order, message) => {
+    const key = `${rel}\0${line ?? ''}`;
+    if (!places.has(key)) places.set(key, { rel, line, list: [] });
+    places.get(key).list.push({ order, n: seq++, message });
+  };
+  const specCache = new Map();
+  const readSpec = (id) => {
+    if (!specCache.has(id)) {
+      const specPath = `${palette}/${id}.json`;
+      let styles = null;
+      // a palette outside the repository is never read
+      if (normalizeRel(palette) !== null) {
+        try {
+          const spec = JSON.parse(readFileSync(`${repoRoot}/${specPath}`, 'utf8').replace(/^﻿/, ''));
+          if (Array.isArray(spec?.styles) && spec.styles.every((x) => typeof x === 'string')) styles = spec.styles;
+        } catch {
+          styles = null;
+        }
+      }
+      specCache.set(id, { specPath, styles });
+    }
+    return specCache.get(id);
+  };
+  for (const rel of components) {
+    const s = scanFile(rel);
+    const ids = declaredElements(s.text);
+    if (ids.length === 0) continue;
+    // `styleUrl` is relative to the component file; the specs name files relative to the repository root
+    const dirFromRepo = relative(repoRoot, resolve(root, dirOf(rel))).replace(/\\/g, '/') || '.';
+    const toRepoPath = (url) => posix.normalize(posix.join(dirFromRepo, url));
+
+    // the expected set: the union of the normalized `styles` of every declared element; an error path blocks the
+    // comparison
+    let failed = false;
+    const expected = new Set();
+    for (const id of ids) {
+      const { specPath, styles } = readSpec(id);
+      if (styles === null) {
+        problem(rel, undefined, 3.0, `spec of ${id} cannot be read: ${specPath}`);
+        failed = true;
+        continue;
+      }
+      for (const pointer of styles) {
+        const norm = normalizeRel(pointer);
+        if (norm !== null && isFileAt(`${repoRoot}/${norm}`)) {
+          expected.add(norm);
+        } else {
+          problem(rel, undefined, 3.1, `styles pointer names no file: ${pointer}`);
+          failed = true;
+        }
+      }
+    }
+
+    const compare = [];
+    for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
+      const linked = new Set();
+      let urlLine = lineAt(s.starts, m.index);
+      let seenUrl = false;
+      for (const p of metadataSpreads(s, m.index)) {
+        problem(rel, lineAt(s.starts, p), 4.0, 'metadata has a spread, not statically readable');
+      }
+      for (const p of styleProperties(s, m.index, 'styles|styleUrls?|encapsulation|templateUrl')) {
+        const key = /^['"]?([\w$]+)/.exec(s.blank.slice(p, p + 40))[1];
+        const line = lineAt(s.starts, p);
+        if (key === 'styles') {
+          problem(rel, line, 2.0, 'inline styles in the component metadata');
+        } else if (key === 'styleUrl' || key === 'styleUrls') {
+          if (!seenUrl) urlLine = line;
+          seenUrl = true;
+          const r = styleUrlValues(s.blank, p, key === 'styleUrls');
+          for (const pr of r.problems) {
+            if (pr.kind === 'backslash') problem(rel, line, 3.3, `styleUrl uses \\ and must use /: ${pr.value}`);
+            else problem(rel, line, 3.2, 'styleUrl is not a string literal');
+            failed = true;
+          }
+          for (const v of r.values) linked.add(toRepoPath(v));
+        } else if (key === 'encapsulation') {
+          const v = /^[^:]*:\s*ViewEncapsulation\s*\.\s*([\w$]+)(?![\w$])/.exec(s.blank.slice(p, p + 120));
+          if (v === null) problem(rel, line, 4.1, 'encapsulation is not ViewEncapsulation.<name>');
+          else if (v[1] === 'None' || v[1] === 'ShadowDom') problem(rel, line, 2.2, `encapsulation ViewEncapsulation.${v[1]}`);
+        } else {
+          // templateUrl: the template file is a template of the component too
+          const at = valueStart(s.blank, p);
+          const lit = at === -1 ? { value: null } : literalAt(s.blank, at);
+          if (lit.value === null) {
+            problem(rel, line, 4.2, 'templateUrl is not a string literal');
+            continue;
+          }
+          const html = posix.normalize(posix.join(dirOf(rel), lit.value));
+          if (fileSet.has(html)) {
+            const { blank } = scanHtml(read(html));
+            const starts = lineStarts(blank);
+            for (const hm of blank.matchAll(/<style(?=[\s>/]|$)/gi)) {
+              problem(html, lineAt(starts, hm.index), 2.1, '<style> element in a template');
+            }
+          }
+        }
+      }
+      compare.push({ linked, urlLine });
+    }
+    for (const m of s.blank.matchAll(/<style(?=[\s>/]|$)/gi)) {
+      problem(rel, lineAt(s.starts, m.index), 2.1, '<style> element in a template');
+    }
+    if (failed) continue;
+    for (const { linked, urlLine } of compare) {
+      const missing = [...expected].filter((f) => !linked.has(f)).sort();
+      const extra = [...linked].filter((f) => !expected.has(f)).sort();
+      if (missing.length === 0 && extra.length === 0) continue;
+      const parts = [];
+      if (missing.length > 0) parts.push(`missing ${missing.join(', ')}`);
+      if (extra.length > 0) parts.push(`extra ${extra.join(', ')}`);
+      problem(rel, urlLine, 1, `linked styles differ from the spec: ${parts.join('; ')}`);
+    }
+  }
+  for (const { rel, line, list } of places.values()) {
+    list.sort((a, b) => a.order - b.order || a.n - b.n);
+    add(rel, line, 'palette-styles', [...new Set(list.map((x) => x.message))].join(' | '));
+  }
+
   // disable-ban (UI-ANG-48)
   for (const rel of files) {
     const html = rel.endsWith('.html');
@@ -479,7 +749,15 @@ function main(argv) {
     return 2;
   }
   const root = argv[0].replace(/\\/g, '/').replace(/(?<=.)\/+$/, '');
-  const findings = check(root);
+  let findings;
+  try {
+    findings = check(root);
+  } catch (e) {
+    // a bad config ends the run like a usage error: nothing on stdout (UI-ANG-57)
+    if (!(e instanceof ConfigError)) throw e;
+    process.stderr.write(`angular-structure: ${e.message}\n`);
+    return 2;
+  }
   for (const f of findings) process.stdout.write(`${f.text}\n`);
   process.stdout.write(findings.length === 0 ? 'angular-structure: OK\n' : `angular-structure: ${findings.length} findings\n`);
   return findings.length === 0 ? 0 : 1;

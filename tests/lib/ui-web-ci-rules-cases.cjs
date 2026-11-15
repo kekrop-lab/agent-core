@@ -120,7 +120,9 @@ const MATRIX = [
   ['src/app/shared/format.html', ENGINE],
   ['libs/ui/button/button.stories.ts', ENGINE],
   ['design/screenshots/DS-BTN/default.png', ENGINE],
-  ['design/palette/DS-BTN.json', ENGINE],
+  // UI-WEB-79: a spec or a sample starts the class-ownership check, which runs in the stylelint job.
+  ['design/palette/DS-BTN.json', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
+  ['design/samples/btn-default.html', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
   ['.storybook/preview.ts', ENGINE],
   ['apps/shop/.storybook/main.ts', ENGINE],
   ['package.json', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
@@ -154,6 +156,8 @@ const MATRIX = [
   ['docs/mockups/login.html', ENGINE],
   ['docs/ui/mockups/login.png', ENGINE],
 ];
+// UI-WEB-79: the class-ownership check runs in the stylelint job, so a changed sample, element spec or element stylesheet must put that job in.
+for (const f of ['design/samples/btn-default.html', 'design/palette/DS-BTN.json', 'design/style/elements/btn.css', 'src/app/btn/btn.component.css']) eq(`UI-WEB-79 a merge request that changes ${f} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([f])));
 for (const [file, expected] of MATRIX) eq(`CI-FP-1 CI-FP-2 UI-WEB-67 a merge request that changes ${file} is in: ${expected || 'none'}`, expected, setOf(mr([file])));
 eq('CI-FP-1 a merge request that changes a documentation file and one input is in the jobs of the input', ONLY('ui-web-tokens', 'ui-web-screenshots', 'ui-web-a11y'), setOf(mr(['docs/requirements/REQ-1.md', 'design/tokens/color.json'])));
 
@@ -209,7 +213,7 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
   const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
   const defaults = {};
   for (const name of FILTERED) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_WEB_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
-  eq('CI-FP-4 the fragments define exactly the six variables of the layout-dependent part', 'UI_WEB_BASELINES_INPUT UI_WEB_COMPONENTS_INPUT UI_WEB_PALETTE_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  eq('CI-FP-4 the fragments define exactly the seven variables of the layout-dependent part', 'UI_WEB_BASELINES_INPUT UI_WEB_COMPONENTS_INPUT UI_WEB_PALETTE_INPUT UI_WEB_SAMPLES_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
   for (const [k, v] of Object.entries(defaults)) {
     // UI_WEB_SOURCE_INPUT is documented by its file kinds; every other default is written out in the table.
     if (k === 'UI_WEB_SOURCE_INPUT') {

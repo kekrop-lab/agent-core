@@ -21,10 +21,41 @@ Paths are repo-root-relative with `/` separators. An absent file means all defau
 
 ### UI-WEB-4 — The style layer is CSS that the Designer owns, and a component renders its markup and classes
 - **kind:** info
-- **depends:** UI-LAY-2, UI-PAL-9, UI-WEB-3, UI-WEB-13, UI-MCK-8
+- **depends:** UI-LAY-2, UI-PAL-9, UI-WEB-3, UI-WEB-13, UI-MCK-8, UI-WEB-69, UI-WEB-71, UI-WEB-73
 
 The `styles` pointers of an element spec (UI-PAL-9) name `.css` files inside the `style` directory, and a sample is an HTML file that uses them; the sample links the generated copy of each (UI-MCK-8), while the pointer keeps naming the original.
 The Designer writes the CSS; the Coder writes the component, which renders the markup and the class names the Designer's samples use and carries no CSS of its own. The lint of UI-WEB-13 applies to both, so a component can reach a colour or a size only through a token.
+The style layer is split per palette element (UI-WEB-69) and the component links its element's stylesheets (UI-WEB-71); the global stylesheets are named in UI-WEB-73.
+
+### UI-WEB-69 — Each palette element has its own stylesheet, written only by the Designer, and a stylesheet belongs to exactly one element
+- **kind:** req
+- **depends:** UI-WEB-4, UI-PAL-9
+
+The styles of a palette element live in a stylesheet of its own in the style layer, and the `styles` pointer of the element spec (UI-PAL-9) names it. Only the Designer writes it. A stylesheet belongs to exactly one element.
+
+### UI-WEB-70 — An element stylesheet styles only the markup under its own root
+- **kind:** req
+- **depends:** UI-WEB-69
+
+An element stylesheet styles only the markup under the root of its own element: the `data-ds` root and what the template of that element renders. It never reaches into the markup of another element.
+
+### UI-WEB-71 — The implementing component links exactly its element's stylesheets with the framework's default scoping and writes no CSS of its own
+- **kind:** req
+- **depends:** UI-WEB-69, UI-WEB-4
+
+The component that implements a palette element links exactly the stylesheet or stylesheets its element spec names, through `styleUrl` or `styleUrls`, with the framework's default style scoping. It writes no CSS of its own, so the Designer remains the only author of CSS. The styles of the element travel with the component.
+
+### UI-WEB-72 — A mockup and a sample link the `.inline.css` copies of the element stylesheets, generated from the files the components link
+- **kind:** req
+- **depends:** UI-WEB-69, UI-WEB-71, UI-WEB-55, UI-MCK-8, UI-WEB-60
+
+A mockup and a sample link the `.inline.css` copies (UI-WEB-55, UI-MCK-8) of the element stylesheets (UI-WEB-69). The copies are generated from the same files the components link (UI-WEB-71), so the CSS stays the same as in the application. Only the production application links the originals (UI-WEB-60).
+
+### UI-WEB-73 — The global stylesheets are only the tokens, the self-hosted fonts and a small base: the tokens stay under `tokens`, the fonts and the base under `globalBase`, and there is no second list
+- **kind:** req
+- **depends:** UI-WEB-69, UI-WEB-71, UI-WEB-37
+
+A global stylesheet is only the tokens, the self-hosted fonts or a small base (a reset, the page frame). The tokens stay under the existing `tokens` key (`tokens.css`); the self-hosted fonts and the small base are named under `globalBase` of `.claude/ui-affected.json` (UI-WEB-37, no new key). No second list of global stylesheets is introduced. The stylesheets of palette elements are not global: the components link them (UI-WEB-71).
 
 ### UI-WEB-5 — Design tokens are JSON files in the W3C design token format under the `tokens` directory
 - **kind:** req
@@ -103,13 +134,13 @@ A media-query width is a raw value the lint accepts (UI-WEB-12).
 The coder palette is the Storybook of the components. Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.<ext>` beside the component file `<stem>.<ext>`, written in the component story format, which every Storybook framework reads.
 Such a file declares no element and is no component: the scan of the linkage skips it (UI-LNK-14).
 
-### UI-WEB-16 — The Storybook preview loads the token CSS and the style layer, and nothing else styles a story
+### UI-WEB-16 — The Storybook preview loads the token CSS and the global stylesheets, and nothing else styles a story
 - **kind:** req
-- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60
+- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60, UI-WEB-73, UI-WEB-71
 
-The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the style layer files, so a story looks as the Designer's samples do. It imports the original files and never a generated copy (UI-WEB-60).
+The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the global stylesheets (UI-WEB-73), so a story looks as the Designer's samples do; the components bring their own element stylesheets (UI-WEB-71). It imports the original files and never a generated copy (UI-WEB-60).
 The framework builder (Angular, React, others) and Storybook itself are the consumer's own dependencies, at the version recorded by UI-WEB-22.
-For an Angular workspace the preview file has no CSS import, because the Angular builder does not apply one: `stack/angular` ships its own preview template (UI-ANG-39) and the `styles` option that loads the token CSS and the style layer (UI-ANG-38).
+For an Angular workspace the preview file has no CSS import, because the Angular builder does not apply one: `stack/angular` ships its own preview template (UI-ANG-39) and the `styles` option that loads the token CSS and the global stylesheets (UI-ANG-38).
 
 ### UI-WEB-17 — The pseudo-locale of the mockups is available in Storybook and in the render command
 - **kind:** req

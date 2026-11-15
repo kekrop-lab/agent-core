@@ -51,7 +51,7 @@ Ten invariants, each one section with its own anchor:
 | `no-literal-text` | translation keys only; the error shown is chosen by a machine-readable code |
 | `hide-not-deny` | data a user must not see is never sent to that user's client |
 | `heavy-islands` | canvas, WebGL, voice: `core` code behind a thin Angular wrapper |
-| `styles-and-behaviour` | styles are the Designer's, behaviour the Coder's; a feature component carries no styles |
+| `styles-and-behaviour` | styles are the Designer's, behaviour the Coder's; a palette component links its element's stylesheets with emulated encapsulation; a feature component carries no styles |
 | `linter` | the boundaries config the layer ships, and what it checks |
 
 ## Tool versions
@@ -76,7 +76,7 @@ One table, the only place a version is stated; the install commands below repeat
 `stack/ui-web` builds Storybook for the screenshot checks. In an Angular workspace Storybook must be built by the Angular builder, so this layer ships the Angular settings as files.
 
 1. **Install** (`@storybook/angular` is at the Storybook version of the `stack/ui-web` table, 10.6.5; the other packages are its peers): `npm install --save-dev storybook@10.6.5 @storybook/angular@10.6.5 @angular-devkit/build-angular@22.2.6 @angular-devkit/architect@0.2202.6 @angular-devkit/core@22.2.6 @angular/compiler-cli@22.2.5`. The versions were read from the npm registry and each satisfies the peer range of `@storybook/angular`; no Storybook build was run with them. `@angular/core`, `@angular/cli`, `rxjs`, `zone.js` and `typescript` are the workspace's own and are not installed by the command; your own pins win as long as they stay within the peer ranges of `@storybook/angular`.
-2. **The target.** Copy `.claude/stack/angular/templates/storybook-target.json` into the `architect` section of your application project in `angular.json` as `build-storybook` (and, with the builder `@storybook/angular:start-storybook`, as `storybook` for the dev server). Its `styles` option loads `design/style/tokens.css` first and then the style layer files; change the paths if your style directory is not `design/style`. The Angular builder bundles `styles` and does not apply a CSS import in `.storybook/preview.ts`, so this option is the only place the CSS is loaded. `outputDir` must stay `storybook-static`. The target sets `"compodoc": false`: the builder default is `true`, and it would then run Compodoc, which this layer does not pin.
+2. **The target.** Copy `.claude/stack/angular/templates/storybook-target.json` into the `architect` section of your application project in `angular.json` as `build-storybook` (and, with the builder `@storybook/angular:start-storybook`, as `storybook` for the dev server). Its `styles` option loads `design/style/tokens.css` first and then the global stylesheets only (the components link their own element stylesheets); change the paths if your style directory is not `design/style`. The Angular builder bundles `styles` and does not apply a CSS import in `.storybook/preview.ts`, so this option is the only place the CSS is loaded. `outputDir` must stay `storybook-static`. The target sets `"compodoc": false`: the builder default is `true`, and it would then run Compodoc, which this layer does not pin.
 3. **The preview.** Copy `.claude/stack/angular/templates/storybook-preview.ts` to `.storybook/preview.ts`, and not the one of `stack/ui-web`: it keeps the story-parameter decorator and the pseudo-locale and has no CSS import.
 4. **The build command.** Set nothing. With `.claude/stack/angular/` vendored, the screenshot jobs run `sh .claude/stack/angular/tooling/angular-storybook-build.sh` unless you set `UI_WEB_STORYBOOK_BUILD` yourself. The script reads `angular.json`, finds the one project with a `build-storybook` target and runs `npx ng run <project>:build-storybook`. It exits 2 and names the cause when `angular.json` is absent or not valid JSON (comments included), when no project or more than one has the target, or when the target's `outputDir` is set to another value than `storybook-static` (absent counts as `storybook-static`).
 
@@ -115,7 +115,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 
 ## The structure checker
 
-`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
+`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error, or a `.claude/ui-linkage.json` that cannot be parsed or has an invalid `palette` key. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
 
 | rule | reported when |
 |---|---|
@@ -128,6 +128,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `palette` | a folder directly in a `src/ui/<group>/`, other than `_support/`, holds no component file |
 | `description` | an exported component class is not preceded by a non-empty `/** */` comment |
 | `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element |
+| `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (compared as normalized repo-root-relative paths; spec directory: `palette` of `.claude/ui-linkage.json`, default `design/palette`; repository root: the current directory), or has a `styles` property, a `<style>` element or an encapsulation of `None` or `ShadowDom`; an unreadable spec, a `styles` pointer to no file or outside the repository, a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
 
 The checker checks no literal user-visible text: that stays with `ui-locale-check`.

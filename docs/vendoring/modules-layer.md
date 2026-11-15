@@ -65,3 +65,30 @@ A re-open states which entries it does not reopen, because silence is not eviden
 - **kind:** info
 
 The freeze state of the second module is what makes the question expensive to answer after the fact, so a Task that needs one stops and asks. The axis for having modules is the shape of the codebase, never its language: a polyglot monorepo of packages has modules, a single-module service does not. Build and test commands per stack live in `stack/<name>/` and `project_params.md`.
+
+### VEN-MOD-13 — Section 6 of the layer's architect file names the home of each cross-cutting concern before a module's Task is ready
+- **kind:** req
+- **depends:** VEN-MOD-2, VEN-MOD-3
+
+`stack/modules/architect.md` carries the rule as its own section `§6`, so a consumer `## 1.` override of the module map cannot drop it silently; `module-lifecycle_overrides.md` can replace or amend `§6` like any other section (VEN-MOD-3).
+The rule applies before `status::ready` of (a) the Task that creates a module and (b) a Task that brings into an existing module a cross-cutting concern that module did not need before. Sections `§0` to `§5` keep their numbers (VEN-MOD-2).
+
+### VEN-MOD-14 — For each cross-cutting concern a module needs, the Architect names its source module and package or records that the module owns it
+- **kind:** req
+
+The list of concerns is the consumer's own (examples: caller identification, authorization, error answers, paging, idempotency, locale), kept in its design of record (`project_params.md#document-set-of-record`), beside the module map.
+
+### VEN-MOD-15 — A consumer with no cross-cutting concerns record gets one built with the user at the first Task the rule applies to
+- **kind:** req
+
+When the consumer has no such record yet, the Architect builds it with the user at the first Task the rule applies to and records it before that Task goes to `status::ready`.
+
+### VEN-MOD-16 — A concern whose only implementation is private to another module is a design decision for the user
+- **kind:** req
+
+The decision is to move the implementation to a shared, public place, or to let the new module own the concern. It is recorded on the Task and is never left for the implementer to discover.
+
+### VEN-MOD-17 — A new cross-cutting concern adds a row to the record
+- **kind:** req
+
+Each new concern adds a row to the consumer's cross-cutting concerns record.

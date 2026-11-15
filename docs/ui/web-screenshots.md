@@ -127,10 +127,11 @@ So a token change is always a full run, and a style layer file that no element l
 
 ### UI-WEB-37 — Reset and font files of the style layer are declared as the global base by the consumer
 - **kind:** info
-- **depends:** UI-AFF-12, UI-AFF-15, UI-WEB-36
+- **depends:** UI-AFF-12, UI-AFF-15, UI-WEB-36, UI-WEB-73
 
 Which style layer files every element renders on (a reset, the fonts) is the project's declaration alone (UI-AFF-12), so the script cannot check it. A consumer lists them under `globalBase` of `.claude/ui-affected.json`; a style layer file not listed there and not named by any element is still a full run, through UI-WEB-36.
 A changed story file is not classified by the selection and also yields a full run (UI-AFF-15).
+The self-hosted fonts and the small base of the global stylesheets (UI-WEB-73) are named under this `globalBase`; the tokens stay under the `tokens` key, and no second list of global stylesheets is introduced.
 The documented setup also lists the Storybook configuration directory `.storybook/` under `globalBase`, because a preview or main configuration restyles every story and lies under no UI root, so nothing else would select anything for it.
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task

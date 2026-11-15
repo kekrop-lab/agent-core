@@ -374,13 +374,41 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   check('UI-WEB-51 the README statement sits next to the version table', readme.indexOf('| CI image |') < readme.indexOf('the versions this layer was tested with') && readme.indexOf('the versions this layer was tested with') < readme.indexOf('Node is the image tag'));
 }
 
+// ---- UI-WEB-69 to UI-WEB-73: the ownership rules of style.md#ownership and the preview templates ----------------------
+{
+  const style = read('style.md');
+  const ownership = style.slice(style.indexOf('<!-- id: ownership -->'), style.indexOf('<!-- id: rules -->'));
+  check('UI-WEB-69 the ownership section is found', ownership.length > 100 && ownership.includes('## 1. Who owns what'));
+  check('UI-WEB-69 each element has a stylesheet of its own, written only by the Designer and named by the styles pointer', /each element has a stylesheet of its own, written only by the Designer and named by the `styles` pointer of the element spec/.test(ownership));
+  check('UI-WEB-69 a stylesheet belongs to exactly one element', /A stylesheet belongs to exactly one element/.test(ownership));
+  check('UI-WEB-70 an element stylesheet styles only the markup under its own root and never reaches into another element', /styles only the markup under the root of that element/.test(ownership) && /never reaches into the markup of another element/.test(ownership));
+  check('UI-WEB-71 the component links exactly the stylesheets its spec names through styleUrl or styleUrls, default scoping, no CSS of its own', /links exactly the stylesheet or stylesheets its spec names, through `styleUrl` or `styleUrls` with the framework's default style scoping, and writes no CSS of its own/.test(ownership));
+  check('UI-WEB-72 a mockup and a sample link the .inline.css copies of the element stylesheets, generated from the files the components link', /A mockup and a sample link the `\.inline\.css` copies of the element stylesheets, generated from the same files the components link/.test(ownership) && !/the element stylesheets, the same files the components link, or their/.test(ownership));
+  check('UI-WEB-73 the global stylesheets are only the tokens, the fonts and a small base; tokens stay under the tokens key, fonts and base under globalBase, no second list', /global stylesheets are only the tokens \(`tokens\.css`\), the self-hosted fonts and a small base/.test(ownership) && /The tokens stay under the existing `tokens` key \(`tokens\.css`\)/.test(ownership) && /the self-hosted fonts and the small base are named under `globalBase` of `\.claude\/ui-affected\.json`/.test(ownership) && /no second list of global stylesheets exists/.test(ownership) && /`globalBase` never lists a stylesheet of a palette element/.test(ownership));
+  // UI-WEB-73 reuses the declaration of UI-WEB-37 and adds no key: the config of the layer accepts exactly the seven documented keys.
+  {
+    const cfgMod = require(path.join(LAYER, 'tooling', 'ui-web-config.cjs'));
+    eq('UI-WEB-73 UI-WEB-3 the web config holds exactly the seven documented keys (no key for a list of global stylesheets)', 'baselines channelTolerance pixelTolerance screens style tokens viewport', Object.keys(cfgMod.loadConfig(tmp('ui-web-config-keys'))).sort().join(' '));
+    const withKey = tmp('ui-web-config-extra');
+    put(withKey, '.claude/ui-web.json', '{"globalStylesheets": ["design/style/base.css"]}');
+    let refused = '';
+    try { cfgMod.loadConfig(withKey); } catch (e) { refused = e instanceof cfgMod.ConfigError ? e.message : 'other: ' + e.message; }
+    check('UI-WEB-73 UI-WEB-3 a key naming a second list of global stylesheets is refused, naming the key', refused.includes('"globalStylesheets"'), refused);
+  }
+  check('UI-WEB-73 no sentence of the web layer requires every style layer file to be global or imported by the preview', !/list the style layer files in it/.test(readme) && !/then the style layer files/.test(style));
+  const ui = fs.readFileSync(path.join(fx.repo, 'stack', 'ui', 'palette.md'), 'utf8');
+  check('UI-LAY-2 the platform-neutral palette says a component writes no styles of its own and uses the Designer\'s', /A component writes no styles of its own: it uses the Designer's\./.test(ui) && !/never carries styles of its own/.test(ui));
+  const preview = read('templates/storybook-preview.ts');
+  check('UI-WEB-73 the preview template names the global stylesheets and says the components link their own', /global stylesheets only/.test(preview) && /the components link their own/.test(preview));
+}
+
 // ---- UI-WEB-16, UI-WEB-17, UI-WEB-18: the Storybook preview template -----------------------------------------------
 {
   const text = read('templates/storybook-preview.ts');
   const imports = [...text.matchAll(/^import ['"]([^'"]+)['"];$/gm)].map((m) => m[1]);
   eq('UI-WEB-16 the first import is the token CSS of the style directory', '../design/style/tokens.css', imports[0]);
-  eq('UI-WEB-16 the style layer files follow the token CSS (the only other CSS is a commented example)', true, !imports.slice(1).some((i) => i.endsWith('.css')) && /^\/\/ import '\.\.\/design\/style\/base\.css';$/m.test(text));
-  check('UI-WEB-16 the style layer imports come after the token CSS', text.indexOf('tokens.css') < text.indexOf('base.css'));
+  eq('UI-WEB-16 UI-WEB-73 the global stylesheets follow the token CSS (the only other CSS is a commented example)', true, !imports.slice(1).some((i) => i.endsWith('.css')) && /^\/\/ import '\.\.\/design\/style\/base\.css';$/m.test(text));
+  check('UI-WEB-16 UI-WEB-73 the global stylesheet imports come after the token CSS', text.indexOf('tokens.css') < text.indexOf('base.css'));
   eq('UI-WEB-17 the preview loads the pseudo-locale script of stack/ui itself', '../.claude/stack/ui/tooling/ui-pseudo-locale.js', imports[1]);
   eq('UI-WEB-17 the layer holds no copy of the pseudo-locale script', false, fs.existsSync(path.join(LAYER, 'tooling', 'ui-pseudo-locale.js')) || fs.existsSync(path.join(LAYER, 'templates', 'ui-pseudo-locale.js')));
   check('UI-WEB-17 the script at that path exists in stack/ui', fs.existsSync(path.join(fx.repo, 'stack/ui/tooling/ui-pseudo-locale.js')));

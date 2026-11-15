@@ -6,7 +6,7 @@ The contract of the shared `stack/ui` layer: the format of a palette element spe
 ## 1. Who owns what
 
 * The Designer owns the element specs and the style files they point at. The Coder owns component behaviour.
-* A spec never describes component logic. A component never carries styles of its own: it renders the Designer's styles.
+* A spec never describes component logic. A component writes no styles of its own: it uses the Designer's.
 * A component names the element version it implements. The linkage check (`.claude/stack/ui/tooling/ui-linkage.cjs`) fails when a declared version is not the element's current one.
 
 <!-- id: project-config -->

@@ -29,6 +29,8 @@
 #   VEN-MOD-4 (Part B: the override file is seeded once, only with the layer selected)
 #   VEN-MOD-6 (Part A: the dangling @module-lifecycle.md import warning)
 #   VEN-MOD-7 (Part A: the signs-of-modules warning and its silencing conditions)
+#   VEN-MOD-13, VEN-MOD-14, VEN-MOD-15, VEN-MOD-16, VEN-MOD-17 (Part C: architect.md carries section 6
+#     with its five rules and keeps sections 0 to 5)
 # Usage: bash tests/bootstrap-modules-layer.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
 # ---------------------------------------------------------------------------
@@ -234,6 +236,17 @@ done
 assert_eq "C4 universal AGENTS.md template carries no module-lifecycle text" "0" "$(grep -ci "module-lifecycle\|module lifecycle" "$REPO_ROOT/core/templates/AGENTS.md" || true)"
 assert_eq "C5 old model file is gone" "no" "$(exists "$REPO_ROOT/core/module-lifecycle.md")"
 assert_eq "C5 old overrides template is gone" "no" "$(exists "$REPO_ROOT/core/templates/module-lifecycle_overrides.md")"
+ARCH="$(cat "$LAYER_DIR/architect.md")"
+assert_eq "C6 architect.md section 6 carries five rules" "5" "$(grep -c '^\* §6 ' "$LAYER_DIR/architect.md")"
+assert_has "C6 section 6 applies before status::ready of a module-creating Task and of a new-concern Task" "$ARCH" 'Before `status::ready` of the Task that creates a module, and of a Task that brings into an existing module'
+assert_has "C6 section 6 names source module and package or own" "$ARCH" "name the module and package it takes the concern from, or record that the module owns it"
+assert_has "C6 section 6 names the design of record" "$ARCH" 'project_params.md#document-set-of-record'
+assert_has "C6 section 6 builds a missing record with the user" "$ARCH" "build it with the user at the first Task this section applies to"
+assert_has "C6 section 6 makes a private implementation the user decision" "$ARCH" "only implementation is private to another module is a design decision for the user"
+assert_has "C6 section 6 adds a row per new concern" "$ARCH" "adds a row to the record"
+for n in 0 1 2 3 4 5; do
+  assert_eq "C6 architect.md keeps section $n" "yes" "$(grep -q "^\* §$n " "$LAYER_DIR/architect.md" && echo yes || echo no)"
+done
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
   echo "OK: the stack/modules layer vendors per role, seeds its override once and never overwrites it, and bootstrap.sh warns loudly (naming the exact --layers) on signs of modules without the layer — an old-default override, a commented-out section 0, a filled module map — while staying silent for an active section 0, noModules:true, a placeholder-only map and a selected layer, and flags a dangling @module-lifecycle.md import"

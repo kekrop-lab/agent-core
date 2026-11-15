@@ -23,4 +23,10 @@ Applies to a project with modules. Before using the rules below, read `.claude/m
 * §5 New scope on a Frozen module needs an explicit re-open to Active, decided and recorded like a freeze, before the implementing Task is dispatched.
 * §5 A re-open adds to the ledger and never edits or removes an entry. State explicitly which entries it does not reopen.
 * §5 Re-freezing runs the whole freeze procedure (`freeze.md#freeze-procedure`) from the top, expensive leg included. Work stopping never returns a module to Frozen.
+<!-- id: cross-cutting-concerns -->
+* §6 Before `status::ready` of the Task that creates a module, and of a Task that brings into an existing module a cross-cutting concern that module did not need before, name where each such concern comes from.
+* §6 For each cross-cutting concern the module needs, name the module and package it takes the concern from, or record that the module owns it. The list of concerns is the project's own (examples: caller identification, authorization, error answers, paging, idempotency, locale), kept as a "cross-cutting concerns and their home" record in the document `project_params.md#document-set-of-record` names, beside the module map.
+* §6 When the project has no such record yet, build it with the user at the first Task this section applies to, and record it before that Task goes to `status::ready`.
+* §6 A concern whose only implementation is private to another module is a design decision for the user: move it to a shared, public place, or let the new module own it. Record the decision on the Task; never leave it for the implementer to discover.
+* §6 A new cross-cutting concern adds a row to the record.
 * A follow-up that needs a new `module::*` label is described in prose instead of the label being invented.

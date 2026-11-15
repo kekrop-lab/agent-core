@@ -184,7 +184,10 @@ assert_has "UI-ANG-22 B10.6 translation keys only" "$(section_body no-literal-te
 assert_has "UI-ANG-22 B10.6 the error is chosen by a machine-readable code" "$(section_body no-literal-text)" 'Backend error text is never shown; the error shown is chosen by a machine-readable code.'
 assert_has "UI-ANG-23 B10.7 hiding is not denying" "$(section_body hide-not-deny)" "Data a user must not see is never sent to that user's client; the front never relies on hiding it in the UI."
 assert_has "UI-ANG-24 B10.8 heavy islands" "$(section_body heavy-islands)" 'Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.'
-assert_has "UI-ANG-25 B10.9 styles and behaviour" "$(section_body styles-and-behaviour)" "Styles are the Designer's, behaviour the Coder's. Feature components carry no styles."
+assert_has "UI-ANG-25 B10.9 styles and behaviour" "$(section_body styles-and-behaviour)" "Styles are the Designer's, behaviour the Coder's."
+assert_has "UI-ANG-25 B10.9 feature components carry no styles" "$(section_body styles-and-behaviour)" 'Feature components carry no styles.'
+assert_has "UI-ANG-52 a palette component links the stylesheets of its element through styleUrl or styleUrls with emulated encapsulation" "$(section_body styles-and-behaviour)" 'through `styleUrl` or `styleUrls` with emulated encapsulation'
+assert_has "UI-ANG-52 a palette component never uses ViewEncapsulation.None and writes no CSS of its own" "$(section_body styles-and-behaviour)" 'so it never uses `ViewEncapsulation.None`, and writes no CSS of its own.'
 assert_has "UI-ANG-16 B10.10 the linter config under .claude" "$(section_body linter)" 'The layer ships an extendable `eslint.boundaries` config under `.claude/`'
 assert_has "UI-ANG-16 B10.10 every violation message names its rule" "$(section_body linter)" 'Every violation message names its rule.'
 assert_has "UI-ANG-33 the linter section says the angular-structure job reports the block and -line disable" "$(section_body linter)" 'and the `angular-structure` job reports it'
@@ -204,7 +207,7 @@ for r in coder reviewer; do
   assert_eq "UI-ANG-50 the $r has exactly one row naming the job angular-structure" "1" "$(printf '%s\n' "$INDEX" | grep -c "^| $r | structure.md | on-demand: .*angular-structure" || true)"
   ROW3="$(row $r 3)"
   assert_has "UI-ANG-50 the third $r row names the job being red" "$ROW3" "when the CI job \`angular-structure\` is red"
-  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
+  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'palette-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
     assert_has "UI-ANG-50 the third $r row maps the rule ${pair%%:*}" "$ROW3" "\`${pair%%:*}\`"
     assert_has "UI-ANG-50 the third $r row names ${pair#*:}" "$ROW3" "${pair#*:}"
   done
@@ -301,9 +304,11 @@ TARGET_CHECK="$(node -e '
 const t = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const o = t.options || {};
 const s = o.styles || [];
-console.log([t.builder, o.configDir, o.outputDir, o.compodoc === false, s[0], s.length > 1 && s.every((x) => /^design\/style\/.*\.css$/.test(x))].join("|"));
+// UI-WEB-73: the entries after the token CSS are exactly the shipped global list (today the base), so no element
+// stylesheet (the components link those) is loaded by the target.
+console.log([t.builder, o.configDir, o.outputDir, o.compodoc === false, s[0], JSON.stringify(s.slice(1)) === JSON.stringify(["design/style/base.css"])].join("|"));
 ' "$LAYER/templates/storybook-target.json")"
-assert_eq "UI-ANG-38 the target uses the Angular builder, .storybook, storybook-static and sets compodoc false and loads the token CSS first, then style layer files" \
+assert_eq "UI-ANG-38 the target uses the Angular builder, .storybook, storybook-static and sets compodoc false and loads the token CSS first, then global stylesheets only" \
   "@storybook/angular:build-storybook|.storybook|storybook-static|true|design/style/tokens.css|true" "$TARGET_CHECK"
 
 # UI-ANG-39: the preview template.
@@ -313,6 +318,9 @@ assert_has "UI-ANG-39 the preview imports the pseudo-locale of stack/ui" "$PREVI
 assert_has "UI-ANG-39 the preview keeps the decorator on ds and state" "$PREVIEW" "body.setAttribute('data-ui-web-ds', ds);"
 assert_has "UI-ANG-39 the preview removes the attributes of a story without both parameters" "$PREVIEW" "body.removeAttribute('data-ui-web-state');"
 assert_has "UI-ANG-39 the preview exports the decorators" "$PREVIEW" "export default { decorators };"
+assert_has "UI-ANG-39 UI-WEB-73 the preview comment says the token CSS and the global stylesheets are loaded by the styles option" "$(printf '%s\n' "$PREVIEW" | tr '\n' ' ' | sed 's|// ||g; s|  *| |g')" "so the token CSS and the global stylesheets are loaded by \`styles\` in angular.json"
+ANG_README_FLAT="$(tr -d '\r' < "$LAYER/README.md" | tr '\n' ' ')"
+assert_has "UI-ANG-38 UI-WEB-73 the README step 2 says the styles option loads the token CSS first, then the global stylesheets only" "$ANG_README_FLAT" "first and then the global stylesheets only (the components link their own element stylesheets)"
 
 # UI-ANG-40, UI-ANG-41: the README table and the install command.
 README_TXT="$(tr -d '\r' < "$LAYER/README.md")"

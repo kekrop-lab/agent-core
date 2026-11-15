@@ -9,7 +9,7 @@ The platform layers (`stack/ui-web`, `stack/ui-react-native`) sit on top of it a
 - **depends:** UI-LAY-1
 
 The Designer's palette (the design system) is a set of element specs; the Coder's palette is the set of framework components. Each component names the element version it implements, and the linkage check keeps the two in step.
-The Designer owns the style layer and the element specs, the Coder owns component behaviour; a spec never describes component logic, and a component never carries styles of its own.
+The Designer owns the style layer and the element specs, the Coder owns component behaviour; a spec never describes component logic, and a component writes no styles of its own: it uses the Designer's.
 
 ### UI-LAY-3 — The layer ships the format contract, the linkage script and the CI job at fixed paths
 - **kind:** req

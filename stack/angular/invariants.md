@@ -46,7 +46,7 @@ Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin A
 <!-- id: styles-and-behaviour -->
 ## Styles and behaviour
 
-Styles are the Designer's, behaviour the Coder's. Feature components carry no styles.
+Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls` with emulated encapsulation, so it never uses `ViewEncapsulation.None`, and writes no CSS of its own. Feature components carry no styles.
 
 <!-- id: linter -->
 ## The linter

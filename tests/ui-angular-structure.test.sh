@@ -386,6 +386,199 @@ printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', styles: ['
 run
 assert_eq "UI-ANG-47 feature-styles: a palette component is not a feature component" "angular-structure: OK" "$OUT"
 
+# palette-styles (UI-ANG-54 to UI-ANG-56): a palette component declares an element in a comment, and the specs and the
+# stylesheets live at the repository root, which is the current directory of the run.
+BTN="../../../../design/styles/button.css"
+GAP="../../../../design/styles/gap.css"
+# pal_button <declaration text> <metadata>: the button component, the declaration on line 3, the metadata on line 6
+pal_button() {
+  printf '%s\n' "/**" " * A button." " * $1" " */" "@Component({ selector: 'ds-button', template: ''," "  $2 })" "export class Button {}" > src/ui/inputs/button/button.ts
+}
+# pal_case <metadata of the button component>: a fresh copy with two elements, their specs and their stylesheets
+pal_case() {
+  new_case
+  mkdir -p design/palette design/styles
+  printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+  printf '%s\n' '{ "id": "DS-GAP", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
+  : > design/styles/button.css
+  : > design/styles/gap.css
+  pal_button "implements DS-BUTTON@1" "$1"
+}
+
+pal_case "styleUrl: '$BTN'"
+run
+assert_eq "UI-ANG-54 palette-styles: a component linking exactly its element's stylesheet through styleUrl passes" "angular-structure: OK" "$OUT"
+pal_case "styleUrls: ['$BTN']"
+run
+assert_eq "UI-ANG-54 palette-styles: the same stylesheet through styleUrls passes" "angular-structure: OK" "$OUT"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated"
+run
+assert_eq "UI-ANG-55 palette-styles: an explicit emulated encapsulation is not reported" "angular-structure: OK" "$OUT"
+
+pal_case "styleUrls: []"
+expect_one "UI-ANG-54 palette-styles: a missing stylesheet, at the styleUrls property" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+pal_case "selector: 'x'"
+expect_one "UI-ANG-54 palette-styles: no styleUrl at all, at the @Component line" "src/ui/inputs/button/button.ts:5" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+pal_case "styleUrl: '$BTN', styleUrls: ['./extra.css']"
+expect_one "UI-ANG-54 palette-styles: an extra stylesheet, resolved repo-relative from the component folder" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra src/ui/inputs/button/extra.css"
+pal_case "styleUrl: './button.scss'"
+expect_one "UI-ANG-54 palette-styles: another stylesheet is both missing and extra, each list named" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra src/ui/inputs/button/button.scss"
+pal_case "styleUrls: ['./z.css', './a.css']"
+expect_one "UI-ANG-54 palette-styles: the extra files are sorted" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra src/ui/inputs/button/a.css, src/ui/inputs/button/z.css"
+
+pal_case "styleUrl: '$BTN', styles: ['a { color: red }']"
+expect_one "UI-ANG-55 palette-styles: an inline styles property" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata"
+pal_case "styleUrl: '$BTN', template: '<style>a{}</style>'"
+expect_one "UI-ANG-55 palette-styles: a <style> element in an inline template" "src/ui/inputs/button/button.ts:6" palette-styles "<style> element in a template"
+pal_case "styleUrl: '$BTN', templateUrl: './button.html'"
+printf '%s\n' "<!-- <style> in a comment is none -->" "<style>a{}</style>" > src/ui/inputs/button/button.html
+expect_one "UI-ANG-55 palette-styles: a <style> element in the template file, outside a comment" "src/ui/inputs/button/button.html:2" palette-styles "<style> element in a template"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-55 palette-styles: encapsulation None" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation ViewEncapsulation.None"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.ShadowDom"
+expect_one "UI-ANG-55 palette-styles: encapsulation ShadowDom" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation ViewEncapsulation.ShadowDom"
+
+# a component declaring several elements links the union of their stylesheets
+pal_case "styleUrls: ['$BTN', '$GAP']"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN', '$GAP']"
+run
+assert_eq "UI-ANG-54 palette-styles: two declared elements, the union linked, passes" "angular-structure: OK" "$OUT"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN']"
+expect_one "UI-ANG-54 palette-styles: two declared elements, one stylesheet of the union missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/gap.css"
+
+# error paths: a finding with the component file, and no comparison
+pal_case "styleUrls: []"
+rm design/palette/DS-BUTTON.json
+expect_one "UI-ANG-56 palette-styles: an unreadable spec, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_case "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-56 palette-styles: a spec that is no JSON" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_case "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/button.css", "design/styles/gone.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-56 palette-styles: a pointer to a missing file, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css"
+pal_case "styleUrl: STYLE"
+expect_one "UI-ANG-56 palette-styles: a styleUrl that is an identifier" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+pal_case "styleUrl: '$BTN' + '?v=1'"
+expect_one "UI-ANG-56 palette-styles: a styleUrl that is a concatenation" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+pal_case "styleUrls: ['$BTN', STYLE]"
+expect_one "UI-ANG-56 palette-styles: an entry of styleUrls that is no literal" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+pal_case "styleUrls: STYLES"
+expect_one "UI-ANG-56 palette-styles: styleUrls that is no array" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+pal_case "styleUrl: '$BTN'"
+rm design/palette/DS-GAP.json
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrl: '$BTN'"
+expect_one "UI-ANG-56 palette-styles: the unreadable spec of one of two elements is named" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-GAP cannot be read: design/palette/DS-GAP.json"
+
+# the spec directory is the palette key of the linkage config
+pal_case "styleUrl: '$BTN'"
+mv design/palette design/ds
+mkdir -p .claude
+printf '%s\n' '{ "palette": "design/ds" }' > .claude/ui-linkage.json
+run
+assert_eq "UI-ANG-54 palette-styles: the specs are read from the palette directory of .claude/ui-linkage.json" "angular-structure: OK" "$OUT"
+rm .claude/ui-linkage.json
+expect_one "UI-ANG-56 palette-styles: without the config the default palette directory is read" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+
+# a declaration in code, not in a comment, declares nothing: the component is no palette component
+pal_case "styles: ['a{}']"
+printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', template: '', styles: ['a{}'] })" "export class Button implements DS-BUTTON@1 {}" > src/ui/inputs/button/button.ts
+run
+assert_eq "UI-ANG-54 palette-styles: a component with no declaration in a comment is not a palette component" "angular-structure: OK" "$OUT"
+
+# UI-ANG-43 UI-ANG-58: one place and rule is one line; the problems of palette-styles at one place are joined with ` | `
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<style>a{}</style>', styles: ['a{}'] })" "export class Row {}" > src/features/orders/components/row/row.ts
+expect_one "UI-ANG-43 feature-styles: a styles property and a <style> element on one line are one finding" "src/features/orders/components/row/row.ts:2" feature-styles "styles in the component metadata"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None, styles: ['a{}'], template: '<style></style>'"
+expect_one "UI-ANG-58 palette-styles: several problems on one line are one finding, in the order of the facts" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation ViewEncapsulation.None"
+pal_case "styleUrl: '$BTN'"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/gone.css", "design/styles/also-gone.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-58 palette-styles: two problems at a path with no line are one finding" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css | styles pointer names no file: design/styles/also-gone.css"
+pal_case "styleUrl: STYLE, styles: ['a{}'], encapsulation: ENC"
+expect_one "UI-ANG-58 palette-styles: the order is that of UI-ANG-54, 55, 56, 59, not that of the lines" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | styleUrl is not a string literal | encapsulation is not ViewEncapsulation.<name>"
+pal_case "styleUrls: [], styles: ['a{}']"
+expect_one "UI-ANG-58 palette-styles: a set difference comes first at its line" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css | inline styles in the component metadata"
+pal_case "styleUrl: '$BTN',
+  styles: ['a{}']"
+expect_one "UI-ANG-58 palette-styles: problems at two lines stay two lines" "src/ui/inputs/button/button.ts:7" palette-styles "inline styles in the component metadata"
+
+# UI-ANG-60: a pointer and a styleUrl are compared as normalized repo-root-relative paths
+pal_case "styleUrl: '$BTN'"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["./design/styles/../styles/button.css/"] }' > design/palette/DS-BUTTON.json
+run
+assert_eq "UI-ANG-60 palette-styles: a ./ pointer with .. and a trailing slash is the same file as the linked one" "angular-structure: OK" "$OUT"
+pal_case "styleUrl: './../../../../design/styles/./button.css'"
+run
+assert_eq "UI-ANG-60 palette-styles: a styleUrl with ./ segments is normalized" "angular-structure: OK" "$OUT"
+pal_case "styleUrl: '$BTN'"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["../outside.css"] }' > design/palette/DS-BUTTON.json
+: > ../outside.css
+expect_one "UI-ANG-60 UI-ANG-56 palette-styles: a pointer leaving the repository is not read and names no file" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: ../outside.css"
+pal_case "styleUrl: '$BTN'"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles\\button.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-60 palette-styles: a pointer with a backslash names no file" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles\\button.css"
+
+# UI-ANG-59: metadata that cannot be read statically
+pal_case "...base, styleUrl: '$BTN'"
+expect_one "UI-ANG-59 palette-styles: a spread in the metadata" "src/ui/inputs/button/button.ts:6" palette-styles "metadata has a spread, not statically readable"
+pal_case "styleUrl: '$BTN', encapsulation: VE.None"
+expect_one "UI-ANG-59 palette-styles: an aliased encapsulation" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
+pal_case "styleUrl: '$BTN', encapsulation"
+expect_one "UI-ANG-59 palette-styles: a shorthand encapsulation" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
+pal_case "styleUrl: '$BTN', templateUrl: TEMPLATE"
+expect_one "UI-ANG-59 palette-styles: a templateUrl that is no literal" "src/ui/inputs/button/button.ts:6" palette-styles "templateUrl is not a string literal"
+pal_case "styleUrl: '$BTN', note: '...' + 'x'"
+run
+assert_eq "UI-ANG-59 palette-styles: dots in a string are no spread" "angular-structure: OK" "$OUT"
+
+# UI-ANG-56: a backslash in a literal has its own message
+pal_case "styleUrl: '..\\\\button.css'"
+expect_one "UI-ANG-56 palette-styles: a backslash in a styleUrl literal" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl uses \\ and must use /: ..\\\\button.css"
+pal_case "styleUrls: ['$BTN', '.\\\\gap.css']"
+expect_one "UI-ANG-56 palette-styles: a backslash in an entry of styleUrls" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl uses \\ and must use /: .\\\\gap.css"
+
+# UI-ANG-57: the config is a fallback only when absent; a bad one is a config error with exit 2
+config_case() { # config_case <label> <config text>
+  pal_case "styleUrl: '$BTN'"
+  mkdir -p .claude
+  printf '%s' "$2" > .claude/ui-linkage.json
+  run
+  assert_eq "UI-ANG-57 $1 exits 2" "2" "$RC"
+  assert_eq "UI-ANG-57 $1 prints nothing on stdout" "" "$OUT"
+  case "$ERR" in *".claude/ui-linkage.json"*) ;; *) fail "UI-ANG-57 $1" "stderr does not name the file: $ERR" ;; esac
+}
+config_case "a config that is no JSON" '{ "palette": '
+config_case "a config that is no object" '[]'
+config_case "a palette key that is a number" '{ "palette": 5 }'
+config_case "an empty palette key" '{ "palette": "" }'
+pal_case "styleUrl: '$BTN'"
+mkdir -p .claude
+printf '%s\n' '{ "components": ["src"] }' > .claude/ui-linkage.json
+run
+assert_eq "UI-ANG-57 palette-styles: a config without the palette key reads the default directory" "angular-structure: OK" "$OUT"
+
+# UI-ANG-60: a styleUrl leaving the repository is not read and shows as an extra file
+pal_case "styleUrls: ['$BTN', '../../../../../outside.css']"
+expect_one "UI-ANG-60 palette-styles: a styleUrl outside the repository root is one extra file" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra ../outside.css"
+pal_case "styleUrl: '../../../../../outside.css'"
+expect_one "UI-ANG-60 palette-styles: a styleUrl outside the root in place of the stylesheet is missing and extra" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra ../outside.css"
+
+# UI-ANG-57: a config that exists but cannot be read is a config error, not the default
+pal_case "styleUrl: '$BTN'"
+mkdir -p .claude/ui-linkage.json
+run
+assert_eq "UI-ANG-57 a config that is a directory exits 2" "2" "$RC"
+assert_eq "UI-ANG-57 a config that is a directory prints nothing on stdout" "" "$OUT"
+case "$ERR" in *".claude/ui-linkage.json"*) ;; *) fail "UI-ANG-57 a config that is a directory" "stderr does not name the file: $ERR" ;; esac
+
+# UI-ANG-57 UI-ANG-56: a palette directory outside the repository is not read; its specs are unreadable
+pal_case "styleUrl: '$BTN'"
+mkdir -p ../ds
+cp design/palette/DS-BUTTON.json ../ds/DS-BUTTON.json
+mkdir -p .claude
+printf '%s\n' '{ "palette": "../ds" }' > .claude/ui-linkage.json
+expect_one "UI-ANG-57 palette-styles: a palette outside the repository is not read" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: ../ds/DS-BUTTON.json"
+
 # disable-ban: line 2 of src/core/bad.ts unless noted
 BAN="@eslint-community/eslint-comments/no-restricted-disable"
 ban_case() { # ban_case <label> <expected message> <line 2 of bad.ts> [<file>]
@@ -457,4 +650,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT case(s)" >&2
   exit 1
 fi
-echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its ten rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"
+echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its eleven rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"

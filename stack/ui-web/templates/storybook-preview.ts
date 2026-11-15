@@ -2,10 +2,12 @@
 //
 // Copy this file to `.storybook/preview.ts` (its imports are written for that place; if your `style`
 // directory is not `design/style`, change the two paths). Do not add CSS anywhere else: a story must
-// look as the Designer's samples do, so nothing but the token CSS and the style layer files styles it.
+// look as the Designer's samples do, so nothing but the token CSS, the global stylesheets and the element
+// stylesheets that the components link styles it.
 //
-// 1. The token CSS comes first, then the style layer files in the order the Designer's samples load them
-//    (add one import per file below).
+// 1. The token CSS comes first, then the global stylesheets only (the reset, the fonts, the base: the
+//    globalBase list), in the order the Designer's samples load them (add one import per file below).
+//    Never an element stylesheet: the components link their own.
 import '../design/style/tokens.css';
 // import '../design/style/base.css';
 

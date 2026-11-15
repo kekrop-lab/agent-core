@@ -176,6 +176,25 @@ check('UI-WEB-13 the shipped config enables no rule of another family', Object.k
 check('UI-WEB-13 the config is built from stylelint rules only (no plugin, no custom syntax)', !('plugins' in config) && !('customSyntax' in config) && !('processors' in config), Object.keys(config));
 check('UI-WEB-13 the config object holds no enumerable key but stylelint\'s own', Object.keys(configModule).sort().join(' ') === 'ignoreFiles overrides rules', Object.keys(configModule));
 
+// UI-WEB-69: the per-element stylesheets sit in a subdirectory of the style directory (design/style/elements/<id>.css),
+// so the runner's glob and the config's ignore entries must reach it: it is linted, its generated copy and only the
+// top-level tokens.css are not.
+{
+  // The one glob feature the shipped entries use: `**/` is any number of directories, `*` is within one segment.
+  const globMatches = (glob, file) => new RegExp('^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '(?:.*/)?').replace(/\*/g, '[^/]*') + '$').test(file);
+  const element = 'design/style/elements/ds-chip.css';
+  const g = run(RUNNER, ['--root', tmp('ui-web-stylelint-elements'), 'globs']);
+  check('UI-WEB-69 the runner glob of the style directory reaches an element stylesheet in a subdirectory', g.stdout.trim().split('\n').some((glob) => globMatches(glob, element)), g.stdout);
+  eq('UI-WEB-69 a raw colour in an element stylesheet is rejected', 'function-disallowed-list', reject('color', 'rgb(0 0 0)', element));
+  eq('UI-WEB-69 a raw size in an element stylesheet is rejected', 'disallowed-list', reject('margin', '4px', element));
+  eq('UI-WEB-69 a token in an element stylesheet passes', null, reject('margin', 'var(--space-2)', element));
+  const slash = root.split(path.sep).join('/');
+  const ignored = (file) => config.ignoreFiles.some((glob) => globMatches(glob.replace(/\\([^\\])/g, '$1'), `${slash}/${file}`));
+  eq('UI-WEB-69 UI-WEB-55 the generated copy of an element stylesheet is not linted', true, ignored('design/style/elements/ds-chip.inline.css'));
+  eq('UI-WEB-69 the original element stylesheet is not ignored', false, ignored(element));
+  eq('UI-WEB-69 only the tokens.css of the style directory is ignored, not one in the element directory', false, ignored('design/style/elements/tokens.css'));
+}
+
 // UI-WEB-3: the style directory comes from .claude/ui-web.json.
 {
   const other = tmp('ui-web-stylelint-style');

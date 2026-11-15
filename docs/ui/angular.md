@@ -158,16 +158,23 @@ Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `
 
 ### UI-ANG-25 — Styles are the Designer's, behaviour the Coder's, and a feature component carries no styles
 - **kind:** req
-- **depends:** UI-ANG-16, UI-ANG-10
+- **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-52
 
 `#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. Feature components carry no styles.
+A palette component links its element's stylesheets as UI-ANG-52 says.
 
-### UI-ANG-26 — The linter checks the layers, the entry of a feature, the wiring of adapters and the cycles; the structure checker checks the folders, the description, the feature styles and the disable ban; the other invariants are review judgements
+### UI-ANG-52 — A palette component links its element's stylesheets with emulated encapsulation and never uses `ViewEncapsulation.None`
+- **kind:** req
+- **depends:** UI-ANG-25, UI-WEB-71
+
+`#styles-and-behaviour` states: a palette component links the stylesheet or stylesheets of its element (UI-WEB-71) with emulated encapsulation, so it does not use `ViewEncapsulation.None`. A feature component still carries no styles.
+
+### UI-ANG-26 — The linter checks the layers, the entry of a feature, the wiring of adapters and the cycles; the structure checker checks the folders, the description, the feature styles, the palette styles and the disable ban; the other invariants are review judgements
 - **kind:** info
-- **depends:** UI-ANG-18, UI-ANG-19, UI-ANG-20, UI-ANG-21, UI-ANG-22, UI-ANG-23, UI-ANG-24, UI-ANG-25, UI-ANG-34, UI-ANG-35, UI-ANG-36, UI-ANG-42, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48
+- **depends:** UI-ANG-18, UI-ANG-19, UI-ANG-20, UI-ANG-21, UI-ANG-22, UI-ANG-23, UI-ANG-24, UI-ANG-25, UI-ANG-34, UI-ANG-35, UI-ANG-36, UI-ANG-42, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60
 
 The linter of this layer checks the import arrows of the layers, the entry of a feature through `index.ts`, the wiring of adapters by `app` alone, and the absence of cycles between palette groups and between features. It also reports an inline `eslint-disable` that names or covers one of these rules (UI-ANG-34, UI-ANG-35).
-The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component, and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check` and is not checked by the structure checker.
+The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component, the stylesheets a palette component links (UI-ANG-54 to UI-ANG-60), and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check` and is not checked by the structure checker.
 
 ### UI-ANG-27 — The layer ships an extendable ESLint flat config `eslint.boundaries.mjs` under `tooling/`, consumed by import with the project's paths as options
 - **kind:** req
@@ -246,19 +253,25 @@ The fixture test of the config lints one fixture per disable form, one blanket d
 `stack/angular/tooling/angular-storybook-build.sh` is the Angular value of `UI_WEB_STORYBOOK_BUILD` (the resolution is UI-WEB-33), and its command is `sh .claude/stack/angular/tooling/angular-storybook-build.sh`. It reads `angular.json` in the working directory, finds the projects that have the target `build-storybook`, and when exactly one has it runs `npx ng run <project>:build-storybook`, so Storybook is built by the Angular builder `@storybook/angular:build-storybook` and not by the bare Storybook command.
 It exits 2 and names the cause when `angular.json` is absent, when `angular.json` is not valid JSON (for example it has comments), when no project or more than one project has the target (the message lists them), or when the `outputDir` option of the target is set to another value than `storybook-static`, the directory the screenshot jobs read; an absent `outputDir` counts as `storybook-static`, the builder default. It sets no variable and needs no project name from the consumer.
 
-### UI-ANG-38 — A template gives the `build-storybook` target of `angular.json`, which loads the token CSS and the style layer through the builder
+### UI-ANG-38 — A template gives the `build-storybook` target of `angular.json`, which loads the token CSS and the global stylesheets through the builder
 - **kind:** req
-- **depends:** UI-WEB-16, UI-ANG-37
+- **depends:** UI-WEB-16, UI-ANG-37, UI-WEB-73, UI-WEB-71, UI-ANG-53
 
-`stack/angular/templates/storybook-target.json` is the target a consumer copies into the `architect` section of its application project in `angular.json`, as `build-storybook` (and `storybook` for the dev server). Its builder is `@storybook/angular:build-storybook`, with `configDir` `.storybook`, `outputDir` `storybook-static`, `compodoc` set to `false` and `styles` listing `design/style/tokens.css` first and then the style layer files in the order the Designer's samples load them (UI-WEB-16).
+`stack/angular/templates/storybook-target.json` is the target a consumer copies into the `architect` section of its application project in `angular.json`, as `build-storybook` (and `storybook` for the dev server). Its builder is `@storybook/angular:build-storybook`, with `configDir` `.storybook`, `outputDir` `storybook-static`, `compodoc` set to `false` and `styles` listing `design/style/tokens.css` first and then the global stylesheets (UI-WEB-73) in the order the Designer's samples load them (UI-WEB-16); the components bring their own element stylesheets (UI-WEB-71).
 The Angular builder bundles the `styles` option and does not apply a CSS import written in `.storybook/preview.ts`, so for an Angular workspace the CSS is loaded by this option and by nothing else. A consumer whose style directory is not `design/style` changes the paths in `styles`.
+The `compodoc` option of the target is explained in UI-ANG-53.
+
+### UI-ANG-53 — The `build-storybook` target sets `"compodoc": false` because the builder default would run Compodoc
+- **kind:** info
+- **depends:** UI-ANG-38
+
 The target sets `"compodoc": false` in `options` because in `@storybook/angular` 10.6.5 the builder default is `true` and it then runs Compodoc, which this layer does not pin.
 
 ### UI-ANG-39 — A template gives the Angular `.storybook/preview.ts`, which keeps the decorator and the pseudo-locale and imports no CSS
 - **kind:** req
 - **depends:** UI-WEB-16, UI-WEB-17, UI-WEB-18, UI-ANG-38
 
-`stack/angular/templates/storybook-preview.ts` is the Angular copy of `stack/ui-web/templates/storybook-preview.ts` for `.storybook/preview.ts`. It has the same decorator that copies the `ds` and `state` parameters of a story to the page and the same import of the pseudo-locale script of `stack/ui`, and it has no CSS import: the token CSS and the style layer come from the `styles` option of UI-ANG-38.
+`stack/angular/templates/storybook-preview.ts` is the Angular copy of `stack/ui-web/templates/storybook-preview.ts` for `.storybook/preview.ts`. It has the same decorator that copies the `ds` and `state` parameters of a story to the page and the same import of the pseudo-locale script of `stack/ui`, and it has no CSS import: the token CSS and the global stylesheets come from the `styles` option of UI-ANG-38.
 A consumer of `stack/angular` copies this file and not the `stack/ui-web` one.
 
 ### UI-ANG-40 — The README install command pins `@storybook/angular` and its peer dependencies at exact versions

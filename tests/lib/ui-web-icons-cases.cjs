@@ -91,6 +91,20 @@ const copies = (root) => {
   eq('UI-WEB-56 an icon beside the stylesheet is inlined', '.z { mask-image: url("data:image/svg+xml,%3Csvg%2F%3E"); }\n', read(root, 'assets/css/z.inline.css').toString('latin1'));
 }
 
+// ---- UI-WEB-69: element stylesheets in a subdirectory of the style directory --------------------------------
+{
+  const root = tree({ 'design/style/elements/ds-chip.css': '.chip { mask-image: url("../icons/x.svg"); }\n' });
+  const r = tool(root, ['build']);
+  eq('UI-WEB-69 UI-WEB-55 build handles an element stylesheet directory (exit)', 0, r.status);
+  check('UI-WEB-69 UI-WEB-55 an element stylesheet gets its copy beside it', copies(root).includes('design/style/elements/ds-chip.inline.css'), copies(root));
+  eq('UI-WEB-69 UI-WEB-56 the icon of an element stylesheet is inlined, resolved against its own directory', `.chip { mask-image: url("data:image/svg+xml,${SVG_ENCODED}"); }\n`, read(root, 'design/style/elements/ds-chip.inline.css').toString('latin1'));
+  eq('UI-WEB-69 UI-WEB-58 check passes on the fresh copies', 0, tool(root, ['check']).status);
+  put(root, 'design/style/elements/ds-chip.css', '.chip { mask-image: url("../icons/x.svg"); color: var(--c); }\n');
+  const stale = tool(root, ['check']);
+  eq('UI-WEB-69 UI-WEB-58 check fails when the copy of an element stylesheet is stale', 1, stale.status);
+  check('UI-WEB-69 UI-WEB-58 the stale copy is named', stale.stderr.includes('design/style/elements/ds-chip.inline.css'), stale.stderr);
+}
+
 // ---- UI-WEB-58: check ---------------------------------------------------------------------------------------
 {
   const root = tree();

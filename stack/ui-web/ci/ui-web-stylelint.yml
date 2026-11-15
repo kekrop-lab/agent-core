@@ -1,6 +1,8 @@
 # ui-web-stylelint — this layer's blocking CI check that no raw design value (a colour, a sized length,
 # time or angle, a bare number in four properties, an undefined var()) sits in the style layer or in a
-# component's CSS (facts UI-WEB-8..13, UI-WEB-23). Runs the shipped stylelint config
+# component's CSS (facts UI-WEB-8..13, UI-WEB-23), and that no element stylesheet names a class another element owns
+# (the class-ownership check, facts UI-WEB-74..82, run by the same script after stylelint, so no job of its own).
+# Runs the shipped stylelint config
 # (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
 # directory and the component directories, with the project's own stylelint config when it has one.
 # No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a
@@ -18,6 +20,10 @@
 # `.ui-web-stylelint-project` hook. A variable holds ONE glob, so several directories are written with braces.
 #   UI_WEB_STYLE_INPUT       the style layer            default design/style/**/*
 #   UI_WEB_COMPONENTS_INPUT  the component stylesheets  default src/**/*.css
+#   UI_WEB_PALETTE_INPUT     the element specs          default design/palette/**/*
+#   UI_WEB_SAMPLES_INPUT     the state samples          default design/samples/**/*
+# The class-ownership check reads the element specs, their samples and their stylesheets, so a change to a spec or a
+# sample starts the job (UI-WEB-79); a changed element stylesheet is already in the style or components list.
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
@@ -31,6 +37,8 @@
   variables:
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_COMPONENTS_INPUT: "src/**/*.css"
+    UI_WEB_PALETTE_INPUT: "design/palette/**/*"
+    UI_WEB_SAMPLES_INPUT: "design/samples/**/*"
 
 ui-web-stylelint:
   extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
@@ -54,6 +62,8 @@ ui-web-stylelint:
           - 'package.json'
           - '$UI_WEB_STYLE_INPUT'
           - '$UI_WEB_COMPONENTS_INPUT'
+          - '$UI_WEB_PALETTE_INPUT'
+          - '$UI_WEB_SAMPLES_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

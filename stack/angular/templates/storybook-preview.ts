@@ -2,7 +2,7 @@
 //
 // Copy this file to `.storybook/preview.ts` instead of the one of stack/ui-web. It has no CSS import: the
 // Angular builder bundles the `styles` option of the `build-storybook` target and does not apply a CSS import
-// written here, so the token CSS and the style layer are loaded by `styles` in angular.json
+// written here, so the token CSS and the global stylesheets are loaded by `styles` in angular.json
 // (templates/storybook-target.json) and by nothing else.
 
 // 1. The pseudo-locale of the mockups, from the layer's own copy and not from a copy of yours. A story is

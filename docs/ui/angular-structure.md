@@ -1,17 +1,17 @@
 ### UI-ANG-42 — The layer ships `angular-structure.mjs` under `tooling/`, run on the source directory, with exit 0 clean, 1 findings and 2 usage error
 - **kind:** req
-- **depends:** UI-ANG-1, UI-ANG-3, UI-ANG-26, UI-ANG-33, VEN-SEAM-5
+- **depends:** UI-ANG-1, UI-ANG-3, UI-ANG-26, UI-ANG-33, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, VEN-SEAM-5
 
 `stack/angular/tooling/angular-structure.mjs` is a Node script with no dependency. The project runs it as `node .claude/stack/angular/tooling/angular-structure.mjs <src-dir>`, with the source directory of the project (for example `src`) as the one argument. It reads the files under that directory, skipping every `node_modules` folder and every `*.spec.ts`, `*.stories.ts` and `*.d.ts` file where a rule says so, and writes nothing.
-Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error, that is no argument, more than one, or an argument that is not a directory; the message goes to stderr and no finding is printed.
-The script checks `structure.md` and the inline-disable ban of `invariants.md#linter` that the config cannot check (UI-ANG-33). It checks no literal user-visible text, which stays with `ui-locale-check`.
+Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error, that is no argument, more than one, or an argument that is not a directory, and also the config error of UI-ANG-57; the message goes to stderr and no finding is printed.
+The script checks `structure.md`, the styles of a palette component of `invariants.md#styles-and-behaviour` (UI-ANG-54 to UI-ANG-60) and the inline-disable ban of `invariants.md#linter` that the config cannot check (UI-ANG-33). It checks no literal user-visible text, which stays with `ui-locale-check`.
 
-### UI-ANG-43 — A finding is one stdout line `<path>[:<line>]: [angular-structure/<rule>] <message>`, from ten fixed rule names
+### UI-ANG-43 — A finding is one stdout line `<path>[:<line>]: [angular-structure/<rule>] <message>`, from eleven fixed rule names
 - **kind:** req
 - **depends:** UI-ANG-42
 
 The path is the argument joined with the path below it, with `/` on every platform; `<line>` (1-based) is present only for a rule that points into a file. The message is the fixed text of the rule, given in the fact of that rule. Findings are sorted by path, then line, then rule, and one place and rule is reported once.
-The rule names are `unit-folder`, `unit-test`, `page-test`, `palette-size`, `feature-index`, `feature-layout`, `palette`, `description`, `feature-styles` and `disable-ban`.
+The rule names are `unit-folder`, `unit-test`, `page-test`, `palette-size`, `feature-index`, `feature-layout`, `palette`, `description`, `feature-styles`, `palette-styles` and `disable-ban`.
 The last stdout line is `angular-structure: OK` on exit 0 and `angular-structure: <n> findings` on exit 1; it carries no `[angular-structure/` and is not a finding.
 The `disable-ban` rule reads `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs` and `.html` files, specs and stories included; the other rules read the files named in their own facts.
 
@@ -77,4 +77,62 @@ The job is blocking and carries no `rules:` filter and no report-only mode: it r
 - **kind:** req
 - **depends:** UI-ANG-4, UI-ANG-17, UI-ANG-43, UI-ANG-49
 
-`stack/angular/index.md` has a row for `coder` and a row for `reviewer`, each naming `structure.md` as an on-demand file whose `when` names the job `angular-structure` being red. The `when` maps the rule of a finding to its section: `unit-folder`, `unit-test` and `page-test` to `structure.md#unit-folder`; `palette-size` to `structure.md#palette-size`; `palette` to `structure.md#palette`; `feature-index` and `feature-layout` to `structure.md#feature`; `description` to `structure.md#description`; `feature-styles` to `invariants.md#styles-and-behaviour`; `disable-ban` to `invariants.md#linter`. The `invariants.md` sections are read already, by the `always` rows (UI-ANG-17).
+`stack/angular/index.md` has a row for `coder` and a row for `reviewer`, each naming `structure.md` as an on-demand file whose `when` names the job `angular-structure` being red. The `when` maps the rule of a finding to its section: `unit-folder`, `unit-test` and `page-test` to `structure.md#unit-folder`; `palette-size` to `structure.md#palette-size`; `palette` to `structure.md#palette`; `feature-index` and `feature-layout` to `structure.md#feature`; `description` to `structure.md#description`; `feature-styles` and `palette-styles` to `invariants.md#styles-and-behaviour`; `disable-ban` to `invariants.md#linter`. The `invariants.md` sections are read already, by the `always` rows (UI-ANG-17).
+
+### UI-ANG-54 — `palette-styles` reports a palette component whose linked stylesheets differ from the `styles` of the elements it declares
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-47, UI-ANG-52, UI-ANG-60, UI-LNK-3, UI-PAL-9, UI-WEB-71
+
+A palette component is a component (a file with `@Component(`) that declares at least one palette element (UI-LNK-3). Its expected set is the union of the `styles` pointers (UI-PAL-9) of the specs of all the elements it declares, so a component that declares several elements links the stylesheets of all of them. Its linked set is the files named by `styleUrl` and `styleUrls` in the object passed to `@Component(`, each resolved from the component file to a repo-root-relative path (UI-ANG-60).
+Finding when the two sets differ: path and line of the `styleUrl` or `styleUrls` property, or of `@Component(` when there is none; message `linked styles differ from the spec: missing <file>[, <file>]; extra <file>[, <file>]`. Each list is sorted, and a list that is empty is left out with its label. `feature-styles` (UI-ANG-47) is not changed.
+
+### UI-ANG-55 — `palette-styles` also reports inline styles and an encapsulation other than the default in a palette component
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-52, UI-ANG-54
+
+For a palette component of UI-ANG-54, three more things count, each with the path and the line of the place:
+* a property `styles` in the object passed to `@Component(`; message `inline styles in the component metadata`;
+* an opening tag `<style` in the template of the component, outside a comment; message `<style> element in a template`;
+* a property `encapsulation` whose value is `ViewEncapsulation.None` or `ViewEncapsulation.ShadowDom`; message `encapsulation <value>`, with the value as written. The default emulated scoping, set or not, is not reported.
+
+### UI-ANG-56 — `palette-styles` reports an unreadable spec, a pointer to a missing file or outside the repository, and a `styleUrl` that is not a string literal, never passing silently
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-54, UI-ANG-57, UI-PAL-9
+
+For a palette component of UI-ANG-54, each of these is a finding with the component file as path (and the line of the property for the last two), and the set comparison of UI-ANG-54 is not made for that component:
+* the spec of a declared element cannot be read; message `spec of <ID> cannot be read: <spec path>`;
+* a `styles` pointer of a spec names no file, or resolves outside the repository root after normalizing; message `styles pointer names no file: <pointer>`;
+* a `styleUrl` or an entry of `styleUrls` is not a string literal, so its file cannot be resolved statically; message `styleUrl is not a string literal`;
+* a `styleUrl` or an entry of `styleUrls` is a string literal that contains a backslash; message `styleUrl uses \ and must use /: <value>`, with the value as written.
+
+### UI-ANG-57 — `palette-styles` reads the specs relative to the current directory, with the palette directory of `.claude/ui-linkage.json`
+- **kind:** req
+- **depends:** UI-ANG-42, UI-ANG-49, UI-ANG-54, UI-LNK-1, UI-PAL-1
+
+The repository root of the rule is the current directory of the run; the shipped job runs from the repository root (UI-ANG-49). A project whose Angular tree is below the root runs the script from the root with the source directory as the argument (for example `web/src`); the script has no `--root` option.
+The spec of the element `<ID>` is `<palette>/<ID>.json` (UI-PAL-1), where `<palette>` is the `palette` key of `.claude/ui-linkage.json` (UI-LNK-1) and is `design/palette` when the file or the key is absent. The `styleUrl` of a component is resolved from the directory of the component file.
+A `.claude/ui-linkage.json` that exists but cannot be read or parsed, or a `palette` key that is present but not a non-empty string, is a config error and never a fallback to the default: it ends the run the way a usage error does (UI-ANG-42), with exit 2 and a message on stderr that names the file and no finding on stdout.
+
+### UI-ANG-60 — `palette-styles` compares the linked files and the `styles` pointers as normalized repo-root-relative paths
+- **kind:** req
+- **depends:** UI-ANG-54, UI-ANG-56, UI-PAL-9
+
+A `styles` pointer and a `styleUrl` path are each normalized to a repo-root-relative path with `/` separators, the way `ui-linkage` normalizes a pointer (`.` and `..` segments resolved, a trailing slash stripped), so `./a.css` and `a.css` are one file. The two sets of UI-ANG-54 are compared in that form, and the message names the normalized paths.
+A `styles` pointer that resolves outside the repository root is not read: it is reported as UI-ANG-56 says for a pointer that names no file.
+A `styleUrl` path that resolves outside the repository root is not read either: it is not given the message of a pointer that names no file, and it is reported as an extra file in the message of UI-ANG-54.
+
+### UI-ANG-58 — `palette-styles` problems at one location are reported as one line, whose message lists them all
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-59
+
+Under UI-ANG-43 a place and rule is reported once, and no problem of `palette-styles` is lost by it: when several problems of UI-ANG-54 to UI-ANG-56 and UI-ANG-59 hit the same path and line (or the same path with no line), one finding line is printed, whose message is the messages of those problems joined by ` | `, in the order of those facts and within a fact in the order of its list.
+Two problems at different lines are two lines. The place and rule dedup of the other rules is unchanged.
+
+### UI-ANG-59 — `palette-styles` reports component metadata it cannot read statically: a spread, a non-literal `encapsulation` and a non-literal `templateUrl`
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-54, UI-ANG-55, UI-ANG-56
+
+For a palette component of UI-ANG-54, each of these is a finding with the path of the component file and the line of the place, never a silent pass, as for the non-literal `styleUrl` of UI-ANG-56:
+* a spread in the object passed to `@Component(`, which may carry any of the properties the rule reads; message `metadata has a spread, not statically readable`;
+* an `encapsulation` whose value is not written as `ViewEncapsulation.<name>`; message `encapsulation is not ViewEncapsulation.<name>`;
+* a `templateUrl` that is not a string literal, so its `<style>` cannot be read; message `templateUrl is not a string literal`.
