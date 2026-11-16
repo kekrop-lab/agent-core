@@ -161,13 +161,13 @@ Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `
 - **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-52
 
 `#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. Feature components carry no styles.
-A palette component links its element's stylesheets as UI-ANG-52 says.
+A palette component links its element's stylesheets with `ViewEncapsulation.None`, as UI-ANG-52 says.
 
-### UI-ANG-52 — A palette component links its element's stylesheets with emulated encapsulation and never uses `ViewEncapsulation.None`
+### UI-ANG-52 — A palette component links its element's stylesheets and sets `encapsulation: ViewEncapsulation.None` explicitly
 - **kind:** req
 - **depends:** UI-ANG-25, UI-WEB-71
 
-`#styles-and-behaviour` states: a palette component links the stylesheet or stylesheets of its element (UI-WEB-71) with emulated encapsulation, so it does not use `ViewEncapsulation.None`. A feature component still carries no styles.
+`#styles-and-behaviour` states: a palette component links exactly the stylesheet or stylesheets of its element (UI-WEB-71), writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (stack/ui-web/style.md), checked by `ui-web-stylelint`, not Angular. A feature component still carries no styles.
 
 ### UI-ANG-26 — The linter checks the layers, the entry of a feature, the wiring of adapters and the cycles; the structure checker checks the folders, the description, the feature styles, the palette styles and the disable ban; the other invariants are review judgements
 - **kind:** info

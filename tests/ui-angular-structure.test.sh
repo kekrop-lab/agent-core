@@ -394,8 +394,16 @@ GAP="../../../../design/styles/gap.css"
 pal_button() {
   printf '%s\n' "/**" " * A button." " * $1" " */" "@Component({ selector: 'ds-button', template: ''," "  $2 })" "export class Button {}" > src/ui/inputs/button/button.ts
 }
-# pal_case <metadata of the button component>: a fresh copy with two elements, their specs and their stylesheets
+# pal_case <metadata of the button component>: a fresh copy with two elements, their specs and their stylesheets.
+# The metadata gets `encapsulation: ViewEncapsulation.None` appended unless it names an `encapsulation` itself
+# (UI-ANG-52), so a case about another rule is not also a case about a missing encapsulation; pal_case_raw adds nothing.
 pal_case() {
+  case "$1" in
+    *encapsulation*) pal_case_raw "$1" ;;
+    *) pal_case_raw "$1, encapsulation: ViewEncapsulation.None" ;;
+  esac
+}
+pal_case_raw() {
   new_case
   mkdir -p design/palette design/styles
   printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
@@ -411,9 +419,9 @@ assert_eq "UI-ANG-54 palette-styles: a component linking exactly its element's s
 pal_case "styleUrls: ['$BTN']"
 run
 assert_eq "UI-ANG-54 palette-styles: the same stylesheet through styleUrls passes" "angular-structure: OK" "$OUT"
-pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
 run
-assert_eq "UI-ANG-55 palette-styles: an explicit emulated encapsulation is not reported" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-55 palette-styles: an explicit ViewEncapsulation.None with the spec's stylesheet is not reported" "angular-structure: OK" "$OUT"
 
 pal_case "styleUrls: []"
 expect_one "UI-ANG-54 palette-styles: a missing stylesheet, at the styleUrls property" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
@@ -433,17 +441,19 @@ expect_one "UI-ANG-55 palette-styles: a <style> element in an inline template" "
 pal_case "styleUrl: '$BTN', templateUrl: './button.html'"
 printf '%s\n' "<!-- <style> in a comment is none -->" "<style>a{}</style>" > src/ui/inputs/button/button.html
 expect_one "UI-ANG-55 palette-styles: a <style> element in the template file, outside a comment" "src/ui/inputs/button/button.html:2" palette-styles "<style> element in a template"
-pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-55 palette-styles: encapsulation None" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation ViewEncapsulation.None"
+pal_case_raw "styleUrl: '$BTN'"
+expect_one "UI-ANG-55 palette-styles: no encapsulation, at the @Component line" "src/ui/inputs/button/button.ts:5" palette-styles "encapsulation is not ViewEncapsulation.None"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated"
+expect_one "UI-ANG-55 palette-styles: encapsulation Emulated, at the encapsulation line" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.None"
 pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.ShadowDom"
-expect_one "UI-ANG-55 palette-styles: encapsulation ShadowDom" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation ViewEncapsulation.ShadowDom"
+expect_one "UI-ANG-55 palette-styles: encapsulation ShadowDom, at the encapsulation line" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.None"
 
 # a component declaring several elements links the union of their stylesheets
 pal_case "styleUrls: ['$BTN', '$GAP']"
-pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN', '$GAP']"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN', '$GAP'], encapsulation: ViewEncapsulation.None"
 run
 assert_eq "UI-ANG-54 palette-styles: two declared elements, the union linked, passes" "angular-structure: OK" "$OUT"
-pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN']"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN'], encapsulation: ViewEncapsulation.None"
 expect_one "UI-ANG-54 palette-styles: two declared elements, one stylesheet of the union missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/gap.css"
 
 # error paths: a finding with the component file, and no comparison
@@ -466,7 +476,7 @@ pal_case "styleUrls: STYLES"
 expect_one "UI-ANG-56 palette-styles: styleUrls that is no array" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
 pal_case "styleUrl: '$BTN'"
 rm design/palette/DS-GAP.json
-pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrl: '$BTN'"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
 expect_one "UI-ANG-56 palette-styles: the unreadable spec of one of two elements is named" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-GAP cannot be read: design/palette/DS-GAP.json"
 
 # the spec directory is the palette key of the linkage config
@@ -489,8 +499,11 @@ assert_eq "UI-ANG-54 palette-styles: a component with no declaration in a commen
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<style>a{}</style>', styles: ['a{}'] })" "export class Row {}" > src/features/orders/components/row/row.ts
 expect_one "UI-ANG-43 feature-styles: a styles property and a <style> element on one line are one finding" "src/features/orders/components/row/row.ts:2" feature-styles "styles in the component metadata"
-pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None, styles: ['a{}'], template: '<style></style>'"
-expect_one "UI-ANG-58 palette-styles: several problems on one line are one finding, in the order of the facts" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation ViewEncapsulation.None"
+pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated, styles: ['a{}'], template: '<style></style>'"
+expect_one "UI-ANG-58 palette-styles: several problems on one line are one finding, in the order of the facts" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
+pal_case_raw "styleUrl: '$BTN', styles: ['a{}'], template: '<style></style>'"
+printf '%s\n' "/**" " * A button." " * implements DS-BUTTON@1" " */" "@Component({ selector: 'ds-button', template: '<style></style>', styleUrl: '$BTN', styles: ['a{}'] })" "export class Button {}" > src/ui/inputs/button/button.ts
+expect_one "UI-ANG-58 palette-styles: inline styles and a missing encapsulation at one line are one merged line" "src/ui/inputs/button/button.ts:5" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
 pal_case "styleUrl: '$BTN'"
 printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/gone.css", "design/styles/also-gone.css"] }' > design/palette/DS-BUTTON.json
 expect_one "UI-ANG-58 palette-styles: two problems at a path with no line are one finding" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css | styles pointer names no file: design/styles/also-gone.css"

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.33.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
 /*
  * deep-equal — the single deep-value-equality check bootstrap.sh's own
  * wire_settings_json() and wire_mcp_json() both need to decide whether a

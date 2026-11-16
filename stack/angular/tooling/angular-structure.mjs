@@ -651,6 +651,7 @@ function check(root) {
       const linked = new Set();
       let urlLine = lineAt(s.starts, m.index);
       let seenUrl = false;
+      let seenEncapsulation = false;
       for (const p of metadataSpreads(s, m.index)) {
         problem(rel, lineAt(s.starts, p), 4.0, 'metadata has a spread, not statically readable');
       }
@@ -670,9 +671,10 @@ function check(root) {
           }
           for (const v of r.values) linked.add(toRepoPath(v));
         } else if (key === 'encapsulation') {
+          seenEncapsulation = true;
           const v = /^[^:]*:\s*ViewEncapsulation\s*\.\s*([\w$]+)(?![\w$])/.exec(s.blank.slice(p, p + 120));
           if (v === null) problem(rel, line, 4.1, 'encapsulation is not ViewEncapsulation.<name>');
-          else if (v[1] === 'None' || v[1] === 'ShadowDom') problem(rel, line, 2.2, `encapsulation ViewEncapsulation.${v[1]}`);
+          else if (v[1] !== 'None') problem(rel, line, 2.2, 'encapsulation is not ViewEncapsulation.None');
         } else {
           // templateUrl: the template file is a template of the component too
           const at = valueStart(s.blank, p);
@@ -691,6 +693,8 @@ function check(root) {
           }
         }
       }
+      // an absent `encapsulation` is a finding too: Angular's default (Emulated) rewrites the element stylesheet
+      if (!seenEncapsulation) problem(rel, lineAt(s.starts, m.index), 2.2, 'encapsulation is not ViewEncapsulation.None');
       compare.push({ linked, urlLine });
     }
     for (const m of s.blank.matchAll(/<style(?=[\s>/]|$)/gi)) {

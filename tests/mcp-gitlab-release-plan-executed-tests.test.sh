@@ -4,6 +4,9 @@
 #   MCP-PLAN-11 — the executed-tests step compares the release branch pipeline with the previous release's
 #   MCP-PLAN-12 — the executed-tests step state follows the two counts
 #   MCP-PLAN-13 — an executed-tests drop stays manual until the user explicitly accepts the reason
+#   MCP-PLAN-18 — each side follows the verified-tree evidence pipeline, never summing
+#   MCP-PLAN-19 — the evidence line states the counted pipeline, followed-from/to ids and the counting basis
+#   MCP-PLAN-20 — failure paths of the verified-tree follow (manual / not-applicable)
 # ---------------------------------------------------------------------------
 # Oracle for the `executed-tests` step of release_plan (Task #822, child of
 # Issue #821): tools/lib/release-plan-checks.cjs's BUILTIN_CHECKS
@@ -47,6 +50,10 @@
 #      by ref and does not fall back to pending.
 #   8. the step sits directly after expensive-tier; a project may record it
 #      as not applicable (no report is read); every request is a GET.
+#   9. verified-tree evidence (MCP-PLAN-11, MCP-PLAN-12): a side whose probe verdict is verified with a matching nonce counts
+#      the evidence pipeline (never summed); no probe, a not-verified verdict or a nonce mismatch counts the selected one;
+#      an unreadable verdict or a non-numeric evidence id is manual; an evidence report absent or 0 is not-applicable naming
+#      both ids; the evidence line states the counting basis and the followed-from/to ids.
 #
 # Usage: sh tests/mcp-gitlab-release-plan-executed-tests.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
@@ -115,6 +122,8 @@ function emptyWorld() {
     reports: {}, // pipeline id -> { status, body }
     mrs: [],
     failTags: false,
+    jobs: {}, // pipeline id -> [{ id, name, status }]
+    artifacts: {}, // job id -> { status, text }
   };
 }
 let world = emptyWorld();
@@ -198,6 +207,14 @@ const server = http.createServer((req, res) => {
       const r = world.reports[m[1]];
       if (!r) return json(404, { message: '404 Not found' });
       return json(r.status, r.body);
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/pipelines\/(\d+)\/jobs$/))) return list(world.jobs[m[1]] || []);
+    if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/jobs\/(\d+)\/artifacts\/verified-tree\.env$/))) {
+      const a = world.artifacts[m[1]];
+      if (!a) return json(404, { message: '404 Not Found' });
+      if (a.status !== 200) return json(a.status, { message: String(a.status) });
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+      return res.end(a.text);
     }
     if (req.method === 'GET' && p === base + '/merge_requests') {
       return list(world.mrs.filter((x) => (!q.source_branch || x.source_branch === q.source_branch) && (!q.state || q.state === 'all' || x.state === q.state)).sort((a, b) => b.iid - a.iid));
@@ -449,6 +466,158 @@ async function main() {
   assertEq('c7-never-cut-pending', s.state, 'pending');
 
   // =====================================================================
+  // Case 9: verified-tree evidence (Task #1096). A pipeline whose heavy jobs were short-circuited by a verified
+  // verdict uploaded no JUnit reports; the side counts the evidence pipeline the probe's artifact names.
+  // =====================================================================
+  // The probe job of pipeline `selected` and its verdict artifact (the plain file verified-tree.env).
+  function probe(selected, text, status) {
+    world.jobs[selected] = [{ id: selected * 10, name: 'java-verified-tree-probe', status: 'success' }];
+    world.artifacts[selected * 10] = status && status !== 200 ? { status, text: '' } : { status: 200, text };
+  }
+  const verified = (nonce, evidence) => 'VERIFIED_TREE_VERDICT=verified\nVERIFIED_TREE_EVIDENCE_PIPELINE=' + evidence + '\nVERIFIED_TREE_NONCE=' + nonce + '\nVERIFIED_TREE_JOBS_VERIFIED=a,b\n';
+
+  // (a) the #1094 shape: the release MR pipeline #300 ran almost nothing (40) because the heavy jobs were skipped,
+  // the push pipeline #290 for the same commit ran everything (150), the baseline has 100: done, not a drop.
+  releaseWorld(40, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 150);
+  probe(300, verified(300, 290));
+  s = await exec();
+  assertEq('c9a-verified-evidence-done', s.state, 'done');
+  assertTrue('c9a-verified-uses-evidence-count', /150 test\(s\) in pipeline #290/.test(s.evidence) && /against 100 in pipeline #200/.test(s.evidence), s.evidence);
+
+  // The baseline side follows the same rule: its selected pipeline #200 was short-circuited too.
+  releaseWorld(150, 20);
+  world.pipelines.push(pipeline(190, 'success', PREV_BRANCH, SHA2));
+  report(190, 140);
+  probe(200, verified(200, 190));
+  s = await exec();
+  assertEq('c9a-baseline-follows-evidence', s.state, 'done');
+  assertTrue('c9a-baseline-evidence-count', /against 140 in pipeline #190/.test(s.evidence), s.evidence);
+
+  // The evidence pipeline replaces the selected one, never adds to it: 40 + 150 would be 190 (done); 150 vs 160 is a drop.
+  releaseWorld(40, 160);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 150);
+  probe(300, verified(300, 290));
+  s = await exec();
+  assertEq('c9a-no-summing', s.state, 'manual');
+
+  // (b) no probe job: the selected pipeline is counted, as before.
+  releaseWorld(40, 100);
+  world.jobs[300] = [{ id: 3001, name: 'unit-tests', status: 'success' }];
+  s = await exec();
+  assertEq('c9b-no-probe-unchanged', s.state, 'manual');
+  assertTrue('c9b-no-probe-counts-selected', /40 test\(s\) in pipeline #300/.test(s.evidence) && !/followed/.test(s.evidence), s.evidence);
+
+  // (c) verdict not verified: the heavy jobs ran in full, the selected pipeline is counted.
+  releaseWorld(150, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 5);
+  probe(300, 'VERIFIED_TREE_VERDICT=not-verified\nVERIFIED_TREE_REASON=push pipeline still running\n');
+  s = await exec();
+  assertEq('c9c-not-verified-done', s.state, 'done');
+  assertTrue('c9c-not-verified-counts-selected', /150 test\(s\) in pipeline #300/.test(s.evidence) && !/followed/.test(s.evidence), s.evidence);
+
+  // The same with a matching nonce and a numeric evidence id: only the verdict itself keeps the selected pipeline counted.
+  releaseWorld(150, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 5);
+  probe(300, 'VERIFIED_TREE_VERDICT=not-verified\nVERIFIED_TREE_EVIDENCE_PIPELINE=290\nVERIFIED_TREE_NONCE=300\n');
+  s = await exec();
+  assertEq('c9c-not-verified-full-fixture-done', s.state, 'done');
+  assertTrue('c9c-not-verified-full-fixture-counts-selected', /150 test\(s\) in pipeline #300/.test(s.evidence) && !/followed/.test(s.evidence), s.evidence);
+
+  // (d) nonce of another pipeline: not this pipeline's verdict, the selected pipeline is counted.
+  releaseWorld(150, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 5);
+  probe(300, verified(299, 290));
+  s = await exec();
+  assertEq('c9d-nonce-mismatch-done', s.state, 'done');
+  assertTrue('c9d-nonce-mismatch-counts-selected', /150 test\(s\) in pipeline #300/.test(s.evidence) && !/followed/.test(s.evidence), s.evidence);
+
+  // (e) unreadable or unparsable verdict, or a non-numeric evidence id: manual with the error, never a silent fall-back.
+  releaseWorld(40, 100);
+  probe(300, '', 404);
+  s = await exec();
+  assertEq('c9e-artifact-404-manual', s.state, 'manual');
+  assertTrue('c9e-artifact-404-evidence', /verified-tree\.env/.test(s.evidence) && /#300/.test(s.evidence), s.evidence);
+
+  releaseWorld(40, 100);
+  probe(300, '', 500);
+  s = await exec();
+  assertEq('c9e-artifact-500-manual', s.state, 'manual');
+
+  releaseWorld(40, 100);
+  probe(300, 'this is not a verdict file\n');
+  s = await exec();
+  assertEq('c9e-unparsable-manual', s.state, 'manual');
+  assertTrue('c9e-unparsable-evidence', /VERIFIED_TREE_VERDICT/.test(s.evidence), s.evidence);
+
+  releaseWorld(40, 100);
+  probe(300, verified(300, 'abc'));
+  s = await exec();
+  assertEq('c9e-evidence-not-numeric-manual', s.state, 'manual');
+  assertTrue('c9e-evidence-not-numeric-evidence', /not a numeric pipeline id/.test(s.evidence), s.evidence);
+
+  // A verified verdict with no evidence id at all is the same failure; a partly numeric id is not numeric either.
+  releaseWorld(40, 100);
+  probe(300, 'VERIFIED_TREE_VERDICT=verified\nVERIFIED_TREE_NONCE=300\n');
+  s = await exec();
+  assertEq('c9e-evidence-missing-manual', s.state, 'manual');
+  releaseWorld(40, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 150);
+  probe(300, verified(300, '290x'));
+  s = await exec();
+  assertEq('c9e-evidence-partly-numeric-manual', s.state, 'manual');
+  assertTrue('c9e-evidence-partly-numeric-evidence', /not a numeric pipeline id/.test(s.evidence), s.evidence);
+
+  // The baseline's unreadable verdict is equally a read failure.
+  releaseWorld(150, 20);
+  probe(200, '', 404);
+  s = await exec();
+  assertEq('c9e-baseline-artifact-manual', s.state, 'manual');
+  assertTrue('c9e-baseline-artifact-side', /baseline side/.test(s.evidence), s.evidence);
+
+  // (f) the evidence pipeline has no report (404) or counts 0: not-applicable naming the side and both ids.
+  releaseWorld(40, 100);
+  probe(300, verified(300, 290)); // no report for #290: the host answers 404
+  s = await exec();
+  assertEq('c9f-evidence-404-not-applicable', s.state, 'not-applicable');
+  assertTrue('c9f-evidence-404-names', /release branch side/.test(s.evidence) && /#300/.test(s.evidence) && /#290/.test(s.evidence), s.evidence);
+
+  releaseWorld(40, 100);
+  report(290, 0);
+  probe(300, verified(300, 290));
+  s = await exec();
+  assertEq('c9f-evidence-zero-not-applicable', s.state, 'not-applicable');
+  assertTrue('c9f-evidence-zero-names', /#300/.test(s.evidence) && /#290/.test(s.evidence) && /0 tests/.test(s.evidence), s.evidence);
+
+  releaseWorld(150, 20);
+  probe(200, verified(200, 190));
+  s = await exec();
+  assertEq('c9f-baseline-evidence-404', s.state, 'not-applicable');
+  assertTrue('c9f-baseline-evidence-names', /baseline side/.test(s.evidence) && /#200/.test(s.evidence) && /#190/.test(s.evidence), s.evidence);
+
+  // (g) the evidence line states the counting basis, and the followed-from/to ids when a side was redirected.
+  releaseWorld(40, 100);
+  world.pipelines.push(pipeline(290, 'success', BRANCH, HEAD));
+  report(290, 150);
+  probe(300, verified(300, 290));
+  s = await exec();
+  assertTrue('c9g-followed-ids', /followed verified-tree evidence from #300 to #290/.test(s.evidence), s.evidence);
+  assertTrue('c9g-basis', /test_report_summary/.test(s.evidence) && /total\.count/.test(s.evidence) && /JUnit test case/.test(s.evidence) && /passed, failed, skipped and errored/.test(s.evidence) && /Tests run/.test(s.evidence), s.evidence);
+  releaseWorld(150, 100); // no redirect: the basis is still stated, no followed note
+  s = await exec();
+  assertTrue('c9g-basis-without-follow', /total\.count/.test(s.evidence) && !/followed/.test(s.evidence), s.evidence);
+  // A drop states the basis too.
+  releaseWorld(90, 100);
+  s = await exec();
+  assertTrue('c9g-drop-basis', s.state === 'manual' && /total\.count/.test(s.evidence) && /Tests run/.test(s.evidence), s.evidence);
+
+  // =====================================================================
   // Case 8: placement, a project's own not-applicable record, GET-only.
   // =====================================================================
   releaseWorld(150, 100);
@@ -476,7 +645,7 @@ async function main() {
   caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-release-plan-executed-tests.test.sh cases passed (executed-tests: pending while expensive-tier is not green, ' +
-      'each not-measurable cause with its side, a failed read as manual, equal/greater done with both counts and ids, a drop manual until confirmed ' +
+      'each not-measurable cause with its side, a failed read as manual, equal/greater done with both counts and ids, the verified-tree evidence pipeline followed on either side (never summed),  a drop manual until confirmed ' +
       'with no textual declaration, semver order of the previous tag, post-merge with the branch deleted, placement after expensive-tier, GET-only)\n',
   );
 }

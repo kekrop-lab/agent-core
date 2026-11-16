@@ -51,7 +51,7 @@ Ten invariants, each one section with its own anchor:
 | `no-literal-text` | translation keys only; the error shown is chosen by a machine-readable code |
 | `hide-not-deny` | data a user must not see is never sent to that user's client |
 | `heavy-islands` | canvas, WebGL, voice: `core` code behind a thin Angular wrapper |
-| `styles-and-behaviour` | styles are the Designer's, behaviour the Coder's; a palette component links its element's stylesheets with emulated encapsulation; a feature component carries no styles |
+| `styles-and-behaviour` | styles are the Designer's, behaviour the Coder's; a palette component links its element's stylesheets and sets `encapsulation: ViewEncapsulation.None` explicitly; a feature component carries no styles |
 | `linter` | the boundaries config the layer ships, and what it checks |
 
 ## Tool versions
@@ -128,7 +128,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `palette` | a folder directly in a `src/ui/<group>/`, other than `_support/`, holds no component file |
 | `description` | an exported component class is not preceded by a non-empty `/** */` comment |
 | `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element |
-| `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (compared as normalized repo-root-relative paths; spec directory: `palette` of `.claude/ui-linkage.json`, default `design/palette`; repository root: the current directory), or has a `styles` property, a `<style>` element or an encapsulation of `None` or `ShadowDom`; an unreadable spec, a `styles` pointer to no file or outside the repository, a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
+| `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (compared as normalized repo-root-relative paths; spec directory: `palette` of `.claude/ui-linkage.json`, default `design/palette`; repository root: the current directory), or has a `styles` property, a `<style>` element, or no `encapsulation` or one other than `ViewEncapsulation.None`; an unreadable spec, a `styles` pointer to no file or outside the repository, a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
 
 The checker checks no literal user-visible text: that stays with `ui-locale-check`.

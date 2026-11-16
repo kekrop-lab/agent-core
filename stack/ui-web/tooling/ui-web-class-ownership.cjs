@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ui-web-class-ownership.cjs — an element stylesheet never targets a class owned by another element
-// (facts UI-WEB-74..82; the static enforcement of UI-WEB-70).
+// (facts UI-WEB-74..88; the static enforcement of UI-WEB-70).
 //
 //   node ui-web-class-ownership.cjs [--root <dir>]
 //
@@ -13,10 +13,17 @@
 // no element are not findings (UI-WEB-76). Not checked (UI-WEB-78): the generated `*.inline.css` copies, the
 // stylesheets of the `tokens` and `globalBase` lists of `.claude/ui-affected.json`, the `tokens.css` of the
 // style directory, and a `styles` pointer that is not a `.css` file (the platform's business, UI-PAL-9).
-// Not caught (UI-WEB-81): a selector by tag name or attribute, a class that appears in no sample.
+// Not caught (UI-WEB-81): a selector by tag name or attribute, a class that appears in no sample, the names
+// that stay global by nature (@keyframes, @font-face).
+//
+// Scope rule (UI-WEB-83..86): every element stylesheet holds all its style rules inside exactly one top-level
+// `@scope ([data-ds="<ID>"]) to ([data-ds]) { ... }` block. Outside it only @keyframes, @font-face and
+// @property are allowed (UI-WEB-84). Findings (UI-WEB-85, UI-WEB-86): no block, more than one top-level block,
+// a nested @scope, a root other than the element's own, a missing or different limit, a rule outside the block.
 //
 // Findings, one per line on stdout, sorted:
 //   OWNERSHIP <stylesheet> <ID>: selector "<selector>" uses class ".<name>" owned by <ID>[, <ID>]
+//   SCOPE <stylesheet> <ID>: <what is wrong>[ (line N)]   the scope rule (UI-WEB-85, UI-WEB-86)
 //   UNPARSEABLE <file>: <reason>        a stylesheet or sample the parser rejects (UI-WEB-80)
 //   MALFORMED <spec>: <reason>          a spec the palette reader rejects, a pointer to a missing file included
 // Exit: 0 clean; 1 findings; 2 usage error or bad config. The parsers are dependency-free on purpose: the
@@ -214,15 +221,29 @@ function quotedAfter(css, from) {
   return re.test(css);
 }
 
-function rulePreludes(css) {
+// Scans a stylesheet once. Returns `found` ([{selector, classes}] for every rule prelude, at any depth) and
+// `blocks` ([{prelude, depth, line}] for every block-opening prelude; depth 0 is the top level).
+function scanCss(css) {
   const found = [];
+  const blocks = [];
   let buf = '';
+  let bufFrom = -1; // the offset of the first significant character of the current prelude (for its line)
   let depthBlocks = 0;
   let parens = 0;
   let i = 0;
   const flush = (opensBlock) => {
     const prelude = buf.trim();
+    const from = bufFrom;
     buf = '';
+    bufFrom = -1;
+    // A block-opening prelude at any depth, and a top-level statement at-rule (`@import ...;`, `@layer a;`): the
+    // latter is no block but is judged by the same "outside the block" rule (UI-WEB-84).
+    const statement = !opensBlock && depthBlocks === 0 && prelude.startsWith('@');
+    if ((opensBlock || statement) && prelude !== '') {
+      let line = 1;
+      for (let k = 0; k < from; k++) if (css.charCodeAt(k) === 10) line++;
+      blocks.push({ prelude: prelude.replace(/\s+/g, ' '), depth: depthBlocks, line, statement });
+    }
     // The prelude of an at-rule is no selector, except `@scope (<root>) to (<limit>)`, which holds two.
     if (!opensBlock || prelude === '') return;
     const body = /^@scope\b/i.test(prelude) ? prelude.replace(/^@scope\b/i, '') : (prelude.startsWith('@') ? '' : prelude);
@@ -233,6 +254,7 @@ function rulePreludes(css) {
   };
   while (i < css.length) {
     const c = css[i];
+    if (bufFrom < 0 && !/[\s{};]/.test(c) && !(c === '/' && css[i + 1] === '*')) bufFrom = i;
     if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       if (close < 0) throw new ParseError('a comment is not closed');
@@ -284,7 +306,85 @@ function rulePreludes(css) {
   }
   if (parens !== 0) throw new ParseError('a parenthesis is not closed');
   if (depthBlocks !== 0) throw new ParseError('a block is not closed');
-  return found;
+  return { found, blocks };
+}
+
+const rulePreludes = (css) => scanCss(css).found;
+
+// ---------------------------------------------------------------------------
+// The scope rule (UI-WEB-83..86)
+// ---------------------------------------------------------------------------
+
+// The parenthesis group that starts at `from` (text[from] === '('): {inner, end} or null when it is not closed.
+// Strings and nested parentheses are skipped.
+function readGroup(text, from) {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < text.length && text[i] !== c) i += text[i] === '\\' ? 2 : 1;
+    } else if (c === '\\') {
+      i++;
+    } else if (c === '(') {
+      depth++;
+    } else if (c === ')' && --depth === 0) {
+      return { inner: text.slice(from + 1, i).trim(), end: i + 1 };
+    }
+  }
+  return null;
+}
+
+// Splits the prelude of an @scope rule into {root, limit, rest}: root and limit are the texts inside their
+// parentheses, or null when absent; `rest` is whatever `@scope (<root>) to (<limit>)` does not account for.
+function parseScopePrelude(prelude) {
+  let text = prelude.replace(/^@scope\b/i, '').trim();
+  const out = { root: null, limit: null, rest: '' };
+  if (text.startsWith('(')) {
+    const g = readGroup(text, 0);
+    if (g === null) { out.rest = text; return out; }
+    out.root = g.inner;
+    text = text.slice(g.end).trim();
+  }
+  const to = /^to\s*(?=\()/i.exec(text);
+  if (to !== null) {
+    const g = readGroup(text, to[0].length);
+    if (g === null) { out.rest = text; return out; }
+    out.limit = g.inner;
+    text = text.slice(g.end).trim();
+  }
+  out.rest = text;
+  return out;
+}
+
+// Outside the @scope block only at-rules without selectors are allowed (UI-WEB-84).
+const ALLOWED_OUTSIDE = /^@(?:-[a-z]+-)?(?:keyframes|font-face|property)\b/i;
+
+// The problems (texts after the "SCOPE <stylesheet> <ID>: " prefix) of one stylesheet's blocks (UI-WEB-85, UI-WEB-86).
+function scopeProblems(blocks, id) {
+  const problems = [];
+  const isScope = (b) => /^@scope\b/i.test(b.prelude);
+  const at = (b) => ` (line ${b.line})`;
+  const tops = blocks.filter((b) => b.depth === 0 && isScope(b) && !b.statement);
+  if (tops.length === 0) problems.push(`no top-level @scope block, expected @scope ([data-ds="${id}"]) to ([data-ds])`);
+  for (const b of tops.slice(1)) problems.push(`more than one top-level @scope block: "${b.prelude}"${at(b)}`);
+  for (const b of blocks) {
+    if (b.depth > 0) {
+      if (isScope(b)) problems.push(`nested @scope: "${b.prelude}"${at(b)}`);
+    } else if (b.statement || !isScope(b)) {
+      if (!b.prelude.startsWith('@')) problems.push(`style rule outside the @scope block: "${b.prelude}"${at(b)}`);
+      else if (!ALLOWED_OUTSIDE.test(b.prelude)) problems.push(`at-rule outside the @scope block (only @keyframes, @font-face and @property may stand there):"${b.prelude}"${at(b)}`);
+    }
+  }
+  for (const b of blocks.filter((x) => isScope(x) && !x.statement)) {
+    const p = parseScopePrelude(b.prelude);
+    if (p.root === null) problems.push(`scope root is missing, expected ([data-ds="${id}"]): "${b.prelude}"${at(b)}`);
+    else if (p.root !== `[data-ds="${id}"]`) problems.push(`scope root "(${p.root})" is not ([data-ds="${id}"]): "${b.prelude}"${at(b)}`);
+    if (p.limit === null) problems.push(`scope limit is missing, expected to ([data-ds]): "${b.prelude}"${at(b)}`);
+    else if (p.limit !== '[data-ds]') problems.push(`scope limit "to (${p.limit})" is not to ([data-ds]): "${b.prelude}"${at(b)}`);
+    if (p.rest !== '') problems.push(`unexpected text "${p.rest}" in the scope prelude: "${b.prelude}"${at(b)}`);
+  }
+  return problems;
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +432,9 @@ function check(root) {
       sheets++;
       let preludes;
       try {
-        preludes = rulePreludes(readText(root, rel));
+        const scan = scanCss(readText(root, rel));
+        preludes = scan.found;
+        for (const p of scopeProblems(scan.blocks, id)) findings.push(`SCOPE ${rel} ${id}: ${p}`);
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         findings.push(`UNPARSEABLE ${rel}: ${e.message}`);
@@ -389,4 +491,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { check, run, ownedClasses, rulePreludes, classesOf, ParseError };
+module.exports = { check, run, ownedClasses, rulePreludes, scanCss, scopeProblems, classesOf, ParseError };

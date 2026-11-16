@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.33.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/context.cjs — small shared helper the branches/tags/pipelines/
  * milestones/label-events tool modules (#257, child of the mcp-gitlab

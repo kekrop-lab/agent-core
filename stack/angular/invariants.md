@@ -46,7 +46,7 @@ Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin A
 <!-- id: styles-and-behaviour -->
 ## Styles and behaviour
 
-Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls` with emulated encapsulation, so it never uses `ViewEncapsulation.None`, and writes no CSS of its own. Feature components carry no styles.
+Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls`, writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (`stack/ui-web/style.md`), checked by `ui-web-stylelint`, not Angular. Feature components carry no styles.
 
 <!-- id: linter -->
 ## The linter

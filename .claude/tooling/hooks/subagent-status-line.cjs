@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.33.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
 /*
  * subagentStatusLine renderer (Claude Code >= 2.1.205) — a per-task command
  * that overrides the default subagent panel row with the task label, the

@@ -86,14 +86,14 @@ The job is blocking and carries no `rules:` filter and no report-only mode: it r
 A palette component is a component (a file with `@Component(`) that declares at least one palette element (UI-LNK-3). Its expected set is the union of the `styles` pointers (UI-PAL-9) of the specs of all the elements it declares, so a component that declares several elements links the stylesheets of all of them. Its linked set is the files named by `styleUrl` and `styleUrls` in the object passed to `@Component(`, each resolved from the component file to a repo-root-relative path (UI-ANG-60).
 Finding when the two sets differ: path and line of the `styleUrl` or `styleUrls` property, or of `@Component(` when there is none; message `linked styles differ from the spec: missing <file>[, <file>]; extra <file>[, <file>]`. Each list is sorted, and a list that is empty is left out with its label. `feature-styles` (UI-ANG-47) is not changed.
 
-### UI-ANG-55 — `palette-styles` also reports inline styles and an encapsulation other than the default in a palette component
+### UI-ANG-55 — `palette-styles` also reports inline styles and a missing or other-than-`None` encapsulation in a palette component
 - **kind:** req
 - **depends:** UI-ANG-43, UI-ANG-52, UI-ANG-54
 
 For a palette component of UI-ANG-54, three more things count, each with the path and the line of the place:
 * a property `styles` in the object passed to `@Component(`; message `inline styles in the component metadata`;
 * an opening tag `<style` in the template of the component, outside a comment; message `<style> element in a template`;
-* a property `encapsulation` whose value is `ViewEncapsulation.None` or `ViewEncapsulation.ShadowDom`; message `encapsulation <value>`, with the value as written. The default emulated scoping, set or not, is not reported.
+* no property `encapsulation` in the object passed to `@Component(`, or one whose value is not `ViewEncapsulation.None` (`ViewEncapsulation.Emulated`, `ViewEncapsulation.ShadowDom`); place: the line of `encapsulation`, or of `@Component(` when it is absent; message `encapsulation is not ViewEncapsulation.None`. `ViewEncapsulation.None` is not reported (UI-ANG-52).
 
 ### UI-ANG-56 — `palette-styles` reports an unreadable spec, a pointer to a missing file or outside the repository, and a `styleUrl` that is not a string literal, never passing silently
 - **kind:** req

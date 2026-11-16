@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.33.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-finalize.cjs — `report_finalize`: fills a Task's open report
  * with the mined fields, records the adoption-entry and follow-ups answers,

@@ -25,6 +25,12 @@ It considers the release branch's branch pipelines plus the release MR's pipelin
 
 The current side is the pipeline `expensive-tier` reads (the newest pipeline for the head commit of the release branch), read only once it is `success`; its count is `total.count` of `GET .../pipelines/:id/test_report_summary`. The baseline side is the latest `success` pipeline listed with `ref=chore/release-vA.B.C`, where `vA.B.C` is the highest `vA.B.C` tag strictly below the released version in semver order (not string order). After the release MR merged and the branch was deleted, the step reads the same pipelines by ref and does not become `pending` for that reason alone.
 
+### MCP-PLAN-18 — Each side of the `executed-tests` step follows the verified-tree evidence pipeline instead of a short-circuited selected pipeline
+- **kind:** req
+- **depends:** MCP-PLAN-11, VEN-VTP-1, VEN-VTP-4, VEN-VTP-5, VEN-VTP-6
+
+Each side then follows the verified-tree evidence. When the selected pipeline carries a verified-tree probe job (VEN-VTP-1, VEN-VTP-6; the shipped job is `java-verified-tree-probe`, its artifact `verified-tree.env`, VEN-VTP-4) and that artifact holds `VERIFIED_TREE_VERDICT=verified` and a `VERIFIED_TREE_NONCE` equal to the selected pipeline's id, the side's count is `total.count` of the test report summary of the pipeline named by `VERIFIED_TREE_EVIDENCE_PIPELINE`, not of the selected one. The decision is read from the probe's verdict artifact, never from the heavy jobs' logs. With no probe job, a verdict other than `verified`, or a nonce that does not match the selected pipeline (the heavy jobs then ran in full, VEN-VTP-5), the selected pipeline itself is counted. The count is from one pipeline per side: the evidence pipeline replaces the selected one and is never added to it.
+
 ### MCP-PLAN-12 — The `executed-tests` step state follows the two counts, and a drop is closed only by the user's explicit acceptance
 - **kind:** req
 - **depends:** MCP-PLAN-2, MCP-PLAN-11
@@ -34,6 +40,19 @@ The current side is the pipeline `expensive-tier` reads (the newest pipeline for
 - `manual`: any other read failure, with the error as evidence.
 - `done`: the current count is greater than or equal to the baseline; the evidence states both counts and both pipeline ids.
 A project may still record the step under `releasePlan.notApplicable`.
+
+### MCP-PLAN-19 — The `executed-tests` evidence names, per side, the pipeline counted, the followed-from/to ids and the counting basis
+- **kind:** req
+- **depends:** MCP-PLAN-12, MCP-PLAN-18
+
+The `done` evidence and the drop evidence state, per side, the pipeline actually counted; when it differs from the selected one, `followed verified-tree evidence from #<selected> to #<counted>`; and the counting basis: GitLab `test_report_summary` `total.count`, i.e. every JUnit test case uploaded by the pipeline's jobs (passed, failed, skipped and errored), which is not the sum of Maven's console `Tests run` lines.
+
+### MCP-PLAN-20 — A failure while following the verified-tree evidence is `manual` or `not-applicable`, never a silent fall-back to the selected pipeline
+- **kind:** req
+- **depends:** MCP-PLAN-12, MCP-PLAN-18
+
+- `not-applicable` also covers an evidence pipeline whose report is absent, answers 404 or counts 0; the evidence names that side, the selected pipeline and the evidence pipeline.
+- `manual` also covers a probe job whose `verified-tree.env` cannot be read or parsed, and a verified verdict whose `VERIFIED_TREE_EVIDENCE_PIPELINE` is not numeric, with the error as evidence; the step never falls back silently to the short-circuited selected pipeline's count.
 
 ### MCP-PLAN-13 — An `executed-tests` drop stays `manual` until the user explicitly accepts the reason
 - **kind:** req

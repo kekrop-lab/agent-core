@@ -37,13 +37,13 @@ The styles of a palette element live in a stylesheet of its own in the style lay
 - **kind:** req
 - **depends:** UI-WEB-69
 
-An element stylesheet styles only the markup under the root of its own element: the `data-ds` root and what the template of that element renders. It never reaches into the markup of another element.
+An element stylesheet styles only the markup under the root of its own element: the `data-ds` root, what the template of that element renders, and content projected into it (for example `.panel-body p`), all of it being under its root. The root (its `data-ds` and root classes) may sit on the host element of the component (`host: { 'data-ds': '<ID>', class }`). It never reaches into the markup of another element. The boundary is the `@scope` block of the element stylesheet (stack/ui-web/style.md).
 
-### UI-WEB-71 — The implementing component links exactly its element's stylesheets with the framework's default scoping and writes no CSS of its own
+### UI-WEB-71 — The implementing component links exactly its element's stylesheets with the style scoping the platform layer prescribes and writes no CSS of its own
 - **kind:** req
 - **depends:** UI-WEB-69, UI-WEB-4
 
-The component that implements a palette element links exactly the stylesheet or stylesheets its element spec names, through `styleUrl` or `styleUrls`, with the framework's default style scoping. It writes no CSS of its own, so the Designer remains the only author of CSS. The styles of the element travel with the component.
+The component that implements a palette element links exactly the stylesheet or stylesheets its element spec names, through `styleUrl` or `styleUrls`, with the style scoping the platform layer prescribes (Angular: `ViewEncapsulation.None`). It writes no CSS of its own, so the Designer remains the only author of CSS. The styles of the element travel with the component.
 
 ### UI-WEB-72 — A mockup and a sample link the `.inline.css` copies of the element stylesheets, generated from the files the components link
 - **kind:** req

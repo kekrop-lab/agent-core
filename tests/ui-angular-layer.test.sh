@@ -186,8 +186,9 @@ assert_has "UI-ANG-23 B10.7 hiding is not denying" "$(section_body hide-not-deny
 assert_has "UI-ANG-24 B10.8 heavy islands" "$(section_body heavy-islands)" 'Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.'
 assert_has "UI-ANG-25 B10.9 styles and behaviour" "$(section_body styles-and-behaviour)" "Styles are the Designer's, behaviour the Coder's."
 assert_has "UI-ANG-25 B10.9 feature components carry no styles" "$(section_body styles-and-behaviour)" 'Feature components carry no styles.'
-assert_has "UI-ANG-52 a palette component links the stylesheets of its element through styleUrl or styleUrls with emulated encapsulation" "$(section_body styles-and-behaviour)" 'through `styleUrl` or `styleUrls` with emulated encapsulation'
-assert_has "UI-ANG-52 a palette component never uses ViewEncapsulation.None and writes no CSS of its own" "$(section_body styles-and-behaviour)" 'so it never uses `ViewEncapsulation.None`, and writes no CSS of its own.'
+assert_has "UI-ANG-52 a palette component links the stylesheets of its element through styleUrl or styleUrls and writes no CSS of its own" "$(section_body styles-and-behaviour)" 'through `styleUrl` or `styleUrls`, writes no CSS of its own,'
+assert_has "UI-ANG-52 a palette component writes encapsulation: ViewEncapsulation.None explicitly" "$(section_body styles-and-behaviour)" 'writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`'
+assert_has "UI-ANG-52 the element stylesheet is bounded by its @scope block, not by Angular" "$(section_body styles-and-behaviour)" 'The boundary of the element'"'"'s styles is the `@scope` block of the element stylesheet'
 assert_has "UI-ANG-16 B10.10 the linter config under .claude" "$(section_body linter)" 'The layer ships an extendable `eslint.boundaries` config under `.claude/`'
 assert_has "UI-ANG-16 B10.10 every violation message names its rule" "$(section_body linter)" 'Every violation message names its rule.'
 assert_has "UI-ANG-33 the linter section says the angular-structure job reports the block and -line disable" "$(section_body linter)" 'and the `angular-structure` job reports it'

@@ -1,5 +1,5 @@
 // tests/lib/ui-web-class-ownership-cases.cjs — the cases of tests/ui-web-class-ownership.test.sh (facts
-// UI-WEB-74..82): the class-ownership check of stack/ui-web. Node core only; the check parses the CSS and the
+// UI-WEB-74..88): the class-ownership check of stack/ui-web. Node core only; the check parses the CSS and the
 // samples itself, so no stylelint is needed here.
 
 'use strict';
@@ -20,7 +20,14 @@ const spec = (id, lower, extraStyles) => ({
   events: [], textSlots: [], styles: [`design/style/elements/${lower}.css`].concat(extraStyles || []),
 });
 
-// A project of three elements. `files` overrides or adds files (path -> text, or null to delete).
+// UI-WEB-83: the one block every element stylesheet lives in.
+const scoped = (id, css) => `@scope ([data-ds="${id}"]) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
+// A stylesheet text that must reach the check as written, not wrapped in its element's block.
+const raw = (css) => ({ raw: css });
+const ELEMENT_OF = { 'design/style/elements/sheet-block.css': 'DS-SHEET-BLOCK', 'design/style/elements/chip.css': 'DS-CHIP', 'design/style/elements/tab.css': 'DS-TAB' };
+
+// A project of three elements. `files` overrides or adds files (path -> text, or null to delete). The text of one
+// of the three element stylesheets is wrapped in that element's @scope block unless given through raw().
 function project(files) {
   const root = tmp('ui-web-class-ownership');
   const base = {
@@ -34,8 +41,12 @@ function project(files) {
     'design/style/elements/chip.css': '.chip { margin: 0; }\n.chip.is-active { margin: 0; }\n',
     'design/style/elements/tab.css': '.tab { margin: 0; }\n',
   };
-  for (const [rel, text] of Object.entries(Object.assign(base, files || {}))) {
-    if (text !== null) put(root, rel, text);
+  for (const [rel, given] of Object.entries(Object.assign(base, files || {}))) {
+    if (given === null) continue;
+    let text = given;
+    if (typeof given === 'object' && given.raw !== undefined) text = given.raw;
+    else if (typeof given === 'string' && ELEMENT_OF[rel] !== undefined) text = scoped(ELEMENT_OF[rel], given);
+    put(root, rel, text);
   }
   return root;
 }
@@ -114,12 +125,13 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
     ['nested @media in @supports', '@supports (display: grid) { @media (min-width: 40rem) { .sheet-block .chip { margin: 0; } } }'],
     ['@layer', '@layer base { .sheet-block .chip { margin: 0; } }'],
     ['a nested rule', '.sheet-block { & .chip { margin: 0; } }'],
-    ['@scope', '@scope (.sheet-block) to (.chip) { p { margin: 0; } }'],
+    ['@scope', null],
     ['an escaped class name', '.sheet-block .\\63 hip { margin: 0; }'],
     ['after a declaration without a semicolon', '.sheet-block { margin: 0 } .chip { margin: 0 }'],
   ];
   for (const [label, css] of cases) {
-    const r = form(css);
+    // A user-written @scope is not the element's block (UI-WEB-83), so it goes in as written.
+    const r = css === null ? go(project({ 'design/style/elements/sheet-block.css': raw('@scope (.sheet-block) to (.chip) { p { margin: 0; } }') })) : form(css);
     check(`UI-WEB-77 a class of DS-CHIP inside ${label} is a finding`, r.status === 1 && ownership(r).length === 1 && ownership(r)[0].includes('owned by DS-CHIP'), r.stdout + r.stderr);
   }
   eq('UI-WEB-77 the declaration before a rule without a semicolon does not leak into its selector: the exact finding line',
@@ -156,7 +168,7 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
 
 // ---- UI-WEB-78: global stylesheets and generated copies are not checked ----------------------------------------------------------
 {
-  const cross = '.sheet-block .chip { margin: 0; }\n';
+  const cross = scoped('DS-SHEET-BLOCK', '.sheet-block .chip { margin: 0; }\n');
   const named = { 'design/palette/DS-SHEET-BLOCK.json': spec('DS-SHEET-BLOCK', 'sheet-block', ['design/style/base.css']), 'design/style/base.css': cross };
   eq('UI-WEB-78 a stylesheet that nobody names is not read', 0, go(project({ 'design/style/base.css': cross })).status);
   eq('UI-WEB-78 with no global list the same stylesheet, named by an element, is checked', 1, go(project(named)).status);
@@ -207,12 +219,61 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   eq('UI-WEB-80 a root that is not a directory exits 2', 2, run(SCRIPT, ['--root', path.join(project(), 'nope')]).status);
 }
 
+// ---- UI-WEB-83..86: the scope rule -------------------------------------------------------------------------------------------------------
+{
+  const S = 'design/style/elements/sheet-block.css';
+  const R = '@scope ([data-ds="DS-SHEET-BLOCK"]) to ([data-ds])';
+  const scopeLines = (r) => lines(r).filter((l) => l.startsWith('SCOPE'));
+  const sheet = (css) => go(project({ [S]: raw(css) }));
+  const finding = (label, css, re) => {
+    const r = sheet(css);
+    eq(`UI-WEB-85 UI-WEB-86 ${label}: exit 1`, 1, r.status);
+    check(`UI-WEB-85 UI-WEB-86 ${label}: a SCOPE finding naming the stylesheet and the element`, scopeLines(r).length > 0 && scopeLines(r).every((l) => l.startsWith(`SCOPE ${S} DS-SHEET-BLOCK: `)) && scopeLines(r).some((l) => re.test(l)), r.stdout);
+    return r;
+  };
+  const pass = (label, css) => {
+    const r = sheet(css);
+    eq(`UI-WEB-83 UI-WEB-84 ${label}: exit 0`, 0, r.status);
+    check(`UI-WEB-83 UI-WEB-84 ${label}: no finding`, r.stdout.startsWith('ui-web-class-ownership: OK'), r.stdout);
+  };
+
+  finding('a stylesheet with no @scope', '.sheet-block { margin: 0; }\n', /^SCOPE \S+ \S+: no top-level @scope block/);
+  finding('a stylesheet that is empty', '', /no top-level @scope block/);
+  const outside = finding('a rule outside the block', `${R} { :scope { margin: 0; } }\n.sheet-block { margin: 0; }\n`, /style rule outside the @scope block: "\.sheet-block" \(line 2\)$/);
+  eq('UI-WEB-86 a rule outside the block is the only SCOPE finding', 1, scopeLines(outside).length);
+  finding('a conditional at-rule outside the block', `${R} { :scope { margin: 0; } }\n@media (min-width: 40rem) { .sheet-block { margin: 0; } }\n`, /at-rule outside the @scope block .*"@media \(min-width: 40rem\)" \(line 2\)$/);
+  finding('an @import statement before a correct block', `@import url(x.css);\n${R} { :scope { margin: 0; } }\n`, /at-rule outside the @scope block .*"@import url\(x\.css\)" \(line 1\)$/);
+  finding('a statement @layer before a correct block', `@layer a;\n${R} { :scope { margin: 0; } }\n`, /at-rule outside the @scope block .*"@layer a" \(line 1\)$/);
+  finding('an @charset statement before a correct block', `@charset "utf-8";\n${R} { :scope { margin: 0; } }\n`, /at-rule outside the @scope block .*"@charset "utf-8"" \(line 1\)$/);
+  finding('an @namespace statement before a correct block', `@namespace svg url(http://www.w3.org/2000/svg);\n${R} { :scope { margin: 0; } }\n`, /at-rule outside the @scope block .*"@namespace svg/);
+  finding('a block @layer around the correct block', `@layer a { ${R} { :scope { margin: 0; } } }\n`, /at-rule outside the @scope block .*"@layer a" \(line 1\)$/);
+  finding('two top-level @scope blocks', `${R} { :scope { margin: 0; } }\n${R} { p { margin: 0; } }\n`, /more than one top-level @scope block: .* \(line 2\)$/);
+  finding('a nested @scope', `${R} {\n  @scope (.x) to (.y) { p { margin: 0; } }\n}\n`, /nested @scope: "@scope \(\.x\) to \(\.y\)" \(line 2\)$/);
+  finding('the root of another element', '@scope ([data-ds="DS-OTHER"]) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\[data-ds="DS-OTHER"\]\)" is not \(\[data-ds="DS-SHEET-BLOCK"\]\)/);
+  finding('a class as the root', '@scope (.panel) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\.panel\)" is not/);
+  finding('a different attribute form as the root', '@scope ([data-ds=DS-SHEET-BLOCK]) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\[data-ds=DS-SHEET-BLOCK\]\)" is not/);
+  finding('no root', '@scope to ([data-ds]) { p { margin: 0; } }\n', /scope root is missing/);
+  finding('no limit', `@scope ([data-ds="DS-SHEET-BLOCK"]) { :scope { margin: 0; } }\n`, /scope limit is missing, expected to \(\[data-ds\]\)/);
+  finding('the limit to (.x)', `@scope ([data-ds="DS-SHEET-BLOCK"]) to (.x) { :scope { margin: 0; } }\n`, /scope limit "to \(\.x\)" is not to \(\[data-ds\]\)/);
+  const own75 = go(project({ [S]: '.sheet-block .chip { margin: 0; }\n' }));
+  eq('UI-WEB-86 inside the block a class owned only by another element is still the UI-WEB-75 finding', 'OWNERSHIP design/style/elements/sheet-block.css DS-SHEET-BLOCK: selector ".sheet-block .chip" uses class ".chip" owned by DS-CHIP', lines(own75).join('\n'));
+
+  pass('a correctly scoped stylesheet with :scope, a tag, a class and an @media inside', `${R} {\n  :scope { margin: 0; }\n  label { margin: 0; }\n  .sheet-block-title { margin: 0; }\n  @media (min-width: 40rem) { :scope { margin: 0; } .sheet-block-title { margin: 0; } }\n  .sheet-block { & .is-active { margin: 0; } }\n}\n`);
+  pass('@keyframes, @font-face and @property outside the block', `@font-face { font-family: "x"; src: url(x.woff2); }\n@property --a { syntax: "<length>"; inherits: false; initial-value: 0; }\n@keyframes k { from { margin: 0; } to { margin: 0; } }\n${R} { :scope { margin: 0; } }\n`);
+  pass('a comment and a blank line before the block', `/* the chip */\n\n${R} { :scope { margin: 0; } }\n`);
+  const line = scopeLines(sheet('/* c */\n\n.sheet-block { margin: 0; }\n'));
+  check('UI-WEB-85 the line of a finding is the line the rule starts on', line.some((l) => /"\.sheet-block" \(line 3\)$/.test(l)), line.join('\n'));
+  eq('UI-WEB-85 a broken stylesheet is UNPARSEABLE and has no SCOPE finding', 0, scopeLines(sheet(`${R} { :scope { margin: 0; }\n`)).length);
+}
+
 // ---- UI-WEB-81: what the check does not catch ----------------------------------------------------------------------------------------------
 {
   const r = go(project({ 'design/style/elements/sheet-block.css': '.sheet-block span { margin: 0; }\n.sheet-block [data-ds="DS-CHIP"] { margin: 0; }\n.sheet-block .never-in-a-sample { margin: 0; }\n' }));
-  eq('UI-WEB-81 a selector by tag name or attribute, and a class that appears in no sample, pass', 0, r.status);
+  eq('UI-WEB-75 a selector by tag name or attribute, and a class that appears in no sample, are no ownership finding', 0, r.status);
   const scss = go(project({ 'design/palette/DS-SHEET-BLOCK.json': spec('DS-SHEET-BLOCK', 'sheet-block', ['design/style/x.scss']), 'design/style/x.scss': '.sheet-block { .chip { margin: 0; } }\n' }));
   eq('UI-WEB-81 a styles pointer that is not a .css file is not read: its cross-element class passes', 0, scss.status);
+  const global = go(project({ 'design/style/elements/sheet-block.css': raw(`@keyframes spin { to { margin: 0; } }\n@scope ([data-ds="DS-SHEET-BLOCK"]) to ([data-ds]) { :scope { animation: spin 1s; } }\n`) }));
+  eq('UI-WEB-81 UI-WEB-84 @keyframes stays global by nature: it is outside the block and no finding', 0, global.status);
 }
 
 // ---- the run through ui-web-stylelint.cjs (the job's one command) ----------------------------------------------------------------------
@@ -237,13 +298,23 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   eq('UI-WEB-80 a config error of the ownership check exits 2 through the job command', 2, run(RUNNER, ['--root', withFake({ '.claude/ui-affected.json': { what: [] } }, 0)]).status);
 }
 
-// ---- UI-WEB-82: the rule text names the check and what it does not catch -------------------------------------------------------
+// ---- UI-WEB-82: the rule text states the scope rule, the browser floor and what the check does not catch ----------------------
 {
-  const style = fs.readFileSync(path.join(repo, 'stack', 'ui-web', 'style.md'), 'utf8');
-  const bullet = style.split('\n').find((l) => l.includes('it never reaches into the markup of another element')) || '';
-  check('UI-WEB-82 the rule 3 bullet names the class-ownership check as its enforcement', /class-ownership check enforces this/.test(bullet), bullet.slice(0, 120));
-  check('UI-WEB-82 it states the three things the check does not catch', /does not catch a selector by tag name or attribute instead of a class, a class that appears in no sample, nor a `styles` pointer that is not a `\.css` file/.test(bullet));
-  check('UI-WEB-82 it says the screenshot comparison stays as the second net', /screenshot comparison stays as the second net/.test(bullet));
+  const style = fs.readFileSync(path.join(repo, 'stack', 'ui-web', 'style.md'), 'utf8').split('\n');
+  // The rule is one bullet: its first line, then its indented continuation (the example) up to the next bullet.
+  const from = style.findIndex((l) => l.includes('it never reaches into the markup of another element'));
+  let to = style.findIndex((l, k) => k > from && /^\* /.test(l));
+  if (to < 0) to = style.length;
+  const bullet = from < 0 ? '' : style.slice(from, to).join('\n');
+  check('UI-WEB-82 the rule bullet is found', from >= 0, 'no bullet');
+  check('UI-WEB-82 the rule bullet names the class-ownership check as its enforcement', /class-ownership check enforces this/.test(bullet), bullet.slice(0, 120));
+  check('UI-WEB-82 UI-WEB-83 it states the scope rule: one top-level @scope block with the root and the limit', /@scope \(\[data-ds="<ID>"\]\) to \(\[data-ds\]\)/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 it gives a short example with :scope inside a css block', /```css\n\s*@scope \(\[data-ds="DS-CHIP"\]\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
+  check('UI-WEB-82 UI-WEB-84 it says what may stand outside the block', /@keyframes/.test(bullet) && /@font-face/.test(bullet) && /@property/.test(bullet));
+  check('UI-WEB-82 UI-WEB-88 it states the browser floor and what a browser without @scope does', /Chrome 118/.test(bullet) && /Safari 17\.4/.test(bullet) && /Firefox 146/.test(bullet) && /drops the styles of an element entirely/.test(bullet));
+  check('UI-WEB-82 UI-WEB-81 it states what the check does not catch: a styles pointer that is not a .css file and the global names', /does not catch a `styles` pointer that is not a `\.css` file/.test(bullet) && /stay global by nature/.test(bullet));
+  check('UI-WEB-82 UI-WEB-81 it no longer claims the check misses a selector by tag or a class in no sample', !/instead of a class, a class that appears in no sample/.test(bullet));
+  check('UI-WEB-82 it says the screenshot comparison stays as the net', /screenshot comparison stays as the net/.test(bullet));
   check('UI-WEB-82 it says where the check runs: the stylelint job', /`ui-web-stylelint` job/.test(bullet));
 }
 

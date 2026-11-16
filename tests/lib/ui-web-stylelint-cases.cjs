@@ -1,4 +1,4 @@
-// tests/lib/ui-web-stylelint-cases.cjs — the cases of tests/ui-web-stylelint.test.sh (facts UI-WEB-8..14):
+// tests/lib/ui-web-stylelint-cases.cjs — the cases of tests/ui-web-stylelint.test.sh (facts UI-WEB-8..14, UI-WEB-87):
 // the shipped stylelint config of stack/ui-web and the runner that picks the files. Node core only.
 //
 // The config is data: stylelint's rules `declaration-property-value-disallowed-list`,
@@ -195,6 +195,42 @@ check('UI-WEB-13 the config object holds no enumerable key but stylelint\'s own'
   eq('UI-WEB-69 only the tokens.css of the style directory is ignored, not one in the element directory', false, ignored('design/style/elements/tokens.css'));
 }
 
+// UI-WEB-87: a correctly scoped element stylesheet (UI-WEB-83) is no finding of the layer's stylelint run, and its
+// generated *.inline.css copy keeps the @scope block. The config sets no rule that would report @scope (an
+// unknown-at-rule, a selector or a nesting rule); the real stylelint, when installed, is run on the same text below.
+const SCOPED_ELEMENT = [
+  '@scope ([data-ds="DS-CHIP"]) to ([data-ds]) {',
+  '  :scope { margin: var(--space-2); mask-image: url("../icons/x.svg"); }',
+  '  .chip-label { color: var(--color-brand-primary); }',
+  '  @media (min-width: 40rem) { :scope { margin: 0; } }',
+  '}',
+  '',
+].join('\n');
+{
+  // The real shipped config, not a copy: the rules it enables (the base set and every override) are exactly the five
+  // value rules. None of them reports an at-rule by name, so `@scope` cannot be reported as an unknown at-rule; a
+  // rule such as at-rule-no-unknown, at-rule-disallowed-list or selector-pseudo-class-no-unknown added later changes
+  // this set and fails here.
+  const VALUE_RULES = ['color-named', 'color-no-hex', 'declaration-property-value-allowed-list', 'declaration-property-value-disallowed-list', 'function-disallowed-list'];
+  const enabled = new Set(Object.keys(config.rules));
+  for (const o of config.overrides) for (const n of Object.keys(o.rules)) enabled.add(n);
+  eq('UI-WEB-87 the shipped config enables only the five value rules, none of which reports an at-rule or a selector', VALUE_RULES.join(' '), [...enabled].sort().join(' '));
+  eq('UI-WEB-87 the shipped config has no at-rule rule (at-rule-no-unknown and the like), so @scope is not reported', '', [...enabled].filter((n) => /^at-rule/.test(n)).join(' '));
+  eq('UI-WEB-87 the shipped config extends no other config that could add one', undefined, config.extends);
+  // Value rules by declaration (the file path decides the override, no @scope text is involved).
+  eq('UI-WEB-10 a raw size in an element stylesheet declaration is rejected by the value rules', 'disallowed-list', reject('margin', '4px', 'design/style/elements/ds-chip.css'));
+  eq('UI-WEB-9 a token in an element stylesheet declaration passes the value rules', null, reject('margin', 'var(--space-2)', 'design/style/elements/ds-chip.css'));
+  const web = tmp('ui-web-stylelint-scope');
+  put(web, 'design/style/elements/ds-chip.css', SCOPED_ELEMENT);
+  put(web, 'design/style/icons/x.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+  const built = run(path.join(TOOLING, 'ui-web-icons.cjs'), ['--root', web, 'build']);
+  eq('UI-WEB-87 the copy of a scoped element stylesheet is built (exit)', 0, built.status);
+  const copy = fs.readFileSync(path.join(web, 'design/style/elements/ds-chip.inline.css'), 'utf8');
+  check('UI-WEB-87 the generated *.inline.css copy keeps the @scope block with its root and limit', copy.startsWith('@scope ([data-ds="DS-CHIP"]) to ([data-ds]) {\n') && copy.trimEnd().endsWith('}'), copy);
+  check('UI-WEB-87 the copy keeps the rules and the @media inside the block and inlines the icon', copy.includes(':scope { margin: var(--space-2); mask-image: url("data:image/svg+xml,') && copy.includes('@media (min-width: 40rem) { :scope { margin: 0; } }'), copy);
+  eq('UI-WEB-87 the fresh copy passes the check of the icons tool', 0, run(path.join(TOOLING, 'ui-web-icons.cjs'), ['--root', web, 'check']).status);
+}
+
 // UI-WEB-3: the style directory comes from .claude/ui-web.json.
 {
   const other = tmp('ui-web-stylelint-style');
@@ -293,6 +329,8 @@ if (stylelint !== null) {
     ['@container (min-width: 20rem) { .a { margin: var(--space-2); } }', false, 'container condition'],
     ['@supports (width: 10px) { .a { margin: var(--space-2); } }', false, 'supports condition'],
     ['@keyframes k { from { opacity: 0 } to { opacity: var(--space-2) } }', false, 'keyframes'],
+    [SCOPED_ELEMENT.replace('mask-image: url("../icons/x.svg");', '').replace('margin: 0;', 'margin: var(--space-2);'), false, 'a correctly scoped element stylesheet (UI-WEB-87)'],
+    ['@scope ([data-ds="DS-CHIP"]) to ([data-ds]) { :scope { margin: 4px; } }', true, 'a raw size inside @scope (UI-WEB-87)'],
     ['.a { color: rgb(0 0 0); }', true, 'rgb()'], ['.a { margin: 4px; }', true, 'px'], ['.a { font-weight: 700; }', true, 'font-weight'],
   ];
   const cases = corpus.map(([p, v, e, l]) => [`.a { ${p}: ${v}; }`, e, l]).concat(realCases);
