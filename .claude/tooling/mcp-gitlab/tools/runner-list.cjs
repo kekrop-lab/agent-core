@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/runner-list.cjs — `runner_list`. Lists the runners available to the pinned project
  * (`GET /projects/:id/runners`) or, with level "group", to an ancestor group (`GET /groups/:id/runners`),

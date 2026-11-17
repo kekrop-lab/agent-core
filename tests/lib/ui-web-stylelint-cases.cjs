@@ -199,7 +199,7 @@ check('UI-WEB-13 the config object holds no enumerable key but stylelint\'s own'
 // generated *.inline.css copy keeps the @scope block. The config sets no rule that would report @scope (an
 // unknown-at-rule, a selector or a nesting rule); the real stylelint, when installed, is run on the same text below.
 const SCOPED_ELEMENT = [
-  '@scope ([data-ds="DS-CHIP"]) to ([data-ds]) {',
+  '@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) {',
   '  :scope { margin: var(--space-2); mask-image: url("../icons/x.svg"); }',
   '  .chip-label { color: var(--color-brand-primary); }',
   '  @media (min-width: 40rem) { :scope { margin: 0; } }',
@@ -216,6 +216,8 @@ const SCOPED_ELEMENT = [
   for (const o of config.overrides) for (const n of Object.keys(o.rules)) enabled.add(n);
   eq('UI-WEB-87 the shipped config enables only the five value rules, none of which reports an at-rule or a selector', VALUE_RULES.join(' '), [...enabled].sort().join(' '));
   eq('UI-WEB-87 the shipped config has no at-rule rule (at-rule-no-unknown and the like), so @scope is not reported', '', [...enabled].filter((n) => /^at-rule/.test(n)).join(' '));
+  eq('UI-WEB-83 UI-WEB-87 the shipped config has no selector rule, so the pair root [data-ds="<ID>"], [data-ds^="<ID>@"] (a selector list with ^=) is not reported', '', [...enabled].filter((n) => /^selector/.test(n)).join(' '));
+  eq('UI-WEB-83 UI-WEB-87 the scoped element used for the real stylelint run below carries the pair root', true, SCOPED_ELEMENT.startsWith('@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) {'));
   eq('UI-WEB-87 the shipped config extends no other config that could add one', undefined, config.extends);
   // Value rules by declaration (the file path decides the override, no @scope text is involved).
   eq('UI-WEB-10 a raw size in an element stylesheet declaration is rejected by the value rules', 'disallowed-list', reject('margin', '4px', 'design/style/elements/ds-chip.css'));
@@ -226,7 +228,7 @@ const SCOPED_ELEMENT = [
   const built = run(path.join(TOOLING, 'ui-web-icons.cjs'), ['--root', web, 'build']);
   eq('UI-WEB-87 the copy of a scoped element stylesheet is built (exit)', 0, built.status);
   const copy = fs.readFileSync(path.join(web, 'design/style/elements/ds-chip.inline.css'), 'utf8');
-  check('UI-WEB-87 the generated *.inline.css copy keeps the @scope block with its root and limit', copy.startsWith('@scope ([data-ds="DS-CHIP"]) to ([data-ds]) {\n') && copy.trimEnd().endsWith('}'), copy);
+  check('UI-WEB-87 the generated *.inline.css copy keeps the @scope block with its root and limit', copy.startsWith('@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) {\n') && copy.trimEnd().endsWith('}'), copy);
   check('UI-WEB-87 the copy keeps the rules and the @media inside the block and inlines the icon', copy.includes(':scope { margin: var(--space-2); mask-image: url("data:image/svg+xml,') && copy.includes('@media (min-width: 40rem) { :scope { margin: 0; } }'), copy);
   eq('UI-WEB-87 the fresh copy passes the check of the icons tool', 0, run(path.join(TOOLING, 'ui-web-icons.cjs'), ['--root', web, 'check']).status);
 }
@@ -330,7 +332,7 @@ if (stylelint !== null) {
     ['@supports (width: 10px) { .a { margin: var(--space-2); } }', false, 'supports condition'],
     ['@keyframes k { from { opacity: 0 } to { opacity: var(--space-2) } }', false, 'keyframes'],
     [SCOPED_ELEMENT.replace('mask-image: url("../icons/x.svg");', '').replace('margin: 0;', 'margin: var(--space-2);'), false, 'a correctly scoped element stylesheet (UI-WEB-87)'],
-    ['@scope ([data-ds="DS-CHIP"]) to ([data-ds]) { :scope { margin: 4px; } }', true, 'a raw size inside @scope (UI-WEB-87)'],
+    ['@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) { :scope { margin: 4px; } }', true, 'a raw size inside @scope (UI-WEB-87)'],
     ['.a { color: rgb(0 0 0); }', true, 'rgb()'], ['.a { margin: 4px; }', true, 'px'], ['.a { font-weight: 700; }', true, 'font-weight'],
   ];
   const cases = corpus.map(([p, v, e, l]) => [`.a { ${p}: ${v}; }`, e, l]).concat(realCases);

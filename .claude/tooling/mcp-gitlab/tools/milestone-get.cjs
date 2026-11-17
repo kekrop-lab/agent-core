@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-get.cjs — reads one milestone by its numeric project-level
  * id (the "id" field a list/create response carries — NOT the "iid" shown

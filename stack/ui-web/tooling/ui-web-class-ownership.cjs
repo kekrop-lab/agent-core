@@ -17,9 +17,11 @@
 // that stay global by nature (@keyframes, @font-face).
 //
 // Scope rule (UI-WEB-83..86): every element stylesheet holds all its style rules inside exactly one top-level
-// `@scope ([data-ds="<ID>"]) to ([data-ds]) { ... }` block. Outside it only @keyframes, @font-face and
-// @property are allowed (UI-WEB-84). Findings (UI-WEB-85, UI-WEB-86): no block, more than one top-level block,
-// a nested @scope, a root other than the element's own, a missing or different limit, a rule outside the block.
+// `@scope ([data-ds="<ID>"], [data-ds^="<ID>@"]) to ([data-ds]) { ... }` block: the root is exactly that pair,
+// in that order, so it matches the component tag `<ID>` and the Designer's versioned tag `<ID>@<version>`;
+// whitespace inside the parentheses and around the comma is not significant. Outside the block only @keyframes,
+// @font-face and @property are allowed (UI-WEB-84). Findings (UI-WEB-85, UI-WEB-86): no block, more than one
+// top-level block, a nested @scope, a root other than that pair, a missing or different limit, a rule outside the block.
 //
 // Findings, one per line on stdout, sorted:
 //   OWNERSHIP <stylesheet> <ID>: selector "<selector>" uses class ".<name>" owned by <ID>[, <ID>]
@@ -221,6 +223,10 @@ function quotedAfter(css, from) {
   return re.test(css);
 }
 
+// Stands in the prelude buffer of `scanCss` for a CSS comment (a private-use character, never a part of real prelude text).
+const COMMENT_MARK = '\uE000';
+const COMMENT_MARK_G = /\uE000/g;
+
 // Scans a stylesheet once. Returns `found` ([{selector, classes}] for every rule prelude, at any depth) and
 // `blocks` ([{prelude, depth, line}] for every block-opening prelude; depth 0 is the top level).
 function scanCss(css) {
@@ -232,6 +238,10 @@ function scanCss(css) {
   let parens = 0;
   let i = 0;
   const flush = (opensBlock) => {
+    // `buf` keeps a COMMENT_MARK where a comment stood. Every use but the scope root sees a plain space; the scope root
+    // sees the mark, because a comment inside the root is not whitespace (UI-WEB-83).
+    const raw = buf.trim();
+    buf = buf.replace(COMMENT_MARK_G, ' ');
     const prelude = buf.trim();
     const from = bufFrom;
     buf = '';
@@ -242,7 +252,7 @@ function scanCss(css) {
     if ((opensBlock || statement) && prelude !== '') {
       let line = 1;
       for (let k = 0; k < from; k++) if (css.charCodeAt(k) === 10) line++;
-      blocks.push({ prelude: prelude.replace(/\s+/g, ' '), depth: depthBlocks, line, statement });
+      blocks.push({ prelude: prelude.replace(/\s+/g, ' '), raw, depth: depthBlocks, line, statement });
     }
     // The prelude of an at-rule is no selector, except `@scope (<root>) to (<limit>)`, which holds two.
     if (!opensBlock || prelude === '') return;
@@ -258,7 +268,7 @@ function scanCss(css) {
     if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       if (close < 0) throw new ParseError('a comment is not closed');
-      buf += ' ';
+      buf += ` ${COMMENT_MARK} `;
       i = close + 2;
     } else if (c === '"' || c === "'") {
       let j = i + 1;
@@ -336,26 +346,40 @@ function readGroup(text, from) {
 }
 
 // Splits the prelude of an @scope rule into {root, limit, rest}: root and limit are the texts inside their
-// parentheses, or null when absent; `rest` is whatever `@scope (<root>) to (<limit>)` does not account for.
-function parseScopePrelude(prelude) {
-  let text = prelude.replace(/^@scope\b/i, '').trim();
+// parentheses, or null when absent; `rest` is whatever `@scope (<root>) to (<limit>)` does not account for. `raw` is the
+// prelude with COMMENT_MARK where a comment stood: the structure is read with the marks blanked (same length, so the
+// positions agree), but the root is cut from `raw`, so a comment inside the root stays visible in it.
+function parseScopePrelude(raw) {
+  const blank = raw.replace(COMMENT_MARK_G, ' ');
   const out = { root: null, limit: null, rest: '' };
-  if (text.startsWith('(')) {
-    const g = readGroup(text, 0);
-    if (g === null) { out.rest = text; return out; }
-    out.root = g.inner;
-    text = text.slice(g.end).trim();
+  const head = /^\s*@scope\b/i.exec(blank);
+  let pos = head === null ? 0 : head[0].length;
+  const skip = () => { while (pos < blank.length && /\s/.test(blank[pos])) pos++; };
+  const tidy = (s) => s.replace(/\s+/g, ' ').trim();
+  skip();
+  if (blank[pos] === '(') {
+    const g = readGroup(blank, pos);
+    if (g === null) { out.rest = tidy(blank.slice(pos)); return out; }
+    out.root = tidy(raw.slice(pos + 1, g.end - 1));
+    pos = g.end;
   }
-  const to = /^to\s*(?=\()/i.exec(text);
+  skip();
+  const to = /^to\s*(?=\()/i.exec(blank.slice(pos));
   if (to !== null) {
-    const g = readGroup(text, to[0].length);
-    if (g === null) { out.rest = text; return out; }
-    out.limit = g.inner;
-    text = text.slice(g.end).trim();
+    const g = readGroup(blank, pos + to[0].length);
+    if (g === null) { out.rest = tidy(blank.slice(pos)); return out; }
+    out.limit = tidy(g.inner);
+    pos = g.end;
   }
-  out.rest = text;
+  out.rest = tidy(blank.slice(pos));
   return out;
 }
+
+// The one scope root an element stylesheet may use (UI-WEB-83): the exact match, then the prefix match, double
+// quotes. Whitespace around the comma is the only freedom (the prelude is trimmed and whitespace-collapsed already).
+const scopeRootOf = (id) => `[data-ds="${id}"], [data-ds^="${id}@"]`;
+// A comment inside the root (COMMENT_MARK) is no whitespace, so it never equals the pair.
+const isScopeRoot = (root, id) => root.replace(/\s*,\s*/g, ', ') === scopeRootOf(id);
 
 // Outside the @scope block only at-rules without selectors are allowed (UI-WEB-84).
 const ALLOWED_OUTSIDE = /^@(?:-[a-z]+-)?(?:keyframes|font-face|property)\b/i;
@@ -366,7 +390,7 @@ function scopeProblems(blocks, id) {
   const isScope = (b) => /^@scope\b/i.test(b.prelude);
   const at = (b) => ` (line ${b.line})`;
   const tops = blocks.filter((b) => b.depth === 0 && isScope(b) && !b.statement);
-  if (tops.length === 0) problems.push(`no top-level @scope block, expected @scope ([data-ds="${id}"]) to ([data-ds])`);
+  if (tops.length === 0) problems.push(`no top-level @scope block, expected @scope (${scopeRootOf(id)}) to ([data-ds])`);
   for (const b of tops.slice(1)) problems.push(`more than one top-level @scope block: "${b.prelude}"${at(b)}`);
   for (const b of blocks) {
     if (b.depth > 0) {
@@ -377,9 +401,9 @@ function scopeProblems(blocks, id) {
     }
   }
   for (const b of blocks.filter((x) => isScope(x) && !x.statement)) {
-    const p = parseScopePrelude(b.prelude);
-    if (p.root === null) problems.push(`scope root is missing, expected ([data-ds="${id}"]): "${b.prelude}"${at(b)}`);
-    else if (p.root !== `[data-ds="${id}"]`) problems.push(`scope root "(${p.root})" is not ([data-ds="${id}"]): "${b.prelude}"${at(b)}`);
+    const p = parseScopePrelude(b.raw);
+    if (p.root === null) problems.push(`scope root is missing, expected (${scopeRootOf(id)}): "${b.prelude}"${at(b)}`);
+    else if (!isScopeRoot(p.root, id)) problems.push(`scope root "(${p.root.replace(COMMENT_MARK_G, '/**/')})" is not (${scopeRootOf(id)}): "${b.prelude}"${at(b)}`);
     if (p.limit === null) problems.push(`scope limit is missing, expected to ([data-ds]): "${b.prelude}"${at(b)}`);
     else if (p.limit !== '[data-ds]') problems.push(`scope limit "to (${p.limit})" is not to ([data-ds]): "${b.prelude}"${at(b)}`);
     if (p.rest !== '') problems.push(`unexpected text "${p.rest}" in the scope prelude: "${b.prelude}"${at(b)}`);

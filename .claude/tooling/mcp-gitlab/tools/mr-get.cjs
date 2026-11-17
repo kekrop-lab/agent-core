@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-get.cjs — the "mr_get" tool (#255, child of the mcp-gitlab
  * server Issue #248). Reads one merge request's own fields.

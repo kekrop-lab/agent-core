@@ -7,6 +7,10 @@
 // CI-only: it needs Playwright and its Chromium (the job tests-playwright installs them). Without them it prints a SKIP
 // line and exits 0, unless UI_WEB_A11Y_REQUIRE_BROWSER=1 (set by that job for its browser tests), where their absence is a
 // failure. Node core only apart from Playwright.
+//
+// Also here (fact UI-WEB-83): the scope root of an element stylesheet, the pair `[data-ds="<ID>"], [data-ds^="<ID>@"]`,
+// applies its `@scope` rule in the real browser to an element tagged `<ID>@<n>` and to one tagged `<ID>`, and not to one tagged
+// `<ID>X@1`, whose ID only shares a prefix. The check of the root text is tests/ui-web-class-ownership.test.sh.
 
 'use strict';
 
@@ -65,7 +69,30 @@ async function main() {
     eq('UI-WEB-56 UI-MCK-8 the opaque half of the inlined mask shows the icon pixels (red)', '255,0,0', pixel(img, 10, 20).join(','));
     eq('UI-WEB-56 UI-MCK-8 the empty half of the inlined mask shows the page behind it (white), so the mask is applied', '255,255,255', pixel(img, 30, 20).join(','));
   }
-  finish('a sample that links the generated copy of a stylesheet and is rendered from file:// shows the icon pixels of its mask');
+  // UI-WEB-83: the scope root pair, in the real browser (a computed style, so the rule is judged by the engine's own @scope).
+  const scopeRoot = tmp('ui-web-scope-root-browser');
+  put(scopeRoot, 'style.css', '@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) {\n  :scope { padding-top: 7px; }\n  .label { padding-top: 5px; }\n}\n');
+  put(scopeRoot, 'page.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">' +
+    '<div id="versioned" data-ds="DS-CHIP@3"><span class="label" id="versioned-label">a</span></div>' +
+    '<div id="plain" data-ds="DS-CHIP"><span class="label" id="plain-label">a</span></div>' +
+    '<div id="longer" data-ds="DS-CHIPX@1"><span class="label" id="longer-label">a</span></div>' +
+    '<div id="nested" data-ds="DS-CHIP"><div data-ds="DS-OTHER@1"><span class="label" id="nested-label">a</span></div></div>\n');
+  const browser = await playwright.chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`file://${path.join(scopeRoot, 'page.html').split(path.sep).join('/')}`);
+    const top = (id) => page.evaluate((i) => getComputedStyle(document.getElementById(i)).paddingTop, id);
+    eq('UI-WEB-83 the pair root applies its scoped rule to an element tagged <ID>@<n>', '7px', await top('versioned'));
+    eq('UI-WEB-83 the pair root applies its scoped rule to an element tagged <ID>', '7px', await top('plain'));
+    eq('UI-WEB-83 the pair root does not apply it to an element tagged <ID>X@1, an ID that only shares a prefix', '0px', await top('longer'));
+    eq('UI-WEB-83 a class rule inside the block reaches the content of an <ID>@<n> root', '5px', await top('versioned-label'));
+    eq('UI-WEB-83 a class rule inside the block reaches the content of an <ID> root', '5px', await top('plain-label'));
+    eq('UI-WEB-83 a class rule inside the block does not reach the content of an <ID>X@1 element', '0px', await top('longer-label'));
+    eq('UI-WEB-83 the limit to ([data-ds]) still stops the block at a nested element root', '0px', await top('nested-label'));
+  } finally {
+    await browser.close();
+  }
+  finish('the scope root pair of an element stylesheet applies in the real browser to <ID>@<n> and to <ID> and not to <ID>X@1; a sample that links the generated copy of a stylesheet and is rendered from file:// shows the icon pixels of its mask');
 }
 
 main();

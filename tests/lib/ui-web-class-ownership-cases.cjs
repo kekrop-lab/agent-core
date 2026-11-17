@@ -21,7 +21,7 @@ const spec = (id, lower, extraStyles) => ({
 });
 
 // UI-WEB-83: the one block every element stylesheet lives in.
-const scoped = (id, css) => `@scope ([data-ds="${id}"]) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
+const scoped = (id, css) => `@scope ([data-ds="${id}"], [data-ds^="${id}@"]) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
 // A stylesheet text that must reach the check as written, not wrapped in its element's block.
 const raw = (css) => ({ raw: css });
 const ELEMENT_OF = { 'design/style/elements/sheet-block.css': 'DS-SHEET-BLOCK', 'design/style/elements/chip.css': 'DS-CHIP', 'design/style/elements/tab.css': 'DS-TAB' };
@@ -222,7 +222,8 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
 // ---- UI-WEB-83..86: the scope rule -------------------------------------------------------------------------------------------------------
 {
   const S = 'design/style/elements/sheet-block.css';
-  const R = '@scope ([data-ds="DS-SHEET-BLOCK"]) to ([data-ds])';
+  const PAIR = '[data-ds="DS-SHEET-BLOCK"], [data-ds^="DS-SHEET-BLOCK@"]';
+  const R = `@scope (${PAIR}) to ([data-ds])`;
   const scopeLines = (r) => lines(r).filter((l) => l.startsWith('SCOPE'));
   const sheet = (css) => go(project({ [S]: raw(css) }));
   const finding = (label, css, re) => {
@@ -249,12 +250,53 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   finding('a block @layer around the correct block', `@layer a { ${R} { :scope { margin: 0; } } }\n`, /at-rule outside the @scope block .*"@layer a" \(line 1\)$/);
   finding('two top-level @scope blocks', `${R} { :scope { margin: 0; } }\n${R} { p { margin: 0; } }\n`, /more than one top-level @scope block: .* \(line 2\)$/);
   finding('a nested @scope', `${R} {\n  @scope (.x) to (.y) { p { margin: 0; } }\n}\n`, /nested @scope: "@scope \(\.x\) to \(\.y\)" \(line 2\)$/);
-  finding('the root of another element', '@scope ([data-ds="DS-OTHER"]) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\[data-ds="DS-OTHER"\]\)" is not \(\[data-ds="DS-SHEET-BLOCK"\]\)/);
+  finding('the root of another element', '@scope ([data-ds="DS-OTHER"], [data-ds^="DS-OTHER@"]) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\[data-ds="DS-OTHER"\], \[data-ds\^="DS-OTHER@"\]\)" is not \(\[data-ds="DS-SHEET-BLOCK"\], \[data-ds\^="DS-SHEET-BLOCK@"\]\)/);
   finding('a class as the root', '@scope (.panel) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\.panel\)" is not/);
   finding('a different attribute form as the root', '@scope ([data-ds=DS-SHEET-BLOCK]) to ([data-ds]) { :scope { margin: 0; } }\n', /scope root "\(\[data-ds=DS-SHEET-BLOCK\]\)" is not/);
   finding('no root', '@scope to ([data-ds]) { p { margin: 0; } }\n', /scope root is missing/);
-  finding('no limit', `@scope ([data-ds="DS-SHEET-BLOCK"]) { :scope { margin: 0; } }\n`, /scope limit is missing, expected to \(\[data-ds\]\)/);
-  finding('the limit to (.x)', `@scope ([data-ds="DS-SHEET-BLOCK"]) to (.x) { :scope { margin: 0; } }\n`, /scope limit "to \(\.x\)" is not to \(\[data-ds\]\)/);
+  finding('no limit', `@scope (${PAIR}) { :scope { margin: 0; } }\n`, /scope limit is missing, expected to \(\[data-ds\]\)/);
+  finding('the limit to (.x)', `@scope (${PAIR}) to (.x) { :scope { margin: 0; } }\n`, /scope limit "to \(\.x\)" is not to \(\[data-ds\]\)/);
+  // UI-WEB-83 UI-WEB-86: the root is exactly the pair; every other root is a finding that names the pair.
+  const ROOT = /scope root "\(.*\)" is not \(\[data-ds="DS-SHEET-BLOCK"\], \[data-ds\^="DS-SHEET-BLOCK@"\]\): "@scope /;
+  const EXACT = '[data-ds="DS-SHEET-BLOCK"]';
+  const PREFIX = '[data-ds^="DS-SHEET-BLOCK@"]';
+  const bad = {
+    'only the exact match': EXACT,
+    'only the prefix match': PREFIX,
+    'the two in the other order': `${PREFIX}, ${EXACT}`,
+    'the pair wrapped in :is()': `:is(${EXACT}, ${PREFIX})`,
+    'the pair wrapped in :where()': `:where(${EXACT}, ${PREFIX})`,
+    'a third selector': `${EXACT}, ${PREFIX}, .extra`,
+    'another ID in the first half': `[data-ds="DS-OTHER"], ${PREFIX}`,
+    'another ID in the second half': `${EXACT}, [data-ds^="DS-OTHER@"]`,
+    'a prefix without the @': `${EXACT}, [data-ds^="DS-SHEET-BLOCK"]`,
+    'single quotes': "[data-ds='DS-SHEET-BLOCK'], [data-ds^='DS-SHEET-BLOCK@']",
+    'single quotes in the second half only': `${EXACT}, [data-ds^='DS-SHEET-BLOCK@']`,
+    'the |= operator': `${EXACT}, [data-ds|="DS-SHEET-BLOCK"]`,
+    'the *= operator': `${EXACT}, [data-ds*="DS-SHEET-BLOCK@"]`,
+    'the ^= operator in the first half': `[data-ds^="DS-SHEET-BLOCK"], ${PREFIX}`,
+    'the same selector twice': `${EXACT}, ${EXACT}`,
+    'an unquoted value': `[data-ds=DS-SHEET-BLOCK], ${PREFIX}`,
+    // A comment is not whitespace: the scanner reads it as a space elsewhere, but inside the root it is a finding (UI-WEB-83).
+    'a comment before the first selector': `/* x */${EXACT}, ${PREFIX}`,
+    'a comment after the first selector': `${EXACT} /* x */, ${PREFIX}`,
+    'a comment right after the comma': `${EXACT},/**/${PREFIX}`,
+    'a comment between the comma and the second selector': `${EXACT}, /* x */ ${PREFIX}`,
+    'a comment after the second selector': `${EXACT}, ${PREFIX}/* x */`,
+    'a comment before the closing parenthesis': `${EXACT}, ${PREFIX} /* x */ `,
+  };
+  for (const [label, root] of Object.entries(bad)) finding(`the root is ${label}`, `@scope (${root}) to ([data-ds]) { :scope { margin: 0; } }\n`, ROOT);
+  pass('the pair', `${R} { :scope { margin: 0; } }\n`);
+  pass('the pair with no whitespace around the comma', `@scope (${EXACT},${PREFIX}) to ([data-ds]) { :scope { margin: 0; } }\n`);
+  pass('the pair with spaces inside the parentheses and before the comma', `@scope (  ${EXACT}  ,   ${PREFIX}  ) to ([data-ds]) { :scope { margin: 0; } }\n`);
+  // A comment outside the root parentheses is not inside the root: it stays harmless.
+  pass('the pair with comments around the root group and before the limit', `@scope /* a */ (${PAIR}) /* b */ to /* c */ ([data-ds]) { :scope { margin: 0; } }\n`);
+  pass('the pair with tabs and newlines around the comma and inside the parentheses', `@scope (\n\t${EXACT}\n\t,\n\t${PREFIX}\n) to ([data-ds]) { :scope { margin: 0; } }\n`);
+  // The sample of DS-CHIP is tagged DS-CHIP@1 and the sample of DS-TAB is tagged DS-TAB: the pair serves both forms.
+  eq('UI-WEB-83 the pair passes for a sample tagged <ID>@<n> and for one tagged <ID>', 0, go(project({ 'design/style/elements/chip.css': '.chip { margin: 0; }\n', 'design/style/elements/tab.css': '.tab { margin: 0; }\n' })).status);
+  const split = lines(sheet(`@scope (${EXACT},\n${PREFIX}) to (.x) { :scope { margin: 0; } }\n`)).filter((l) => l.startsWith('SCOPE'));
+  eq('UI-WEB-86 a root with a comma and a wrong limit: the limit is the only finding (the prelude splitter reads the root group whole)', 1, split.length);
+
   const own75 = go(project({ [S]: '.sheet-block .chip { margin: 0; }\n' }));
   eq('UI-WEB-86 inside the block a class owned only by another element is still the UI-WEB-75 finding', 'OWNERSHIP design/style/elements/sheet-block.css DS-SHEET-BLOCK: selector ".sheet-block .chip" uses class ".chip" owned by DS-CHIP', lines(own75).join('\n'));
 
@@ -272,7 +314,7 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   eq('UI-WEB-75 a selector by tag name or attribute, and a class that appears in no sample, are no ownership finding', 0, r.status);
   const scss = go(project({ 'design/palette/DS-SHEET-BLOCK.json': spec('DS-SHEET-BLOCK', 'sheet-block', ['design/style/x.scss']), 'design/style/x.scss': '.sheet-block { .chip { margin: 0; } }\n' }));
   eq('UI-WEB-81 a styles pointer that is not a .css file is not read: its cross-element class passes', 0, scss.status);
-  const global = go(project({ 'design/style/elements/sheet-block.css': raw(`@keyframes spin { to { margin: 0; } }\n@scope ([data-ds="DS-SHEET-BLOCK"]) to ([data-ds]) { :scope { animation: spin 1s; } }\n`) }));
+  const global = go(project({ 'design/style/elements/sheet-block.css': raw(`@keyframes spin { to { margin: 0; } }\n@scope ([data-ds="DS-SHEET-BLOCK"], [data-ds^="DS-SHEET-BLOCK@"]) to ([data-ds]) { :scope { animation: spin 1s; } }\n`) }));
   eq('UI-WEB-81 UI-WEB-84 @keyframes stays global by nature: it is outside the block and no finding', 0, global.status);
 }
 
@@ -308,8 +350,8 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   const bullet = from < 0 ? '' : style.slice(from, to).join('\n');
   check('UI-WEB-82 the rule bullet is found', from >= 0, 'no bullet');
   check('UI-WEB-82 the rule bullet names the class-ownership check as its enforcement', /class-ownership check enforces this/.test(bullet), bullet.slice(0, 120));
-  check('UI-WEB-82 UI-WEB-83 it states the scope rule: one top-level @scope block with the root and the limit', /@scope \(\[data-ds="<ID>"\]\) to \(\[data-ds\]\)/.test(bullet));
-  check('UI-WEB-82 UI-WEB-83 it gives a short example with :scope inside a css block', /```css\n\s*@scope \(\[data-ds="DS-CHIP"\]\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 it states the scope rule: one top-level @scope block with the pair root and the limit', /@scope \(\[data-ds="<ID>"\], \[data-ds\^="<ID>@"\]\) to \(\[data-ds\]\)/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 it gives a short example with :scope inside a css block', /```css\n\s*@scope \(\[data-ds="DS-CHIP"\], \[data-ds\^="DS-CHIP@"\]\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
   check('UI-WEB-82 UI-WEB-84 it says what may stand outside the block', /@keyframes/.test(bullet) && /@font-face/.test(bullet) && /@property/.test(bullet));
   check('UI-WEB-82 UI-WEB-88 it states the browser floor and what a browser without @scope does', /Chrome 118/.test(bullet) && /Safari 17\.4/.test(bullet) && /Firefox 146/.test(bullet) && /drops the styles of an element entirely/.test(bullet));
   check('UI-WEB-82 UI-WEB-81 it states what the check does not catch: a styles pointer that is not a .css file and the global names', /does not catch a `styles` pointer that is not a `\.css` file/.test(bullet) && /stay global by nature/.test(bullet));

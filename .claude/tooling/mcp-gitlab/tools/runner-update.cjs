@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/runner-update.cjs — `runner_update`. Changes tags, paused state, access level and/or description
  * of ONE runner by id (`PUT /runners/:id`); only the fields named are sent. The runner must belong to

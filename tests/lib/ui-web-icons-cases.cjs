@@ -29,7 +29,7 @@ const A_CSS = [
 ].join('\n');
 
 // The head of an element stylesheet (UI-WEB-83): every element stylesheet is one @scope block.
-const ELEMENT_OPEN = '@scope ([data-ds="DS-CHIP"]) to ([data-ds]) {\n';
+const ELEMENT_OPEN = '@scope ([data-ds="DS-CHIP"], [data-ds^="DS-CHIP@"]) to ([data-ds]) {\n';
 
 function tree(extra) {
   const root = tmp('ui-web-icons');

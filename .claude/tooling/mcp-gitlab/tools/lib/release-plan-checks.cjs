@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-checks.cjs — the READ half of release_plan (agent-core Task #705): for every step
  * that can be checked against the host, the GitLab reads that decide whether it is done, and the evidence
@@ -172,10 +172,58 @@ function createFacts(client, projectId, vars) {
         const r = await readTestReportSummary(client, projectId, pipelineId);
         return r.reason ? { reason: r.reason } : { count: r.summary.total };
       }),
+    // The probe's verdict artifact of one job, as text. A 404 (expired or never uploaded) is NOT swallowed: the caller
+    // treats an unreadable verdict as a read failure, never as "no probe".
+    jobArtifactText: (jobId, artifactPath) =>
+      once(`artifact:${jobId}:${artifactPath}`, async () => {
+        const res = await client.rest({ method: 'GET', path: path(`/jobs/${jobId}/artifacts/${artifactPath}`) });
+        return typeof res.text === 'string' ? res.text : '';
+      }),
     tagPipelines: () => once('tagPipelines', () => list(path('/pipelines'), { ref: vars.tag, order_by: 'id', sort: 'desc' })),
     jobs: (pipelineId) => once(`jobs:${pipelineId}`, () => restPaginated(client, path(`/pipelines/${pipelineId}/jobs`), undefined, { perPage: 100, maxPages: 5 })),
   };
   return facts;
+}
+
+// The verified-tree probe job (shipped as java-verified-tree-probe) and its plain-file verdict artifact.
+const PROBE_JOB = /(^|-)verified-tree-probe$/;
+const PROBE_ARTIFACT = 'verified-tree.env';
+
+/**
+ * Which pipeline's tests count for one side of executed-tests. A pipeline whose heavy jobs were short-circuited by a
+ * verified-tree verdict uploads no JUnit reports, so its own count is a false low; the verdict names the evidence
+ * pipeline that actually ran them. The decision is read from the probe's artifact only, never from job logs.
+ * Returns { counted } (a pipeline id) or { manual } (a read failure: never a silent fall-back to the selected count).
+ */
+async function resolveCountedPipeline(facts, selected) {
+  const jobs = await facts.jobs(selected.id);
+  const probe = jobs.find((j) => typeof j.name === 'string' && PROBE_JOB.test(j.name));
+  if (!probe) return { counted: selected.id };
+  let text;
+  try {
+    text = await facts.jobArtifactText(probe.id, PROBE_ARTIFACT);
+  } catch (e) {
+    if (e instanceof GitlabRequestError || e instanceof GitlabVerificationError) {
+      return { manual: `pipeline #${selected.id}: the verified-tree probe job "${probe.name}" (#${probe.id}) has no readable ${PROBE_ARTIFACT} (${e.message}); verify by hand` };
+    }
+    throw e;
+  }
+  const env = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(VERIFIED_TREE_[A-Z_]+)=(.*?)\s*$/.exec(line);
+    if (m) env[m[1]] = m[2];
+  }
+  if (!env.VERIFIED_TREE_VERDICT) {
+    return { manual: `pipeline #${selected.id}: ${PROBE_ARTIFACT} of probe job "${probe.name}" (#${probe.id}) carries no VERIFIED_TREE_VERDICT; verify by hand` };
+  }
+  if (env.VERIFIED_TREE_VERDICT !== 'verified') return { counted: selected.id };
+  // A nonce other than the selected pipeline's id means the file is not this pipeline's verdict: its heavy jobs ran in full.
+  if (env.VERIFIED_TREE_NONCE !== String(selected.id)) return { counted: selected.id };
+  const evidence = env.VERIFIED_TREE_EVIDENCE_PIPELINE;
+  if (!/^\d+$/.test(evidence || '')) {
+    return { manual: `pipeline #${selected.id}: a verified verdict names evidence pipeline ${JSON.stringify(evidence === undefined ? null : evidence)}, which is not a numeric pipeline id; verify by hand` };
+  }
+  return { counted: Number(evidence) };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -258,8 +306,22 @@ const BUILTIN_CHECKS = {
     if (cur.status !== 'success') return { state: 'pending', evidence: `pipeline #${cur.id} for ${short(cur.sha)} is ${cur.status}; ${waits}` };
     const notMeasurable = (why) => ({ state: 'not-applicable', evidence: `test count not measurable: ${why}` });
 
-    const mine = await facts.testCount(cur.id);
-    if (mine.reason) return notMeasurable(`release branch side: ${mine.reason}`);
+    // Per side: the pipeline actually counted (the selected one, or the verified-tree evidence pipeline that replaces it).
+    const side = async (name, selected) => {
+      const r = await resolveCountedPipeline(facts, selected);
+      if (r.manual) return { manual: `${name} side: ${r.manual}` };
+      const t = await facts.testCount(r.counted);
+      const followed = r.counted !== selected.id;
+      if (t.reason) {
+        return { reason: `${name} side: ${followed ? `selected pipeline #${selected.id}, verified-tree evidence pipeline #${r.counted}: ` : ''}${t.reason}` };
+      }
+      return { count: t.count, counted: r.counted, followed, selected: selected.id };
+    };
+    const note = (x) => (x.followed ? ` (followed verified-tree evidence from #${x.selected} to #${x.counted})` : '');
+
+    const mine = await side('release branch', cur);
+    if (mine.manual) return { state: 'manual', evidence: mine.manual };
+    if (mine.reason) return notMeasurable(mine.reason);
 
     const target = semverParts(facts.vars.tag);
     const previous = (await facts.tags())
@@ -272,10 +334,13 @@ const BUILTIN_CHECKS = {
     const basePipes = await facts.successPipelinesByRef(prevBranch);
     if (basePipes.length === 0) return notMeasurable(`baseline side: no successful pipeline is listed for ${prevBranch} (the branch of ${previous.name})`);
     const base = basePipes[0];
-    const theirs = await facts.testCount(base.id);
-    if (theirs.reason) return notMeasurable(`baseline side: ${theirs.reason}`);
+    const theirs = await side('baseline', base);
+    if (theirs.manual) return { state: 'manual', evidence: theirs.manual };
+    if (theirs.reason) return notMeasurable(theirs.reason);
 
-    const counts = `${mine.count} test(s) in pipeline #${cur.id} (${facts.vars.branch}) against ${theirs.count} in pipeline #${base.id} (${prevBranch}, release ${previous.name})`;
+    const counts =
+      `${mine.count} test(s) in pipeline #${mine.counted} (${facts.vars.branch})${note(mine)} against ${theirs.count} in pipeline #${theirs.counted} (${prevBranch}, release ${previous.name})${note(theirs)}; ` +
+      "counting basis: GitLab test_report_summary total.count, i.e. every JUnit test case uploaded by the pipeline's jobs (passed, failed, skipped and errored), not the sum of Maven's console `Tests run` lines";
     if (mine.count >= theirs.count) return { state: 'done', evidence: counts };
     return { state: 'manual', evidence: `fewer tests than the previous release: ${counts}` };
   },

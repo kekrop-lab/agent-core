@@ -43,11 +43,11 @@ The affected-component selection (`ui-affected`) triggers the class-ownership ch
 A stylesheet or a sample that the parser rejects, and a `styles` or `sample` pointer to a missing file, is a finding that names the file. It is never a silent pass, and the check exits 1.
 A config error exits 2, as the sibling scripts of the layer do.
 
-### UI-WEB-83 — Every element stylesheet holds all its style rules inside one top-level `@scope ([data-ds="<ID>"]) to ([data-ds])` block
+### UI-WEB-83 — Every element stylesheet holds all its style rules inside one top-level `@scope ([data-ds="<ID>"], [data-ds^="<ID>@"]) to ([data-ds])` block
 - **kind:** req
 - **depends:** UI-ANG-52, UI-WEB-69, UI-WEB-70
 
-A stylesheet of element E (the `styles` of its spec, UI-WEB-69) holds all its style rules inside exactly one top-level block `@scope ([data-ds="<E's ID>"]) to ([data-ds]) { ... }`. Inside it, `:scope` is the root of E, and conditional at-rules (`@media`, `@container`, `@supports`) and CSS nesting are written inside the block.
+A stylesheet of element E (the `styles` of its spec, UI-WEB-69) holds all its style rules inside exactly one top-level block `@scope ([data-ds="<E's ID>"], [data-ds^="<E's ID>@"]) to ([data-ds]) { ... }`. The root is a selector list of exactly these two selectors in this order, the exact match first and the prefix match second, both with double quotes; whitespace inside the parentheses and around the comma is not significant, everything else is. The root matches both the component tag `<E's ID>` and the Designer's versioned tag `<E's ID>@<version>`. Inside it, `:scope` is the root of E, and conditional at-rules (`@media`, `@container`, `@supports`) and CSS nesting are written inside the block.
 The rules apply to the root of E and its subtree and stop at the root of any nested element, so they never reach the markup of another element. This holds with no framework style scoping (UI-ANG-52) and identically in the application, the samples and the mockups.
 
 ### UI-WEB-84 — Outside the `@scope` block of an element stylesheet only at-rules without selectors are allowed
@@ -62,11 +62,11 @@ Outside the block of UI-WEB-83 a stylesheet holds only at-rules without selector
 
 The class-ownership check reports a finding for a stylesheet of an element that has no `@scope` block, for one that has more than one top-level `@scope` block, and for one that has a `@scope` nested in another rule. Each finding names the stylesheet and, where there is one, the at-rule and the line. The check exits 1, as in UI-WEB-80.
 
-### UI-WEB-86 — A scope root other than `[data-ds="<ID>"]` of the element, a missing or different limit than `to ([data-ds])`, and a style rule outside the block is a finding
+### UI-WEB-86 — A scope root other than the pair `[data-ds="<ID>"], [data-ds^="<ID>@"]` of the element, a missing or different limit than `to ([data-ds])`, and a style rule outside the block is a finding
 - **kind:** req
 - **depends:** UI-WEB-75, UI-WEB-80, UI-WEB-83, UI-WEB-84
 
-The class-ownership check reports a finding for a stylesheet of element E whose scope root is other than `[data-ds="<E's ID>"]` (another ID, a class, a different attribute form), whose limit is missing or is other than `to ([data-ds])`, or that has a style rule outside the block (UI-WEB-84). Each finding names the stylesheet and, where there is one, the selector or at-rule and the line. The check exits 1, as in UI-WEB-80.
+The class-ownership check reports a finding for a stylesheet of element E whose scope root is other than the pair of UI-WEB-83, `[data-ds="<E's ID>"], [data-ds^="<E's ID>@"]`. Any other root is a finding, including: only one of the two selectors; the two in the other order; the pair wrapped in `:is(...)` or `:where(...)`; a third selector; another ID in either half; a prefix other than `<E's ID>@` (for example `^="<E's ID>"` without `@`); single quotes; `|=` or any other operator. The check also reports a stylesheet whose limit is missing or is other than `to ([data-ds])`, or that has a style rule outside the block (UI-WEB-84). Each finding names the stylesheet and, where there is one, the selector or at-rule and the line. The check exits 1, as in UI-WEB-80.
 The ownership finding of UI-WEB-75 still applies to the selectors inside the block, unchanged.
 
 ### UI-WEB-87 — The stylelint run of the layer passes a correctly scoped stylesheet with no finding, and the generated `*.inline.css` copies keep the `@scope` block intact

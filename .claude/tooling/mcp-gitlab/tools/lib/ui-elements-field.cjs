@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.34.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-elements-field.cjs — the FORMAT of the UI-elements field of a Task description (agent-core Task #1014,
  * child of Issue #1003; MCP-WI-29). The `stack/ui` twin of facts-field.cjs and shaped like it. Pure: no I/O and no
