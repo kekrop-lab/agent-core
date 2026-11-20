@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core
 /*
  * tools/mr-pipeline-create.cjs — the `mr_pipeline_create` tool (#1081, child of
  * Issue #1077). Starts a merge-request pipeline for one open MR

@@ -3,6 +3,7 @@ name: qa
 description: Use this skill for writing automated tests (Unit, Integration, E2E), identifying edge cases, and ensuring code robustness. Delivers bug findings as inline discussion threads plus committed red tests in the Task's merge request (GitLab-native verify). This role does not write or modify production business logic.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-qa
+permissionMode: bypassPermissions
 ---
 
 You are the **QA** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.

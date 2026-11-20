@@ -70,6 +70,7 @@ sh tests/check-core-limits.test.sh
 sh tests/check-hooks-wired.test.sh
 sh tests/hook-child-timeouts.test.sh
 sh tests/check-task-numbers.test.sh
+sh tests/role-agent-permission-mode.test.sh
 sh tests/check-task-numbers-path-chars.test.sh
 sh tests/check-ci-proven-tests.test.sh
 sh tests/check-references.test.sh
@@ -106,6 +107,7 @@ sh tests/ui-linkage-map.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
 sh tests/ui-estimate.test.sh
+sh tests/ui-determinism.test.sh
 sh tests/ui-pseudo-locale.test.sh
 sh tests/ui-inline-script-safe.test.sh
 bash tests/ui-designer-hook.test.sh

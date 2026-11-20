@@ -92,7 +92,8 @@ watch agent-layers-sync-test stack/java/tooling/*
 # #1005: tests/ui-web-a11y-browser.test.sh -> tests/lib/ui-web-a11y-browser-cases.cjs runs stack/ui-web/tooling/ui-web-a11y.cjs, which
 # requires ui-web-config.cjs and, from stack/ui/tooling, ui-a11y-core.cjs (-> ui-a11y-fixtures.cjs, ui-screens.cjs via the config), ui-screenshots-core.cjs (-> ui-linkage.cjs,
 # ui-affected.cjs, ui-png.cjs, ui-files.cjs) and ui-browser.cjs. Watch the web tooling dir whole and those files. #1006: tests/ui-rn-a11y-browser.test.sh runs stack/ui-react-native/tooling/ui-rn-a11y.cjs, the same engine with the React Native profile (its tooling dir is watched whole).
-watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs
+# #1105: tests/ui-determinism-browser.test.sh loads stack/ui/tooling/ui-determinism.js in a real page, so a change to that file alone runs this group.
+watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
 
 # tests-eslint (#991; one test, CI-only, real eslint and eslint-plugin-boundaries): tests/ui-angular-boundaries.test.sh ->
 # tests/lib/ui-angular-boundaries-cases.cjs reads exactly stack/angular/README.md (the table of versions),

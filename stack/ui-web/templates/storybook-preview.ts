@@ -16,7 +16,14 @@ import '../design/style/tokens.css';
 //    jobs see every story.
 import '../.claude/stack/ui/tooling/ui-pseudo-locale.js';
 
-// 3. A story that stands for one state of an element names both in its parameters:
+// 3. The screenshot determinism rules (no animation, no transition), from the layer's own copy and not from a copy of
+//    yours. The script applies them before the first story renders and only when a browser automation drives the page
+//    (navigator.webdriver), which is how the screenshot jobs see every story; a person browsing keeps the animations.
+//    It is the one thing besides the token CSS and the stylesheets above that touches how a story looks, and it does so
+//    only under automation.
+import '../.claude/stack/ui/tooling/ui-determinism.js';
+
+// 4. A story that stands for one state of an element names both in its parameters:
 //      export const Disabled = { parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' } };
 //    The decorator copies the two values to the page, where the screenshot job reads them.
 type StoryContext = { parameters: Record<string, unknown> };

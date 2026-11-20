@@ -6,8 +6,8 @@
 # comment, and a comment-open sequence can switch the parser into its script-data-escaped states, so
 # neither may appear in the file, in any letter case.
 #
-# The set of guarded files is explicit (checked against stack/ui*/tooling/: ui-pseudo-locale.js is the
-# only browser-side script there; every other file is .cjs/.sh run by Node or the shell). A new
+# The set of guarded files is explicit (checked against stack/ui*/tooling/: ui-pseudo-locale.js is the only script for a mockup page;
+# ui-determinism.js is imported by a Storybook preview, never pasted inline; every other file is .cjs/.sh). A new
 # browser-side script shipped for a mockup page must be added to BROWSER_SCRIPTS below.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs

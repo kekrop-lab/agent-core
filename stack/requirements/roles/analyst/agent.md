@@ -3,6 +3,7 @@ name: analyst
 description: Use this skill to elicit a product owner's requirements and write them as the functional and non-functional requirements of the requirements package, challenging the owner on contradictions, gaps, untestable wording and vague non-functional requirements. Writes only the package, never code, tests or implementation facts.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-analyst
+permissionMode: bypassPermissions
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit"

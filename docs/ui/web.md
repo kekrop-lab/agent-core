@@ -134,13 +134,14 @@ A media-query width is a raw value the lint accepts (UI-WEB-12).
 The coder palette is the Storybook of the components. Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.<ext>` beside the component file `<stem>.<ext>`, written in the component story format, which every Storybook framework reads.
 Such a file declares no element and is no component: the scan of the linkage skips it (UI-LNK-14).
 
-### UI-WEB-16 — The Storybook preview loads the token CSS and the global stylesheets, and nothing else styles a story
+### UI-WEB-16 — The Storybook preview loads the token CSS and the global stylesheets, and nothing else styles a story but the determinism rules under automation
 - **kind:** req
-- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60, UI-WEB-73, UI-WEB-71
+- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60, UI-WEB-73, UI-WEB-71, UI-WEB-89, UI-WEB-91
 
 The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the global stylesheets (UI-WEB-73), so a story looks as the Designer's samples do; the components bring their own element stylesheets (UI-WEB-71). It imports the original files and never a generated copy (UI-WEB-60).
 The framework builder (Angular, React, others) and Storybook itself are the consumer's own dependencies, at the version recorded by UI-WEB-22.
 For an Angular workspace the preview file has no CSS import, because the Angular builder does not apply one: `stack/angular` ships its own preview template (UI-ANG-39) and the `styles` option that loads the token CSS and the global stylesheets (UI-ANG-38).
+Only the determinism module (UI-WEB-89) styles a story besides these, and only under automation.
 
 ### UI-WEB-17 — The pseudo-locale of the mockups is available in Storybook and in the render command
 - **kind:** req
@@ -148,6 +149,32 @@ For an Angular workspace the preview file has no CSS import, because the Angular
 
 The preview configuration loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, and a story is viewed in the pseudo-locale through the button that script adds. The render command of UI-WEB-21 enables it with `--pseudo`.
 The screenshots of the CI jobs are always taken with the pseudo-locale off.
+
+### UI-WEB-89 — The screenshot determinism rules live in one browser module of the layer, the single source that `ui-browser.cjs` also reads
+- **kind:** req
+- **depends:** UI-WEB-21
+
+The layer ships one browser-side module under `stack/ui/tooling` that holds the screenshot determinism rules: no animations, no transitions, a transparent caret and an `auto` scroll behaviour. These are the rules `DETERMINISM_CSS` in `stack/ui/tooling/ui-browser.cjs` holds today.
+`ui-browser.cjs` reads the rules from this module, so the rules text exists once in the repository and no second copy of the CSS string stays anywhere. A consumer keeps no hand copy of the rules.
+
+### UI-WEB-90 — The determinism module applies its rules before the story renders
+- **kind:** req
+- **depends:** UI-WEB-89
+
+The module applies the rules of UI-WEB-89 when it is imported by the preview, before the story renders, so the first paint of a story already has no animation and no transition. Applying the rules only after the page has rendered, as `settle()` of `ui-browser.cjs` does, is too late for a story that needs them before render.
+
+### UI-WEB-91 — The determinism module applies its rules only when the page runs under browser automation
+- **kind:** req
+- **depends:** UI-WEB-89
+
+The module applies the rules only when `navigator.webdriver` is `true`, that is, when the page is driven by browser automation. A person browsing Storybook in a normal browser keeps the real animations and transitions of the design.
+
+### UI-WEB-92 — A shipped Storybook preview template whose jobs capture through `ui-browser.cjs` imports the determinism module
+- **kind:** req
+- **depends:** UI-WEB-16, UI-WEB-89, UI-WEB-90, UI-WEB-91
+
+`stack/ui-web/templates/storybook-preview.ts`, `stack/angular/templates/storybook-preview.ts` and `stack/ui-react-native/templates/storybook-preview.ts` import the module of UI-WEB-89 (`stack/ui/tooling/ui-determinism.js`), so a consumer that copies the template gets the rules before render under automation without a copy of them in its own `.storybook/preview.ts`.
+This module is the one exception to "nothing else styles a story" in UI-WEB-16: it applies only under browser automation (UI-WEB-91) and so styles no story a person sees.
 
 ### UI-WEB-18 — A story that stands for an element state names the element and the state in its parameters
 - **kind:** req

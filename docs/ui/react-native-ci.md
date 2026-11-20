@@ -13,12 +13,12 @@ A state story writes `ds` and `state` as string literals in one parameters objec
 The `sample` pointer of a state (UI-PAL-6) names a `*.sample.tsx` file whose default export is a component without props that renders the element in exactly that state from the Designer's style objects. A sample imports `react-native`, style files and tokens, and no component of the Coder.
 The root element of the element carries `testID="<ID>"` in a sample and in a component alike; this is the tag that the capture of UI-RN-19 finds.
 
-### UI-RN-17 — The Storybook templates alias `react-native` to react-native-web and load the pseudo-locale
+### UI-RN-17 — The Storybook templates alias `react-native` to react-native-web and load the pseudo-locale and the determinism module
 - **kind:** req
-- **depends:** UI-PSL-1, UI-PSL-2, UI-RN-1
+- **depends:** UI-PSL-1, UI-PSL-2, UI-RN-1, UI-WEB-89
 
-The layer ships `.claude/stack/ui-react-native/templates/storybook-main.ts` and `storybook-preview.ts`, which a consumer's Storybook imports. The main template resolves `react-native` to `react-native-web`; the preview template loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, so a story is viewed in the pseudo-locale through its button.
-Nothing else styles a story: the components bring the style objects of the Designer. The screenshots of the CI jobs are always taken with the pseudo-locale off.
+The layer ships `.claude/stack/ui-react-native/templates/storybook-main.ts` and `storybook-preview.ts`, which a consumer's Storybook imports. The main template resolves `react-native` to `react-native-web`; the preview template loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, so a story is viewed in the pseudo-locale through its button. It also imports `.claude/stack/ui/tooling/ui-determinism.js`, the determinism module of UI-WEB-89.
+Nothing else styles a story, except that module under automation: the components bring the style objects of the Designer. The screenshots of the CI jobs are always taken with the pseudo-locale off.
 
 ### UI-RN-18 — A baseline is the approved react-native-web rendering of one state sample, stored as `<ID>/<state>.png`
 - **kind:** req

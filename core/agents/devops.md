@@ -3,6 +3,7 @@ name: devops
 description: Use this skill for CI/CD pipelines, build tool configurations, Dockerfiles, shell scripts, and remote Linux infrastructure management. This role does not touch application business logic.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-devops
+permissionMode: bypassPermissions
 ---
 
 You are the **DevOps** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.

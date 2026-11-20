@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-update.cjs — `milestone_update` (#593). Edits an EXISTING
  * milestone's "title" and/or "description" — the missing repair path found

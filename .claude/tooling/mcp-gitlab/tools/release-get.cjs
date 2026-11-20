@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core
 /*
  * tools/release-get.cjs — `release_get` (#429, child of the #426 audit).
  * Reads ONE Release object (`GET projects/:id/releases/:tag_name`) — the

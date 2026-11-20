@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const vm = require('vm');
 const { pathToFileURL } = require('url');
 
 class BrowserError extends Error {}
@@ -16,8 +17,25 @@ class BrowserError extends Error {}
 const INSTALL_HINT = 'install it as the README of the layer describes: npm install --save-dev playwright@<version of the table>, then npx playwright install chromium';
 
 // Animations and transitions off and the caret transparent, injected into every page; the screenshot
-// options repeat it for the engine's own animations.
-const DETERMINISM_CSS = '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}';
+// options repeat it for the engine's own animations. The rules text lives once, in ui-determinism.js (the browser module a
+// Storybook preview imports, UI-WEB-89); it is read as text and run in an empty context instead of require()d, because the
+// package scope of a consumer may make a .js file an ES module.
+const DETERMINISM_CSS = (() => {
+  // Fail at load, never later: an unreadable file or a module that exports no rules text would otherwise reach settle() as the
+  // literal "undefined" and every capture would run without the determinism rules, silently.
+  const file = path.join(__dirname, 'ui-determinism.js');
+  const sandbox = { module: { exports: {} } };
+  try {
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), sandbox);
+  } catch (e) {
+    throw new BrowserError(`the determinism rules cannot be read from ui-determinism.js (${file}): ${String(e.message).split('\n')[0]}`);
+  }
+  const css = sandbox.module.exports && sandbox.module.exports.DETERMINISM_CSS;
+  if (typeof css !== 'string' || css.length === 0) {
+    throw new BrowserError(`ui-determinism.js (${file}) must export DETERMINISM_CSS as a non-empty string, got ${typeof css}`);
+  }
+  return css;
+})();
 
 // The longest settle() waits for the images a stylesheet draws (mask-image, -webkit-mask-image, background-image). A file served
 // by the local server or read from disk loads in well under a second; 5 s leaves room for a slow CI runner and a large icon set
@@ -45,10 +63,16 @@ function loadPlaywright() {
   throw new BrowserError(`the browser cannot start: Playwright is not installed (${last.code || last.message}); ${INSTALL_HINT}`);
 }
 
+// GPU rasterization and partial raster off: with them on, the anti-aliasing of rounded edges differed between fresh launches in
+// some CI jobs (2 images, channel delta 2, 6 pixels in 2 of 3 jobs). With exactly these two switches the capture was 1 image
+// over 30 fresh launches in every one of those jobs (Task #1106, jobs 171309, 171330, 171331); the other candidates did not
+// remove it. The regression test is tests/ui-browser-render-determinism.test.sh.
+const DETERMINISM_ARGS = ['--disable-gpu-rasterization', '--disable-partial-raster'];
+
 async function launch() {
   const playwright = loadPlaywright();
   try {
-    return await playwright.chromium.launch({ headless: true });
+    return await playwright.chromium.launch({ headless: true, args: DETERMINISM_ARGS });
   } catch (e) {
     throw new BrowserError(`the browser cannot start: ${String(e.message).split('\n')[0]}; ${INSTALL_HINT}`);
   }

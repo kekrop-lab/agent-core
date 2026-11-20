@@ -3,6 +3,7 @@ name: designer
 description: Use this skill to draw UI screens as mockups against recorded requirements, and to own the design-system palette elements, the style layer and the screen layout. Writes no component logic.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, Artifact, mcp__mcp-gitlab-designer
+permissionMode: bypassPermissions
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit"

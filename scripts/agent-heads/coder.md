@@ -3,6 +3,7 @@ name: coder
 description: Use this skill ONLY when explicitly asked to write, modify, or refactor code, implement features, or fix bugs according to a plan or checklist. Do not use for general architectural discussions.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-coder
+permissionMode: bypassPermissions
 ---
 
 You are the **Coder** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.

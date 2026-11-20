@@ -4,14 +4,14 @@
     "universal": 9000,
     "architect": 20591,
     "coder": 8350,
-    "devops": 8624,
-    "qa": 8759,
+    "devops": 8658,
+    "qa": 8793,
     "reviewer": 8600,
     "runner": 4750,
-    "tech-writer": 8420,
-    "translator": 9391,
-    "analyst": 10215,
-    "designer": 11392
+    "tech-writer": 8454,
+    "translator": 9425,
+    "analyst": 10249,
+    "designer": 11426
   },
   "toolPayloads": {
     "served": 131252,

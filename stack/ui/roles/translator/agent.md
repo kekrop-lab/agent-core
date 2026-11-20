@@ -3,6 +3,7 @@ name: translator
 description: Use this skill for the interface text of a project in every locale it declares - the key catalogue and key names, terminology from the glossary, plural forms. This role writes only locale files and glossary files.
 model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, mcp__mcp-gitlab-translator
+permissionMode: bypassPermissions
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit"

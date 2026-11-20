@@ -46,3 +46,10 @@ A SessionStart entry that prints the old payload file, or one that prints the st
 - **kind:** info
 
 The style is part of the system prompt, which is built once at session start, so a sync that changes it prints the restart notice, like a hook or settings change.
+
+### VEN-CORE-10 — Every role agent definition declares permissionMode bypassPermissions in its frontmatter
+- **kind:** req
+- **depends:** VEN-CORE-1, VEN-ROLE-8, VEN-ROLE-21
+
+Every role agent definition this repository ships, the generated `core/agents/<role>.md` and the agent file of every layer role (`stack/<layer>/roles/<role>/agent.md`), declares `permissionMode: bypassPermissions` in its YAML frontmatter. The reason is the unattended run: a dispatched role sub-agent does not stop on a permission prompt.
+The destructive-action guards are unchanged: they stay the PreToolUse hooks. Whether the declaration removes the prompts a dispatched role showed under an owner session already in bypass mode is not established.

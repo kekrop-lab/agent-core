@@ -127,6 +127,8 @@ sel "stack/ui-react-native/tooling/ui-rn-renderer.cjs
 "; runs "A18 the RN renderer runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-browser.cjs
 "; runs "A18 ui-browser.cjs runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/ui-determinism.js
+"; runs "A18 ui-determinism.js runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-png.cjs
 "; runs "A18 ui-png.cjs runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-a11y-core.cjs

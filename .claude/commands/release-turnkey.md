@@ -3,7 +3,7 @@ model: opus
 description: Human gate — run a milestone's remaining open work to completion by the existing dispatch/close machinery, then drive the release with the release_plan tool and cut the tag, in one authorization. Stops instead of cutting whenever anything is left parked, and asks instead of cutting whenever a loose end surfaced during the run or an item was added to the milestone mid-run.
 argument-hint: [vX.Y.Z milestone, required]
 ---
-<!-- VENDORED from agent-core@v2.35.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core -->
 
 # /release-turnkey
 

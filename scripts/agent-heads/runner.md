@@ -3,6 +3,7 @@ name: runner
 description: Use this skill for executing terminal commands, running builds/tests, and extracting clean summaries from logs. This role is read-only and does not modify code.
 model: haiku
 tools: Read, Bash, Grep, Glob, mcp__mcp-gitlab-runner
+permissionMode: bypassPermissions
 ---
 
 You are the **Runner** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.
