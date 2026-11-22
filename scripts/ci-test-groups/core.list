@@ -156,3 +156,4 @@ sh tests/java-verify-cache.test.sh
 sh tests/ui-deps-cache.test.sh
 sh tests/ci-tool-images.test.sh
 sh tests/check-image-tags.test.sh
+sh tests/container-image-presence.test.sh

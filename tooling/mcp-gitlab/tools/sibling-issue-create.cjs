@@ -115,9 +115,9 @@
  *      mechanism itself. See `resolveTargetProject`, `fetchTargetMcpJson`
  *      and `resolveDeclaredRepoLabel` below for the actual mechanics. (Nor
  *      does `repo::*` use the target's own full project path, as that same
- *      earlier header version also claimed — this project's own path is
- *      `kekrop-lab/agent-core/instructions`, its `repo::*` label is the
- *      unrelated, shorter `repo::agent-core`.)
+ *      earlier header version also claimed — the project that hosts the
+ *      instructions has a full path of its own, and its `repo::*` label is
+ *      the unrelated, shorter `repo::agent-core`.)
  *
  * ENGLISH BODY, NO LANGUAGE BLOCK: this tool always renders with
  * `summaryLanguage: 'en'` and `summary === english` — the one shape

@@ -178,7 +178,7 @@
 # instructions-drift.sh's own header): the prose "Requires" sentence above is
 # for a human reader; this fixed-format line is the same fact in a form
 # tests/generated-ci-job-deps.test.sh can parse and compare against the
-# Dockerfile of the base image (scripts/docker/agent-core-base/Dockerfile) that the
+# Dockerfile of the base image (core/images/agent-core-base/Dockerfile) that the
 # generated `sync-instructions` CI job runs on — so a dependency added to this
 # script cannot be missing from the image, silently, the way it once was for
 # the sibling job.

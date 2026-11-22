@@ -9,6 +9,7 @@
 #   - no Dockerfile change is green whatever the tags,
 #   - an image the base does not build (a new image, or no .gitlab/image-builds.yml on the base) is green,
 #   - a change outside the Dockerfile directories is green,
+#   - an image directory that moved: unchanged content is green, changed content with the same tag is red,
 #   - the build jobs of the real .gitlab/image-builds.yml name check-image-tags in needs and the job exists, in .pre.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
@@ -136,6 +137,18 @@ printf 'FROM new\n' >> "$R/scripts/docker/agent-core-ui-web/Dockerfile"
 { jobs_file 1 v1.0.0-1 2 no; printf '\nbuild-image-ui-react-native:\n  variables:\n    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-ui-react-native/Dockerfile"\n    IMAGE_BUILD_TAG: "v1.0.0-1"\n'; } > "$R/.gitlab/image-builds.yml"
 gitc commit -qam change
 run_case "an image the base does not build" 0 "check-image-tags: OK"
+
+# 4b. an image directory that moved (the Dockerfile became a file of a layer): the content decides, never the path
+fixture moved yes
+mkdir -p "$R/core/images"
+gitc mv scripts/docker/agent-core-base core/images/agent-core-base
+sed -i 's#scripts/docker/agent-core-base/Dockerfile#core/images/agent-core-base/Dockerfile#' "$R/.gitlab/image-builds.yml"
+gitc add -A; gitc commit -qm move
+run_case "a moved image directory, content and tag unchanged" 0 "check-image-tags: OK"
+echo more >> "$R/core/images/agent-core-base/Dockerfile"; gitc commit -qam change
+run_case "a moved and changed image directory, same tag" 1 "build-image-base: core/images/agent-core-base differs from main but the tag 1 is the one main uses"
+sed -i 's#IMAGE_BUILD_TAG: "1"#IMAGE_BUILD_TAG: "3"#' "$R/.gitlab/image-builds.yml"; gitc commit -qam bump
+run_case "a moved and changed image directory, new tag" 0 "check-image-tags: OK"
 
 # 5. the real build jobs run behind the guard, in .pre
 JOBS="$(cat "$REPO_ROOT/.gitlab/image-builds.yml")"

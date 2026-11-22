@@ -59,13 +59,24 @@ function main(argv) {
   const bad = [];
   for (const [job, { dockerfile, tag }] of Object.entries(mine)) {
     // A Dockerfile at the root is one file; an image directory holds its Dockerfile and anything it copies.
-    const scope = path.posix.dirname(dockerfile) === '.' ? dockerfile : path.posix.dirname(dockerfile);
-    const diff = git(['diff', '--quiet', `${base}...HEAD`, '--', scope]);
-    if (diff.status !== 0 && diff.status !== 1) {
-      process.stderr.write(`check-image-tags: git diff ${base}...HEAD failed: ${diff.stderr.trim()}\n`);
-      return 2;
+    const scopeOf = (file) => (path.posix.dirname(file) === '.' ? file : path.posix.dirname(file));
+    const scope = scopeOf(dockerfile);
+    let changed;
+    if (theirs[job] && theirs[job].dockerfile !== dockerfile) {
+      // The image directory moved (a Dockerfile that became a file of a layer, say): the path differs from the
+      // base's but the image does not, so the content of the two directories is what decides, never the path.
+      const before = git(['rev-parse', `${base}:${scopeOf(theirs[job].dockerfile)}`]);
+      const after = git(['rev-parse', `HEAD:${scope}`]);
+      changed = before.status !== 0 || after.status !== 0 || before.stdout !== after.stdout;
+    } else {
+      const diff = git(['diff', '--quiet', `${base}...HEAD`, '--', scope]);
+      if (diff.status !== 0 && diff.status !== 1) {
+        process.stderr.write(`check-image-tags: git diff ${base}...HEAD failed: ${diff.stderr.trim()}\n`);
+        return 2;
+      }
+      changed = diff.status === 1;
     }
-    if (diff.status === 1 && theirs[job] && theirs[job].tag === tag) {
+    if (changed && theirs[job] && theirs[job].tag === tag) {
       bad.push(`check-image-tags: ${job}: ${scope} differs from ${base} but the tag ${tag} is the one ${base} uses; bump the tag of the image and every reference to it (TOOL-IMG-7)`);
     }
   }

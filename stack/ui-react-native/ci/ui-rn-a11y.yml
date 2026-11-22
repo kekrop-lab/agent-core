@@ -47,7 +47,7 @@
 # `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
 # hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
-# One image for both: UI_RN_IMAGE, whose default is the layer image agent-core-ui-react-native of agent-core's registry,
+# One image for both: UI_RN_IMAGE, whose default is the layer image agent-core-ui-react-native of the project's own registry,
 # with an exact tag. A consumer that changes it sets it in BOTH hooks (`.ui-react-native-a11y-project` and
 # `.ui-react-native-a11y-release-project`). A consumer with screens also sets UI_RN_APP_START and UI_RN_APP_URL (and,
 # optionally, UI_RN_APP_TIMEOUT) in both hooks; neither has a default. The tag repeats the table's Playwright version and
@@ -71,7 +71,7 @@
 .ui-react-native-a11y-defaults:
   image: $UI_RN_IMAGE
   variables:
-    UI_RN_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:v1.64.1-1"
+    UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-2"
     UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
     UI_RN_STYLE_INPUT: "design/style/**/*"
     UI_RN_TOKENS_INPUT: "design/tokens/**/*"
@@ -116,6 +116,7 @@
 ui-react-native-a11y:
   extends: [.ui-react-native-a11y-defaults, .ui-react-native-a11y-project]
   stage: verify
+  needs: [ui-react-native-image-build]
   interruptible: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -165,6 +166,7 @@ ui-react-native-a11y:
 ui-react-native-a11y-release:
   extends: [.ui-react-native-a11y-defaults, .ui-react-native-a11y-release-project]
   stage: verify
+  needs: [ui-react-native-image-build]
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'

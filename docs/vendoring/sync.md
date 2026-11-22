@@ -31,16 +31,16 @@ A consumer runs `sh .claude/tooling/instructions-drift.sh`, wired by the managed
 
 ### VEN-SYNC-6 — The seven node-only layer jobs run on the base image and install nothing
 - **kind:** info
-- **depends:** TOOL-IMG-2, TOOL-IMG-6
+- **depends:** TOOL-IMG-2, TOOL-IMG-6, TOOL-IMG-14
 
 The seven node-only layer jobs (`docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate`) have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6), the same in each layer fragment (checked mechanically), and run no `apk add`: Node and `git` are in the base image (TOOL-IMG-2).
-A consumer whose runner cannot pull the default image sets the variable once, for every job that uses it.
+Each of them `needs:` the base-image build job (TOOL-IMG-14). A consumer that wants another image sets the variable once, for every job that uses it.
 
-### VEN-SYNC-17 — The two bootstrap-generated CI jobs run on the base image of agent-core's registry, which a consumer can replace through one variable
+### VEN-SYNC-17 — The two bootstrap-generated CI jobs run on the base image of the consumer's own registry, which a consumer can replace through one variable
 - **kind:** info
-- **depends:** TOOL-IMG-2, TOOL-IMG-6
+- **depends:** TOOL-IMG-2, TOOL-IMG-6, TOOL-IMG-8, TOOL-IMG-14
 
-The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, run on `$AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6). A consumer that has no access to agent-core's registry points the variable at an image of its own that holds the packages the two script headers declare.
+The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, run on `$AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6). The image is the one the consumer's own pipeline built (TOOL-IMG-8), and both jobs `need:` its build job (TOOL-IMG-14). A consumer that wants another image points the variable at an image of its own that holds the packages the two script headers declare.
 `instructions-drift` needs `coreutils` for GNU `sha256sum -c --strict`, which busybox lacks; the base image carries no `diffutils`, because busybox `diff` produces a correct unified diff. `sync-instructions` needs `bash git coreutils nodejs curl` (node because `apply.sh` and `bootstrap.sh` wire the hooks on every run); it calls only `git diff`.
 
 ### VEN-SYNC-7 — The sync button resolves the tag and the layer set and reads the source URL from the manifest

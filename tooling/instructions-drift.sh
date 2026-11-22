@@ -26,7 +26,7 @@
 # runtime dependencies for a human reader; this second, fixed-format line
 # exists so a MACHINE can read the identical fact. It is parsed by
 # tests/generated-ci-job-deps.test.sh and compared against the Dockerfile of
-# the base image (scripts/docker/agent-core-base/Dockerfile) that the generated
+# the base image (core/images/agent-core-base/Dockerfile) that the generated
 # `instructions-drift` CI job runs on — every package named here must be
 # installed there, so a dependency added to this script (e.g. a hard `git`
 # requirement) can never be missing from the image, silently, ever again. The

@@ -27,7 +27,7 @@
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
-# The job runs on the layer image UI_WEB_IMAGE (agent-core-ui-web of agent-core's registry, an exact tag), which
+# The job runs on the layer image UI_WEB_IMAGE (agent-core-ui-web of the project's own registry, an exact tag), which
 # carries the stylelint version of the table in .claude/stack/ui-web/README.md, so nothing is installed and a
 # consumer's package.json need not list it for CI. tests/ui-web-ci.test.sh keeps the tag equal to the table. A
 # consumer that needs another image sets UI_WEB_IMAGE (extends order: defaults first, hook last, so a value set
@@ -35,7 +35,7 @@
 .ui-web-stylelint-defaults:
   image: $UI_WEB_IMAGE
   variables:
-    UI_WEB_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:v1.64.1-1"
+    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-2"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_COMPONENTS_INPUT: "src/**/*.css"
     UI_WEB_PALETTE_INPUT: "design/palette/**/*"
@@ -44,6 +44,7 @@
 ui-web-stylelint:
   extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
   stage: verify
+  needs: [ui-web-image-build]
   # Reads and reports only; a superseded pipeline's run is safe to kill.
   interruptible: true
   rules:

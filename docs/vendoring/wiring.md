@@ -80,9 +80,9 @@ It has no acting-role leg for the same reason.
 
 ### VEN-WIRE-13 — Each fixed job in the managed block runs on the base image and installs nothing, and the base image holds every package its script declares in its `# apk-deps:` line
 - **kind:** req
-- **depends:** TOOL-IMG-2, TOOL-IMG-6
+- **depends:** TOOL-IMG-2, TOOL-IMG-6, TOOL-IMG-14
 
-The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6) and no `apk add` in their `script:`. The `# apk-deps:` header line of the script each runs (`tooling/instructions-drift.sh`, `tooling/sync-instructions.sh`) declares the packages it needs.
+The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6), `needs:` the base-image build job (TOOL-IMG-14) and no `apk add` in their `script:`. The `# apk-deps:` header line of the script each runs (`tooling/instructions-drift.sh`, `tooling/sync-instructions.sh`) declares the packages it needs.
 A package a script declares that the Dockerfile of `agent-core-base` (TOOL-IMG-2) does not install is a failure; the image may hold more, because other jobs run on it too.
 Both sides are read from the real files on every run, so there is no second hand-kept list. The comparison is static and runs no image.
 A base Dockerfile without `git` for a script declaring `coreutils, git` is detected and names `git` as the missing package.

@@ -73,8 +73,9 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   so selecting it pulls `stack/ui-web` and `stack/ui` in automatically, and it ships no role) or the opt-in requirements layer
   (`stack/requirements`, for a project whose requirements come from a product owner; it requires `stack/docs`, so
   selecting it pulls `stack/docs` in automatically, and it adds the Analyst layer role) or the opt-in container layer
-  (`stack/container`, for a project that builds a container image in CI: one hidden job `.container-image-build` a job
-  extends and sets by variables only, on the osscontainertools kaniko fork, with no privileged mode and no Docker socket;
+  (`stack/container`, the documentation for a project that builds a container image of its own in CI with the hidden job
+  `.container-image-build` a job extends and sets by variables only, on the osscontainertools kaniko fork, with no
+  privileged mode and no Docker socket; the job itself is part of core, so every consumer has it, selected or not;
   it requires nothing and ships no role). The only layers there is anything to choose: `--layers` selects these and nothing else.
 * **Never here:** anything true of one project only — your domain, your tracker id, your module map,
   your identities. Those live in files the consumer owns, described below and detailed in
@@ -188,7 +189,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.37.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.37.1   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -764,18 +765,32 @@ though it was.
 
 ### The tool images the CI jobs run on
 
-Every job agent-core ships runs on a prebuilt image from agent-core's own Container Registry and installs no tool
-while it runs; the only install left is your own dependencies from your lockfile. The images are
-`agent-core-base` (the two generated jobs and the layer jobs that need only Node, bash, git, coreutils and curl),
-`agent-core-ui-web` and `agent-core-ui-react-native` (Playwright, axe and the pinned linters of the layer; Storybook
-and react-native-web are your own dependencies). You pull the base image and the images of the layers you selected,
-and no other.
+Every job agent-core ships runs on a prebuilt image and installs no tool while it runs; the only install left is
+your own dependencies from your lockfile. **Your own pipeline builds those images into your own project's Container
+Registry**, so you set up nothing: no variable, no job token allowlist, no access to any other GitLab host.
 
-Each image is named by one variable with an exact tag as its default: `AGENT_CORE_BASE_IMAGE`, `UI_WEB_IMAGE`,
-`UI_RN_IMAGE`. The default is `$CI_REGISTRY/kekrop-lab/agent-core/instructions/<image>:<tag>`. A project on another
-GitLab, or whose runners cannot pull from that registry, sets the variable (a group or project CI/CD variable wins
-over the default) to an image of its own that holds the same tools. Pulling the default needs the job token allowlist
-of agent-core's project to hold your group; that is set by the owner of the GitLab instance.
+The images are `agent-core-base` (the two generated jobs and the layer jobs that need only Node, bash, git, coreutils
+and curl), `agent-core-ui-web` and `agent-core-ui-react-native` (Playwright, axe and the pinned linters of the layer;
+Storybook and react-native-web are your own dependencies). Your pipeline builds and pulls the base image and the images
+of the layers you selected, and no other: a project that selected no UI layer never builds or pulls a UI image.
+
+* **The build jobs.** `agent-core-base-image-build` is in the managed block of your `.gitlab-ci.yml` always;
+  `ui-web-image-build` and `ui-react-native-image-build` come with their layer. They build the Dockerfile vendored with
+  the layer into `$CI_REGISTRY_IMAGE/<image>:<tag>` on the hidden job `.container-image-build` (core), which every
+  consumer receives whether or not it selected `stack/container`. The builder is unprivileged and needs no Docker socket.
+* **Only when missing.** A build job first asks your registry whether `<image>:<tag>` is there. Present, it ends in
+  seconds without building; absent (the first pipeline after a sync that raised a tag, or a tag your own cleanup policy
+  removed), it builds and pushes. The first pipeline after such a sync therefore runs a few minutes longer. Two pipelines
+  may both build the same missing tag; the content is the same, so nothing is locked. Every job on an image lists its
+  build job in `needs:`, so that first pipeline is green without a retry.
+* **The variables.** Each image is named by one variable with an exact tag as its default: `AGENT_CORE_BASE_IMAGE`,
+  `UI_WEB_IMAGE`, `UI_RN_IMAGE`. The default is `$CI_REGISTRY_IMAGE/<image>:<tag>`, the image in your own project's
+  registry. A group or project CI/CD variable wins over the default, so a project that already points a variable at an
+  image of its own keeps working unchanged; one that did so only to reach a mirror of the images can drop the variable.
+* **The one precondition.** The Container Registry of your project is enabled, which GitLab does by default. With it
+  disabled the build job fails with one line that says to enable it in the project settings; there is no fallback to
+  another registry.
+* **Your cleanup policy** may remove a tag; the next pipeline builds it again.
 
 ### If your GitLab's own URL is unreachable from inside job containers
 

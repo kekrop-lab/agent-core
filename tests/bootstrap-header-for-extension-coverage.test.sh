@@ -151,12 +151,23 @@ REAL_FILES="$(cd "$REPO_ROOT" && git ls-files -- core stack tooling)"
 REAL_EXT_LIST="$WORK_DIR/real-extensions"
 : > "$REAL_EXT_LIST"
 NO_EXT_FILES=""
+NAMED_NO_EXT_FILES=""
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     *.*) printf '%s\n' "${f##*.}" | tr '[:upper:]' '[:lower:]' >> "$REAL_EXT_LIST" ;;
-    *) NO_EXT_FILES="$NO_EXT_FILES
-$f" ;;
+    *)
+      # An extensionless file is acceptable only when its file name has its own explicit case arm in
+      # header_for() (a `Dockerfile` has no extension to dispatch on); the runtime probe below confirms the
+      # arm yields a header and no fallthrough warning.
+      if grep -qE "^[[:space:]]*(${f##*/}\\|)?(\\*/)?${f##*/}\\)" "$PART_B_FILE"; then
+        NAMED_NO_EXT_FILES="$NAMED_NO_EXT_FILES
+$f"
+      else
+        NO_EXT_FILES="$NO_EXT_FILES
+$f"
+      fi
+      ;;
   esac
 done <<EOF_FILES
 $REAL_FILES
@@ -201,6 +212,22 @@ while IFS= read -r ext; do
 done <<EOF_EXT2
 $REAL_EXTENSIONS
 EOF_EXT2
+
+# The extensionless files cased by name (a Dockerfile): header_for() stamps them, with no fallthrough warning.
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  : > "$STDERR_FILE"
+  HEADER_OUT="$(run_header_for "$f" 2>"$STDERR_FILE" || true)"
+  if grep -q 'no header_for() case for' "$STDERR_FILE"; then
+    fail "header_for(): no fallthrough warning for a file cased by name" "$f triggered the '*)' default fallthrough warning"
+  fi
+  case "$HEADER_OUT" in
+    "# VENDORED from agent-core@v9.9.9-test"*) ;;
+    *) fail "header_for(): a file cased by name gets a # header" "$f got [$HEADER_OUT]" ;;
+  esac
+done <<EOF_NAMED
+$NAMED_NO_EXT_FILES
+EOF_NAMED
 
 BOGUS_EXT="totally-bogus-ext-agent-core-622"
 : > "$STDERR_FILE"

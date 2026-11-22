@@ -359,7 +359,7 @@
       "depends": {
         "CI-REG-1": "fb8052b50c51755c",
         "MCP-REG-2": "cbdfa65a73e9eb1c",
-        "TOOL-IMG-5": "baae8efd131e9d8c",
+        "TOOL-IMG-5": "a83e6861b183979b",
         "TOOL-LCI-1": "2c19fc034d883ec8",
         "TOOL-LCI-3": "9c6db110f644fe99",
         "VEN-WIRE-2": "de9c394ad511ee82"
@@ -3629,7 +3629,7 @@
       "depends": {
         "PROC-CIA-1": "d4113767e8a8eae7"
       },
-      "fingerprint": "b060ebbaa6094ba1",
+      "fingerprint": "f04ee2d820f1b8dc",
       "kind": "req"
     },
     "PROC-CIA-3": {
@@ -3640,7 +3640,7 @@
     "PROC-CIA-4": {
       "depends": {
         "PROC-CIA-1": "d4113767e8a8eae7",
-        "PROC-CIA-2": "b060ebbaa6094ba1",
+        "PROC-CIA-2": "f04ee2d820f1b8dc",
         "PROC-CIA-3": "e1ef4dfcc3d08b9c"
       },
       "fingerprint": "cd54295c60f3c609",
@@ -6626,38 +6626,70 @@
     },
     "TOOL-IMG-1": {
       "depends": {
-        "VEN-CTR-1": "f3117575ebc68f84"
+        "VEN-CTR-1": "dc94ed979023f19b"
       },
-      "fingerprint": "505e5edd13e6f575",
+      "fingerprint": "1930088079b29ea5",
       "kind": "req"
     },
     "TOOL-IMG-10": {
       "depends": {
+        "TOOL-IMG-13": "c1ea46bef48507ef",
         "TOOL-IMG-7": "bc43c8b2cc9bf58a"
       },
-      "fingerprint": "b33cabe324d5ec83",
+      "fingerprint": "44cb1aa4b65c6445",
       "kind": "info"
     },
     "TOOL-IMG-11": {
       "depends": {
         "PROC-CIA-1": "d4113767e8a8eae7",
-        "TOOL-IMG-5": "baae8efd131e9d8c",
+        "TOOL-IMG-5": "a83e6861b183979b",
         "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-        "TOOL-IMG-8": "5f06ddc84ffdd2bb"
+        "TOOL-IMG-8": "3f840c26c0dc450e"
       },
-      "fingerprint": "002f36f1edb20fb2",
+      "fingerprint": "83ed1ceb19daaa15",
+      "kind": "req"
+    },
+    "TOOL-IMG-12": {
+      "depends": {
+        "TOOL-IMG-5": "a83e6861b183979b"
+      },
+      "fingerprint": "bf30f2d8ce5e749a",
+      "kind": "req"
+    },
+    "TOOL-IMG-13": {
+      "depends": {
+        "TOOL-IMG-8": "3f840c26c0dc450e",
+        "VEN-CTR-4": "cbf56338790f381b"
+      },
+      "fingerprint": "c1ea46bef48507ef",
+      "kind": "req"
+    },
+    "TOOL-IMG-14": {
+      "depends": {
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
+        "TOOL-IMG-8": "3f840c26c0dc450e"
+      },
+      "fingerprint": "6fdf1fcdcb2615dc",
+      "kind": "req"
+    },
+    "TOOL-IMG-15": {
+      "depends": {
+        "TOOL-IMG-13": "c1ea46bef48507ef",
+        "TOOL-IMG-8": "3f840c26c0dc450e"
+      },
+      "fingerprint": "76c164b959b10d84",
       "kind": "req"
     },
     "TOOL-IMG-2": {
       "depends": {
-        "TOOL-IMG-1": "505e5edd13e6f575"
+        "TOOL-IMG-1": "1930088079b29ea5"
       },
       "fingerprint": "de30ac6584ad6fc1",
       "kind": "req"
     },
     "TOOL-IMG-3": {
       "depends": {
-        "TOOL-IMG-1": "505e5edd13e6f575",
+        "TOOL-IMG-1": "1930088079b29ea5",
         "UI-WEB-22": "2c106242141e5acf"
       },
       "fingerprint": "d181cfa7255e6d3e",
@@ -6665,7 +6697,7 @@
     },
     "TOOL-IMG-4": {
       "depends": {
-        "TOOL-IMG-1": "505e5edd13e6f575",
+        "TOOL-IMG-1": "1930088079b29ea5",
         "UI-RN-35": "44dffb530b3ed938"
       },
       "fingerprint": "013f98dcd6c99eba",
@@ -6677,45 +6709,47 @@
         "TOOL-IMG-3": "d181cfa7255e6d3e",
         "TOOL-IMG-4": "013f98dcd6c99eba"
       },
-      "fingerprint": "baae8efd131e9d8c",
+      "fingerprint": "a83e6861b183979b",
       "kind": "req"
     },
     "TOOL-IMG-6": {
       "depends": {
-        "TOOL-IMG-5": "baae8efd131e9d8c"
+        "TOOL-IMG-5": "a83e6861b183979b"
       },
-      "fingerprint": "3e2933bdc8e49660",
+      "fingerprint": "9b377a8cb9194cf5",
       "kind": "req"
     },
     "TOOL-IMG-7": {
       "depends": {
-        "TOOL-IMG-5": "baae8efd131e9d8c"
+        "TOOL-IMG-5": "a83e6861b183979b"
       },
       "fingerprint": "bc43c8b2cc9bf58a",
       "kind": "req"
     },
     "TOOL-IMG-8": {
       "depends": {
-        "TOOL-IMG-5": "baae8efd131e9d8c",
+        "TOOL-IMG-12": "bf30f2d8ce5e749a",
+        "TOOL-IMG-5": "a83e6861b183979b",
         "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-        "VEN-CTR-2": "ea1b095acc3a3ad2",
-        "VEN-CTR-4": "cbf56338790f381b"
+        "VEN-CTR-1": "dc94ed979023f19b",
+        "VEN-CTR-2": "c18c9a0d762e77ee"
       },
-      "fingerprint": "5f06ddc84ffdd2bb",
+      "fingerprint": "3f840c26c0dc450e",
       "kind": "req"
     },
     "TOOL-IMG-9": {
       "depends": {
-        "TOOL-IMG-5": "baae8efd131e9d8c",
-        "TOOL-IMG-6": "3e2933bdc8e49660"
+        "TOOL-IMG-13": "c1ea46bef48507ef",
+        "TOOL-IMG-5": "a83e6861b183979b",
+        "TOOL-IMG-6": "9b377a8cb9194cf5"
       },
-      "fingerprint": "32a6f63411558cc9",
+      "fingerprint": "69be0f22e147d291",
       "kind": "info"
     },
     "TOOL-LCI-1": {
       "depends": {
-        "TOOL-IMG-11": "002f36f1edb20fb2",
-        "TOOL-IMG-5": "baae8efd131e9d8c",
+        "TOOL-IMG-11": "83ed1ceb19daaa15",
+        "TOOL-IMG-5": "a83e6861b183979b",
         "TOOL-IMG-7": "bc43c8b2cc9bf58a",
         "TOOL-LCI-4": "82a4b9466d640e04"
       },
@@ -6724,7 +6758,7 @@
     },
     "TOOL-LCI-2": {
       "depends": {
-        "TOOL-IMG-8": "5f06ddc84ffdd2bb"
+        "TOOL-IMG-8": "3f840c26c0dc450e"
       },
       "fingerprint": "c3cb5cac4dd4c388",
       "kind": "info"
@@ -6732,7 +6766,7 @@
     "TOOL-LCI-3": {
       "depends": {
         "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-        "TOOL-IMG-8": "5f06ddc84ffdd2bb",
+        "TOOL-IMG-8": "3f840c26c0dc450e",
         "VEN-CTR-4": "cbf56338790f381b"
       },
       "fingerprint": "9c6db110f644fe99",
@@ -6741,7 +6775,7 @@
     "TOOL-LCI-4": {
       "depends": {
         "PROC-CIA-1": "d4113767e8a8eae7",
-        "TOOL-IMG-5": "baae8efd131e9d8c"
+        "TOOL-IMG-5": "a83e6861b183979b"
       },
       "fingerprint": "82a4b9466d640e04",
       "kind": "req"
@@ -6749,7 +6783,7 @@
     "TOOL-LCI-5": {
       "depends": {
         "TOOL-IMG-2": "de30ac6584ad6fc1",
-        "TOOL-IMG-5": "baae8efd131e9d8c",
+        "TOOL-IMG-5": "a83e6861b183979b",
         "TOOL-LCI-4": "82a4b9466d640e04"
       },
       "fingerprint": "abefc31efb10a63f",
@@ -7140,7 +7174,7 @@
     },
     "TOOL-VEND-1": {
       "depends": {},
-      "fingerprint": "189dbdbb02a3cdf0",
+      "fingerprint": "284a8df399fad5d1",
       "kind": "req"
     },
     "TOOL-VEND-2": {
@@ -7843,7 +7877,7 @@
     },
     "UI-ANG-49": {
       "depends": {
-        "TOOL-IMG-6": "3e2933bdc8e49660",
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
         "UI-ANG-42": "dab5b8082988655c",
         "UI-ANG-5": "675f41bdb919a1f4",
         "UI-WEB-23": "d1282a94738adfeb",
@@ -9658,7 +9692,7 @@
     "UI-RN-27": {
       "depends": {
         "TOOL-IMG-4": "013f98dcd6c99eba",
-        "TOOL-IMG-6": "3e2933bdc8e49660",
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
         "UI-RN-35": "44dffb530b3ed938",
         "UI-WEB-35": "c563fa71b5b5715b"
       },
@@ -11379,7 +11413,7 @@
     "UI-WEB-23": {
       "depends": {
         "TOOL-IMG-3": "d181cfa7255e6d3e",
-        "TOOL-IMG-6": "3e2933bdc8e49660",
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
         "UI-WEB-22": "2c106242141e5acf",
         "UI-WEB-49": "f58a2570333b0607",
         "UI-WEB-59": "92fa7b99753c7998",
@@ -11506,7 +11540,7 @@
     "UI-WEB-35": {
       "depends": {
         "TOOL-IMG-3": "d181cfa7255e6d3e",
-        "TOOL-IMG-6": "3e2933bdc8e49660",
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
         "UI-WEB-22": "2c106242141e5acf",
         "UI-WEB-30": "a5b71905a92d66ed",
         "UI-WEB-33": "75e09a4ca1a245c8",
@@ -12251,7 +12285,7 @@
         "VEN-BOOT-4": "10cc31b3416c06aa",
         "VEN-SEAM-9": "c44b28d14783075a"
       },
-      "fingerprint": "f3117575ebc68f84",
+      "fingerprint": "dc94ed979023f19b",
       "kind": "req"
     },
     "VEN-CTR-10": {
@@ -12264,28 +12298,28 @@
     },
     "VEN-CTR-2": {
       "depends": {
-        "VEN-CTR-1": "f3117575ebc68f84"
+        "VEN-CTR-1": "dc94ed979023f19b"
       },
-      "fingerprint": "ea1b095acc3a3ad2",
+      "fingerprint": "c18c9a0d762e77ee",
       "kind": "req"
     },
     "VEN-CTR-3": {
       "depends": {
-        "VEN-CTR-2": "ea1b095acc3a3ad2"
+        "VEN-CTR-2": "c18c9a0d762e77ee"
       },
       "fingerprint": "f43b06b59d2aeec7",
       "kind": "req"
     },
     "VEN-CTR-4": {
       "depends": {
-        "VEN-CTR-1": "f3117575ebc68f84"
+        "VEN-CTR-1": "dc94ed979023f19b"
       },
       "fingerprint": "cbf56338790f381b",
       "kind": "req"
     },
     "VEN-CTR-5": {
       "depends": {
-        "VEN-CTR-1": "f3117575ebc68f84"
+        "VEN-CTR-1": "dc94ed979023f19b"
       },
       "fingerprint": "6e027f8e259679f5",
       "kind": "req"
@@ -12313,7 +12347,7 @@
     },
     "VEN-CTR-9": {
       "depends": {
-        "VEN-CTR-2": "ea1b095acc3a3ad2"
+        "VEN-CTR-2": "c18c9a0d762e77ee"
       },
       "fingerprint": "cf86eae6f8c50857",
       "kind": "req"
@@ -13481,10 +13515,12 @@
     },
     "VEN-SYNC-17": {
       "depends": {
+        "TOOL-IMG-14": "6fdf1fcdcb2615dc",
         "TOOL-IMG-2": "de30ac6584ad6fc1",
-        "TOOL-IMG-6": "3e2933bdc8e49660"
+        "TOOL-IMG-6": "9b377a8cb9194cf5",
+        "TOOL-IMG-8": "3f840c26c0dc450e"
       },
-      "fingerprint": "35ce7aa3e52eb951",
+      "fingerprint": "a4db8a507f1dcbda",
       "kind": "info"
     },
     "VEN-SYNC-2": {
@@ -13511,10 +13547,11 @@
     },
     "VEN-SYNC-6": {
       "depends": {
+        "TOOL-IMG-14": "6fdf1fcdcb2615dc",
         "TOOL-IMG-2": "de30ac6584ad6fc1",
-        "TOOL-IMG-6": "3e2933bdc8e49660"
+        "TOOL-IMG-6": "9b377a8cb9194cf5"
       },
-      "fingerprint": "e9076681dd16f896",
+      "fingerprint": "3e9e44cecf296d57",
       "kind": "info"
     },
     "VEN-SYNC-7": {
@@ -13616,10 +13653,11 @@
     },
     "VEN-WIRE-13": {
       "depends": {
+        "TOOL-IMG-14": "6fdf1fcdcb2615dc",
         "TOOL-IMG-2": "de30ac6584ad6fc1",
-        "TOOL-IMG-6": "3e2933bdc8e49660"
+        "TOOL-IMG-6": "9b377a8cb9194cf5"
       },
-      "fingerprint": "33e99aeb31c5c80e",
+      "fingerprint": "9893a169efe15440",
       "kind": "req"
     },
     "VEN-WIRE-14": {
@@ -13710,7 +13748,7 @@
       "VEN-WIRE-2": "de9c394ad511ee82"
     },
     "tests/bootstrap-header-for-extension-coverage.test.sh": {
-      "TOOL-VEND-1": "189dbdbb02a3cdf0",
+      "TOOL-VEND-1": "284a8df399fad5d1",
       "TOOL-VEND-3": "0fa566ab7d36bfac"
     },
     "tests/bootstrap-header-stamp-nul-safe.test.sh": {
@@ -13780,7 +13818,7 @@
       "TOOL-PHOOK-4": "e7981f70d4717c17",
       "TOOL-PHOOK-6": "88b1dc1e96f37f4e",
       "TOOL-PSG-8": "f26049ad697670dc",
-      "TOOL-VEND-1": "189dbdbb02a3cdf0",
+      "TOOL-VEND-1": "284a8df399fad5d1",
       "TOOL-VEND-2": "f373cd107a0a1b39",
       "TOOL-VEND-3": "0fa566ab7d36bfac",
       "TOOL-VEND-4": "80386d30a0a01c81",
@@ -13827,9 +13865,9 @@
       "TLS-3": "6f1c0927fb9f625a"
     },
     "tests/check-image-tags.test.sh": {
-      "TOOL-IMG-11": "002f36f1edb20fb2",
+      "TOOL-IMG-11": "83ed1ceb19daaa15",
       "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-      "TOOL-IMG-8": "5f06ddc84ffdd2bb"
+      "TOOL-IMG-8": "3f840c26c0dc450e"
     },
     "tests/check-mcp-coverage-matrix-drift.test.sh": {
       "MCP-COV-10": "346127602f7a88bd",
@@ -13869,7 +13907,7 @@
     },
     "tests/ci-job-rules.test.sh": {
       "PROC-CIA-1": "d4113767e8a8eae7",
-      "PROC-CIA-2": "b060ebbaa6094ba1",
+      "PROC-CIA-2": "f04ee2d820f1b8dc",
       "PROC-CIA-3": "e1ef4dfcc3d08b9c",
       "PROC-CIA-4": "cd54295c60f3c609"
     },
@@ -13882,18 +13920,18 @@
       "TOOL-CRED-20": "7e363c1fd5f29249"
     },
     "tests/ci-tool-images.test.sh": {
-      "TOOL-IMG-1": "505e5edd13e6f575",
-      "TOOL-IMG-11": "002f36f1edb20fb2",
+      "TOOL-IMG-1": "1930088079b29ea5",
+      "TOOL-IMG-11": "83ed1ceb19daaa15",
       "TOOL-IMG-2": "de30ac6584ad6fc1",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
       "TOOL-IMG-4": "013f98dcd6c99eba",
-      "TOOL-IMG-5": "baae8efd131e9d8c",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-5": "a83e6861b183979b",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-      "TOOL-IMG-8": "5f06ddc84ffdd2bb",
+      "TOOL-IMG-8": "3f840c26c0dc450e",
       "TOOL-LCI-4": "82a4b9466d640e04",
-      "VEN-SYNC-6": "e9076681dd16f896",
-      "VEN-WIRE-13": "33e99aeb31c5c80e"
+      "VEN-SYNC-6": "3e9e44cecf296d57",
+      "VEN-WIRE-13": "9893a169efe15440"
     },
     "tests/ci-workflow-rules-block.test.sh": {
       "CI-WFR-1": "43f1330d522f6190",
@@ -13914,13 +13952,34 @@
     "tests/commit-message-file-advice.test.sh": {
       "TOOL-HOOKS-4": "c1d8382d5d3b4769"
     },
+    "tests/consumer-built-images.test.sh": {
+      "TOOL-IMG-12": "bf30f2d8ce5e749a",
+      "TOOL-IMG-13": "c1ea46bef48507ef",
+      "TOOL-IMG-14": "6fdf1fcdcb2615dc",
+      "TOOL-IMG-5": "a83e6861b183979b",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
+      "TOOL-IMG-7": "bc43c8b2cc9bf58a",
+      "TOOL-IMG-8": "3f840c26c0dc450e",
+      "TOOL-IMG-9": "69be0f22e147d291",
+      "VEN-CTR-1": "dc94ed979023f19b",
+      "VEN-CTR-2": "c18c9a0d762e77ee",
+      "VEN-SYNC-17": "a4db8a507f1dcbda",
+      "VEN-SYNC-6": "3e9e44cecf296d57",
+      "VEN-WIRE-13": "9893a169efe15440"
+    },
+    "tests/container-image-presence.test.sh": {
+      "TOOL-IMG-13": "c1ea46bef48507ef",
+      "TOOL-IMG-15": "76c164b959b10d84",
+      "VEN-CTR-2": "c18c9a0d762e77ee",
+      "VEN-CTR-4": "cbf56338790f381b"
+    },
     "tests/container-layer-bootstrap.test.sh": {
-      "VEN-CTR-1": "f3117575ebc68f84"
+      "VEN-CTR-1": "dc94ed979023f19b"
     },
     "tests/container-layer.test.sh": {
-      "VEN-CTR-1": "f3117575ebc68f84",
+      "VEN-CTR-1": "dc94ed979023f19b",
       "VEN-CTR-10": "1a3b95a56c5328fe",
-      "VEN-CTR-2": "ea1b095acc3a3ad2",
+      "VEN-CTR-2": "c18c9a0d762e77ee",
       "VEN-CTR-3": "f43b06b59d2aeec7",
       "VEN-CTR-4": "cbf56338790f381b",
       "VEN-CTR-5": "6e027f8e259679f5",
@@ -14002,7 +14061,7 @@
       "VEN-SEAM-5": "56d6f3e6fded3f35"
     },
     "tests/generated-ci-job-deps.test.sh": {
-      "VEN-WIRE-13": "33e99aeb31c5c80e"
+      "VEN-WIRE-13": "9893a169efe15440"
     },
     "tests/git-bans-guard.test.sh": {
       "TOOL-HOOKS-5": "0b4d41d02b3c41db",
@@ -14096,7 +14155,7 @@
       "VEN-STK-23": "5b70154478945903"
     },
     "tests/layer-ci-node-image.test.sh": {
-      "VEN-SYNC-6": "e9076681dd16f896"
+      "VEN-SYNC-6": "3e9e44cecf296d57"
     },
     "tests/layer-kinds.test.sh": {
       "MCP-MR-16": "12534eb5ffb19349",
@@ -14241,20 +14300,21 @@
       "CI-FP-1": "c9731a6e7590ef77"
     },
     "tests/lib/ci-tool-images-cases.cjs": {
-      "TOOL-IMG-1": "505e5edd13e6f575",
-      "TOOL-IMG-11": "002f36f1edb20fb2",
+      "TOOL-IMG-1": "1930088079b29ea5",
+      "TOOL-IMG-11": "83ed1ceb19daaa15",
       "TOOL-IMG-2": "de30ac6584ad6fc1",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
       "TOOL-IMG-4": "013f98dcd6c99eba",
-      "TOOL-IMG-5": "baae8efd131e9d8c",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-5": "a83e6861b183979b",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "TOOL-IMG-7": "bc43c8b2cc9bf58a",
-      "TOOL-IMG-8": "5f06ddc84ffdd2bb",
+      "TOOL-IMG-8": "3f840c26c0dc450e",
       "TOOL-LCI-4": "82a4b9466d640e04",
-      "VEN-CTR-2": "ea1b095acc3a3ad2",
+      "VEN-CTR-1": "dc94ed979023f19b",
+      "VEN-CTR-2": "c18c9a0d762e77ee",
       "VEN-CTR-4": "cbf56338790f381b",
-      "VEN-SYNC-6": "e9076681dd16f896",
-      "VEN-WIRE-13": "33e99aeb31c5c80e"
+      "VEN-SYNC-6": "3e9e44cecf296d57",
+      "VEN-WIRE-13": "9893a169efe15440"
     },
     "tests/lib/ci-workflow-rules-block-cases.cjs": {
       "CI-WFR-1": "43f1330d522f6190",
@@ -14262,6 +14322,21 @@
       "CI-WFR-3": "595bcb2d4dd0eb17",
       "CI-WFR-4": "a90a6551acb3e551",
       "CI-WFR-5": "399849bbea143309"
+    },
+    "tests/lib/consumer-built-images-cases.cjs": {
+      "TOOL-IMG-12": "bf30f2d8ce5e749a",
+      "TOOL-IMG-13": "c1ea46bef48507ef",
+      "TOOL-IMG-14": "6fdf1fcdcb2615dc",
+      "TOOL-IMG-5": "a83e6861b183979b",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
+      "TOOL-IMG-7": "bc43c8b2cc9bf58a",
+      "TOOL-IMG-8": "3f840c26c0dc450e",
+      "TOOL-IMG-9": "69be0f22e147d291",
+      "VEN-CTR-1": "dc94ed979023f19b",
+      "VEN-CTR-2": "c18c9a0d762e77ee",
+      "VEN-SYNC-17": "a4db8a507f1dcbda",
+      "VEN-SYNC-6": "3e9e44cecf296d57",
+      "VEN-WIRE-13": "9893a169efe15440"
     },
     "tests/lib/description-crlf-cases.cjs": {
       "MCP-POL-10": "30d62e48cef8ee4e",
@@ -14432,7 +14507,7 @@
       "CI-FP-3": "fc3899edf04119d3",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
       "TOOL-IMG-4": "013f98dcd6c99eba",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "UI-RN-20": "07dc87fda7e9283d",
       "UI-RN-28": "acc51a6bf8180c09",
       "UI-RN-3": "3ff945617d1d1f53",
@@ -14496,10 +14571,10 @@
     "tests/lib/ui-rn-ci-cases.cjs": {
       "CI-FP-1": "c9731a6e7590ef77",
       "CI-FP-3": "fc3899edf04119d3",
-      "TOOL-IMG-1": "505e5edd13e6f575",
+      "TOOL-IMG-1": "1930088079b29ea5",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
       "TOOL-IMG-4": "013f98dcd6c99eba",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "TOOL-IMG-7": "bc43c8b2cc9bf58a",
       "UI-RN-10": "3212b7a81355f9ce",
       "UI-RN-15": "b88a5f94b667b37f",
@@ -14606,7 +14681,7 @@
     "tests/lib/ui-web-a11y-cases.cjs": {
       "CI-FP-3": "fc3899edf04119d3",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "UI-ANG-37": "cccc59583923c9a6",
       "UI-WA-12": "66caa7432490b6e9",
       "UI-WA-13": "39a25a8d099abd45",
@@ -14663,9 +14738,9 @@
       "UI-WEB-67": "30333d35aa7f7d59"
     },
     "tests/lib/ui-web-ci-cases.cjs": {
-      "TOOL-IMG-1": "505e5edd13e6f575",
+      "TOOL-IMG-1": "1930088079b29ea5",
       "TOOL-IMG-3": "d181cfa7255e6d3e",
-      "TOOL-IMG-6": "3e2933bdc8e49660",
+      "TOOL-IMG-6": "9b377a8cb9194cf5",
       "TOOL-IMG-7": "bc43c8b2cc9bf58a",
       "UI-LAY-2": "66ecd81052aeb302",
       "UI-WA-14": "deec4c6a82f16037",

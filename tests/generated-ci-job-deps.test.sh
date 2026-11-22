@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Table-driven oracle for fact VEN-WIRE-13: the two CI jobs bootstrap.sh GENERATES (`instructions-drift`,
 # `sync-instructions`) run on the base image (`image: $AGENT_CORE_BASE_IMAGE`) and install nothing, and the
-# Dockerfile of that image (scripts/docker/agent-core-base/Dockerfile) holds every package the script each job runs declares
+# Dockerfile of that image (core/images/agent-core-base/Dockerfile) holds every package the script each job runs declares
 # in its `# apk-deps:` header line. Origin: a script once gained a hard `git` dependency while its generated job's
 # own package list still said only `coreutils`; this file is the mechanism that keeps the script's declared needs and
 # the image apart from drifting silently.
@@ -41,7 +41,7 @@ REPO_ROOT="$SCRIPT_DIR/.."
 BOOTSTRAP="$REPO_ROOT/bootstrap.sh"
 DRIFT_SCRIPT="$REPO_ROOT/tooling/instructions-drift.sh"
 SYNC_SCRIPT="$REPO_ROOT/tooling/sync-instructions.sh"
-BASE_DOCKERFILE="$REPO_ROOT/scripts/docker/agent-core-base/Dockerfile"
+BASE_DOCKERFILE="$REPO_ROOT/core/images/agent-core-base/Dockerfile"
 
 for f in "$BOOTSTRAP" "$DRIFT_SCRIPT" "$SYNC_SCRIPT" "$BASE_DOCKERFILE"; do
   [ -f "$f" ] || { echo "ERROR: $f not found" >&2; exit 1; }

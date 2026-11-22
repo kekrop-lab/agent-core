@@ -35,10 +35,10 @@ for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playw
 }
 check('UI-WEB-22 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>-<N>, never latest', new RegExp(`^v${table.Playwright.replace(/\./g, '\\.')}-[1-9][0-9]*$`).test(table['Layer image tag']), table['Layer image tag']);
 // the default of UI_WEB_IMAGE in every fragment of the layer (TOOL-IMG-6): the registry image of this project with the table's tag
-const WEB_DEFAULT = `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`;
+const WEB_DEFAULT = `$CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}`;
 // TOOL-IMG-3: the Dockerfile of the image repeats the table, holds no Storybook and is built on the Playwright image of the recorded version
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-web', 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '');
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'images', 'agent-core-ui-web', 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '');
   eq('TOOL-IMG-3 UI-WEB-22 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
   const pkgs = {};
   for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
@@ -58,7 +58,7 @@ const SD = table['Style Dictionary'];
 }
 
 // ---- UI-WEB-23: the fragments ---------------------------------------------------------------------------
-eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui-web-image.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-web-tokens');
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
 /*
  * tools/token-list.cjs — `token_list`. Lists the access tokens of the pinned
  * project (`project_access`) or of an ancestor group (`group_access`): id,

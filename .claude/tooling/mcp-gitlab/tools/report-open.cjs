@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-open.cjs — `report_open`: creates the draft execution-report
  * comment on a Task at its first dispatch (#254, the "recorded live" principle).

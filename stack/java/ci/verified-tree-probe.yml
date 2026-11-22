@@ -51,7 +51,7 @@
 .java-verified-tree-probe-defaults:
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
     # The heavy jobs whose success in the release merge request pipeline the probe requires. Extend
     # it in the project hook (the hook's variables: block wins), keeping java-qodana.
     VERIFIED_TREE_JOBS: "java-qodana"
@@ -62,6 +62,7 @@ java-verified-tree-probe:
   extends: [.java-verified-tree-probe-defaults, .java-verified-tree-probe-project]
   # `.pre` precedes every other stage, so its artifact reaches a heavy job of any stage by default.
   stage: .pre
+  needs: [agent-core-base-image-build]
   interruptible: true
   # The probe must never turn a pipeline red; the script exits 0 itself, this covers the runner-level
   # failures around it (image pull, artifact upload).

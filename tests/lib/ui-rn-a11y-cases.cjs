@@ -44,7 +44,7 @@ const body = fs.readFileSync(JOB, 'utf8');
 check('UI-RNA-20 the job script holds no version and installs no axe package (the image carries them)', !/AXE_[A-Z_]*VERSION/.test(body) && (body.replace(/^\s*#.*$/gm, '').match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).length === 0 && !/axe-core@|@axe-core\/playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
 // TOOL-IMG-4: the Dockerfile of the React Native image carries the axe packages at the versions of the table
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8');
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'images', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8');
   check('UI-RNA-20 TOOL-IMG-4 the Dockerfile of the React Native image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
 }
 check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
@@ -120,7 +120,7 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
     check('UI-RNA-11 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
   }
   eq('UI-RNA-8 both jobs take their image from the variable UI_RN_IMAGE', '$UI_RN_IMAGE', defaults.image);
-  eq('UI-RNA-8 TOOL-IMG-6 the default image is the React Native layer image with the table\'s tag', `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:${table['Layer image tag']}`, defaults.variables.UI_RN_IMAGE);
+  eq('UI-RNA-8 TOOL-IMG-6 the default image is the React Native layer image with the table\'s tag', `$CI_REGISTRY_IMAGE/agent-core-ui-react-native:${table['Layer image tag']}`, defaults.variables.UI_RN_IMAGE);
   check('UI-RNA-8 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   eq('UI-RNA-8 the fragment sets the default Storybook build command of the screenshot jobs', read('ci/ui-rn-screenshots.yml').match(/UI_RN_STORYBOOK_BUILD: "([^"]+)"/)[1], defaults.variables.UI_RN_STORYBOOK_BUILD);
   check('UI-RNA-8 the job body falls back to the same default when the variable is empty', body.includes(`BUILD="${'$'}{UI_RN_STORYBOOK_BUILD:-${defaults.variables.UI_RN_STORYBOOK_BUILD}}"`));
@@ -789,7 +789,7 @@ function job(root, mode, env, script) {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, REAL_NODE: process.execPath,
       UI_RN_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // A CI_JOB_IMAGE of the host running this test must not leak into the preflight (UI-RNA-10).
-      UI_RN_IMAGE: `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
+      UI_RN_IMAGE: `$CI_REGISTRY_IMAGE/agent-core-ui-react-native:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [] };

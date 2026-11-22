@@ -118,7 +118,9 @@ undeclared_of() { # <file> -> used stages that are not declared (empty = valid)
   local f="$1" declared used
   declared="$(declared_of "$f")"
   [ -n "$declared" ] || declared="$(printf 'build\ntest\ndeploy\n.pre\n.post')"
-  used="$(used_of "$f")"
+  # GitLab's own `.pre` and `.post` exist in every pipeline and are never listed in a `stages:` key, so a job
+  # in either (the shipped image-build jobs sit in `.pre`) is never an undeclared stage.
+  used="$(used_of "$f" | grep -vxE '\.pre|\.post' || true)"
   comm -23 <(printf '%s\n' "$used") <(printf '%s\n' "$declared" | sort -u) | tr '\n' ' '
 }
 

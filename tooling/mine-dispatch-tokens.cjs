@@ -197,7 +197,7 @@
  * pipeline step.
  *
  * Data facts this tool encodes (measured empirically against
- * kekrop-lab/agent-core/instructions's own local transcripts, 2026-08-22 —
+ * the local transcripts of the project that hosts the instructions, 2026-08-22 —
  * see #246):
  *   - Sub-agent transcript path:
  *     <project-dir>/<session-id>/subagents/agent-<agentId>.jsonl

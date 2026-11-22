@@ -1,6 +1,6 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the opt-in container layer's image-build template (stack/container/ci/container-image-build.yml).
+# Oracle for the opt-in container layer's image-build template (core/ci/container-image-build.yml).
 # It reads the WORKING-TREE layer files and RUNS the template's own script against a stub builder: the script is
 # cut out of the fragment, every `/kaniko` path in it is pointed at a scratch directory, and `/kaniko/executor`
 # is a stub that records its argument vector. So what is asserted is the command the builder would really get,
@@ -8,7 +8,8 @@
 # tests/container-layer-bootstrap.test.sh.
 #
 # Docs facts (docs/vendoring/container-layer.md) checked here:
-#   VEN-CTR-1   the layer ships a CI fragment defining the hidden job, plus index.md and README.md
+#   VEN-CTR-1   core ships the CI fragment defining the hidden job and it is the only definition (the opt-in layer ships
+#               none, only index.md and README.md)
 #   VEN-CTR-2   no script of its own is needed: the variables select dockerfile, context, destination,
 #               digest file and cache repository, each with a documented default; README lists them
 #   VEN-CTR-3   no host name of any instance, registry or mirror in the template
@@ -29,7 +30,7 @@ set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 LAYER="${CONTAINER_LAYER_ROOT:-$SCRIPT_DIR/../stack/container}"
-FRAGMENT="$LAYER/ci/container-image-build.yml"
+FRAGMENT="${CONTAINER_TEMPLATE:-$SCRIPT_DIR/../core/ci/container-image-build.yml}"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -54,6 +55,9 @@ assert_lacks() {
 for f in "$FRAGMENT" "$LAYER/index.md" "$LAYER/README.md"; do
   [ -f "$f" ] || { echo "ERROR: missing layer file $f (VEN-CTR-1)" >&2; exit 1; }
 done
+# The template is a file of core, defined once: the opt-in layer ships documentation only, no second copy.
+CASES=$((CASES + 1))
+[ ! -e "$LAYER/ci" ] || fail "ctr1-no-second-copy" "the opt-in layer must not ship a ci/ directory, the template is a file of core: $(ls "$LAYER/ci")"
 
 # ---- VEN-CTR-1: the fragment defines the hidden job and nothing runnable -------------------------------
 TOP_KEYS="$(grep -E '^[^[:space:]#][^:]*:' "$FRAGMENT" | sed 's/:.*//')"
@@ -62,7 +66,7 @@ CASES=$((CASES + 1))
 
 # ---- VEN-CTR-3 / -4 / -5: static properties of the template, comments excluded -------------------------
 BODY="$(grep -v '^[[:space:]]*#' "$FRAGMENT")"
-HOSTLIKE="$(printf '%s\n' "$BODY" | grep -Eo '[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:[0-9]+)?' | grep -v 'config.json' || true)"
+HOSTLIKE="$(printf '%s\n' "$BODY" | grep -Eo '[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:[0-9]+)?' | grep -v 'config.json' | grep -v '^vnd\.' || true)"
 assert_lacks "ctr3-no-host-name" "$HOSTLIKE" "."
 assert_lacks "ctr3-no-localhost" "$BODY" "localhost"
 assert_lacks "ctr4-no-privileged" "$BODY" "privileged"
@@ -75,13 +79,14 @@ assert_lacks "ctr10-no-insecure-pull" "$BODY" "--insecure-pull"
 
 # ---- VEN-CTR-2: documented defaults and the README variable list ---------------------------------------
 README="$(cat "$LAYER/README.md")"
-for v in IMAGE_BUILD_DOCKERFILE IMAGE_BUILD_CONTEXT IMAGE_BUILD_IMAGE IMAGE_BUILD_TAG IMAGE_BUILD_DIGEST_FILE IMAGE_BUILD_CACHE_REPO DOCKERHUB_MIRROR; do
+for v in IMAGE_BUILD_DOCKERFILE IMAGE_BUILD_CONTEXT IMAGE_BUILD_IMAGE IMAGE_BUILD_TAG IMAGE_BUILD_DIGEST_FILE IMAGE_BUILD_CACHE_REPO IMAGE_BUILD_SKIP_IF_PRESENT DOCKERHUB_MIRROR; do
   assert_has "ctr2-readme-lists-$v" "$README" "| \`$v\` |"
 done
 assert_has "ctr2-default-dockerfile" "$BODY" 'IMAGE_BUILD_DOCKERFILE: "Dockerfile"'
 assert_has "ctr2-default-context" "$BODY" 'IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR"'
 assert_has "ctr2-default-image" "$BODY" 'IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE"'
 assert_has "ctr2-default-tag" "$BODY" 'IMAGE_BUILD_TAG: "$CI_COMMIT_SHORT_SHA"'
+assert_has "ctr2-default-skip-unset" "$BODY" 'IMAGE_BUILD_SKIP_IF_PRESENT: ""'
 
 # ---- run the template's script against a stub builder --------------------------------------------------
 # The script is the block scalar under `script:` (six-space indent in the fragment).

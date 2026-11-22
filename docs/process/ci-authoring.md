@@ -11,7 +11,7 @@ There is no other exception.
 - **depends:** PROC-CIA-1
 
 For a job agent-core ships (in the managed block of `.gitlab-ci.yml` or in a layer's CI fragment), the image is agent-core's.
-For a job of the consumer's own, the image is the consumer's: it builds that image itself, for example from the `stack/container` template.
+For a job of the consumer's own, the image is the consumer's: it builds that image itself, for example with the `.container-image-build` template, which every consumer receives.
 A consumer never asks agent-core to extend agent-core's image for a consumer-owned job.
 
 ### PROC-CIA-3 — A third-party tool or image is checked as maintained before it is adopted

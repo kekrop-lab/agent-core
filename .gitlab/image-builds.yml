@@ -3,7 +3,11 @@
 # (scripts/registry/ci-job-facts.json), is not extended by a rule shape the registry checker has no class for
 # (`rules:` with `changes:`).
 #
-# Each job extends `.container-image-build` (stack/container/ci/container-image-build.yml, included next to this
+# The Dockerfiles of the three shipped images are files of the vendored tree (core/images/agent-core-base, stack/ui-web/images/
+# agent-core-ui-web, stack/ui-react-native/images/agent-core-ui-react-native), and these jobs build them from that source path with the
+# directory of the Dockerfile as context; a consumer builds the same file from its vendored copy (TOOL-IMG-12).
+#
+# Each job extends `.container-image-build` (core/ci/container-image-build.yml, included next to this
 # file) with the Dockerfile, destination and tag of one image, and runs in a merge-request pipeline only when that
 # Dockerfile changes against the default branch. The jobs are in `.pre`, which runs before every other stage, so every job of a later stage waits
 # for the build of its image when the same pipeline changes its Dockerfile. A job that is itself in `.pre` and runs on a built
@@ -12,9 +16,10 @@
 #
 # The tag of an image is raised, together with every reference to it, by any change to its Dockerfile (TOOL-IMG-7):
 #   agent-core-base            AGENT_CORE_BASE_IMAGE default in the fragments of stack/docs, stack/requirements,
-#                              stack/ui, stack/angular, stack/java and in bootstrap.sh's two generated jobs
-#   agent-core-ui-web          UI_WEB_IMAGE default in the fragments of stack/ui-web, and tests-playwright
-#   agent-core-ui-react-native UI_RN_IMAGE default in the fragments of stack/ui-react-native
+#                              stack/ui, stack/angular, stack/java, and BASE_IMAGE_TAG of bootstrap.sh (its build job and
+#                              its two generated jobs)
+#   agent-core-ui-web          UI_WEB_IMAGE default in the fragments of stack/ui-web (its build job fragment included), and tests-playwright
+#   agent-core-ui-react-native UI_RN_IMAGE default in the fragments of stack/ui-react-native (its build job fragment included)
 #   agent-core-ci              the `image:` of this repository's own verify jobs
 #   agent-core-own-<purpose>   the `image:` of the own jobs whose tool set `agent-core-ci` does not match (TOOL-IMG-11):
 #                              own-coreutils (tests-core-coreutils, revendor-rehearsal), own-curl (tests-core-curl,
@@ -45,14 +50,15 @@ build-image-base:
   stage: .pre
   needs: [check-image-tags]
   variables:
-    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-base/Dockerfile"
+    IMAGE_BUILD_DOCKERFILE: "core/images/agent-core-base/Dockerfile"
+    IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR/core/images/agent-core-base"
     IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base"
-    IMAGE_BUILD_TAG: "1"
+    IMAGE_BUILD_TAG: "2"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
-          - 'scripts/docker/agent-core-base/**/*'
+          - 'core/images/agent-core-base/**/*'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
 
 build-image-ui-web:
@@ -60,14 +66,15 @@ build-image-ui-web:
   stage: .pre
   needs: [check-image-tags]
   variables:
-    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-ui-web/Dockerfile"
+    IMAGE_BUILD_DOCKERFILE: "stack/ui-web/images/agent-core-ui-web/Dockerfile"
+    IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR/stack/ui-web/images/agent-core-ui-web"
     IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web"
-    IMAGE_BUILD_TAG: "v1.64.1-1"
+    IMAGE_BUILD_TAG: "v1.64.1-2"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
-          - 'scripts/docker/agent-core-ui-web/**/*'
+          - 'stack/ui-web/images/agent-core-ui-web/**/*'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
 
 build-image-ui-react-native:
@@ -75,14 +82,15 @@ build-image-ui-react-native:
   stage: .pre
   needs: [check-image-tags]
   variables:
-    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-ui-react-native/Dockerfile"
+    IMAGE_BUILD_DOCKERFILE: "stack/ui-react-native/images/agent-core-ui-react-native/Dockerfile"
+    IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR/stack/ui-react-native/images/agent-core-ui-react-native"
     IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native"
-    IMAGE_BUILD_TAG: "v1.64.1-1"
+    IMAGE_BUILD_TAG: "v1.64.1-2"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
-          - 'scripts/docker/agent-core-ui-react-native/**/*'
+          - 'stack/ui-react-native/images/agent-core-ui-react-native/**/*'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
 
 build-image-ci:

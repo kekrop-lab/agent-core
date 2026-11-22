@@ -63,7 +63,7 @@ const BASE_JOBS = [
   ['ui', 'ui-linkage', ['ui-linkage-check']],
   ['ui', 'ui-locale', ['ui-locale-check']],
 ];
-const BASE_DEFAULT_RE = /^\$CI_REGISTRY\/kekrop-lab\/agent-core\/instructions\/agent-core-base:([1-9][0-9]*)$/;
+const BASE_DEFAULT_RE = /^\$CI_REGISTRY_IMAGE\/agent-core-base:([1-9][0-9]*)$/;
 const baseDefaults = [];
 {
   for (const [layer, frag, jobs] of BASE_JOBS) {
@@ -81,11 +81,13 @@ const baseDefaults = [];
   eq('TOOL-IMG-2 java-verified-tree-probe runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', probe.image);
   baseDefaults.push(probe.variables.AGENT_CORE_BASE_IMAGE);
   const boot = read('bootstrap.sh');
-  // The echo line holds the YAML text escaped for the shell: \"\$CI_REGISTRY/...\" .
-  const generated = [...boot.matchAll(/AGENT_CORE_BASE_IMAGE: \\"\\\$(CI_REGISTRY[^"\\]*)\\""/g)].map((m) => `$${m[1]}`);
+  // The echo line holds the YAML text escaped for the shell: \"\$CI_REGISTRY_IMAGE/...:$BASE_IMAGE_TAG\" . The tag is the one shell variable of the file.
+  const bootTag = /^BASE_IMAGE_TAG="([1-9][0-9]*)"$/m.exec(boot);
+  check('TOOL-IMG-7 bootstrap.sh holds the base image tag in one variable, a positive integer', bootTag !== null, bootTag);
+  const generated = [...boot.matchAll(/AGENT_CORE_BASE_IMAGE: \\"\\\$(CI_REGISTRY_IMAGE[^"\\]*)\\""/g)].map((m) => `$${m[1]}`.replace('$BASE_IMAGE_TAG', bootTag ? bootTag[1] : '?'));
   eq('TOOL-IMG-2 bootstrap.sh generates the variable default in both fixed jobs', 2, generated.length);
   for (const g of generated) baseDefaults.push(g);
-  const dockerfile = stripComments(read('scripts/docker/agent-core-base/Dockerfile'));
+  const dockerfile = stripComments(read('core/images/agent-core-base/Dockerfile'));
   const nodeRow = /^\| Node \| ([0-9.]+) \|$/m.exec(read('stack/ui-web/README.md'));
   eq('TOOL-IMG-2 the base image is the Node of the README table on alpine', `FROM node:${nodeRow[1]}-alpine`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
   const pkgs = ((dockerfile.match(/apk add --no-cache ([^\n\\]+)/) || [, ''])[1]).trim().split(/\s+/).sort();
@@ -121,11 +123,11 @@ for (const layer of ['ui-web', 'ui-react-native']) {
 
 // ---- TOOL-IMG-5, TOOL-IMG-6, TOOL-IMG-7: one Dockerfile per image, one variable per image, the tag is a version number -------------------
 const builds = yaml.parse(read('.gitlab/image-builds.yml'));
-const REG = '$CI_REGISTRY/kekrop-lab/agent-core/instructions';
+const REG = '$CI_REGISTRY_IMAGE';
 const IMAGES = {
-  'agent-core-base': { job: 'build-image-base', dockerfile: 'scripts/docker/agent-core-base/Dockerfile', tagRe: /^[1-9][0-9]*$/ },
-  'agent-core-ui-web': { job: 'build-image-ui-web', dockerfile: 'scripts/docker/agent-core-ui-web/Dockerfile', tagRe: /^v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$/ },
-  'agent-core-ui-react-native': { job: 'build-image-ui-react-native', dockerfile: 'scripts/docker/agent-core-ui-react-native/Dockerfile', tagRe: /^v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$/ },
+  'agent-core-base': { job: 'build-image-base', dockerfile: 'core/images/agent-core-base/Dockerfile', tagRe: /^[1-9][0-9]*$/ },
+  'agent-core-ui-web': { job: 'build-image-ui-web', dockerfile: 'stack/ui-web/images/agent-core-ui-web/Dockerfile', tagRe: /^v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$/ },
+  'agent-core-ui-react-native': { job: 'build-image-ui-react-native', dockerfile: 'stack/ui-react-native/images/agent-core-ui-react-native/Dockerfile', tagRe: /^v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$/ },
   'agent-core-ci': { job: 'build-image-ci', dockerfile: 'Dockerfile.ci', tagRe: /^[1-9][0-9]*$/ },
 };
 // the own-job images (TOOL-IMG-11): internal, named `agent-core-own-<purpose>`, built from scripts/docker/<name>/Dockerfile
@@ -154,12 +156,18 @@ eq('TOOL-IMG-6 the base image variable is set in 11 places: nine fragment jobs a
 const baseDefault = baseDefaults[0];
 check('TOOL-IMG-6 the base default is the registry reference of agent-core-base with an exact tag', BASE_DEFAULT_RE.test(baseDefault), baseDefault);
 eq('TOOL-IMG-7 the base default tag is the tag of its build job', `${REG}/agent-core-base:${tagOf['agent-core-base']}`, baseDefault);
+for (const f of FRAGMENTS) {
+  for (const [name, job] of Object.entries(f.doc)) {
+    if (name === 'ui-web-image-build') eq('TOOL-IMG-7 the web build job fragment builds the tag of the web default', `${REG}/agent-core-ui-web:${tagOf['agent-core-ui-web']}`, `${job.variables.IMAGE_BUILD_IMAGE}:${job.variables.IMAGE_BUILD_TAG}`);
+    if (name === 'ui-react-native-image-build') eq('TOOL-IMG-7 the React Native build job fragment builds the tag of the React Native default', `${REG}/agent-core-ui-react-native:${tagOf['agent-core-ui-react-native']}`, `${job.variables.IMAGE_BUILD_IMAGE}:${job.variables.IMAGE_BUILD_TAG}`);
+  }
+}
 eq('TOOL-IMG-6 UI_WEB_IMAGE has one default in all web fragments', 1, uniq(web.defaults).length);
 eq('TOOL-IMG-6 UI_RN_IMAGE has one default in all React Native fragments', 1, uniq(rn.defaults).length);
 eq('TOOL-IMG-6 TOOL-IMG-7 the UI_WEB_IMAGE default is the reference of agent-core-ui-web with the tag of its build job', `${REG}/agent-core-ui-web:${tagOf['agent-core-ui-web']}`, web.defaults[0]);
 eq('TOOL-IMG-6 TOOL-IMG-7 the UI_RN_IMAGE default is the reference of agent-core-ui-react-native with the tag of its build job', `${REG}/agent-core-ui-react-native:${tagOf['agent-core-ui-react-native']}`, rn.defaults[0]);
 for (const d of [baseDefault, web.defaults[0], rn.defaults[0]]) {
-  check(`TOOL-IMG-6 the default [${d}] names no host, no scheme and no latest`, d.startsWith('$CI_REGISTRY/') && !/localhost|https?:|\.(?:com|io|org|net)\b|latest/.test(d), d);
+  check(`TOOL-IMG-6 the default [${d}] names no host, no scheme and no latest`, d.startsWith('$CI_REGISTRY_IMAGE/') && !/kekrop|localhost|https?:|\.(?:com|io|org|net)\b|latest/.test(d), d);
 }
 eq('TOOL-IMG-7 the Playwright version in the two UI tags is the one in the table', 'v1.64.1', tagOf['agent-core-ui-web'].replace(/-[0-9]+$/, ''));
 {
@@ -201,7 +209,7 @@ eq('TOOL-IMG-7 the Playwright version in the two UI tags is the one in the table
     check(`TOOL-IMG-8 ${j.name} runs in .pre on ${img} and so needs ${builderOf[img]} with optional: true`, need.test(j.body), j.body.slice(0, 200));
   }
   for (const def of Object.values(IMAGES)) eq(`TOOL-IMG-8 ${def.job} is in .pre, before every stage that uses its image`, '.pre', builds[def.job].stage);
-  check('TOOL-IMG-8 .gitlab-ci.yml includes the template of stack/container and the build jobs', /^include: \[[^\n]*\/stack\/container\/ci\/container-image-build\.yml[^\n]*\/\.gitlab\/image-builds\.yml[^\n]*\]$/m.test(ci));
+  check('TOOL-IMG-8 VEN-CTR-1 .gitlab-ci.yml includes the template of core and the build jobs', /^include: \[[^\n]*\/core\/ci\/container-image-build\.yml[^\n]*\/\.gitlab\/image-builds\.yml[^\n]*\]$/m.test(ci));
   for (const [name, def] of Object.entries(IMAGES)) {
     const job = builds[def.job];
     eq(`TOOL-IMG-8 ${def.job} extends the template of VEN-CTR-2`, '.container-image-build', [].concat(job.extends).join(' '));
@@ -212,7 +220,7 @@ eq('TOOL-IMG-7 the Playwright version in the two UI tags is the one in the table
     eq(`TOOL-IMG-8 ${def.job} compares with the default branch`, 'refs/heads/$CI_DEFAULT_BRANCH', rule.changes.compare_to);
     check(`TOOL-IMG-8 ${def.job} sets no script of its own: the template builds`, job.script === undefined);
   }
-  const tpl = read('stack/container/ci/container-image-build.yml');
+  const tpl = read('core/ci/container-image-build.yml');
   check('TOOL-IMG-8 VEN-CTR-4 the build needs no privileged container and no Docker socket', !/privileged|docker\.sock|docker:dind|services:/.test(stripComments(tpl) + stripComments(read('.gitlab/image-builds.yml'))));
   // a Dockerfile change raises the tag: the reference text in the Dockerfile headers names the discipline
   check('TOOL-IMG-7 the Dockerfile.ci header states the tag is a version number, never latest, and a bump changes every reference', /NEVER `latest`/.test(read('Dockerfile.ci')) && /raises the tag and every/.test(read('Dockerfile.ci')));

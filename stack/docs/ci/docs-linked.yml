@@ -21,10 +21,11 @@
 # comparison jobs below are the ones with a verdict.
 docs-linked-fetch:
   stage: verify
+  needs: [agent-core-base-image-build]
   interruptible: true
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   allow_failure: true
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -42,10 +43,11 @@ docs-linked-fetch:
 # job below (same release-branch pattern as the release checkpoint of the other layers).
 docs-linked-compare:
   stage: verify
+  needs: [agent-core-base-image-build]
   interruptible: true
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   allow_failure: true
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
@@ -57,9 +59,10 @@ docs-linked-compare:
 # request, and the release tag. No allow_failure on purpose.
 docs-linked-compare-release:
   stage: verify
+  needs: [agent-core-base-image-build]
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'

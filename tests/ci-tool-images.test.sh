@@ -5,7 +5,7 @@
 # a layer's CI fragment) installs a tool while it runs, each job runs on the image of its layer through one variable
 # whose default is the exact reference of the registry image (no host literal, no `latest`), the tag is a version
 # number equal in the build job and in every reference, and each of the four images has one Dockerfile and one build
-# job that extends the template of stack/container and runs only when its Dockerfile changes.
+# job that extends the template of core and runs only when its Dockerfile changes.
 #
 # Lives at the repository ROOT, outside every vendored layer, and reads the WORKING-TREE files as text; the cases are in
 # tests/lib/ci-tool-images-cases.cjs. Static: no docker, no network, no token. Picked up by the grouped CI test jobs

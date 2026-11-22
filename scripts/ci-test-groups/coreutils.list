@@ -16,3 +16,4 @@ bash tests/layer-project-files-bootstrap.test.sh
 bash tests/layer-project-files-parity.test.sh
 bash tests/bootstrap-nonascii-path.test.sh
 bash tests/container-layer-bootstrap.test.sh
+bash tests/consumer-built-images.test.sh

@@ -45,7 +45,7 @@ check('UI-WA-14 the job script holds no version and installs no axe package (the
 check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
 // TOOL-IMG-3: the Dockerfile of the image carries the axe packages at the versions of the table
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-web', 'Dockerfile'), 'utf8');
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'images', 'agent-core-ui-web', 'Dockerfile'), 'utf8');
   check('UI-WA-14 TOOL-IMG-3 the Dockerfile of the web image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
 }
 {
@@ -110,7 +110,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
     check('UI-WA-46 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
   }
   eq('UI-WA-5 both jobs take their image from the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', defaults.image);
-  eq('UI-WA-5 TOOL-IMG-6 the default image is the web layer image with the table\'s tag', `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`, defaults.variables.UI_WEB_IMAGE);
+  eq('UI-WA-5 TOOL-IMG-6 the default image is the web layer image with the table\'s tag', `$CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}`, defaults.variables.UI_WEB_IMAGE);
   check('UI-WA-5 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   check('UI-WA-5 UI-WEB-33 the fragment sets no default for the Storybook build command (the job body resolves it)', !('UI_WEB_STORYBOOK_BUILD' in defaults.variables) && !/STORYBOOK_BUILD:/.test(read('ci/ui-web-a11y.yml').replace(/^#.*$/gm, '')));
   eq('UI-WA-5 both jobs publish ui-web-a11y/ whether the job passes or fails', 'always ui-web-a11y/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
@@ -746,7 +746,7 @@ function job(root, mode, env, script) {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, REAL_NODE: process.execPath,
       UI_WEB_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // The preflight (UI-WA-23) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host would win.
-      UI_WEB_IMAGE: `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
+      UI_WEB_IMAGE: `$CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [] };

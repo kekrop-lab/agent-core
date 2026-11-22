@@ -1,7 +1,8 @@
 # agent-core-ui-web — the image of every job of stack/ui-web (docs/tooling/ci-images.md, TOOL-IMG-3).
 #
-# Built by this repository's pipeline with the template of stack/container (job `build-image-ui-web`) and
-# pushed to this project's Container Registry. The tag is `v<Playwright version>-<N>` and is raised, together
+# Built by the pipeline of the project that runs it, with the template `.container-image-build` of core (this
+# repository: job `build-image-ui-web`), and
+# pushed to that project's Container Registry. The tag is `v<Playwright version>-<N>` and is raised, together
 # with every reference, by any change to this file (TOOL-IMG-7); a pushed tag is never pushed again with other
 # content.
 #

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
 /*
  * refusal-rule.cjs — derives the stable RULE ID of a tool refusal for the
  * rule-hit journal (`tooling/rule-hit-journal.cjs`, Task #719).

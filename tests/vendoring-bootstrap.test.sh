@@ -411,7 +411,7 @@ assert_eq "VEN-WIRE-4 both fixed jobs in the verify stage" "2" "$(printf '%s\n' 
 assert_eq "VEN-WIRE-4 the block adds no stages: key of its own" "1" "$(grep -c '^stages:' "$CI_A" || true)"
 # VEN-WIRE-3: fragments of the selected layers in layer order, then file name, each spliced verbatim
 EXPECTED_MARKERS=""
-for l in stack/docs stack/java; do
+for l in core stack/docs stack/java; do
   for f in $(git -C "$SRC" ls-tree --name-only HEAD "$l/ci/" | grep '\.yml$' | LC_ALL=C sort); do
     EXPECTED_MARKERS="$EXPECTED_MARKERS# --- CI fragment from layer '$l': $f (spliced verbatim) ---
 "
@@ -473,7 +473,7 @@ assert_eq "run A4: exit" "0" "$RC"
 assert_eq "VEN-BOOT-6 the manifest records core,tooling only" "core,tooling" "$(layers_of "$TA")"
 assert_eq "VEN-BOOT-6 no vendored file of a dropped stack layer remains" "0" "$(find "$TA/.claude/stack" -type f 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "VEN-BOOT-6 no manifest line of a dropped layer remains" "0" "$(grep -c '\.claude/stack/' "$MAN_A" || true)"
-assert_eq "VEN-WIRE-3 the dropped layers' fragment sections are gone from the block" "0" "$(grep -c '^# --- CI fragment from layer' "$CI_A" || true)"
+assert_eq "VEN-WIRE-3 the dropped layers' fragment sections are gone from the block (core's own template stays)" "0" "$(grep -c "^# --- CI fragment from layer 'stack/" "$CI_A" || true)"
 assert_eq "VEN-WIRE-3 and their jobs with them" "0" "$(grep -c '^docs-facts-check:' "$CI_A" || true)"
 assert_eq "VEN-SEAM-11 the consumer-owned hook stays where it was" "1" "$(grep -c '^\.java-verify-project:' "$CI_A" || true)"
 assert_eq "VEN-WIRE-2 the consumer job is still above the single block" "1" "$(count_line "$CI_A" "$CI_BEGIN")"
@@ -502,7 +502,8 @@ assert_eq "run C: exit" "0" "$RC"
 cp "$TC/.gitlab-ci.yml" "$WORK_DIR/run-c.1"
 CI_C="$TC/.gitlab-ci.yml"
 C_DECLARED="$(awk '/^stages:/ { s = 1; next } s && /^  - / { sub(/^  - /, ""); print; next } s && /^[^ #]/ { s = 0 }' "$CI_C" | sort | tr '\n' ' ')"
-C_USED="$(awk '/^[[:space:]]+stage:[[:space:]]/ { sub(/^[[:space:]]+stage:[[:space:]]*/, ""); print }' "$CI_C" | sort -u)"
+C_USED="$(awk '/^[[:space:]]+stage:[[:space:]]/ { sub(/^[[:space:]]+stage:[[:space:]]*/, ""); print }' "$CI_C" | sort -u | grep -vxE '\.pre|\.post' || true)"
+# GitLab's own `.pre` and `.post` are never listed in a stages: key; the image-build jobs sit in `.pre`, so they are not undeclared.
 assert_eq "VEN-WIRE-4 own job without stages: the block declares the default list plus verify" "build deploy test verify " "$C_DECLARED"
 assert_has "VEN-WIRE-4 own job without stages: a fragment job is on verify" "$C_USED" "verify"
 assert_eq "VEN-WIRE-4 own job without stages: every job stage is declared" "" "$(printf '%s\n' "$C_USED" | grep -vxF -f <(printf '%s\n' $C_DECLARED) || true)"

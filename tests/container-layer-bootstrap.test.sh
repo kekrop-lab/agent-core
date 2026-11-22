@@ -3,13 +3,14 @@
 # ---------------------------------------------------------------------------
 # End-to-end oracle for the opt-in container layer as handled by bootstrap.sh: REAL
 # `bootstrap.sh --tag HEAD --source <fixture repo>` runs against scratch consumer repositories, the fixture
-# source carrying the REAL stack/container layer of this working tree. The template's own command line
+# source carrying the REAL core (with the template core/ci/container-image-build.yml) and the REAL stack/container layer of this working tree. The template's own command line
 # is tests/container-layer.test.sh; this file keeps to what only a real run shows: two full runs.
 #
 # Facts covered (docs/vendoring/container-layer.md):
-#   VEN-CTR-1   selected through --layers the layer lands (index.md, README.md, the fragment) and its
-#               fragment is spliced into the managed block of .gitlab-ci.yml, defining the hidden job;
-#               a consumer that does not select it receives none of its text
+#   VEN-CTR-1   the template is a file of core and is spliced into the managed block of .gitlab-ci.yml of every consumer,
+#               the layer selected or not; selected through --layers the layer lands its documentation (index.md,
+#               README.md) and no second copy of the template; a consumer that does not select it receives none of
+#               its text but still has the hidden job
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the tests-core-coreutils CI job
 # (the drift guard needs GNU sha256sum). Needs bash, git, node and GNU coreutils on PATH; no network.
@@ -72,10 +73,13 @@ drift() { ( cd "$1" && sh .claude/tooling/instructions-drift.sh 2>&1 ); }
 new_target with
 run "$T" --layers stack/container
 assert_eq "selected: bootstrap exits 0" "0" "$RC"
-for f in index.md README.md ci/container-image-build.yml; do
+for f in index.md README.md; do
   assert_eq "selected: .claude/stack/container/$f lands" "yes" "$(exists "$T/.claude/stack/container/$f")"
 done
 CI_TEXT="$(cat "$T/.gitlab-ci.yml")"
+assert_eq "selected: the layer ships no second copy of the template" "no" "$(exists "$T/.claude/stack/container/ci")"
+assert_eq "selected: the template is a file of core, vendored once" "yes" "$(exists "$T/.claude/ci/container-image-build.yml")"
+assert_eq "selected: the hidden job is defined exactly once in .gitlab-ci.yml" "1" "$(grep -c '^\.container-image-build:' "$T/.gitlab-ci.yml")"
 assert_has "selected: hidden job spliced into .gitlab-ci.yml" "$CI_TEXT" ".container-image-build:"
 assert_has "selected: builder pin spliced" "$CI_TEXT" "martizih/kaniko:v1.29.1-debug"
 BLOCK="$(awk '/>>> agent-core managed block/ {b=1} b {print} /<<< agent-core managed block/ {b=0}' "$T/.gitlab-ci.yml")"
@@ -87,11 +91,12 @@ new_target without
 run "$T" --layers stack/fixplain
 assert_eq "not selected: bootstrap exits 0" "0" "$RC"
 assert_eq "not selected: no .claude/stack/container" "no" "$(exists "$T/.claude/stack/container")"
-assert_lacks "not selected: no hidden job in .gitlab-ci.yml" "$(cat "$T/.gitlab-ci.yml")" ".container-image-build"
+assert_eq "not selected: the template still reaches the consumer through core (the shipped build jobs extend it)" "1" "$(grep -c '^\.container-image-build:' "$T/.gitlab-ci.yml")"
+assert_has "not selected: the base image build job extends it" "$(cat "$T/.gitlab-ci.yml")" "extends: .container-image-build"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "FAILED: $FAIL_COUNT container-layer bootstrap case(s)" >&2
   exit 1
 fi
-echo "OK: container layer bootstrap - selected layer lands and its hidden job is spliced into the managed block; an unselected layer leaves no trace"
+echo "OK: container layer bootstrap - the template of core is spliced into the managed block once, selected or not; the selected layer lands its documentation and no second copy; an unselected layer leaves no text of its own"

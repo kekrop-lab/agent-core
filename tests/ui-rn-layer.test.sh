@@ -47,8 +47,8 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs"
-JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release"
+FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml ci/ui-rn-image.yml images/agent-core-ui-react-native/Dockerfile tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs"
+JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release ui-react-native-image-build"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do

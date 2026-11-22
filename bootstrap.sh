@@ -85,7 +85,10 @@
 #      `.claude/secrets/` (per-role PAT files) and `.claude/agent_config.md`
 #      (machine-local agent configuration).
 #      The main managed block: an agent-core MANAGED BLOCK in <target>/.gitlab-ci.yml
-#      carrying the instructions-drift job AND the sync-instructions job (the
+#      carrying the agent-core-base-image-build job (builds the vendored base image
+#      into the consumer's own registry when its tag is absent; the hidden template
+#      it extends is the core fragment core/ci/container-image-build.yml, spliced
+#      like any other fragment), the instructions-drift job AND the sync-instructions job (the
 #      manual "sync button" — clones agent-core at a resolved tag and runs
 #      that clone's tooling/apply.sh, then pushes the result and opens a
 #      bump-MR; see tooling/sync-instructions.sh for the full contract), PLUS
@@ -648,6 +651,12 @@ LAYERS="$LAYERS_EFFECTIVE"
 CI_BEGIN="# >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>"
 CI_END="# <<< agent-core managed block (bootstrap.sh) <<<"
 
+# The tag of the agent-core-base image the managed block's jobs run on and its build job builds. It is the
+# tag of core/images/agent-core-base/Dockerfile, raised together with that file and with every other
+# reference to it (fact TOOL-IMG-7); tests/ci-tool-images.test.sh keeps it equal to the tag of this
+# repository's own build job of the same image.
+BASE_IMAGE_TAG="2"
+
 # The same convention, a second file (Task #398): the markers delimiting the
 # agent-core managed block in the consumer's .gitattributes. Nothing declares
 # line endings by default, so a single committed CRLF blob breaks a
@@ -749,7 +758,7 @@ preflight_tooling() {
     # job names, not just instructions-drift.
     remainder="$(mktemp)"
     ci_strip_managed_block "$ci_abs" "$remainder"
-    for job in instructions-drift sync-instructions; do
+    for job in agent-core-base-image-build instructions-drift sync-instructions; do
       if grep -qE "^${job}:" < <(tr -d '\r' < "$remainder"); then
         rm -f "$remainder"
         echo "ERROR: $ci_abs already defines its own '$job' job outside the" >&2
@@ -1550,6 +1559,10 @@ header_for() {
     # JEP 330 single-file source-launch (`java <file>.java`), which only
     # special-cases a literal `#!` on line 1, never a `//` comment.
     *.java) printf '// %s' "$HEADER_TEXT" ;;
+    # A Dockerfile has no extension, so it is cased by its file name. A `#` line is an ordinary comment in
+    # it, and the vendored copy is still built from its own directory, so the header changes nothing the
+    # builder reads (a `# syntax=` parser directive would have to stay first; no shipped Dockerfile has one).
+    Dockerfile|*/Dockerfile) printf '# %s' "$HEADER_TEXT" ;;
     *.txt) printf '' ;;
     # JSON has no comment syntax at all — an empty header here is the same
     # "deliver byte-for-byte, no stamping" contract `.txt` already uses, not
@@ -2151,33 +2164,51 @@ wire_gitlab_ci() {
       fi
     fi
     echo ""
-    # Both jobs run on the base image of agent-core's registry (agent-core-base, an exact tag) and install
+    # Both jobs run on the base image of the consumer's own registry (agent-core-base, an exact tag) and install
     # nothing: a tool installed on every run makes the job depend on a third-party package mirror on every run,
     # and the image already holds what the two scripts need. The image is named by the variable
-    # AGENT_CORE_BASE_IMAGE, set as a job variable here so a consumer on another GitLab overrides it with a
-    # group or project CI/CD variable (those win over a job-level `variables:` entry) and points it at an image
-    # of its own. The packages each script needs are declared in its `# apk-deps:` header line; the Dockerfile of
-    # the image must install all of them (fact VEN-WIRE-13). The tag below is raised together with the Dockerfile of
-    # the image and with every other reference to it (fact TOOL-IMG-7).
+    # AGENT_CORE_BASE_IMAGE, set as a job variable here so a consumer overrides it with a group or project
+    # CI/CD variable (those win over a job-level `variables:` entry) and points it at an image of its own. The
+    # packages each script needs are declared in its `# apk-deps:` header line; the Dockerfile of the image must
+    # install all of them (fact VEN-WIRE-13). The tag below is raised together with the Dockerfile of the image
+    # and with every other reference to it (fact TOOL-IMG-7).
+    #
+    # The image is built by the consumer's own pipeline: the job agent-core-base-image-build extends the template
+    # `.container-image-build` (spliced from core next to the layer fragments), builds the vendored Dockerfile
+    # into $CI_REGISTRY_IMAGE when that tag is absent and ends at once when it is there. Every job on the image
+    # lists it in `needs:` (facts TOOL-IMG-8, TOOL-IMG-13, TOOL-IMG-14). It sits in `.pre`, a stage no
+    # `stages:` list declares, so it fits every consumer's pipeline layout.
     #
     # `diffutils` is not needed: instructions-drift.sh's `diff -u` runs inside `if ! diff -u manifest actual`, and
     # busybox's own `diff` produces a correct unified diff for an orphan file. Busybox's `sha256sum` genuinely lacks
     # `-c --strict`, so `coreutils` (GNU sha256sum) is in the image, and so is `git`: the drift guard's check 2
     # enumerates the vendored set with `git ls-files`, a hard dependency with no fallback.
+    echo "agent-core-base-image-build:"
+    echo "  extends: .container-image-build"
+    echo "  stage: .pre"
+    echo "  variables:"
+    echo "    IMAGE_BUILD_DOCKERFILE: \".claude/images/agent-core-base/Dockerfile\""
+    echo "    IMAGE_BUILD_CONTEXT: \"\$CI_PROJECT_DIR/.claude/images/agent-core-base\""
+    echo "    IMAGE_BUILD_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base\""
+    echo "    IMAGE_BUILD_TAG: \"$BASE_IMAGE_TAG\""
+    echo "    IMAGE_BUILD_SKIP_IF_PRESENT: \"1\""
+    echo ""
     echo "instructions-drift:"
     echo "  stage: $stage"
     echo "  interruptible: true"
+    echo "  needs: [agent-core-base-image-build]"
     echo "  image: \$AGENT_CORE_BASE_IMAGE"
     echo "  variables:"
-    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1\""
+    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base:$BASE_IMAGE_TAG\""
     echo "  script:"
     echo "    - sh .claude/tooling/instructions-drift.sh"
     echo ""
     echo "sync-instructions:"
     echo "  stage: $stage"
+    echo "  needs: [agent-core-base-image-build]"
     echo "  image: \$AGENT_CORE_BASE_IMAGE"
     echo "  variables:"
-    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1\""
+    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base:$BASE_IMAGE_TAG\""
     echo "  when: manual"
     echo "  script:"
     echo "    - bash .claude/tooling/sync-instructions.sh"

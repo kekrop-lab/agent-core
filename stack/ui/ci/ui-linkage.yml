@@ -7,14 +7,15 @@
 #
 # `check` reads only files already in the repository (no git history, no network), so the job needs
 # nothing but Node: the base image of the variable AGENT_CORE_BASE_IMAGE (default: agent-core-base of
-# agent-core's registry), so no package is installed on every run; every node-only job of the layers uses the
+# the project's own registry), so no package is installed on every run; every node-only job of the layers uses the
 # same variable. `interruptible: true` because the job only reads and reports — a
 # superseded pipeline's run is safe to kill.
 ui-linkage-check:
   stage: verify
+  needs: [agent-core-base-image-build]
   interruptible: true
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   script:
     - node .claude/stack/ui/tooling/ui-linkage.cjs check

@@ -1,0 +1,27 @@
+# ui-web-image-build — builds the layer image agent-core-ui-web into the project's own Container Registry
+# when the image with the layer's tag is not there yet, and otherwise ends at once without building. Every
+# job of this layer runs on that image and lists this job in `needs:`, so the first pipeline after a sync that
+# raised the tag builds the image first and the jobs behind it are green without a retry.
+#
+# The job extends the hidden template `.container-image-build` of core, which every consumer receives, so
+# selecting stack/container is not needed. The Dockerfile is the one vendored with this layer and the build
+# context is its directory; the tag is `v<Playwright version>-<N>`, raised together with the Dockerfile and
+# every reference to it. A tag the project's own cleanup policy removes is built again by the next pipeline.
+# The Container Registry of the project must be enabled (GitLab does so by default); with it disabled the job
+# fails with one line that says so.
+#
+# The job extends the project-owned hook `.ui-web-image-build-project`, the place for what a variable cannot say, a
+# runner `tags:` list above all (extends order: template first, hook last, so a value set in the hook wins).
+#
+# It runs in `.pre`, which precedes every other stage, in every pipeline a job of the layer can run in. A
+# consumer that sets UI_WEB_IMAGE to an image of its own still runs this job, which then builds an image
+# nothing uses; it is cheap, because the registry answers "present" after the first pipeline.
+ui-web-image-build:
+  extends: [.container-image-build, .ui-web-image-build-project]
+  stage: .pre
+  variables:
+    IMAGE_BUILD_DOCKERFILE: ".claude/stack/ui-web/images/agent-core-ui-web/Dockerfile"
+    IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR/.claude/stack/ui-web/images/agent-core-ui-web"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web"
+    IMAGE_BUILD_TAG: "v1.64.1-2"
+    IMAGE_BUILD_SKIP_IF_PRESENT: "1"

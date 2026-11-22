@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
 # docs-facts-check — this layer's blocking CI check over the whole governed docs corpus.
 # Runs the vendored checker's `check` command (stack/docs/docs-facts.md, section 7) on every
 # pipeline, merge-request and default branch alike: it fails on a parser violation, a stale or
@@ -8,25 +8,26 @@
 # Tech-Writer pass), so the first pipeline is green.
 #
 # `check` reads only files already in the repository and calls no network service, so the job needs
-# nothing but Node: the pinned official `node:26-alpine` image, so no package is installed on every run
-# (it comes from the same public registry as the alpine base of the managed jobs; every node-only job
-# of the layers pins the same image). One exception, decided by the script and not by the job definition (a
-# GIT_DEPTH variable cannot be conditional): when .claude/docs-facts.json sets `requirements.baseline`
-# and the pipeline is a merge-request pipeline (CI_MERGE_REQUEST_DIFF_BASE_SHA is set), `check` compares
-# the baseline with that commit, so only then the script installs git (the node image ships none), marks the checkout a safe
+# nothing but Node and git: the base image of the variable AGENT_CORE_BASE_IMAGE (default: agent-core-base of
+# agent-core's registry), which holds both, so nothing is installed on every run. A consumer whose runner
+# cannot pull the default sets the variable once. One exception, decided by the script and not by the job
+# definition (a GIT_DEPTH variable cannot be conditional): when .claude/docs-facts.json sets
+# `requirements.baseline` and the pipeline is a merge-request pipeline (CI_MERGE_REQUEST_DIFF_BASE_SHA is set),
+# `check` compares the baseline with that commit, so only then the script marks the checkout a safe
 # directory (the runner's user is not the owner) and unshallows a shallow clone, which the default clone
 # depth would otherwise leave without that commit. Without the key, and in any other pipeline (where
-# `check` does not compare), nothing but Node is installed and nothing is fetched. `interruptible: true` because
+# `check` does not compare), nothing is fetched. `interruptible: true` because
 # the job only reads and reports — a superseded pipeline's run is safe to kill.
 docs-facts-check:
   stage: verify
   interruptible: true
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   script:
     - |
       set -e
       if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ] && node -e 'try { const r = JSON.parse(require("fs").readFileSync(".claude/docs-facts.json", "utf8")).requirements; process.exit(r && r.baseline !== undefined ? 0 : 1); } catch (_) { process.exit(1); }'; then
-        apk add --no-cache git >/dev/null
         git config --global --add safe.directory "$CI_PROJECT_DIR"
         if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then git fetch --quiet --unshallow; fi
       fi

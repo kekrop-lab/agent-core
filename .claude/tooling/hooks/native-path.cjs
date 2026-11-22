@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
 /*
  * native-path — the single `toNativePath()` implementation this hook family
  * shares, extracted at Task #438 rework round 2 out of
