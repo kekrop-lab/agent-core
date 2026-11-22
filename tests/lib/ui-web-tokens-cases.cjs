@@ -69,6 +69,22 @@ const SOURCES = {
   eq('UI-WEB-3 a config that is not an object exits 2', 2, tokens(consumer({ '.claude/ui-web.json': '[]' }), ['check']).status);
 }
 
+// ---- TOOL-IMG-3: Style Dictionary of the layer image (a global directory in NODE_PATH, not in the project tree) is found ---------------
+{
+  // The stand-in lives in a directory outside the consumer tree, as the global directory of the image does.
+  const globalDir = tmp('ui-web-tokens-global');
+  put(globalDir, 'style-dictionary/package.json', '{"name":"style-dictionary","version":"0.0.0","type":"module","exports":{".":"./lib/StyleDictionary.js"}}');
+  fs.mkdirSync(path.join(globalDir, 'style-dictionary', 'lib'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'fake-style-dictionary.mjs'), path.join(globalDir, 'style-dictionary', 'lib', 'StyleDictionary.js'));
+  const root = consumer(SOURCES, false);
+  const r = run(path.join(root, TOOL), ['--root', root, 'build'], { env: Object.assign({}, process.env, { NODE_PATH: globalDir }) });
+  eq('TOOL-IMG-3 a project tree without Style Dictionary builds with the copy in a NODE_PATH directory (exit)', 0, r.status);
+  check('TOOL-IMG-3 the build wrote tokens.css', fs.existsSync(path.join(root, 'design/style/tokens.css')), r.stderr);
+  const none = run(path.join(root, TOOL), ['--root', root, 'check'], { env: Object.assign({}, process.env, { NODE_PATH: path.join(globalDir, 'nowhere') }) });
+  eq('TOOL-IMG-3 with no copy anywhere the check still fails naming the package (exit)', 1, none.status);
+  check('TOOL-IMG-3 with no copy anywhere the message names style-dictionary', none.stderr.includes('style-dictionary cannot be loaded'), none.stderr);
+}
+
 // ---- UI-WEB-5, UI-WEB-6: the build -----------------------------------------------------------------
 {
   const root = consumer(SOURCES);

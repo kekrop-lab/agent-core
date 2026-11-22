@@ -20,12 +20,13 @@
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the default stays here.
 #
-# The tool needs Node core only, so the job installs nothing and runs no browser (no version preflight). The
-# image is Node on alpine; a consumer that needs another image sets it in the `.ui-web-icons-project` hook
-# (extends order: defaults first, hook last, so a value set in the hook wins).
+# The tool needs Node core only, so the job installs nothing and runs no browser (no version preflight). The image is
+# the layer image UI_WEB_IMAGE (agent-core-ui-web of agent-core's registry, an exact tag); a consumer that needs another
+# image sets that variable (extends order: defaults first, hook last, so a value set in the hook wins).
 .ui-web-icons-defaults:
-  image: node:26.13.0-alpine
+  image: $UI_WEB_IMAGE
   variables:
+    UI_WEB_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:v1.64.1-1"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
 
 ui-web-icons:

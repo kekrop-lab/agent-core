@@ -559,6 +559,9 @@ async function main() {
     // Architect-only, behind groupWrites and the ancestor-group guard
     'work_item_link_remove', // #645: removes one RELATED link between two work items, unrelated to labels —
     // Architect-only, refuses non-relates_to/depends-on-mirrored links before ever deleting anything
+    'job_token_allowlist_remove', // #1114: removes exactly one group or project entry from the project's CI/CD job
+    // token inbound allowlist, unrelated to labels — Architect-only, refuses an absent entry before writing,
+    // confirmed by a read-back (MCP-ADM-32)
   ]);
   const dangerousTools = toolNames.filter((n) => dangerousNamePattern.test(n) && !exemptDangerousNames.has(n));
   assertTrue(

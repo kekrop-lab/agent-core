@@ -111,8 +111,7 @@ function cmdSelect(profile, o) {
     }
     // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element; a baseline file
     // that was added, edited or deleted selects its element, so a commit of baselines is itself verified. Only
-    // `<baselines>/<ID>/<state>.png` counts: a deeper path (the emulator baselines under `<baselines>/emulator/`,
-    // UI-RN-41) selects nothing, because the emulator leg runs the full set only.
+    // `<baselines>/<ID>/<state>.png` counts: a deeper path selects nothing.
     if (changed.has(profile.configRel)) for (const id of palette.keys()) ids.add(id);
     const prefix = `${layerCfg.baselines}/`;
     for (const p of changed) {

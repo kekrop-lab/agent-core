@@ -45,6 +45,27 @@
 # The job carries its own `rules:`: a `rules:` set in the hook does NOT replace it (a job's own key wins on an exact
 # collision, as for `artifacts: paths:` below), so the variable is the override channel.
 #
+# Maven repository cache (facts VEN-STK-21..24): ONE cache for the whole project, never one per ref. The key is the
+# fixed string `java-verify`, so a new branch restores what the default branch uploaded instead of starting cold
+# (the old key carried `$CI_COMMIT_REF_SLUG`, so no branch could ever read another's cache). Only a pipeline of the
+# default branch uploads it (`pull-push`); a branch, merge request or tag pipeline only restores it (`pull`). GitLab
+# has no per-ref cache rule, so the policy is a variable: `cache: policy: $JAVA_VERIFY_CACHE_POLICY`, default `pull`
+# in `.java-verify-defaults`, set to `pull-push` by the job's own rule for `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH`
+# (`rules: variables:`, the second rule below; the merge request filter and the unfiltered rule of VEN-STK-19 are
+# unchanged). `$CI_COMMIT_BRANCH` is unset in a merge request and in a tag pipeline, so both stay `pull`;
+# `$CI_COMMIT_REF_NAME` is deliberately not used, as it names the source branch in a merge request pipeline and a tag
+# may carry the default branch's name.
+# Override (VEN-STK-23), in the hook `.java-verify-project`: the key with `cache: {key: my-key}`; the policy with
+# `cache: {policy: pull}` (or `pull-push`), a literal that replaces `$JAVA_VERIFY_CACHE_POLICY` for every pipeline.
+# Setting the variable `JAVA_VERIFY_CACHE_POLICY` in the hook (or as a project variable) does NOT work for the default
+# branch: a `rules: variables:` value takes precedence over a job variable, so that pipeline stays `pull-push`.
+# `.m2/repository` and MAVEN_OPTS stay as defined. ci/agent-layers-sync.yml carries the same cache and rules.
+# Recommended, never enforced: turn OFF the project setting "Use separate caches for protected branches" (CI/CD
+# settings). With it on, the protected default branch writes the `-protected` archive of the key while an unprotected
+# branch reads the `-non_protected` one that nobody writes, so every branch stays cold and the scheme does nothing.
+# The poisoning path that setting closes is accepted: development is controlled, this job runs `mvn verify` and
+# publishes nothing, and a publish job of the consumer must not restore this cache.
+#
 # Two parameterization channels, deliberately kept apart (this job was split
 # in two to make BOTH channels actually work — see below):
 #
@@ -238,10 +259,14 @@
     # The layout-dependent part of the java-verify input filter (see "When the job is in the pipeline" above). It lives
     # here, never on the job, so the hook can override it; the job's rules read it by name.
     JAVA_VERIFY_SOURCE_INPUT: "**/src/**/*"
+    # Cache policy: `pull` unless a rule of the job sets `pull-push` (the default branch), see "Maven repository cache".
+    JAVA_VERIFY_CACHE_POLICY: "pull"
   cache:
-    key: java-verify-$CI_COMMIT_REF_SLUG
+    key: java-verify
     paths:
       - .m2/repository
+    # Policy by ref through a variable, see "Maven repository cache" in the header.
+    policy: $JAVA_VERIFY_CACHE_POLICY
 
 java-verify:
   # Defaults first, project hook second: the LAST-listed extends: target
@@ -275,6 +300,10 @@ java-verify:
           - '**/*.{java,kt,kts,groovy,scala,xml,properties}'
           - '$JAVA_VERIFY_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    # The default branch is the one pipeline that uploads the shared Maven cache (header of ci/java-verify.yml).
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        JAVA_VERIFY_CACHE_POLICY: pull-push
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   # HTML report: globbed to cover both a single-module project (report under
   # the root target/) and a reactor (one report per module) with the same

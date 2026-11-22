@@ -20,6 +20,11 @@
     "reason": "On-demand pointer (only when writing a report-publishing CI job) to the publish-layout contract vendored in the consumer; the contract's rules are summarised on the same line, the full text is read only for that job."
   },
   {
+    "cores": ["coder", "devops"],
+    "line": "read `.claude/ci-job-rules.md`",
+    "reason": "On-demand pointer (only when writing or changing a CI job) to the CI job rules vendored in the consumer; the rules' full text is read only for that job."
+  },
+  {
     "cores": ["translator"],
     "line": "Read every file named in `glossary` before translating",
     "reason": "Pointer to the CONSUMER's own glossary files (named in its .claude/ui-translator.json); project data this repository cannot assemble into the core. Permanent."

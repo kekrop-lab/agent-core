@@ -10,7 +10,7 @@
 #                                       without --release (UI-WEB-67)
 #   sh ui-web-screenshots-job.sh auto   mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event),
 #                                       push on any other
-#   sh ui-web-screenshots-job.sh install   only the install step below, in the current directory (for tests)
+#   sh ui-web-screenshots-job.sh install   only the dependency install below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
 #
 # mr, full and push run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
@@ -19,26 +19,23 @@
 # select runs first and costs seconds; when it prints "skipped (no affected element)" the script ends
 # with exit 0 before it installs, builds Storybook or starts a browser. Otherwise: install the consumer's
 # dependencies with the tool of its one lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock; two or none
-# is exit 2) or with the whole command of $UI_WEB_INSTALL when set, then the pinned Playwright and Storybook
-# with the same tool, build Storybook with the command resolved below (UI-WEB-33), run compare.
+# is exit 2) or with the whole command of $UI_WEB_INSTALL when set, build Storybook with the command resolved below
+# (UI-WEB-33), run compare. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
+# consumer's own dependency, and a tree without it is exit 2 before the build. Nothing but the consumer's lockfile
+# install runs.
 # Everything lands in ui-web-screenshots/ (the job's artifact): the element list, the proposed baselines
 # (<ID>/<state>.png), the story images and the difference images.
 # Exit: the exit status of select or compare (0 clean, 1 findings, 2 bad config or usage).
 #
 # The install step is shared with the accessibility jobs (ui-web-a11y-job.sh runs the `install` mode, UI-WA-5):
-# UI_WEB_EXTRA_PINNED, a list of `name@version` words only that script sets, goes on in the same command as the pinned
-# tools above, and UI_WEB_JOB_LABEL is the prefix of its refusals. Neither is a setting for a consumer.
+# UI_WEB_JOB_LABEL is the prefix of its refusals. It is not a setting for a consumer.
 #
-# POSIX sh only (BusyBox-safe). The versions are those of the table in ../README.md.
+# POSIX sh only (BusyBox-safe). The Playwright version is the one of the table in ../README.md.
 set -eu
 
 PLAYWRIGHT_VERSION=1.64.1
-STORYBOOK_VERSION=10.6.5
-PNPM_VERSION=12.16.1
-YARN_VERSION=1.22.22
 
 LABEL="${UI_WEB_JOB_LABEL:-ui-web-screenshots}"
-EXTRA="${UI_WEB_EXTRA_PINNED:-}"
 OUT=ui-web-screenshots
 TOOL=.claude/stack/ui-web/tooling/ui-web-screenshots.cjs
 # The Storybook build command (UI-WEB-33): the consumer's non-empty UI_WEB_STORYBOOK_BUILD as written; else, when
@@ -58,8 +55,8 @@ preflight() {
   sh .claude/stack/ui/tooling/ui-playwright-preflight.sh ui-web-screenshots "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_WEB_IMAGE || exit 2
 }
 
-# The project's own dependencies first (the Storybook framework builder), then the pinned tools on top, both with
-# the package manager the lockfile names (UI-WEB-42, UI-WEB-44). PM is the one that wrote the dependency tree.
+# The project's own dependencies (the Storybook framework builder), with the package manager the lockfile names
+# (UI-WEB-42). Nothing else is installed: Playwright, pnpm and Yarn come with the image (UI-WEB-44).
 install_dependencies() {
   found=""
   for lock in package-lock.json pnpm-lock.yaml yarn.lock; do
@@ -69,17 +66,8 @@ install_dependencies() {
   done
   # shellcheck disable=SC2086  # found is a word list of file names without blanks
   set -- $found
-  PM=npm
   if [ -n "${UI_WEB_INSTALL:-}" ]; then
-    # The whole command is the consumer's: no lockfile is required, so neither refusal applies, and no package
-    # manager is installed for it (UI-WEB-43, UI-WEB-45). The pinned tools still go on with the manager of the one lockfile, so
-    # an override never writes npm into a pnpm or Yarn tree; this lookup is quiet and never refuses.
-    if [ "$#" -eq 1 ]; then
-      case "$1" in
-        pnpm-lock.yaml) PM=pnpm ;;
-        yarn.lock) PM=yarn ;;
-      esac
-    fi
+    # The whole command is the consumer's: no lockfile is required, so neither refusal applies (UI-WEB-43).
     eval "$UI_WEB_INSTALL"
     return 0
   fi
@@ -98,43 +86,22 @@ install_dependencies() {
       npm ci --no-audit --no-fund
       ;;
     pnpm-lock.yaml)
-      PM=pnpm
-      # The exact recorded version, never latest; npm is the one of the CI image's Node.
-      npm install --global --no-audit --no-fund "pnpm@$PNPM_VERSION"
+      # pnpm and Yarn are in the image at the recorded versions (UI-WEB-43).
       pnpm install --frozen-lockfile
       ;;
     yarn.lock)
-      PM=yarn
-      npm install --global --no-audit --no-fund "yarn@$YARN_VERSION"
       yarn install --frozen-lockfile
       ;;
   esac
 }
 
-# pnpm add and yarn add rewrite package.json and the lockfile of this disposable checkout; nothing commits them.
-install_pinned() {
-  case "$PM" in
-    pnpm)
-      # -w is needed at a workspace root, where a plain add refuses; outside a workspace pnpm refuses -w.
-      if [ -f pnpm-workspace.yaml ]; then
-        # shellcheck disable=SC2086  # EXTRA is a word list of name@version
-        pnpm add -D -w "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" $EXTRA
-      else
-        # shellcheck disable=SC2086
-        pnpm add -D "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" $EXTRA
-      fi
-      ;;
-    # -W is accepted in a workspace and in a plain project alike.
-    # shellcheck disable=SC2086
-    yarn) yarn add -D -W "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" $EXTRA ;;
-    # shellcheck disable=SC2086
-    *) npm install --no-save --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION" "storybook@$STORYBOOK_VERSION" $EXTRA ;;
-  esac
-}
-
-install_all() {
-  install_dependencies
-  install_pinned
+# The consumer's own Storybook (UI-WEB-44): the image carries none, so a tree without the package is a refusal
+# before the build, naming it. A workspace keeps it in the root node_modules, where the job runs.
+require_storybook() {
+  if [ ! -f node_modules/storybook/package.json ]; then
+    echo "$LABEL: the package storybook is missing from the installed dependencies; add it to the project's dependencies (the image carries no Storybook)" >&2
+    exit 2
+  fi
 }
 
 mode="${1:-}"
@@ -149,9 +116,9 @@ if [ "$mode" = auto ]; then
 fi
 case "$mode" in
   install)
-    # Only the install step, in the current directory; the tests of the layer run it with stand-ins for the
+    # Only the dependency install, in the current directory; the tests of the layer run it with stand-ins for the
     # package managers.
-    install_all
+    install_dependencies
     exit 0
     ;;
   preflight)
@@ -160,6 +127,7 @@ case "$mode" in
     ;;
   build)
     # Only the Storybook build with the command resolved above; the accessibility jobs run it (UI-WEB-33).
+    require_storybook
     eval "$BUILD"
     exit 0
     ;;
@@ -207,7 +175,8 @@ if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
   exit 0
 fi
 
-install_all
+install_dependencies
+require_storybook
 eval "$BUILD"
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
 node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args

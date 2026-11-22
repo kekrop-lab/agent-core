@@ -6,13 +6,10 @@
 //   tokens     directory of the design token sources (*.json)                 default "design/tokens"
 //   baselines  directory of the screenshot baselines                          default "design/screenshots"
 //   viewport   "<width>x<height>" in whole points, every screenshot           default "390x844"
-//   e2e        directory of the end-to-end flows (Maestro YAML)               default "e2e"
-//   tolerance  number 0..1, the share of pixels of an emulator capture that
-//              may differ from its emulator baseline                          default 0.02
 //   channelTolerance  integer 0..255, the most a channel may differ in a react-native-web screenshot
 //              comparison                                                      default 8
 //   pixelTolerance    number 0..1, the largest share of pixels that may differ  default 0.001
-//              (both 0 compares exactly; neither bounds the emulator `tolerance` above)
+//              (both 0 compares exactly)
 //   screens    application screens of the react-native-web build that the
 //              accessibility gate checks besides the element states (UI-RNA-15):
 //              [{id, path, steps?}]; id is a lower-case slug, unique; path starts
@@ -29,9 +26,9 @@ const { parseScreens } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 
 const CONFIG_REL = '.claude/ui-react-native.json';
-const PATH_KEYS = ['style', 'tokens', 'baselines', 'e2e'];
+const PATH_KEYS = ['style', 'tokens', 'baselines'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
-const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'tolerance', 'screens', ...TOLERANCE_KEYS];
+const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS];
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
 class ConfigError extends Error {}
@@ -44,8 +41,8 @@ function parseViewport(value, what) {
 
 function loadConfig(root) {
   const cfg = {
-    style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', e2e: 'e2e',
-    viewport: { width: 390, height: 844 }, tolerance: 0.02, screens: [], channelTolerance: 8, pixelTolerance: 0.001,
+    style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots',
+    viewport: { width: 390, height: 844 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001,
   };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
@@ -65,12 +62,6 @@ function loadConfig(root) {
       cfg[key] = r.path;
     } else if (key === 'viewport') {
       cfg.viewport = parseViewport(raw.viewport, 'config: key "viewport"');
-    } else if (key === 'tolerance') {
-      const t = raw.tolerance;
-      if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t > 1) {
-        throw new ConfigError(`config: key "tolerance" must be a number from 0 to 1, got ${JSON.stringify(t)}`);
-      }
-      cfg.tolerance = t;
     } else if (TOLERANCE_KEYS.includes(key)) {
       const complaint = toleranceKeyError(key, raw[key]);
       if (complaint !== null) throw new ConfigError(complaint);

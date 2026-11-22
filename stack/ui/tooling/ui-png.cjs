@@ -1,13 +1,12 @@
 // ui-png.cjs — the PNG reading, comparing and writing of the screenshot checks, on Node core only
 // (`zlib`), shared by the platform layers (stack/ui-web: facts UI-WEB-26, UI-WEB-28; stack/ui-react-native:
-// UI-RN-19, UI-RN-32). Not a command: it is required, never run.
+// UI-RN-19). Not a command: it is required, never run.
 //
 // `same` is exact: two images are equal only when they have the same size and every pixel has the same
 // value, so the comparison is by decoded samples, never by file bytes (two encoders may compress one image
 // into different bytes), and it has no tolerance. An image this reader cannot decode (an interlaced PNG, a
 // damaged file) is equal to another only when the two files are byte for byte the same, so a doubt is
-// never read as equality. `differingShare` is the share of pixels that differ between two images of the same size
-// (the emulator leg, UI-RN-32); `compare` is the bounded comparison of the screenshot checks (UI-WEB-28), built on
+// never read as equality. `compare` is the bounded comparison of the screenshot checks (UI-WEB-28), built on
 // the same pixel walk. `crop` cuts a rectangle out of an image.
 
 'use strict';
@@ -207,7 +206,7 @@ function diff(a, b) {
 
 // The one pixel walk of the tolerant measures: for two images of the same size, how many pixels differ at all
 // and the largest difference of any channel (0..255); null when the sizes differ or either image cannot be
-// decoded, so a capture of another size is a difference whatever the tolerance (UI-RN-32, UI-WEB-28) and a
+// decoded, so a capture of another size is a difference whatever the tolerance (UI-WEB-28) and a
 // doubt is never read as equality.
 function measure(a, b) {
   let x;
@@ -230,12 +229,6 @@ function measure(a, b) {
     }
   }
   return { pixels, maxDelta, total: x.width * x.height };
-}
-
-// The share (0..1) of pixels that differ between two images of the same size, or null (see measure).
-function differingShare(a, b) {
-  const m = measure(a, b);
-  return m === null ? null : m.pixels / m.total;
 }
 
 // The bounded comparison of the screenshot checks (UI-WEB-28): the images are equal when they have the same size,
@@ -289,4 +282,4 @@ function crop(buf, left, top, width, height) {
   return encodeRgba(x1 - x0, y1 - y0, out);
 }
 
-module.exports = { PngError, decode, same, diff, encodeRgba, differingShare, compare, toleranceKeyError, crop };
+module.exports = { PngError, decode, same, diff, encodeRgba, compare, toleranceKeyError, crop };

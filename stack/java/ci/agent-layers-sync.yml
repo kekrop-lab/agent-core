@@ -71,11 +71,17 @@ java-agent-layers-check:
           - '**/.mvn/**/*'
           - '**/settings*.xml'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    # The default branch is the one pipeline that uploads the shared Maven cache (header of ci/java-verify.yml).
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        JAVA_VERIFY_CACHE_POLICY: pull-push
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   cache:
-    key: java-verify-$CI_COMMIT_REF_SLUG
+    key: java-verify
     paths:
       - .m2/repository
+    # Same shared key and policy variable as java-verify (ci/java-verify.yml, "Maven repository cache").
+    policy: $JAVA_VERIFY_CACHE_POLICY
   variables:
     MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
   script:

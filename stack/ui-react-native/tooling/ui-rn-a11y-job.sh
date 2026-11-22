@@ -10,13 +10,14 @@
 #                                  listed screen, and scan WITHOUT --release (UI-RNA-6, CI-FP-3)
 #   sh ui-rn-a11y-job.sh auto      mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event), push
 #                                  on any other
-#   sh ui-rn-a11y-job.sh install   only the install step, in the current directory (for tests)
+#   sh ui-rn-a11y-job.sh install   only the dependency install, in the current directory (for tests)
 #
 # select runs first (the one of the screenshot jobs, UI-RNA-7); when it prints "skipped (no affected element)" and
 # no screen is listed and $UI_RN_ROUTES is unset or empty (route coverage off), the script prints `ui-rn-a11y: skipped (no affected element)` and ends with exit 0 before it
 # installs, builds, starts the application or opens a browser. Otherwise, in order (UI-RNA-8): the install of the
-# screenshot job (the project's dependencies with the tool of its one lockfile or $UI_RN_INSTALL, then the pinned tools,
-# with @axe-core/playwright and axe-core in the same command), the Storybook build ($UI_RN_STORYBOOK_BUILD, default
+# screenshot job (the project's dependencies with the tool of its one lockfile or $UI_RN_INSTALL, and nothing else: the
+# pinned Playwright, @axe-core/playwright and axe-core are in the job image, UI-RNA-20; Storybook and react-native-web are the
+# consumer's own dependencies, a tree without one is exit 2 before the build), the Storybook build ($UI_RN_STORYBOOK_BUILD, default
 # below; only when an element is selected), the application started with $UI_RN_APP_START (only when screens are
 # listed), the self-test, the scan. The application is stopped whatever the result. Before all of it, in mr and full,
 # the Playwright version preflight of the screenshot job runs (its `preflight` mode, UI-RNA-10, UI-RN-52); a mismatch or an
@@ -29,11 +30,8 @@
 # usage); 2 for screens listed with $UI_RN_APP_START or $UI_RN_APP_URL unset or $UI_RN_APP_TIMEOUT not a whole
 # number; 1 for an application that does not answer in time or whose start command ends first.
 #
-# POSIX sh only (BusyBox-safe). The versions are those of the table in ../README.md.
+# POSIX sh only (BusyBox-safe).
 set -eu
-
-AXE_PLAYWRIGHT_VERSION=4.14.0
-AXE_CORE_VERSION=4.14.0
 
 OUT=ui-rn-a11y
 TOOL=.claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs
@@ -42,10 +40,9 @@ SHOTS_JOB=.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh
 BUILD="${UI_RN_STORYBOOK_BUILD:-npx storybook build -o storybook-static}"
 APP_TIMEOUT="${UI_RN_APP_TIMEOUT:-120}"
 
-# The shared install step of the screenshot job, with the two extra pinned packages.
+# The shared dependency install of the screenshot job.
 install_all() {
-  UI_RN_JOB_LABEL=ui-rn-a11y UI_RN_EXTRA_PINNED="@axe-core/playwright@$AXE_PLAYWRIGHT_VERSION axe-core@$AXE_CORE_VERSION" \
-    sh "$SHOTS_JOB" install
+  UI_RN_JOB_LABEL=ui-rn-a11y sh "$SHOTS_JOB" install
 }
 
 APP_DIR=""
@@ -263,6 +260,7 @@ if [ "$ROUTES_ON" = yes ]; then
   node "$TOOL" check-routes --routes "$ROUTES_DIR/routes.txt"
 fi
 if [ "$ELEMENTS" = yes ]; then
+  UI_RN_JOB_LABEL=ui-rn-a11y sh "$SHOTS_JOB" require
   eval "$BUILD"
 fi
 if [ "$SCREENS" -gt 0 ]; then

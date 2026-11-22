@@ -4,7 +4,7 @@
     "universal": 9000,
     "architect": 20591,
     "coder": 8350,
-    "devops": 8658,
+    "devops": 8728,
     "qa": 8793,
     "reviewer": 8600,
     "runner": 4750,
@@ -14,7 +14,7 @@
     "designer": 11426
   },
   "toolPayloads": {
-    "served": 131252,
+    "served": 135547,
     "coder": 26563,
     "devops": 37992,
     "tech-writer": 26563,

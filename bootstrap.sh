@@ -2151,60 +2151,35 @@ wire_gitlab_ci() {
       fi
     fi
     echo ""
-    # Task #298: both jobs below install their runtime packages with `apk add`
-    # on every run rather than pulling a pre-built/pinned image, and this is a
-    # DECISION, not an oversight. Measured on this project's own pipeline
-    # (job 9373): the install cost ~2.1 s against ~0.026 s for the check it
-    # enables — the rest of the job's ~10 s is image pull, checkout and job
-    # setup, none of which a different base image removes. A pre-built image
-    # would trade that ~2 s for a dependency on a container registry: a
-    # consumer may have none, or one they cannot publish to, and installation
-    # breaking for them costs far more than two seconds costs everyone. An
-    # optional flag/variable to let a consumer point these jobs at their own
-    # image was weighed too and rejected — it does not earn a new knob at
-    # this size of win. See fact VEN-SYNC-6
-    # for the consumer-facing version of this note.
+    # Both jobs run on the base image of agent-core's registry (agent-core-base, an exact tag) and install
+    # nothing: a tool installed on every run makes the job depend on a third-party package mirror on every run,
+    # and the image already holds what the two scripts need. The image is named by the variable
+    # AGENT_CORE_BASE_IMAGE, set as a job variable here so a consumer on another GitLab overrides it with a
+    # group or project CI/CD variable (those win over a job-level `variables:` entry) and points it at an image
+    # of its own. The packages each script needs are declared in its `# apk-deps:` header line; the Dockerfile of
+    # the image must install all of them (fact VEN-WIRE-13). The tag below is raised together with the Dockerfile of
+    # the image and with every other reference to it (fact TOOL-IMG-7).
     #
-    # `diffutils` was in this list until this same Task, on the assumption
-    # that instructions-drift.sh's own `diff -u` needed GNU diffutils. A CLEAN
-    # run cannot test that claim: `diff -u` sits inside `if ! diff -u manifest
-    # actual`, so on a tree with no drift it prints nothing and returns 0 —
-    # proof only that the binary exists, not that it produces a real diff.
-    # Tested the one case that actually exercises it (Review thread, MR !324,
-    # note 16386 — reproduced independently, same result): on a bare
-    # `alpine:3.20` with only `coreutils` installed (no `diffutils`), an
-    # ORPHAN FILE added under `.claude/tooling/` (present on disk, absent
-    # from the manifest) is what reaches that line with a genuine difference
-    # to report. Observed: a correct unified diff (`--- .../manifest`,
-    # `+++ .../actual`, `@@ ... @@`, the added path) and a non-zero exit —
-    # busybox's own `diff` applet handles this correctly, so `diffutils`
-    # bought nothing and is dropped. Busybox's `sha256sum` applet, by
-    # contrast, genuinely lacks `-c --strict` (confirmed: it fails
-    # immediately with "unrecognized option: strict"), so `coreutils` —
-    # which provides GNU `sha256sum` — was, at the time, the one dependency
-    # this job actually needed.
-    #
-    # `git` was added to the list afterward: instructions-drift.sh's own
-    # check 2 now enumerates the vendored set via `git ls-files` instead of
-    # walking the filesystem (agent-core Task #378), a hard dependency with
-    # no fallback. A bare `alpine:3.20` image ships no `git` binary, and with
-    # a docker executor the checkout itself is done by the runner's own
-    # helper image, not inside this job's container — so nothing else on the
-    # image puts `git` on PATH either. Installing it here is the only fix.
+    # `diffutils` is not needed: instructions-drift.sh's `diff -u` runs inside `if ! diff -u manifest actual`, and
+    # busybox's own `diff` produces a correct unified diff for an orphan file. Busybox's `sha256sum` genuinely lacks
+    # `-c --strict`, so `coreutils` (GNU sha256sum) is in the image, and so is `git`: the drift guard's check 2
+    # enumerates the vendored set with `git ls-files`, a hard dependency with no fallback.
     echo "instructions-drift:"
     echo "  stage: $stage"
     echo "  interruptible: true"
-    echo "  image: alpine:3.20"
+    echo "  image: \$AGENT_CORE_BASE_IMAGE"
+    echo "  variables:"
+    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1\""
     echo "  script:"
-    echo "    - apk add --no-cache coreutils git >/dev/null"
     echo "    - sh .claude/tooling/instructions-drift.sh"
     echo ""
     echo "sync-instructions:"
     echo "  stage: $stage"
-    echo "  image: alpine:3.20"
+    echo "  image: \$AGENT_CORE_BASE_IMAGE"
+    echo "  variables:"
+    echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1\""
     echo "  when: manual"
     echo "  script:"
-    echo "    - apk add --no-cache bash git coreutils nodejs curl >/dev/null"
     echo "    - bash .claude/tooling/sync-instructions.sh"
 
     # Every selected layer's own CI job fragment (<layer>/ci/*.yml), spliced

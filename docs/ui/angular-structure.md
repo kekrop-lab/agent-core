@@ -68,9 +68,9 @@ Finding: path and the line where the comment starts; message `inline disable nam
 
 ### UI-ANG-49 — The shipped fragment `angular-structure.yml` defines the blocking job `angular-structure`, with no `rules:` filter
 - **kind:** req
-- **depends:** UI-ANG-5, UI-ANG-42, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-23
+- **depends:** UI-ANG-5, UI-ANG-42, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-23, TOOL-IMG-6
 
-`.claude/stack/angular/ci/angular-structure.yml` defines the job `angular-structure` in the `verify` stage, with `interruptible: true`, and extending two hidden jobs in this order: `.angular-structure-defaults`, which holds the image `node:26-alpine` and the `script` `node .claude/stack/angular/tooling/angular-structure.mjs src`, and the hook `.angular-structure-project`. The two keys sit in the defaults and not on the job itself, because a key set on the job would override the hook; the hook comes last, so what it sets wins. The job installs nothing.
+`.claude/stack/angular/ci/angular-structure.yml` defines the job `angular-structure` in the `verify` stage, with `interruptible: true`, and extending two hidden jobs in this order: `.angular-structure-defaults`, which holds the image of `AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6) and the `script` `node .claude/stack/angular/tooling/angular-structure.mjs src`, and the hook `.angular-structure-project`. The two keys sit in the defaults and not on the job itself, because a key set on the job would override the hook; the hook comes last, so what it sets wins. The job installs nothing.
 The job is blocking and carries no `rules:` filter and no report-only mode: it runs on every merge request and default-branch pipeline, and exit 1 or 2 turns it red. The job name carries the layer's `angular-` prefix required of a fragment job. A project whose source directory is not `src` overrides `script` in its hook.
 
 ### UI-ANG-50 — The index routes `coder` and `reviewer` to the structure rules when `angular-structure` is red or the diff changes them

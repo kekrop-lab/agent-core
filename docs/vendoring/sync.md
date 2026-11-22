@@ -29,16 +29,19 @@ It is self-contained (`sh`, coreutils, `awk`, `git`; no network, no `yq`, no `py
 
 A consumer runs `sh .claude/tooling/instructions-drift.sh`, wired by the managed block. agent-core itself runs `sh tooling/instructions-drift.sh` from source, its own `.claude/` being vendored from an older pinned tag.
 
-### VEN-SYNC-6 — The seven node-only layer jobs run on the pinned image `node:26-alpine` and install no nodejs
+### VEN-SYNC-6 — The seven node-only layer jobs run on the base image and install nothing
 - **kind:** info
+- **depends:** TOOL-IMG-2, TOOL-IMG-6
 
-The seven node-only layer jobs (`docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate`) run on the official image `node:26-alpine`, a literal `image:` in each layer fragment with the same pin in all of them (checked mechanically), and install no `nodejs`. A job of them that needs git still runs `apk add --no-cache git`, since that image ships no git. The official node image comes from the same public registry as `alpine:3.20`, so it adds no registry dependency a consumer lacks; no image-override knob exists.
+The seven node-only layer jobs (`docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate`) have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6), the same in each layer fragment (checked mechanically), and run no `apk add`: Node and `git` are in the base image (TOOL-IMG-2).
+A consumer whose runner cannot pull the default image sets the variable once, for every job that uses it.
 
-### VEN-SYNC-17 — The two bootstrap-generated CI jobs install a package at runtime instead of using a pre-built image
+### VEN-SYNC-17 — The two bootstrap-generated CI jobs run on the base image of agent-core's registry, which a consumer can replace through one variable
 - **kind:** info
+- **depends:** TOOL-IMG-2, TOOL-IMG-6
 
-The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, keep the runtime install instead of a pre-built or custom image: such an image would add a dependency on a container registry that a consumer may not have or be able to publish to, which costs more than the seconds saved; an image-override knob did not earn its own surface.
-`instructions-drift` installs only `coreutils`: busybox `sha256sum` lacks `-c --strict`, while busybox `diff` produces a correct unified diff, so `diffutils` is not installed. `sync-instructions` runs on `alpine:3.20` with `bash git coreutils nodejs curl` (node because `apply.sh` and `bootstrap.sh` wire the hooks on every run); it calls only `git diff`.
+The two jobs `bootstrap.sh` generates, `instructions-drift` and `sync-instructions`, run on `$AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6). A consumer that has no access to agent-core's registry points the variable at an image of its own that holds the packages the two script headers declare.
+`instructions-drift` needs `coreutils` for GNU `sha256sum -c --strict`, which busybox lacks; the base image carries no `diffutils`, because busybox `diff` produces a correct unified diff. `sync-instructions` needs `bash git coreutils nodejs curl` (node because `apply.sh` and `bootstrap.sh` wire the hooks on every run); it calls only `git diff`.
 
 ### VEN-SYNC-7 — The sync button resolves the tag and the layer set and reads the source URL from the manifest
 - **kind:** req

@@ -69,9 +69,9 @@ for (const name of NAMES) {
   const last = job.rules[job.rules.length - 1];
   check(`${ref(name)} CI-FP-3 ${name}: only the merge-request rule has an input filter`, job.rules.slice(1).every((r) => !('changes' in r)), JSON.stringify(job.rules.slice(1)));
   check(`${ref(name)} CI-FP-3 ${name}: the job is still blocking`, !('allow_failure' in job) && !('allow_failure' in last) && !('when' in job));
-  eq(`${ref(name)} CI-FP-3 ${name} has two rules: the filtered merge request and one unfiltered rule`, 2, job.rules.length);
+  eq(`${ref(name)} CI-FP-3 ${name} has the filtered merge request rule and one unfiltered rule (java jobs: plus the default-branch rule that sets the cache policy, VEN-STK-22)`, layer === 'java' ? 3 : 2, job.rules.length);
 }
-for (const name of ALWAYS_BEFORE) eq(`CI-FP-3 UI-RN-28 ${ref(name)} ${name}: the second rule is every other pipeline source, no filter`, '$CI_PIPELINE_SOURCE != "merge_request_event"', jobOf(name).rules[1].if);
+for (const name of ALWAYS_BEFORE) eq(`CI-FP-3 UI-RN-28 ${ref(name)} ${name}: the last rule is every other pipeline source, no filter`, '$CI_PIPELINE_SOURCE != "merge_request_event"', jobOf(name).rules[jobOf(name).rules.length - 1].if);
 eq('VEN-STK-20 java-agent-layers-check has no overridable variable: no variable in its list', 0, jobOf('java-agent-layers-check').rules[0].changes.paths.filter((p) => p.startsWith('$')).length);
 for (const name of MR_AND_PUSH) eq(`CI-FP-3 UI-RNA-6 UI-RN-25 ${ref(name)} ${name}: the second rule is the push to the default branch, nothing else`, '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', jobOf(name).rules[1].if);
 
@@ -254,10 +254,10 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   for (const name of ['java-verify', 'java-agent-layers-check']) check(`CI-FP-4 VEN-STK-19 the java README names ${name} in the fast path section`, javaSection.includes(`\`${name}\``));
 }
 
-// ---- the jobs that stay unconditional: the release-only jobs, the emulator, qodana, dependency-check, angular-structure ----------------------------
+// ---- the jobs that stay unconditional: the release-only jobs, qodana, dependency-check, angular-structure ----------------------------
 // Read as text (these fragments use more YAML than the small reader parses): no input filter outside a comment.
 {
-  for (const file of ['ui-react-native/ci/ui-rn-emulator.yml', 'java/ci/qodana.yml', 'java/ci/dependency-check.yml', 'angular/ci/angular-structure.yml']) {
+  for (const file of ['java/ci/qodana.yml', 'java/ci/dependency-check.yml', 'angular/ci/angular-structure.yml']) {
     const text = fs.readFileSync(path.join(STACKS, ...file.split('/')), 'utf8');
     const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
     check(`CI-FP-3 stack/${file} carries no changes: input filter, so it stays as it was`, !/^\s*changes:/m.test(code));

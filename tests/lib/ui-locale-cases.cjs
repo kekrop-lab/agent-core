@@ -202,7 +202,7 @@ eq('UI-LOC-1 the script requires Node core and the sibling reader only', './ui-l
   const job = doc['ui-locale-check'];
   eq('UI-LOC-12 the job is in the verify stage', 'verify', job.stage);
   eq('UI-LOC-12 the job runs check', 'node .claude/stack/ui/tooling/ui-locale.cjs check', job.script[job.script.length - 1]);
-  eq('UI-LOC-12 the job needs nothing but Node on the pinned node image', 'node:26-alpine', job.image);
+  eq('UI-LOC-12 the job needs nothing but Node, on the base image variable', '$AGENT_CORE_BASE_IMAGE', job.image);
   check('UI-LOC-12 the job installs nothing at runtime', job.script.length === 1 && !/apk add/.test(job.script[0]), job.script);
   eq('UI-LOC-12 the job is interruptible', true, job.interruptible);
   check('UI-LOC-12 no rules, no allow_failure, no only/except: blocking on every pipeline', !('rules' in job) && !('allow_failure' in job) && !('only' in job) && !('except' in job), Object.keys(job));

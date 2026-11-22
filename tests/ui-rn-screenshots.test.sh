@@ -1,12 +1,12 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for `stack/ui-react-native/tooling/ui-rn-screenshots.cjs` (agent-core Task #932; facts UI-RN-16,
-# UI-RN-18..23, UI-RN-34, UI-RN-41): `select` (which elements a run covers: the elements of the affected components
+# UI-RN-18..23, UI-RN-34): `select` (which elements a run covers: the elements of the affected components
 # from ui-affected.cjs plus the elements whose own files changed, `--full`, the skipped line on an empty set, the
-# refusal of a config that would screenshot too little, a changed baseline or config, and an emulator baseline that
-# selects nothing) run against throwaway git repositories, and `compare` (samples, baselines and stories; the findings
+# refusal of a config that would screenshot too little, a changed baseline or config)
+# run against throwaway git repositories, and `compare` (samples, baselines and stories; the findings
 # in byte order, the proposed baselines, story images and difference images written to --out only, never into the
-# baselines directory, the emulator baselines neither read nor written) run with the browser-free renderer of
+# baselines directory) run with the browser-free renderer of
 # tests/lib/fake-rn-renderer.cjs; also the generated sample stories and the one renderer seam. The comparison engine
 # and the PNG reader are shared from stack/ui and judged by tests/ui-web-screenshots.test.sh. The cases live in
 # tests/lib/ui-rn-screenshots-cases.cjs; the real browser was not available to this suite.

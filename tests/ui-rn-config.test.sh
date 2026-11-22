@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the project config of stack/ui-react-native (agent-core Task #932; fact UI-RN-3): the optional file
-# `.claude/ui-react-native.json` has six keys (style, tokens, baselines, viewport, e2e, tolerance), all defaulted; an
+# `.claude/ui-react-native.json` has seven keys (style, tokens, baselines, viewport, screens, channelTolerance, pixelTolerance), all defaulted; an
 # unreadable file, an unknown key or a value of the wrong type or shape is a usage error, exit 2 with one message
 # naming the key, in every script that reads it. The cases live in tests/lib/ui-rn-config-cases.cjs.
 #

@@ -8,4 +8,4 @@ Each `stack/<name>/` has both `index.md` (the machine-facing routing table) and 
 - **kind:** info
 - **depends:** MAP-STK-1, VEN-SEAM-5, VEN-SEAM-9, VEN-BOOT-4
 
-`stack/<name>/` has `index.md` and `README.md` (MAP-STK-1), the topic `.md` files the index names, and optionally `ci/<job>.yml`, `tooling/` and `templates/`. The layers are `java`, `docs`, `modules`, `ui`, `ui-web`, `ui-react-native`, `angular` and `requirements`. What the index and README are: VEN-SEAM-5; the CI fragments: VEN-SEAM-9; layer selection: VEN-BOOT-4.
+`stack/<name>/` has `index.md` and `README.md` (MAP-STK-1), the topic `.md` files the index names, and optionally `ci/<job>.yml`, `tooling/` and `templates/`. The layers are `java`, `docs`, `modules`, `ui`, `ui-web`, `ui-react-native`, `angular` and `requirements`, plus `container`. What the index and README are: VEN-SEAM-5; the CI fragments: VEN-SEAM-9; layer selection: VEN-BOOT-4.

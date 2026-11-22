@@ -1,5 +1,5 @@
 // tests/lib/ui-rn-screenshots-cases.cjs — the cases of tests/ui-rn-screenshots.test.sh (facts UI-RN-16, UI-RN-18..23,
-// UI-RN-34, UI-RN-41): `select` (which elements a run covers) and `compare` (samples, baselines and stories) of
+// UI-RN-34): `select` (which elements a run covers) and `compare` (samples, baselines and stories) of
 // stack/ui-react-native, run against throwaway git repositories and the browser-free renderer of
 // tests/lib/fake-rn-renderer.cjs. The comparison engine and the PNG reader are those of stack/ui that stack/ui-web
 // shares; their own cases are in tests/lib/ui-web-screenshots-cases.cjs. Node core only.
@@ -62,7 +62,6 @@ function change(root, rel, text) {
   const withBaselines = () => {
     const root = fx.project({ layer: false });
     put(root, 'design/screenshots/DS-LONE/default.png', 'old');
-    put(root, 'design/screenshots/emulator/DS-LONE/default.png', 'old emulator');
     fx.git(root, 'init', '-q', '-b', 'main');
     fx.commitAll(root, 'base');
     fx.git(root, 'checkout', '-q', '-b', 'feature');
@@ -78,18 +77,14 @@ function change(root, rel, text) {
   fs.rmSync(path.join(deleted, 'design/screenshots/DS-LONE/default.png'));
   fx.commitAll(deleted, 'delete');
   eq('UI-RN-21 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
-  // UI-RN-41: the emulator baselines are the emulator leg's, and the emulator runs the full set only
-  const emulatorEdit = withBaselines();
-  change(emulatorEdit, 'design/screenshots/emulator/DS-LONE/default.png', 'new emulator');
-  eq('UI-RN-21 UI-RN-41 an edited emulator baseline selects nothing', SKIPPED, out(shots(emulatorEdit, ['select', '--target', 'main'])));
-  const emulatorAdd = withBaselines();
-  change(emulatorAdd, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
-  eq('UI-RN-21 UI-RN-41 an added emulator baseline selects nothing', SKIPPED, out(shots(emulatorAdd, ['select', '--target', 'main'])));
-  const both = withBaselines();
-  put(both, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
-  put(both, 'design/screenshots/DS-CARD/default.png', 'y');
-  fx.commitAll(both, 'both sets');
-  eq('UI-RN-21 UI-RN-41 with both sets changed only the react-native-web baseline selects', 'DS-CARD', out(shots(both, ['select', '--target', 'main'])));
+  // Only `<baselines>/<ID>/<state>.png` counts (the shared rule of ui-screenshots-core.cjs): a file one level deeper
+  // names an element but is not a baseline, so changing it selects nothing.
+  const deeper = withBaselines();
+  change(deeper, 'design/screenshots/archive/DS-LONE/default.png', 'x');
+  eq('UI-RN-21 a file deeper than <ID>/<state>.png under the baselines directory selects nothing', SKIPPED, out(shots(deeper, ['select', '--target', 'main'])));
+  const deeperStill = withBaselines();
+  change(deeperStill, 'design/screenshots/DS-LONE/hover.png/frame.png', 'x');
+  eq('UI-RN-21 a path of three segments below the baselines directory ending in .png selects nothing', SKIPPED, out(shots(deeperStill, ['select', '--target', 'main'])));
   const moved = withBaselines();
   put(moved, '.claude/ui-react-native.json', { baselines: 'shots' });
   fx.commitAll(moved, 'config');
@@ -193,15 +188,6 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-RN-20 a clean run exits 0', 0, clean.status);
 }
 {
-  // UI-RN-41: the emulator baselines are not part of this set; neither read nor written
-  const root = compareProject();
-  put(root, 'design/screenshots/emulator/DS-BTN/default.png', 'not a png, and not the react-native-web set');
-  put(root, 'design/screenshots/emulator/DS-BTN/hover.png', 'x');
-  const r = compare(root);
-  eq('UI-RN-18 UI-RN-41 emulator baselines are not react-native-web baselines: every state is still missing', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default', out(r));
-  eq('UI-RN-41 the emulator baselines are untouched by the run', 'DS-BTN/default.png DS-BTN/hover.png', listing(path.join(root, 'design/screenshots/emulator')));
-}
-{
   // STALE-BASELINE and MISMATCH
   const root = compareProject();
   compare(root);
@@ -236,7 +222,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
 // UI-RN-18: no option writes into the baselines directory, and --out inside it is refused
 {
   const root = compareProject();
-  for (const dir of ['design/screenshots', 'design/screenshots/DS-BTN', 'design/screenshots/emulator']) {
+  for (const dir of ['design/screenshots', 'design/screenshots/DS-BTN']) {
     const r = shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, dir), '--renderer', FAKE]);
     eq(`UI-RN-18 --out inside the baselines directory (${dir}) exits 2`, 2, r.status);
     check(`UI-RN-18 the refusal names the baselines directory (${dir})`, r.stderr.includes('inside the baselines directory'), r.stderr);
@@ -290,7 +276,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
 
 {
   // UI-RN-19, UI-RN-20, UI-RN-3: the react-native-web leg compares within the bounded tolerance (default 8 levels, 0.1%),
-  // read from channelTolerance / pixelTolerance; the emulator `tolerance` key is not one of them.
+  // read from channelTolerance / pixelTolerance.
   const SPOT = path.join(__dirname, 'spot-renderer.cjs');
   const conf = (root, config) => { if (config !== undefined) put(root, '.claude/ui-react-native.json', Object.assign({ viewport: '640x480' }, config)); };
   const lone = (root, config) => {
@@ -317,7 +303,6 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-RN-3 a channelTolerance of 20 lets a pixel 20 levels off pass', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="1:20"', { channelTolerance: 20 }));
   eq('UI-RN-3 a pixelTolerance of 0.01 lets 100 of 10000 pixels one level off pass', '0 ui-rn-screenshots: OK (1 images)', stale('data-spots="100:1"', { pixelTolerance: 0.01 }));
   eq('UI-RN-3 the keys are read together: pixelTolerance 0 with the default channels still fails on one pixel', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { pixelTolerance: 0 }));
-  eq('UI-RN-19 the emulator tolerance key does not widen the react-native-web leg', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"', { tolerance: 1 }));
   for (const [config, why] of [[{ channelTolerance: 255, pixelTolerance: 1 }, '255 and 1'], [{}, 'the defaults'], [{ channelTolerance: 0, pixelTolerance: 0 }, '0 and 0']]) {
     eq(`UI-RN-19 UI-RN-20 a size mismatch is a STALE-BASELINE without delta or count under ${why}`, '1 STALE-BASELINE DS-LONE default', stale('data-size="101x100"', config));
   }
@@ -425,4 +410,4 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-WEB-63 NO-ROOT stays failing next to a debt line', true, out(noRoot).includes('NO-ROOT src/card/card.stories.tsx DS-CARD default') && noRoot.status === 1);
 }
 
-finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines; an emulator baseline selects nothing) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');
+finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

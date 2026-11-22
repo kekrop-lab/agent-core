@@ -69,7 +69,7 @@ FRAG_DEFAULTS="$(printf '%s\n' "$FRAG_CODE" | awk '/^\.angular-structure-default
 assert_has "UI-ANG-49 the job is in the verify stage" "$FRAG_JOB" "  stage: verify"
 assert_has "UI-ANG-49 the job is interruptible" "$FRAG_JOB" "  interruptible: true"
 assert_has "UI-ANG-49 the job extends the defaults first and the project hook last" "$FRAG_JOB" "  extends: [.angular-structure-defaults, .angular-structure-project]"
-assert_has "UI-ANG-49 the image is node:26-alpine" "$FRAG_DEFAULTS" "  image: node:26-alpine"
+assert_has "UI-ANG-49 the image is the base image variable" "$FRAG_DEFAULTS" '  image: $AGENT_CORE_BASE_IMAGE'
 assert_has "UI-ANG-49 the script runs the vendored checker on src" "$FRAG_DEFAULTS" "    - node .claude/stack/angular/tooling/angular-structure.mjs src"
 assert_eq "UI-ANG-49 the job installs nothing" "0" "$(printf '%s\n' "$FRAG_CODE" | grep -c 'npm\|apk\|apt\|pip' || true)"
 for key in rules allow_failure when only except; do

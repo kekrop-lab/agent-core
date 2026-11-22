@@ -21,14 +21,15 @@
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
-# The job installs the Style Dictionary version of the table in .claude/stack/ui-web/README.md into its own
-# workspace, so a consumer's package.json need not list it for CI. The versions below repeat that table and
-# tests/ui-web-ci.test.sh keeps them equal. The image is Node on alpine; a consumer that needs another
-# image or an npm proxy sets it in the `.ui-web-tokens-project` hook (extends order: defaults first, hook
-# last, so a value set in the hook wins).
+# The job runs on the layer image UI_WEB_IMAGE (agent-core-ui-web of agent-core's registry, an exact tag), which
+# carries the Style Dictionary version of the table in .claude/stack/ui-web/README.md, so nothing is installed and a
+# consumer's package.json need not list it for CI. tests/ui-web-ci.test.sh keeps the tag equal to the table. A
+# consumer that needs another image sets UI_WEB_IMAGE (extends order: defaults first, hook last, so a value set in
+# the hook wins).
 .ui-web-tokens-defaults:
-  image: node:26.13.0-alpine
+  image: $UI_WEB_IMAGE
   variables:
+    UI_WEB_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:v1.64.1-1"
     UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
 
@@ -53,5 +54,4 @@ ui-web-tokens:
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:
-    - npm install --no-save --no-audit --no-fund style-dictionary@5.7.1
     - node .claude/stack/ui-web/tooling/ui-web-tokens.cjs check

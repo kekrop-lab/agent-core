@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/time-tracking.cjs — the one shared reader/writer behind the two
  * Architect-only time-tracking tools `time_tracking_get` and

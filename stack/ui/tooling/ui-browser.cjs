@@ -193,10 +193,11 @@ const ROOT_POLL_MS = 100;
 
 // findRoot, repeated until the root appears or ROOT_WAIT_MS has passed: the root element, or null (NO-ROOT) only after that
 // wait. A root that appeared late starts its fonts and images only now, after the settle of the page that ran before it, so the
-// page is settled again (UI-WEB-28); `options` are those of settle.
+// page is settled again (UI-WEB-28); `options` are those of settle. Also a root found at the first look is settled: it may have
+// appeared while that earlier settle was running, after it had listed the images to wait for, so only a settle that starts after
+// the root is there is sure to wait for the root's images (a slow machine moves the root into that window, never out of it).
 async function waitForRoot(page, id, attribute, options) {
   let root = await findRoot(page, id, attribute);
-  if (root !== null) return root;
   for (const deadline = Date.now() + ROOT_WAIT_MS; root === null && Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, ROOT_POLL_MS));
     root = await findRoot(page, id, attribute);

@@ -1,0 +1,24 @@
+# agent-core-ui-web — the image of every job of stack/ui-web (docs/tooling/ci-images.md, TOOL-IMG-3).
+#
+# Built by this repository's pipeline with the template of stack/container (job `build-image-ui-web`) and
+# pushed to this project's Container Registry. The tag is `v<Playwright version>-<N>` and is raised, together
+# with every reference, by any change to this file (TOOL-IMG-7); a pushed tag is never pushed again with other
+# content.
+#
+# Every version below repeats the table of stack/ui-web/README.md, the one place a version is stated; a test
+# keeps them equal. The base is the official Playwright image of the same Playwright version, so the browser
+# build that version needs is already in it; that image ships Node of the table's version, git and curl.
+FROM mcr.microsoft.com/playwright:v1.64.1-noble
+
+# The pinned tools, installed globally. NODE_PATH lets the CommonJS scripts of the layer find `playwright`
+# and `@axe-core/playwright` when the consumer's own dependency tree has no copy.
+RUN npm install --global --no-audit --no-fund \
+      playwright@1.64.1 \
+      @axe-core/playwright@4.14.0 \
+      axe-core@4.14.0 \
+      stylelint@17.16.0 \
+      style-dictionary@5.7.1 \
+      pnpm@12.16.1 \
+      yarn@1.22.22 \
+ && npm cache clean --force
+ENV NODE_PATH=/usr/lib/node_modules

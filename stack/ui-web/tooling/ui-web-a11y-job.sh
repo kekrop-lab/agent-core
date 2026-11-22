@@ -10,13 +10,13 @@
 #                                   listed screen, and scan WITHOUT --release (UI-WEB-67)
 #   sh ui-web-a11y-job.sh auto      mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event), push
 #                                   on any other
-#   sh ui-web-a11y-job.sh install   only the install step, in the current directory (for tests)
+#   sh ui-web-a11y-job.sh install   only the dependency install, in the current directory (for tests)
 #
 # select runs first (the one of the screenshot jobs, UI-WA-4); when it prints "skipped (no affected element)" and
 # no screen is listed and $UI_WEB_ROUTES is unset or empty (route coverage off), the script prints `ui-web-a11y: skipped (no affected element)` and ends with exit 0 before it
 # installs, builds, starts the application or opens a browser. Otherwise, in order: the install of the screenshot job
-# (the project's dependencies with the tool of its one lockfile or $UI_WEB_INSTALL, then the pinned tools, with
-# @axe-core/playwright and axe-core in the same command), the Storybook build (the command resolved as UI-WEB-33 says, by the screenshot job body; only
+# (the project's dependencies with the tool of its one lockfile or $UI_WEB_INSTALL, and nothing else: the pinned
+# tools, @axe-core/playwright and axe-core included, are in the job image, UI-WA-14), the Storybook build (the command resolved as UI-WEB-33 says, by the screenshot job body; only
 # when an element is selected), the application started with $UI_WEB_APP_START (only when screens are listed), the
 # self-test, the scan. The application is stopped whatever the result.
 # With $UI_WEB_ROUTES set (route coverage on, UI-WA-39..44 / UI-RNA-44..49) the early exit is not taken: after the install the command
@@ -27,11 +27,8 @@
 # usage); 2 for screens listed with $UI_WEB_APP_START or $UI_WEB_APP_URL unset or $UI_WEB_APP_TIMEOUT not a whole
 # number; 1 for an application that does not answer in time or whose start command ends first.
 #
-# POSIX sh only (BusyBox-safe). The versions are those of the table in ../README.md.
+# POSIX sh only (BusyBox-safe).
 set -eu
-
-AXE_PLAYWRIGHT_VERSION=4.14.0
-AXE_CORE_VERSION=4.14.0
 
 OUT=ui-web-a11y
 TOOL=.claude/stack/ui-web/tooling/ui-web-a11y.cjs
@@ -39,10 +36,9 @@ SHOTS=.claude/stack/ui-web/tooling/ui-web-screenshots.cjs
 SHOTS_JOB=.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh
 APP_TIMEOUT="${UI_WEB_APP_TIMEOUT:-120}"
 
-# The shared install step of the screenshot job, with the two extra pinned packages.
+# The shared dependency install of the screenshot job.
 install_all() {
-  UI_WEB_JOB_LABEL=ui-web-a11y UI_WEB_EXTRA_PINNED="@axe-core/playwright@$AXE_PLAYWRIGHT_VERSION axe-core@$AXE_CORE_VERSION" \
-    sh "$SHOTS_JOB" install
+  UI_WEB_JOB_LABEL=ui-web-a11y sh "$SHOTS_JOB" install
 }
 
 APP_DIR=""
@@ -261,7 +257,7 @@ if [ "$ROUTES_ON" = yes ]; then
 fi
 if [ "$ELEMENTS" = yes ]; then
   # The command is resolved by the screenshot job body (UI-WEB-33), the one copy: the consumer value, else the Angular builder, else the bare command.
-  sh "$SHOTS_JOB" build
+  UI_WEB_JOB_LABEL=ui-web-a11y sh "$SHOTS_JOB" build
 fi
 if [ "$SCREENS" -gt 0 ]; then
   start_app

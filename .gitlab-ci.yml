@@ -3,6 +3,12 @@ stages:
   - wire-check
   - publish
 
+# The image-build jobs (stage `.pre`) are in .gitlab/image-builds.yml and extend the template of
+# stack/container, both included here from the source tree. `.pre` runs before every other stage, so a job in a later stage waits for the build of its image when the same
+# pipeline changes its Dockerfile; a job that is itself in `.pre` (test-selection) names the build job in `needs:` with
+# `optional: true`, which orders it after the build when the build exists and changes nothing when it does not.
+include: ['/stack/container/ci/container-image-build.yml', '/.gitlab/image-builds.yml']
+
 # interruptible policy (Task #300). This project's `auto_cancel_pending_pipelines`
 # setting is enabled, but GitLab only actually cancels a still-`running` pipeline's
 # job when that job itself is marked `interruptible: true` (default: false, and the
@@ -107,11 +113,10 @@ workflow:
 # configured as a protected tag pattern on this project).
 publish-release:
   stage: publish
-  image: alpine:3.20
+  image: $CI_REGISTRY_IMAGE/agent-core-own-publish:1
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   script:
-    - apk add --no-cache git curl jq bash >/dev/null
     - bash scripts/publish-release.sh
 
 # publish-maven-parent (Task #107) — publishes pom.xml, the pom-packaging parent POM this repository
@@ -202,15 +207,14 @@ publish-maven-parent:
 contract-check:
   stage: publish
   interruptible: true
-  image: alpine:3.20
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
     - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - export CONTRACT_CHECK_API_V4_URL="${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}"
     - export CONTRACT_CHECK_HOST="${CONTRACT_CHECK_API_V4_URL%/api/v4}"
-    - export GITLAB_TOKEN="${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}"
+    - export GITLAB_TOKEN="${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see the comment on this job)}"
     - echo "contract-check - live run against ${CONTRACT_CHECK_HOST}"
     - node scripts/contract-check.cjs --host "${CONTRACT_CHECK_HOST}" --project "kekrop-lab/agent-core/instructions"
 
@@ -235,30 +239,27 @@ contract-check:
 check-merge-gate-legs:
   stage: publish
   interruptible: true
-  image: alpine:3.20
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
     - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   script:
-    - apk add --no-cache nodejs >/dev/null
     - export CONTRACT_CHECK_API_V4_URL="${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}"
     - export CONTRACT_CHECK_HOST="${CONTRACT_CHECK_API_V4_URL%/api/v4}"
-    - export GITLAB_TOKEN="${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}"
+    - export GITLAB_TOKEN="${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see the comment on this job)}"
     - echo "check-merge-gate-legs - live run against ${CONTRACT_CHECK_HOST}"
     - node scripts/check-merge-gate-legs.cjs --host "${CONTRACT_CHECK_HOST}" --project "kekrop-lab/agent-core/instructions"
 
 # --- verify-stage base image (Task #296) ---
-# Most jobs below run on image: agent-core-ci:1, a small image built LOCALLY from
-# Dockerfile.ci (bash, git, nodejs on alpine:3.20) rather than image: alpine:3.20 +
-# a per-job apk add. There is no registry: the runner shares this machine's own
-# Docker daemon, so a locally built image is already visible to it once the
-# runner's pull_policy is if-not-present.
+# Most jobs below run on image: $CI_REGISTRY_IMAGE/agent-core-ci:2, a small image built by this
+# repository's own pipeline from Dockerfile.ci (bash, git, nodejs on alpine:3.20) and pushed to
+# this project's Container Registry (job build-image-ci, .gitlab/image-builds.yml), rather than
+# image: alpine:3.20 + a per-job apk add. No machine builds it by hand.
 #
-# "image not found"/"pull access denied" on one of these jobs means that machine's
-# runner is missing either the image or that policy — see TOOL-LCI-1..3
-# (docs/tooling/local-ci.md) for the two-step prerequisite
-# (build the image, set the runner's pull_policy) and the full rationale
-# (Dockerfile.ci's own header covers the versioned-tag discipline).
+# "image not found"/"pull access denied" on one of these jobs means the image of that tag is not
+# in the registry or the runner cannot reach it — see TOOL-LCI-1..3 (docs/tooling/local-ci.md)
+# and TOOL-IMG-7/8 (docs/tooling/ci-images.md) for the tag discipline and the build job
+# (Dockerfile.ci's own header covers the versioned-tag rule).
 #
 # closing-keyword-guard (Task #128) — the mechanical pre-merge scan behind
 # workflow.md §6 / field-notes.md §5: runs the vendored copy,
@@ -296,7 +297,7 @@ check-merge-gate-legs:
 closing-keyword-guard:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   variables:
     GIT_DEPTH: "0"
   rules:
@@ -328,7 +329,10 @@ closing-keyword-guard:
 test-selection:
   stage: .pre
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
+  needs:
+    - job: build-image-ci
+      optional: true
   variables:
     GIT_DEPTH: "0"
   rules:
@@ -366,7 +370,10 @@ verified-tree-probe:
   stage: .pre
   interruptible: true
   allow_failure: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-own-curl:1
+  needs:
+    - job: build-image-own-curl
+      optional: true
   variables:
     VERIFIED_TREE_JOBS: "tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven tests-playwright tests-eslint agent-layers-sync-test"
   rules:
@@ -379,9 +386,6 @@ verified-tree-probe:
     paths:
       - verified-tree.env
   script:
-    # A failed install fails this job only; allow_failure keeps the pipeline green and the groups run in
-    # full without a verdict.
-    - apk add --no-cache curl >/dev/null
     - sh tooling/verified-tree-probe.sh --out verified-tree.env
 
 # The test-group jobs below get the probe's verdict file through GitLab's default artifact
@@ -394,17 +398,18 @@ verified-tree-probe:
 # Every tests/*.test.sh file used to be its own verify-stage job: ~80 containers, each paying
 # its own start-up and clone, on a single shared runner. The tests are now run in a handful of
 # GROUPED jobs. A group is a set of tests that need the very same environment: the same image,
-# the same `apk add` packages (installing a package is NOT harmless for a test that checks
-# behaviour on a bare image - busybox vs GNU tools - so the package set is part of the group
-# key) and the same `rules:` class (all of them: every merge-request pipeline). There is no
+# the same tool set (a tool is NOT harmless for a test that checks behaviour on a bare image -
+# busybox vs GNU tools - so the tool set is part of the group key; no job installs a tool at
+# run time, a set that differs from agent-core-ci is an own-job image, TOOL-IMG-11) and the
+# same `rules:` class (all of them: every merge-request pipeline). There is no
 # `services:`/privileged job among them.
-#   tests-core            agent-core-ci:1, nothing installed
-#   tests-core-coreutils  agent-core-ci:1 + coreutils
-#   tests-core-curl       agent-core-ci:1 + curl
-#   tests-alpine          alpine:3.20 + the union of the three former alpine jobs' packages
+#   tests-core            agent-core-ci, the busybox baseline
+#   tests-core-coreutils  agent-core-own-coreutils (agent-core-ci + coreutils)
+#   tests-core-curl       agent-core-own-curl (agent-core-ci + curl)
+#   tests-alpine          agent-core-own-alpine (alpine:3.20 + bash, coreutils, git, jq, nodejs)
 #   tests-maven           maven:3.9-eclipse-temurin-17 (agent-layers-sync-test stays its own job, below)
 #   tests-playwright      mcr.microsoft.com/playwright (CI-only, real browser; see its own comment)
-#   tests-eslint          node alpine + bash, coreutils and the README versions of eslint (CI-only, real linter; see its own comment)
+#   tests-eslint          agent-core-own-eslint (node alpine + bash, coreutils and the README versions of eslint; CI-only, real linter; see its own comment)
 # Which test belongs to which group, and with which interpreter (`sh` or `bash`, as its former
 # job ran it), is scripts/ci-test-groups/<group>.list; adding a tests/*.test.sh file means one
 # line in the right list (tests/mcp-gitlab-*.test.sh stays a glob in tests-core.list).
@@ -428,7 +433,7 @@ verified-tree-probe:
 tests-core:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
@@ -445,7 +450,7 @@ tests-core:
 tests-core-coreutils:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-own-coreutils:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
@@ -457,13 +462,12 @@ tests-core-coreutils:
     reports:
       junit: test-reports/tests-core-coreutils.xml
   script:
-    - apk add --no-cache coreutils >/dev/null
     - bash scripts/ci-run-test-group.sh tests-core-coreutils scripts/ci-test-groups/coreutils.list
 
 tests-core-curl:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-own-curl:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
@@ -475,13 +479,12 @@ tests-core-curl:
     reports:
       junit: test-reports/tests-core-curl.xml
   script:
-    - apk add --no-cache curl >/dev/null
     - bash scripts/ci-run-test-group.sh tests-core-curl scripts/ci-test-groups/curl.list
 
 tests-alpine:
   stage: verify
   interruptible: true
-  image: alpine:3.20
+  image: $CI_REGISTRY_IMAGE/agent-core-own-alpine:1
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
@@ -493,22 +496,22 @@ tests-alpine:
     reports:
       junit: test-reports/tests-alpine.xml
   script:
-    - apk add --no-cache bash coreutils git jq nodejs >/dev/null
     - bash scripts/ci-run-test-group.sh tests-alpine scripts/ci-test-groups/alpine.list
 
 # tests-playwright (Task #932, fact UI-RN-47): the one test that needs a REAL browser - the react-native-web renderer of
-# stack/ui-react-native on a synthetic static page (tests/ui-rn-renderer.test.sh). CI-only: it runs in the Playwright
-# image of the version recorded in stack/ui-react-native/README.md, installs that Playwright version into the workspace
-# (the image carries the browsers, not the npm package), and UI_RN_RENDERER_REQUIRE_BROWSER=1 turns a missing browser
-# into a failure instead of the SKIP line the test prints elsewhere. tests/ui-rn-ci.test.sh keeps the tag and the
-# version below equal to that table. Task #1005 (facts UI-WA-6..13): the same job also runs tests/ui-web-a11y-browser.test.sh, the
+# stack/ui-react-native on a synthetic static page (tests/ui-rn-renderer.test.sh). CI-only: it runs on the layer image
+# agent-core-ui-web of this project's registry (TOOL-IMG-3), which is built on the Playwright image of the version recorded in
+# stack/ui-web/README.md and carries Playwright, @axe-core/playwright and axe-core in the image itself, so the job installs
+# nothing; UI_RN_RENDERER_REQUIRE_BROWSER=1 turns a missing browser
+# into a failure instead of the SKIP line the test prints elsewhere. tests/ui-rn-ci.test.sh keeps the tag
+# equal to that table. Task #1005 (facts UI-WA-6..13): the same job also runs tests/ui-web-a11y-browser.test.sh, the
 # real accessibility gate of stack/ui-web, which needs @axe-core/playwright and axe-core at the versions of
-# stack/ui-web/README.md (installed in the same command, because a second `npm install --no-save` would prune the first), and
-# UI_WEB_A11Y_REQUIRE_BROWSER=1 makes a missing browser a failure there too. tests/ui-web-a11y.test.sh keeps those versions equal.
+# stack/ui-web/README.md (carried by the image, which a test keeps equal to the table), and
+# UI_WEB_A11Y_REQUIRE_BROWSER=1 makes a missing browser a failure there too.
 tests-playwright:
   stage: verify
   interruptible: true
-  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-1
   variables:
     UI_RN_RENDERER_REQUIRE_BROWSER: "1"
     UI_WEB_A11Y_REQUIRE_BROWSER: "1"
@@ -524,18 +527,17 @@ tests-playwright:
     reports:
       junit: test-reports/tests-playwright.xml
   script:
-    - npm install --no-save --no-audit --no-fund playwright@1.64.1 @axe-core/playwright@4.14.0 axe-core@4.14.0
     - bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list
 
 # tests-eslint (Task #991, facts UI-ANG-5, UI-ANG-26..30): the one test that needs the REAL eslint and eslint-plugin-boundaries - the
 # boundaries config and the cycle rule of stack/angular over fixture projects (tests/ui-angular-boundaries.test.sh). CI-only: it
-# installs the versions of the README table of stack/angular into the workspace (the test image carries no npm packages), and
-# UI_ANGULAR_LINT_REQUIRE=1 turns a missing package into a failure instead of the SKIP line the test prints elsewhere.
-# The test keeps the versions below equal to that table.
+# runs on the own-job image agent-core-own-eslint, which carries the versions of the README table of stack/angular (installed
+# when the image is built, never by the job), and UI_ANGULAR_LINT_REQUIRE=1 turns a missing package into a failure instead of
+# the SKIP line the test prints elsewhere. The test keeps the versions in the Dockerfile of the image equal to that table.
 tests-eslint:
   stage: verify
   interruptible: true
-  image: node:26.13.0-alpine
+  image: $CI_REGISTRY_IMAGE/agent-core-own-eslint:1
   variables:
     UI_ANGULAR_LINT_REQUIRE: "1"
   rules:
@@ -549,8 +551,6 @@ tests-eslint:
     reports:
       junit: test-reports/tests-eslint.xml
   script:
-    - apk add --no-cache bash coreutils >/dev/null
-    - npm install --no-save --no-audit --no-fund eslint@10.14.0 eslint-plugin-boundaries@7.4.2 @eslint-community/eslint-plugin-eslint-comments@4.8.1 typescript-eslint@8.72.1 typescript@6.0.3
     - bash scripts/ci-run-test-group.sh tests-eslint scripts/ci-test-groups/eslint.list
 
 tests-maven:
@@ -592,13 +592,13 @@ tests-maven:
 # `interruptible: true`) is what makes this job run even when an earlier
 # verify-stage job already failed, per this Task's own scope item 3: an
 # unwired file must still be reported on an already-red pipeline. Needs
-# Node — already present on `agent-core-ci:1`, no per-job `apk add`; no
+# Node — already present on `agent-core-ci`, no per-job `apk add`; no
 # `git`, no token, no network, no secret — this job only reads the
 # artifacts already downloaded into its own workspace.
 check-tests-wired:
   stage: wire-check
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       when: always
@@ -617,12 +617,12 @@ check-tests-wired:
 # and scripts/contract-check.cjs, on every merge-request pipeline — a guard
 # that is not itself wired here would inherit the exact defect it exists to
 # catch (#329's own scope item 3). Needs Node — already present on
-# `agent-core-ci:1`, no per-job `apk add`; no `git`, no token, no network, no
+# `agent-core-ci`, no per-job `apk add`; no `git`, no token, no network, no
 # secret — this script only reads files already in the working tree.
 check-contract-coverage:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -637,12 +637,12 @@ check-contract-coverage:
 # vendored content that instructions-drift already guards byte for byte, so they need no entry.
 # Runs node scripts/check-ci-params-drift.cjs with no flags, which reads
 # .gitlab-ci.yml and scripts/registry/ci-job-facts.json from the cwd. Needs Node — already present on
-# agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only files
+# agent-core-ci, no per-job apk add; no git, no token, no network, no secret — reads only files
 # already in the working tree.
 check-ci-params-drift:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -656,12 +656,12 @@ check-ci-params-drift:
 # surrounding prose, same model as check-ci-params-drift just above. Runs node
 # scripts/check-script-api-facts-drift.cjs with no flags, which reads scripts/registry/script-api-facts.json from the
 # cwd and sweeps tooling/*.sh|*.cjs + scripts/*.sh|*.cjs (root level only) itself. Needs Node — already
-# present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only
+# present on agent-core-ci, no per-job apk add; no git, no token, no network, no secret — reads only
 # files already in the working tree.
 check-script-api-facts-drift:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -675,12 +675,12 @@ check-script-api-facts-drift:
 # Runs node scripts/check-mcp-coverage-matrix-drift.cjs with no flags, which reads
 # scripts/registry/mcp-coverage-facts.json and tooling/mcp-gitlab/tools/ from the cwd, and reuses
 # check-script-api-facts-drift.cjs's own sweep for the script half. Needs Node — already present on
-# agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only files
+# agent-core-ci, no per-job apk add; no git, no token, no network, no secret — reads only files
 # already in the working tree.
 check-mcp-coverage-matrix-drift:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -696,12 +696,12 @@ check-mcp-coverage-matrix-drift:
 # scripts/check-default-output-paths.cjs's own header for the full model, its stated blind spots, and
 # the ONE declared exemption list it consults. Runs node scripts/check-default-output-paths.cjs with no
 # flags, which sweeps tooling/**/*.cjs and scripts/**/*.cjs from the cwd itself. Needs Node — already
-# present on agent-core-ci:1, no per-job apk add; no git, no token, no network, no secret — reads only
+# present on agent-core-ci, no per-job apk add; no git, no token, no network, no secret — reads only
 # files already in the working tree.
 check-default-output-paths:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -710,12 +710,12 @@ check-default-output-paths:
 # assemble-cores (#713) — regenerates every assembled role core (core/agents/<role>.md and the Architect's
 # output style core/output-styles/architect.md) from its sources (core/skills/<role>/SKILL.md +
 # scripts/agent-heads/) IN MEMORY and fails when a committed output differs, so a source edit without
-# reassembly cannot reach a release. Needs Node only (already on agent-core-ci:1); reads the working tree,
+# reassembly cannot reach a release. Needs Node only (already on agent-core-ci); reads the working tree,
 # writes nothing.
 assemble-cores:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -728,11 +728,11 @@ assemble-cores:
 # the tool-description limit: it is 2048 because that is where Claude Code truncates a description (the tail is
 # silently lost), so the number is not ours to raise, and it has no named exceptions — an over-long description
 # fails the job and is shortened, never excused. Node only,
-# already on agent-core-ci:1; reads the working tree, writes nothing.
+# already on agent-core-ci; reads the working tree, writes nothing.
 check-core-budget:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -744,7 +744,7 @@ check-core-budget:
 check-core-reads:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -765,12 +765,12 @@ check-core-reads:
 # running the VENDORED copy for the opposite reason) against this
 # repository's real .claude/settings.json, tooling/hooks/ and
 # .claude/tooling/hooks/, with no flags. Needs Node — already present on
-# agent-core-ci:1, no per-job apk add; no git, no token, no network, no
+# agent-core-ci, no per-job apk add; no git, no token, no network, no
 # secret — reads only files already in the working tree.
 check-hooks-wired:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -885,21 +885,20 @@ check-hooks-wired:
 # checkout does not guarantee — same reasoning as `closing-keyword-guard`'s
 # own identical override just above.
 #
-# Needs bash, git and node — already present on agent-core-ci:1, no per-job
-# apk add for those — plus coreutils specifically for the drift guard:
-# measured directly, agent-core-ci:1's own `sha256sum` is BusyBox's, which
+# Needs bash, git and node, plus coreutils specifically for the drift guard:
+# measured directly, agent-core-ci's own `sha256sum` is BusyBox's, which
 # has no `--strict` flag at all (instructions-drift.sh's own check 1 relies
 # on GNU coreutils' `sha256sum -c --strict`, the same real dependency the
-# sibling `instructions-drift` job already declares) — installed here the
-# identical way, right before the drift guard runs, rather than switching
-# this job's own base image away from agent-core-ci:1 (still needed for
-# bash/node/git throughout the rest of this same script). No token, no
+# sibling `instructions-drift` job already declares). The job therefore runs
+# on the own-job image agent-core-own-coreutils (the tool set of agent-core-ci
+# plus coreutils, TOOL-IMG-11), which holds them all, so nothing is installed
+# at run time. No token, no
 # secret; the only network-shaped call left (the local `file://` clone) is
 # same-host filesystem access to this job's own checkout, not a real remote.
 revendor-rehearsal:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-own-coreutils:1
   variables:
     GIT_DEPTH: "0"
   rules:
@@ -921,7 +920,6 @@ revendor-rehearsal:
     - git -C "$REHEARSAL_DIR" add -A
     - git -C "$REHEARSAL_DIR" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m "rehearsal - seed a consumer vendored at $PREVIOUS_TAG, with this project's own hook-source repoint already applied and its manifest source pointed at this job's own checkout (never pushed)"
     - git tag -f v99.99.99 HEAD
-    - apk add --no-cache coreutils >/dev/null
     - cd "$REHEARSAL_DIR"
     - AGENT_CORE_TAG=v99.99.99 AGENT_CORE_SYNC_DRY_RUN=1 bash "$CI_PROJECT_DIR/tooling/sync-instructions.sh"
     - sh .claude/tooling/instructions-drift.sh
@@ -937,11 +935,11 @@ revendor-rehearsal:
 # stack/**/*.md and tooling/**/*.md trees, on every merge-request pipeline.
 # No Node, no git, no token, no network, no secret — pure POSIX sh/grep/find
 # over files already in the working tree; already present on
-# `agent-core-ci:1`, no per-job `apk add`.
+# `agent-core-ci`, no per-job `apk add`.
 check-task-numbers:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -955,7 +953,7 @@ check-task-numbers:
 check-ci-proven-tests:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -972,7 +970,7 @@ check-ci-proven-tests:
 check-references:
   stage: verify
   interruptible: true
-  image: agent-core-ci:1
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
@@ -987,7 +985,7 @@ check-references:
 # `dependency:copy`/`install:install-file` against a real, isolated,
 # throwaway local repository, so the one property under test (Maven's own
 # dependency resolution, never a text grep of pom.xml) has an honest oracle.
-# `maven:3.9-eclipse-temurin-17`, not `agent-core-ci:1`, for the identical
+# `maven:3.9-eclipse-temurin-17`, not `agent-core-ci`, for the identical
 # reason `publish-maven-parent` above uses it: this is the one job here that
 # genuinely needs mvn + a JDK (`jar`, used by both the real script and this
 # test's own fixture-building helpers) on PATH.
@@ -1030,7 +1028,7 @@ agent-layers-sync-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.35.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.36.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

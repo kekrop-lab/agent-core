@@ -1,5 +1,5 @@
-// tests/lib/ui-rn-ci-cases.cjs — the cases of tests/ui-rn-ci.test.sh (facts UI-RN-15, UI-RN-17, UI-RN-22, UI-RN-25..29,
-// UI-RN-33, UI-RN-35): the CI fragments of stack/ui-react-native are parsed (tests/lib/mini-yaml.cjs, no package
+// tests/lib/ui-rn-ci-cases.cjs — the cases of tests/ui-rn-ci.test.sh (facts UI-RN-15, UI-RN-17, UI-RN-22, UI-RN-25, UI-RN-26, UI-RN-28,
+// UI-RN-35): the CI fragments of stack/ui-react-native are parsed (tests/lib/mini-yaml.cjs, no package
 // needed), their versions are held equal to the table of the README, and the body of the two screenshot jobs is RUN in
 // a fixture repository with stand-ins for npm and npx: it ends green before any install on an empty selection and
 // installs, writes the sample stories, builds Storybook and compares the selected set otherwise. Also the two
@@ -28,14 +28,23 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn, Maestro, the Android system image and both CI images', '@axe-core/playwright|Android emulator|Android platform-tools|Android system image|CI image|ESLint|Emulator CI image|Maestro|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|axe-core|pnpm|react-native-web', Object.keys(table).sort().join('|'));
+eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|ESLint|Layer image tag|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|axe-core|pnpm|react-native-web', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn', 'Maestro', 'Android emulator', 'Android platform-tools']) {
+for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn']) {
   check(`UI-RN-35 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
-eq('UI-RN-35 the CI image is the official Playwright image of the recorded Playwright version, exact tag', `mcr.microsoft.com/playwright:v${table.Playwright}-noble`, table['CI image']);
-check('UI-RN-35 the Android system image is an exact package path: an API level, a variant and an ABI', /^system-images;android-[0-9]+;[a-z_]+;(?:x86_64|arm64-v8a)$/.test(table['Android system image']), table['Android system image']);
-check('UI-RN-29 UI-RN-35 the emulator CI image is an immutable reference: a digest, never a floating tag or latest', /^[a-z0-9./-]+@sha256:[0-9a-f]{64}$/.test(table['Emulator CI image']), table['Emulator CI image']);
+check('UI-RN-35 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>-<N>, never latest', new RegExp(`^v${table.Playwright.replace(/\./g, '\\.')}-[1-9][0-9]*$`).test(table['Layer image tag']), table['Layer image tag']);
+// the default of UI_RN_IMAGE in every fragment of the layer (TOOL-IMG-6)
+const RN_DEFAULT = `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:${table['Layer image tag']}`;
+// TOOL-IMG-4: the Dockerfile of the image repeats the table and holds neither Storybook nor react-native-web
+{
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '');
+  eq('TOOL-IMG-4 UI-RN-35 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
+  const pkgs = {};
+  for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
+  eq('TOOL-IMG-4 UI-RN-35 UI-RNA-20 the Dockerfile installs exactly Playwright, axe, ESLint, the TypeScript parser, TypeScript, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], eslint: table.ESLint, '@typescript-eslint/parser': table['TypeScript parser'], typescript: table.TypeScript, pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
+  check('TOOL-IMG-4 UI-RN-50 the Dockerfile holds no Storybook and no react-native-web', !/storybook|react-native-web/i.test(dockerfile));
+}
 check('UI-RN-35 no cell of the table is a range or latest', Object.values(table).every((v) => !/[\^~*<>]|latest|\|\|/.test(v)));
 check('UI-RN-35 the only place a version is stated is the table: the README names each version elsewhere only as an install command or the image', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => Object.values(table).some((cell) => cell.includes(v))));
 check('UI-RN-35 the install commands of the README repeat the table', readme.includes(`npm install --save-dev eslint@${table.ESLint} @typescript-eslint/parser@${table['TypeScript parser']} typescript@${table.TypeScript}`) && readme.includes(`Storybook ${table.Storybook}`) && readme.includes(`react-native-web ${table['react-native-web']}`) && readme.includes(`Playwright ${table.Playwright}`));
@@ -46,29 +55,25 @@ check('UI-RN-35 the install commands of the README repeat the table', readme.inc
   eq('UI-RN-28 the README lists four blocking checks', 4, named.length);
   check('UI-RN-9 UI-RN-23 the README says what the first pipeline needs: tokens.ts and .claude/ui-affected.json', /first pipeline is red until/.test(readme) && /ui-rn-tokens\.cjs build/.test(readme) && /\.claude\/ui-affected\.json/.test(readme));
   check('UI-RN-24 the README lists .storybook/ under globalBase', /globalBase[^\n]*\.storybook\//.test(readme));
-  check('UI-RN-30 the README says the emulator job skips without /dev/kvm and that there is no unaccelerated mode', /\/dev\/kvm/.test(readme) && /no unaccelerated mode/.test(readme));
-  check('UI-RN-33 the README records why Maestro and not Detox', /Why Maestro and not Detox/.test(readme));
-  // The facts do not claim a Maestro web mode, so nothing of the layer may name or use one.
-  const WEB_MODE = /web mode|maestro web|--platform[ =]web/i;
-  check('UI-RN-33 the layer does not depend on a Maestro web mode: no file of the layer names it', fs.readdirSync(LAYER, { recursive: true }).filter((f) => fs.statSync(path.join(LAYER, f)).isFile()).every((f) => !WEB_MODE.test(fs.readFileSync(path.join(LAYER, f), 'utf8'))));
 }
 
 // ---- UI-RN-28: the fragments -------------------------------------------------------------------------------
-eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-emulator.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-rn-tokens');
   eq('UI-RN-28 the tokens fragment defines the job and its defaults', '.ui-react-native-tokens-defaults ui-react-native-tokens', Object.keys(tokens).sort().join(' '));
   const job = tokens['ui-react-native-tokens'];
   eq('UI-RN-28 the job extends the defaults, then the project hook', '.ui-react-native-tokens-defaults .ui-react-native-tokens-project', job.extends.join(' '));
   eq('UI-RN-9 the job runs the check', 'node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs check', job.script.join(' && '));
-  eq('UI-RN-28 the image is Node of the recorded version (the build needs no other tool)', `node:${table.Node}-alpine`, tokens['.ui-react-native-tokens-defaults'].image);
+  eq('UI-RN-28 TOOL-IMG-4 the tokens image is the variable UI_RN_IMAGE', '$UI_RN_IMAGE', tokens['.ui-react-native-tokens-defaults'].image);
+  eq('UI-RN-27 TOOL-IMG-6 the tokens default image is the layer image with the tag of the table', RN_DEFAULT, tokens['.ui-react-native-tokens-defaults'].variables.UI_RN_IMAGE);
   const lint = fragment('ui-rn-lint');
   eq('UI-RN-28 the lint fragment defines the job and its defaults', '.ui-react-native-lint-defaults ui-react-native-lint', Object.keys(lint).sort().join(' '));
   const ljob = lint['ui-react-native-lint'];
   eq('UI-RN-28 the lint job extends the defaults, then the project hook', '.ui-react-native-lint-defaults .ui-react-native-lint-project', ljob.extends.join(' '));
-  eq('UI-RN-28 the lint job installs the recorded ESLint, TypeScript parser and TypeScript into its own workspace', `npm install --no-save --no-audit --no-fund eslint@${table.ESLint} @typescript-eslint/parser@${table['TypeScript parser']} typescript@${table.TypeScript}`, ljob.script[0]);
-  eq('UI-RN-10 the lint job runs the runner', 'node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs', ljob.script[1]);
-  eq('UI-RN-28 the lint image is Node of the recorded version', `node:${table.Node}-alpine`, lint['.ui-react-native-lint-defaults'].image);
+  eq('UI-RN-10 UI-RN-28 TOOL-IMG-1 the lint job installs nothing: it runs the runner only (ESLint, the parser and TypeScript are in the image)', 'node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs', ljob.script.join(' && '));
+  eq('UI-RN-28 TOOL-IMG-4 the lint image is the variable UI_RN_IMAGE', '$UI_RN_IMAGE', lint['.ui-react-native-lint-defaults'].image);
+  eq('UI-RN-27 TOOL-IMG-6 the lint default image is the layer image with the tag of the table', RN_DEFAULT, lint['.ui-react-native-lint-defaults'].variables.UI_RN_IMAGE);
   for (const [name, doc, j] of [['ui-react-native-tokens', tokens, job], ['ui-react-native-lint', lint, ljob]]) {
     eq(`UI-RN-28 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-RN-28 ${name} is interruptible`, true, j.interruptible);
@@ -115,16 +120,13 @@ function releaseRules(label, job) {
   releaseRules('UI-RN-26 the release react-native-web job', rel);
   eq('UI-RN-26 the release job takes the rules of the web layer\'s release job', JSON.stringify([BRANCH_RULE, TAG_RULE]), JSON.stringify(rel.rules.map((r) => r.if)));
   eq('UI-RN-27 both jobs take their image from the variable UI_RN_IMAGE', '$UI_RN_IMAGE', defaults.image);
-  eq('UI-RN-27 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_RN_IMAGE);
+  eq('UI-RN-27 TOOL-IMG-6 the default image is the layer image with the table\'s tag, no host literal', RN_DEFAULT, defaults.variables.UI_RN_IMAGE);
   check('UI-RN-27 the default image is not latest', !/latest/.test(defaults.variables.UI_RN_IMAGE));
   eq('UI-RN-25 the Storybook build command is a variable with the documented default', 'npx storybook build -o storybook-static', defaults.variables.UI_RN_STORYBOOK_BUILD);
   eq('UI-RN-25 UI-RN-26 both jobs publish the output directory whether the job passes or fails', 'always ui-rn-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
   check('UI-RN-27 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
-  const all = JSON.stringify(doc);
-  check('UI-RN-25 no emulator is involved in the screenshot jobs', !/emulator|kvm|avd|adb|maestro/i.test(all));
   const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'), 'utf8');
-  check('UI-RN-28 the job body installs the recorded Playwright, Storybook and react-native-web', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && body.includes(`STORYBOOK_VERSION=${table.Storybook}\n`) && body.includes(`REACT_NATIVE_WEB_VERSION=${table['react-native-web']}\n`));
-  check('UI-RN-25 the job body involves no emulator, device or Maestro', !/emulator|kvm|adb|maestro|avd/i.test(body.replace(/^#.*$/gm, '')));
+  check('UI-RN-52 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && !/STORYBOOK_VERSION|REACT_NATIVE_WEB_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
 }
 
 // ---- UI-RN-47: the one CI job with a real browser runs in the pinned Playwright image ---------------------------
@@ -133,48 +135,24 @@ function releaseRules(label, job) {
   const job = /^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci);
   check('UI-RN-47 the repository CI has the job tests-playwright', job !== null);
   const body = job ? job[1] : '';
-  check('UI-RN-47 it runs in the Playwright image of the README table', body.includes(`image: ${table['CI image']}\n`), body);
-  check('UI-RN-47 it installs the Playwright version of the README table into its workspace', body.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright}\n`) || body.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright} `));
+  check('UI-RN-47 TOOL-IMG-3 it runs on the web layer image of the registry, built on the Playwright image of the recorded version', /image: \$CI_REGISTRY_IMAGE\/agent-core-ui-web:v[0-9.]+-[1-9][0-9]*\n/.test(body), body);
+  check('UI-RN-47 TOOL-IMG-1 it installs nothing: Playwright and the axe packages are in the image', !/npm install|apk add|playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
   check('UI-RN-47 and makes a missing browser a failure, not a skip', /UI_RN_RENDERER_REQUIRE_BROWSER: "1"/.test(body));
   check('UI-RN-47 merge requests only, like the other test groups', /merge_request_event/.test(body));
-  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser and the render determinism across launches, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh',fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
+  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser, the render determinism across launches and the image wait for a root that appears during the first settle, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh\nsh tests/ui-browser-late-root.test.sh',fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
   check('UI-RN-47 no other test list runs it (it is CI-only in its own job)', ['core', 'coreutils', 'curl', 'alpine', 'maven'].every((g) => !fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', `${g}.list`), 'utf8').includes('ui-rn-renderer')));
   const real = fs.readFileSync(path.join(fx.repo, 'tests', 'lib', 'ui-rn-renderer-cases.cjs'), 'utf8').replace(/^\/\/.*$/gm, '');
   check('UI-RN-47 the renderer cases use no fake of Playwright', !/fake-playwright|fake-rn-renderer|fake-renderer/.test(real));
 }
 
-// ---- UI-RN-29, UI-RN-30, UI-RN-31, UI-RN-33: the emulator fragment -----------------------------------------------
-{
-  const doc = fragment('ui-rn-emulator');
-  eq('UI-RN-29 the emulator fragment defines one job and the defaults', '.ui-react-native-emulator-defaults ui-react-native-emulator-release', Object.keys(doc).sort().join(' '));
-  const job = doc['ui-react-native-emulator-release'];
-  const defaults = doc['.ui-react-native-emulator-defaults'];
-  eq('UI-RN-29 UI-RN-28 the job extends the defaults, then its own hook', '.ui-react-native-emulator-defaults .ui-react-native-emulator-release-project', job.extends.join(' '));
-  eq('UI-RN-29 the job is in the verify stage', 'verify', job.stage);
-  releaseRules('UI-RN-29 the emulator job', job);
-  eq('UI-RN-29 the emulator job has exactly the rules of ui-react-native-screenshots-release', JSON.stringify(fragment('ui-rn-screenshots')['ui-react-native-screenshots-release'].rules), JSON.stringify(job.rules));
-  eq('UI-RN-29 the job takes its image from the variable UI_RN_EMULATOR_IMAGE', '$UI_RN_EMULATOR_IMAGE', defaults.image);
-  eq('UI-RN-29 the default is the table\'s emulator image, exact tag', table['Emulator CI image'], defaults.variables.UI_RN_EMULATOR_IMAGE);
-  check('UI-RN-29 the default emulator image is not latest', !/latest/.test(defaults.variables.UI_RN_EMULATOR_IMAGE));
-  eq('UI-RN-29 the output directory is published whether the job passes or fails', 'always ui-rn-emulator/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
-  eq('UI-RN-29 the job runs the shared body, which is the only thing in its script (the device check comes first inside it)', 'sh .claude/stack/ui-react-native/tooling/ui-rn-emulator-job.sh', job.script.join(' && '));
-  check('UI-RN-29 the job sets no image of its own, so the hook can', !('image' in job));
-  check('UI-RN-30 the job is not allowed to fail: a skip is a green exit of the script, not a tolerated failure', !('allow_failure' in job));
-  check('UI-RN-31 the fragment has no unaccelerated mode', !/no-accel|accel off|accel auto|software/i.test(fs.readFileSync(path.join(LAYER, 'ci', 'ui-rn-emulator.yml'), 'utf8').replace(/^#.*$/gm, '')));
-  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-emulator-job.sh'), 'utf8');
-  check('UI-RN-33 UI-RN-35 the job body installs the recorded Maestro and system image', body.includes(`MAESTRO_VERSION=${table.Maestro}\n`) && body.includes(`SYSTEM_IMAGE='${table['Android system image']}'\n`));
-  check('UI-RN-35 the job body checks the recorded emulator and platform-tools versions of the table', body.includes(`EMULATOR_VERSION=${table['Android emulator']}\n`) && body.includes(`PLATFORM_TOOLS_VERSION=${table['Android platform-tools']}\n`) && /version mismatch: installed \$\{have:-none\}, recorded \$want/.test(body));
-  const stubbed =fs.readFileSync(path.join(LAYER, 'ci', 'ui-rn-emulator.yml'), 'utf8');
-  check('UI-RN-29 the emulator hook name follows .<job>-project', stubbed.includes('.ui-react-native-emulator-release-project'));
-}
-// UI-RN-29, UI-RN-26: of the layer's jobs only the release ones and the emulator job have a release rule; the others
+// UI-RN-26: of the layer's jobs only the release ones have a release rule; the others
 // are the per-merge-request job and the two checks that run everywhere.
 {
   const jobs = {};
   for (const f of fs.readdirSync(path.join(LAYER, 'ci'))) Object.assign(jobs, fragment(f.replace(/\.yml$/, '')));
   const names = Object.keys(jobs).filter((n) => !n.startsWith('.')).sort();
-  eq('UI-RN-28 UI-RNA-6 the layer defines exactly seven jobs', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
-  eq('UI-RN-29 UI-RN-26 only the three release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-emulator-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
+  eq('UI-RN-28 UI-RNA-6 the layer defines exactly six jobs', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
+  eq('UI-RN-26 only the two release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
   eq('UI-RN-25 only the screenshot, the accessibility, the tokens and the lint job run on a merge request', 'ui-react-native-a11y ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
   check('UI-RN-28 every job of the layer extends its own .<job>-project hook last', names.every((n) => jobs[n].extends[jobs[n].extends.length - 1] === `.${n}-project`));
   check('UI-RN-28 every job namespaced ui-react-native- (VEN-SEAM-9, the layer basename)', names.every((n) => n.startsWith('ui-react-native-')));
@@ -193,6 +171,9 @@ function stubs(dir) {
 function jobProject() {
   const root = fx.project({ layer: true });
   fx.storybook(root, {});
+  // The consumer's own Storybook and react-native-web, as the lockfile install provides them (UI-RN-50).
+  put(root, 'node_modules/storybook/package.json', '{}');
+  put(root, 'node_modules/react-native-web/package.json', '{}');
   // The jobs never pass --renderer (UI-RN-34): the browser-free run replaces the fixture's own copy of the default
   // renderer module instead.
   put(root, '.claude/stack/ui-react-native/tooling/ui-rn-renderer.cjs', `module.exports = require(${JSON.stringify(FAKE)});\n`);
@@ -220,14 +201,13 @@ function job(root, mode, env) {
       UI_RN_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // The preflight (UI-RN-52) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host
       // running this test must not leak in.
-      UI_RN_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
+      UI_RN_IMAGE: RN_DEFAULT, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
 }
 const SAMPLES_LINE = 'ui-rn-samples: wrote .ui-rn-samples/samples.stories.tsx (4 samples)';
 const NPM_CI = 'npm ci --no-audit --no-fund';
-const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.Playwright} storybook@${table.Storybook} react-native-web@${table['react-native-web']}`;
 {
   const { root } = jobProject();
   put(root, 'README.md', 'changed\n');
@@ -247,7 +227,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const r = job(root, 'mr');
   eq('UI-RN-25 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-RN-25 select printed the element and compare reported it', `DS-CARD\n${SAMPLES_LINE}\nMISSING-BASELINE DS-CARD default`, r.stdout.trim());
-  eq('UI-RN-25 the job installed the recorded tools, then built Storybook with the variable\'s command', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
+  eq('UI-RN-25 the job ran the lockfile install and nothing else, then built Storybook with the variable\'s command', `${NPM_CI}\nbuilt`, r.calls);
   check('UI-RN-25 the sample stories were written before the build', fs.existsSync(path.join(root, '.ui-rn-samples/samples.stories.tsx')));
   const files = [];
   const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else files.push(p); } };
@@ -276,7 +256,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-RN-26 the full mode needs no merge request target', 1, job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
   check('UI-RN-26 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
   check('UI-RN-26 only the full mode passes --release to compare, never an environment variable', (() => { const b = fs.readFileSync(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh'), 'utf8'); const full = b.split('full)')[1].split(';;')[0]; const mr = b.split('\n  mr)')[1].split(';;')[0]; return full.includes('compare_args="--release"') && !mr.includes('--release') && !/\$\{?[A-Z_]*RELEASE/.test(b.replace(/^#.*$/gm, '')); })());
-  check('UI-RN-48 UI-RN-50 the job of a project with a lock file installs its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`${NPM_CI}\n${INSTALL}`));
+  check('UI-RN-48 UI-RN-50 the job of a project with a lock file installs its own dependencies (npm ci) and adds nothing on top', job(root, 'full').calls.startsWith(NPM_CI) && !/npm install/.test(job(root, 'full').calls));
   // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));
   put(root, 'package.json', '{}');
@@ -345,7 +325,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
     eq(`UI-RN-53 the unreadable image '${bad}' writes the unreadable-tag line`, UNREADABLE(bad), r.stderr.trim());
   }
   // CI_JOB_IMAGE wins; UI_RN_IMAGE is the fallback only when it is not set.
-  eq('UI-RN-52 UI-RN-53 CI_JOB_IMAGE is read before UI_RN_IMAGE, and the line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: other, UI_RN_IMAGE: table['CI image'] }).stderr.trim());
+  eq('UI-RN-52 UI-RN-53 CI_JOB_IMAGE is read before UI_RN_IMAGE, and the line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: other, UI_RN_IMAGE: RN_DEFAULT }).stderr.trim());
   eq('UI-RN-53 the unreadable-tag line names CI_JOB_IMAGE when it was read', UNREADABLE('x/playwright:latest', 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: 'x/playwright:latest' }).stderr.trim());
   eq('UI-RN-52 with CI_JOB_IMAGE unset the preflight falls back to UI_RN_IMAGE', MISMATCH(other, '1.0.0'), pre({ CI_JOB_IMAGE: '', UI_RN_IMAGE: other }).stderr.trim());
   // Every mode that runs the compare (mr, full, push) runs it first: nothing is fetched, selected, installed or built after a refusal.
@@ -384,16 +364,24 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
 
 // ---- UI-RN-48, UI-RN-49, UI-RN-50: the install step alone, with stand-ins for npm, pnpm and yarn ----------------------
 const JOB = path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh');
-const RN_WEB = `react-native-web@${table['react-native-web']}`;
 installCases({
   check, eq, tmp, put, table, body: fs.readFileSync(JOB, 'utf8'), script: JOB, label: 'ui-rn-screenshots', envVar: 'UI_RN_INSTALL',
-  facts: { lock: 'UI-RN-48', override: 'UI-RN-49', pinned: 'UI-RN-50', overrideTools: 'UI-RN-51', table: 'UI-RN-35' },
-  packages: [`playwright@${table.Playwright}`, `storybook@${table.Storybook}`, RN_WEB],
+  facts: { lock: 'UI-RN-48', override: 'UI-RN-49', pinned: 'UI-RN-50', table: 'UI-RN-35' },
 });
-check('UI-RN-50 the pinned package list includes react-native-web at the table version', fs.readFileSync(JOB, 'utf8').includes('"react-native-web@$REACT_NATIVE_WEB_VERSION"') && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(table['react-native-web']));
+check('UI-RN-50 the table keeps react-native-web as a tested version, exact', /^[0-9]+\.[0-9]+\.[0-9]+$/.test(table['react-native-web']));
+// ---- UI-RN-50: a tree without Storybook or without react-native-web is exit 2 before the build, naming the package
+for (const missing of ['storybook', 'react-native-web']) {
+  const { root } = jobProject();
+  fs.rmSync(path.join(root, 'node_modules', missing), { recursive: true });
+  const r = job(root, 'full');
+  eq(`UI-RN-50 a tree without ${missing} is exit 2`, 2, r.status);
+  eq(`UI-RN-50 the refusal is one line on standard error naming ${missing} and saying to add it to the dependencies`, `ui-rn-screenshots: the package ${missing} is missing from the installed dependencies; add it to the project's dependencies (the image carries no ${missing})`, r.stderr.trim());
+  eq(`UI-RN-50 without ${missing} the job ran the lockfile install only: no add, no sample stories, no build`, NPM_CI, r.calls);
+  eq(`UI-RN-50 without ${missing} no sample stories are written`, false, fs.existsSync(path.join(root, '.ui-rn-samples')));
+  eq(`UI-RN-50 the require mode refuses the same way (exit)`, 2, cp.spawnSync('sh', ['.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh', 'require'], { cwd: root, encoding: 'utf8' }).status);
+}
 check('UI-RN-49 the README documents UI_RN_INSTALL as independent of UI_WEB_INSTALL', /UI_RN_INSTALL/.test(readme) && /replaces the whole install command/.test(readme) && /independent of `UI_WEB_INSTALL`/.test(readme));
 check('UI-RN-49 the fragment header names UI_RN_INSTALL', /UI_RN_INSTALL/.test(read('ci/ui-rn-screenshots.yml')));
-check('UI-RN-48 the emulator job installs none of the consumer\'s dependencies: no lockfile, no pnpm, no yarn, no npm ci', !/pnpm|yarn|npm (?:ci|install)|package-lock/.test(fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-emulator-job.sh'), 'utf8').replace(/^\s*#.*$/gm, '')));
 
 // ---- UI-RN-15, UI-RN-17: the Storybook templates ---------------------------------------------------------------
 {
@@ -439,5 +427,5 @@ let finished = false;
 function finishAll() {
   if (finished) return;
   finished = true;
-  setImmediate(() => finish('the fragments parse and carry the versions of the README table, the screenshot job body ends green before any install on an empty selection and installs, writes the sample stories, builds and compares the selected set otherwise, the release job runs the full react-native-web set on the release branch and tag only, the emulator job has the same rules and no unaccelerated mode, every job has its own project hook, and the Storybook templates alias react-native to react-native-web and load the pseudo-locale from stack/ui'));
+  setImmediate(() => finish('the fragments parse and carry the versions of the README table, the screenshot job body ends green before any install on an empty selection and installs, writes the sample stories, builds and compares the selected set otherwise, the release job runs the full react-native-web set on the release branch and tag only, every job has its own project hook, and the Storybook templates alias react-native to react-native-web and load the pseudo-locale from stack/ui'));
 }

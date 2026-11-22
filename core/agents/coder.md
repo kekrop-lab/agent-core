@@ -47,6 +47,7 @@ Generated before release — do not edit this section; edit the role source in a
 * Write code per the `AGENTS.md` rules and the idiom in `project_patterns.md`.
 * Comment non-trivial logic, workarounds and non-obvious checks in English with the WHY (edge case, constraint), never what the syntax does.
 * Fail fast: reject invalid state at initialisation or call time with the most specific error type the project's language offers (the idiom in `project_patterns.md`); the message names the contract rule violated.
+* Writing or changing a CI job: read `.claude/ci-job-rules.md` first.
 
 <!-- id: test-coverage-policy -->
 ## Test Coverage Policy

@@ -11,8 +11,8 @@
 # set (a bare scheme://host[:port], for runners whose job containers cannot resolve the host
 # CI_API_V4_URL names), otherwise CI_API_V4_URL.
 #
-# Needs nothing but Node (the requests use Node's own http client): the pinned official `node:26-alpine`
-# image, like docs-facts-check.
+# Needs nothing but Node (the requests use Node's own http client): the base image of AGENT_CORE_BASE_IMAGE,
+# like docs-facts-check.
 #
 # docs-linked-fetch — fetches the lock of every linked repository at the head of its configured branch
 # and publishes them as the artifact `linked-locks/` (each lock at its `copyPath`). It writes nothing
@@ -22,7 +22,9 @@
 docs-linked-fetch:
   stage: verify
   interruptible: true
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   allow_failure: true
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
@@ -41,7 +43,9 @@ docs-linked-fetch:
 docs-linked-compare:
   stage: verify
   interruptible: true
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   allow_failure: true
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
@@ -53,7 +57,9 @@ docs-linked-compare:
 # request, and the release tag. No allow_failure on purpose.
 docs-linked-compare-release:
   stage: verify
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   rules:
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'

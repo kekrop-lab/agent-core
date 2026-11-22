@@ -1,10 +1,11 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the pinned node image of the seven node-only layer CI jobs (Task #979; fact VEN-SYNC-6):
+# Oracle for the base image of the seven node-only layer CI jobs (fact VEN-SYNC-6):
 # docs-facts-check, docs-linked-fetch, docs-linked-compare, docs-linked-compare-release,
-# ui-linkage-check, ui-locale-check and requirements-change-gate. Each must declare a literal
-# `image:`, all seven the SAME one, and none may install nodejs at runtime. A fragment that pins a
-# different image than the others, drops a job or reintroduces `apk add ... nodejs` turns this red.
+# ui-linkage-check, ui-locale-check and requirements-change-gate. Each must run on
+# `image: $AGENT_CORE_BASE_IMAGE`, all seven with the SAME default value of that variable in the job's own
+# `variables:`, and none may run an `apk add`. A fragment that names another image than the others, drops a
+# job or reintroduces an `apk add` turns this red.
 #
 # Lives at the repository ROOT, outside every vendored layer, and reads the WORKING-TREE fragments
 # (LAYER_CI_ROOT overrides the tree root, used to prove the check fails on a deliberately changed
@@ -15,7 +16,7 @@
 # Exit: 0 and a single OK line on a clean run; every failed case is listed and the exit is non-zero.
 #
 # Docs facts (docs/vendoring) checked here:
-#   VEN-SYNC-6 - the seven node-only layer jobs run on one pinned node image and install no nodejs
+#   VEN-SYNC-6 - the seven node-only layer jobs run on the base image and install nothing
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -60,10 +61,13 @@ for entry in $JOBS; do
   if [ -z "$block" ]; then fail "$job" "job not found in $file"; continue; fi
   image="$(printf '%s\n' "$block" | sed -n 's/^  image:[[:space:]]*//p')"
   if [ -z "$image" ]; then fail "$job" "no job-level literal image: in $file"; continue; fi
-  [ -n "$REF" ] || REF="$image"
-  [ "$image" = "$REF" ] || fail "$job" "pins image [$image], the other node-only layer jobs pin [$REF]"
+  [ "$image" = '$AGENT_CORE_BASE_IMAGE' ] || fail "$job" "image is [$image], not the variable \$AGENT_CORE_BASE_IMAGE"
+  default="$(printf '%s\n' "$block" | sed -n 's/^    AGENT_CORE_BASE_IMAGE:[[:space:]]*//p')"
+  if [ -z "$default" ]; then fail "$job" "no default of AGENT_CORE_BASE_IMAGE in the job's variables:"; continue; fi
+  [ -n "$REF" ] || REF="$default"
+  [ "$default" = "$REF" ] || fail "$job" "default image [$default], the other node-only layer jobs use [$REF]"
   # grep -q on a here-string-free pipe is safe here: set -e only, no pipefail
-  if printf '%s\n' "$block" | grep -qE 'apk add.*nodejs'; then fail "$job" "installs nodejs at runtime"; fi
+  if printf '%s\n' "$block" | grep -q 'apk add'; then fail "$job" "runs an apk add at run time"; fi
 done
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
@@ -71,4 +75,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT failed of $CASES jobs" >&2
   exit 1
 fi
-echo "OK: layer-ci-node-image - $CASES jobs, the seven node-only layer jobs pin one image [$REF] and install no nodejs"
+echo "OK: layer-ci-node-image - $CASES jobs, the seven node-only layer jobs run on the base image [$REF] and run no apk add"

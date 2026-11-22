@@ -2059,6 +2059,19 @@ const ARCHITECT_ONLY_TOOLS = [
   // ROLE_TOOL_MATRIX entry names it, and it is absent from READ_TOOLS (it
   // is a write).
   'project_settings_set',
+  // #1114's registry/job-token/cleanup-policy tools: project-level
+  // Container Registry access, the CI/CD job token inbound allowlist and the
+  // registry cleanup policy are shared project state, the same authority as
+  // project_settings_get/set above. No non-Architect role's ROLE_TOOL_MATRIX
+  // entry names any of them, and none is in READ_TOOLS (the three reads are
+  // Architect-only on purpose, like project_settings_get).
+  'container_registry_get',
+  'container_registry_set',
+  'job_token_allowlist_list',
+  'job_token_allowlist_add',
+  'job_token_allowlist_remove',
+  'registry_cleanup_policy_get',
+  'registry_cleanup_policy_set',
   // #592's item_unschedule: the one coupled route out of a milestone
   // (clearing milestone_id AND, for an Issue leaving issue::planned,
   // de-planning its classifier back to issue::backlog, in one request) —

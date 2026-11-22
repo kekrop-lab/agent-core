@@ -21,6 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { cmp, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
 // The token sources (UI-WEB-5) are read by the part shared with stack/ui-react-native.
 const { collect } = require('../../ui/tooling/ui-tokens-source.cjs');
@@ -79,11 +80,37 @@ function styleDictionaryConfig(root, files, baseTransforms) {
   };
 }
 
+// Style Dictionary is an ES module package. A bare `import()` finds it in the project's own node_modules; the layer image
+// carries it in the global directory named by NODE_PATH, which an ES module import never searches (only require does).
+// So when the import cannot find the package, the directories of NODE_PATH are looked at by hand, and the module is
+// imported by the file URL of the entry its package.json names. Any other failure of the import is kept as it is.
+async function loadStyleDictionary() {
+  try {
+    return (await import('style-dictionary')).default;
+  } catch (first) {
+    if (first.code !== 'ERR_MODULE_NOT_FOUND') throw first;
+    for (const dir of (process.env.NODE_PATH || '').split(path.delimiter).filter((d) => d !== '')) {
+      const pkgDir = path.join(dir, 'style-dictionary');
+      let pkg;
+      try {
+        pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+      } catch (_) {
+        continue;
+      }
+      const exp = pkg.exports && typeof pkg.exports === 'object' && !Array.isArray(pkg.exports) && '.' in pkg.exports ? pkg.exports['.'] : pkg.exports;
+      const entry = typeof exp === 'string' ? exp : (exp && (exp.import || exp.default)) || pkg.main;
+      if (typeof entry !== 'string') continue;
+      return (await import(pathToFileURL(path.join(pkgDir, entry)).href)).default;
+    }
+    throw first;
+  }
+}
+
 // Builds the set and returns the bytes of tokens.css.
 async function render(root, files) {
   let StyleDictionary;
   try {
-    StyleDictionary = (await import('style-dictionary')).default;
+    StyleDictionary = await loadStyleDictionary();
   } catch (e) {
     throw new FailError(`style-dictionary cannot be loaded (${e.code || e.message}); install the version of the table in .claude/stack/ui-web/README.md, e.g. npm install --no-save style-dictionary@<version>`);
   }

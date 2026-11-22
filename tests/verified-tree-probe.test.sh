@@ -501,7 +501,12 @@ assert_eq "qodana/skip-first" "$first_script" "1"
 assert_eq "qodana/no-needs" "$(printf '%s\n' "$qod_job" | grep -c '^  needs:')" "0"
 assert_eq "qodana/no-dependencies" "$(printf '%s\n' "$qod_job" | grep -c '^  dependencies:')" "0"
 # this repository's own test-group jobs gain no needs: either
-assert_eq "ci/no-needs" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")" "0"
+# The one exception is ordering after the image build: the `.pre` jobs that run on a built image (the probe on
+# agent-core-own-curl, test-selection on agent-core-ci) name that image's build job with `optional: true`. No other
+# needs: exists, and no test-group job has one.
+assert_eq "ci/no-needs" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")" "$(grep -c '^    - job: build-image-[a-z-]*$' "$REPO_ROOT/.gitlab-ci.yml")"
+assert_eq "ci/needs-only-optional-build" "$(grep -A2 '^  needs:' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^      optional: true$')" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")"
+assert_eq "ci/test-groups-no-needs" "$(sed -n '/^tests-[a-z-]*:/,/^[a-z]/p' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^  needs:')" "0"
 # the probe's default list names java-qodana (VEN-VTP-8: only named jobs are ever skipped)
 assert_contains "frag/list" "$(cat "$FRAG")" 'VERIFIED_TREE_JOBS: "java-qodana"'
 # the three qodana rules cases are unchanged (VEN-VTP-6/7): branch push, release MR, tag

@@ -71,8 +71,12 @@ cache on the very first run):
   has no terminal to answer one, so without this flag a job would hang rather than fail loudly.
 * **`--no-transfer-progress`** — suppresses Maven's per-chunk download progress lines, which otherwise
   turn a CI log into mostly noise with no diagnostic value once dependencies are already cached.
-* **A `~/.m2`-equivalent dependency cache**, keyed per branch (`java-verify-$CI_COMMIT_REF_SLUG`) so a
-  second pipeline run on the same branch does not re-download the whole dependency tree. This is a
+* **A `~/.m2`-equivalent dependency cache**, one per project under the fixed key `java-verify`, so a
+  new branch restores what the default branch uploaded instead of re-downloading the whole dependency
+  tree. Only pipelines of the default branch upload it (`pull-push`); every other pipeline (branch,
+  merge request, tag) only restores it (`pull`). The header of `stack/java/ci/java-verify.yml`
+  ("Maven repository cache") and the facts VEN-STK-21..24 state the scheme, including the
+  recommendation to turn off the GitLab setting "Use separate caches for protected branches". This is a
   job default, not a fixed value — see `stack/java/build-gates.md#ci-job-stack-java-ci`'s section for exactly which
   parts of the job are consumer-overridable CI/CD variables, and the note on how that override
   direction was verified live rather than assumed.

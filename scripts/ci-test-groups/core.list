@@ -134,7 +134,6 @@ sh tests/ui-rn-tokens.test.sh
 sh tests/ui-rn-lint.test.sh
 sh tests/ui-rn-screenshots.test.sh
 sh tests/ui-rn-ci.test.sh
-sh tests/ui-rn-emulator.test.sh
 sh tests/ui-rn-locale.test.sh
 sh tests/ui-translator-guard.test.sh
 sh tests/ci-select-tests.test.sh
@@ -149,4 +148,11 @@ sh tests/ui-index-routing.test.sh
 bash tests/case-guard.test.sh
 bash tests/inline-harness-guard.test.sh
 sh tests/ci-workflow-rules-block.test.sh
+sh tests/ci-job-rules.test.sh
 sh tests/ci-fragments-script-strings.test.sh
+sh tests/ci-job-scripts-parse-bash.test.sh
+sh tests/container-layer.test.sh
+sh tests/java-verify-cache.test.sh
+sh tests/ui-deps-cache.test.sh
+sh tests/ci-tool-images.test.sh
+sh tests/check-image-tags.test.sh

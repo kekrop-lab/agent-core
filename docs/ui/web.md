@@ -207,17 +207,17 @@ It writes nothing inside the `baselines` directory (exit 2), because a baseline 
 - **kind:** req
 - **depends:** UI-WEB-20, UI-ANG-40
 
-The README table lists Node, Style Dictionary, stylelint, Storybook, Playwright, `@axe-core/playwright`, axe-core, pnpm, Yarn and the CI image tag, each with one exact version, never a range or `latest`. They are the current stable releases at the time the layer is written, and the table is the only place a version is stated: the CI fragments and the install commands read or repeat it from there.
-Playwright and its browser build are paired: the CI image carries the browser build of the recorded Playwright version. The screenshot jobs check that pairing before any work, and the table lists the tested versions.
+The README table lists Node, Style Dictionary, stylelint, Storybook (the version the layer's templates were tested with; no CI job installs it, because it is the consumer's dependency), Playwright, `@axe-core/playwright`, axe-core, pnpm, Yarn and the tag of the layer image, each with one exact version, never a range or `latest`. They are the current stable releases at the time the layer is written, and the table is the only place a version is stated: the CI fragments and the Dockerfile of the layer image read or repeat it from there.
+Playwright and its browser build are paired: the layer image carries the browser build of the recorded Playwright version. The screenshot jobs check that pairing before any work, and the table lists the tested versions.
 With `stack/angular` selected, its table lists `@storybook/angular` at the version of the Storybook row (UI-ANG-40).
 
-### UI-WEB-23 — The CI jobs follow the fragment rules and install the recorded tool versions themselves
+### UI-WEB-23 — The CI jobs follow the fragment rules and run on the layer image that carries the recorded tool versions
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-59, UI-WEB-67
+- **depends:** UI-WEB-22, UI-WEB-49, VEN-SEAM-9, VEN-SEAM-10, UI-WEB-59, UI-WEB-67, TOOL-IMG-3, TOOL-IMG-6
 
 The fragments are `ui-web-tokens.yml` (job `ui-web-tokens`), `ui-web-stylelint.yml` (job `ui-web-stylelint`), `ui-web-icons.yml` (job `ui-web-icons`, UI-WEB-59) and `ui-web-screenshots.yml` with the per-merge-request and release screenshot jobs, and `ui-web-a11y.yml` with the jobs `ui-web-a11y` and `ui-web-a11y-release`, under `.claude/stack/ui-web/ci/`. Each job extends the hook `.<job>-project`.
-A job installs the exact versions of UI-WEB-22 into its own workspace, so a consumer's `package.json` need not list them for CI. `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons` are blocking and carry the input filter of UI-WEB-67.
-Each job that runs Playwright begins with the version preflight of UI-WEB-49; the three jobs that do not run it, `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons`, run on a Node image and need none.
+Every job runs on the image of `UI_WEB_IMAGE` (TOOL-IMG-3, TOOL-IMG-6), which carries the tools of UI-WEB-22 other than Storybook at their exact versions, so a job installs no tool and a consumer's `package.json` need not list them for CI. `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons` are blocking and carry the input filter of UI-WEB-67.
+Each job that runs Playwright begins with the version preflight of UI-WEB-49; the three jobs that do not run it, `ui-web-tokens`, `ui-web-stylelint` and `ui-web-icons`, start no browser and need none.
 
 ### UI-WEB-24 — The i18n checks of a web project are those of `stack/ui`
 - **kind:** info
@@ -294,7 +294,7 @@ Nobody edits a copy by hand: a change is made in the stylesheet or the icon file
 
 The fragment is `.claude/stack/ui-web/ci/ui-web-icons.yml` with the job `ui-web-icons`, which extends the hook `.ui-web-icons-project`, runs `ui-web-icons.cjs check` and is blocking.
 Its `rules:` carry the input filter of CI-FP-1 on merge-request-event pipelines, with the style layer and the icon files among its inputs, and no filter on any other pipeline it runs on (CI-FP-3).
-It runs on a Node image and installs no browser, so it needs no version preflight (UI-WEB-23).
+It runs on the layer image but starts no browser, so it needs no version preflight (UI-WEB-23).
 
 ### UI-WEB-67 — The five heavy jobs of the layer run on a merge request pipeline only when the merge request changes one of their inputs
 - **kind:** req

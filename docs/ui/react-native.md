@@ -2,7 +2,7 @@
 - **kind:** info
 - **depends:** UI-LAY-1, UI-RNA-1
 
-It sits on top of `stack/ui` and adds only what depends on React Native: `*.styles.ts` objects as the style layer, design tokens as TypeScript constants, a lint that limits what a style file imports and holds, Storybook through react-native-web for the coder palette, pixel screenshot checks, a blocking accessibility gate over the react-native-web rendering (UI-RNA-1), an Android emulator leg on the release checkpoint, and the platform rules the Designer follows.
+It sits on top of `stack/ui` and adds only what depends on React Native: `*.styles.ts` objects as the style layer, design tokens as TypeScript constants, a lint that limits what a style file imports and holds, Storybook through react-native-web for the coder palette, pixel screenshot checks, a blocking accessibility gate over the react-native-web rendering (UI-RNA-1), and the platform rules the Designer follows.
 Everything stack-neutral (the palette format, the linkage, the affected-component selection, the mockup tools, the locale check) stays in `stack/ui` and is used as it is.
 
 ### UI-RN-2 — The layer requires `stack/ui` through its manifest
@@ -12,11 +12,11 @@ Everything stack-neutral (the palette format, the linkage, the affected-componen
 `stack/ui-react-native/layer.json` has the top-level key `requires` with the single entry `stack/ui`. Selecting `stack/ui-react-native` therefore selects `stack/ui`, announced on one line, and a selection that keeps `stack/ui-react-native` and drops `stack/ui` is refused.
 The layer ships no role, so its manifest has no `roles` key.
 
-### UI-RN-3 — The config is `.claude/ui-react-native.json` with nine optional keys
+### UI-RN-3 — The config is `.claude/ui-react-native.json` with seven optional keys
 - **kind:** req
 - **depends:** UI-RN-1, UI-RNA-15, UI-WEB-3
 
-`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `baselines` is the directory of the screenshot baselines (default `design/screenshots`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `e2e` is the directory of the end-to-end flows (default `e2e`); `tolerance` is a number from 0 to 1, the share of pixels of an emulator capture that may differ from its emulator baseline (default `0.02`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3.
+`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `baselines` is the directory of the screenshot baselines (default `design/screenshots`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3.
 Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type, shape or range is a usage error: exit 2 with one message naming the key.
 
 ### UI-RN-4 — The style layer is `*.styles.ts` files of plain style objects that the Designer owns

@@ -1,9 +1,9 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the CI job templates of stack/ui-react-native and the Storybook templates (agent-core Task #932; facts
-# UI-RN-15, UI-RN-17, UI-RN-22, UI-RN-25..29, UI-RN-33, UI-RN-35): the four fragments are PARSED (a small YAML reader
+# UI-RN-15, UI-RN-17, UI-RN-22, UI-RN-25, UI-RN-26, UI-RN-28, UI-RN-35): the layer's fragments are PARSED (a small YAML reader
 # in tests/lib/mini-yaml.cjs, no package needed) and checked rule by rule: stage, hooks, image, rules of the
-# per-merge-request job, the react-native-web release job and the emulator job (release branch and tag only, never a
+# per-merge-request job, the react-native-web release job (release branch and tag only, never a
 # merge request), artifacts, blocking jobs without a rules filter; the exact versions of the README table are held equal
 # to every fragment, the job bodies and the install commands. The body of the two screenshot jobs
 # (tooling/ui-rn-screenshots-job.sh) is RUN in a fixture git repository with an origin and stand-ins for npm and npx:

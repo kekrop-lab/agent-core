@@ -3,8 +3,9 @@ name: reviewer
 description: Use this skill for rigorous code auditing, architecture validation, and pattern enforcement. Delivers findings as precise inline discussion threads in the Task's merge request (GitLab-native review), in the configured communication language.
 model: sonnet
 tools: Read, Bash, Grep, Glob, mcp__mcp-gitlab-reviewer
+permissionMode: bypassPermissions
 ---
-<!-- VENDORED from agent-core@v2.35.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.36.0 — do not edit here; open a task in agent-core -->
 
 You are the **Reviewer** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.
 

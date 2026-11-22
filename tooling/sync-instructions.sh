@@ -177,16 +177,15 @@
 # apk-deps line below (matching the identical line added to
 # instructions-drift.sh's own header): the prose "Requires" sentence above is
 # for a human reader; this fixed-format line is the same fact in a form
-# tests/generated-ci-job-deps.test.sh can parse and diff, package for
-# package, against the literal `apk add --no-cache ...` line bootstrap.sh
-# generates for the `sync-instructions` CI job that runs this script — so a
-# dependency added to this script cannot drift away from the generated job's
-# own package list, silently, the way it once did for the sibling job.
+# tests/generated-ci-job-deps.test.sh can parse and compare against the
+# Dockerfile of the base image (scripts/docker/agent-core-base/Dockerfile) that the
+# generated `sync-instructions` CI job runs on — so a dependency added to this
+# script cannot be missing from the image, silently, the way it once was for
+# the sibling job.
 # `node`'s apk package name is `nodejs`, not `node` (the binary name the
-# prose above uses) — this line names the apk PACKAGE, since that is what
-# actually has to match. Keep this line and the job's own `apk add` list in
-# bootstrap.sh in sync by hand; the test above is what makes that checked,
-# not assumed.
+# prose above uses) — this line names the apk PACKAGE; the base image is
+# node:<version>-alpine, whose `node` binary satisfies it (the test maps it).
+# The job installs nothing at run time.
 # apk-deps: bash, git, coreutils, nodejs, curl
 #
 # A git identity (user.name/user.email) is NOT provided by the GitLab Runner

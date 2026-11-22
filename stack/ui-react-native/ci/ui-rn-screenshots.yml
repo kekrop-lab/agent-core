@@ -1,19 +1,20 @@
 # ui-react-native-screenshots / ui-react-native-screenshots-release — this layer's pixel screenshot checks through react-native-web
 # (facts UI-RN-18..23, UI-RN-25..27). Both jobs run the one script
 # .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh, which
-#   0. checks first that the Playwright version in the tag of the image (CI_JOB_IMAGE, else UI_RN_IMAGE) equals the one it
-#      installs, and fails with exit 2 and one line when it differs or the tag cannot be read (UI-RN-52, UI-RN-53);
+#   0. checks first that the Playwright version in the tag of the image (CI_JOB_IMAGE, else UI_RN_IMAGE) equals the pinned
+#      one of the table, and fails with exit 2 and one line when it differs or the tag cannot be read (UI-RN-52, UI-RN-53);
 #   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
 #      element)": no Storybook build, no browser;
 #   2. otherwise installs the consumer's dependencies with the tool of its one lockfile (package-lock.json,
 #      pnpm-lock.yaml or yarn.lock; two or none is exit 2) or with the whole command of UI_RN_INSTALL when
-#      set, then the Playwright, Storybook and react-native-web versions of the table in
-#      .claude/stack/ui-react-native/README.md with the same tool, writes the sample stories, builds Storybook
+#      set, and nothing else (the Playwright version of the table in
+#      .claude/stack/ui-react-native/README.md is in the job image; Storybook and react-native-web are the consumer's own
+#      dependencies, and a tree without one is exit 2 before the build, UI-RN-50), writes the sample stories, builds Storybook
 #      with the command of UI_RN_STORYBOOK_BUILD, and runs `compare`.
 # Both publish the output directory (ui-react-native-screenshots/) as an artifact whether the job passes or fails: it holds
 # the proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
 # or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
-# nothing pushes them. No emulator is involved in these jobs.
+# nothing pushes them.
 #
 # - ui-react-native-screenshots: a merge-request pipeline that changes one of the inputs listed below (facts
 #   CI-FP-1..4, UI-RN-25); covers the elements of the components ui-affected.cjs selects plus the elements whose own
@@ -23,7 +24,7 @@
 #   because the input list omitted a path the job reads (CI-FP-7). No report-only mode: when the job runs it blocks.
 # - ui-react-native-screenshots-release: the full react-native-web set on a push to the release branch
 #   (chore/release-vX.Y.Z) and on the release tag (vX.Y.Z); never on a merge request or a task branch, never with an
-#   input filter, and independent of the emulator job (ci/ui-rn-emulator.yml), which may be skipped. Not interruptible.
+#   input filter. Not interruptible.
 #
 # The input list of ui-react-native-screenshots is the machinery that decides the verdict (this fragment, the layer under
 # .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files,
@@ -47,22 +48,67 @@
 # `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
 # hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
-# One image for both: UI_RN_IMAGE, whose default is the official Playwright image of the version in the table,
-# with an exact tag. A baseline is valid only for the image that rendered it, so a consumer that changes
-# UI_RN_IMAGE sets it in BOTH hooks (`.ui-react-native-screenshots-project` and `.ui-react-native-screenshots-release-project`), and
-# the baselines are then stale until the Designer commits the proposed ones. The image must carry git and Node.
-# The versions below repeat the table and tests/ui-rn-ci.test.sh keeps them equal. Extends order: defaults
+# One image for both: UI_RN_IMAGE, whose default is the layer image agent-core-ui-react-native of agent-core's registry,
+# built on the official Playwright image of the version in the table, with an exact tag. A baseline is valid only for
+# the image that rendered it, so a consumer that changes UI_RN_IMAGE sets it in BOTH hooks
+# (`.ui-react-native-screenshots-project` and `.ui-react-native-screenshots-release-project`), and the baselines are then
+# stale until the Designer commits the proposed ones. The image must carry git, Node and Playwright. The tag repeats the table's Playwright version and tests/ui-rn-ci.test.sh keeps them equal. Extends order: defaults
 # first, hook last, so a value set in the hook wins.
+# Dependency cache (UI-WEB-93..97): ONE cache for the project, shared by every job of the ui-web and ui-react-native
+# layers that installs from the lockfile, never one per ref or per job. It holds the download store of the package
+# manager (npm cache, pnpm store, Yarn cache), never node_modules, in .ui-deps-cache/ (the variables npm_config_cache,
+# npm_config_store_dir and YARN_CACHE_FOLDER of the defaults job point the managers there; change them in a hook only
+# together with the cache `paths:`). The key is derived from the lockfile (`cache:key:files`, which takes at most two files, so
+# one cache entry per lockfile: ui-deps-npm, ui-deps-pnpm, ui-deps-yarn; the other two stay empty), so a changed
+# lockfile gets a new key. Only a push to the default branch uploads it (`pull-push`); a branch, merge request,
+# tag or release pipeline only restores it (`pull`). GitLab has no per-ref cache rule, so the policy is a variable:
+# `cache: policy: $UI_RN_CACHE_POLICY`, `pull` in the defaults job, `pull-push` set by the job's own `rules: variables:`
+# entry on the default-branch push (the same mechanism as stack/java/ci/java-verify.yml). The release job has no such
+# entry and never uploads. Override in the hook `.ui-react-native-screenshots-project`: a `cache:` list of the hook replaces the whole
+# list (a list is not merged), so it restates the entries: the key in `key:`, the policy as a literal `policy: pull`,
+# which then applies to every pipeline. Setting the variable
+# `UI_RN_CACHE_POLICY` in the hook does NOT change the default branch (`rules: variables:` wins).
+# Recommended, never enforced: turn OFF the project setting "Use separate caches for protected branches"; with it on,
+# the protected default branch writes an archive that an unprotected branch never reads.
 .ui-react-native-screenshots-defaults:
   image: $UI_RN_IMAGE
   variables:
-    UI_RN_IMAGE: "mcr.microsoft.com/playwright:v1.64.1-noble"
+    UI_RN_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:v1.64.1-1"
     UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
     UI_RN_STYLE_INPUT: "design/style/**/*"
     UI_RN_TOKENS_INPUT: "design/tokens/**/*"
     UI_RN_BASELINES_INPUT: "design/screenshots/**/*"
     UI_RN_PALETTE_INPUT: "design/palette/**/*"
     UI_RN_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
+    # Dependency download store inside the project directory, where GitLab can cache it (UI-WEB-93): each package
+    # manager is pointed at its own subdirectory, and only the one the lockfile selects is filled.
+    npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
+    npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
+    YARN_CACHE_FOLDER: "$CI_PROJECT_DIR/.ui-deps-cache/yarn"
+    # Cache policy: `pull` unless a rule of the job sets `pull-push` (the default branch), see "Dependency cache" above.
+    UI_RN_CACHE_POLICY: "pull"
+  cache:
+    - key:
+        files:
+          - package-lock.json
+        prefix: ui-deps-npm
+      paths:
+        - .ui-deps-cache/npm/
+      policy: $UI_RN_CACHE_POLICY
+    - key:
+        files:
+          - pnpm-lock.yaml
+        prefix: ui-deps-pnpm
+      paths:
+        - .ui-deps-cache/pnpm/
+      policy: $UI_RN_CACHE_POLICY
+    - key:
+        files:
+          - yarn.lock
+        prefix: ui-deps-yarn
+      paths:
+        - .ui-deps-cache/yarn/
+      policy: $UI_RN_CACHE_POLICY
   artifacts:
     when: always
     expire_in: "14 days"
@@ -112,6 +158,8 @@ ui-react-native-screenshots:
           - '$UI_RN_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        UI_RN_CACHE_POLICY: pull-push
   script:
     # `auto` is `mr` on a merge request pipeline and `push` (the full set, no --release) on a push to the default branch.
     - sh .claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh auto

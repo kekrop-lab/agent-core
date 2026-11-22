@@ -41,20 +41,25 @@ const AXE = table['axe-core'];
 check('UI-WA-14 the table has @axe-core/playwright and axe-core, each one exact version', SEMVER.test(AXE_PW) && SEMVER.test(AXE), `${AXE_PW} ${AXE}`);
 eq('UI-WA-14 axe-core is the version @axe-core/playwright is released with', AXE_PW, AXE);
 const body = fs.readFileSync(JOB, 'utf8');
-check('UI-WA-14 the job script holds the table\'s versions and no other copy', body.includes(`AXE_PLAYWRIGHT_VERSION=${AXE_PW}\n`) && body.includes(`AXE_CORE_VERSION=${AXE}\n`) && (body.match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).every((v) => v === AXE_PW || v === AXE));
+check('UI-WA-14 the job script holds no version and installs no axe package (the image carries them)', !/AXE_[A-Z_]*VERSION/.test(body) && (body.replace(/^\s*#.*$/gm, '').match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).length === 0 && !/axe-core@|@axe-core\/playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
 check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
+// TOOL-IMG-3: the Dockerfile of the image carries the axe packages at the versions of the table
+{
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-web', 'Dockerfile'), 'utf8');
+  check('UI-WA-14 TOOL-IMG-3 the Dockerfile of the web image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
+}
 {
   const fragmentText = read('ci/ui-web-a11y.yml');
-  check('UI-WA-14 the fragment repeats no axe version (the job script installs them)', !/axe/.test(fragmentText.replace(/^#.*$/gm, '')));
+  check('UI-WA-14 the fragment repeats no axe version (the image carries them)', !/axe/.test(fragmentText.replace(/^#.*$/gm, '')));
   const versions = fragmentText.replace(/^#.*$/gm, '').match(/[0-9]+\.[0-9]+\.[0-9]+/g) || [];
-  eq('UI-WA-14 the only version in the fragment is the Playwright of the image tag', `${table.Playwright}`, versions.join(' '));
+  eq('UI-WA-14 the only version in the fragment is the Playwright of the image tag', `${table.Playwright}`, [...new Set(versions)].join(' '));
 }
 
-// The repository's own real-browser job installs the same versions in one command and runs the browser test.
+// The repository's own real-browser job runs on the web image, which carries the same versions, and runs the browser test.
 {
   const ci = fs.readFileSync(path.join(fx.repo, '.gitlab-ci.yml'), 'utf8');
   const jobText = (/^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci) || [null, ''])[1];
-  check('UI-WA-14 the tests-playwright job installs Playwright and the axe packages of the README table in one command (a second --no-save install would prune the first)', jobText.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright} @axe-core/playwright@${AXE_PW} axe-core@${AXE}\n`), jobText);
+  check('UI-WA-14 TOOL-IMG-3 the tests-playwright job runs on the web image of the README tag and installs nothing', jobText.includes(`image: $CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}\n`) && !/npm install|apk add/.test(jobText.replace(/^\s*#.*$/gm, '')), jobText);
   check('UI-WA-12 and makes a missing browser a failure of the real-browser test, not a skip', /UI_WEB_A11Y_REQUIRE_BROWSER: "1"/.test(jobText));
   check('UI-WA-12 the real-browser test is in the playwright group', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').split('\n').includes('sh tests/ui-web-a11y-browser.test.sh'));
 }
@@ -105,7 +110,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
     check('UI-WA-46 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
   }
   eq('UI-WA-5 both jobs take their image from the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', defaults.image);
-  eq('UI-WA-5 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_WEB_IMAGE);
+  eq('UI-WA-5 TOOL-IMG-6 the default image is the web layer image with the table\'s tag', `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`, defaults.variables.UI_WEB_IMAGE);
   check('UI-WA-5 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   check('UI-WA-5 UI-WEB-33 the fragment sets no default for the Storybook build command (the job body resolves it)', !('UI_WEB_STORYBOOK_BUILD' in defaults.variables) && !/STORYBOOK_BUILD:/.test(read('ci/ui-web-a11y.yml').replace(/^#.*$/gm, '')));
   eq('UI-WA-5 both jobs publish ui-web-a11y/ whether the job passes or fails', 'always ui-web-a11y/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
@@ -713,6 +718,8 @@ const STUB_HOME = tmp('ui-web-a11y-stubs');
 function jobProject(uiWebConfig) {
   const root = fx.project({ layer: true });
   fx.storybook(root, {});
+  // The consumer's own Storybook, as the lockfile install provides it (UI-WEB-44).
+  put(root, 'node_modules/storybook/package.json', '{}');
   // The config is part of the base commit: a changed config selects every element (UI-WEB-39).
   if (uiWebConfig) put(root, '.claude/ui-web.json', uiWebConfig);
   put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
@@ -739,14 +746,12 @@ function job(root, mode, env, script) {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, REAL_NODE: process.execPath,
       UI_WEB_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // The preflight (UI-WA-23) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host would win.
-      UI_WEB_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
+      UI_WEB_IMAGE: `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [] };
 }
 const NPM_CI = 'npm ci --no-audit --no-fund';
-const PACKAGES = `playwright@${table.Playwright} storybook@${table.Storybook} @axe-core/playwright@${AXE_PW} axe-core@${AXE}`;
-const INSTALL = `npm install --no-save --no-audit --no-fund ${PACKAGES}`;
 const SELF = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs self-test';
 const SCAN = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements ui-web-a11y/elements.txt --out ui-web-a11y';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -755,7 +760,7 @@ const { dead } = require('./pid-probe.cjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function next() {
-  jobCases().then(() => finish('the accessibility gate: the config key screens, the usage errors, the scan against a stub driver (stories, screens, finding lines, order, OK line, artifacts), the fragment, the index, the pinned versions and the body of the two jobs (skip, install with the axe packages, self-test before scan, the application started, awaited and stopped)'))
+  jobCases().then(() => finish('the accessibility gate: the config key screens, the usage errors, the scan against a stub driver (stories, screens, finding lines, order, OK line, artifacts), the fragment, the index, the pinned versions and the body of the two jobs (skip, the lockfile install, self-test before scan, the application started, awaited and stopped)'))
     .catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
 }
 
@@ -775,12 +780,12 @@ async function jobCases() {
     put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
     fx.commitAll(root, 'card');
     const r = job(root, 'mr');
-    eq('UI-WA-5 a selected set: install, install of the pinned tools with the axe packages in the same command, Storybook build, self-test, then scan', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-WA-5 a selected set: the lockfile install and nothing else, Storybook build, self-test, then scan', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
     eq('UI-WA-5 UI-WA-13 the job passes the status of a clean run through', 0, r.status);
     eq('UI-WA-4 the job uses the select of the screenshot jobs: its list is the artifact\'s first file', 'DS-CARD\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
     const st = job(root, 'mr', { STUB_SELFTEST_STATUS: '1' });
     eq('UI-WA-13 a failing self-test ends the job with its status', 1, st.status);
-    eq('UI-WA-13 and the scan never runs', [NPM_CI, INSTALL, 'built', SELF].join('\n'), st.calls.join('\n'));
+    eq('UI-WA-13 and the scan never runs', [NPM_CI, 'built', SELF].join('\n'), st.calls.join('\n'));
     eq('UI-WA-8 UI-WA-13 the job passes the status of scan through (1)', 1, job(root, 'mr', { STUB_SCAN_STATUS: '1' }).status);
     eq('UI-WA-8 UI-WA-13 the job passes the status of scan through (2)', 2, job(root, 'mr', { STUB_SCAN_STATUS: '2' }).status);
     eq('UI-WA-3 the mr mode needs the target branch of the merge request', 1, job(root, 'mr', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
@@ -791,17 +796,17 @@ async function jobCases() {
     const root = jobProject();
     const r = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-WA-3 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
-    eq('UI-WA-3 the full mode runs the self-test and the scan with --release (UI-WA-46)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
+    eq('UI-WA-3 the full mode runs the self-test and the scan with --release (UI-WA-46)', [NPM_CI, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
   }
   // ---- UI-WEB-67, UI-WA-3, UI-WA-46: the push to the default branch runs the whole palette WITHOUT --release; auto follows the pipeline
   {
     const root = jobProject();
     const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-WEB-67 UI-WA-3 the push mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
-    eq('UI-WEB-67 UI-WA-46 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-WEB-67 UI-WA-46 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
     eq('UI-WEB-67 the push mode passes the status of scan through', 1, job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '', STUB_SCAN_STATUS: '1' }).status);
     const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
-    eq('UI-WEB-67 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    eq('UI-WEB-67 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
     eq('UI-WEB-67 the auto mode on a push pipeline selects the whole palette', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
   }
   {
@@ -810,19 +815,19 @@ async function jobCases() {
     fx.commitAll(root, 'card');
     const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' });
     eq('UI-WEB-67 the auto mode on a merge request pipeline is the mr mode: the elements of the change only', 'DS-CARD\n', fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
-    eq('UI-WEB-67 the auto mode on a merge request pipeline scans without --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    eq('UI-WEB-67 the auto mode on a merge request pipeline scans without --release', [NPM_CI, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
     check('UI-WEB-67 the auto mode on a merge request pipeline still needs the target branch', job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status === 1);
   }
   // ---- UI-WA-5, UI-WEB-33: the Storybook build command is resolved by the screenshot job body, as for every job
   {
     const root = jobProject();
     const unset = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
-    eq('UI-WEB-33 no variable and no stack/angular: the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
+    eq('UI-WEB-33 no variable and no stack/angular: the bare command', [NPM_CI, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
     put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', '#!/bin/sh\necho angular-built >> "$STUB_LOG"\n');
     const ng = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
-    eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, INSTALL, 'angular-built', SELF, `${SCAN} --release`].join('\n'), ng.calls.join('\n'));
+    eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, 'angular-built', SELF, `${SCAN} --release`].join('\n'), ng.calls.join('\n'));
     const own = job(root, 'full');
-    eq('UI-WEB-33 the consumer\'s value wins over the Angular script, as written', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
+    eq('UI-WEB-33 the consumer\'s value wins over the Angular script, as written', [NPM_CI, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
     check('UI-WEB-33 the job script holds no second copy of the default command', !/storybook build/.test(fs.readFileSync(JOB, 'utf8').replace(/^\s*#.*$/gm, '')));
   }
   // ---- UI-WA-23: the Playwright version preflight of the screenshot job runs first, in both modes
@@ -862,7 +867,7 @@ async function jobCases() {
     const server = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(${port},'127.0.0.1')"`;
     const ok = job(root, 'mr', { UI_WEB_APP_START: server, UI_WEB_APP_URL: url, UI_WEB_APP_TIMEOUT: '30' });
     eq('UI-WA-21 a merge request that touches no element still scans the listed screens (exit)', 0, ok.status);
-    eq('UI-WA-21 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, INSTALL, SELF, SCAN].join('\n'), ok.calls.join('\n'));
+    eq('UI-WA-21 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, SELF, SCAN].join('\n'), ok.calls.join('\n'));
     const refused = await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
     eq('UI-WA-18 the application is stopped when the job ends', true, refused);
 
@@ -934,7 +939,7 @@ async function jobCases() {
         const r = job(root, 'mr', env);
         eq('UI-WA-43 off: the line is printed once', 1, r.stdout.split('\n').filter((l) => l === offLine).length);
         eq('UI-WA-43 UI-WA-5 off: the file route-coverage.txt has the one line', 'off: UI_WEB_ROUTES is unset or empty\n', fs.readFileSync(path.join(root, 'ui-web-a11y/route-coverage.txt'), 'utf8'));
-        eq('UI-WA-43 off: nothing else changes (the same calls, no --routes)', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+        eq('UI-WA-43 off: nothing else changes (the same calls, no --routes)', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
         fs.rmSync(path.join(root, 'ui-web-a11y'), { recursive: true, force: true });
       }
       const docs = jobProject();
@@ -951,16 +956,16 @@ async function jobCases() {
       const r = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; printf "/\\n\\n/hero/:id\\n"' });
       eq('UI-WA-44 on with nothing selected: no early exit, the exit is the scan\'s', 0, r.status);
       check('UI-WA-44 the skipped line is not printed', !r.stdout.includes('ui-web-a11y: skipped'), r.stdout);
-      eq('UI-WA-39 UI-WA-21 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, INSTALL, 'routes', SELF].join('\n'), r.calls.slice(0, 4).join('\n'));
-      check('UI-WA-44 the scan gets --routes with a file', r.calls.length === 5 && r.calls[4].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
+      eq('UI-WA-39 UI-WA-21 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, 'routes', SELF].join('\n'), r.calls.slice(0, 3).join('\n'));
+      check('UI-WA-44 the scan gets --routes with a file', r.calls.length === 4 && r.calls[3].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
       eq('UI-WA-39 the file holds the standard output of the command, as printed', '/\n\n/hero/:id\n', copyOf(root));
       check('UI-WA-42 on: route-coverage.txt is not written, and the off line is not printed', !fs.existsSync(path.join(root, 'ui-web-a11y/route-coverage.txt')) && !r.stdout.includes('route coverage off'));
-      const file = (r.calls[4] || "").slice(`${SCAN} --routes `.length);
+      const file = (r.calls[3] || "").slice(`${SCAN} --routes `.length);
       check('UI-WA-39 the route list lives outside the artifact and is removed when the job ends', !file.startsWith('ui-web-a11y/') && !fs.existsSync(file), file);
       eq('UI-WA-44 the scan status passes through: findings are exit 1', 1, job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SCAN_STATUS: '1' }).status);
       const st = job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SELFTEST_STATUS: '1' });
       eq('UI-WA-44 UI-WA-13 a failing self-test still turns the job red, with the scan not run', 1, st.status);
-      eq('UI-WA-44 and the scan does not run', 3, st.calls.length);
+      eq('UI-WA-44 and the scan does not run', 2, st.calls.length);
       eq('UI-WA-44 the full mode does the same', 0, job(root, 'full', { [ROUTES]: 'echo /x' }).status);
     }
     // the command fails, prints nothing or prints a bad line: exit 1, one message, no scan, after the install only
@@ -971,7 +976,7 @@ async function jobCases() {
       const failed = job(root, 'mr', { [ROUTES]: 'echo /x; exit 3' });
       eq('UI-WA-42 a failing routes command is exit 1', 1, failed.status);
       eq('UI-WA-42 with the one message naming its status', 'ui-web-a11y: the routes command exited with status 3\n', failed.stderr);
-      eq('UI-WA-42 the install ran, nothing after it', [NPM_CI, INSTALL].join('\n'), failed.calls.join('\n'));
+      eq('UI-WA-42 the install ran, nothing after it', [NPM_CI].join('\n'), failed.calls.join('\n'));
       check('UI-WA-42 no OK line and no route finding', !/OK|ROUTE-NOT-COVERED/.test(failed.stdout), failed.stdout);
       const silent = job(root, 'mr', { [ROUTES]: 'true' });
       eq('UI-WA-42 a command that prints nothing is exit 1', 1, silent.status);
@@ -980,14 +985,14 @@ async function jobCases() {
       const bad = job(root, 'mr', { [ROUTES]: 'echo /a; echo hello' });
       eq('UI-WA-42 a malformed line is exit 1', 1, bad.status);
       eq('UI-WA-42 with its message naming the line', 'ui-web-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr);
-      eq('UI-WA-42 and no self-test or scan runs', [NPM_CI, INSTALL].join('\n'), bad.calls.join('\n'));
+      eq('UI-WA-42 and no self-test or scan runs', [NPM_CI].join('\n'), bad.calls.join('\n'));
     }
     // the routes command runs after the install and before the Storybook build and the start of the application
     {
       const root = jobProject({ viewport: '640x480', screens: [{ id: 'home', path: '/' }] });
       card(root);
       const ordered = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; echo /', UI_WEB_APP_START: 'echo started >> "$STUB_LOG"; sleep 30', UI_WEB_APP_URL: 'http://127.0.0.1:9', UI_WEB_APP_TIMEOUT: '1' });
-      eq('UI-WA-39 the order is install, routes, build, start', [NPM_CI, INSTALL, 'routes', 'built'].join('\n'), ordered.calls.slice(0, 4).join('\n'));
+      eq('UI-WA-39 the order is install, routes, build, start', [NPM_CI, 'routes', 'built'].join('\n'), ordered.calls.slice(0, 3).join('\n'));
       const marker = path.join(root, 'started.marker');
       const failed = job(root, 'mr', { [ROUTES]: 'exit 1', UI_WEB_APP_START: `touch ${JSON.stringify(marker.replace(/\\/g, '/'))}; sleep 30`, UI_WEB_APP_URL: 'http://127.0.0.1:9', UI_WEB_APP_TIMEOUT: '1' });
       eq('UI-WA-42 a failed routes command comes before the application is started', false, fs.existsSync(marker));
@@ -1005,6 +1010,15 @@ async function jobCases() {
       eq('UI-WA-44 and nothing is installed', '', noStart.calls.join('\n'));
     }
   }
+  // ---- UI-WEB-44: a tree without Storybook is exit 2 before the build, with the job's own label
+  {
+    const root = jobProject();
+    fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+    const r = job(root, 'full');
+    eq('UI-WEB-44 the accessibility job refuses a tree without storybook (exit)', 2, r.status);
+    eq('UI-WEB-44 the refusal names storybook and the job', 'ui-web-a11y: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.trim());
+    eq('UI-WEB-44 nothing ran after the install: no build, no self-test, no scan', NPM_CI, r.calls.join('\n'));
+  }
   // ---- the install step shared with the screenshot jobs (UI-WA-5, UI-WA-14)
   {
     const install = (files, env) => {
@@ -1019,15 +1033,15 @@ async function jobCases() {
       return { status: r.status, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '' };
     };
     let r = install(['package.json', 'package-lock.json']);
-    eq('UI-WA-14 npm: the pinned tools and the axe packages go on in one command', `${NPM_CI}\n${INSTALL}`, r.calls);
+    eq('UI-WA-14 npm: the lockfile install only, the axe packages are in the image', NPM_CI, r.calls);
     r = install(['package.json', 'pnpm-lock.yaml']);
-    eq('UI-WA-14 pnpm: the same list with pnpm add -D', `npm install --global --no-audit --no-fund pnpm@${table.pnpm}\npnpm install --frozen-lockfile\npnpm add -D ${PACKAGES}`, r.calls);
+    eq('UI-WA-14 pnpm: the frozen install only', 'pnpm install --frozen-lockfile', r.calls);
     r = install(['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);
-    check('UI-WA-14 pnpm in a workspace: -w and the same list', r.calls.endsWith(`pnpm add -D -w ${PACKAGES}`), r.calls);
+    eq('UI-WA-14 pnpm in a workspace: the frozen install only, no pnpm add -w', 'pnpm install --frozen-lockfile', r.calls);
     r = install(['package.json', 'yarn.lock']);
-    eq('UI-WA-14 yarn: the same list with yarn add -D -W', `npm install --global --no-audit --no-fund yarn@${table.Yarn}\nyarn install --frozen-lockfile\nyarn add -D -W ${PACKAGES}`, r.calls);
+    eq('UI-WA-14 yarn: the frozen install only', 'yarn install --frozen-lockfile', r.calls);
     r = install(['package.json'], { UI_WEB_INSTALL: 'echo custom >> "$STUB_LOG"' });
-    eq('UI-WA-5 UI_WEB_INSTALL replaces the install, the pinned tools still go on', `custom\n${INSTALL}`, r.calls);
+    eq('UI-WA-5 UI_WEB_INSTALL replaces the install, nothing goes on after it', 'custom', r.calls);
     r = install(['package.json']);
     eq('UI-WA-5 no lockfile is exit 2 (the rule of UI-WEB-42)', 2, r.status);
     check('UI-WA-5 the refusal is the job\'s own: it names ui-web-a11y and UI_WEB_INSTALL', r.stderr.startsWith('ui-web-a11y: ') && r.stderr.includes('UI_WEB_INSTALL'), r.stderr);

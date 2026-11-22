@@ -5,7 +5,7 @@
 The layer ships a blocking gate that checks, in a real browser, the part of the bar of UI-A11Y-2 that a machine can judge: the axe-core rules tagged WCAG 2.2 level A and AA, and a Tab walk for reachability, visible focus and no focus trap. It is the web gate (UI-WA-1) pointed at the DOM that react-native-web renders from the layer's Storybook (UI-RN-17).
 The platform rules a machine cannot judge are in the topic file `stack/ui-react-native/a11y.md` (UI-RNA-22). Each fact of the gate says where it equals a fact of the web gate and which names differ.
 
-### UI-RNA-2 — Every mechanism of the web gate that is not stack-neutral has a React Native counterpart, except the three of UI-RNA-3
+### UI-RNA-2 — Every mechanism of the web gate that is not stack-neutral has a React Native counterpart, except the one of UI-RNA-3
 - **kind:** req
 - **depends:** UI-RNA-3, UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-17, UI-RNA-18, UI-RNA-19, UI-RNA-20, UI-RNA-21, UI-RNA-22, UI-WA-2, UI-WA-3, UI-WA-4, UI-WA-6, UI-WA-9, UI-WA-12, UI-WA-14, UI-WA-15, UI-WA-16, UI-WA-17, UI-WA-24, UI-WA-26, UI-RNA-7, UI-RNA-31, UI-RNA-50, UI-WA-21
 
@@ -16,11 +16,10 @@ The counterpart of each mechanism, by the web fact it follows:
 - the self-test with its fixtures (UI-WA-12): UI-RNA-19 and UI-RNA-4; the pinned tools (UI-WA-14): UI-RNA-20;
 - the topic file with the index rows (UI-WA-15) and the statement of what the gate cannot prove (UI-WA-16): UI-RNA-22, UI-RNA-31 and UI-RNA-21.
 
-### UI-RNA-3 — Two web mechanisms have no React Native counterpart, each for a stated reason
+### UI-RNA-3 — One web mechanism has no React Native counterpart, for a stated reason
 - **kind:** info
-- **depends:** UI-RNA-21, UI-RN-29, UI-RN-32, UI-RNA-27
+- **depends:** UI-RNA-27
 
-- A scan of the Android emulator leg (UI-RN-29, UI-RN-32): axe judges a DOM and the emulator has none, so the native accessibility tree is a review and QA judgement (UI-RNA-21).
 - Anything from `stack/angular`: that layer has no accessibility mechanism of its own; the bar reaches it through `stack/ui` only.
 The web layer's CSS rule that a focus style is never removed has its React Native form in UI-RNA-27.
 
@@ -54,9 +53,9 @@ The job runs the `select` of `ui-rn-screenshots.cjs` itself, so the set of a mer
 
 ### UI-RNA-8 — With a non-empty set the job installs, builds, starts the application, self-tests, scans and stops the application, in this order
 - **kind:** req
-- **depends:** UI-RNA-7, UI-RNA-16, UI-RNA-19, UI-RNA-49, UI-RNA-20, UI-WA-5, UI-RN-25, UI-RN-48, UI-RN-49, UI-RN-50, UI-RN-51, UI-RNA-11
+- **depends:** UI-RNA-7, UI-RNA-16, UI-RNA-19, UI-RNA-49, UI-RNA-20, UI-WA-5, UI-RN-25, UI-RN-48, UI-RN-49, UI-RNA-11
 
-With a non-empty set, or with route coverage on (UI-RNA-49), the job installs the consumer's dependencies and then the pinned tools (UI-RNA-20) by the rules of UI-RN-48 to UI-RN-51, with the same variable `UI_RN_INSTALL`; builds Storybook with the command of `UI_RN_STORYBOOK_BUILD` (default of UI-RN-25), only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-RNA-19); runs the scan (UI-RNA-11); and stops the application whatever the result.
+With a non-empty set, or with route coverage on (UI-RNA-49), the job installs the consumer's dependencies by the rules of UI-RN-48 and UI-RN-49, with the same variable `UI_RN_INSTALL`, and no tool, because the pinned tools are in the image (UI-RNA-20); builds Storybook with the command of `UI_RN_STORYBOOK_BUILD` (default of UI-RN-25), only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-RNA-19); runs the scan (UI-RNA-11); and stops the application whatever the result.
 The self-test runs before the scan, on every run with a non-empty set, and a status other than 0 ends the job there with that status: no scan result is then trusted. The order is that of UI-WA-5.
 
 ### UI-RNA-9 — The jobs run in the image of `UI_RN_IMAGE` and publish `ui-rn-a11y/` whether they pass or fail
@@ -103,11 +102,10 @@ A walk cut off at the cap is no finding and is recorded as UI-WA-26 says, in the
 
 ### UI-RNA-15 — The `screens` key of `.claude/ui-react-native.json` lists the screens of the application's react-native-web build, in the schema of the web gate
 - **kind:** req
-- **depends:** UI-RN-3, UI-RNA-1, UI-WA-17, UI-RNA-16, UI-RN-44, UI-RNA-32, UI-RNA-33, UI-RNA-36, UI-RNA-38, UI-RNA-43, UI-RNA-45, UI-RNA-46, UI-RNA-49
+- **depends:** UI-RN-3, UI-RNA-1, UI-WA-17, UI-RNA-16, UI-RNA-32, UI-RNA-33, UI-RNA-36, UI-RNA-38, UI-RNA-43, UI-RNA-45, UI-RNA-46, UI-RNA-49
 
 `screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry has `id`, `path` and optional `steps`, `setup` (UI-RNA-33), `states` (UI-RNA-32), `dialog` (UI-RNA-38) and `allowEmpty` (UI-RNA-43), with the rules and the usage errors of UI-WA-17, the error exiting 2 with one message naming the key (UI-RN-3). A step is `click`, `press` or `fill` (UI-RNA-36), so a screen can be reached signed in and with typed input; an entry with none of the new keys keeps its meaning and its finding lines.
-A screen is a page of the application served by its react-native-web build at the base URL (UI-RNA-16). The layer ships no app and no web build of it; a consumer whose application has no react-native-web build lists no screen, and the gate then checks the element states only. The emulator capture link of UI-RN-44 shows a sample or a story and is not a screen.
-
+A screen is a page of the application served by its react-native-web build at the base URL (UI-RNA-16). The layer ships no app and no web build of it; a consumer whose application has no react-native-web build lists no screen, and the gate then checks the element states only.
 ### UI-RNA-16 — The consumer gives the command that starts the application's web build and its base URL, and the job waits until the URL answers
 - **kind:** req
 - **depends:** UI-RNA-15, UI-RNA-44, UI-WA-18
@@ -142,12 +140,12 @@ A state whose walk is cut off at its cap is recorded in `ui-rn-a11y/walk-cut-off
 `node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs self-test` runs the page checks and the screen code of `scan` on the shared fixture pages (UI-RNA-4) with no Storybook and no consumer config, and expects the findings of UI-WA-12 and UI-WA-22: `AXE` with rule `image-alt`, one `KEYBOARD-UNREACHABLE`, one `KEYBOARD-FOCUS-NOT-VISIBLE` and one `KEYBOARD-TRAP` for the broken element, `AXE` with rule `button-name` for the broken screen, the `fill` screen and the screen changed by a `setup` script, `SCREEN-FAILED` with `step 1` and `SCREEN-FAILED` with `setup` for the two screens that cannot be checked, and none for the clean element and the clean screen.
 It passes only when the findings are exactly these together with those of UI-RNA-39, prints `ui-rn-a11y: self-test OK` and exits 0, otherwise it prints the difference and exits 1. The fixture elements are tagged with `data-testid`, the form a `testID` takes in react-native-web. The job runs it before the scan (UI-RNA-8).
 
-### UI-RNA-20 — `@axe-core/playwright` and `axe-core` are pinned in the README table of the layer and installed by the job
+### UI-RNA-20 — `@axe-core/playwright` and `axe-core` are pinned in the README table of the layer and carried by the image
 - **kind:** req
-- **depends:** UI-RN-35, UI-RN-50, UI-WA-14
+- **depends:** UI-RN-35, UI-WA-14, TOOL-IMG-4
 
-The README table of UI-RN-35 has the rows `@axe-core/playwright` and `axe-core`, each with one exact version, the same pair as in the table of the web layer. The a11y jobs install both with the package manager chosen by the lockfile, in the same command as `playwright`, `storybook` and `react-native-web` (UI-RN-50), so a consumer's `package.json` need not list them.
-The job script reads no other copy of those versions than the table's, and a test keeps the script and the fragment equal to the table.
+The README table of UI-RN-35 has the rows `@axe-core/playwright` and `axe-core`, each with one exact version, the same pair as in the table of the web layer. The image of `UI_RN_IMAGE` carries both (TOOL-IMG-4), so the a11y jobs install nothing for them and a consumer's `package.json` need not list them.
+The job script and the Dockerfile of the image hold no other copy of those versions than the table's, and a test keeps them equal to the table.
 
 ### UI-RNA-21 — The gate proves only what axe and the walk can decide on the react-native-web DOM, and leaves the rest of the bar to review and QA
 - **kind:** info
@@ -215,7 +213,7 @@ The screenshots and the gate render with animation off (UI-RN-19), so a componen
 - **kind:** info
 - **depends:** UI-RNA-13, UI-RNA-14, UI-RNA-21, UI-RNA-23, UI-RNA-24, UI-RNA-25, UI-RNA-26, UI-RNA-27, UI-RNA-28, UI-RNA-30
 
-The gate sees a missing name or role (UI-RNA-13), an unreachable element, a missing focus change and a trap (UI-RNA-14). The rules of UI-RNA-23 to UI-RNA-28 and UI-RNA-30 are otherwise checked by the Reviewer on the diff and by QA on a device or an emulator, each as a judgement and not a finding, as UI-RNA-21 says.
+The gate sees a missing name or role (UI-RNA-13), an unreachable element, a missing focus change and a trap (UI-RNA-14). The rules of UI-RNA-23 to UI-RNA-28 and UI-RNA-30 are otherwise checked by the Reviewer on the diff and by QA on a device, each as a judgement and not a finding, as UI-RNA-21 says.
 
 ### UI-RNA-30 — Touch target and font scale are rules of the bar in their native form, held in the platform facts and not restated
 - **kind:** info

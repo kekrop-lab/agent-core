@@ -124,3 +124,49 @@ With `environmentScope` given, the variable is the one with that key and that sc
 - **depends:** MCP-ADM-4
 
 After the delete request the tool reads the variables again. If the variable with that key and scope is no longer present, the call succeeds. If it is still present, the call is refused and the refusal names what is still there (key and scope, never the value). The same read-back pattern verifies a project settings write in MCP-ADM-4.
+
+### MCP-ADM-29 — `container_registry_get` reads the project's `container_registry_access_level` and nothing else
+- **kind:** req
+- **depends:** MCP-ADM-3
+
+Architect-only, no arguments (host and project come from the session's context). It reads the one field `container_registry_access_level` off `GET /projects/:id`, never the whole object. It is a narrow single-purpose read like MCP-ADM-3, not a pass-through for other project fields.
+
+### MCP-ADM-30 — `container_registry_set` writes only `container_registry_access_level` and verifies it by read-back
+- **kind:** req
+- **depends:** MCP-ADM-4, MCP-ADM-33
+
+Architect-only. `container_registry_access_level` is required and is validated against GitLab's vocabulary (`disabled`, `private`, `enabled`) before any request. The tool reads the value before the write and after it. A value that fails to land is refused naming the before, requested and after values, the same contract as `project_settings_set` (MCP-ADM-4).
+
+### MCP-ADM-31 — `job_token_allowlist_list` returns every entry of the project's CI/CD job token inbound allowlist
+- **kind:** req
+
+Architect-only and read-only, no arguments. It reads the inbound allowlist of the pinned project, groups and projects both, and returns for each entry its kind (group or project), its numeric id and its path. A project with no entries returns an empty list, never an error. The list is read to the end across pages (MCP-PAG family).
+
+### MCP-ADM-32 — `job_token_allowlist_add` and `job_token_allowlist_remove` change exactly one group or project entry per call
+- **kind:** req
+- **depends:** MCP-ADM-31, MCP-ADM-33
+
+Architect-only. Each call names exactly one target, either a group or a project; naming both or neither is refused before any request. The tool acts on the pinned project's inbound allowlist only. Adding an entry that is already listed, or removing one that is not, is refused naming the target and is never reported as success. A target the instance does not know is refused with the instance's reason. A refused call changes nothing.
+
+### MCP-ADM-33 — A registry or job-token write is reported successful only when the read-back shows exactly the expected state
+- **kind:** req
+- **depends:** MCP-ADM-4, MCP-ADM-28
+
+`container_registry_set`, `job_token_allowlist_add`, `job_token_allowlist_remove` and `registry_cleanup_policy_set` read the state before the write and again after it, and never report success from the write request's status code alone. An add must leave the target listed, a remove must leave it absent, and in both cases the other entries must be unchanged. When the read-back disagrees, the call is refused and names the before, the requested and the after state. A concurrent change between the reads is a refused result too, never a success.
+
+### MCP-ADM-34 — `registry_cleanup_policy_get` reads the project's container expiration policy fields and nothing else
+- **kind:** req
+
+Architect-only, no arguments. It reads the `container_expiration_policy` object off `GET /projects/:id` and returns its fields as GitLab names them (`enabled`, `cadence`, `keep_n`, `older_than`, `name_regex`, `name_regex_keep`), never the rest of the project object. A field GitLab omits is reported as absent, never invented.
+
+### MCP-ADM-35 — `registry_cleanup_policy_set` writes only the named expiration policy fields and refuses an invalid one before any request
+- **kind:** req
+- **depends:** MCP-ADM-33, MCP-ADM-34
+
+Architect-only. The writable fields are the ones MCP-ADM-34 returns, each optional, at least one required. Only what is named is sent, an unrecognized key is refused, and GitLab's vocabulary and types are validated before any request, with no network call on a violation. A field that fails to land is refused naming the before, requested and after values (MCP-ADM-33).
+
+### MCP-ADM-36 — The registry, job-token allowlist and cleanup-policy tools are served to the Architect only
+- **kind:** req
+- **depends:** MCP-ADM-16, MCP-COV-8
+
+`container_registry_get`, `container_registry_set`, `job_token_allowlist_list`, `job_token_allowlist_add`, `job_token_allowlist_remove`, `registry_cleanup_policy_get` and `registry_cleanup_policy_set` are absent from every execution role's matrix entry and are not read tools, so the deny-by-default check refuses them for Coder, DevOps, Reviewer, QA, Runner and Tech-Writer. Each has a row in the coverage registry (MCP-COV-8), and the coverage matrix drift check fails the pipeline while one is missing.

@@ -47,6 +47,7 @@ Generated before release — do not edit this section; edit the role source in a
 * Before proposing a complex pipeline or deployment run, give the step-by-step plan: exactly which commands run, and where.
 * Never propose a destructive action (deleting databases, clearing caches) unless the user explicitly commands it.
 * Document infrastructure code: the purpose of non-obvious Dockerfile flags and CI steps.
+* Writing or changing a CI job: read `.claude/ci-job-rules.md` first.
 * Before writing or changing a CI job that publishes a browsable report or build output to a shared host, read `.claude/publish-layout.md` (in a consumer; `core/publish-layout.md` here): it fixes the two storage modes, the path shape (`CI_PIPELINE_IID`, never `CI_PIPELINE_ID`), the `REPORTS_ROOT` tier switch, the mandatory fail-stop and the retention floor.
 
 ## Gate and commits

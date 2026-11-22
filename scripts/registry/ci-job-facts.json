@@ -2,16 +2,10 @@
   {
     "job": "publish-release",
     "stage": "publish",
-    "image": "alpine:3.20",
-    "installs": [
-      "git",
-      "curl",
-      "jq",
-      "bash"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-publish:1",
+    "installs": [],
     "rules": "tag",
     "command": [
-      "apk add --no-cache git curl jq bash >/dev/null",
       "bash scripts/publish-release.sh"
     ],
     "successSignature": null
@@ -33,16 +27,13 @@
   {
     "job": "contract-check",
     "stage": "publish",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
+    "installs": [],
     "rules": "tag-or-release-branch",
     "command": [
-      "apk add --no-cache nodejs >/dev/null",
       "export CONTRACT_CHECK_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
       "export CONTRACT_CHECK_HOST=\"${CONTRACT_CHECK_API_V4_URL%/api/v4}\"",
-      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}\"",
+      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see the comment on this job)}\"",
       "echo \"contract-check - live run against ${CONTRACT_CHECK_HOST}\"",
       "node scripts/contract-check.cjs --host \"${CONTRACT_CHECK_HOST}\" --project \"kekrop-lab/agent-core/instructions\""
     ],
@@ -51,16 +42,13 @@
   {
     "job": "check-merge-gate-legs",
     "stage": "publish",
-    "image": "alpine:3.20",
-    "installs": [
-      "nodejs"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
+    "installs": [],
     "rules": "tag-or-release-branch",
     "command": [
-      "apk add --no-cache nodejs >/dev/null",
       "export CONTRACT_CHECK_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
       "export CONTRACT_CHECK_HOST=\"${CONTRACT_CHECK_API_V4_URL%/api/v4}\"",
-      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see this job's own comment)}\"",
+      "export GITLAB_TOKEN=\"${CONTRACT_CHECK_TOKEN:?CONTRACT_CHECK_TOKEN is not set - a Maintainer/Owner must provision a masked+protected read_api PAT CI/CD variable before this job can run live (see the comment on this job)}\"",
       "echo \"check-merge-gate-legs - live run against ${CONTRACT_CHECK_HOST}\"",
       "node scripts/check-merge-gate-legs.cjs --host \"${CONTRACT_CHECK_HOST}\" --project \"kekrop-lab/agent-core/instructions\""
     ],
@@ -69,7 +57,7 @@
   {
     "job": "closing-keyword-guard",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -81,7 +69,7 @@
   {
     "job": "test-selection",
     "stage": ".pre",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
@@ -94,13 +82,10 @@
   {
     "job": "verified-tree-probe",
     "stage": ".pre",
-    "image": "agent-core-ci:1",
-    "installs": [
-      "curl"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-curl:1",
+    "installs": [],
     "rules": "tag-or-release-mr",
     "command": [
-      "apk add --no-cache curl >/dev/null",
       "sh tooling/verified-tree-probe.sh --out verified-tree.env"
     ],
     "successSignature": null
@@ -108,7 +93,7 @@
   {
     "job": "tests-core",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
@@ -119,13 +104,10 @@
   {
     "job": "tests-core-coreutils",
     "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [
-      "coreutils"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-coreutils:1",
+    "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "apk add --no-cache coreutils >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-core-coreutils scripts/ci-test-groups/coreutils.list"
     ],
     "successSignature": null
@@ -133,13 +115,10 @@
   {
     "job": "tests-core-curl",
     "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [
-      "curl"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-curl:1",
+    "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "apk add --no-cache curl >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-core-curl scripts/ci-test-groups/curl.list"
     ],
     "successSignature": null
@@ -147,17 +126,10 @@
   {
     "job": "tests-alpine",
     "stage": "verify",
-    "image": "alpine:3.20",
-    "installs": [
-      "bash",
-      "coreutils",
-      "git",
-      "jq",
-      "nodejs"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-alpine:1",
+    "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "apk add --no-cache bash coreutils git jq nodejs >/dev/null",
       "bash scripts/ci-run-test-group.sh tests-alpine scripts/ci-test-groups/alpine.list"
     ],
     "successSignature": null
@@ -165,15 +137,10 @@
   {
     "job": "tests-eslint",
     "stage": "verify",
-    "image": "node:26.13.0-alpine",
-    "installs": [
-      "bash",
-      "coreutils"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-eslint:1",
+    "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "apk add --no-cache bash coreutils >/dev/null",
-      "npm install --no-save --no-audit --no-fund eslint@10.14.0 eslint-plugin-boundaries@7.4.2 @eslint-community/eslint-plugin-eslint-comments@4.8.1 typescript-eslint@8.72.1 typescript@6.0.3",
       "bash scripts/ci-run-test-group.sh tests-eslint scripts/ci-test-groups/eslint.list"
     ],
     "successSignature": null
@@ -192,11 +159,10 @@
   {
     "job": "tests-playwright",
     "stage": "verify",
-    "image": "mcr.microsoft.com/playwright:v1.64.1-noble",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-1",
     "installs": [],
     "rules": "mr-tag-or-release-branch",
     "command": [
-      "npm install --no-save --no-audit --no-fund playwright@1.64.1 @axe-core/playwright@4.14.0 axe-core@4.14.0",
       "bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list"
     ],
     "successSignature": null
@@ -204,7 +170,7 @@
   {
     "job": "check-tests-wired",
     "stage": "wire-check",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr-always",
     "command": [
@@ -215,7 +181,7 @@
   {
     "job": "check-contract-coverage",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -226,7 +192,7 @@
   {
     "job": "check-ci-params-drift",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -237,7 +203,7 @@
   {
     "job": "check-script-api-facts-drift",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -248,7 +214,7 @@
   {
     "job": "check-mcp-coverage-matrix-drift",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -259,7 +225,7 @@
   {
     "job": "check-default-output-paths",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -270,7 +236,7 @@
   {
     "job": "assemble-cores",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -281,7 +247,7 @@
   {
     "job": "check-core-budget",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -292,7 +258,7 @@
   {
     "job": "check-core-reads",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -303,7 +269,7 @@
   {
     "job": "check-hooks-wired",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -314,10 +280,8 @@
   {
     "job": "revendor-rehearsal",
     "stage": "verify",
-    "image": "agent-core-ci:1",
-    "installs": [
-      "coreutils"
-    ],
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-coreutils:1",
+    "installs": [],
     "rules": "mr",
     "command": [
       "PREVIOUS_TAG=\"$(git tag --sort=-v:refname -l 'v[0-9]*.[0-9]*.[0-9]*' | sed -n '2p')\"",
@@ -336,7 +300,6 @@
       "git -C \"$REHEARSAL_DIR\" add -A",
       "git -C \"$REHEARSAL_DIR\" -c user.email=revendor-rehearsal@ci.local -c user.name=revendor-rehearsal commit -q -m \"rehearsal - seed a consumer vendored at $PREVIOUS_TAG, with this project's own hook-source repoint already applied and its manifest source pointed at this job's own checkout (never pushed)\"",
       "git tag -f v99.99.99 HEAD",
-      "apk add --no-cache coreutils >/dev/null",
       "cd \"$REHEARSAL_DIR\"",
       "AGENT_CORE_TAG=v99.99.99 AGENT_CORE_SYNC_DRY_RUN=1 bash \"$CI_PROJECT_DIR/tooling/sync-instructions.sh\"",
       "sh .claude/tooling/instructions-drift.sh",
@@ -347,7 +310,7 @@
   {
     "job": "check-task-numbers",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -358,7 +321,7 @@
   {
     "job": "check-ci-proven-tests",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [
@@ -369,7 +332,7 @@
   {
     "job": "check-references",
     "stage": "verify",
-    "image": "agent-core-ci:1",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
     "installs": [],
     "rules": "mr",
     "command": [

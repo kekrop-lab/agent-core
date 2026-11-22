@@ -1,4 +1,4 @@
-// tests/lib/ui-rn-fixture.cjs — the fixture project shared by the screenshot, CI and emulator cases of
+// tests/lib/ui-rn-fixture.cjs — the fixture project shared by the screenshot and CI cases of
 // stack/ui-react-native: the palette of tests/lib/ui-web-fixture.cjs (three elements) with `*.styles.ts` style
 // files and `*.sample.tsx` samples whose root carries a `testID`, components with story files, the configs, and
 // the git helpers (identity inline, no global config read or written). Node core only.
@@ -47,8 +47,8 @@ function project(options) {
   return root;
 }
 
-// Writes the proposed baselines of a compare run (out/<ID>/<state>.png) into `into` (the baselines directory, or its
-// `emulator` subdirectory for the emulator baselines).
+// Writes the proposed baselines of a compare run (out/<ID>/<state>.png) into `into` (the baselines directory
+// `into` is the baselines directory).
 function adopt(root, outDir, into) {
   const fs = require('fs');
   for (const [id] of ELEMENTS) {

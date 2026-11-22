@@ -71,10 +71,10 @@ Any state without a story counts, not only a state added since the declared vers
 
 ### UI-WEB-63 — A `MISSING-STORY` of a component at the current version or at a declaration `DEBT` does not cover, and every `NO-ROOT`, stay failing in every run
 - **kind:** req
-- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-61, UI-RN-20, UI-RN-42, UI-WA-46, UI-RNA-11
+- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-61, UI-RN-20, UI-WA-46, UI-RNA-11
 
 A `MISSING-STORY` of a component that declares the current version of the element, or a declaration the `DEBT` condition of UI-LNK-27 does not cover (`STALE`, `NEWER`, a non-integer version), is an ordinary failing `MISSING-STORY` in every run, as is every other finding of UI-WEB-30. `NO-ROOT <file> <ID> <state>` stays failing in every run: a story that exists but renders no tagged element is not catch-up debt.
-The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the gates, so it covers the screenshot compare of the web leg and of the react-native-web leg (UI-RN-20) and the accessibility scans (UI-WA-46, UI-RNA-11). The React Native emulator leg (UI-RN-42) runs on the release checkpoint only and is unchanged and strict.
+The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the gates, so it covers the screenshot compare of the web leg and of the react-native-web leg (UI-RN-20) and the accessibility scans (UI-WA-46, UI-RNA-11).
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -111,11 +111,11 @@ The same fragment defines `ui-web-screenshots-release`, running `select --full` 
 The flag `--release` is the only way the run learns it is a release run, never an environment variable: with it, a mismatch or a missing story of a component that declares an older version of the element is a failing `MISMATCH` or `MISSING-STORY`, not the `DEBT-MISMATCH` of UI-WEB-53 or the `DEBT-MISSING-STORY` of UI-WEB-61, so a debt the merge requests tolerated cannot pass the checkpoint.
 A finding of this run is a defect of the release and is handled by the existing mechanism for a red release run.
 
-### UI-WEB-35 — Both screenshot jobs run in one image, chosen by a variable whose default is the Playwright image of the recorded version
+### UI-WEB-35 — Both screenshot jobs run in one image, chosen by a variable whose default is the layer image of the recorded Playwright version
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-30, UI-WEB-33, UI-WEB-34
+- **depends:** UI-WEB-22, UI-WEB-30, UI-WEB-33, UI-WEB-34, TOOL-IMG-3, TOOL-IMG-6
 
-The image comes from the variable `UI_WEB_IMAGE`, which a consumer sets in the project hook of the job; its default is the official Playwright image for the version recorded in UI-WEB-22, with an exact tag and no `latest`. Both jobs use the same value, because a baseline is valid only for the image that rendered it.
+The image comes from the variable `UI_WEB_IMAGE`, which a consumer sets in the project hook of the job; its default is the image `agent-core-ui-web` (TOOL-IMG-3, TOOL-IMG-6), whose Playwright is the version recorded in UI-WEB-22, with an exact tag and no `latest`. Both jobs use the same value, because a baseline is valid only for the image that rendered it.
 Changing the image, or the recorded Playwright version, makes baselines stale (UI-WEB-30); the Designer then commits the proposed ones.
 
 ### UI-WEB-36 — The job refuses a configuration under which a change would be screenshotted too little
@@ -159,50 +159,71 @@ No environment variable selects a renderer, so a variable of a pipeline or of a 
 - **kind:** req
 - **depends:** UI-WEB-22, UI-WEB-32, UI-WEB-33, UI-WEB-34
 
-After `select` found a non-empty set (UI-WEB-32) and before the pinned Playwright and Storybook go on top (UI-WEB-22), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the repository root, with the frozen flag so the lockfile is never rewritten:
+After `select` found a non-empty set (UI-WEB-32), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the repository root, with the frozen flag so the lockfile is never rewritten. This is the only install they run, and the Storybook it provides is the consumer's own, not a pinned one.
 - `package-lock.json` runs `npm ci --no-audit --no-fund`;
 - `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`;
 - `yarn.lock` runs `yarn install --frozen-lockfile`.
 More than one of the three files, or none of them, is a refusal with exit 2: the message names the lockfiles found, or the three that were looked for, and the job never falls back to an unlocked install. A `package.json` without a lockfile is the "none" case.
 
-### UI-WEB-43 — `UI_WEB_INSTALL` replaces the whole install command, and the job installs pnpm and Yarn at the recorded version
+### UI-WEB-43 — `UI_WEB_INSTALL` replaces the whole install command, and the image carries pnpm and Yarn at the recorded version
 - **kind:** req
 - **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-42
 
 The variable `UI_WEB_INSTALL`, when set and not empty, is the whole install command of UI-WEB-42, as `UI_WEB_STORYBOOK_BUILD` is the whole build command: no lockfile is looked for, so neither refusal of UI-WEB-42 applies, and the job installs no package manager for it. A consumer sets it in the project hook of the job, for example for a Yarn version other than the recorded one.
-When the lockfile chose `pnpm` or `yarn`, the job first installs that tool at the exact version of the README table (UI-WEB-22), never `latest`. The recorded Yarn is a 1.x release, the one whose flag is `--frozen-lockfile`. `npm` is the one shipped with the CI image's Node and has no row in the table.
+When the lockfile chose `pnpm` or `yarn`, the job runs that tool and installs no package manager: the image carries it at the exact version of the README table (UI-WEB-22), never `latest`. The recorded Yarn is a 1.x release, the one whose flag is `--frozen-lockfile`. `npm` is the one shipped with the image's Node and has no row in the table.
 
-### UI-WEB-44 — The pinned Playwright and Storybook are installed with the package manager that installed the dependencies
+### UI-WEB-44 — Playwright comes from the image, Storybook is the consumer's own dependency, and a missing Storybook fails the job before the build
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-42, UI-WEB-43
+- **depends:** UI-WEB-22, UI-WEB-42, UI-WEB-43, TOOL-IMG-3
 
-After the dependency install of UI-WEB-42, the job puts `playwright@<version>` and `storybook@<version>` of UI-WEB-22 on top with the tool the lockfile chose, so one package manager only ever writes the dependency tree:
-- npm: `npm install --no-save --no-audit --no-fund <packages>`;
-- pnpm: `pnpm add -D -w <packages>` when `pnpm-workspace.yaml` exists in the job's working directory, otherwise `pnpm add -D <packages>`;
-- yarn: `yarn add -D -W <packages>`, always.
-The flag `-w` makes pnpm add at a workspace root, where plain `pnpm add` refuses; outside a workspace pnpm refuses `-w`, so it is not passed there. Yarn accepts `-W` both in a workspace and in a plain project.
-`pnpm add` and `yarn add` change the `package.json` and the lockfile of the job's checkout. The checkout is disposable, so the job never commits or publishes them.
+The image of `UI_WEB_IMAGE` carries `playwright@<version>` of UI-WEB-22 (TOOL-IMG-3) and no Storybook. After the dependency install of UI-WEB-42 the job runs no `npm install`, `pnpm add` or `yarn add`, with or without `UI_WEB_INSTALL` (UI-WEB-43), so the `package.json` and the lockfile of the checkout stay as committed. The Storybook version is the one the consumer's lockfile gives; the layer pins none for CI.
+When the dependency tree has no `storybook` package, the job stops before the Storybook build with exit 2 and one line on standard error that names `storybook` as missing and says to add it to the project's dependencies.
 
-### UI-WEB-45 — With `UI_WEB_INSTALL` set, the pinned tools still use the package manager of the one lockfile
+### UI-WEB-93 — The jobs that install the consumer's dependencies cache the package manager's download store, never `node_modules`
 - **kind:** req
-- **depends:** UI-WEB-42, UI-WEB-43, UI-WEB-44
+- **depends:** UI-WEB-42, UI-WEB-43, UI-WA-5, UI-RN-48
 
-When `UI_WEB_INSTALL` is set (UI-WEB-43), the job still installs the pinned tools of UI-WEB-44, and it picks their package manager by the lockfile it would have picked in UI-WEB-42 if exactly one of the three lockfiles is present: an override never writes npm into a pnpm or Yarn tree. This lookup never refuses and never installs pnpm or Yarn (the override command is the consumer's, UI-WEB-43).
-Only when no lockfile or more than one is present are the tools installed with the npm command of UI-WEB-44.
+Every job of the layers `ui-web` and `ui-react-native` that installs the consumer's dependencies by UI-WEB-42 or UI-RN-48 (the screenshot jobs and the accessibility jobs, each with its release job) caches the download store of the package manager the lockfile selects (the npm cache for `package-lock.json`, the pnpm store for `pnpm-lock.yaml`, the Yarn cache for `yarn.lock`), and never `node_modules`. The store directory is inside the project directory, because GitLab caches only paths there. The install command, its frozen flag and the refusals of UI-WEB-42 are unchanged, and `UI_WEB_INSTALL` or `UI_RN_INSTALL` still replaces the whole command (UI-WEB-43); the cache definition does not change with it. A consumer does nothing for this: the cache definition ships in the jobs.
 
-
-### UI-WEB-49 — Before any work, a screenshot or accessibility job compares the Playwright version of its image with the one it installs
+### UI-WEB-96 — The dependency cache has one key per lockfile kind, derived from that lockfile, and a project has one live cache
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35, UI-WEB-44
+- **depends:** UI-WEB-93
+
+Each job defines three cache entries, `ui-deps-npm`, `ui-deps-pnpm` and `ui-deps-yarn`, because GitLab `cache:key:files` takes at most two files, so one key cannot cover the three lockfiles. Each entry is keyed (`cache:key:files`) from its own lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), so a changed lockfile gets a new key, and the key contains neither the job, the branch, the tag nor the merge request.
+Only the entry of the lockfile the project has ever holds anything. A project with one lockfile has exactly one live dependency cache, shared by every pipeline and every one of these jobs, and a new branch no longer starts cold.
+
+### UI-WEB-94 — Only the default branch writes the shared dependency cache; every other pipeline only restores it
+- **kind:** req
+- **depends:** UI-WEB-93, UI-WEB-96, VEN-STK-22
+
+The cache policy of the jobs of UI-WEB-93 is `pull-push` on a pipeline of the default branch and `pull` on every other pipeline: a branch, a merge request and a tag pipeline (the release jobs included) restore the shared cache and never upload it. The scheme and the mechanism are those of VEN-STK-22: the policy comes from a variable that `rules:variables` sets, since `cache:rules` does not exist.
+The choice is made on the ref the pipeline actually runs for, so it holds in a merge request pipeline too, where the branch variable of the commit is unset.
+
+### UI-WEB-95 — A consumer overrides the cache key and policy of each job through its `.<job>-project` hook
+- **kind:** req
+- **depends:** UI-WEB-94, UI-WEB-96, VEN-STK-23
+
+The key of UI-WEB-96 and the policy of UI-WEB-94 can be replaced per job in its hook (`.ui-web-screenshots-project`, `.ui-web-a11y-project`, `.ui-react-native-screenshots-project`, `.ui-react-native-a11y-project` and the four `-release-project` hooks). GitLab does not merge `cache:` lists, so a hook that sets `cache:` replaces the whole list of the job: a consumer that overrides the key or the policy restates all three entries of UI-WEB-96, paths included. As in VEN-STK-23, a consumer replaces the policy by setting `cache: policy:` literally in the hook, and it then applies to every pipeline, the default branch included; a variable of the policy, set in the hook or as a project variable, does not change the default-branch policy, because the job's `rules:variables` takes precedence over a job variable.
+
+### UI-WEB-97 — The layer recommends a consumer to turn OFF the GitLab setting "Use separate caches for protected branches"
+- **kind:** info
+- **depends:** UI-WEB-94, VEN-STK-24
+
+The recommendation about the GitLab setting "Use separate caches for protected branches" is that of VEN-STK-24, for the same reason: with it on, the default branch writes the `-protected` archive that an unprotected branch never reads, and UI-WEB-94 does nothing. It is advice, not a check, and agent-core never changes a consumer's project settings. The cache-poisoning path that the setting closes is accepted on the same ground: development is fully controlled, and these jobs publish no package.
+
+
+### UI-WEB-49 — Before any work, a screenshot or accessibility job compares the Playwright version of its image with the pinned one
+- **kind:** req
+- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35
 
 The screenshot jobs and the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`) are the only jobs of the layer that run Playwright, and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`. In its `mr` and `full` modes the script runs the preflight first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
-The version of the job is the exact Playwright version the script installs (UI-WEB-44); the preflight compares the image with that constant and installs nothing. The version of the image is read from the tag of the image reference: the value of the variable `CI_JOB_IMAGE`, or of `UI_WEB_IMAGE` (UI-WEB-35) when `CI_JOB_IMAGE` is not set. The tag must be of the form `v<X.Y.Z>`, optionally followed by `-<suffix>`, and the version is `<X.Y.Z>`. A tag whose version part is not exactly `<X.Y.Z>`, such as `v1.2-1.2.3`, is unreadable, never parsed to a shorter version.
+The version of the job is the exact Playwright version of the README table (UI-WEB-22), held by the script; the preflight compares the image with it and installs nothing. The version of the image is read from the tag of the image reference: the value of `CI_JOB_IMAGE`, or of `UI_WEB_IMAGE` (UI-WEB-35) when `CI_JOB_IMAGE` is not set. The tag must be of the form `v<X.Y.Z>`, optionally followed by `-<suffix>`, and the version is `<X.Y.Z>`. A tag whose version part is not exactly `<X.Y.Z>`, such as `v1.2-1.2.3`, is unreadable, never parsed to a shorter version.
 
 ### UI-WEB-52 — Why the image version is read from its tag
 - **kind:** info
 - **depends:** UI-WEB-49
 
-The Playwright version of the job (UI-WEB-49) is the one the browser driver of the layer loads as the package `playwright`. The official Playwright image carries no npm package to ask, so its tag is the only record of its version that the job can read; the job does not start a browser to find out. A tag the form of UI-WEB-49 does not match (a digest reference, `latest`, another scheme) gives no version.
+The Playwright version of the job (UI-WEB-49) is the one the browser driver of the layer loads as the package `playwright` from the image. The tag of the image carries that version, and it is the record the job reads; the job does not start a browser to find out. A tag the form of UI-WEB-49 does not match (a digest reference, `latest`, another scheme) gives no version.
 
 ### UI-WEB-50 — A version mismatch or an unreadable image tag fails the job at once with one line, exit 2
 - **kind:** req

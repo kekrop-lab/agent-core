@@ -6,3 +6,4 @@ sh tests/ui-browser-settle.test.sh
 sh tests/ui-web-renderer-browser.test.sh
 sh tests/ui-determinism-browser.test.sh
 sh tests/ui-browser-render-determinism.test.sh
+sh tests/ui-browser-late-root.test.sh

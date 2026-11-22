@@ -67,7 +67,7 @@ BODY="$(grep -vE '^[[:space:]]*#' "$FRAGMENT")"
 has_line() { grep -qxF "$1" <<<"$BODY"; }
 has_line "  stage: verify" || fail "UI-LNK-15 stage" "not verify"
 has_line "  interruptible: true" || fail "UI-LNK-15 interruptible" "missing"
-has_line "  image: node:26-alpine" || fail "UI-LNK-15 image" "not the pinned node image"
+has_line '  image: $AGENT_CORE_BASE_IMAGE' || fail "UI-LNK-15 image" "not the base image variable"
 assert_eq "UI-LNK-15 no package is installed at runtime" "0" "$(grep -c 'apk add' <<<"$BODY" || true)"
 has_line "    - node .claude/stack/ui/tooling/ui-linkage.cjs check" || fail "UI-LNK-15 command" "missing"
 assert_eq "UI-LNK-15 no rules: filter, no allow_failure (blocking on every pipeline)" "0" "$(printf '%s\n' "$BODY" | grep -cE '^[[:space:]]+(rules|allow_failure|only|except):' || true)"

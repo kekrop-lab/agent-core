@@ -1,0 +1,176 @@
+# The image-build jobs of this repository (docs/tooling/ci-images.md, TOOL-IMG-5..8), included by .gitlab-ci.yml.
+# They sit in an included file so that .gitlab-ci.yml, whose jobs each have a row in the CI job registry
+# (scripts/registry/ci-job-facts.json), is not extended by a rule shape the registry checker has no class for
+# (`rules:` with `changes:`).
+#
+# Each job extends `.container-image-build` (stack/container/ci/container-image-build.yml, included next to this
+# file) with the Dockerfile, destination and tag of one image, and runs in a merge-request pipeline only when that
+# Dockerfile changes against the default branch. The jobs are in `.pre`, which runs before every other stage, so every job of a later stage waits
+# for the build of its image when the same pipeline changes its Dockerfile. A job that is itself in `.pre` and runs on a built
+# image names the build job in `needs:` with `optional: true` (a pipeline that changes no Dockerfile has no build job, and the
+# tag already exists in the registry).
+#
+# The tag of an image is raised, together with every reference to it, by any change to its Dockerfile (TOOL-IMG-7):
+#   agent-core-base            AGENT_CORE_BASE_IMAGE default in the fragments of stack/docs, stack/requirements,
+#                              stack/ui, stack/angular, stack/java and in bootstrap.sh's two generated jobs
+#   agent-core-ui-web          UI_WEB_IMAGE default in the fragments of stack/ui-web, and tests-playwright
+#   agent-core-ui-react-native UI_RN_IMAGE default in the fragments of stack/ui-react-native
+#   agent-core-ci              the `image:` of this repository's own verify jobs
+#   agent-core-own-<purpose>   the `image:` of the own jobs whose tool set `agent-core-ci` does not match (TOOL-IMG-11):
+#                              own-coreutils (tests-core-coreutils, revendor-rehearsal), own-curl (tests-core-curl,
+#                              verified-tree-probe), own-alpine (tests-alpine), own-publish (publish-release), own-eslint
+#                              (tests-eslint); internal to this repository, named by no shipped file
+# A test (tests/ci-tool-images.test.sh) keeps those references equal to the tags below.
+#
+# Tag reuse (TOOL-IMG-7): `check-image-tags` runs first in every merge request pipeline and FAILS when a Dockerfile differs
+# from the default branch's while its tag below is the tag the default branch uses; each build job names it in `needs:`, so
+# the push of a reused tag never happens. Accepted behaviour: a tag the default branch does not use (the new tag of this merge
+# request, or a new image) is pushed again by every pipeline of that merge request that rebuilds it, because nothing pulls
+# it before the merge; only the tag of the default branch is protected. It runs on the Playwright image, which already holds
+# git and Node and exists independently of any build here, unlike the images this file builds.
+check-image-tags:
+  stage: .pre
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    - node scripts/check-image-tags.cjs --base "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+
+build-image-base:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-base/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-base/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-ui-web:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-ui-web/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web"
+    IMAGE_BUILD_TAG: "v1.64.1-1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-ui-web/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-ui-react-native:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-ui-react-native/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native"
+    IMAGE_BUILD_TAG: "v1.64.1-1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-ui-react-native/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-ci:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "Dockerfile.ci"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ci"
+    IMAGE_BUILD_TAG: "2"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'Dockerfile.ci'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-coreutils:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-coreutils/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-coreutils"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-coreutils/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-curl:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-curl/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-curl"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-curl/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-alpine:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-alpine/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-alpine"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-alpine/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-publish:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-publish/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-publish"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-publish/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-eslint:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-eslint/Dockerfile"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-eslint"
+    IMAGE_BUILD_TAG: "1"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-eslint/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'

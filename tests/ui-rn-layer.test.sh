@@ -8,7 +8,7 @@
 #   A — the source tree: the manifest `stack/ui-react-native/layer.json` has the single requirement `stack/ui` and
 #       no `roles` key; the files at their fixed paths; the layer adds no locale check.
 #   B — selecting `stack/ui-react-native` alone pulls `stack/ui` in (one announcement line), vendors both layers,
-#       lists every file in the manifest, stamps the TypeScript templates with a header, splices the five jobs of the
+#       lists every file in the manifest, stamps the TypeScript templates with a header, splices the six jobs of the
 #       layer and the two jobs of stack/ui (linkage and locale: this layer adds no locale job of its own) into the
 #       managed block, seeds one project hook per job of the layer, and the vendored scripts run from the consumer's
 #       root.
@@ -47,8 +47,8 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml ci/ui-rn-emulator.yml tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs tooling/ui-rn-emulator.cjs tooling/ui-rn-emulator-job.sh"
-JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release ui-react-native-emulator-release"
+FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs"
+JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do
@@ -114,9 +114,6 @@ src/**/*.styles.android.ts" "$GLOB_OUT"
 TOK_OUT="$(cd "$T" && node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build 2>&1)" && TOK_RC=0 || TOK_RC=$?
 assert_eq "UI-RN-7 the vendored token build runs from the consumer root (exit)" "0" "$TOK_RC"
 assert_eq "UI-RN-7 the vendored token build writes the file" "ui-rn-tokens: wrote design/style/tokens.ts (0 tokens)" "$TOK_OUT"
-SKIP_OUT="$(cd "$T" && node .claude/stack/ui-react-native/tooling/ui-rn-emulator.cjs viewport 2>&1)" && SKIP_RC=0 || SKIP_RC=$?
-assert_eq "UI-RN-3 the vendored emulator script runs from the consumer root (exit)" "0" "$SKIP_RC"
-assert_eq "UI-RN-3 and reads the default viewport" "390x844" "$SKIP_OUT"
 
 # ---- C: orphaning is refused, deselecting removes everything ---------------------------------------
 run "$T" "stack/ui-react-native"
@@ -125,7 +122,6 @@ assert_eq "UI-RN-2 the refusal leaves the vendored stack/ui in place" "yes" "$(e
 run "$T" "core,tooling"
 [ "$RC" -eq 0 ] || fail "deselect exit" "rc=$RC: $(printf '%s' "$OUT" | tail -n 10)"
 assert_eq "UI-RN-28 deselecting removes the layer's jobs" "0" "$(job_count "$T" ui-react-native-tokens)"
-assert_eq "UI-RN-28 deselecting removes the emulator job" "0" "$(job_count "$T" ui-react-native-emulator-release)"
 assert_eq "UI-RN-28 deselecting removes the vendored tree" "no" "$(exists "$T/.claude/stack/ui-react-native")"
 
 new_target nolayer

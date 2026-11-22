@@ -139,7 +139,6 @@ const gradient = (x, y) => [x * 40, y * 50, (x + y) * 20];
     try { png.compare(base, base, bad); } catch (e) { thrown = e; }
     check(`UI-WEB-28 an out-of-range or missing tolerance is a RangeError: ${JSON.stringify(bad)}`, thrown instanceof RangeError, thrown);
   }
-  eq('UI-WEB-28 differingShare is the share of differing pixels', 0.0011, png.differingShare(base, solid(11, 1)));
 }
 
 // ---- UI-WEB-31, UI-WEB-32, UI-WEB-36: select --------------------------------------------------------------------

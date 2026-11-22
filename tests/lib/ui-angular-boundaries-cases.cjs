@@ -2,7 +2,7 @@
 // Cases of tests/ui-angular-boundaries.test.sh (agent-core Task #991; facts UI-ANG-5, UI-ANG-26..30, UI-ANG-32..35).
 //
 //   A - the shipped files and the versions: the README table holds eslint and eslint-plugin-boundaries each at one
-//       exact version, the install command and the wiring line repeat it, and the CI job tests-eslint installs the
+//       exact version, the install command and the wiring line repeat it, and the own-job image of tests-eslint carries the
 //       same versions (UI-ANG-27, UI-ANG-30).
 //   B - the REAL eslint and eslint-plugin-boundaries run the shipped config over fixture projects written into a
 //       scratch directory: each forbidden import is reported with its rule name, a feature-to-feature deep import and
@@ -56,7 +56,10 @@ const job = /^tests-eslint:\n([\s\S]*?)(?=^\S)/m.exec(ci);
 check('UI-ANG-5 the repository CI has the job tests-eslint', job !== null);
 if (job !== null) {
   const body = job[1];
-  check('UI-ANG-30 the job installs the eslint, plugin and TypeScript parser versions of the README table', body.includes(`npm install --no-save --no-audit --no-fund eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN} @eslint-community/eslint-plugin-eslint-comments@${COMMENTS} typescript-eslint@${TSESLINT} typescript@${TYPESCRIPT}\n`));
+  // The job installs nothing (TOOL-LCI-4): the own-job image the job runs on carries the packages, so the versions are held in its Dockerfile.
+  check('UI-ANG-30 TOOL-LCI-4 the job runs on the own-job image agent-core-own-eslint and installs no package', /^  image: \$CI_REGISTRY_IMAGE\/agent-core-own-eslint:[1-9][0-9]*$/m.test(body) && !/npm install|apk add/.test(body.replace(/^\s*#.*$/gm, '')));
+  const eslintDockerfile = read('scripts', 'docker', 'agent-core-own-eslint', 'Dockerfile');
+  check('UI-ANG-30 the image of the job installs the eslint, plugin and TypeScript parser versions of the README table', eslintDockerfile.includes(`npm install --no-save --no-audit --no-fund eslint@${ESLINT} eslint-plugin-boundaries@${PLUGIN} @eslint-community/eslint-plugin-eslint-comments@${COMMENTS} typescript-eslint@${TSESLINT} typescript@${TYPESCRIPT} `));
   check('UI-ANG-5 the job turns a missing package into a failure', body.includes('UI_ANGULAR_LINT_REQUIRE: "1"'));
   check('UI-ANG-5 the job runs the group list tests-eslint', body.includes('scripts/ci-test-groups/eslint.list'));
 }
@@ -66,7 +69,7 @@ async function main() {
   let ESLint;
   let tseslint;
   try {
-    // A bare import resolves from this file upward, i.e. to node_modules at the repository root.
+    // A bare import resolves from this file upward: the repository's node_modules in a local workspace install, /node_modules of the image agent-core-own-eslint in CI.
     ({ ESLint } = await import('eslint'));
     await import('eslint-plugin-boundaries');
     await import('@eslint-community/eslint-plugin-eslint-comments');

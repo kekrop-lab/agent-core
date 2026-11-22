@@ -133,6 +133,33 @@ Each of the two jobs has its own `rules:` in its fragment, `stack/java/ci/java-v
 
 A `rules:` set in the hook `.java-verify-project` changes neither filter of VEN-STK-19, because a job's own `rules:` wins over an extended hook. The one override is the variable `JAVA_VERIFY_SOURCE_INPUT` (default `**/src/**/*`, in `.java-verify-defaults`), set in that hook, which adds layout-dependent source paths to the list of `java-verify` only; `java-agent-layers-check` has no overridable variable.
 
+### VEN-STK-21 — `java-verify` uses one Maven repository cache key per project, independent of the ref
+- **kind:** req
+- **depends:** VEN-STK-19
+
+The cache of the Maven repository at `.m2/repository` has a single key for the whole project: it does not contain the branch, tag or merge request, so every pipeline of the project names the same cache and a new branch no longer starts cold. The `.m2/repository` path contract and `MAVEN_OPTS` are unchanged.
+
+### VEN-STK-22 — Only the default branch writes the shared `java-verify` cache; every other pipeline only restores it
+- **kind:** req
+- **depends:** VEN-STK-21
+
+The cache policy of `java-verify` is `pull-push` on a pipeline of the default branch and `pull` on every other pipeline: a branch, a merge request and a tag pipeline restore the shared cache of VEN-STK-21 and never upload it.
+The choice is made on the ref the pipeline actually runs for, so it holds in a merge request pipeline too, where the branch variable of the commit is unset.
+
+### VEN-STK-23 — A consumer overrides the cache key and policy of `java-verify` through the hook `.java-verify-project`
+- **kind:** req
+- **depends:** VEN-STK-21, VEN-STK-22
+
+The key of VEN-STK-21 and the policy of VEN-STK-22 can be replaced by a consumer in the hook `.java-verify-project`. The `.m2/repository` path contract and `MAVEN_OPTS` stay as the layer defines them.
+A consumer replaces the policy by setting `cache: policy:` literally in the hook; it then applies to every pipeline, the default branch included. Setting the variable `JAVA_VERIFY_CACHE_POLICY` (default `pull`) in the hook or as a project variable does not change the default-branch policy: the job's `rules:variables`, which sets that variable to `pull-push` on the default branch, takes precedence over a job variable, so that pipeline stays `pull-push`. This differs from `JAVA_VERIFY_SOURCE_INPUT`, which a hook variable does override.
+
+### VEN-STK-24 — The layer recommends a consumer to turn OFF the GitLab setting "Use separate caches for protected branches"
+- **kind:** info
+- **depends:** VEN-STK-21, VEN-STK-22
+
+With the setting on, the default branch (protected) writes the `-protected` archive of the shared key, while an unprotected branch reads the `-non_protected` archive that nobody writes, so branches stay cold and the scheme of VEN-STK-22 does nothing.
+The cache-poisoning path that the setting closes is accepted: development is fully controlled and no deliberate attacker is expected, `java-verify` runs `mvn verify` and publishes nothing, and a consumer's publish job must not restore this cache (part of the recommendation). agent-core never changes a consumer's project settings; this is advice, not a check.
+
 ### VEN-STK-18 — The "other paths" of the `docs-facts-impact.cjs` mixed-commit hint are the paths MCP-MR-41 counts as code
 - **kind:** req
 - **depends:** MCP-MR-41

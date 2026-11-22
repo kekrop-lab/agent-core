@@ -41,20 +41,25 @@ const AXE = table['axe-core'];
 check('UI-RNA-20 the table has @axe-core/playwright and axe-core, each one exact version', SEMVER.test(AXE_PW) && SEMVER.test(AXE), `${AXE_PW} ${AXE}`);
 eq('UI-RNA-20 axe-core is the version @axe-core/playwright is released with', AXE_PW, AXE);
 const body = fs.readFileSync(JOB, 'utf8');
-check('UI-RNA-20 the job script holds the table\'s versions and no other copy', body.includes(`AXE_PLAYWRIGHT_VERSION=${AXE_PW}\n`) && body.includes(`AXE_CORE_VERSION=${AXE}\n`) && (body.match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).every((v) => v === AXE_PW || v === AXE));
+check('UI-RNA-20 the job script holds no version and installs no axe package (the image carries them)', !/AXE_[A-Z_]*VERSION/.test(body) && (body.replace(/^\s*#.*$/gm, '').match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).length === 0 && !/axe-core@|@axe-core\/playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
+// TOOL-IMG-4: the Dockerfile of the React Native image carries the axe packages at the versions of the table
+{
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8');
+  check('UI-RNA-20 TOOL-IMG-4 the Dockerfile of the React Native image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
+}
 check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
 {
   const fragmentText = read('ci/ui-rn-a11y.yml');
-  check('UI-RNA-20 the fragment repeats no axe version (the job script installs them)', !/axe/.test(fragmentText.replace(/^#.*$/gm, '')));
+  check('UI-RNA-20 the fragment repeats no axe version (the image carries them)', !/axe/.test(fragmentText.replace(/^#.*$/gm, '')));
   const versions = fragmentText.replace(/^#.*$/gm, '').match(/[0-9]+\.[0-9]+\.[0-9]+/g) || [];
-  eq('UI-RNA-20 the only version in the fragment is the Playwright of the image tag', `${table.Playwright}`, versions.join(' '));
+  eq('UI-RNA-20 the only version in the fragment is the Playwright of the image tag', `${table.Playwright}`, [...new Set(versions)].join(' '));
 }
 
 // The repository's own real-browser job installs the same versions in one command and runs the browser test.
 {
   const ci = fs.readFileSync(path.join(fx.repo, '.gitlab-ci.yml'), 'utf8');
   const jobText = (/^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci) || [null, ''])[1];
-  check('UI-RNA-20 the tests-playwright job installs Playwright and the axe packages of the README table in one command (a second --no-save install would prune the first)', jobText.includes(`npm install --no-save --no-audit --no-fund playwright@${table.Playwright} @axe-core/playwright@${AXE_PW} axe-core@${AXE}\n`), jobText);
+  check('UI-RNA-20 TOOL-IMG-3 the tests-playwright job runs on the web image of the registry, which carries Playwright and the axe packages, and installs nothing', /image: \$CI_REGISTRY_IMAGE\/agent-core-ui-web:v[0-9.]+-[1-9][0-9]*\n/.test(jobText) && !/npm install|apk add/.test(jobText.replace(/^\s*#.*$/gm, '')), jobText);
   check('UI-RNA-19 and makes a missing browser a failure of the real-browser test, not a skip', /UI_RN_A11Y_REQUIRE_BROWSER: "1"/.test(jobText));
   check('UI-RNA-19 the real-browser test is in the playwright group', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').split('\n').includes('sh tests/ui-rn-a11y-browser.test.sh'));
 }
@@ -115,7 +120,7 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
     check('UI-RNA-11 UI-WEB-34 no environment variable tells the run it is a release run, the flag is the only way', !/\$\{?[A-Z_]*RELEASE/.test(body.replace(/^#.*$/gm, '')));
   }
   eq('UI-RNA-8 both jobs take their image from the variable UI_RN_IMAGE', '$UI_RN_IMAGE', defaults.image);
-  eq('UI-RNA-8 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_RN_IMAGE);
+  eq('UI-RNA-8 TOOL-IMG-6 the default image is the React Native layer image with the table\'s tag', `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:${table['Layer image tag']}`, defaults.variables.UI_RN_IMAGE);
   check('UI-RNA-8 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   eq('UI-RNA-8 the fragment sets the default Storybook build command of the screenshot jobs', read('ci/ui-rn-screenshots.yml').match(/UI_RN_STORYBOOK_BUILD: "([^"]+)"/)[1], defaults.variables.UI_RN_STORYBOOK_BUILD);
   check('UI-RNA-8 the job body falls back to the same default when the variable is empty', body.includes(`BUILD="${'$'}{UI_RN_STORYBOOK_BUILD:-${defaults.variables.UI_RN_STORYBOOK_BUILD}}"`));
@@ -163,7 +168,6 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   check('UI-RNA-2 the pinned tools are in the README table (UI-RNA-20)', SEMVER.test(AXE_PW) && SEMVER.test(AXE));
   // UI-RNA-3: the two mechanisms without a counterpart (the Playwright version preflight is no longer one: UI-RNA-10).
   check('UI-RNA-10 the Playwright version preflight has its counterpart: both jobs call the preflight of their screenshot job', /SHOTS_JOB" preflight/.test(webJob) && /SHOTS_JOB" preflight/.test(body.replace(/^\s*#.*$/gm, '')));
-  check('UI-RNA-3 the emulator job is not scanned: its body runs no axe and no a11y command', !/a11y|axe/i.test(fs.readFileSync(path.join(TOOLING, 'ui-rn-emulator-job.sh'), 'utf8')));
   check('UI-RNA-3 the layer names nothing of stack/angular: the gate takes no Angular builder', !/angular/i.test(body));
 }
 
@@ -756,6 +760,9 @@ const STUB_HOME = tmp('ui-rn-a11y-stubs');
 function jobProject(uiWebConfig) {
   const root = fx.project({ layer: true });
   fx.storybook(root, {});
+  // The consumer's own Storybook and react-native-web, as the lockfile install provides them (UI-RN-50).
+  put(root, 'node_modules/storybook/package.json', '{}');
+  put(root, 'node_modules/react-native-web/package.json', '{}');
   // The config is part of the base commit: a changed config selects every element (UI-RN-3).
   if (uiWebConfig) put(root, '.claude/ui-react-native.json', uiWebConfig);
   put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
@@ -782,14 +789,12 @@ function job(root, mode, env, script) {
       PATH: `${bin}${path.delimiter}${process.env.PATH}`, STUB_LOG: log, REAL_NODE: process.execPath,
       UI_RN_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // A CI_JOB_IMAGE of the host running this test must not leak into the preflight (UI-RNA-10).
-      UI_RN_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
+      UI_RN_IMAGE: `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [] };
 }
 const NPM_CI = 'npm ci --no-audit --no-fund';
-const PACKAGES = `playwright@${table.Playwright} storybook@${table.Storybook} react-native-web@${table['react-native-web']} @axe-core/playwright@${AXE_PW} axe-core@${AXE}`;
-const INSTALL = `npm install --no-save --no-audit --no-fund ${PACKAGES}`;
 const SELF = 'node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs self-test';
 const SCAN = 'node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements ui-rn-a11y/elements.txt --out ui-rn-a11y';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -798,7 +803,7 @@ const { dead } = require('./pid-probe.cjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function next() {
-  jobCases().then(() => finish('the React Native accessibility gate: the config key screens, the usage errors, the scan against a stub driver (stories, screens, finding lines, order, OK line, artifacts), the fragment, the index, the pinned versions and the body of the two jobs (skip, install with the axe packages, self-test before scan, the application started, awaited and stopped)'))
+  jobCases().then(() => finish('the React Native accessibility gate: the config key screens, the usage errors, the scan against a stub driver (stories, screens, finding lines, order, OK line, artifacts), the fragment, the index, the pinned versions and the body of the two jobs (skip, the lockfile install, self-test before scan, the application started, awaited and stopped)'))
     .catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
 }
 
@@ -818,12 +823,12 @@ async function jobCases() {
     put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
     fx.commitAll(root, 'card');
     const r = job(root, 'mr');
-    eq('UI-RNA-8 a selected set: install, install of the pinned tools with the axe packages in the same command, Storybook build, self-test, then scan', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-RNA-8 a selected set: the lockfile install and nothing else, Storybook build, self-test, then scan', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
     eq('UI-RNA-8 UI-RNA-8 the job passes the status of a clean run through', 0, r.status);
     eq('UI-RNA-7 the job uses the select of the screenshot jobs: its list is the artifact\'s first file', 'DS-CARD\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
     const st = job(root, 'mr', { STUB_SELFTEST_STATUS: '1' });
     eq('UI-RNA-8 a failing self-test ends the job with its status', 1, st.status);
-    eq('UI-RNA-8 and the scan never runs', [NPM_CI, INSTALL, 'built', SELF].join('\n'), st.calls.join('\n'));
+    eq('UI-RNA-8 and the scan never runs', [NPM_CI, 'built', SELF].join('\n'), st.calls.join('\n'));
     eq('UI-RNA-12 UI-RNA-8 the job passes the status of scan through (1)', 1, job(root, 'mr', { STUB_SCAN_STATUS: '1' }).status);
     eq('UI-RNA-12 UI-RNA-8 the job passes the status of scan through (2)', 2, job(root, 'mr', { STUB_SCAN_STATUS: '2' }).status);
     eq('UI-RNA-6 the mr mode needs the target branch of the merge request', 1, job(root, 'mr', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
@@ -834,25 +839,25 @@ async function jobCases() {
     const root = jobProject();
     const r = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-RNA-6 the full mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
-    eq('UI-RNA-6 the full mode runs the self-test and the scan with --release (UI-RNA-11)', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
+    eq('UI-RNA-6 the full mode runs the self-test and the scan with --release (UI-RNA-11)', [NPM_CI, 'built', SELF, `${SCAN} --release`].join('\n'), r.calls.join('\n'));
   }
   // ---- UI-RNA-6, CI-FP-3: the push to the default branch runs the whole palette WITHOUT --release; auto follows the pipeline
   {
     const root = jobProject();
     const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
     eq('UI-RNA-6 the push mode selects the whole palette with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/elements.txt'), 'utf8'));
-    eq('UI-RNA-6 UI-RNA-11 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+    eq('UI-RNA-6 UI-RNA-11 the push mode runs the self-test and the scan WITHOUT --release', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
     const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
-    eq('UI-RNA-6 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
+    eq('UI-RNA-6 the auto mode on a push pipeline is the push mode: the whole palette, no --release', [NPM_CI, 'built', SELF, SCAN].join('\n'), auto.calls.join('\n'));
     eq('UI-RNA-6 the auto mode on a merge request pipeline still needs the target branch', 1, job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
   }
   // ---- UI-RNA-8: the Storybook build command is the consumer's variable, else the default of the screenshot jobs
   {
     const root = jobProject();
     const unset = job(root, 'full', { UI_RN_STORYBOOK_BUILD: '' });
-    eq('UI-RNA-8 an empty variable falls back to the bare command', [NPM_CI, INSTALL, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
+    eq('UI-RNA-8 an empty variable falls back to the bare command', [NPM_CI, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
     const own = job(root, 'full');
-    eq('UI-RNA-8 the consumer\'s value is run as written', [NPM_CI, INSTALL, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
+    eq('UI-RNA-8 the consumer\'s value is run as written', [NPM_CI, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
   }
   // ---- UI-RNA-10: the Playwright version preflight of the screenshot job runs first, in both modes
   {
@@ -902,7 +907,7 @@ async function jobCases() {
     const server = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(${port},'127.0.0.1')"`;
     const ok = job(root, 'mr', { UI_RN_APP_START: server, UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30' });
     eq('UI-RNA-17 UI-RNA-50 a merge request that touches no element still scans the listed screens (exit)', 0, ok.status);
-    eq('UI-RNA-17 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, INSTALL, SELF, SCAN].join('\n'), ok.calls.join('\n'));
+    eq('UI-RNA-17 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, SELF, SCAN].join('\n'), ok.calls.join('\n'));
     const refused = await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
     eq('UI-RNA-16 the application is stopped when the job ends', true, refused);
 
@@ -974,7 +979,7 @@ async function jobCases() {
         const r = job(root, 'mr', env);
         eq('UI-RNA-48 off: the line is printed once', 1, r.stdout.split('\n').filter((l) => l === offLine).length);
         eq('UI-RNA-48 UI-RNA-9 off: the file route-coverage.txt has the one line', 'off: UI_RN_ROUTES is unset or empty\n', fs.readFileSync(path.join(root, 'ui-rn-a11y/route-coverage.txt'), 'utf8'));
-        eq('UI-RNA-48 off: nothing else changes (the same calls, no --routes)', [NPM_CI, INSTALL, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
+        eq('UI-RNA-48 off: nothing else changes (the same calls, no --routes)', [NPM_CI, 'built', SELF, SCAN].join('\n'), r.calls.join('\n'));
         fs.rmSync(path.join(root, 'ui-rn-a11y'), { recursive: true, force: true });
       }
       const docs = jobProject();
@@ -991,16 +996,16 @@ async function jobCases() {
       const r = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; printf "/\\n\\n/hero/:id\\n"' });
       eq('UI-RNA-49 on with nothing selected: no early exit, the exit is the scan\'s', 0, r.status);
       check('UI-RNA-49 the skipped line is not printed', !r.stdout.includes('ui-rn-a11y: skipped'), r.stdout);
-      eq('UI-RNA-44 UI-RNA-50 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, INSTALL, 'routes', SELF].join('\n'), r.calls.slice(0, 4).join('\n'));
-      check('UI-RNA-49 the scan gets --routes with a file', r.calls.length === 5 && r.calls[4].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
+      eq('UI-RNA-44 UI-RNA-50 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, 'routes', SELF].join('\n'), r.calls.slice(0, 3).join('\n'));
+      check('UI-RNA-49 the scan gets --routes with a file', r.calls.length === 4 && r.calls[3].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
       eq('UI-RNA-44 the file holds the standard output of the command, as printed', '/\n\n/hero/:id\n', copyOf(root));
       check('UI-RNA-47 on: route-coverage.txt is not written, and the off line is not printed', !fs.existsSync(path.join(root, 'ui-rn-a11y/route-coverage.txt')) && !r.stdout.includes('route coverage off'));
-      const file = (r.calls[4] || "").slice(`${SCAN} --routes `.length);
+      const file = (r.calls[3] || "").slice(`${SCAN} --routes `.length);
       check('UI-RNA-44 the route list lives outside the artifact and is removed when the job ends', !file.startsWith('ui-rn-a11y/') && !fs.existsSync(file), file);
       eq('UI-RNA-49 the scan status passes through: findings are exit 1', 1, job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SCAN_STATUS: '1' }).status);
       const st = job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SELFTEST_STATUS: '1' });
       eq('UI-RNA-49 UI-WA-13 a failing self-test still turns the job red, with the scan not run', 1, st.status);
-      eq('UI-RNA-49 and the scan does not run', 3, st.calls.length);
+      eq('UI-RNA-49 and the scan does not run', 2, st.calls.length);
       eq('UI-RNA-49 the full mode does the same', 0, job(root, 'full', { [ROUTES]: 'echo /x' }).status);
     }
     // the command fails, prints nothing or prints a bad line: exit 1, one message, no scan, after the install only
@@ -1011,7 +1016,7 @@ async function jobCases() {
       const failed = job(root, 'mr', { [ROUTES]: 'echo /x; exit 3' });
       eq('UI-RNA-47 a failing routes command is exit 1', 1, failed.status);
       eq('UI-RNA-47 with the one message naming its status', 'ui-rn-a11y: the routes command exited with status 3\n', failed.stderr);
-      eq('UI-RNA-47 the install ran, nothing after it', [NPM_CI, INSTALL].join('\n'), failed.calls.join('\n'));
+      eq('UI-RNA-47 the install ran, nothing after it', [NPM_CI].join('\n'), failed.calls.join('\n'));
       check('UI-RNA-47 no OK line and no route finding', !/OK|ROUTE-NOT-COVERED/.test(failed.stdout), failed.stdout);
       const silent = job(root, 'mr', { [ROUTES]: 'true' });
       eq('UI-RNA-47 a command that prints nothing is exit 1', 1, silent.status);
@@ -1020,14 +1025,14 @@ async function jobCases() {
       const bad = job(root, 'mr', { [ROUTES]: 'echo /a; echo hello' });
       eq('UI-RNA-47 a malformed line is exit 1', 1, bad.status);
       eq('UI-RNA-47 with its message naming the line', 'ui-rn-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr);
-      eq('UI-RNA-47 and no self-test or scan runs', [NPM_CI, INSTALL].join('\n'), bad.calls.join('\n'));
+      eq('UI-RNA-47 and no self-test or scan runs', [NPM_CI].join('\n'), bad.calls.join('\n'));
     }
     // the routes command runs after the install and before the Storybook build and the start of the application
     {
       const root = jobProject({ viewport: '640x480', screens: [{ id: 'home', path: '/' }] });
       card(root);
       const ordered = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; echo /', UI_RN_APP_START: 'echo started >> "$STUB_LOG"; sleep 30', UI_RN_APP_URL: 'http://127.0.0.1:9', UI_RN_APP_TIMEOUT: '1' });
-      eq('UI-RNA-44 the order is install, routes, build, start', [NPM_CI, INSTALL, 'routes', 'built'].join('\n'), ordered.calls.slice(0, 4).join('\n'));
+      eq('UI-RNA-44 the order is install, routes, build, start', [NPM_CI, 'routes', 'built'].join('\n'), ordered.calls.slice(0, 3).join('\n'));
       const marker = path.join(root, 'started.marker');
       const failed = job(root, 'mr', { [ROUTES]: 'exit 1', UI_RN_APP_START: `touch ${JSON.stringify(marker.replace(/\\/g, '/'))}; sleep 30`, UI_RN_APP_URL: 'http://127.0.0.1:9', UI_RN_APP_TIMEOUT: '1' });
       eq('UI-RNA-47 a failed routes command comes before the application is started', false, fs.existsSync(marker));
@@ -1045,6 +1050,15 @@ async function jobCases() {
       eq('UI-RNA-49 and nothing is installed', '', noStart.calls.join('\n'));
     }
   }
+  // ---- UI-RN-50: a tree without Storybook or react-native-web is exit 2 before the build, with the job's own label
+  for (const missing of ['storybook', 'react-native-web']) {
+    const root = jobProject();
+    fs.rmSync(path.join(root, 'node_modules', missing), { recursive: true });
+    const r = job(root, 'full');
+    eq(`UI-RN-50 the accessibility job refuses a tree without ${missing} (exit)`, 2, r.status);
+    eq(`UI-RN-50 the refusal names ${missing} and the job`, `ui-rn-a11y: the package ${missing} is missing from the installed dependencies; add it to the project's dependencies (the image carries no ${missing})`, r.stderr.trim());
+    eq(`UI-RN-50 without ${missing} nothing ran after the install: no build, no self-test, no scan`, NPM_CI, r.calls.join('\n'));
+  }
   // ---- the install step shared with the screenshot jobs (UI-RNA-8, UI-RNA-20)
   {
     const install = (files, env) => {
@@ -1059,15 +1073,15 @@ async function jobCases() {
       return { status: r.status, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '' };
     };
     let r = install(['package.json', 'package-lock.json']);
-    eq('UI-RNA-20 npm: the pinned tools and the axe packages go on in one command', `${NPM_CI}\n${INSTALL}`, r.calls);
+    eq('UI-RNA-20 npm: the lockfile install only, the axe packages are in the image', NPM_CI, r.calls);
     r = install(['package.json', 'pnpm-lock.yaml']);
-    eq('UI-RNA-20 pnpm: the same list with pnpm add -D', `npm install --global --no-audit --no-fund pnpm@${table.pnpm}\npnpm install --frozen-lockfile\npnpm add -D ${PACKAGES}`, r.calls);
+    eq('UI-RNA-20 pnpm: the frozen install only', 'pnpm install --frozen-lockfile', r.calls);
     r = install(['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']);
-    check('UI-RNA-20 pnpm in a workspace: -w and the same list', r.calls.endsWith(`pnpm add -D -w ${PACKAGES}`), r.calls);
+    eq('UI-RNA-20 pnpm in a workspace: the frozen install only, no pnpm add -w', 'pnpm install --frozen-lockfile', r.calls);
     r = install(['package.json', 'yarn.lock']);
-    eq('UI-RNA-20 yarn: the same list with yarn add -D -W', `npm install --global --no-audit --no-fund yarn@${table.Yarn}\nyarn install --frozen-lockfile\nyarn add -D -W ${PACKAGES}`, r.calls);
+    eq('UI-RNA-20 yarn: the frozen install only', 'yarn install --frozen-lockfile', r.calls);
     r = install(['package.json'], { UI_RN_INSTALL: 'echo custom >> "$STUB_LOG"' });
-    eq('UI-RNA-8 UI_RN_INSTALL replaces the install, the pinned tools still go on', `custom\n${INSTALL}`, r.calls);
+    eq('UI-RNA-8 UI_RN_INSTALL replaces the install, nothing goes on after it', 'custom', r.calls);
     r = install(['package.json']);
     eq('UI-RNA-8 no lockfile is exit 2 (the rule of UI-RN-48)', 2, r.status);
     check('UI-RNA-8 the refusal is the job\'s own: it names ui-rn-a11y and UI_RN_INSTALL', r.stderr.startsWith('ui-rn-a11y: ') && r.stderr.includes('UI_RN_INSTALL'), r.stderr);

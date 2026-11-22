@@ -5,12 +5,14 @@
 # There is deliberately no report-only mode and no rules: filter, like ui-linkage-check.
 #
 # `check` reads only files already in the repository (no git history, no network), so the job needs
-# nothing but Node: the pinned official `node:26-alpine` image, like ui-linkage-check.
+# nothing but Node: the base image of the variable AGENT_CORE_BASE_IMAGE, like ui-linkage-check.
 # A project with no locale files and no key usage passes unchanged. `interruptible: true` because the job
 # only reads and reports.
 ui-locale-check:
   stage: verify
   interruptible: true
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   script:
     - node .claude/stack/ui/tooling/ui-locale.cjs check

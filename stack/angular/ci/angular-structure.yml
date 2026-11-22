@@ -7,12 +7,14 @@
 # merge-request and default branch alike: no rules: filter, no report-only mode, like ui-linkage-check.
 #
 # The checker reads only files already in the repository and installs nothing, so the job needs nothing but Node:
-# the pinned official `node:26-alpine` image. A project whose source directory is not `src`, or that needs another
+# the base image of the variable AGENT_CORE_BASE_IMAGE (default: agent-core-base of agent-core's registry). A project whose source directory is not `src`, or that needs another
 # image, sets it in the `.angular-structure-project` hook (extends order: defaults first, hook last, so a value set
 # in the hook wins; a key set in the job itself would win over both, which is why image and script sit in the
 # defaults). `interruptible: true` because the job only reads and reports.
 .angular-structure-defaults:
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
   script:
     - node .claude/stack/angular/tooling/angular-structure.mjs src
 

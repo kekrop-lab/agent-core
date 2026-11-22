@@ -1764,6 +1764,56 @@ function violationsForRestProjectSettings(obj) {
   return out;
 }
 
+/**
+ * TASK #1114 — container-registry-get.cjs / container-registry-set.cjs and
+ * registry-cleanup-policy-get.cjs / registry-cleanup-policy-set.cjs read two
+ * more fields off the IDENTICAL GET /projects/:id response:
+ * `container_registry_access_level` (always present, vocabulary
+ * disabled/private/enabled) and the `container_expiration_policy` object.
+ * The object is checked only when GitLab returns it (it is not guaranteed to
+ * this script's read-only token's project role), and each field inside it
+ * only when present, with null accepted for the unset ones — the same "a
+ * field GitLab omits is reported absent, never invented" stance the getter
+ * takes, so a clean instance must never read as a violation.
+ */
+const REGISTRY_ACCESS_LEVEL_VOCAB = ['disabled', 'private', 'enabled'];
+const EXPIRATION_CADENCE_VOCAB = ['1d', '7d', '14d', '1month', '3month'];
+const EXPIRATION_OLDER_THAN_VOCAB = ['7d', '14d', '30d', '90d'];
+const EXPIRATION_KEEP_N_VOCAB = [1, 5, 10, 25, 50, 100];
+
+function violationsForRestProjectRegistry(obj) {
+  const out = [];
+  if (!obj || !REGISTRY_ACCESS_LEVEL_VOCAB.includes(obj.container_registry_access_level)) {
+    out.push(
+      `project: container_registry_access_level vocabulary mismatch — got ${JSON.stringify(obj && obj.container_registry_access_level)}, ` +
+        `want one of ${REGISTRY_ACCESS_LEVEL_VOCAB.join('/')} (container-registry-get.cjs's own field)`,
+    );
+  }
+  const policy = obj ? obj.container_expiration_policy : undefined;
+  if (policy === undefined || policy === null) return out;
+  if (typeof policy !== 'object' || Array.isArray(policy)) {
+    out.push(`project: container_expiration_policy must be an object when present — got ${JSON.stringify(policy)}`);
+    return out;
+  }
+  const checks = [
+    ['enabled', (v) => typeof v === 'boolean', 'an exact boolean'],
+    ['cadence', (v) => EXPIRATION_CADENCE_VOCAB.includes(v), `one of ${EXPIRATION_CADENCE_VOCAB.join('/')}`],
+    ['keep_n', (v) => EXPIRATION_KEEP_N_VOCAB.includes(v), `one of ${EXPIRATION_KEEP_N_VOCAB.join('/')}`],
+    ['older_than', (v) => EXPIRATION_OLDER_THAN_VOCAB.includes(v), `one of ${EXPIRATION_OLDER_THAN_VOCAB.join('/')}`],
+    ['name_regex', (v) => typeof v === 'string', 'a string'],
+    ['name_regex_keep', (v) => typeof v === 'string', 'a string'],
+  ];
+  for (const [field, ok, want] of checks) {
+    if (!Object.prototype.hasOwnProperty.call(policy, field)) continue;
+    const v = policy[field];
+    if (v === null && field !== 'enabled') continue; // unset, GitLab's own "absent" for these
+    if (!ok(v)) {
+      out.push(`project: container_expiration_policy.${field} must be ${want} or null — got ${JSON.stringify(v)} (registry-cleanup-policy-get.cjs reads it directly)`);
+    }
+  }
+  return out;
+}
+
 // The REST issue_type/type fields carry TWO DIFFERENT vocabularies for the
 // exact SAME fact, on the SAME response object — live-verified directly
 // (project 3, rework #289 r2's own probe, 100 live issues sampled):
@@ -3500,6 +3550,39 @@ const SELF_TEST_CASES = [
     expectClean: false,
   },
   {
+    name: 'restProjectRegistry-good',
+    fn: violationsForRestProjectRegistry,
+    input: {
+      container_registry_access_level: 'private',
+      container_expiration_policy: { enabled: true, cadence: '7d', keep_n: 10, older_than: '30d', name_regex: null, name_regex_keep: '.*' },
+    },
+    expectClean: true,
+  },
+  {
+    name: 'restProjectRegistry-good-no-policy-object',
+    fn: violationsForRestProjectRegistry,
+    input: { container_registry_access_level: 'disabled' },
+    expectClean: true,
+  },
+  {
+    name: 'restProjectRegistry-bad-access-level-vocabulary',
+    fn: violationsForRestProjectRegistry,
+    input: { container_registry_access_level: 'public' },
+    expectClean: false,
+  },
+  {
+    name: 'restProjectRegistry-bad-cadence-vocabulary',
+    fn: violationsForRestProjectRegistry,
+    input: { container_registry_access_level: 'enabled', container_expiration_policy: { cadence: '2d' } },
+    expectClean: false,
+  },
+  {
+    name: 'restProjectRegistry-bad-enabled-as-string',
+    fn: violationsForRestProjectRegistry,
+    input: { container_registry_access_level: 'enabled', container_expiration_policy: { enabled: 'true' } },
+    expectClean: false,
+  },
+  {
     name: 'restIssue-good',
     fn: violationsForRestIssue,
     input: {
@@ -4852,6 +4935,18 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       },
     },
     {
+      // TASK #1114 — the registry-access-level and cleanup-policy tools read
+      // two more fields off the IDENTICAL GET /projects/:id endpoint; a
+      // genuinely different field set, so its own contract point (#329's
+      // guard), not a silent fold into rest-project-settings.
+      name: 'rest-project-registry',
+      standsFor: 'tests/mcp-gitlab-registry-settings.test.sh\'s own GET /projects/:id fixture (container_registry_access_level and the container_expiration_policy object: enabled/cadence/keep_n/older_than/name_regex/name_regex_keep), read by container-registry-get.cjs and registry-cleanup-policy-get.cjs, and by container-registry-set.cjs / registry-cleanup-policy-set.cjs for their own before-write and after-write reads; plus those tools\' PUT round-trip cases in the same test file.',
+      run: async (host, token, project) => {
+        const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}`);
+        return { evidence: body, violations: violationsForRestProjectRegistry(body) };
+      },
+    },
+    {
       name: 'rest-issue',
       standsFor:
         'every stub server\'s own issueMatch GET handler (status, work-items, legacy) — all three return the ' +
@@ -5435,6 +5530,20 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
 // ---------------------------------------------------------------------------
 
 const NOT_COVERED = [
+  {
+    // TASK #1114 — the job-token allowlist tools' own reader.
+    file: 'tests/mcp-gitlab-registry-settings.test.sh',
+    endpoints:
+      'GET .../job_token_scope/allowlist and GET .../job_token_scope/groups_allowlist (tools/lib/job-token-allowlist.cjs\'s ' +
+      'readEntries, called by job_token_allowlist_list/add/remove alike) and POST/DELETE on the same two paths (the ' +
+      'add/remove mutations, squarely inside this file\'s own "no mutation, ever" boundary). The two GETs are genuine ' +
+      'reads with no live CONTRACT_POINTS check added yet: the allowlist endpoints need a Maintainer role, which this ' +
+      'script\'s own read-only token is not guaranteed to hold, and the new tools cannot be exercised through this ' +
+      'repository\'s own MCP server in the SAME session that wrote them (restart requirement) — a live comparison ' +
+      'against the real {id, path_with_namespace, ...} (projects) and documented {id, web_url, name} (groups) entry shapes is PENDING for ' +
+      'whoever next runs contract-check.cjs live with a Maintainer-level token, not performed here on an unverified ' +
+      'reading.',
+  },
   { file: 'tests/mcp-gitlab-client.test.sh', endpoints: 'POST/GET .../notes (comment create/read; the command-only create response, HTTP 202 {commands_changes, summary}, is shape-locked OFFLINE ONLY by violationsForCommentPostCommandOnly, never live: it is a POST, TASK #678); GET /api/v4/whoami-echo (an identity probe this stub invents, not a real GitLab endpoint)' },
   { file: 'tests/mcp-gitlab-identity.test.sh', endpoints: 'GET .../issues/:iid/notes' },
   {
@@ -5913,6 +6022,7 @@ module.exports = {
   violationsForGraphqlTimeTracking,
   violationsForRestProject,
   violationsForRestProjectSettings,
+  violationsForRestProjectRegistry,
   violationsForRestIssue,
   violationsForRestMergeRequest,
   violationsForRestMergeRequestListEntry,

@@ -10,8 +10,7 @@
 //   node ui-rn-screenshots.cjs compare --elements <file> --out <dir> [--storybook <dir>]
 //                                      [--renderer <module>] [--root <dir>]
 //
-// The baselines compared are `<baselines>/<ID>/<state>.png`, the react-native-web set; the subdirectory
-// `<baselines>/emulator` holds the emulator's own baselines (UI-RN-41) and is read by ui-rn-emulator.cjs only.
+// The baselines compared are `<baselines>/<ID>/<state>.png`, the react-native-web set.
 // --renderer exists for the tests of the layer only (UI-RN-34): no environment variable selects a renderer and
 // the CI jobs never pass the flag.
 
@@ -27,8 +26,7 @@ if (require.main === module) {
     configRel: CONFIG_REL,
     ConfigError,
     loadConfig,
-    // The bounded comparison of the react-native-web leg, read from the config (on by default). The emulator
-    // `tolerance` key is the emulator leg's own and is not read here.
+    // The bounded comparison of the react-native-web leg, read from the config (on by default).
     tolerance: (cfg) => ({ channelTolerance: cfg.channelTolerance, pixelTolerance: cfg.pixelTolerance }),
     defaultRenderer: () => require('./ui-rn-renderer.cjs'),
     RunError: BrowserError,

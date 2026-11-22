@@ -3,8 +3,9 @@
 #   1. runs `select` of the screenshot jobs (Node only, seconds) and ends the job green when it prints "skipped (no
 #      affected element)" and no screen is listed in .claude/ui-web.json: no install, no build, no browser;
 #   2. otherwise installs the consumer's dependencies like the screenshot jobs do (the tool of its one lockfile, or the
-#      whole command of UI_WEB_INSTALL), then the pinned Playwright, Storybook, @axe-core/playwright and axe-core of
-#      the table in .claude/stack/ui-web/README.md with the same tool, builds Storybook with the command UI-WEB-33 resolves (the consumer UI_WEB_STORYBOOK_BUILD, else the Angular builder, else the bare command; the fragment sets no default)
+#      whole command of UI_WEB_INSTALL) and nothing else (the pinned Playwright, @axe-core/playwright and
+#      axe-core of the table in .claude/stack/ui-web/README.md are in the job image; Storybook is the consumer's own
+#      dependency, and a tree without it is exit 2 before the build, UI-WEB-44), builds Storybook with the command UI-WEB-33 resolves (the consumer UI_WEB_STORYBOOK_BUILD, else the Angular builder, else the bare command; the fragment sets no default)
 #      (only when an element is selected), starts the application with UI_WEB_APP_START and waits for UI_WEB_APP_URL
 #      (only when screens are listed), runs the command UI_WEB_ROUTES when it is set (route coverage: the early exit of 1. is
 #      then not taken), runs `self-test` and then `scan`, and stops the application.
@@ -41,20 +42,65 @@
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
-# One image for both: UI_WEB_IMAGE, whose default is the official Playwright image of the version in the table, with an
-# exact tag. A consumer that changes it sets it in BOTH hooks (`.ui-web-a11y-project` and
+# One image for both: UI_WEB_IMAGE, whose default is the layer image agent-core-ui-web of agent-core's registry, with
+# an exact tag. A consumer that changes it sets it in BOTH hooks (`.ui-web-a11y-project` and
 # `.ui-web-a11y-release-project`). A consumer with screens also sets UI_WEB_APP_START and UI_WEB_APP_URL (and,
-# optionally, UI_WEB_APP_TIMEOUT) in both hooks; neither has a default. The versions below repeat the table and
-# tests/ui-web-a11y.test.sh keeps them equal. Extends order: defaults first, hook last, so a value set in the hook wins.
+# optionally, UI_WEB_APP_TIMEOUT) in both hooks; neither has a default. The tag repeats the table's Playwright version
+# and tests/ui-web-a11y.test.sh keeps them equal. Extends order: defaults first, hook last, so a value set in the hook wins.
+# Dependency cache (UI-WEB-93..97): ONE cache for the project, shared by every job of the ui-web and ui-react-native
+# layers that installs from the lockfile, never one per ref or per job. It holds the download store of the package
+# manager (npm cache, pnpm store, Yarn cache), never node_modules, in .ui-deps-cache/ (the variables npm_config_cache,
+# npm_config_store_dir and YARN_CACHE_FOLDER of the defaults job point the managers there; change them in a hook only
+# together with the cache `paths:`). The key is derived from the lockfile (`cache:key:files`, which takes at most two files, so
+# one cache entry per lockfile: ui-deps-npm, ui-deps-pnpm, ui-deps-yarn; the other two stay empty), so a changed
+# lockfile gets a new key. Only a push to the default branch uploads it (`pull-push`); a branch, merge request,
+# tag or release pipeline only restores it (`pull`). GitLab has no per-ref cache rule, so the policy is a variable:
+# `cache: policy: $UI_WEB_CACHE_POLICY`, `pull` in the defaults job, `pull-push` set by the job's own `rules: variables:`
+# entry on the default-branch push (the same mechanism as stack/java/ci/java-verify.yml). The release job has no such
+# entry and never uploads. Override in the hook `.ui-web-a11y-project`: a `cache:` list of the hook replaces the whole
+# list (a list is not merged), so it restates the entries: the key in `key:`, the policy as a literal `policy: pull`,
+# which then applies to every pipeline. Setting the variable
+# `UI_WEB_CACHE_POLICY` in the hook does NOT change the default branch (`rules: variables:` wins).
+# Recommended, never enforced: turn OFF the project setting "Use separate caches for protected branches"; with it on,
+# the protected default branch writes an archive that an unprotected branch never reads.
 .ui-web-a11y-defaults:
   image: $UI_WEB_IMAGE
   variables:
-    UI_WEB_IMAGE: "mcr.microsoft.com/playwright:v1.64.1-noble"
+    UI_WEB_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:v1.64.1-1"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
     UI_WEB_BASELINES_INPUT: "design/screenshots/**/*"
     UI_WEB_PALETTE_INPUT: "design/palette/**/*"
     UI_WEB_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
+    # Dependency download store inside the project directory, where GitLab can cache it (UI-WEB-93): each package
+    # manager is pointed at its own subdirectory, and only the one the lockfile selects is filled.
+    npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
+    npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
+    YARN_CACHE_FOLDER: "$CI_PROJECT_DIR/.ui-deps-cache/yarn"
+    # Cache policy: `pull` unless a rule of the job sets `pull-push` (the default branch), see "Dependency cache" above.
+    UI_WEB_CACHE_POLICY: "pull"
+  cache:
+    - key:
+        files:
+          - package-lock.json
+        prefix: ui-deps-npm
+      paths:
+        - .ui-deps-cache/npm/
+      policy: $UI_WEB_CACHE_POLICY
+    - key:
+        files:
+          - pnpm-lock.yaml
+        prefix: ui-deps-pnpm
+      paths:
+        - .ui-deps-cache/pnpm/
+      policy: $UI_WEB_CACHE_POLICY
+    - key:
+        files:
+          - yarn.lock
+        prefix: ui-deps-yarn
+      paths:
+        - .ui-deps-cache/yarn/
+      policy: $UI_WEB_CACHE_POLICY
   artifacts:
     when: always
     expire_in: "14 days"
@@ -98,6 +144,8 @@ ui-web-a11y:
           - '$UI_WEB_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        UI_WEB_CACHE_POLICY: pull-push
   script:
     # `auto` is `mr` on a merge request pipeline and `push` (the full set, no --release) on a push to the default branch.
     - sh .claude/stack/ui-web/tooling/ui-web-a11y-job.sh auto

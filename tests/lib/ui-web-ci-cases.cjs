@@ -28,12 +28,23 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the CI image', '@axe-core/playwright|CI image|Node|Playwright|Storybook|Style Dictionary|Yarn|axe-core|pnpm|stylelint', Object.keys(table).sort().join('|'));
+eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|Layer image tag|Node|Playwright|Storybook|Style Dictionary|Yarn|axe-core|pnpm|stylelint', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright', '@axe-core/playwright', 'axe-core', 'pnpm', 'Yarn']) {
   check(`UI-WEB-22 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
-eq('UI-WEB-22 the CI image is the official Playwright image of the recorded Playwright version, exact tag', `mcr.microsoft.com/playwright:v${table.Playwright}-noble`, table['CI image']);
+check('UI-WEB-22 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>-<N>, never latest', new RegExp(`^v${table.Playwright.replace(/\./g, '\\.')}-[1-9][0-9]*$`).test(table['Layer image tag']), table['Layer image tag']);
+// the default of UI_WEB_IMAGE in every fragment of the layer (TOOL-IMG-6): the registry image of this project with the table's tag
+const WEB_DEFAULT = `$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-web:${table['Layer image tag']}`;
+// TOOL-IMG-3: the Dockerfile of the image repeats the table, holds no Storybook and is built on the Playwright image of the recorded version
+{
+  const dockerfile = fs.readFileSync(path.join(fx.repo, 'scripts', 'docker', 'agent-core-ui-web', 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '');
+  eq('TOOL-IMG-3 UI-WEB-22 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
+  const pkgs = {};
+  for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
+  eq('TOOL-IMG-3 UI-WEB-22 UI-WA-14 the Dockerfile installs exactly Playwright, axe, stylelint, Style Dictionary, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], stylelint: table.stylelint, 'style-dictionary': table['Style Dictionary'], pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
+  check('TOOL-IMG-3 UI-WEB-44 the Dockerfile holds no Storybook', !/storybook/i.test(dockerfile));
+}
 check('UI-WEB-22 the only place a version is stated is the table: the README names each version elsewhere only as an install command or the image', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => Object.values(table).some((cell) => cell.includes(v))));
 check('UI-WEB-22 the install commands of the README repeat the table', readme.includes(`npm install --save-dev playwright@${table.Playwright}`) && readme.includes(`npm install --save-dev style-dictionary@${table['Style Dictionary']}`) && readme.includes(`npm install --save-dev stylelint@${table.stylelint}`) && readme.includes(`Storybook ${table.Storybook}`));
 const SD = table['Style Dictionary'];
@@ -53,22 +64,23 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));
   const job = tokens['ui-web-tokens'];
   eq('UI-WEB-23 the job extends the defaults, then the project hook', '.ui-web-tokens-defaults .ui-web-tokens-project', job.extends.join(' '));
-  eq('UI-WEB-23 the job installs the recorded Style Dictionary into its own workspace', `npm install --no-save --no-audit --no-fund style-dictionary@${SD}`, job.script[0]);
-  eq('UI-WEB-6 the job runs the check', 'node .claude/stack/ui-web/tooling/ui-web-tokens.cjs check', job.script[1]);
-  eq('UI-WEB-23 the image is Node of the recorded version', `node:${table.Node}-alpine`, tokens['.ui-web-tokens-defaults'].image);
+  eq('UI-WEB-6 UI-WEB-23 TOOL-IMG-1 the tokens job installs nothing: it runs the check only (Style Dictionary is in the image)', 'node .claude/stack/ui-web/tooling/ui-web-tokens.cjs check', job.script.join(' && '));
+  eq('UI-WEB-23 TOOL-IMG-3 the tokens image is the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', tokens['.ui-web-tokens-defaults'].image);
+  eq('UI-WEB-35 TOOL-IMG-6 the tokens default image is the layer image with the tag of the table', WEB_DEFAULT, tokens['.ui-web-tokens-defaults'].variables.UI_WEB_IMAGE);
   const styl = fragment('ui-web-stylelint');
   eq('UI-WEB-23 the stylelint fragment defines the job and its defaults', '.ui-web-stylelint-defaults ui-web-stylelint', Object.keys(styl).sort().join(' '));
   const sjob = styl['ui-web-stylelint'];
   eq('UI-WEB-23 the stylelint job extends the defaults, then the project hook', '.ui-web-stylelint-defaults .ui-web-stylelint-project', sjob.extends.join(' '));
-  eq('UI-WEB-23 the stylelint job installs the recorded stylelint into its own workspace', `npm install --no-save --no-audit --no-fund stylelint@${table.stylelint}`, sjob.script[0]);
-  eq('UI-WEB-13 the stylelint job runs the runner', 'node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs', sjob.script[1]);
-  eq('UI-WEB-23 the stylelint image is Node of the recorded version', `node:${table.Node}-alpine`, styl['.ui-web-stylelint-defaults'].image);
+  eq('UI-WEB-13 UI-WEB-23 TOOL-IMG-1 the stylelint job installs nothing: it runs the runner only (stylelint is in the image)', 'node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs', sjob.script.join(' && '));
+  eq('UI-WEB-23 TOOL-IMG-3 the stylelint image is the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', styl['.ui-web-stylelint-defaults'].image);
+  eq('UI-WEB-35 TOOL-IMG-6 the stylelint default image is the layer image with the tag of the table', WEB_DEFAULT, styl['.ui-web-stylelint-defaults'].variables.UI_WEB_IMAGE);
   const icons = fragment('ui-web-icons');
   eq('UI-WEB-59 UI-WEB-23 the icons fragment defines the job and its defaults', '.ui-web-icons-defaults ui-web-icons', Object.keys(icons).sort().join(' '));
   const ijob = icons['ui-web-icons'];
   eq('UI-WEB-59 UI-WEB-23 the icons job extends the defaults, then the project hook', '.ui-web-icons-defaults .ui-web-icons-project', ijob.extends.join(' '));
   eq('UI-WEB-59 the icons job runs check, and nothing else: no install, no browser', 'node .claude/stack/ui-web/tooling/ui-web-icons.cjs check', ijob.script.join(' && '));
-  eq('UI-WEB-59 UI-WEB-23 the icons image is Node of the recorded version', `node:${table.Node}-alpine`, icons['.ui-web-icons-defaults'].image);
+  eq('UI-WEB-59 UI-WEB-23 TOOL-IMG-3 the icons image is the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', icons['.ui-web-icons-defaults'].image);
+  eq('UI-WEB-35 TOOL-IMG-6 the icons default image is the layer image with the tag of the table', WEB_DEFAULT, icons['.ui-web-icons-defaults'].variables.UI_WEB_IMAGE);
   for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob], ['ui-web-icons', icons, ijob]]) {
     eq(`UI-WEB-23 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-WEB-23 ${name} is interruptible`, true, j.interruptible);
@@ -119,7 +131,7 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   eq('UI-WEB-34 the tag rule matches vX.Y.Z', true, tagRe.test('v2.19.0'));
   eq('UI-WEB-34 the tag rule matches no other tag', false, tagRe.test('v2.19.0-rc1') || tagRe.test('2.19.0') || tagRe.test('xv2.19.0') || tagRe.test('v2.19'));
   eq('UI-WEB-35 both jobs take their image from the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', defaults.image);
-  eq('UI-WEB-35 the default image is the table\'s image, exact tag', table['CI image'], defaults.variables.UI_WEB_IMAGE);
+  eq('UI-WEB-35 TOOL-IMG-6 the default image is the layer image with the table\'s tag, no host literal', WEB_DEFAULT, defaults.variables.UI_WEB_IMAGE);
   check('UI-WEB-35 the default image is not latest', !/latest/.test(defaults.variables.UI_WEB_IMAGE));
   eq('UI-WEB-33 the fragment sets no default for the Storybook build command', false, 'UI_WEB_STORYBOOK_BUILD' in defaults.variables);
   eq('UI-WEB-33 UI-WEB-34 UI-WEB-68 both jobs publish the output directory whether the job passes or fails', 'always ui-web-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
@@ -127,7 +139,7 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   const all = Object.values(doc).map((j) => JSON.stringify(j)).join('');
   check('UI-WEB-19 no job of the layer hosts a preview: no environment, pages job, deploy or release keyword', !/"environment"|"pages"|"release"|"deploy"/.test(all) && !('pages' in doc));
   const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
-  check('UI-WEB-23 the job body installs the recorded Playwright and Storybook', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && body.includes(`STORYBOOK_VERSION=${table.Storybook}\n`));
+  check('UI-WEB-49 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && !/STORYBOOK_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
   check('UI-WEB-19 the job body hosts nothing', !/\b(?:curl|wget|rsync|scp|ssh|publish|deploy)\b/.test(body.replace(/^#.*$/gm, '')));
 }
 
@@ -145,6 +157,8 @@ function jobProject(options) {
   const o = options || {};
   const root = fx.project({ layer: true });
   fx.storybook(root, {});
+  // The consumer's own Storybook, as the lockfile install provides it (UI-WEB-44): the job refuses a tree without it.
+  put(root, 'node_modules/storybook/package.json', '{}');
   // The jobs never pass --renderer (UI-WEB-41): the browser-free run replaces the fixture's own copy of the
   // default renderer module instead.
   put(root, '.claude/stack/ui-web/tooling/ui-web-renderer.cjs', `module.exports = require(${JSON.stringify(FAKE)});\n`);
@@ -172,13 +186,12 @@ function job(root, mode, env, extra) {
       UI_WEB_STORYBOOK_BUILD: 'sh tools/build.sh', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: 'main',
       // The preflight (UI-WEB-49) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host
       // running this test must not leak in.
-      UI_WEB_IMAGE: table['CI image'], CI_JOB_IMAGE: '',
+      UI_WEB_IMAGE: WEB_DEFAULT, CI_JOB_IMAGE: '',
     }, env || {}),
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim() : '', fake: fs.existsSync(path.join(root, 'fake.log')) };
 }
 const NPM_CI = 'npm ci --no-audit --no-fund';
-const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.Playwright} storybook@${table.Storybook}`;
 {
   const { root } = jobProject();
   put(root, 'README.md', 'changed\n');
@@ -197,7 +210,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   const r = job(root, 'mr');
   eq('UI-WEB-33 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-WEB-33 select printed the element and compare reported it', 'DS-CARD\nMISSING-BASELINE DS-CARD default', r.stdout.trim());
-  eq('UI-WEB-33 the job installed the recorded tools, then built Storybook with the variable\'s command', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
+  eq('UI-WEB-33 the job ran the lockfile install and nothing else, then built Storybook with the variable\'s command', `${NPM_CI}\nbuilt`, r.calls);
   eq('UI-WEB-33 the artifact directory holds the element list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt stories/src/card/card.tsx/DS-CARD/default.png', (() => {
     const out = [];
     const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else out.push(p); } };
@@ -233,7 +246,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
     if (angular) put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', `#!/bin/sh\necho ${ANGULAR_BUILD} >> "$STUB_LOG"\n`);
     fx.commitAll(root, 'card');
     const r = job(root, 'mr', { UI_WEB_STORYBOOK_BUILD: explicit });
-    eq(`UI-WEB-33 ${label}`, `${NPM_CI}\n${INSTALL}\n${expected}`, r.calls);
+    eq(`UI-WEB-33 ${label}`, `${NPM_CI}\n${expected}`, r.calls);
   };
   resolve('a non-empty consumer value wins over the Angular layer', true, 'sh tools/build.sh', 'built');
   resolve('a non-empty consumer value is used as written without the Angular layer', false, 'sh tools/build.sh', 'built');
@@ -253,7 +266,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-WEB-34 the full mode needs no merge request target', 1, noMr.status);
   check('UI-WEB-34 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
   check('UI-WEB-34 only the full mode passes --release to compare, never an environment variable', (() => { const b = fs.readFileSync(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-screenshots-job.sh'), 'utf8'); const full = b.split('full)')[1].split(';;')[0]; const mr = b.split('\n  mr)')[1].split(';;')[0]; return full.includes('compare_args="--release"') && !mr.includes('--release') && !/\$\{?[A-Z_]*RELEASE/.test(b.replace(/^#.*$/gm, '')); })());
-  check('UI-WEB-42 UI-WEB-44 the job of a project with a lock file installs its own dependencies first (npm ci), then the recorded tools', job(root, 'full').calls.startsWith(`${NPM_CI}\n${INSTALL}`));
+  eq('UI-WEB-42 UI-WEB-44 the job of a project with a lock file installs its own dependencies (npm ci) and adds nothing on top', `${NPM_CI}\nbuilt`, job(root, 'full').calls);
   // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));
   put(root, 'package.json', '{}');
@@ -265,12 +278,25 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
   eq('UI-WEB-42 a package.json without a lock file fails the job with exit 2', 2, none.status);
   eq('UI-WEB-42 the refused job runs no install and no build', '', none.calls);
 }
+// ---- UI-WEB-44: a tree without Storybook is a refusal before the build, naming the package
+{
+  const { root } = jobProject();
+  fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+  const r = job(root, 'full');
+  eq('UI-WEB-44 a dependency tree without storybook is exit 2', 2, r.status);
+  eq('UI-WEB-44 the refusal is one line on standard error naming storybook and saying to add it to the dependencies', 'ui-web-screenshots: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.trim());
+  eq('UI-WEB-44 the refused job ran the lockfile install only: no add, no build', NPM_CI, r.calls);
+  const withOwn = job(jobProject().root, 'full');
+  check('UI-WEB-44 with storybook in the tree the job builds', withOwn.calls.endsWith('built'), withOwn.calls);
+  const build = cp.spawnSync('sh', ['.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh', 'build'], { cwd: root, encoding: 'utf8' });
+  eq('UI-WEB-44 the build mode used by the accessibility jobs refuses the same way (exit)', 2, build.status);
+}
 // ---- UI-WEB-67: the push to the default branch runs the whole palette without --release; auto follows the pipeline source
 {
   const { root } = jobProject();
   const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   eq('UI-WEB-67 the push mode selects the whole palette, with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
-  eq('UI-WEB-67 the push mode installs and builds like the full mode', `${NPM_CI}\n${INSTALL}\nbuilt`, r.calls);
+  eq('UI-WEB-67 the push mode installs and builds like the full mode', `${NPM_CI}\nbuilt`, r.calls);
   const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
   const pushMode = body.split('\n  push)')[1].split(';;')[0];
   check('UI-WEB-67 the push mode never passes --release to compare, and fetches nothing from origin', pushMode.includes('compare_args=""') && !pushMode.includes('--release') && !/fetch/.test(pushMode));
@@ -315,8 +341,7 @@ const INSTALL = `npm install --no-save --no-audit --no-fund playwright@${table.P
 const JOB = path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh');
 installCases({
   check, eq, tmp, put, table, body: fs.readFileSync(JOB, 'utf8'), script: JOB, label: 'ui-web-screenshots', envVar: 'UI_WEB_INSTALL',
-  facts: { lock: 'UI-WEB-42', override: 'UI-WEB-43', pinned: 'UI-WEB-44', overrideTools: 'UI-WEB-45', table: 'UI-WEB-22' },
-  packages: [`playwright@${table.Playwright}`, `storybook@${table.Storybook}`],
+  facts: { lock: 'UI-WEB-42', override: 'UI-WEB-43', pinned: 'UI-WEB-44', table: 'UI-WEB-22' },
 });
 check('UI-WEB-43 the README documents UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(readme) && /replaces the whole install command/.test(readme));
 check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.test(read('ci/ui-web-screenshots.yml')));
@@ -350,7 +375,7 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
     eq(`UI-WEB-50 the unreadable image '${bad}' writes the unreadable-tag line`, UNREADABLE(bad), r.stderr.trim());
   }
   // CI_JOB_IMAGE wins; UI_WEB_IMAGE is the fallback only when it is not set.
-  const viaJob = pre({ CI_JOB_IMAGE: other, UI_WEB_IMAGE: table['CI image'] });
+  const viaJob = pre({ CI_JOB_IMAGE: other, UI_WEB_IMAGE: WEB_DEFAULT });
   eq('UI-WEB-49 UI-WEB-50 CI_JOB_IMAGE is read before UI_WEB_IMAGE, and the mismatch line names CI_JOB_IMAGE', MISMATCH(other, '1.0.0', 'CI_JOB_IMAGE'), viaJob.stderr.trim());
   const jobBad = 'x/playwright:latest';
   eq('UI-WEB-50 the unreadable-tag line names CI_JOB_IMAGE when it was read', UNREADABLE(jobBad, 'CI_JOB_IMAGE'), pre({ CI_JOB_IMAGE: jobBad }).stderr.trim());
@@ -371,7 +396,7 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   check('UI-WEB-51 the README states that the table lists the tested versions', /the versions this layer was tested with/.test(readme));
   check('UI-WEB-51 the README states that the Node and pnpm pins of the consumer take precedence and a difference is not an error', /Node and pnpm pins/.test(readme) && /take precedence over the table/.test(readme) && /is not an error/.test(readme));
   check('UI-WEB-51 the README lists the image tags of the hooks and UI_WEB_INSTALL as the pins, and not package.json', /Node and pnpm pins \(the image tags you set in the project hooks of the jobs, your `UI_WEB_INSTALL`\)/.test(readme) && !/pins[^.]*package\.json/.test(readme));
-  check('UI-WEB-51 the README statement sits next to the version table', readme.indexOf('| CI image |') < readme.indexOf('the versions this layer was tested with') && readme.indexOf('the versions this layer was tested with') < readme.indexOf('Node is the image tag'));
+  check('UI-WEB-51 the README statement sits next to the version table', readme.indexOf('| Layer image tag |') < readme.indexOf('the versions this layer was tested with') && readme.indexOf('the versions this layer was tested with') < readme.indexOf('Every job of the layer runs on the layer image'));
 }
 
 // ---- UI-WEB-69 to UI-WEB-73: the ownership rules of style.md#ownership and the preview templates ----------------------

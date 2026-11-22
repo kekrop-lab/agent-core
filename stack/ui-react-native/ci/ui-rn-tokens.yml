@@ -21,12 +21,14 @@
 # hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
 # The build needs no package (Node core only), so the job installs nothing: the recorded tool is the Node of the
-# image, the version of the table in .claude/stack/ui-react-native/README.md, which tests/ui-rn-ci.test.sh keeps
-# equal to the tag below. The image is Node on alpine; a consumer that needs another image or an npm proxy sets it
-# in the `.ui-react-native-tokens-project` hook (extends order: defaults first, hook last, so a value set in the hook wins).
+# layer image UI_RN_IMAGE (agent-core-ui-react-native of agent-core's registry, an exact tag), the version of the table
+# in .claude/stack/ui-react-native/README.md, which tests/ui-rn-ci.test.sh keeps equal to the Dockerfile of the image.
+# A consumer that needs another image sets UI_RN_IMAGE (extends order: defaults first, hook last, so a value set in
+# the hook wins).
 .ui-react-native-tokens-defaults:
-  image: node:26.13.0-alpine
+  image: $UI_RN_IMAGE
   variables:
+    UI_RN_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-ui-react-native:v1.64.1-1"
     UI_RN_TOKENS_INPUT: "design/tokens/**/*"
     UI_RN_STYLE_INPUT: "design/style/**/*"
 

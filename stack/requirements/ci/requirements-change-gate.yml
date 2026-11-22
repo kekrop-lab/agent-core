@@ -15,18 +15,18 @@
 # merge-base commit from CI_MERGE_REQUEST_DIFF_BASE_SHA, and the affected repositories from the lock
 # copies already committed in the repository. Whether a referenced Issue exists is left to the Reviewer.
 #
-# Needs Node and the version-control client: the pinned official `node:26-alpine` image (Node) plus git,
-# installed on every run because that image ships none. The base commit has to be in the clone, hence the full
-# history.
+# Needs Node and the version-control client: the base image of the variable AGENT_CORE_BASE_IMAGE (default:
+# agent-core-base of agent-core's registry), which holds both, so nothing is installed on every run. The base
+# commit has to be in the clone, hence the full history.
 requirements-change-gate:
   stage: verify
   interruptible: true
-  image: node:26-alpine
+  image: $AGENT_CORE_BASE_IMAGE
   variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
     GIT_DEPTH: "0"
   rules:
     - if: '$REQUIREMENTS_CHANGE_GATE == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
-    - apk add --no-cache git >/dev/null
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - node .claude/stack/docs/tooling/docs-facts.cjs requirements-gate

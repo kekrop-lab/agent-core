@@ -75,9 +75,9 @@ Nothing requires requirements for the whole existing corpus, and a new file with
 - **kind:** req
 - **depends:** REQ-LAY-8, REQ-BASE-9, REQ-BASE-11
 
-The section for a repository that implements requirements states that the vendored `docs-facts-check` job resolves the base of the comparison itself when `requirements.baseline` is set (REQ-BASE-11): only then it installs git and makes the history deep enough for the base commit.
+The section for a repository that implements requirements states that the vendored `docs-facts-check` job resolves the base of the comparison itself when `requirements.baseline` is set (REQ-BASE-11): only then it makes the history deep enough for the base commit, with the git of the base image.
 The consumer configures nothing for CI: it fetches no branch and sets no `baseRef` for the job.
-Without the key the job installs no git and fetches nothing.
+Without the key the job fetches nothing.
 
 ### REQ-BASE-11 — The base commit of the comparison in a merge-request pipeline is the diff base of the merge request
 - **kind:** req

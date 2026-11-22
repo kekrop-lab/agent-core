@@ -49,8 +49,9 @@
 # A consumer that does nothing sees no change from these steps; java-qodana is wired in
 # ci/qodana.yml already.
 .java-verified-tree-probe-defaults:
-  image: alpine:3.20
+  image: $AGENT_CORE_BASE_IMAGE
   variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
     # The heavy jobs whose success in the release merge request pipeline the probe requires. Extend
     # it in the project hook (the hook's variables: block wins), keeping java-qodana.
     VERIFIED_TREE_JOBS: "java-qodana"
@@ -76,8 +77,4 @@ java-verified-tree-probe:
     paths:
       - verified-tree.env
   script:
-    # A failed install is not an error here: the probe script itself reports a missing curl as the
-    # verdict "not-verified" and exits 0.
-    # Single-quoted whole line: a plain scalar holding ": " is a YAML mapping and fails the consumer's pipeline at creation.
-    - 'apk add --no-cache curl git >/dev/null 2>&1 || echo "verified-tree-probe: apk add curl git failed"'
     - sh .claude/tooling/verified-tree-probe.sh --out verified-tree.env

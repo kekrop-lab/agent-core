@@ -28,9 +28,9 @@ The job runs the `select` of `ui-web-screenshots.cjs` itself, so the set of a me
 
 ### UI-WA-5 — The job installs, self-tests, scans, and publishes `ui-web-a11y/` whether it passes or fails
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WA-44, UI-WEB-35, UI-WEB-42, UI-WEB-43, UI-WEB-44, UI-WEB-45
+- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WA-44, UI-WEB-35, UI-WEB-42, UI-WEB-43
 
-With a non-empty set of elements or of screens, or with route coverage on (UI-WA-44), the job, in order: installs the consumer's dependencies and then the pinned tools (UI-WA-14) by the rules of UI-WEB-42..45, with the same variable `UI_WEB_INSTALL`; builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-WA-12); runs the scan (UI-WA-7); stops the application.
+With a non-empty set of elements or of screens, or with route coverage on (UI-WA-44), the job, in order: installs the consumer's dependencies by the rules of UI-WEB-42 and UI-WEB-43, with the same variable `UI_WEB_INSTALL`, and no tool, because the pinned tools are in the image (UI-WA-14); builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-WA-12); runs the scan (UI-WA-7); stops the application.
 The image is the variable `UI_WEB_IMAGE`, with the default of UI-WEB-35; a consumer who changes it sets it in the hook of each of the two a11y jobs, as the screenshot jobs have theirs. The job publishes the directory `ui-web-a11y/` as an artifact with `when: always`: the element list and, per checked state, the raw result of axe as JSON.
 
 ### UI-WA-6 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
@@ -94,12 +94,12 @@ The expected findings are fixed in the self-test: `AXE` with rule `image-alt`, o
 The job runs `self-test` in the CI image with the pinned tools, after the Storybook build and before `scan`, and ends there with its exit status when it is not 0: no scan result is then trusted. The self-test is not part of the element set and is not skipped by an environment variable (UI-WA-8).
 So a browser, an axe or a walk that silently finds nothing is caught in the same image and run that would have passed a consumer's states.
 
-### UI-WA-14 — `@axe-core/playwright` and `axe-core` are pinned in the README table and installed by the job
+### UI-WA-14 — `@axe-core/playwright` and `axe-core` are pinned in the README table and carried by the image
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-23, UI-WEB-44
+- **depends:** UI-WEB-22, UI-WEB-23, TOOL-IMG-3
 
-The README table of UI-WEB-22 has the rows `@axe-core/playwright` and `axe-core`, each with one exact version, the same as `@axe-core/playwright` requires. The job installs `@axe-core/playwright@<version>` and `axe-core@<version>` of the table with the package manager chosen by the lockfile, in the same command as `playwright` and `storybook` (UI-WEB-44), so a consumer's `package.json` need not list them.
-The job script reads no other copy of those versions than the table's, and a test keeps the script and the fragment equal to the table (UI-WEB-22).
+The README table of UI-WEB-22 has the rows `@axe-core/playwright` and `axe-core`, each with one exact version, the same as `@axe-core/playwright` requires. The image of `UI_WEB_IMAGE` carries `@axe-core/playwright@<version>` and `axe-core@<version>` of the table (TOOL-IMG-3), so the job installs nothing for them and a consumer's `package.json` need not list them.
+The job script and the Dockerfile of the image hold no other copy of those versions than the table's, and a test keeps them equal to the table (UI-WEB-22).
 
 ### UI-WA-15 — `stack/ui-web/index.md` routes the findings of the gate to the coder and qa roles
 - **kind:** req
