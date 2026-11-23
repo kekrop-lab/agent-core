@@ -98,6 +98,47 @@ A layer that exists at the target tag, not at the previous pin, and is not in `#
 Agent-facing, run by the Architect once per Task at close (the `item_close` next step), never CI: `sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>] [--agents <id>[,<id>...]]`. It selects the linked worktrees on the Task branch, those on a `worktree-agent-*` placeholder at its tip, the optional path, and the worktree of every `--agents` id (a dispatch's `agent_id` in the Task's report) with the local branch checked out in it (an id with no worktree is skipped), fetches with prune, requires all of them clean and merged, removes them, fast-forwards the local default branch and runs `git branch -d` (never `-D`).
 Exit 0 done or nothing to do; 1 usage or precondition error; 2 stopped with nothing removed and a report on stdout (dirty or untracked files, an unmerged branch or HEAD, a locked worktree, a main checkout off the default branch, a non-fast-forward). A tracked diff is first saved to a patch file outside every worktree.
 
+### TLS-21 — `tooling/task-cleanup.sh` deletes a worktree folder that git left on disk, only inside `.claude/worktrees/` and never through a link
+- **kind:** req
+- **depends:** TLS-16
+
+When `git worktree remove` has deregistered a worktree but its folder is still on disk (a junction inside it, a path over 260 characters, a folder held by a process), the per-Task mode deletes the folder through `remove_leftover`. It deletes a folder only when it resolves inside `<main checkout>/.claude/worktrees/`, and refuses a folder that is itself a link. It unlinks every link inside the folder before `rm -rf`, so a link's target is never touched.
+When the folder cannot be deleted fully, the script exits 2 with a report that names the path.
+
+### TLS-22 — `tooling/task-cleanup.sh --list` is a read-only listing of every remaining linked worktree and local branch with its reason
+- **kind:** req
+- **depends:** TLS-16
+
+`sh .claude/tooling/task-cleanup.sh --list`, with no other argument, lists every remaining linked worktree and every local branch other than the default branch. Each entry carries the reason it remains: an unmerged HEAD, uncommitted changes, untracked files, or a lock. The listing deletes, prunes and modifies nothing: the repository's file tree, branches and worktrees are identical before and after it.
+
+### TLS-23 — `tooling/task-cleanup.sh --sweep` removes what is merged into the default branch, lists the rest with the reason, and goes on past a failing item
+- **kind:** req
+- **depends:** TLS-21, TLS-22, MCP-PLAN-16
+
+`sh .claude/tooling/task-cleanup.sh --sweep`, with no other argument, fetches with prune, then removes each linked worktree that is clean (no tracked change, no untracked file), not locked, and whose HEAD is merged into the default branch; a folder left on disk goes through `remove_leftover`. It removes each entry directly under `.claude/worktrees/` that git does not list as a worktree (an orphan) through `remove_leftover`, and deletes each local branch merged into the default branch with `git branch -d`, never `-D`, except the default branch and a branch checked out in a remaining worktree. The main checkout and anything outside `.claude/worktrees/` are never touched.
+A failure on one item is listed with its reason and the sweep continues. It prints what was removed, then the `--list` per-item list with reasons for everything left, plus a folder that could not be deleted. Exit 0: nothing left; 2: finished with at least one item listed as left; 1: usage or precondition error.
+
+### TLS-24 — `tooling/task-cleanup.sh --sweep` fails closed on a failed fetch or an unreadable worktree list, and treats a registered worktree, a link and a plain file as protected
+- **kind:** req
+- **depends:** TLS-23
+
+A failed fetch with prune exits 1 with nothing removed. When the worktree list cannot be read at the start, nothing is removed and the exit is 1. When a later re-read of the worktree list fails, the sweep stops at once with exit 1, removes nothing more, keeps what it already removed, and prints the list of what it removed before stopping. The worktree the sweep runs inside is kept and listed.
+An entry under `.claude/worktrees/` that equals or contains a registered worktree is never treated as an orphan. A plain file directly under `.claude/worktrees/` is ignored; a link entry is not deleted and is listed with its reason.
+A linked worktree outside `.claude/worktrees/` is never removed by the sweep and is listed instead, and its branch is not deleted while it is checked out there.
+
+### TLS-25 — `tooling/task-cleanup.sh` never removes a linked worktree whose folder holds another registered worktree, and the per-Task mode stops naming both paths
+- **kind:** req
+- **depends:** TLS-16, TLS-24
+
+A linked worktree whose folder holds another registered worktree is never removed, even when it is clean and merged: removing the outer folder would delete the inner one with its uncommitted work, and when the inner worktree sits under a git-ignored folder (such as the outer's own `.claude/worktrees/`), `git status` of the outer worktree does not report it. The guard itself looks only at the registered paths, not at `git status` or ignore rules. The check, `holds_registered` in strict mode over the list `build_registered` reads, compares a path in either spelling (git's and the shell's) and also when the outer entry is a link into a folder that holds one. The worktree's own path does not count, only one inside it.
+Per-Task mode (TLS-16) stops with exit 2, nothing removed, and a report naming both the outer worktree path and the inner worktree path.
+
+### TLS-26 — `tooling/task-cleanup.sh --sweep` and `--list` name the nested-worktree reason for an outer worktree that holds another registered worktree
+- **kind:** req
+- **depends:** TLS-22, TLS-23, TLS-25
+
+`--sweep` (TLS-23) keeps an outer worktree that holds another registered worktree (TLS-25), lists it with the reason "contains the registered worktree <path>" followed by a note to deal with the inner worktree first, and goes on with the other items. The sweep names this reason only for a worktree it would otherwise remove (inside `.claude/worktrees/`, not locked, HEAD merged, not the one the sweep runs in); a worktree kept for one of those other reasons is listed without it. `--list` (TLS-22) shows the same reason for every linked worktree that holds another registered one, whatever its other state, alongside its other reasons.
+
 ### TLS-17 — `tooling/closing-keyword-guard.sh` flags a closing keyword followed by an item reference and admits only GitLab's own `issue`/`issues` connective
 - **kind:** req
 

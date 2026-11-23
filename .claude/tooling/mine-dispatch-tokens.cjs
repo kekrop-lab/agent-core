@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * mine-dispatch-tokens — measures the per-dispatch token split (input,
  * output, cache_read, cache_write, cache_write_1h) from LOCAL Claude Code
@@ -198,7 +198,7 @@
  * pipeline step.
  *
  * Data facts this tool encodes (measured empirically against
- * kekrop-lab/agent-core/instructions's own local transcripts, 2026-08-22 —
+ * the local transcripts of the project that hosts the instructions, 2026-08-22 —
  * see #246):
  *   - Sub-agent transcript path:
  *     <project-dir>/<session-id>/subagents/agent-<agentId>.jsonl

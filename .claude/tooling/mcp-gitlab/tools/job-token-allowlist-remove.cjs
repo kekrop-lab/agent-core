@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/job-token-allowlist-remove.cjs — `job_token_allowlist_remove` (#1114).
  * Removes exactly one group or project from the pinned project's CI/CD job

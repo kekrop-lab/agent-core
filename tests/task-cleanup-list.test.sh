@@ -1,6 +1,6 @@
 #!/bin/sh
 # Docs facts checked here (docs/mcp):
-#   MCP-PLAN-16 — the local-sweep listing names every remaining worktree and local branch with its reason and removes nothing
+#   TLS-22 — task-cleanup.sh --list is a read-only listing of every remaining worktree and local branch with its reason
 # ---------------------------------------------------------------------------
 # Oracle for the read-only `--list` mode of tooling/task-cleanup.sh (Task
 # #850): a scratch repository (bare origin + main clone + linked worktrees)

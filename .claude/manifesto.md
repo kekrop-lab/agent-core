@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core -->
 # Core Manifesto (portable)
 
 Vendored verbatim; never edited in a consumer. Imported into `AGENTS.md` as Part 1.

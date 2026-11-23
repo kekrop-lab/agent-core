@@ -41,7 +41,10 @@ sh tests/git-credential-agent.test.sh
 sh tests/merge-gate-legs.test.sh
 sh tests/check-shared-checkout.test.sh
 sh tests/task-cleanup.test.sh
+sh tests/task-cleanup-leftover.test.sh
 sh tests/task-cleanup-list.test.sh
+sh tests/task-cleanup-sweep.test.sh
+sh tests/task-cleanup-nested.test.sh
 sh tests/pipeline-wait.test.sh
 bash tests/bootstrap-target-resolution.test.sh
 bash tests/bootstrap-mcp-json.test.sh

@@ -501,11 +501,15 @@ assert_eq "qodana/skip-first" "$first_script" "1"
 assert_eq "qodana/no-needs" "$(printf '%s\n' "$qod_job" | grep -c '^  needs:')" "0"
 assert_eq "qodana/no-dependencies" "$(printf '%s\n' "$qod_job" | grep -c '^  dependencies:')" "0"
 # this repository's own test-group jobs gain no needs: either
-# The one exception is ordering after the image build: the `.pre` jobs that run on a built image (the probe on
-# agent-core-own-curl, test-selection on agent-core-ci) name that image's build job with `optional: true`. No other
-# needs: exists, and no test-group job has one.
-assert_eq "ci/no-needs" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")" "$(grep -c '^    - job: build-image-[a-z-]*$' "$REPO_ROOT/.gitlab-ci.yml")"
-assert_eq "ci/needs-only-optional-build" "$(grep -A2 '^  needs:' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^      optional: true$')" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")"
+# The one exception is ordering after an image build, in two shapes and no other. (1) This repository's own `.pre`
+# jobs that run on a built image (the probe on agent-core-own-curl, test-selection on agent-core-ci) name that image's
+# build job `build-image-*` with `optional: true` (a pipeline that changes no Dockerfile has no build job). (2) The jobs
+# of the managed block on the base image carry the inline `needs: [<name>-image-build]`, non-optional by
+# design, on the build job the block itself generates. Every needs: is one of the two; no test-group job has one.
+own_needs="$(grep -c '^  needs:$' "$REPO_ROOT/.gitlab-ci.yml")"
+managed_needs="$(grep -c '^  needs: \[[a-z-]*-image-build\]$' "$REPO_ROOT/.gitlab-ci.yml")"
+assert_eq "ci/no-needs" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")" "$(( $(grep -c '^    - job: build-image-[a-z-]*$' "$REPO_ROOT/.gitlab-ci.yml") + managed_needs ))"
+assert_eq "ci/needs-only-optional-build" "$(grep -A2 '^  needs:$' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^      optional: true$')" "$own_needs"
 assert_eq "ci/test-groups-no-needs" "$(sed -n '/^tests-[a-z-]*:/,/^[a-z]/p' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^  needs:')" "0"
 # the probe's default list names java-qodana (VEN-VTP-8: only named jobs are ever skipped)
 assert_contains "frag/list" "$(cat "$FRAG")" 'VERIFIED_TREE_JOBS: "java-qodana"'

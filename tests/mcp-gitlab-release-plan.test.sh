@@ -12,6 +12,7 @@
 #   MCP-STAT-16 — Task-less release-step mode of the Tech-Writer (step text and role texts state it)
 #   MCP-PLAN-14 — local-sweep is the last built-in step, manual, after publish
 #   MCP-PLAN-15 — local-sweep first runs task-cleanup.sh on the release branch
+#   MCP-PLAN-16 — local-sweep then runs task-cleanup.sh --sweep and tells the caller how to decide the rest
 #   MCP-PLAN-17 — local-sweep can be marked not applicable
 # ---------------------------------------------------------------------------
 # Oracle for tooling/mcp-gitlab/tools/release-plan.cjs and its two libs,
@@ -487,7 +488,9 @@ async function main() {
   assertEq('c5-local-sweep-last', p5.steps[p5.steps.length - 1].id, 'local-sweep');
   assertEq('c5-local-sweep-after-revendor', p5.steps.slice(-3).map((s) => s.id), ['publish', 'revendor', 'local-sweep']);
   assertTrue('c5-local-sweep-cleanup-cmd', p5.next.instruction.includes('sh .claude/tooling/task-cleanup.sh chore/release-v2.11.0'), p5.next.instruction);
-  assertTrue('c5-local-sweep-listing', /task-cleanup\.sh --list/.test(p5.next.instruction) && /removes nothing/.test(p5.next.instruction), p5.next.instruction);
+  assertTrue('c5-local-sweep-removing-mode', /task-cleanup\.sh --sweep/.test(p5.next.instruction) && !/task-cleanup\.sh --list/.test(p5.next.instruction) && !/removes nothing/.test(p5.next.instruction), p5.next.instruction);
+  assertTrue('c5-local-sweep-no-live-session', /only when no execution sub-session of this project is live/.test(p5.next.instruction) && /counts as merged/.test(p5.next.instruction), p5.next.instruction);
+  assertTrue('c5-local-sweep-decide-and-ask', /remove it only when its work is known to be finished or worthless/.test(p5.next.instruction) && /ask the owner about any item you cannot decide/.test(p5.next.instruction), p5.next.instruction);
   p5 = await plan({ confirmed: MAN });
   assertEq('c5-complete-next', p5.next, null);
   assertTrue('c5-complete-text', /complete/.test(p5.nextAction), p5.nextAction);

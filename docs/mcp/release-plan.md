@@ -77,11 +77,12 @@ When the current count is below the baseline the step is `manual`, and the evide
 
 The instruction tells the caller to run `sh .claude/tooling/task-cleanup.sh chore/release-v<X.Y.Z>`. The release branch is not a Task, so closing a Task never runs that cleanup for it; this step is the only place it happens. Every safety rule of the task-cleanup script applies unchanged to this call, and the step widens none of them.
 
-### MCP-PLAN-16 — The `local-sweep` action then lists every remaining linked worktree and local branch with the reason it is still there, and removes nothing
+### MCP-PLAN-16 — The `local-sweep` action then removes everything already merged into the default branch and lists the rest, with the reason, for the caller to decide
 - **kind:** req
 - **depends:** MCP-PLAN-15
 
-After the cleanup, the instruction tells the caller to run a read-only listing of every remaining linked worktree and every local branch other than the default branch. Each entry carries the reason it remains: an unmerged HEAD, uncommitted changes, untracked files, or a lock. The listing deletes, prunes and modifies nothing: the repository's file tree, branches and worktrees are identical before and after it. Deciding what to remove from the listing is the human's; no removal beyond the release branch's own worktrees and local branch belongs to this step.
+After the cleanup, the instruction tells the caller to run the removing mode of `tooling/task-cleanup.sh`. It removes every clean, unlocked linked worktree whose HEAD is merged into the default branch, every orphan folder under `.claude/worktrees/`, and every local branch merged into the default branch. Each remaining linked worktree and local branch is listed with the reason it stays: an unmerged HEAD or branch, uncommitted changes, untracked files, a lock, or a folder that could not be deleted. The criterion is "merged into the default branch", never "commits are on a remote ref".
+The instruction tells the caller to run it only when no execution sub-session of this project is live (a just-spawned worktree sits at the default branch tip and counts as merged). The caller then decides on each listed item itself, removing it only when its work is known to be finished or worthless, and asks the owner about any item it cannot decide.
 
 ### MCP-PLAN-17 — The `local-sweep` step can be marked not applicable through `releasePlan.notApplicable` like any other step
 - **kind:** req

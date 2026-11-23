@@ -1969,7 +1969,7 @@
       "depends": {
         "MCP-PLAN-15": "4393c2f21d1e9a63"
       },
-      "fingerprint": "8ccebfb6569f1ba2",
+      "fingerprint": "9f3e960d8cb0d965",
       "kind": "req"
     },
     "MCP-PLAN-17": {
@@ -5989,6 +5989,53 @@
     "TLS-20": {
       "depends": {},
       "fingerprint": "1abefcfa35f75ea2",
+      "kind": "req"
+    },
+    "TLS-21": {
+      "depends": {
+        "TLS-16": "6ab39a6224d6145f"
+      },
+      "fingerprint": "1ebf3478436a9a6f",
+      "kind": "req"
+    },
+    "TLS-22": {
+      "depends": {
+        "TLS-16": "6ab39a6224d6145f"
+      },
+      "fingerprint": "118b0c190837cea4",
+      "kind": "req"
+    },
+    "TLS-23": {
+      "depends": {
+        "MCP-PLAN-16": "9f3e960d8cb0d965",
+        "TLS-21": "1ebf3478436a9a6f",
+        "TLS-22": "118b0c190837cea4"
+      },
+      "fingerprint": "be6a9f60735c630b",
+      "kind": "req"
+    },
+    "TLS-24": {
+      "depends": {
+        "TLS-23": "be6a9f60735c630b"
+      },
+      "fingerprint": "990ec8947168a307",
+      "kind": "req"
+    },
+    "TLS-25": {
+      "depends": {
+        "TLS-16": "6ab39a6224d6145f",
+        "TLS-24": "990ec8947168a307"
+      },
+      "fingerprint": "55a4388ec70a76f8",
+      "kind": "req"
+    },
+    "TLS-26": {
+      "depends": {
+        "TLS-22": "118b0c190837cea4",
+        "TLS-23": "be6a9f60735c630b",
+        "TLS-25": "55a4388ec70a76f8"
+      },
+      "fingerprint": "e11e79427129aa50",
       "kind": "req"
     },
     "TLS-3": {
@@ -15236,6 +15283,7 @@
       "MCP-PLAN-1": "164233ae3cf76664",
       "MCP-PLAN-14": "c93aac5e60e6043c",
       "MCP-PLAN-15": "4393c2f21d1e9a63",
+      "MCP-PLAN-16": "9f3e960d8cb0d965",
       "MCP-PLAN-17": "0904fae91062d412",
       "MCP-PLAN-2": "ed151baa91238753",
       "MCP-PLAN-4": "93e406c4bb0dafa6",
@@ -15967,8 +16015,25 @@
       "MCP-REG-15": "62f46583550fe53c",
       "TLS-1": "b4a5c04bea3c5bc4"
     },
+    "tests/task-cleanup-leftover.test.sh": {
+      "TLS-16": "6ab39a6224d6145f",
+      "TLS-21": "1ebf3478436a9a6f"
+    },
     "tests/task-cleanup-list.test.sh": {
-      "MCP-PLAN-16": "8ccebfb6569f1ba2"
+      "TLS-22": "118b0c190837cea4"
+    },
+    "tests/task-cleanup-nested.test.sh": {
+      "TLS-16": "6ab39a6224d6145f",
+      "TLS-23": "be6a9f60735c630b",
+      "TLS-24": "990ec8947168a307",
+      "TLS-25": "55a4388ec70a76f8",
+      "TLS-26": "e11e79427129aa50"
+    },
+    "tests/task-cleanup-sweep.test.sh": {
+      "MCP-PLAN-16": "9f3e960d8cb0d965",
+      "TLS-21": "1ebf3478436a9a6f",
+      "TLS-23": "be6a9f60735c630b",
+      "TLS-24": "990ec8947168a307"
     },
     "tests/task-cleanup.test.sh": {
       "TLS-16": "6ab39a6224d6145f"

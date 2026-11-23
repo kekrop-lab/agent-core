@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/job-token-allowlist-list.cjs — `job_token_allowlist_list` (#1114).
  * Read-only list of every entry of the pinned project's CI/CD job token

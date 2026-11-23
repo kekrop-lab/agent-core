@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/sibling-issue-create.cjs — `sibling_issue_create` (#322). The one
  * cross-project WRITE workflow.md §7 grants the Architect: creating a NEW
@@ -116,9 +116,9 @@
  *      mechanism itself. See `resolveTargetProject`, `fetchTargetMcpJson`
  *      and `resolveDeclaredRepoLabel` below for the actual mechanics. (Nor
  *      does `repo::*` use the target's own full project path, as that same
- *      earlier header version also claimed — this project's own path is
- *      `kekrop-lab/agent-core/instructions`, its `repo::*` label is the
- *      unrelated, shorter `repo::agent-core`.)
+ *      earlier header version also claimed — the project that hosts the
+ *      instructions has a full path of its own, and its `repo::*` label is
+ *      the unrelated, shorter `repo::agent-core`.)
  *
  * ENGLISH BODY, NO LANGUAGE BLOCK: this tool always renders with
  * `summaryLanguage: 'en'` and `summary === english` — the one shape

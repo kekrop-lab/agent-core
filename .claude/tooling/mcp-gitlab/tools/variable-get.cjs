@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/variable-get.cjs — `variable_get` (#288). Reads ONE CI/CD variable
  * by key, INCLUDING its value — the one-name-at-a-time counterpart to

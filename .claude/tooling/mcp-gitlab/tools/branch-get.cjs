@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/branch-get.cjs — reads one branch by name (#257's own Scope line).
  */

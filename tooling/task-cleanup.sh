@@ -41,7 +41,14 @@
 #      default branch to origin's, then `git branch -d` each placeholder
 #      branch and the Task branch. The delete comes after the fast-forward
 #      because `-d` compares against the CURRENT branch's tip, not only the
-#      upstream.
+#      upstream. When the worktree's folder is still on disk after
+#      `git worktree remove` (git already forgot it; also when that command
+#      exited non-zero after deregistering it), the script deletes the folder
+#      itself and says so — only if it resolves inside
+#      `<main checkout>/.claude/worktrees/`, and never through a link: each
+#      symlink/junction inside is unlinked, its target untouched. A leftover
+#      outside that directory, or one that cannot be fully deleted, is
+#      reported with its path and exits 2 instead of printing OK.
 #
 # STOPS (exit 2, nothing removed — every check, the fast-forward's
 # preconditions included, runs before the first removal, so a stop is never
@@ -53,7 +60,9 @@
 # default branch, a worktree HEAD not merged, a `locked` worktree (left for
 # the harness to clear — `locked` says nothing about liveness either way), a
 # main checkout that is not on the default branch, a fast-forward that is not
-# one. Never `branch -D`; `--force` only for the empty-diff case above.
+# one, a worktree whose folder holds another registered worktree (removing it
+# would delete the inner one's files; --sweep lists it with that reason and
+# goes on). Never `branch -D`; `--force` only for the empty-diff case above.
 #
 # What this script cannot know: whether a worktree's sub-session is FINISHED.
 # Naming the branch at close is the Architect's assertion that it is; a
@@ -68,11 +77,22 @@
 # `sh .claude/tooling/task-cleanup.sh --list` (no other argument) is a separate,
 # READ-ONLY mode: it lists every linked worktree and every local branch other
 # than the default branch with the reason each is still there (unmerged HEAD,
-# uncommitted changes, untracked files, lock) and removes nothing. Used by the
-# release plan's last step, local-sweep (fact MCP-PLAN-16).
+# uncommitted changes, untracked files, lock) and removes nothing.
 #
-# Exit: 0 cleanup done (or nothing to do); 1 usage / precondition error;
-# 2 stopped on something unsafe (report on stdout).
+# `sh .claude/tooling/task-cleanup.sh --sweep` (no other argument) is the
+# REMOVING mode used by the release plan's last step, local-sweep (fact
+# MCP-PLAN-16): after `git fetch --prune` it removes every clean, unlocked
+# linked worktree whose HEAD is merged into the default branch, every orphan
+# folder under `<main checkout>/.claude/worktrees/` (through `remove_leftover`),
+# and every local branch merged into the default branch (`git branch -d`,
+# never `-D`; the default branch and a branch checked out in a remaining
+# worktree stay). A failing item is listed with its reason and the sweep goes
+# on. It prints what was removed, then the `--list` per-item list for what
+# is left. Exit: 0 nothing left; 2 finished, at least one item left;
+# 1 usage / precondition error (nothing removed).
+#
+# Exit of the per-Task mode: 0 cleanup done (or nothing to do); 1 usage /
+# precondition error; 2 stopped on something unsafe (report on stdout).
 #
 # Classified agent-facing, Task #690 — run by the Architect once per Task at
 # close (the item_close next-step line), never by CI and never
@@ -81,23 +101,108 @@
 set -eu
 
 usage() {
-  echo "Usage: $0 <task-branch> [<worktree-path>] [--agents <id>[,<id>...]] | $0 --list" >&2
+  echo "Usage: $0 <task-branch> [<worktree-path>] [--agents <id>[,<id>...]] | $0 --list | $0 --sweep" >&2
   exit 1
 }
 
-# --list: the read-only sweep listing (the last release_plan step, local-sweep).
-# Self-contained and exits before any cleanup code: it fetches nothing, prunes
-# nothing, removes nothing and takes no lock (`--no-optional-locks`), so the
-# repository is byte-identical afterwards. "Merged" is judged against the
-# local and the remote-tracking default branch as they stand now (run the
-# cleanup first: its fetch brings origin up to date).
-if [ "${1:-}" = "--list" ]; then
-  [ "$#" -eq 1 ] || usage
-  git rev-parse --git-common-dir >/dev/null 2>&1 || { echo "ERROR: task-cleanup.sh: not inside a git repository" >&2; exit 1; }
-  LTAB=$(printf '\t')
-  LTMP=$(mktemp -d 2>/dev/null) || { echo "ERROR: task-cleanup.sh: cannot create a scratch directory" >&2; exit 1; }
-  trap 'rm -rf "$LTMP"' EXIT
-  git worktree list --porcelain | awk -v RS= -F'\n' '{
+# remove_leftover <path> — delete a worktree folder git left on disk. Only a
+# folder that resolves INSIDE <main checkout>/.claude/worktrees/ is ever
+# deleted, and never through a link: the folder itself must not be a link, and
+# every symlink/junction inside it is unlinked first (its target untouched)
+# before `rm -rf`, which does not follow links either. pnpm's node_modules is
+# full of links into a shared store outside the repository. Returns 1 with
+# LEFTOVER_WHY set (path + what remains) when it cannot delete the folder.
+# Defined ahead of every mode: the per-Task cleanup and --sweep share it; the
+# caller sets $main (the main checkout).
+LEFTOVER_WHY=""
+remove_leftover() {
+  lo_path=$1
+  lo_root="$(CDPATH= cd -P -- "$main/.claude/worktrees" 2>/dev/null && pwd -P)" || lo_root=""
+  lo_parent="$(CDPATH= cd -P -- "$(dirname -- "$lo_path")" 2>/dev/null && pwd -P)" || lo_parent=""
+  lo_real="$lo_parent/$(basename -- "$lo_path")"
+  if [ -L "$lo_path" ] || [ -z "$lo_root" ] || [ -z "$lo_parent" ]; then
+    LEFTOVER_WHY="  $lo_path is a link or cannot be resolved; not deleting it"
+    return 1
+  fi
+  case "$lo_real" in
+    "$lo_root"/?*) ;;
+    *)
+      LEFTOVER_WHY="  $lo_path is outside $main/.claude/worktrees/; not deleting it (nothing was deleted)"
+      return 1
+      ;;
+  esac
+  # Unlink links first; -xdev is deliberately absent: a link is removed, not entered.
+  find "$lo_path" -type l -exec rm -f {} + 2>/dev/null || true
+  rm -rf "$lo_path" 2>/dev/null || true
+  if [ -e "$lo_path" ] || [ -L "$lo_path" ]; then
+    lo_left=$(find "$lo_path" 2>/dev/null | head -n 10 | tr '\n' ' ')
+    LEFTOVER_WHY="  could not delete $lo_path fully; remains: ${lo_left:-$lo_path (unlistable)}"
+    return 1
+  fi
+  return 0
+}
+
+# build_registered <worktrees-file> <out-file> — every registered worktree path
+# (first tab field of each line) in BOTH spellings, git's (C:/x) and the shell's
+# resolved one (/c/x), one per line: a path is compared against either.
+build_registered() {
+  : >"$2"
+  while IFS="$(printf '\t')" read -r br_p _ _ _; do
+    printf '%s\n' "$br_p" >>"$2"
+    if br_rp=$(CDPATH= cd -P -- "$br_p" 2>/dev/null && pwd -P); then printf '%s\n' "$br_rp" >>"$2"; fi
+  done <"$1"
+}
+
+# holds_registered <entry> <registered-file> [strict] — success when a path in
+# the file equals or lies inside <entry>, in either spelling and also when the
+# entry is a link into a folder holding one. With `strict` the entry's own
+# path does not count, only a worktree INSIDE it (a worktree asking whether it
+# contains another one). Sets HELD_PATH to the first match.
+HELD_PATH=""
+holds_registered() {
+  hr_e=$1
+  hr_er=$(CDPATH= cd -P -- "$hr_e" 2>/dev/null && pwd -P) || hr_er=""
+  while IFS= read -r hr_r; do
+    if [ "${3:-}" != strict ]; then
+      case "$hr_r" in
+        "$hr_e") HELD_PATH=$hr_r; return 0 ;;
+      esac
+    fi
+    case "$hr_r" in
+      "$hr_e"/*) HELD_PATH=$hr_r; return 0 ;;
+    esac
+    if [ -n "$hr_er" ]; then
+      if [ "${3:-}" != strict ]; then
+        case "$hr_r" in
+          "$hr_er") HELD_PATH=$hr_r; return 0 ;;
+        esac
+      fi
+      case "$hr_r" in
+        "$hr_er"/*) HELD_PATH=$hr_r; return 0 ;;
+      esac
+    fi
+  done <"$2"
+  return 1
+}
+
+# --- shared by --list (read-only) and --sweep (removing) -------------------
+# "Merged" is judged against the local and the remote-tracking default branch
+# as they stand now. --list fetches nothing; --sweep fetches with prune first.
+LTAB=$(printf '\t')
+LTMP=""
+lmain=""
+ldef=""
+lcount=0
+bcount=0
+lg() { git --no-optional-locks -C "$lmain" "$@"; }
+# read_worktrees — registered worktrees as "path<TAB>head<TAB>branch-ref<TAB>locked|-"
+# into $LTMP/worktrees, one per line, "-" for "none" so `read` never collapses a field.
+# Returns 1 when git cannot list the worktrees (or lists none): a caller never
+# works from an empty or stale view, so every read fails closed.
+read_worktrees() {
+  git --no-optional-locks -C "${lmain:-.}" worktree list --porcelain >"$LTMP/wt.raw" || return 1
+  [ -s "$LTMP/wt.raw" ] || return 1
+  awk -v RS= -F'\n' '{
     path = ""; head = "-"; br = "-"; lk = "-"
     for (i = 1; i <= NF; i++) {
       if ($i ~ /^worktree /) path = substr($i, 10)
@@ -106,9 +211,15 @@ if [ "${1:-}" = "--list" ]; then
       else if ($i ~ /^locked/) lk = "locked"
     }
     printf "%s\t%s\t%s\t%s\n", path, head, br, lk
-  }' >"$LTMP/worktrees"
+  }' "$LTMP/wt.raw" >"$LTMP/worktrees" || return 1
+}
+list_setup() {
+  git rev-parse --git-common-dir >/dev/null 2>&1 || { echo "ERROR: task-cleanup.sh: not inside a git repository" >&2; exit 1; }
+  LTMP=$(mktemp -d 2>/dev/null) || { echo "ERROR: task-cleanup.sh: cannot create a scratch directory" >&2; exit 1; }
+  trap 'rm -rf "$LTMP"' EXIT
+  : >"$LTMP/extra" # "wt:<path>|br:<branch><TAB>reason": a failure --sweep adds to an entry's reasons
+  read_worktrees || { echo "ERROR: task-cleanup.sh: cannot read the worktree list; nothing was removed" >&2; exit 1; }
   IFS="$LTAB" read -r lmain _ _ _ <"$LTMP/worktrees" || { echo "ERROR: task-cleanup.sh: no worktree listed" >&2; exit 1; }
-  lg() { git --no-optional-locks -C "$lmain" "$@"; }
   ldef=$(lg symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||') || ldef=""
   if [ -z "$ldef" ]; then
     for c in main master; do
@@ -116,13 +227,20 @@ if [ "${1:-}" = "--list" ]; then
     done
   fi
   [ -n "$ldef" ] || { echo "ERROR: task-cleanup.sh: cannot determine the default branch (no origin/HEAD, origin/main or origin/master)" >&2; exit 1; }
-  # merged_into_default <commit> — reachable from the local or the remote-tracking default branch.
-  merged_into_default() {
-    lg merge-base --is-ancestor "$1" "refs/heads/$ldef" 2>/dev/null && return 0
-    lg merge-base --is-ancestor "$1" "refs/remotes/origin/$ldef" 2>/dev/null && return 0
-    return 1
-  }
-  echo "task-cleanup.sh --list: read-only, nothing is removed. Default branch: $ldef"
+}
+# merged_into_default <commit> — reachable from the local or the remote-tracking default branch.
+merged_into_default() {
+  lg merge-base --is-ancestor "$1" "refs/heads/$ldef" 2>/dev/null && return 0
+  lg merge-base --is-ancestor "$1" "refs/remotes/origin/$ldef" 2>/dev/null && return 0
+  return 1
+}
+# extra_reason <key> <reason> — note why --sweep left an entry (shown beside its other reasons).
+extra_reason() {
+  printf '%s\t%s\n' "$1" "$(printf '%s' "$2" | tr '\n' ' ')" >>"$LTMP/extra"
+}
+# list_report — the per-item list: every linked worktree and every local branch
+# other than the default branch, each with the reason it is still there.
+list_report() {
   echo "Linked worktrees:"
   lcount=0
   ln=0
@@ -139,6 +257,7 @@ if [ "${1:-}" = "--list" ]; then
     else
       reasons="$reasons; status unreadable"
     fi
+    reasons="$reasons$(awk -F"$LTAB" -v k="wt:$p" '$1 == k { printf "; %s", $2 }' "$LTMP/extra")"
     [ -n "$reasons" ] || reasons="; merged and clean, no blocker (still present)"
     if [ "$br" = "-" ]; then bl=detached; else bl=${br#refs/heads/}; fi
     echo "  $p [$bl]: ${reasons#; }"
@@ -155,17 +274,186 @@ if [ "${1:-}" = "--list" ]; then
     if ! merged_into_default "refs/heads/$b"; then reasons="$reasons; unmerged (commits not in $ldef)"; fi
     where=$(awk -F"$LTAB" -v want="refs/heads/$b" 'NR > 1 && $3 == want { printf "%s ", $1 }' "$LTMP/worktrees")
     [ -z "$where" ] || reasons="$reasons; checked out in a worktree: ${where% }"
+    reasons="$reasons$(awk -F"$LTAB" -v k="br:$b" '$1 == k { printf "; %s", $2 }' "$LTMP/extra")"
     [ -n "$reasons" ] || reasons="; merged, no worktree (still present)"
     echo "  $b: ${reasons#; }"
   done <"$LTMP/branches"
   [ "$bcount" -gt 0 ] || echo "  (none)"
+}
+
+# --list: the read-only sweep listing. It fetches nothing, prunes nothing,
+# removes nothing and takes no lock (`--no-optional-locks`), so the repository
+# is byte-identical afterwards (run the cleanup first: its fetch brings origin
+# up to date).
+if [ "${1:-}" = "--list" ]; then
+  [ "$#" -eq 1 ] || usage
+  list_setup
+  # A worktree folder holding another registered worktree is never removed
+  # (TLS-25); say so here too, or the list reads "merged and clean, no blocker".
+  build_registered "$LTMP/worktrees" "$LTMP/registered"
+  ln=0
+  while IFS="$LTAB" read -r p _ _ _; do
+    ln=$((ln + 1))
+    [ "$ln" -gt 1 ] || continue # the main checkout is never listed as linked
+    if holds_registered "$p" "$LTMP/registered" strict; then
+      extra_reason "wt:$p" "contains the registered worktree $HELD_PATH"
+    fi
+  done <"$LTMP/worktrees"
+  echo "task-cleanup.sh --list: read-only, nothing is removed. Default branch: $ldef"
+  list_report
   exit 0
 fi
 
-# --list is a mode of its own, valid only as the sole argument (handled above):
-# anywhere else it would be taken for a branch or worktree path.
+# --sweep: the removing sweep (the release plan's last step, local-sweep).
+# Removes what is merged into the default branch, lists everything else with
+# its reason, and goes on past a failing item. Exit 0: nothing left; 2: done,
+# at least one item left; 1: usage / precondition error (nothing removed).
+if [ "${1:-}" = "--sweep" ]; then
+  [ "$#" -eq 1 ] || usage
+  list_setup
+  main=$lmain
+  : >"$LTMP/removed"
+  : >"$LTMP/folders-left" # "path<TAB>why": a folder the sweep could not delete
+  # A re-read of the worktree list that fails mid-sweep stops everything at once
+  # (exit 1, nothing more removed) but first prints what was already removed, so
+  # the caller sees what is gone.
+  sweep_abort() {
+    echo "task-cleanup.sh --sweep: stopped, the worktree list cannot be read; nothing more is removed. Removed before stopping:"
+    if [ -s "$LTMP/removed" ]; then sed 's/^/  /' "$LTMP/removed"; else echo "  (nothing)"; fi
+    echo "ERROR: task-cleanup.sh: cannot read the worktree list; nothing more was removed" >&2
+    exit 1
+  }
+  # Fetch with prune first so "merged" is judged against an up-to-date origin;
+  # a failed fetch removes nothing (a stale origin could call unmerged work merged).
+  git -C "$lmain" fetch -q --prune origin </dev/null \
+    || { echo "ERROR: task-cleanup.sh: git fetch --prune origin failed; cannot verify what is merged; nothing was removed" >&2; exit 1; }
+  cwd_top=$(git rev-parse --show-toplevel 2>/dev/null) || cwd_top=""
+  # A missing or unresolvable root leaves sw_root empty, which matches no path below.
+  sw_root=$(CDPATH= cd -P -- "$lmain/.claude/worktrees" 2>/dev/null && pwd -P) || sw_root="/nonexistent-root"
+
+  # 1. linked worktrees: clean, unlocked, HEAD merged. Plain `git worktree
+  # remove` (never --force) so git itself is a second guard.
+  build_registered "$LTMP/worktrees" "$LTMP/registered"
+  ln=0
+  while IFS="$LTAB" read -r p h br lk; do
+    ln=$((ln + 1))
+    [ "$ln" -gt 1 ] || continue # the main checkout is never touched
+    # Only a worktree whose RESOLVED folder is strictly inside the resolved
+    # .claude/worktrees/ is swept: a sibling folder, or a path that reaches
+    # outside through a link, is the owner's and is only listed.
+    pr=$(CDPATH= cd -P -- "$p" 2>/dev/null && pwd -P) || pr=""
+    case "$pr" in
+      "$sw_root"/?*) ;;
+      *)
+        extra_reason "wt:$p" "outside .claude/worktrees/ or not resolvable, not touched by the sweep"
+        continue
+        ;;
+    esac
+    [ "$lk" != locked ] || continue
+    [ "$h" != "-" ] || continue
+    merged_into_default "$h" || continue
+    if [ -n "$cwd_top" ] && [ "$cwd_top" = "$p" ]; then
+      extra_reason "wt:$p" "the sweep is running inside it"
+      continue
+    fi
+    # A worktree folder that holds another registered worktree (created under
+    # its own git-ignored .claude/worktrees/) looks clean to `git status`, yet
+    # removing it deletes the inner one's files too: it stays, with the reason.
+    if holds_registered "$p" "$LTMP/registered" strict; then
+      extra_reason "wt:$p" "contains the registered worktree $HELD_PATH; not removed, deal with the inner worktree first"
+      continue
+    fi
+    # An unreadable status is not a clean one: the entry stays and the list says why.
+    lst=$(git --no-optional-locks -C "$p" status --porcelain 2>&1 </dev/null) || continue
+    [ -z "$lst" ] || continue
+    rm_ok=1
+    out=$(git -C "$lmain" worktree remove "$p" 2>&1 </dev/null) || rm_ok=0
+    # git deregisters a worktree even when deleting its folder fails, so a
+    # non-zero exit with the worktree gone is the leftover-folder case below;
+    # one still registered is a real refusal.
+    if [ "$rm_ok" = 0 ]; then
+      # Fail closed: an unreadable list must not read as "deregistered".
+      now=$(lg worktree list --porcelain </dev/null) \
+        || sweep_abort
+      if printf '%s\n' "$now" | grep -Fxq "worktree $p"; then
+        extra_reason "wt:$p" "git worktree remove refused: $out"
+        continue
+      fi
+    fi
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      if ! remove_leftover "$p"; then
+        printf '%s\t%s\n' "$p" "$(printf '%s' "$LEFTOVER_WHY" | sed 's/^ *//')" >>"$LTMP/folders-left"
+        continue
+      fi
+    fi
+    echo "worktree $p" >>"$LTMP/removed"
+  done <"$LTMP/worktrees"
+
+  # 2. orphans: entries directly under .claude/worktrees/ git does not list as
+  # a worktree. A link entry is handed to remove_leftover too, which refuses it.
+  # A plain file is not a worktree folder and is left alone.
+  read_worktrees || sweep_abort
+  build_registered "$LTMP/worktrees" "$LTMP/registered"
+  wtroot="$lmain/.claude/worktrees"
+  if [ -d "$wtroot" ]; then
+    for e in "$wtroot"/* "$wtroot"/.[!.]* "$wtroot"/..?*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      awk -F"$LTAB" -v k="$e" '$1 == k { f = 1 } END { exit !f }' "$LTMP/folders-left" && continue
+      # An entry that equals or CONTAINS a registered worktree is never an
+      # orphan, in either path spelling (git's C:/x and the shell's /c/x), also
+      # when the entry is a link into a folder holding one.
+      ! holds_registered "$e" "$LTMP/registered" || continue
+      if [ -L "$e" ]; then
+        :
+      elif [ -d "$e" ]; then
+        :
+      else
+        continue
+      fi
+      if remove_leftover "$e"; then
+        echo "orphan folder $e" >>"$LTMP/removed"
+      else
+        printf '%s\t%s\n' "$e" "$(printf '%s' "$LEFTOVER_WHY" | sed 's/^ *//')" >>"$LTMP/folders-left"
+      fi
+    done
+  fi
+
+  # 3. local branches merged into the default branch: `-d`, never `-D`; the
+  # default branch and a branch checked out in any remaining worktree (the
+  # main checkout included) are kept. Re-read the worktrees: step 1 freed some.
+  read_worktrees || sweep_abort
+  lg for-each-ref --format='%(refname)' refs/heads/ >"$LTMP/branches"
+  while IFS= read -r ref; do
+    b=${ref#refs/heads/}
+    [ -n "$b" ] || continue
+    [ "$b" != "$ldef" ] || continue
+    merged_into_default "$ref" || continue
+    if awk -F"$LTAB" -v want="$ref" '$3 == want { f = 1 } END { exit !f }' "$LTMP/worktrees"; then continue; fi
+    if out=$(git -C "$lmain" branch -d "$b" 2>&1 </dev/null); then
+      echo "branch $b" >>"$LTMP/removed"
+    else
+      extra_reason "br:$b" "git branch -d refused: $out"
+    fi
+  done <"$LTMP/branches"
+
+  echo "task-cleanup.sh --sweep: default branch: $ldef"
+  echo "Removed:"
+  if [ -s "$LTMP/removed" ]; then sed 's/^/  /' "$LTMP/removed"; else echo "  (nothing)"; fi
+  echo "Left (decide each, remove only what is finished or worthless, ask the owner about the rest):"
+  list_report
+  nfolders=$(wc -l <"$LTMP/folders-left" | tr -d ' ')
+  if [ "$nfolders" -gt 0 ]; then
+    echo "Folders under .claude/worktrees/ that could not be deleted:"
+    while IFS="$LTAB" read -r fp fw; do echo "  $fp: $fw"; done <"$LTMP/folders-left"
+  fi
+  if [ $((lcount + bcount + nfolders)) -gt 0 ]; then exit 2; fi
+  exit 0
+fi
+
+# --list and --sweep are modes of their own, valid only as the sole argument
+# (handled above): anywhere else they would be taken for a branch or worktree path.
 for a in "$@"; do
-  [ "$a" != "--list" ] || usage
+  case "$a" in --list | --sweep) usage ;; esac
 done
 
 # Positional: <task-branch> [<worktree-path>]; the optional `--agents <ids>`
@@ -306,6 +594,7 @@ if [ -n "$wt_arg" ]; then
     || die "worktree path '$wt_arg' is not a git checkout"
 fi
 cwd_top=$(git rev-parse --show-toplevel 2>/dev/null) || cwd_top=""
+build_registered "$TMP/worktrees" "$TMP/registered"
 
 : >"$TMP/targets" # path<TAB>force(0|1)<TAB>branch-to-delete|-
 arg_found=0
@@ -371,6 +660,14 @@ while IFS="$TAB" read -r p h br lk; do
       "git worktree unlock $p && git worktree remove $p   # only once you are sure it is finished"
     continue
   fi
+  # Another registered worktree inside this folder (e.g. under its git-ignored
+  # .claude/worktrees/) is invisible to `git status` of this one, yet
+  # `git worktree remove` would delete it with its uncommitted work.
+  if holds_registered "$p" "$TMP/registered" strict; then
+    stop "worktree $p contains the registered worktree $HELD_PATH; removing it would delete that one too" \
+      "git -C $HELD_PATH status   # finish or remove the inner worktree first, then re-run"
+    continue
+  fi
   if ! g merge-base --is-ancestor "$h" "$upstream"; then
     stop "worktree $p (HEAD $h) holds commits not merged into origin/$default" \
       "git -C $p log --oneline origin/$default..HEAD   # inspect before discarding anything"
@@ -423,6 +720,7 @@ if [ -s "$STOPS" ]; then
 fi
 
 # --- perform --------------------------------------------------------------
+
 dels=""
 done_wts=""
 while IFS="$TAB" read -r p force del; do
@@ -431,11 +729,31 @@ while IFS="$TAB" read -r p force del; do
   else
     flag=""
   fi
+  rm_failed=0
   if ! out=$(g worktree remove $flag "$p" 2>&1); then
-    echo "task-cleanup.sh: stopped — 'git worktree remove' refused $p (already removed before it:${done_wts:- none}):"
-    echo "  $out"
-    echo "  human: inspect it with 'git worktree list --porcelain'; a lock is the harness's own, leave it"
-    exit 2
+    # git deletes the admin dir even when the work tree deletion fails, so a
+    # non-zero exit with the worktree already deregistered is the leftover-folder
+    # case below; one still registered is a real refusal.
+    if g worktree list --porcelain | grep -Fxq "worktree $p"; then
+      echo "task-cleanup.sh: stopped — 'git worktree remove' refused $p (already removed before it:${done_wts:- none}):"
+      echo "  $out"
+      echo "  human: inspect it with 'git worktree list --porcelain'; a lock is the harness's own, leave it"
+      exit 2
+    fi
+    rm_failed=1
+  fi
+  if [ -e "$p" ] || [ -L "$p" ]; then
+    # git has forgotten the worktree but its folder is still on disk (a process
+    # re-creating files, junctions or paths git could not delete).
+    if ! remove_leftover "$p"; then
+      echo "task-cleanup.sh: stopped — $p is no longer a registered worktree but its folder is still on disk (already removed before it:${done_wts:- none}):"
+      echo "$LEFTOVER_WHY"
+      echo "  human: close whatever holds the folder open, delete $p yourself, then re-run"
+      exit 2
+    fi
+    echo "OK: deleted leftover folder $p (git had already deregistered the worktree${out:+: $out})"
+  elif [ "$rm_failed" = 1 ]; then
+    echo "NOTE: 'git worktree remove' exited non-zero for $p but the worktree and its folder are gone: $out"
   fi
   echo "OK: removed worktree $p"
   done_wts="$done_wts $p"

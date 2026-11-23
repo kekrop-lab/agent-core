@@ -157,8 +157,9 @@ for (const [fixture, selected] of Object.entries(FIXTURES)) {
 }
 
 // TOOL-IMG-12: one Dockerfile per shipped image in this repository, at the vendored location, and none left in scripts/docker
+// (the walk skips .claude: this repository's own vendored copy of the base Dockerfile is a consumer-side copy, not a second source)
 {
-  const dockerfiles = walk(REPO, (n, isDir) => isDir && (n === '.git' || n === 'node_modules' || n === 'worktrees')).filter((f) => path.basename(f) === 'Dockerfile').map((f) => path.relative(REPO, f).split(path.sep).join('/'));
+  const dockerfiles = walk(REPO, (n, isDir) => isDir && (n === '.git' || n === 'node_modules' || n === 'worktrees' || n === '.claude')).filter((f) => path.basename(f) === 'Dockerfile').map((f) => path.relative(REPO, f).split(path.sep).join('/'));
   for (const img of Object.values(IMAGES)) {
     eq(`TOOL-IMG-12 the source tree holds exactly one Dockerfile of ${img.name}`, img.source, dockerfiles.filter((f) => path.posix.basename(path.posix.dirname(f)) === img.name).join(' '));
     check(`TOOL-IMG-12 no copy of the ${img.name} Dockerfile is left in scripts/docker`, !fs.existsSync(path.join(REPO, 'scripts', 'docker', img.name)));

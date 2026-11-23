@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-reopen.cjs — reopens a closed milestone (the inverse of
  * milestone_close, #788). It exists because a closed milestone's title cannot

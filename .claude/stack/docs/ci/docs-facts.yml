@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.37.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
 # docs-facts-check — this layer's blocking CI check over the whole governed docs corpus.
 # Runs the vendored checker's `check` command (stack/docs/docs-facts.md, section 7) on every
 # pipeline, merge-request and default branch alike: it fails on a parser violation, a stale or
@@ -9,7 +9,7 @@
 #
 # `check` reads only files already in the repository and calls no network service, so the job needs
 # nothing but Node and git: the base image of the variable AGENT_CORE_BASE_IMAGE (default: agent-core-base of
-# agent-core's registry), which holds both, so nothing is installed on every run. A consumer whose runner
+# the project's own registry), which holds both, so nothing is installed on every run. A consumer whose runner
 # cannot pull the default sets the variable once. One exception, decided by the script and not by the job
 # definition (a GIT_DEPTH variable cannot be conditional): when .claude/docs-facts.json sets
 # `requirements.baseline` and the pipeline is a merge-request pipeline (CI_MERGE_REQUEST_DIFF_BASE_SHA is set),
@@ -20,10 +20,11 @@
 # the job only reads and reports — a superseded pipeline's run is safe to kill.
 docs-facts-check:
   stage: verify
+  needs: [agent-core-base-image-build]
   interruptible: true
   image: $AGENT_CORE_BASE_IMAGE
   variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY/kekrop-lab/agent-core/instructions/agent-core-base:1"
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   script:
     - |
       set -e
