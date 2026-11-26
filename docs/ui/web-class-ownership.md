@@ -17,8 +17,31 @@ Ownership flows down the chain and never up: a class owned only by a derived ele
 - **kind:** req
 - **depends:** UI-WEB-74, UI-WEB-83, UI-WEB-101
 
-The root node of a sample of a derived element carries the root class of each element of its base chain together with its own root class, and its `data-ds` names the derived element, not a base. The classes on that node are classes of the derived element (UI-WEB-74), so the `@scope` root of a base (UI-WEB-83) matches the node and the stylesheet of the base applies to it unchanged.
+The root node of a sample of a derived element carries the root class of each element of its base chain together with its own root class, and its `data-ds` names the derived element, not a base. The classes on that node are classes of the derived element (UI-WEB-74). The `@scope` root of a base matches the node through its third selector `[data-ds].<root class of the base>` (UI-WEB-83), and only through it: the pair of the base matches the base's own root and does not match the node.
 Example: the root of a sample of `DS-FIELD-NUMBER`, which extends `DS-INPUT`, has `class="ds-input ds-field-number"`.
+
+### UI-WEB-110 — The root class of an element is a class carried by the root node of every one of its samples; when there is more than one, the one named by the third scope selector
+- **kind:** req
+- **depends:** UI-PAL-6, UI-WEB-74, UI-WEB-83, UI-WEB-86
+
+The root class of an element E is a class carried by the root node (the `data-ds` node, UI-WEB-74) of every sample of E (the `sample` of each state of its spec, UI-PAL-6). When the samples of E share more than one such class, the root class of E is the one that the third selector of its scope root names (UI-WEB-83).
+The class-ownership check verifies that the class named by the third selector is carried by the root node of every sample of E; a class that is missing from the root of any sample is a finding of UI-WEB-86.
+A class carried by the root node of every sample of E is a root class of E even when another element also carries it on its sample roots or owns it, and the third selector of E that names it is not a finding of UI-WEB-86.
+
+### UI-WEB-111 — A stylesheet of an element that another element extends must carry the third scope selector; its absence is a finding that names the stylesheet and the derived elements
+- **kind:** req
+- **depends:** UI-PAL-12, UI-WEB-80, UI-WEB-83, UI-WEB-86, UI-WEB-101, UI-WEB-110
+
+When any element of the palette extends E directly (the `extends` of the linkage map, UI-PAL-12), the scope root of E's stylesheet must carry the third selector `[data-ds].<root class of E>` (UI-WEB-83, UI-WEB-110). The check reports a finding for a stylesheet of E that does not, naming the stylesheet and every element that extends E directly, in byte order of the IDs. The check exits 1, as in UI-WEB-80.
+The stylesheet of an element that no element extends may carry the third selector or omit it, and neither is a finding.
+
+### UI-WEB-112 — A sample root of an element that carries the root class of an element outside its base chain is a finding that names the element, the class and the other element
+- **kind:** req
+- **depends:** UI-WEB-80, UI-WEB-83, UI-WEB-101, UI-WEB-105, UI-WEB-110
+
+The check reports a finding for the root node of a sample of an element F that carries a class which the third scope selector of another element E names (UI-WEB-83, UI-WEB-110), when E is not in the base chain of F (UI-WEB-101, walked as UI-WEB-105). The finding names F, the class and E, because the styles of E would apply to F. The check exits 1, as in UI-WEB-80.
+The finding applies when the class is a root class of E (UI-WEB-110), and it is the only finding for that case. It is printed once for each F, class and E, even when a sample holds several root nodes of F.
+The root class of an element of the base chain of F on the root node of F is not a finding.
 
 ### UI-WEB-105 — A base chain that names an element absent from the palette or that forms a cycle is walked as far as it resolves; the check adds no finding of its own for the break
 - **kind:** req
@@ -80,10 +103,23 @@ A config error exits 2, as the sibling scripts of the layer do.
 
 ### UI-WEB-83 — Every element stylesheet holds all its style rules inside one top-level `@scope ([data-ds="<ID>"], [data-ds^="<ID>@"]) to ([data-ds])` block
 - **kind:** req
-- **depends:** UI-ANG-52, UI-WEB-69, UI-WEB-70
+- **depends:** UI-ANG-52, UI-WEB-69, UI-WEB-70, UI-WEB-114
 
-A stylesheet of element E (the `styles` of its spec, UI-WEB-69) holds all its style rules inside exactly one top-level block `@scope ([data-ds="<E's ID>"], [data-ds^="<E's ID>@"]) to ([data-ds]) { ... }`. The root is a selector list of exactly these two selectors in this order, the exact match first and the prefix match second, both with double quotes; whitespace inside the parentheses and around the comma is not significant, everything else is. The root matches both the component tag `<E's ID>` and the Designer's versioned tag `<E's ID>@<version>`. Inside it, `:scope` is the root of E, and conditional at-rules (`@media`, `@container`, `@supports`) and CSS nesting are written inside the block.
+A stylesheet of element E (the `styles` of its spec, UI-WEB-69) holds all its style rules inside exactly one top-level block `@scope ([data-ds="<E's ID>"], [data-ds^="<E's ID>@"]) to ([data-ds]) { ... }`. The root is a selector list of exactly these two selectors in this order, the exact match first and the prefix match second, both with double quotes, optionally followed by the third selector of UI-WEB-114; whitespace inside the parentheses and around the comma is not significant, everything else is. The root matches both the component tag `<E's ID>` and the Designer's versioned tag `<E's ID>@<version>`.
 The rules apply to the root of E and its subtree and stop at the root of any nested element, so they never reach the markup of another element. This holds with no framework style scoping (UI-ANG-52) and identically in the application, the samples and the mockups.
+
+### UI-WEB-115 — Inside the `@scope` block of an element stylesheet `:scope` is the root of the element, and conditional at-rules and CSS nesting are written inside the block
+- **kind:** req
+- **depends:** UI-WEB-83
+
+Inside the `@scope` block of UI-WEB-83, `:scope` is the root of E, and conditional at-rules (`@media`, `@container`, `@supports`) and CSS nesting are written inside the block.
+
+### UI-WEB-114 — The scope root of an element stylesheet may be followed by exactly one third selector `[data-ds].<root class>`, which also matches the root of every derived element
+- **kind:** req
+- **depends:** UI-WEB-83, UI-WEB-102, UI-WEB-110
+
+The root of the `@scope` block of UI-WEB-83 may be followed by exactly one third selector `[data-ds].<root class of E>` (UI-WEB-110), so that the root is `[data-ds="<E's ID>"], [data-ds^="<E's ID>@"], [data-ds].<root class of E>`. The third selector also matches the root node of every derived element of E (UI-WEB-102), so the rules of E apply to it.
+Example: the root of `DS-INPUT` is `[data-ds="DS-INPUT"], [data-ds^="DS-INPUT@"], [data-ds].ds-input`, and it matches the root of `DS-FIELD-NUMBER`.
 
 ### UI-WEB-84 — Outside the `@scope` block of an element stylesheet only at-rules without selectors are allowed
 - **kind:** req
@@ -97,11 +133,25 @@ Outside the block of UI-WEB-83 a stylesheet holds only at-rules without selector
 
 The class-ownership check reports a finding for a stylesheet of an element that has no `@scope` block, for one that has more than one top-level `@scope` block, and for one that has a `@scope` nested in another rule. Each finding names the stylesheet and, where there is one, the at-rule and the line. The check exits 1, as in UI-WEB-80.
 
-### UI-WEB-86 — A scope root other than the pair `[data-ds="<ID>"], [data-ds^="<ID>@"]` of the element, a missing or different limit than `to ([data-ds])`, and a style rule outside the block is a finding
+### UI-WEB-86 — A scope root other than the pair `[data-ds="<ID>"], [data-ds^="<ID>@"]` of the element with at most one third selector `[data-ds].<root class>`, a missing or different limit than `to ([data-ds])`, and a style rule outside the block is a finding
 - **kind:** req
-- **depends:** UI-WEB-75, UI-WEB-80, UI-WEB-83, UI-WEB-84
+- **depends:** UI-WEB-75, UI-WEB-80, UI-WEB-83, UI-WEB-84, UI-WEB-110, UI-WEB-116
 
-The class-ownership check reports a finding for a stylesheet of element E whose scope root is other than the pair of UI-WEB-83, `[data-ds="<E's ID>"], [data-ds^="<E's ID>@"]`. Any other root is a finding, including: only one of the two selectors; the two in the other order; the pair wrapped in `:is(...)` or `:where(...)`; a third selector; another ID in either half; a prefix other than `<E's ID>@` (for example `^="<E's ID>"` without `@`); single quotes; `|=` or any other operator. The check also reports a stylesheet whose limit is missing or is other than `to ([data-ds])`, or that has a style rule outside the block (UI-WEB-84). Each finding names the stylesheet and, where there is one, the selector or at-rule and the line. The check exits 1, as in UI-WEB-80.
+The class-ownership check reports a finding for a stylesheet of element E whose scope root is other than the pair of UI-WEB-83, `[data-ds="<E's ID>"], [data-ds^="<E's ID>@"]`, optionally followed by exactly one third selector `[data-ds].<root class of E>` (UI-WEB-110). Any other root is a finding, including: only one of the two selectors; the two in the other order; the pair wrapped in `:is(...)` or `:where(...)`; another ID in either half; a prefix other than `<E's ID>@` (for example `^="<E's ID>"` without `@`); single quotes; `|=` or any other operator.
+The finding for a faulty third selector is described by UI-WEB-116.
+
+### UI-WEB-116 — A faulty third scope selector is a finding of the scope check; a class that is not a root class of the element gives this finding only
+- **kind:** req
+- **depends:** UI-WEB-83, UI-WEB-86, UI-WEB-110, UI-WEB-112
+
+The third selector of UI-WEB-83 is a finding of UI-WEB-86 when it comes first or between the pair, when a fourth selector follows, when it is wrapped in `:is(...)` or `:where(...)`, when it is not of the form `[data-ds].<class>`, and when its class is not a root class of E (UI-WEB-110), whichever other element carries or owns the class.
+A third selector whose class is not a root class of E gives this finding only: the finding of UI-WEB-112 does not also fire for it.
+
+### UI-WEB-113 — A scope limit missing or other than `to ([data-ds])` and a style rule outside the block is a finding; the ownership finding applies inside the block
+- **kind:** req
+- **depends:** UI-WEB-75, UI-WEB-80, UI-WEB-83, UI-WEB-84, UI-WEB-86
+
+The class-ownership check also reports a stylesheet whose limit is missing or is other than `to ([data-ds])`, or that has a style rule outside the block (UI-WEB-84). Each finding of this fact and of UI-WEB-86 names the stylesheet and, where there is one, the selector or at-rule and the line. The check exits 1, as in UI-WEB-80.
 The ownership finding of UI-WEB-75 still applies to the selectors inside the block, unchanged.
 
 ### UI-WEB-87 — The stylelint run of the layer passes a correctly scoped stylesheet with no finding, and the generated `*.inline.css` copies keep the `@scope` block intact
@@ -123,8 +173,8 @@ The layer requires CSS `@scope` (UI-WEB-83): Chrome 118, Safari 17.4 and Firefox
 A `styles` pointer that is not a `.css` file is not read: UI-PAL-9 leaves the kind of file behind a pointer to the platform layer.
 The names that stay global by nature, `@keyframes` and `@font-face` (UI-WEB-84), are not bounded by the `@scope` block. The screenshot comparison stays as the net for the rule of UI-WEB-70.
 
-### UI-WEB-82 — The rule text of the style layer states the scope rule with an example, the browser floor, the class-ownership check as the enforcement of UI-WEB-70 and what it does not catch
+### UI-WEB-82 — The rule text of the style layer states the scope rule with an example, the third selector, the browser floor, the class-ownership check as the enforcement of UI-WEB-70 and what it does not catch
 - **kind:** req
-- **depends:** UI-WEB-70, UI-WEB-81, UI-WEB-83, UI-WEB-88
+- **depends:** UI-WEB-70, UI-WEB-81, UI-WEB-83, UI-WEB-88, UI-WEB-111, UI-WEB-112
 
-The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with a short example and the browser floor of UI-WEB-88. It names the class-ownership check as the enforcement of the rule that an element stylesheet styles only the markup under its own root (UI-WEB-70), and states what the check does not catch: a `styles` pointer that is not a `.css` file and the names that stay global by nature (UI-WEB-81).
+The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with a short example and the browser floor of UI-WEB-88. The example shows the three-selector root of `DS-INPUT`, which `DS-FIELD-NUMBER` extends. The text states that the third selector is required when another element extends the element (UI-WEB-111) and that a sample root carrying the root class of an element outside its base chain is a finding (UI-WEB-112). It names the class-ownership check as the enforcement of the rule that an element stylesheet styles only the markup under its own root (UI-WEB-70), and states what the check does not catch: a `styles` pointer that is not a `.css` file and the names that stay global by nature (UI-WEB-81).

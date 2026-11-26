@@ -21,7 +21,10 @@ const spec = (id, lower, extraStyles) => ({
 });
 
 // UI-WEB-83: the one block every element stylesheet lives in.
-const scoped = (id, css) => `@scope ([data-ds="${id}"], [data-ds^="${id}@"]) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
+// `third` is the root class of the optional third selector `[data-ds].<root class>` (UI-WEB-114).
+const scoped = (id, css, third) => `@scope ([data-ds="${id}"], [data-ds^="${id}@"]${third ? `, [data-ds].${third}` : ''}) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
+// The elements whose stylesheet the project() helper wraps with a third selector: DS-INPUT is extended (UI-WEB-111).
+const THIRD_OF = { 'DS-INPUT': 'ds-input' };
 // A stylesheet text that must reach the check as written, not wrapped in its element's block.
 const raw = (css) => ({ raw: css });
 const ELEMENT_OF = {
@@ -48,7 +51,7 @@ function project(files) {
     if (given === null) continue;
     let text = given;
     if (typeof given === 'object' && given.raw !== undefined) text = given.raw;
-    else if (typeof given === 'string' && ELEMENT_OF[rel] !== undefined) text = scoped(ELEMENT_OF[rel], given);
+    else if (typeof given === 'string' && ELEMENT_OF[rel] !== undefined) text = scoped(ELEMENT_OF[rel], given, THIRD_OF[ELEMENT_OF[rel]]);
     put(root, rel, text);
   }
   return root;
@@ -260,7 +263,7 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   finding('no limit', `@scope (${PAIR}) { :scope { margin: 0; } }\n`, /scope limit is missing, expected to \(\[data-ds\]\)/);
   finding('the limit to (.x)', `@scope (${PAIR}) to (.x) { :scope { margin: 0; } }\n`, /scope limit "to \(\.x\)" is not to \(\[data-ds\]\)/);
   // UI-WEB-83 UI-WEB-86: the root is exactly the pair; every other root is a finding that names the pair.
-  const ROOT = /scope root "\(.*\)" is not \(\[data-ds="DS-SHEET-BLOCK"\], \[data-ds\^="DS-SHEET-BLOCK@"\]\): "@scope /;
+  const ROOT = /scope root "\(.*\)" is not \(\[data-ds="DS-SHEET-BLOCK"\], \[data-ds\^="DS-SHEET-BLOCK@"\]\) with at most one third selector \[data-ds\]\.<root class>: "@scope /;
   const EXACT = '[data-ds="DS-SHEET-BLOCK"]';
   const PREFIX = '[data-ds^="DS-SHEET-BLOCK@"]';
   const bad = {
@@ -393,9 +396,157 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
     'design/style/elements/field-number.css': '.stepper { margin: 0; }\n.other { margin: 0; }\n',
   });
   const goneRun = own.check(gone);
-  eq('UI-WEB-105 a base absent from the palette: the only finding is the foreign class of the derived sheet, under its own ID',
-    'OWNERSHIP design/style/elements/field-number.css DS-FIELD-NUMBER: selector ".other" uses class ".other" owned by DS-OTHER', goneRun.findings.join('\n'));
+  eq('UI-WEB-105 a base absent from the palette: the only ownership finding is the foreign class of the derived sheet, under its own ID',
+    'OWNERSHIP design/style/elements/field-number.css DS-FIELD-NUMBER: selector ".other" uses class ".other" owned by DS-OTHER', goneRun.findings.filter((l) => l.startsWith('OWNERSHIP')).join('\n'));
+  // UI-WEB-112: the chain is walked as far as it resolves, so DS-INPUT is outside the chain of DS-FIELD-NUMBER; no SCOPE finding stands for the break.
+  eq('UI-WEB-112 UI-WEB-105 a broken chain: the root class of DS-INPUT on the derived root is the one ROOTCLASS finding, and the break adds no SCOPE finding',
+    'ROOTCLASS design/samples/field-number-default.html DS-FIELD-NUMBER: the root node carries the class ".ds-input", the root class of DS-INPUT (the third scope selector of design/style/elements/input.css), but DS-INPUT is not in the base chain of DS-FIELD-NUMBER, so the styles of DS-INPUT would apply to DS-FIELD-NUMBER',
+    goneRun.findings.filter((l) => !l.startsWith('OWNERSHIP')).join('\n'));
   eq('UI-WEB-105 the whole resolved styles of that element are checked under its own ID: six stylesheets', 6, goneRun.sheets);
+}
+
+// ---- UI-WEB-110..115: the root class and the third scope selector -------------------------------------------------------------
+{
+  const derivedSpec = (id, lower, base) => Object.assign(spec(id, lower), { extends: `${base}@1` });
+  const IN = '[data-ds="DS-INPUT"], [data-ds^="DS-INPUT@"]';
+  const T = '[data-ds].ds-input';
+  const IN_CSS = 'design/style/elements/input.css';
+  const FN_CSS = 'design/style/elements/field-number.css';
+  const rootOf = (list, body) => ({ raw: `@scope (${list}) to ([data-ds]) { ${body || ':scope { margin: 0; }'} }\n` });
+  const family = (files) => project(Object.assign({
+    'design/palette/DS-INPUT.json': spec('DS-INPUT', 'input'),
+    'design/palette/DS-FIELD-NUMBER.json': derivedSpec('DS-FIELD-NUMBER', 'field-number', 'DS-INPUT'),
+    'design/palette/DS-OTHER.json': spec('DS-OTHER', 'other'),
+    'design/samples/input-default.html': '<div data-ds="DS-INPUT" class="ds-input input"><span class="input-label">x</span></div>\n',
+    'design/samples/field-number-default.html': '<div data-ds="DS-FIELD-NUMBER" class="ds-input ds-field-number input stepper">x</div>\n',
+    'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other">x</div>\n',
+    'design/style/elements/input.css': '.input { margin: 0; }\n',
+    'design/style/elements/field-number.css': '.input { margin: 0; }\n.stepper { margin: 0; }\n',
+    'design/style/elements/other.css': '.other { margin: 0; }\n',
+  }, files || {}));
+  // A second and a third level under the family: DS-ALPHA extends DS-INPUT, DS-STEPPER extends DS-FIELD-NUMBER.
+  const deeper = {
+    'design/palette/DS-ALPHA.json': derivedSpec('DS-ALPHA', 'alpha', 'DS-INPUT'),
+    'design/samples/alpha-default.html': '<div data-ds="DS-ALPHA" class="ds-input ds-alpha">x</div>\n',
+    'design/style/elements/alpha.css': { raw: scoped('DS-ALPHA', '.ds-alpha { margin: 0; }\n') },
+    'design/palette/DS-STEPPER.json': derivedSpec('DS-STEPPER', 'stepper', 'DS-FIELD-NUMBER'),
+    'design/samples/stepper-default.html': '<div data-ds="DS-STEPPER" class="ds-input ds-field-number ds-stepper">x</div>\n',
+    'design/style/elements/stepper.css': { raw: scoped('DS-STEPPER', '.ds-stepper { margin: 0; }\n') },
+  };
+  const FN_THIRD = { [FN_CSS]: { raw: scoped('DS-FIELD-NUMBER', '.input { margin: 0; }\n.stepper { margin: 0; }\n', 'ds-field-number') } };
+  const scopeOnly = (r) => lines(r).filter((l) => l.startsWith('SCOPE'));
+  const rootclass = (r) => lines(r).filter((l) => l.startsWith('ROOTCLASS'));
+  const THIRD_FORM = /scope root .* is not .* with at most one third selector \[data-ds\]\.<root class>/;
+
+  // UI-WEB-114, UI-WEB-83, UI-WEB-102: the third selector matches the derived root and is no finding.
+  const ok = go(family());
+  eq('UI-WEB-114 the pair plus the root class of the base, a derived root carrying it: exit 0', 0, ok.status);
+  check('UI-WEB-114 UI-WEB-83 the family prints the OK line with no finding', /^ui-web-class-ownership: OK \(6 element stylesheets, 6 samples\)$/.test(ok.stdout.trim()), ok.stdout);
+  eq('UI-WEB-114 no whitespace around the commas of the three selectors is the same root', 0, go(family({ [IN_CSS]: rootOf(`[data-ds="DS-INPUT"],[data-ds^="DS-INPUT@"],${T}`, '.input { margin: 0; }') })).status);
+  eq('UI-WEB-114 spaces and newlines around the commas of the three selectors are the same root', 0, go(family({ [IN_CSS]: rootOf(`\n  [data-ds="DS-INPUT"] ,\n  [data-ds^="DS-INPUT@"]  ,\n  ${T}\n`, '.input { margin: 0; }') })).status);
+  eq('UI-WEB-114 an element that nobody extends may carry the third selector', 0, go(family({ 'design/palette/DS-FIELD-NUMBER.json': null, [IN_CSS]: rootOf(`${IN}, ${T}`, '.input { margin: 0; }') })).status);
+  eq('UI-WEB-114 UI-WEB-111 an element that nobody extends may omit it (a two-selector root of such an element stays clean)', 0, go(family({ 'design/palette/DS-FIELD-NUMBER.json': null, [IN_CSS]: rootOf(IN, '.input { margin: 0; }') })).status);
+  eq('UI-WEB-114 a derived element may carry a third selector of its own', 0, go(family(FN_THIRD)).status);
+  eq('UI-WEB-110 UI-WEB-114 the root class is any class every sample root carries: the second shared class names the root as well', 0, go(family({ [IN_CSS]: rootOf(`${IN}, [data-ds].input`, '.input { margin: 0; }') })).status);
+  eq('UI-WEB-115 :scope, conditional at-rules and nesting inside the block with a third selector stay clean', 0, go(family({ [IN_CSS]: rootOf(`${IN}, ${T}`, ':scope { margin: 0; } @media (min-width: 40rem) { :scope { margin: 1px; } } @container (min-width: 1px) { .input { margin: 0; } } @supports (display: grid) { :scope { margin: 0; } } .input { & .input-label { margin: 0; } }') })).status);
+
+  // UI-WEB-111: required when another element extends E directly.
+  const noThird = go(family({ [IN_CSS]: rootOf(IN) }));
+  eq('UI-WEB-111 a stylesheet without the third selector of an extended element: exit 1', 1, noThird.status);
+  eq('UI-WEB-111 the finding names the stylesheet, the element and the derived element',
+    `SCOPE ${IN_CSS} DS-INPUT: scope root has no third selector [data-ds].<root class>, so the styles of DS-INPUT do not reach DS-FIELD-NUMBER, which extends it: "@scope (${IN}) to ([data-ds])" (line 1)`, scopeOnly(noThird).join('\n'));
+  const two = go(family(Object.assign({ [IN_CSS]: rootOf(IN) }, deeper)));
+  check('UI-WEB-111 every element that extends it directly is named, in byte order, comma-separated', scopeOnly(two).some((l) => l.includes(' DS-INPUT: ') && l.includes('do not reach DS-ALPHA, DS-FIELD-NUMBER, which extend it')), two.stdout);
+  check('UI-WEB-111 a derived element of a derived element (DS-STEPPER) is not named for the base: extends is direct', !scopeOnly(two).filter((l) => l.includes(' DS-INPUT: ')).some((l) => l.includes('DS-STEPPER')), two.stdout);
+  const chain = go(family(Object.assign({}, deeper)));
+  eq('UI-WEB-111 in a chain both levels need it: the middle element lacks it, and only DS-STEPPER is named', `SCOPE ${FN_CSS} DS-FIELD-NUMBER: scope root has no third selector [data-ds].<root class>, so the styles of DS-FIELD-NUMBER do not reach DS-STEPPER, which extends it: "@scope ([data-ds="DS-FIELD-NUMBER"], [data-ds^="DS-FIELD-NUMBER@"]) to ([data-ds])" (line 1)`, scopeOnly(chain).join('\n'));
+  eq('UI-WEB-111 the chain with a third selector on every extended element is clean', 0, go(family(Object.assign({}, deeper, FN_THIRD))).status);
+  const chainBase = go(family(Object.assign({ [IN_CSS]: rootOf(IN) }, deeper, FN_THIRD)));
+  check('UI-WEB-111 the base lacking it while the middle has it: the finding is on the base only', scopeOnly(chainBase).length === 1 && scopeOnly(chainBase)[0].includes(` ${IN_CSS} DS-INPUT: `), chainBase.stdout);
+  eq('UI-WEB-111 an extended element with a bad stylesheet root gets that one finding, not also the missing-third one', 1, scopeOnly(go(family({ [IN_CSS]: rootOf('[data-ds="DS-INPUT"]') }))).length);
+
+  // UI-WEB-110: the root class is carried by the root node of every sample; UI-WEB-86 on a class that is not.
+  const twoStates = (second) => ({
+    'design/palette/DS-INPUT.json': Object.assign(spec('DS-INPUT', 'input'), { states: [{ name: 'default', sample: 'design/samples/input-default.html' }, { name: 'error', sample: 'design/samples/input-error.html' }] }),
+    'design/samples/input-error.html': second,
+  });
+  const NOT_CARRIED = (cls, id) => new RegExp(`the class "\\.${cls}" of the third scope selector is not carried by the root node of every sample of ${id}: `);
+  const lacking = go(family(twoStates('<div data-ds="DS-INPUT" class="input">x</div>\n')));
+  eq('UI-WEB-110 a class missing from the root of one of two samples: exit 1', 1, lacking.status);
+  check('UI-WEB-110 UI-WEB-86 the finding names the class and the element', scopeOnly(lacking).length === 1 && NOT_CARRIED('ds-input', 'DS-INPUT').test(scopeOnly(lacking)[0]), lacking.stdout);
+  eq('UI-WEB-110 a class carried by the root of both samples is the root class: exit 0', 0, go(family(twoStates('<div data-ds="DS-INPUT" class="input ds-input">x</div>\n'))).status);
+  const below = go(family({ 'design/samples/input-default.html': '<div data-ds="DS-INPUT" class="input"><i class="ds-input"></i></div>\n' }));
+  check('UI-WEB-110 a class on a node below the root is not a root class', scopeOnly(below).length === 1 && NOT_CARRIED('ds-input', 'DS-INPUT').test(scopeOnly(below)[0]), below.stdout);
+  const nope = go(family({ [IN_CSS]: rootOf(`${IN}, [data-ds].nope`) }));
+  check('UI-WEB-110 a class that no sample root carries', scopeOnly(nope).length === 1 && NOT_CARRIED('nope', 'DS-INPUT').test(scopeOnly(nope)[0]), nope.stdout);
+  const noSample = go(family({ 'design/palette/DS-OTHER.json': Object.assign(spec('DS-OTHER', 'other'), {}), 'design/samples/other-default.html': '<div class="other">x</div>\n', 'design/style/elements/other.css': rootOf('[data-ds="DS-OTHER"], [data-ds^="DS-OTHER@"], [data-ds].other', '.other { margin: 0; }') }));
+  check('UI-WEB-86 UI-WEB-110 an element whose sample has no root node of it cannot carry the third selector: the UI-WEB-86 finding, no other rule', scopeOnly(noSample).length === 1 && NOT_CARRIED('other', 'DS-OTHER').test(scopeOnly(noSample)[0]) && lines(noSample).length === 1, noSample.stdout);
+  const bySample = go(family({ 'design/samples/input-default.html': '<div data-ds="DS-INPUT@2" class="ds-input input">x</div>\n' }));
+  eq('UI-WEB-110 the root node tagged <ID>@<version> is the root of the element', 0, bySample.status);
+
+  // UI-WEB-86: the forms of a third selector that are findings.
+  const bad = {
+    'the third selector first': `${T}, ${IN}`,
+    'the third selector between the pair': `[data-ds="DS-INPUT"], ${T}, [data-ds^="DS-INPUT@"]`,
+    'a fourth selector': `${IN}, ${T}, .input`,
+    'two third selectors': `${IN}, ${T}, [data-ds].input`,
+    'the pair and the third wrapped in :is()': `:is(${IN}, ${T})`,
+    'the pair and the third wrapped in :where()': `:where(${IN}, ${T})`,
+    'the third wrapped in :is()': `${IN}, :is(${T})`,
+    'a class alone': `${IN}, .ds-input`,
+    'a compound of two classes': `${IN}, [data-ds].ds-input.input`,
+    'a pseudo-class after the class': `${IN}, [data-ds].ds-input:hover`,
+    'a type selector in front of the class': `${IN}, div.ds-input`,
+    'a descendant instead of a compound': `${IN}, [data-ds] .ds-input`,
+    'no class': `${IN}, [data-ds]`,
+    'an attribute instead of the class': `${IN}, [data-ds][class="ds-input"]`,
+    'a class that starts with a digit': `${IN}, [data-ds].1x`,
+    'a comment inside the third selector': `${IN}, [data-ds]/**/.ds-input`,
+  };
+  for (const [label, list] of Object.entries(bad)) {
+    const r = go(family({ [IN_CSS]: rootOf(list) }));
+    eq(`UI-WEB-86 UI-WEB-116 a third selector as ${label}: exit 1`, 1, r.status);
+    check(`UI-WEB-86 UI-WEB-116 a third selector as ${label}: a SCOPE finding on the stylesheet`, scopeOnly(r).some((l) => l.startsWith(`SCOPE ${IN_CSS} DS-INPUT: `) && THIRD_FORM.test(l)), r.stdout);
+  }
+  // A class of another element: one finding, and not the ownership finding on the same text (UI-WEB-75 does not report the prelude).
+  const foreign = go(family({ [IN_CSS]: rootOf(`${IN}, [data-ds].other`, '.input { margin: 0; }') }));
+  eq('UI-WEB-86 UI-WEB-116 a third selector naming the class of another element: exactly one finding, the scope one', `SCOPE ${IN_CSS} DS-INPUT: the class ".other" of the third scope selector is not carried by the root node of every sample of DS-INPUT: "@scope (${IN}, [data-ds].other) to ([data-ds])" (line 1)`, lines(foreign).join('\n'));
+  eq('UI-WEB-116 UI-WEB-110 a class not carried by every root of E gives the scope finding only, never also the ROOTCLASS one, even though DS-OTHER carries it on its root', 0, rootclass(foreign).length);
+  // UI-WEB-110: a class on the root of every sample of E is its root class whichever other element carries or owns it.
+  const belowOther = go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other"><i class="ds-input"></i></div>\n' }));
+  eq('UI-WEB-110 a root class that another element owns below its root is still the root class: no finding at all', 'ui-web-class-ownership: OK (6 element stylesheets, 6 samples)', lines(belowOther).join('\n'));
+  const belowDerived = go(family({ 'design/samples/field-number-default.html': '<div data-ds="DS-FIELD-NUMBER" class="ds-input ds-field-number input"><i class="input-below">x</i></div>\n', [IN_CSS]: rootOf(`${IN}, [data-ds].input`, '.input { margin: 0; }') }));
+  eq('UI-WEB-110 UI-WEB-86 a root class that a derived element owns on its root and below it is the root class: no finding at all', 0, belowDerived.status);
+  const asBase = go(family({ [FN_CSS]: { raw: scoped('DS-FIELD-NUMBER', '.input { margin: 0; }\n', 'ds-input') } }));
+  check('UI-WEB-110 UI-WEB-112 a derived element naming the root class of its base as its own is a valid third selector: the one finding is the ROOTCLASS on DS-INPUT', rootclass(asBase).length === 1 && /ROOTCLASS \S+ DS-INPUT: .* class "\.ds-input", the root class of DS-FIELD-NUMBER/.test(rootclass(asBase)[0]) && scopeOnly(asBase).length === 0 && asBase.status === 1, asBase.stdout);
+  const shared = go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other ds-input"></div>\n', [IN_CSS]: rootOf(`${IN}, ${T}`, '.input { margin: 0; }') }));
+  eq('UI-WEB-110 UI-WEB-112 a root class that an unrelated element carries too: the one finding is the ROOTCLASS on that element, no scope finding', 'ROOTCLASS', lines(shared).map((l) => l.split(' ')[0]).join(','));
+  const twoRoots = go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other ds-input"></div><div data-ds="DS-OTHER" class="other ds-input"></div>\n' }));
+  eq('UI-WEB-112 two roots of one element in one sample with the same class: one ROOTCLASS line', 1, rootclass(twoRoots).length);
+  eq('UI-WEB-113 the third selector present with a limit other than to ([data-ds]) is the limit finding only', 1, scopeOnly(go(family({ [IN_CSS]: { raw: `@scope (${IN}, ${T}) to (.x) { :scope { margin: 0; } }\n` } }))).length);
+  const outsideRule = go(family({ [IN_CSS]: { raw: `@scope (${IN}, ${T}) to ([data-ds]) { :scope { margin: 0; } }\n.input { margin: 0; }\n` } }));
+  check('UI-WEB-113 a style rule outside a block with a third selector is a finding naming the rule and the line', scopeOnly(outsideRule).length === 1 && /style rule outside the @scope block: "\.input" \(line 2\)$/.test(scopeOnly(outsideRule)[0]), outsideRule.stdout);
+  eq('UI-WEB-113 the ownership finding still applies to a selector inside a block with a third selector', `OWNERSHIP ${IN_CSS} DS-INPUT: selector ".input .other" uses class ".other" owned by DS-OTHER`, ownership(go(family({ [IN_CSS]: '.input .other { margin: 0; }\n' }))).join('\n'));
+
+  // UI-WEB-112: a sample root that carries the root class of an element outside its base chain.
+  const misuse = go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="ds-input other">x</div>\n' }));
+  eq('UI-WEB-112 a root carrying the root class of an unrelated element: exit 1', 1, misuse.status);
+  eq('UI-WEB-112 the finding names the sample, the element, the class and the other element and its stylesheet',
+    `ROOTCLASS design/samples/other-default.html DS-OTHER: the root node carries the class ".ds-input", the root class of DS-INPUT (the third scope selector of ${IN_CSS}), but DS-INPUT is not in the base chain of DS-OTHER, so the styles of DS-INPUT would apply to DS-OTHER`, rootclass(misuse).join('\n'));
+  eq('UI-WEB-112 a root tagged <ID>@<version> is a sample root as well', 1, rootclass(go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER@2" class="ds-input other">x</div>\n' }))).length);
+  const twoSamples = go(family({
+    'design/palette/DS-OTHER.json': Object.assign(spec('DS-OTHER', 'other'), { states: [{ name: 'default', sample: 'design/samples/other-default.html' }, { name: 'busy', sample: 'design/samples/other-busy.html' }] }),
+    'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="ds-input other">x</div>\n',
+    'design/samples/other-busy.html': '<div data-ds="DS-OTHER" class="other ds-input">x</div>\n',
+  }));
+  eq('UI-WEB-112 every sample of the element is checked: one finding per sample', 'design/samples/other-busy.html,design/samples/other-default.html', rootclass(twoSamples).map((l) => l.split(' ')[1]).sort().join(','));
+  eq('UI-WEB-112 the class on a node below the root is no ROOTCLASS finding', 0, rootclass(go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other"><i class="ds-input"></i></div>\n' }))).length);
+  eq('UI-WEB-112 the root of the other element nested in a sample is not a sample root of this element', 0, go(family({ 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other"><div data-ds="DS-INPUT" class="ds-input"></div></div>\n' })).status);
+  eq('UI-WEB-112 the root class of an element in the base chain on the root of the derived element is no finding (three levels)', 0, go(family(Object.assign({}, deeper, FN_THIRD))).status);
+  const sibling = go(family(Object.assign({}, deeper, FN_THIRD, { 'design/samples/alpha-default.html': '<div data-ds="DS-ALPHA" class="ds-input ds-alpha ds-field-number">x</div>\n' })));
+  eq('UI-WEB-112 a sibling carrying the root class of another derived element: that element is outside its chain', 'ROOTCLASS design/samples/alpha-default.html DS-ALPHA: the root node carries the class ".ds-field-number", the root class of DS-FIELD-NUMBER (the third scope selector of design/style/elements/field-number.css), but DS-FIELD-NUMBER is not in the base chain of DS-ALPHA, so the styles of DS-FIELD-NUMBER would apply to DS-ALPHA', rootclass(sibling).join('\n'));
+  eq('UI-WEB-112 an element with no third selector names no root class: the class on another root is no finding', 0, go(family({ 'design/palette/DS-FIELD-NUMBER.json': null, [IN_CSS]: rootOf(IN, '.input { margin: 0; }'), 'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="ds-input other">x</div>\n' })).status);
+  eq('UI-WEB-112 a third selector that is no root class of its element names no root class either: only the scope finding', 0, rootclass(go(family({ [IN_CSS]: rootOf(`${IN}, [data-ds].other`, '.input { margin: 0; }') }))).length);
 }
 
 // ---- UI-WEB-82: the rule text states the scope rule, the browser floor and what the check does not catch ----------------------
@@ -409,7 +560,9 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   check('UI-WEB-82 the rule bullet is found', from >= 0, 'no bullet');
   check('UI-WEB-82 the rule bullet names the class-ownership check as its enforcement', /class-ownership check enforces this/.test(bullet), bullet.slice(0, 120));
   check('UI-WEB-82 UI-WEB-83 it states the scope rule: one top-level @scope block with the pair root and the limit', /@scope \(\[data-ds="<ID>"\], \[data-ds\^="<ID>@"\]\) to \(\[data-ds\]\)/.test(bullet));
-  check('UI-WEB-82 UI-WEB-83 it gives a short example with :scope inside a css block', /```css\n\s*@scope \(\[data-ds="DS-CHIP"\], \[data-ds\^="DS-CHIP@"\]\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 it keeps the two-selector example of DS-CHIP with :scope inside a css block', /```css\n\s*@scope \(\[data-ds="DS-CHIP"\], \[data-ds\^="DS-CHIP@"\]\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 UI-WEB-116 it lists a fourth selector and a third selector that comes first among the faulty ones', /a third selector that comes first or between the pair, a fourth selector/.test(bullet));
+  check('UI-WEB-82 UI-WEB-83 it gives a short example with :scope inside a css block, the three-selector root of DS-INPUT',/```css\n\s*@scope \(\[data-ds="DS-INPUT"\], \[data-ds\^="DS-INPUT@"\], \[data-ds\]\.ds-input\) to \(\[data-ds\]\) \{\n\s*:scope \{/.test(bullet));
   check('UI-WEB-82 UI-WEB-84 it says what may stand outside the block', /@keyframes/.test(bullet) && /@font-face/.test(bullet) && /@property/.test(bullet));
   check('UI-WEB-82 UI-WEB-88 it states the browser floor and what a browser without @scope does', /Chrome 118/.test(bullet) && /Safari 17\.4/.test(bullet) && /Firefox 146/.test(bullet) && /drops the styles of an element entirely/.test(bullet));
   check('UI-WEB-82 UI-WEB-81 it states what the check does not catch: a styles pointer that is not a .css file and the global names', /does not catch a `styles` pointer that is not a `\.css` file/.test(bullet) && /stay global by nature/.test(bullet));

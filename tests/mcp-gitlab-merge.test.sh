@@ -231,6 +231,11 @@ const putCalledByMr = new Map(); // iid -> count of PUT (content-update) calls
 // (the review::not-applicable leg) ever populate this with anything but
 // the clean, empty default baseMr() sets below.
 const compareDiffsByMr = new Map();
+// Task #1162: the paginated GET .../merge_requests/:iid/diffs serves the same lists, uncapped (compare is capped at
+// 1000 entries like GitLab's). shortByMr drops trailing entries of the paginated read; movesHeadMr makes the MR's
+// head sha change as soon as its diffs were read (a push during the read).
+const shortByMr = new Map();
+const movesHeadMr = new Set();
 
 function draftFromTitle(title) {
   return /^draft:|^wip:/i.test(String(title || '').trim());
@@ -402,7 +407,20 @@ const server = http.createServer((req, res) => {
         }
       }
       const diffs = matchedIid !== null ? compareDiffsByMr.get(matchedIid) || [] : [];
-      return json(200, { commits: [], diffs });
+      return json(200, { commits: [], diffs: diffs.slice(0, 1000) });
+    }
+
+    // Task #1162: GET .../merge_requests/:iid/diffs, paginated via X-Next-Page, never capped.
+    const mrDiffsMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/diffs$'));
+    if (mrDiffsMatch && method === 'GET') {
+      const iid = Number(mrDiffsMatch[1]);
+      const full = compareDiffsByMr.get(iid) || [];
+      const all = full.slice(0, full.length - (shortByMr.get(iid) || 0));
+      const perPage = Number(urlObj.searchParams.get('per_page') || 20);
+      const page = Number(urlObj.searchParams.get('page') || 1);
+      const last = page * perPage >= all.length;
+      if (movesHeadMr.has(iid) && last) mrs.get(iid).diff_refs.head_sha = 'moved-head-sha';
+      return json(200, all.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': last ? '' : String(page + 1) });
     }
 
     const mrMatch = pathname.match(new RegExp('^' + base + '/(\\d+)$'));
@@ -979,6 +997,55 @@ async function main() {
   for (const iid of [28, 29, 30]) {
     assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
     assertTrue('non-mutating-put-' + iid, (putCalledByMr.get(iid) || 0) === 0, 'content-update PUT was called for a refused mrIid=' + iid);
+  }
+
+  // =====================================================================
+  // Task #1162 (MCP-CONF-12): an MR over GitLab's diff limits (1200 files, changes_count "1000+", repository/compare
+  // capped at 1000 entries) is judged over its COMPLETE paginated diff list.
+  // =====================================================================
+  const bigDocs = [];
+  for (let i = 0; i < 1200; i += 1) bigDocs.push({ old_path: 'docs/big-' + i + '.md', new_path: 'docs/big-' + i + '.md' });
+
+  // Case 1162-a: all 1200 paths are measurement-only -> merges (the leg no longer refuses an overflow count).
+  baseMr(32, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(32, bigDocs);
+  const bigCleanRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 32, requireQaPassed: false }));
+  assertTrue('big-mr-clean-ok', bigCleanRes.isError === false, JSON.stringify(bigCleanRes));
+  assertTrue('big-mr-clean-merge-called-once', mergeCalledByMr.get(32) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(32));
+
+  // Case 1162-b: a logic path at index 1100 (beyond compare's cap) is found -> refused naming it.
+  baseMr(33, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  const bigLogic = bigDocs.slice();
+  bigLogic[1100] = { old_path: 'tooling/beyond-cap.cjs', new_path: 'tooling/beyond-cap.cjs' };
+  compareDiffsByMr.set(33, bigLogic);
+  const bigLogicRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 33, requireQaPassed: false }));
+  assertTrue('big-mr-logic-refused', bigLogicRes.isError === true && /tooling\/beyond-cap\.cjs/.test(bigLogicRes.content[0].text), JSON.stringify(bigLogicRes));
+
+  // Case 1162-c: a short paginated read (fewer entries than the overflow count promises) is still refused.
+  baseMr(34, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(34, bigDocs);
+  shortByMr.set(34, 300);
+  const bigShortRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 34, requireQaPassed: false }));
+  assertTrue('big-mr-short-read-refused', bigShortRes.isError === true && /\(not-applicable-diff\)/.test(bigShortRes.content[0].text), JSON.stringify(bigShortRes));
+
+  // Case 1162-d: the head moved while the list was read -> refused, rule not-applicable-diff.
+  baseMr(35, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(35, bigDocs);
+  movesHeadMr.add(35);
+  const bigMovedRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 35, requireQaPassed: false }));
+  assertTrue('big-mr-head-moved-refused', bigMovedRes.isError === true && /\(not-applicable-diff\)/.test(bigMovedRes.content[0].text), JSON.stringify(bigMovedRes));
+  // Case 1162-e/f (MCP-CONF-12): "1000+" means MORE than 1000 -- exactly 1000 entries is a read cut at the limit
+  // (refused), 1001 is accepted.
+  baseMr(36, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(36, bigDocs.slice(0, 1000));
+  const bigExactRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 36, requireQaPassed: false }));
+  assertTrue('big-mr-exactly-N-refused', bigExactRes.isError === true && /\(not-applicable-diff\)/.test(bigExactRes.content[0].text), JSON.stringify(bigExactRes));
+  baseMr(37, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  compareDiffsByMr.set(37, bigDocs.slice(0, 1001));
+  const bigNPlusOneRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 37, requireQaPassed: false }));
+  assertTrue('big-mr-N-plus-1-ok', bigNPlusOneRes.isError === false, JSON.stringify(bigNPlusOneRes));
+  for (const iid of [33, 34, 35, 36]) {
+    assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
   }
 
   // =====================================================================
@@ -2016,7 +2083,7 @@ function currencyStub(pathname, urlObj, method, json) {
     const from = urlObj.searchParams.get('from');
     const to = urlObj.searchParams.get('to');
     // The review::not-applicable diff leg compares the MR's own base/head shas (resetMr's diff_refs).
-    if (from === 'base' && to === 'head') return json(200, { commits: [], diffs: notApplicableDiffs }) || true;
+    if (from === 'base' && to === 'head') return json(200, { commits: [], diffs: notApplicableDiffs.slice(0, 1000) }) || true;
     if (Object.values(CURRENCY_TIPS).includes(to)) {
       currencyCompareCalls.push({ from, to });
       if (to === CURRENCY_TIPS['cmp-fail-main']) return json(500, { message: 'stub: compare failure' }) || true;
@@ -2043,6 +2110,9 @@ const server = http.createServer((req, res) => {
     const pathname = urlObj.pathname;
     const method = req.method;
     const mrBase = `/api/v4/projects/${PROJECT_ID}/merge_requests`;
+    if (pathname === `${mrBase}/${MR_IID}/diffs` && method === 'GET') {
+      return json(200, notApplicableDiffs, { 'X-Next-Page': '' });
+    }
 
     function json(status, obj, extraHeaders) {
       res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, extraHeaders));

@@ -2110,9 +2110,11 @@ function violationsForRestMergeRequest(obj) {
     }
   }
   // #516 rework r1: a NEW field read this Task added — mr-merge.cjs's own
-  // not-applicable-diff leg cross-checks this against repository/compare's
-  // own diffs.length before trusting that array as exhaustive (the
-  // truncation defense; see that module's own header). GitLab reports it
+  // not-applicable-diff leg and the doc-first gate cross-check this against
+  // the length of the paginated MR diffs (Task #1162; formerly
+  // repository/compare's, capped at 1000) before trusting that list as
+  // exhaustive (the truncation defense; see mr-support.cjs's
+  // readMrChangedDiffs). GitLab reports it
   // as a numeric string, or its own overflow shape with a trailing "+"
   // (e.g. "1000+") on a large enough MR — both shapes accepted here, since
   // mr-merge.cjs itself treats the overflow shape as its own distinct
@@ -2120,8 +2122,8 @@ function violationsForRestMergeRequest(obj) {
   if (!obj || typeof obj.changes_count !== 'string' || !/^\d+\+?$/.test(obj.changes_count)) {
     out.push(
       `merge_request: missing/invalid changes_count — got ${JSON.stringify(obj && obj.changes_count)} (mr-merge.cjs's ` +
-        "not-applicable-diff leg cross-checks it against repository/compare's diffs.length before trusting that " +
-        'array as exhaustive)',
+        "not-applicable-diff leg and the doc-first gate cross-check it against the paginated MR diffs' length before trusting that " +
+        'list as exhaustive)',
     );
   }
   if (!obj || typeof obj.title !== 'string') {
@@ -2896,6 +2898,36 @@ function violationsForRestPaginationPage(evidence) {
         'never reproduce this',
     );
   }
+  return out;
+}
+
+/**
+ * Pure: the shape of one page of `GET /projects/:id/merge_requests/:iid/diffs` (Task #1162) that
+ * tools/lib/mr-support.cjs's `readMrChangedDiffs` relies on, for both the doc-first gate and the
+ * not-applicable-diff leg: the `X-Next-Page` header its restPaginated walk ends on (checked through
+ * violationsForRestPaginationPage, including the page-size cap), and per entry the path fields the
+ * gates classify (`old_path`, `new_path`) plus the `new_file`/`deleted_file`/`renamed_file` booleans
+ * that tell an added, deleted or renamed path apart. `evidence` is `{label, requestedPerPage, body, headers}`.
+ */
+function violationsForRestMrDiffsPage(evidence) {
+  const out = violationsForRestPaginationPage(evidence).map((v) => v.replace('rest-pagination-headers', 'rest-mr-diffs'));
+  const { body } = evidence;
+  if (!Array.isArray(body)) return out;
+  if (body.length === 0) {
+    out.push('rest-mr-diffs: the page of an MR with a non-empty diff is empty — readMrChangedDiffs would see no changed path');
+  }
+  body.forEach((d, idx) => {
+    if (!d || typeof d !== 'object') {
+      out.push(`rest-mr-diffs: entry ${idx} is not an object`);
+      return;
+    }
+    for (const key of ['old_path', 'new_path']) {
+      if (!isNonEmptyString(d[key])) out.push(`rest-mr-diffs: entry ${idx} .${key} missing/not a non-empty string (the gates classify both paths of a rename)`);
+    }
+    for (const key of ['new_file', 'deleted_file', 'renamed_file']) {
+      if (typeof d[key] !== 'boolean') out.push(`rest-mr-diffs: entry ${idx} .${key} missing/not a boolean (marks an added/deleted/renamed path)`);
+    }
+  });
   return out;
 }
 
@@ -4654,6 +4686,50 @@ const SELF_TEST_CASES = [
     input: { label: 'pipelines', requestedPerPage: 2, body: { oops: true }, headers: { 'x-next-page': '' } },
     expectClean: false,
   },
+  {
+    // Task #1162.
+    name: 'restMrDiffs-good-page',
+    fn: violationsForRestMrDiffsPage,
+    input: {
+      label: 'merge_requests/9/diffs',
+      requestedPerPage: 2,
+      body: [{ old_path: 'a/b.md', new_path: 'a/b.md', new_file: false, deleted_file: false, renamed_file: false }, { old_path: 'x.md', new_path: 'y.md', new_file: false, deleted_file: false, renamed_file: true }],
+      headers: { 'x-next-page': '2' },
+    },
+    expectClean: true,
+  },
+  {
+    // Mutation: a dropped field (renamed_file) must be reported.
+    name: 'restMrDiffs-bad-dropped-field',
+    fn: violationsForRestMrDiffsPage,
+    input: {
+      label: 'merge_requests/9/diffs',
+      requestedPerPage: 1,
+      body: [{ old_path: 'a/b.md', new_path: 'a/b.md', new_file: false, deleted_file: false }],
+      headers: { 'x-next-page': '' },
+    },
+    expectClean: false,
+    mustMention: 'renamed_file',
+  },
+  {
+    name: 'restMrDiffs-bad-dropped-new-path',
+    fn: violationsForRestMrDiffsPage,
+    input: {
+      label: 'merge_requests/9/diffs',
+      requestedPerPage: 1,
+      body: [{ old_path: 'a/b.md', new_file: false, deleted_file: false, renamed_file: false }],
+      headers: { 'x-next-page': '' },
+    },
+    expectClean: false,
+    mustMention: 'new_path',
+  },
+  {
+    name: 'restMrDiffs-bad-no-next-page-header',
+    fn: violationsForRestMrDiffsPage,
+    input: { label: 'merge_requests/9/diffs', requestedPerPage: 1, body: [{ old_path: 'a/b.md', new_path: 'a/b.md', new_file: false, deleted_file: false, renamed_file: false }], headers: {} },
+    expectClean: false,
+    mustMention: 'X-Next-Page',
+  },
   // subagent-usage (Task #539) — a real, well-shaped assistant-message
   // usage object (mirroring tests/fixtures/mine-dispatch-tokens' own
   // fixture shape) vs. the #539 harness-update regression: a field renamed
@@ -5496,6 +5572,43 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       },
     },
     {
+      // Task #1162 — the paginated MR diffs the doc-first gate and the not-applicable-diff leg read through
+      // mr-support.cjs's readMrChangedDiffs, replacing the 1000-capped repository/compare. Same MR discovery as
+      // rest-merge-request above (newest-updated MERGED MR with head != base, no SKIP path).
+      name: 'rest-mr-diffs',
+      standsFor:
+        'the GET .../merge_requests/:iid/diffs stubs of tests/mcp-gitlab-doc-first-gate.test.sh, ' +
+        'tests/mcp-gitlab-merge.test.sh, tests/mcp-gitlab-handoff-accept-doc-first.test.sh, ' +
+        'tests/mcp-gitlab-requirements-gate.test.sh and tests/mcp-gitlab-requirements-linked.test.sh (each serves ' +
+        '{old_path, new_path} entries with an X-Next-Page header; the live answer also carries new_file/deleted_file/' +
+        'renamed_file, checked here), and for report-mining.cjs\'s own read of the same endpoint.',
+      run: async (host, token, project) => {
+        const mrs = await discoverMergedMergeRequests(host, token, project);
+        const requestedPerPage = 2;
+        for (const mr of mrs) {
+          // eslint-disable-next-line no-await-in-loop -- bounded discovery walk, stops at the first non-empty-diff MR.
+          const body = await restGet(host, token, `/projects/${encodeURIComponent(project)}/merge_requests/${mr.iid}`);
+          const refs = body && body.diff_refs;
+          if (refs && typeof refs === 'object' && refs.base_sha && refs.head_sha && refs.base_sha !== refs.head_sha) {
+            const page = await restGetPage(
+              host,
+              token,
+              `/projects/${encodeURIComponent(project)}/merge_requests/${mr.iid}/diffs?per_page=${requestedPerPage}`,
+            );
+            const evidence = { label: `merge_requests/${mr.iid}/diffs`, requestedPerPage, body: page.body, headers: page.headers };
+            return { evidence, violations: violationsForRestMrDiffsPage(evidence) };
+          }
+        }
+        return {
+          evidence: null,
+          violations: [
+            `rest-mr-diffs: FAILED — none of the ${mrs.length} most-recently-updated MERGED merge requests has a ` +
+              'non-empty diff to read the diffs endpoint from; this contract point never SKIPs.',
+          ],
+        };
+      },
+    },
+    {
       // TASK #403 — see this file's own header, "TASK #403", for the
       // incident and why this reaches past the tests/mcp-gitlab-*.test.sh
       // coverage set entirely: milestone-reconcile.sh and
@@ -5614,12 +5727,12 @@ const NOT_COVERED = [
       'TASK #338; TASK #477: tools/lib/report-mining.cjs\'s own `mineCode` reads the IDENTICAL success shape ' +
       '(commits[]/diffs[].diff) off the SAME endpoint — the same disclosed gap as branch-compare.cjs\'s own ' +
       'read, no live CONTRACT_POINTS check exists for it either, read a second time rather than a new gap. ' +
-      'TASK #516: the `not-applicable-diff` leg (agent-core Task #630: now tools/lib/merge-gate.cjs\'s own ' +
-      'evaluateNotApplicableDiffLeg(), which mr-merge.cjs and mr-merge-checks.cjs both delegate to) is a THIRD ' +
-      'reader of the identical {commits, diffs: [{old_path, new_path}]} shape off the SAME endpoint (queried by ' +
-      'base_sha/head_sha, never by branch name) — same disclosed gap, read a third time, not a new one; its own truncation ' +
-      'cross-check against mr.changes_count IS live-checked, but only as a field on the already-covered ' +
-      'rest-merge-request contract point above, never as a property of this endpoint itself. ' +
+      'TASK #516/#1162: the `not-applicable-diff` leg (agent-core Task #630: now tools/lib/merge-gate.cjs\'s own ' +
+      'evaluateNotApplicableDiffLeg(), which mr-merge.cjs and mr-merge-checks.cjs both delegate to) and the ' +
+      'doc-first gate do NOT read this endpoint (Task #1162: it is capped at 1000 entries): both read the MR\'s ' +
+      'changed paths through tools/lib/mr-support.cjs\'s readMrChangedDiffs from GET .../merge_requests/:iid/diffs, ' +
+      'whose shape and X-Next-Page header are live-checked by the rest-mr-diffs contract point; their truncation ' +
+      'cross-check against mr.changes_count is live-checked as a field on the rest-merge-request contract point. ' +
       'TASK #477 ALSO makes this endpoint\'s 404 STATUS CODE — for a deleted/nonexistent branch — load-bearing ' +
       'for the first time (report-mining.cjs\'s own header: a 404 there now mines code as a real zero rather ' +
       'than refusing the whole report_finalize call). That is a BEHAVIOUR dependency on an error path, not a ' +

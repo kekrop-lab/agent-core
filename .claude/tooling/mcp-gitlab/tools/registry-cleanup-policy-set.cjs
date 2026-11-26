@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core
 /*
  * tools/registry-cleanup-policy-set.cjs — `registry_cleanup_policy_set`
  * (#1114). Writes only the named container expiration policy fields through

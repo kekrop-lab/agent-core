@@ -285,7 +285,54 @@ function checkClosingKeywordsInCommits(commits, opts) {
   return ok('closing-keyword', {});
 }
 
+/**
+ * The MR's complete changed-file list (`diffs[]`, each with `old_path`/`new_path`) for a gate decision (Task #1162,
+ * MCP-MR-41, MCP-CONF-12). Read from the paginated `GET /merge_requests/:iid/diffs`, never from `repository/compare`:
+ * compare is capped at 1000 entries and answers `changes_count` "N+" past the instance diff limits, so a gate built
+ * on it refused every large MR permanently. Completeness is still confirmed, never assumed:
+ *   - the walk runs to the end through restPaginated, so exhausting its page bound throws naming the bound;
+ *   - the MR is re-read AFTER the walk and its head sha must still equal the head the caller judges, so a push
+ *     in between (a list for a different head) is a refusal;
+ *   - `changes_count` must be present: a plain number must equal the list length, an overflow "N+" means MORE than N, so
+ *     it needs a list of at least N+1 entries (exactly N is the shape of a read cut at the limit, refused).
+ * Throws a plain Error (the caller turns it into its own refusal); returns the diffs array.
+ */
+async function readMrChangedDiffs({ client, projectId, mr, mrIid }) {
+  const refs = (mr && mr.diff_refs) || {};
+  if (typeof refs.head_sha !== 'string' || refs.head_sha === '') {
+    throw new Error(`MR !${mrIid} has no diff_refs.head_sha — the changed-file list cannot be tied to a head`);
+  }
+  const raw = mr.changes_count;
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    throw new Error(
+      `MR !${mrIid}'s own changes_count is missing or not a string (${JSON.stringify(raw)}) — the file list cannot be confirmed complete`,
+    );
+  }
+  const mrPath = `/projects/${projectId}/merge_requests/${mrIid}`;
+  // maxPages 100 x 100 rows: far above any real MR, still bounded; exhaustion throws naming the bound (MCP-PAGE-3).
+  const diffs = await restPaginated(client, `${mrPath}/diffs`, {}, { maxPages: 100 });
+  const reread = await client.rest({ method: 'GET', path: mrPath });
+  const nowHead = reread.json && reread.json.diff_refs && reread.json.diff_refs.head_sha;
+  if (nowHead !== refs.head_sha) {
+    throw new Error(
+      `MR !${mrIid}'s head moved from ${refs.head_sha} to ${JSON.stringify(nowHead)} while its changed files were read — ` +
+        'the list may belong to a different head, refusing',
+    );
+  }
+  const trimmed = raw.trim();
+  const overflow = /^(\d+)\+$/.exec(trimmed);
+  const okCount = overflow ? diffs.length > Number(overflow[1]) : /^\d+$/.test(trimmed) && Number(trimmed) === diffs.length;
+  if (!okCount) {
+    throw new Error(
+      `GET /merge_requests/${mrIid}/diffs returned ${diffs.length} changed file(s) but the MR's own changes_count is ` +
+        `${JSON.stringify(raw)} — the file list cannot be confirmed complete`,
+    );
+  }
+  return diffs;
+}
+
 module.exports = {
+  readMrChangedDiffs,
   composeMrDescription,
   checkEnglishOnly,
   validateSourceBranchName,

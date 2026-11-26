@@ -386,7 +386,9 @@ async function docsCases() {
       [/facts\.lock/, () => lockTxt],
       [/\/issues\/5$/, () => ({ json: { labels: labelsOfTask, description: '' } })],
       [/\/merge_requests\/\d+\/commits/, () => ({ json: [], headers: { 'x-next-page': '' } })],
-      [/repository\/compare/, () => ({ json: { diffs: [] } })],
+      // Task #1162: the gate reads the MR's changed paths from the paginated MR diffs, then re-reads the MR to confirm its head.
+      [/\/merge_requests\/9\/diffs/, () => ({ json: [], headers: { 'x-next-page': '' } })],
+      [/\/merge_requests\/9$/, () => ({ json: { diff_refs: { head_sha: 'h1' } } })],
     ]);
     const legsOf = async (dir, labelsOfTask) => {
       process.chdir(dir);

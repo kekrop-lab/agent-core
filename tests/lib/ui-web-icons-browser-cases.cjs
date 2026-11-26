@@ -11,6 +11,8 @@
 // Also here (fact UI-WEB-83): the scope root of an element stylesheet, the pair `[data-ds="<ID>"], [data-ds^="<ID>@"]`,
 // applies its `@scope` rule in the real browser to an element tagged `<ID>@<n>` and to one tagged `<ID>`, and not to one tagged
 // `<ID>X@1`, whose ID only shares a prefix. The check of the root text is tests/ui-web-class-ownership.test.sh.
+// And (facts UI-WEB-102, UI-WEB-114): a rule that only the base stylesheet holds applies to the root of a derived element, whose
+// `data-ds` names the derived element, through the third selector `[data-ds].<root class>`, and does not with the pair alone.
 
 'use strict';
 
@@ -89,6 +91,30 @@ async function main() {
     eq('UI-WEB-83 a class rule inside the block reaches the content of an <ID> root', '5px', await top('plain-label'));
     eq('UI-WEB-83 a class rule inside the block does not reach the content of an <ID>X@1 element', '0px', await top('longer-label'));
     eq('UI-WEB-83 the limit to ([data-ds]) still stops the block at a nested element root', '0px', await top('nested-label'));
+
+    // UI-WEB-114 UI-WEB-102: a rule that only the base stylesheet holds reaches the root of a derived element through the third
+    // selector; the pair alone does not (the root's data-ds names the derived element). Each page links one base sheet.
+    const THIRD = '@scope ([data-ds="DS-INPUT"], [data-ds^="DS-INPUT@"], [data-ds].ds-input) to ([data-ds]) {\n  :scope { padding-top: 7px; }\n  .input-label { padding-top: 5px; }\n}\n';
+    const PAIR_ONLY = THIRD.replace(', [data-ds].ds-input', '');
+    const derived = '<div id="base" data-ds="DS-INPUT" class="ds-input"><span class="input-label" id="base-label">a</span></div>' +
+      '<div id="derived" data-ds="DS-FIELD-NUMBER" class="ds-input ds-field-number"><span class="input-label" id="derived-label">a</span></div>' +
+      '<div id="stranger" data-ds="DS-OTHER" class="other"><span class="input-label" id="stranger-label">a</span></div>' +
+      '<div id="host" data-ds="DS-FIELD-NUMBER" class="ds-input ds-field-number"><div data-ds="DS-OTHER" class="other"><span class="input-label" id="inner-label">a</span></div></div>\n';
+    put(scopeRoot, 'base-third.css', THIRD);
+    put(scopeRoot, 'base-pair.css', PAIR_ONLY);
+    put(scopeRoot, 'derived-third.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="base-third.css">${derived}`);
+    put(scopeRoot, 'derived-pair.html', `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="base-pair.css">${derived}`);
+    await page.goto(`file://${path.join(scopeRoot, 'derived-third.html').split(path.sep).join('/')}`);
+    eq('UI-WEB-114 the base rule applies to the base root', '7px', await top('base'));
+    eq('UI-WEB-114 UI-WEB-102 a base-only rule on :scope applies to the root of a derived element through the third selector', '7px', await top('derived'));
+    eq('UI-WEB-114 UI-WEB-102 a base-only class rule applies to the content of a derived root', '5px', await top('derived-label'));
+    eq('UI-WEB-114 the base rule does not apply to the root of an element outside the chain, which does not carry the root class', '0px', await top('stranger'));
+    eq('UI-WEB-114 the base rule does not reach the content of an element outside the chain', '0px', await top('stranger-label'));
+    eq('UI-WEB-114 UI-WEB-83 the limit still stops the base rule at an element root nested in a derived element', '0px', await top('inner-label'));
+    await page.goto(`file://${path.join(scopeRoot, 'derived-pair.html').split(path.sep).join('/')}`);
+    eq('UI-WEB-102 the pair alone applies to the base root', '7px', await top('base'));
+    eq('UI-WEB-102 the pair alone does not match the root of a derived element, whose data-ds names the derived element', '0px', await top('derived'));
+    eq('UI-WEB-102 the pair alone does not reach the content of a derived element', '0px', await top('derived-label'));
   } finally {
     await browser.close();
   }

@@ -54,7 +54,7 @@
 
 const ctxLib = require('../../context.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
-const { fetchAllPages, countUnresolvedDiscussions, checkClosingKeywordsInCommits } = require('./mr-support.cjs');
+const { fetchAllPages, countUnresolvedDiscussions, checkClosingKeywordsInCommits, readMrChangedDiffs } = require('./mr-support.cjs');
 const { checkClosingKeywords } = require('./closing-keywords.cjs');
 const policy = require('../../policy.cjs');
 const pipelinePoll = require('./pipeline-poll.cjs');
@@ -952,50 +952,16 @@ async function evaluateNotApplicableDiffLeg({ client, projectId, mr, usedNotAppl
         'check its changed paths against.',
     );
   }
-  let cmp;
+  // Task #1162: the complete paginated MR diffs, not the 1000-capped repository/compare; completeness (head sha,
+  // changes_count, page bound) is confirmed inside the reader and any doubt is a refusal.
+  let diffs;
   try {
-    const cmpRes = await client.rest({
-      method: 'GET',
-      path: ctxLib.projectPath(projectId, '/repository/compare'),
-      query: { from: baseSha, to: headSha },
-    });
-    cmp = cmpRes.json || {};
+    diffs = await readMrChangedDiffs({ client, projectId, mr, mrIid });
   } catch (err) {
     return fail(
       'not-applicable-diff',
-      `could not compare MR !${mrIid}'s own base/head shas to check its changed paths: ${err.message}`,
-    );
-  }
-  const diffs = Array.isArray(cmp.diffs) ? cmp.diffs : [];
-
-  // #516 rework r1: `cmp.diffs` is never trusted as exhaustive on its own —
-  // cross-check it against the MR's own changes_count first.
-  const changesCountRaw = mr.changes_count;
-  if (typeof changesCountRaw !== 'string' || changesCountRaw === '') {
-    return fail(
-      'not-applicable-diff',
-      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own "changes_count" is missing or not ` +
-        "a string — cannot confirm repository/compare's diffs array is not silently truncated.",
-      { changesCount: changesCountRaw },
-    );
-  }
-  if (/\+\s*$/.test(changesCountRaw.trim())) {
-    return fail(
-      'not-applicable-diff',
-      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its own changes_count reports ` +
-        `"${changesCountRaw}" — GitLab itself is reporting an overflow this large, so repository/compare's diffs ` +
-        'array cannot be trusted as exhaustive.',
-      { changesCount: changesCountRaw },
-    );
-  }
-  const changesCountNum = Number(changesCountRaw);
-  if (!Number.isFinite(changesCountNum) || changesCountNum !== diffs.length) {
-    return fail(
-      'not-applicable-diff',
-      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but repository/compare returned ` +
-        `${diffs.length} changed file(s) while the MR's own changes_count reports "${changesCountRaw}" — refusing ` +
-        'rather than trusting a possibly truncated file list.',
-      { diffsLength: diffs.length, changesCount: changesCountRaw },
+      `MR !${mrIid} carries "${policy.REVIEW_NOT_APPLICABLE_LABEL}" but its changed files cannot be read completely: ${err.message}`,
+      { changesCount: mr.changes_count },
     );
   }
 

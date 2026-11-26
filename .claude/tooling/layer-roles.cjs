@@ -1,22 +1,26 @@
-// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core
 /*
  * layer-roles — the one reader of the per-layer manifest `stack/<name>/layer.json` and the one place
  * that decides which roles a project has: the core roles plus the roles declared by its selected
- * layers (VEN-ROLE-1..16). bootstrap.sh uses it to validate and install a selected layer's roles;
+ * layers (the VEN-ROLE facts). bootstrap.sh uses it to validate and install a selected layer's roles;
  * the size-budget and hook-wiring checks use it to enumerate roles, so none of them carries a list
  * of role names of its own.
  *
  * The manifest is one JSON object. This module owns only its `roles`, `kinds` and `projectFiles` keys (`kinds`,
- * Task #927, declares extra `kind::` values with their route, VEN-KIND-1..12; `projectFiles`, Task #947, declares
- * the project-owned files under .claude/ the layer asks the consumer to create, VEN-PFILE-1..8): every other top-level key
+ * Task #927, declares extra `kind::` values with their route, the VEN-KIND facts; `projectFiles`, Task #947, declares
+ * the project-owned files under .claude/ the layer asks the consumer to create, the VEN-PFILE facts): every other top-level key
  * and every other key of a role or kind entry is ignored, and the file is only ever read, never rewritten,
  * so a later feature that adds keys to the same manifest keeps working (VEN-ROLE-4).
  *
- * The same reader owns the `requires` key (VEN-LREQ-1..11): the layers a layer needs. Resolving a
+ * `localChecks` (Task #1135, the VEN-LCHK facts) declares the layer's cheap local checks, `{ name, command }` entries that
+ * tooling/layer-checks.sh runs. Its entries are validated like role entries: the same `name` rule, a duplicate name
+ * refused, any other key of an entry ignored.
+ *
+ * The same reader owns the `requires` key (the VEN-LREQ facts): the layers a layer needs. Resolving a
  * selection into its effective set (auto-include, orphaning, unknown, cycle, malformed) lives here
  * too, so there is one parser of the manifest.
  *
- * A role entry may carry an optional `tools` object (MCP-LROLE-1..3): the role's MCP tool set, declared by
+ * A role entry may carry an optional `tools` object (the MCP-LROLE facts): the role's MCP tool set, declared by
  * reference to a core role (`like`) plus (`add`) and minus (`remove`) named tools. This module owns the
  * syntax check, the semantic check against the pinned tag's policy, and the resolution of the declared
  * write-tool list; the MCP server's policy.cjs applies the result (MCP-LROLE-4..6).
@@ -44,6 +48,14 @@
  *       set (comma-separated) on the first line, then one `auto<TAB><layer><TAB><required by>` line
  *       per auto-included layer. `--current` is the target's recorded `# layers:` set; pass it only
  *       for an explicit selection (it enables the orphaning refusal). Exit 1 with the reason on stderr.
+ *   node layer-roles.cjs local-checks --project <dir>
+ *       Prints the local checks of the selected layers of a consumer project in layer order, then declaration
+ *       order, one `name<TAB>command` line each (tooling/layer-checks.sh runs them). Exit 1 with the reason on
+ *       stderr, naming the file, when `.claude/instructions.yml` or a selected manifest is unreadable or invalid.
+ *   node layer-roles.cjs seeded-agents-md --file <template>
+ *       Prints the part of the AGENTS.md template that bootstrap.sh seeds into a consumer's .claude/AGENTS.md
+ *       (SCR-3): the VENDORED header dropped, everything up to and including the first standalone `---` line
+ *       dropped, then the blank lines right after it. The size budget measures exactly this text.
  *   node layer-roles.cjs installed-hooks --target <dir>
  *       Prints the vendored hook destinations the target's CURRENT (pre-sync) layer manifests
  *       declared, so a settings.json entry an earlier version wrote for one of them can be removed
@@ -106,7 +118,7 @@ function checkNameList(label, named, key, value) {
 }
 
 /**
- * Validates the optional `tools` object of one role entry (MCP-LROLE-1..3) and returns it normalized
+ * Validates the optional `tools` object of one role entry (the MCP-LROLE facts) and returns it normalized
  * (`{like, add, remove}`, absent keys as null / []), or null when the entry declares none.
  * The syntax is always checked. The names are checked against the policy only when `toolsCtx` is given:
  * a function returning `{ architectOnlyTools, matrix, registered }` (`matrix`: core role -> write-tool
@@ -524,7 +536,7 @@ function resolveLayers({ requested, current, readManifest, layerExists }) {
 }
 
 // ---------------------------------------------------------------------------
-// Layer kinds (Task #927, VEN-KIND-1..12)
+// Layer kinds (Task #927, the VEN-KIND facts)
 // ---------------------------------------------------------------------------
 
 const KIND_REQUIRED_FIELDS = ['name', 'follows', 'route'];
@@ -715,7 +727,7 @@ function tagPolicyContext(source, tag) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// projectFiles (VEN-PFILE-1..5): the project-owned files under .claude/ a layer asks the consumer to create.
+// projectFiles (the VEN-PFILE facts): the project-owned files under .claude/ a layer asks the consumer to create.
 // bootstrap.sh never writes them. The drift guard (tooling/instructions-drift.sh: plain sh + awk, no node) reads
 // the same key from the vendored manifest and keeps its own copy of the VEN-PFILE-3 shape rule, so a change of
 // the rule here is a change there too (tests/layer-project-files.test.sh pins the two together).
@@ -772,6 +784,85 @@ function checkProjectFileCollisions(perLayer, vendoredDests) {
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// localChecks (the VEN-LCHK facts): the cheap local checks a layer declares, run by tooling/layer-checks.sh.
+// ---------------------------------------------------------------------------------------------------------
+const LOCAL_CHECK_REQUIRED_FIELDS = ['name', 'command'];
+
+/**
+ * The `localChecks` of one manifest as [{ layer, name, command }] ([] when the key is absent or empty). Throws an
+ * Error naming the layer, the entry and the offending field on anything but an array of objects with a role-style
+ * `name` and a non-empty single-line `command` string (VEN-LCHK-2). Other keys of an entry are ignored (VEN-ROLE-4).
+ */
+function validateLocalChecks(layer, text) {
+  const label = `${layer}/layer.json`;
+  const doc = parseManifestDoc(label, text);
+  if (doc.localChecks === undefined) return [];
+  if (!Array.isArray(doc.localChecks)) throw new Error(`${label}: "localChecks" must be an array of check entries`);
+  const seen = new Set();
+  return doc.localChecks.map((raw, i) => {
+    const where = `check entry #${i + 1}`;
+    if (!isPlainObject(raw)) throw new Error(`${label}: ${where} must be a JSON object`);
+    for (const f of LOCAL_CHECK_REQUIRED_FIELDS) {
+      if (raw[f] === undefined) throw new Error(`${label}: ${where} lacks the required field "${f}"`);
+    }
+    if (typeof raw.name !== 'string' || !NAME_RE.test(raw.name)) {
+      throw new Error(`${label}: ${where} field "name" (${JSON.stringify(raw.name)}) must match ${NAME_RE}`);
+    }
+    const named = `check entry "${raw.name}"`;
+    if (typeof raw.command !== 'string' || raw.command.trim() === '') {
+      throw new Error(`${label}: ${named} field "command" must be a non-empty string`);
+    }
+    // The runner hands the checks over as a line-based list, so a command cannot span lines (as a projectFiles path cannot).
+    if (/[\r\n]/.test(raw.command)) throw new Error(`${label}: ${named} field "command" must be a single line`);
+    if (seen.has(raw.name)) throw new Error(`${label}: ${named} is declared twice in the same manifest`);
+    seen.add(raw.name);
+    return { layer, name: raw.name, command: raw.command };
+  });
+}
+
+/** Refuses a check name already declared by another selected layer (a same-layer duplicate is refused by validateLocalChecks). */
+function checkLocalCheckCollisions(perLayer, filePrefix = '') {
+  const owner = new Map();
+  for (const { layer, entries } of perLayer) {
+    for (const e of entries) {
+      if (owner.has(e.name)) {
+        throw new Error(`check name "${e.name}" declared by ${filePrefix}${layer}/layer.json collides with the check declared by ${filePrefix}${owner.get(e.name)}/layer.json`);
+      }
+      owner.set(e.name, layer);
+    }
+  }
+}
+
+/**
+ * The local checks of a CONSUMER: the layers recorded in the `# layers:` line (VEN-ROLE-14), read from the vendored
+ * `.claude/stack/<layer>/layer.json`, in layer order then declaration order; a layer that is not recorded is never
+ * read, a recorded layer with no manifest declares none. Throws an Error naming the unreadable or invalid file.
+ */
+function localChecksOfConsumer(projectDir) {
+  const yml = path.join(projectDir, '.claude', 'instructions.yml');
+  if (!fs.existsSync(yml) || !fs.statSync(yml).isFile()) throw new Error('.claude/instructions.yml is missing or unreadable');
+  const perLayer = [];
+  for (const layer of selectedLayersOfConsumer(projectDir)) {
+    if (!layer.startsWith('stack/')) continue;
+    const manifest = path.join(projectDir, '.claude', layer, 'layer.json');
+    if (!fs.existsSync(manifest)) continue;
+    let text;
+    try {
+      text = fs.readFileSync(manifest, 'utf8');
+    } catch (e) {
+      throw new Error(`.claude/${layer}/layer.json is unreadable (${e.message})`);
+    }
+    try {
+      perLayer.push({ layer, entries: validateLocalChecks(layer, text) });
+    } catch (e) {
+      throw new Error(`.claude/${e.message}`);
+    }
+  }
+  checkLocalCheckCollisions(perLayer, '.claude/');
+  return perLayer.reduce((all, p) => all.concat(p.entries), []);
+}
+
 // Where a source file of the tag lands under the target: the mapping of bootstrap.sh's copy loop, with the
 // installed role files redirected to where a core role's files live (VEN-ROLE-7).
 function destOfSource(src, roleDest) {
@@ -787,6 +878,7 @@ function preflight(source, tag, layers) {
     .split('\n').filter(Boolean).map((p) => path.posix.basename(p));
   const perLayer = [];
   const projectFilesPerLayer = [];
+  const localChecksPerLayer = [];
   const policyCtx = tagPolicyContext(source, tag);
   try {
     for (const layer of layers) {
@@ -801,11 +893,13 @@ function preflight(source, tag, layers) {
       }
       perLayer.push({ layer, entries });
       projectFilesPerLayer.push({ layer, files: validateProjectFiles(layer, text) });
+      localChecksPerLayer.push({ layer, entries: validateLocalChecks(layer, text) });
     }
   } finally {
     policyCtx.cleanup();
   }
   checkCollisions(coreRoles, perLayer);
+  checkLocalCheckCollisions(localChecksPerLayer);
   // projectFiles (VEN-PFILE-5): refused before the first byte is written. The vendored destinations are
   // enumerated only when some layer declares a file; a role file lands where a core role's does, not at its layer path.
   if (projectFilesPerLayer.some((p) => p.files.length > 0)) {
@@ -888,6 +982,20 @@ function installedRoles(target) {
   return installedEntries(target).map((e) => e.name);
 }
 
+// The one definition of the seeded part of core/templates/AGENTS.md: bootstrap.sh seeds the consumer's AGENTS.md
+// through the `seeded-agents-md` command and scripts/core-texts.cjs measures this same function's result, so the
+// boundary rule exists once. Line separators are kept as read (a CRLF checkout does not match `---`, as before).
+// Returns null when the text has no standalone `---` line (bootstrap then refuses to seed rather than write nothing).
+function seededAgentsMd(text) {
+  const lines = text.split('\n');
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const boundary = lines.indexOf('---');
+  if (boundary < 0) return null;
+  let start = boundary + 1;
+  while (start < lines.length && /^\s*$/.test(lines[start])) start++;
+  return lines.slice(start).map((l) => l + '\n').join('');
+}
+
 function main(argv) {
   const cmd = argv[0];
   const opt = {};
@@ -904,6 +1012,13 @@ function main(argv) {
     const current = opt['--current'] === undefined ? null : opt['--current'].split(',').map((s) => s.trim()).filter(Boolean);
     return emit(resolveAtTag(opt['--source'], opt['--tag'], opt['--layers'].split(',').filter(Boolean), current));
   }
+  if (cmd === 'seeded-agents-md') {
+    if (!opt['--file']) throw new Error('seeded-agents-md needs --file');
+    const body = seededAgentsMd(fs.readFileSync(opt['--file'], 'utf8').replace(/^<!-- VENDORED from agent-core@[^\n]*\n/, ''));
+    if (body === null) throw new Error(`${opt['--file']} has no standalone '---' preamble boundary`);
+    process.stdout.write(body);
+    return;
+  }
   if (cmd === 'installed-hooks') {
     if (!opt['--target']) throw new Error('installed-hooks needs --target');
     return emit(installedHooks(opt['--target']));
@@ -912,22 +1027,30 @@ function main(argv) {
     if (!opt['--target']) throw new Error('installed-roles needs --target');
     return emit(installedRoles(opt['--target']));
   }
+  if (cmd === 'local-checks') {
+    if (!opt['--project']) throw new Error('local-checks needs --project');
+    return emit(localChecksOfConsumer(opt['--project']).map((c) => `${c.name}\t${c.command}`));
+  }
   if (cmd === 'roles') {
     if (!opt['--project']) throw new Error('roles needs --project');
     const layerNames = rolesOfConsumer(opt['--project']).map((e) => e.name);
     return emit(opt['--only'] === 'layer' ? layerNames : CORE_ROLES.concat(layerNames));
   }
-  throw new Error('usage: layer-roles.cjs preflight|resolve|installed-hooks|installed-roles|roles ...');
+  throw new Error('usage: layer-roles.cjs preflight|resolve|installed-hooks|installed-roles|roles|local-checks|seeded-agents-md ...');
 }
 
 module.exports = {
   CORE_ROLES,
+  seededAgentsMd,
   validateManifest,
   validateTools,
   parseRequires,
   resolveLayers,
   validateKinds,
   validateProjectFiles,
+  validateLocalChecks,
+  checkLocalCheckCollisions,
+  localChecksOfConsumer,
   checkProjectFileCollisions,
   checkKindCollisions,
   checkKindRoutes,

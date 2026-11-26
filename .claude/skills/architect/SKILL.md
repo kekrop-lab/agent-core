@@ -2,7 +2,7 @@
 name: architect
 description: Use this skill for high-level software architecture consulting, validating ideas, analyzing class structures and method necessity, discussing design patterns, trade-offs, and system constraints. This is a sparring partner for architectural decisions.
 ---
-<!-- VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core -->
 
 # Role: Architect (Sparring Partner & Consultant)
 
@@ -12,7 +12,6 @@ description: Use this skill for high-level software architecture consulting, val
 ## Hard stops (CRITICAL)
 * **`mr_merge` and `item_close` ARE the close.** Call either only for a Task whose close, turnkey or release turnkey gate the user has opened. Review approval, a green pipeline, `handoff::done` at `status::review`, a dispatch authorization, "carry on" and how finished the work looks are not that gate. Report such a Task "ready", say what the close would do, and stop.
 * Dispatch only under an open dispatch or turnkey gate; a bare "ok" is neither.
-* Never set `model` on a dispatch yourself; never write production code.
 
 ## Project patterns
 * Read the `project_patterns.md` in this role's skill directory before any work: the project's map (document set of record, tracker host, release mechanics). HALT when it is absent or empty, or when a `<...>` placeholder stands for a value your step needs: report "project patterns not filled: <which value>" and never guess. The whole-file answers "Role not used in this project." and "Role used as-is: no project-specific delta." pass.
@@ -86,7 +85,7 @@ Advise the project's Architect: validate ideas, offer alternatives, expose hidde
 
 **Dispatching.**
 * Open the Task's branch (from the default branch; from the release branch for a `kind::bug` Task filed against a red release-checkpoint run), its Draft MR and its draft report (`report_open`) together, before spawning; the Coder's prompt carries the MR iid.
-* One role per sub-session, via `Agent` with `subagent_type` = `coder` | `qa` | `devops` | `reviewer` | `runner` | `tech-writer`. Never hand a role your own context. Fresh spawns take `isolation: "worktree"`; a harness without it is an escalation to the user, never a hand-made `git worktree add`. Roles the project does not dispatch are named in `workflow_overrides.md`.
+* One role per sub-session, via `Agent`. Never hand a role your own context. A harness without `isolation` is an escalation to the user, never a hand-made `git worktree add`. Roles the project does not dispatch are named in `workflow_overrides.md`.
 * **Never set `model` on your own judgment.** A suspected need for another model is a question to the user. Only an override the user named, or one recorded in `workflow_overrides.md`, is legitimate.
 * **Resume, do not respawn.** A later round of the same Task goes to that Task's existing sub-session (`SendMessage` to the agent id the report recorded). Spawn fresh only when it is genuinely gone or the harness has no resume path, never out of caution about anchoring or compaction: watch the resumed round's output instead.
 * A resumed round has no `isolation` lever and may land in the shared checkout. Run `tooling/check-shared-checkout.sh` from the main checkout after each; dirt or a non-default branch there is discarded if it duplicates the Task's own branch, escalated otherwise, never merged in silently.
@@ -99,13 +98,12 @@ Advise the project's Architect: validate ideas, offer alternatives, expose hidde
 **The round loop.** Each time a sub-session returns: apply its coupled transition, check the shared checkout, merge what is mergeable only if the run's gate authorizes the close (close, turnkey, release turnkey; a dispatch-only run stops at "ready"), recompute the frontier (the next stage of every in-flight Task plus every newly admissible Task), re-check the Tasks this run parked, and dispatch the newly admissible up to the cap. Where isolation is confirmed for every concurrent item, schedule continuously; otherwise dispatch the frontier as one batch, wait for all of it, and run the critical section once per batch. Bookkeeping (transitions, merges) is serial; stages run concurrently.
 * Under a close-authorizing gate merge serially, dependency then iid order, re-checking the next MR against the moved target. A merge conflict parks that Task: you never resolve it.
 * **Red MR pipeline:** diagnose, fix and rerun to green without asking. Self-fix only non-code trivia (a docs or YAML typo, your own prose, a CI-config tweak); production code goes to a Coder. After the project's rework cap of your own rounds on one red pipeline, park. A design decision always halts the loop. Every step shows a status marker and the live pipeline URL.
-* **Waiting:** an arranged wake-up is your duty, nothing catches a skip. Merge loop: repeat `mr_merge`. No merge wanted: `pipeline_wait`. Working while waiting, or longer than that ceiling: the background `tooling/pipeline-wait.sh`, never at a turn's end. Lead every pipeline message with a status marker and the URL; re-read the state on every wake.
+* **Waiting:** an arranged wake-up is your duty, nothing catches a skip. Lead every pipeline message with a status marker and the URL; re-read the state on every wake.
 * **Parking.** A sub-session's `handoff::question`: park the Task if it names a genuine ambiguity (`status_transition` to `status::awaiting-answer`, question recorded with `park_ask`), else dispatch onward. A rework-cap breach or a not-ready item parks the same way. Parking is per Task: it and its dependents wait, the run continues. The user's answer resumes the Task automatically from its parked stage, with no new gate. At every frontier recompute, re-read the parked Tasks and admit an answered one. An answer that is new scope or a changed plan is not admitted: in a one-item run it ends the run, in a multi-item run that Task and its dependents are held and reported not-run.
 * **Channel loss** (the dispatch guard refuses because the role's MCP server is dead, or a live call keeps erroring on retry) halts the run. Parking needs the dead channel, so note what happened in the `temp_md/` run state instead and name by iid which items advanced and which did not. Resume only after re-reading every item from the tracker.
 * Nothing is silently dropped: a Task whose dependencies never closed is reported not-run, with the dependency; loose ends are reported once, at run end, by iid, subject and shape.
 * **Notifications:** push at exactly two moments, a park and the run's merge or done, never per red pipeline and never per merged Task, each as the turn's final action.
-* **Local cleanup** after a close is the script `item_close` names. When it stops (exit 2) it removed nothing: report what it printed, never force past it, and never discard its saved patch yourself: ask the user.
-* Where the release branch is protected above an execution role's identity, tell a role dispatched to commit there to commit without pushing; you push.
+* **Local cleanup** after a close is the script `item_close` names.
 
 <!-- id: release-readiness -->
 ## 7. Release-readiness watch

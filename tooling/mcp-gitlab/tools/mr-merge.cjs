@@ -138,7 +138,7 @@
  * is the label actually satisfying this leg (review::approved absent),
  * mr_merge ADDITIONALLY compares the MR's own changed paths — mined the same
  * way `report-mining.cjs`'s own `code` field is, from `mr.diff_refs.base_sha`/
- * `head_sha` via `GET .../repository/compare`, never the branch name (stays
+ * `head_sha` via `GET .../merge_requests/:iid/diffs`, never the branch name (stays
  * correct after the branch is deleted post-merge) — against
  * `tools/lib/merge-gate.cjs`'s `resolveLogicPaths()` list, and refuses, naming
  * the first offending path, the list applied and its source. The list is the
@@ -152,22 +152,14 @@
  * dogfoods its own tooling, `AGENTS.md` Part 2 §1), hardcoded the identical
  * way `DEFAULT_REVENDOR_BRANCH_PATTERN` above already is.
  *
- * TRUNCATION DEFENSE ON `repository/compare` (#516 rework r1). GitLab's own
- * compare endpoint reports no "overflow"/truncation flag of its own (unlike
- * `GET /merge_requests/:iid/changes`, which does) — a sufficiently large
- * diff can be silently cut down to fewer files than were actually changed,
- * and a path under `tooling/`/`core/`/`stack/` could land past that cut,
- * making this leg wrongly report "clean". Before trusting `cmp.diffs` as
- * exhaustive, this leg cross-checks `diffs.length` against the MR's own
- * `changes_count` (a field already live on the single-GET MR resource this
- * tool fetches earlier — `contract-check.cjs`'s own `rest-merge-request`
- * contract point live-verifies it is present there, never guessed) and
- * refuses the leg outright if the two disagree, if `changes_count` itself
- * is missing, or if it reports GitLab's own overflow shape (a trailing
- * "+", e.g. "1000+") — the one case where GitLab admits it stopped
- * counting. This is the ONLY thing standing between "genuinely
- * unspoofable" and a silent bypass on a large enough MR, so it refuses
- * rather than guesses whenever the count cannot be confirmed.
+ * COMPLETE CHANGED-PATH READ (#516 rework r1, reworked by Task #1162). The leg never trusts a capped list:
+ * GitLab's `repository/compare` is cut at 1000 entries and reports `changes_count` as "N+" past the instance diff
+ * limits, so reading it refused every large MR permanently. The paths now come from the paginated
+ * `GET /merge_requests/:iid/diffs` (`mr-support.cjs`'s `readMrChangedDiffs`, shared with the doc-first gate):
+ * walked to the end (exhausting the page bound is a refusal naming it), the MR is re-read afterwards and its
+ * `diff_refs.head_sha` must still be the head judged, and `changes_count` (live-verified by `contract-check.cjs`'s
+ * `rest-merge-request` point) must be a number equal to the list length or an overflow "N+" matched by at least N
+ * entries. Anything else — missing count, short read, moved head, unreadable response — refuses the leg.
  *
  * Footnote (Task #524): `diffs[]` entries also carry their own
  * `collapsed`/`too_large` flags (Task #524, `report-mining.cjs`'s

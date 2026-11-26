@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core
 /*
  * tools/job-token-allowlist-add.cjs — `job_token_allowlist_add` (#1114). Adds
  * exactly one group or project to the pinned project's CI/CD job token

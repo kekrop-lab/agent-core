@@ -196,6 +196,8 @@ function scenario(over) {
       commits: [],
       diffPaths: null, // derived from commits unless given
       changesCount: null, // derived unless given
+      diffsShortBy: 0, // Task #1162: the paginated MR diffs omit this many trailing entries
+      rereadHead: null, // Task #1162: the head sha a later GET of the MR reports (a push during the read)
       headLock: { facts: {}, tests: {} },
       baseLock: { facts: {}, tests: {} },
       lockPath: 'docs/facts.lock', // where the stub serves the lock (must equal config.lockPath)
@@ -255,7 +257,11 @@ const server = http.createServer((req, res) => {
     }
     if (!sc) return json(500, { message: 'no scenario' });
 
-    if (p === root + '/merge_requests/7' && method === 'GET') return json(200, mrObject(7));
+    if (p === root + '/merge_requests/7' && method === 'GET') {
+      const o = mrObject(7);
+      if (sc.rereadHead) o.diff_refs = Object.assign({}, o.diff_refs, { head_sha: sc.rereadHead });
+      return json(200, o);
+    }
     if (p === root + '/merge_requests/7' && method === 'PUT') {
       let sent = {};
       try { sent = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { sent = {}; }
@@ -298,7 +304,16 @@ const server = http.createServer((req, res) => {
     if (p === root + '/repository/branches/main') return json(200, { name: 'main', commit: { id: TIP } });
     if (p === root + '/repository/compare') {
       if (urlObj.searchParams.get('to') === TIP) return json(200, { commits: [], diffs: [] });
-      return json(200, { commits: [], diffs: sc.diffPaths.map((x) => ({ old_path: x, new_path: x })) });
+      // Task #1162: like GitLab, compare is capped at 1000 entries (changes_count then reads "N+").
+      return json(200, { commits: [], diffs: sc.diffPaths.slice(0, 1000).map((x) => ({ old_path: x, new_path: x })) });
+    }
+    // Task #1162: the paginated MR diffs, uncapped; sc.diffsShortBy drops that many trailing entries (a short read).
+    if (p === root + '/merge_requests/7/diffs' && method === 'GET') {
+      const all = sc.diffPaths.slice(0, sc.diffPaths.length - sc.diffsShortBy).map((x) => ({ old_path: x, new_path: x }));
+      const perPage = Number(urlObj.searchParams.get('per_page') || 20);
+      const page = Number(urlObj.searchParams.get('page') || 1);
+      const last = page * perPage >= all.length;
+      return json(200, all.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': last ? '' : String(page + 1) });
     }
     const f = p.match(new RegExp('^' + root + '/repository/files/(.+)/raw$'));
     if (f) {
@@ -732,6 +747,32 @@ async function main() {
     check('I-count-mismatch-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], changesCount: '1000+' });
     check('I-count-overflow-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs', JSON.stringify(r.out));
+    // Task #1162 (MCP-MR-41): a 1200-file MR whose changes_count is "1000+" and whose compare is capped at 1000 is read
+    // completely through the paginated MR diffs.
+    const bigPaths = [];
+    for (let i = 0; i < 1200; i += 1) bigPaths.push('docs/area/big-' + i + '.md');
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: [FACT].concat(bigPaths.slice(1)), changesCount: '1000+' });
+    check('I-over-cap-inputs-pass', r.byRule['doc-first-inputs'] === undefined && r.out.length === 14, JSON.stringify(r.out));
+    onlyFails('I-over-cap-valid-shape-green', r.byRule, []);
+    // a code file beyond entry 1000 (and beyond compare's cap) is still caught by check 2: the checks ran over the full list
+    r = await legs({
+      commits: [{ sha: 'c1', email: CODER, paths: [CODE, FACT] }],
+      diffPaths: bigPaths.concat([CODE]),
+      changesCount: '1000+',
+    });
+    check('I-over-cap-code-beyond-1000-refused-by-facts-first', r.byRule['doc-first-inputs'] === undefined && r.byRule['doc-first-facts-first'] && r.byRule['doc-first-facts-first'].ok === false, JSON.stringify(r.out));
+    // "N+" means more than N: exactly N entries is the shape of a read cut at the limit (refused), N+1 is accepted
+    const exactly1000 = [FACT].concat(bigPaths.slice(1, 1000));
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: exactly1000, changesCount: '1000+' });
+    check('I-over-cap-exactly-N-entries-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: [FACT].concat(bigPaths.slice(1, 1001)), changesCount: '1000+' });
+    check('I-over-cap-N-plus-1-entries-accepted', r.byRule['doc-first-inputs'] === undefined && r.out.length === 14, JSON.stringify(r.out));
+    // a short paginated read is refused
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: bigPaths, changesCount: '1000+', diffsShortBy: 300 });
+    check('I-over-cap-short-read-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
+    // a head that moved during the read is refused
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: bigPaths, changesCount: '1000+', rereadHead: 'f'.repeat(40) });
+    check('I-head-moved-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
     // a declared non-task branch never reads the MR diff, so a bad count cannot block it
     r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: TW, paths: [FACT] }], changesCount: '5' });
     onlyFails('I-declared-branch-needs-no-diff', r.byRule, []);

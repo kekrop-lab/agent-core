@@ -183,6 +183,8 @@ const server = http.createServer((req, res) => {
     // The author leg (check 3) resolves the target tip whenever a commit touches a fact file.
     if (p === root + '/repository/branches/master') return json(200, { name: 'master', commit: { id: BASE } });
     if (p === root + '/repository/compare') return json(200, { commits: [], diffs: changedPaths().map((x) => ({ new_path: x, old_path: x })) });
+    // Task #1162: the doc-first reader takes the changed paths from the paginated MR diffs.
+    if (p === root + '/merge_requests/891/diffs') return json(200, changedPaths().map((x) => ({ new_path: x, old_path: x })), { 'X-Next-Page': '' });
     const f = p.match(new RegExp('^' + root + '/repository/files/(.+)/raw$'));
     if (f) {
       const file = decodeURIComponent(f[1]);

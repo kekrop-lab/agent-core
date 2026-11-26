@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core -->
 # Repository Workflow (portable)
 
 **Portable — carries no project facts.** Reaches a consumer via `bootstrap.sh` at a pinned tag, landing
@@ -626,9 +626,9 @@ IS the defect, held to ordinary severity rules like any real bug.
   from ever landing in the working tree at all, strictly earlier than the boundary, never a replacement
   for it; a gap in it costs a live drift-guard failure to catch instead, never a silent bypass.
 * `session-hygiene.cjs` is a **boundary only for the path it actually gates** — an interactive session's
-  `Skill` call, standing behind one textual detector (each role's own
-  `SKILL.md#start`). **A dispatched sub-session never calls `Skill` at all**, so the hook never fires for
-  it; on that path, the role's own start text IS the boundary, with nothing mechanical behind it.
+  `Skill` call, backing the manifesto's single-role-per-session rule.
+  **A dispatched sub-session never calls `Skill` at all**, so the hook never fires for
+  it; on that path, the manifesto's single-role-per-session rule IS the boundary, with nothing mechanical behind it.
 * The commit-time closing-keyword guard and the MCP-side checks inside `mr_create`/`mr_update` are
   **detectors**; `mr_merge`'s own check is the boundary — a closing keyword is inert on a task branch, and
   the merge call is a dispatched agent's only route to the default branch.

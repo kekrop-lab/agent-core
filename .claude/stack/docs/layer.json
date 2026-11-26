@@ -1,0 +1,8 @@
+{
+  "localChecks": [
+    {
+      "name": "docs-facts-check",
+      "command": "node .claude/stack/docs/tooling/docs-facts.cjs check"
+    }
+  ]
+}

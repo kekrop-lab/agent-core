@@ -214,6 +214,8 @@ const server = http.createServer((req, res) => {
     }
     if (p === root + '/repository/branches/main') return json(200, { name: 'main', commit: { id: TIP } });
     if (p === root + '/repository/compare') return json(200, { commits: [], diffs: sc.diffPaths.map((x) => ({ old_path: x, new_path: x })) });
+    // Task #1162: the doc-first reader takes the changed paths from the paginated MR diffs.
+    if (p === root + '/merge_requests/7/diffs') return json(200, sc.diffPaths.map((x) => ({ old_path: x, new_path: x })), { 'X-Next-Page': '' });
     if (p === root + '/repository/tree') {
       if (sc.treeStatus !== 200) return json(sc.treeStatus, { message: 'stub' });
       const dir = urlObj.searchParams.get('path');
