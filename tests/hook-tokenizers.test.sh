@@ -934,6 +934,123 @@ run_fence_case "comment-mentioning-glab-not-denied" \
   'echo "# see glab-identity.cjs for reference"' \
   allow
 
+# --- #1152 (MCP-FENCE-4, MCP-FENCE-8): a secrets path in ANY word of the
+# --- command (an assignment-only statement included), and a curl/wget whose
+# --- URL is not statically known. These five inputs were ALLOWED before.
+run_fence_case "secrets-path-assignment-then-echo-denied" \
+  'X=.claude/secrets/gitlab/a.pat; echo hi' \
+  deny
+
+run_fence_case "secrets-path-assignment-only-denied" \
+  'X=.claude/secrets/gitlab/a.pat' \
+  deny
+
+run_fence_case "host-var-literal-then-curl-denied" \
+  'H=http://localhost:8929; curl -s "$H/api/v4/projects/3"' \
+  deny
+
+run_fence_case "host-var-from-substitution-then-curl-denied" \
+  'H=$(git config --get remote.origin.url); curl -s -H "PRIVATE-TOKEN: x" "$H/api/v4/x"' \
+  deny
+
+run_fence_case "curl-url-from-substitution-denied" \
+  'curl -s -H "PRIVATE-TOKEN: x" "$(git config --get remote.origin.url)/api/v4/x"' \
+  deny
+
+# Variants of the same shapes: braces, wget, an auth header with a dynamic URL, export.
+run_fence_case "host-var-braces-wget-denied" \
+  'H=http://localhost:8929; wget -qO- "${H}/api/v4/projects/3"' \
+  deny
+
+run_fence_case "dynamic-url-auth-header-denied" \
+  'curl -s -H "Authorization: Bearer x" "$U"' \
+  deny
+
+run_fence_case "export-host-var-then-curl-denied" \
+  'export H=http://localhost:8929; curl -s $H/health' \
+  deny
+
+# No false positives: the git carve-out, a literal foreign host (with and without a
+# variable header value), a variable URL with neither an auth header nor an API path,
+# and a variable resolved to a foreign host.
+run_fence_case "git-config-substitution-allowed" \
+  'H=$(git config --get remote.origin.url); echo "$H"' \
+  allow
+
+run_fence_case "curl-foreign-literal-host-api-path-var-header-allowed" \
+  'curl -s -H "Authorization: Bearer $TOKEN" https://example.com/api/v4/x' \
+  allow
+
+run_fence_case "curl-foreign-literal-host-var-header-allowed" \
+  'curl -s -H "Authorization: Bearer $TOKEN" https://example.com/data' \
+  allow
+
+# Rework: only the HOST part must be static; a variable in the path/query of a literal foreign host is allowed.
+run_fence_case "curl-foreign-host-var-in-path-with-auth-header-allowed" \
+  'curl -s -H "Authorization: Bearer $T" https://api.example.com/repos/$R' \
+  allow
+
+run_fence_case "curl-foreign-host-var-in-path-before-api-allowed" \
+  'curl -s https://example.com/$P/api/v4/x' \
+  allow
+
+run_fence_case "curl-foreign-host-api-path-var-id-allowed" \
+  'curl -s https://example.com/api/v4/$ID' \
+  allow
+
+run_fence_case "curl-var-host-with-scheme-denied" \
+  'curl -s -H "PRIVATE-TOKEN: x" "https://$H/x"' \
+  deny
+
+# A `://` later in the word (query/fragment) is not a scheme: the variable host stays dynamic.
+run_fence_case "curl-var-host-query-contains-scheme-sep-denied" \
+  'curl -s -H "PRIVATE-TOKEN: x" "$H/api/v4/x?a=://"' \
+  deny
+
+run_fence_case "curl-var-host-query-contains-url-denied" \
+  'curl -s -H "PRIVATE-TOKEN: x" "$H/x?r=http://a"' \
+  deny
+
+run_fence_case "curl-var-host-fragment-contains-scheme-sep-denied" \
+  'curl -s -H "PRIVATE-TOKEN: x" "$H#a://b"' \
+  deny
+
+# Owner decision (#1152 round 3): the dynamic-host deny needs a credential header; an unauthenticated
+# call (core/commands/onboard.md block 1) is allowed even with an /api/v4 path.
+run_fence_case "curl-var-host-api-path-no-credential-header-allowed" \
+  'curl -fsS "$TRY_SCHEME://$HOST/api/v4/projects/$ENC_PATH"' \
+  allow
+
+run_fence_case "curl-var-host-substitution-api-path-no-header-allowed" \
+  'curl -s "$(git config --get remote.origin.url)/api/v4/x"' \
+  allow
+
+run_fence_case "curl-var-host-no-api-path-with-auth-header-denied" \
+  'curl -s -H "Authorization: Bearer x" "$H"' \
+  deny
+
+# A host assigned literally earlier is also resolved inside a ( ... ) group. The
+# `for H in <host>; do curl "$H/x"; done` loop binding stays a documented gap (header comment).
+run_fence_case "subshell-host-var-literal-then-curl-denied" \
+  '(H=http://localhost:8929; curl -s $H/x)' \
+  deny
+
+run_fence_case "subshell-spaced-host-var-literal-then-curl-denied" \
+  '( H=http://localhost:8929; curl -s $H/x )' \
+  deny
+
+run_fence_case "curl-variable-url-no-auth-no-api-allowed" \
+  'curl -s "$U"' \
+  allow
+
+run_fence_case "host-var-foreign-then-curl-allowed" \
+  'H=https://example.com; curl -s "$H/data"' \
+  allow
+
+run_fence_case "plain-assignment-allowed" \
+  'X=hello; echo "$X"' \
+  allow
+
 # =====================================================================
 # gitlab-fence.cjs rework r1 cases (#259 rework r1) — the five findings a
 # rework-round Reviewer pass demonstrated empirically as live bypasses.

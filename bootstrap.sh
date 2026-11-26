@@ -3655,8 +3655,8 @@ seed_agents_md() {
   fi
 
   # Same defensive shape as seed_role_project_patterns()'s H1+## guard below:
-  # if the template never reaches a standalone '---' line, the awk pass has no
-  # boundary to flip on and would silently drop the entire file, seeding a
+  # if the template never reaches a standalone '---' line, the derivation has no
+  # boundary to cut at and would silently drop the entire file, seeding a
   # 0-byte AGENTS.md that the never-overwrite rule then locks in place for
   # good. Skip with a warning instead — seedable again on the next run, once
   # the template is fixed.
@@ -3670,14 +3670,25 @@ seed_agents_md() {
   # template's own fill-in preamble — plus the blank line(s) immediately
   # after it, so the seeded file starts with its actual first line of
   # content (`# <project> Guidelines`) rather than a leading blank line.
-  # Everything from there on is copied verbatim, unconditionally.
-  awk '
-    NR == 1 && /^<!-- VENDORED from agent-core@/ { next }
-    !boundary_seen && /^---$/ { boundary_seen = 1; next }
-    !boundary_seen { next }
-    boundary_seen && !content_seen && /^[[:space:]]*$/ { next }
-    { content_seen = 1; print }
-  ' "$template_abs" > "$dest_abs"
+  # Everything from there on is copied verbatim, unconditionally. The rule is
+  # one function in tooling/layer-roles.cjs (seededAgentsMd), run from the
+  # pinned tag, because scripts/check-core-budget.cjs measures exactly the
+  # same text (SCR-3): a second copy of the boundary rule could drift from it.
+  local lr_js
+  lr_js="$(mktemp)"
+  # bootstrap.sh always runs from a clone of the tag it vendors, so the module is there; a missing one is a
+  # broken source, refused like the other layer-roles.cjs readers above, before anything is written for it.
+  if ! git -C "$SOURCE_REPO" show "$TAG:tooling/layer-roles.cjs" > "$lr_js" 2>/dev/null; then
+    rm -f "$lr_js"
+    echo "ERROR: tooling/layer-roles.cjs is missing at tag $TAG — cannot seed $dest_rel" >&2
+    exit 1
+  fi
+  if ! node "$lr_js" seeded-agents-md --file "$template_abs" > "$dest_abs"; then
+    rm -f "$lr_js" "$dest_abs"
+    echo "ERROR: could not derive the seeded part of $template_rel" >&2
+    exit 1
+  fi
+  rm -f "$lr_js"
   echo "project file: $dest_rel seeded from $template_rel — answer Part 2 §1 (domain, stack); nothing else can write that for you"
 }
 seed_agents_md

@@ -17,7 +17,7 @@
   {
     "cores": ["devops"],
     "line": "read `.claude/publish-layout.md`",
-    "reason": "On-demand pointer (only when writing a report-publishing CI job) to the publish-layout contract vendored in the consumer; the contract's rules are summarised on the same line, the full text is read only for that job."
+    "reason": "On-demand pointer (only when writing a report-publishing CI job) to the publish-layout contract vendored in the consumer; the full text is read only for that job."
   },
   {
     "cores": ["coder", "devops"],
@@ -28,5 +28,10 @@
     "cores": ["translator"],
     "line": "Read every file named in `glossary` before translating",
     "reason": "Pointer to the CONSUMER's own glossary files (named in its .claude/ui-translator.json); project data this repository cannot assemble into the core. Permanent."
+  },
+  {
+    "cores": ["reviewer"],
+    "line": "read `.claude/skills/reviewer/guard-boundaries.md`",
+    "reason": "On-demand pointer (only when the diff touches tooling/hooks, tooling/mcp-gitlab or a drift guard) to the boundary and detector lists vendored beside the skill; the list is read only for such a diff."
   }
 ]

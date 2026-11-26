@@ -24,6 +24,7 @@
 //   components            directories scanned for component sources    (default ["src"])
 //   requireAllImplemented report an element no component declares      (default false)
 //   tsconfig              TypeScript config read for import aliases     (default "tsconfig.json", may be absent)
+//   screenStyles          directory of the screen stylesheets          (default "design/style/screens")
 
 'use strict';
 
@@ -33,6 +34,7 @@ const path = require('path');
 const CONFIG_REL = '.claude/ui-linkage.json';
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const SOURCE_EXTS = ['.ts', '.tsx', '.js', '.jsx'];
 const NOT_COMPONENT_RE = /\.(?:spec|test|stories)\./;
 // A declaration is read only on a comment line, so the class keyword `implements` in code never
@@ -104,7 +106,7 @@ function normalizeRel(value) {
 }
 
 function loadConfig(root) {
-  const cfg = { palette: 'design/palette', components: ['src'], requireAllImplemented: false, tsconfig: null };
+  const cfg = { palette: 'design/palette', components: ['src'], requireAllImplemented: false, tsconfig: null, screenStyles: 'design/style/screens', screenStylesSet: false };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
@@ -137,8 +139,16 @@ function loadConfig(root) {
       const r = normalizeRel(raw.tsconfig);
       if (r.error) throw new UsageError(`config: key "tsconfig" ${r.error}, got ${JSON.stringify(raw.tsconfig)}`);
       cfg.tsconfig = r.path;
+    } else if (key === 'screenStyles') {
+      // A directory that is the repository itself would make every path a screen stylesheet.
+      const r = normalizeRel(raw.screenStyles);
+      if (r.error || r.path === '.') {
+        throw new UsageError(`config: key "screenStyles" ${r.error || 'must be a directory below the repository root'}, got ${JSON.stringify(raw.screenStyles)}`);
+      }
+      cfg.screenStyles = r.path;
+      cfg.screenStylesSet = true;
     } else {
-      throw new UsageError(`config: unknown key "${key}" in ${CONFIG_REL} (known: palette, components, requireAllImplemented, tsconfig)`);
+      throw new UsageError(`config: unknown key "${key}" in ${CONFIG_REL} (known: palette, components, requireAllImplemented, tsconfig, screenStyles)`);
     }
   }
   return cfg;
@@ -199,7 +209,7 @@ function isNonEmptyString(v) {
 
 // Validates one parsed spec; returns {element} or {reason}. One reason per file is enough: the
 // author fixes it and reruns.
-function validateSpec(root, rootReal, baseName, text) {
+function validateSpec(root, rootReal, baseName, text, relPath) {
   let spec;
   try { spec = JSON.parse(text); } catch (e) { return { reason: `not valid JSON: ${e.message}` }; }
   if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { reason: 'the spec must be a JSON object' };
@@ -215,6 +225,19 @@ function validateSpec(root, rootReal, baseName, text) {
   const token = topLevelRawToken(text, 'version');
   if (!Number.isSafeInteger(spec.version) || spec.version < 1 || !/^[0-9]+$/.test(token || '')) {
     return { reason: `"version" must be an integer of 1 or more written without a fraction or exponent, got ${token}` };
+  }
+
+  // `extends` (UI-PAL-10) is the one optional key: `DS-<BASE>@<version>` with the version spelled as a
+  // canonical integer, the spelling a declaration is judged by (UI-LNK-16). Whether the base exists is
+  // not a property of this file alone, so it is judged after the whole palette is read (resolveExtends).
+  let ext = null;
+  if ('extends' in spec) {
+    const m = typeof spec.extends === 'string' ? EXTENDS_RE.exec(spec.extends) : null;
+    if (m === null) return { reason: `"extends" must be a string DS-<BASE>@<version>, got ${JSON.stringify(spec.extends)}` };
+    if (!CANONICAL_VERSION_RE.test(m[2])) {
+      return { reason: `"extends" version ${JSON.stringify(m[2])} must be a plain integer without a sign, fraction or leading zero` };
+    }
+    ext = { base: m[1], pin: m[2] };
   }
 
   const nameList = (key) => {
@@ -259,7 +282,9 @@ function validateSpec(root, rootReal, baseName, text) {
     }
     return null;
   };
-  let err = objectList('states', ['sample'], [], true);
+  // With `extends` the own states may be empty: the resolved states must be non-empty, and a base whose
+  // own list is non-empty (or itself extends one) guarantees that.
+  let err = objectList('states', ['sample'], [], ext === null);
   if (err) return { reason: err };
   err = objectList('events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
@@ -276,7 +301,16 @@ function validateSpec(root, rootReal, baseName, text) {
   // `states` (name + validated sample pointer, spec order) is read by the platform layers' screenshot
   // checks, so they take the states from this one reader instead of parsing the spec a second time.
   const states = spec.states.map((s) => ({ name: s.name, sample: checkPointer(root, rootReal, s.sample).path }));
-  return { element: { id: spec.id, version: spec.version, styles: styles.sort(cmp), states } };
+  // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
+  const events = spec.events.map((e) => (e.payload === undefined ? { meaning: e.meaning, name: e.name } : { meaning: e.meaning, name: e.name, payload: e.payload }));
+  const textSlots = spec.textSlots.map((t) => ({ name: t.name, purpose: t.purpose }));
+  return {
+    element: {
+      id: spec.id, version: spec.version, path: relPath, extends: ext,
+      // the own entries; loadPalette replaces them by the resolved ones (UI-PAL-11)
+      sizes: [...spec.sizes], variants: [...spec.variants], styles: styles.sort(cmp), states, events, textSlots,
+    },
+  };
 }
 
 // Returns {elements: Map id -> element, malformed: [{path, reason}], badIds: Set}. An absent palette
@@ -287,7 +321,7 @@ function loadPalette(root, rootReal, cfg) {
   const malformed = [];
   const badIds = new Set();
   const dir = path.join(root, ...cfg.palette.split('/'));
-  if (!fs.existsSync(dir)) return { elements, malformed, badIds };
+  if (!fs.existsSync(dir)) return { elements, malformed, badIds, extendsFindings: [], extendsDebts: [] };
   if (!isDirectory(dir)) throw new UsageError(`config: palette ${JSON.stringify(cfg.palette)} is not a directory`);
   const names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort(cmp);
   const good = [];
@@ -297,7 +331,7 @@ function loadPalette(root, rootReal, cfg) {
     const rel = path.posix.join(cfg.palette, name);
     const base = name.slice(0, -'.json'.length);
     const text = fs.readFileSync(abs, 'utf8').replace(/^﻿/, '');
-    const r = validateSpec(root, rootReal, base, text);
+    const r = validateSpec(root, rootReal, base, text, rel);
     if (r.reason) {
       malformed.push({ path: rel, reason: r.reason });
       badIds.add(base);
@@ -311,7 +345,117 @@ function loadPalette(root, rootReal, cfg) {
   }
   for (const el of good) elements.set(el.id, el);
   for (const id of elements.keys()) badIds.delete(id);
-  return { elements, malformed, badIds };
+  const { findings, debts } = resolveExtends(elements);
+  return { elements, malformed, badIds, extendsFindings: findings, extendsDebts: debts };
+}
+
+// An own entry with the name of an inherited one replaces it in place, a new one is appended (UI-PAL-11).
+function mergeByName(acc, entries, mark) {
+  for (const e of entries) {
+    const i = acc.findIndex((a) => a.name === e.name);
+    const entry = mark ? { ...e, own: true } : e;
+    if (i >= 0) acc[i] = entry; else acc.push(entry);
+  }
+}
+
+// The resolved contract of a spec that is in no palette (a draft, UI-EST-35) whose base is a palette
+// element: the base is already resolved, so the draft only lays its own entries over it. Read-only: the
+// palette is never changed. Returns {element} with states, events and textSlots resolved, or {reason}.
+function resolveDraft(palette, el) {
+  // `ownStates` as for a palette element (UI-PAL-12): the states the draft itself gives a sample for
+  if (el.extends === null) return { element: { ...el, ownStates: el.states } };
+  const base = palette.elements.get(el.extends.base);
+  if (!base) return { reason: `"extends" names ${el.extends.base}, which is no usable palette element` };
+  const states = [...base.states];
+  const events = [...base.events];
+  const textSlots = [...base.textSlots];
+  mergeByName(states, el.states, false);
+  mergeByName(events, el.events, false);
+  mergeByName(textSlots, el.textSlots, false);
+  return { element: { ...el, ownStates: el.states, states, events, textSlots } };
+}
+
+// Inheritance (UI-PAL-10, UI-PAL-11, UI-LNK-30, UI-LNK-31). Replaces every element's own entries by its
+// resolved contract in place, so every reader of the palette sees the resolved one, and returns the
+// findings of the `extends` links. A link that cannot be followed (the base is no usable element, or the
+// chain is a cycle) is a finding and contributes nothing: the element is resolved as far as its chain
+// goes, so a reader never throws on it while `check` fails the run. Own `styles` are already sorted.
+function resolveExtends(elements) {
+  const findings = [];
+  const debts = [];
+  const own = new Map();
+  for (const [id, el] of elements) {
+    own.set(id, { sizes: el.sizes, variants: el.variants, states: el.states, events: el.events, textSlots: el.textSlots, styles: el.styles });
+  }
+  const cycles = new Set();
+  const chains = new Map();
+  for (const [id, el] of elements) {
+    const chain = [];
+    const pos = new Map();
+    let cur = id;
+    for (;;) {
+      if (pos.has(cur)) {
+        // rotated to start at its smallest ID, so the one cycle is one line however many members reach it
+        const members = chain.slice(pos.get(cur));
+        const k = members.indexOf([...members].sort(cmp)[0]);
+        const rot = [...members.slice(k), ...members.slice(0, k)];
+        cycles.add([...rot, rot[0]].join(' -> '));
+        break;
+      }
+      pos.set(cur, chain.length);
+      chain.push(cur);
+      const ext = elements.get(cur).extends;
+      if (ext === null || !elements.has(ext.base)) break;
+      cur = ext.base;
+    }
+    chains.set(id, chain);
+    const ext = el.extends;
+    if (ext === null) continue;
+    const base = elements.get(ext.base);
+    if (!base) {
+      // a base that does not exist and a base that is malformed give one line: the contract is unresolvable
+      findings.push(`UNKNOWN-BASE ${el.path}: ${id} extends ${ext.base}@${ext.pin}, which names no usable palette element`);
+    } else if (String(base.version) !== ext.pin) {
+      const tail = `${el.path}: ${id} extends ${ext.base}@${ext.pin}, current version is ${base.version}`;
+      // BigInt: a canonical token may exceed the safe integer range and must still order correctly
+      if (BigInt(ext.pin) < BigInt(base.version)) debts.push(`DEBT ${tail}`);
+      else findings.push(`NEWER ${tail}`);
+    }
+  }
+  for (const c of cycles) findings.push(`CYCLE ${c}: extends forms a cycle`);
+
+  const derived = new Map();
+  for (const [id, el] of elements) {
+    if (el.extends !== null && elements.has(el.extends.base)) {
+      if (!derived.has(el.extends.base)) derived.set(el.extends.base, []);
+      derived.get(el.extends.base).push(id);
+    }
+  }
+  const byName = mergeByName;
+  for (const [id, el] of elements) {
+    const r = { sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [] };
+    // root-most element first, the element itself last
+    for (const link of [...chains.get(id)].reverse()) {
+      const o = own.get(link);
+      const mine = link === id;
+      for (const k of ['sizes', 'variants']) for (const n of o[k]) if (!r[k].includes(n)) r[k].push(n);
+      byName(r.states, o.states, mine);
+      byName(r.events, o.events, false);
+      byName(r.textSlots, o.textSlots, false);
+      for (const s of o.styles) if (!r.styles.includes(s)) r.styles.push(s);
+    }
+    // `ownStates`: the resolved states the element itself gives a sample for. The state enumeration of the
+    // accessibility and screenshot checks reads it, so a derived element is never checked through a base's sample (UI-PAL-12).
+    el.ownStates = r.states.filter((s) => s.own).map((s) => ({ name: s.name, sample: s.sample }));
+    el.states = r.states.map((s) => ({ name: s.name, sample: s.sample }));
+    el.sizes = r.sizes;
+    el.variants = r.variants;
+    el.events = r.events;
+    el.textSlots = r.textSlots;
+    el.styles = r.styles;
+    el.derived = (derived.get(id) || []).sort(cmp);
+  }
+  return { findings, debts };
 }
 
 // ---------------------------------------------------------------------------
@@ -596,7 +740,12 @@ function makeResolver(root, tsconfig) {
 // and for the files without a declaration the set of declaring files first reached from them is
 // computed once per strongly connected component of that graph (Tarjan, iterative, so a long chain
 // cannot overflow the stack) and shared, however many components import the barrel.
-function loadComponents(root, cfg, resolve, nearMisses = []) {
+//
+// The optional `graph` object receives two queries over the very same scan (UI-AFF-28, UI-AFF-29; no
+// second resolver, no second pass over the components): `reachFrom(file)` is the set of declaring files
+// the walk of `file` reaches (what `composes` is for a component, for any other file, e.g. a stories
+// file), and `reachedBy(file)` is the set of components whose walk reaches `file`.
+function loadComponents(root, cfg, resolve, nearMisses = [], graph = null) {
   const files = new Set();
   for (const d of cfg.components) walk(root, d, files);
   const components = new Map();
@@ -704,6 +853,52 @@ function loadComponents(root, cfg, resolve, nearMisses = []) {
     set.delete(f); // a file reaching itself is no edge
     comp.composes = [...set].sort(cmp);
   }
+
+  if (graph !== null) {
+    graph.reachFrom = (file) => {
+      const set = new Set();
+      for (const t of targetsOf(file)) {
+        if (components.has(t)) {
+          set.add(t);
+        } else if (isNode(t)) {
+          if (!reach.has(t)) computeReach(t);
+          for (const c of reach.get(t)) set.add(c);
+        }
+      }
+      set.delete(file);
+      return set;
+    };
+    // Reverse edges over every file whose targets were resolved so far; rebuilt only when reachFrom
+    // resolved more files in between, so many changed paths share one index.
+    let reverse = null;
+    let reverseSize = -1;
+    graph.reachedBy = (file) => {
+      if (reverse === null || reverseSize !== targetCache.size) {
+        reverse = new Map();
+        for (const [from, targets] of targetCache) {
+          for (const t of targets) {
+            if (!reverse.has(t)) reverse.set(t, []);
+            reverse.get(t).push(from);
+          }
+        }
+        reverseSize = targetCache.size;
+      }
+      // Climb through undeclared files; stop at a component (it is the importer that counts, its own
+      // composers follow from the closure of the caller).
+      const out = new Set();
+      const seen = new Set([file]);
+      const queue = [file];
+      while (queue.length > 0) {
+        for (const from of reverse.get(queue.shift()) || []) {
+          if (seen.has(from)) continue;
+          seen.add(from);
+          if (components.has(from)) out.add(from);
+          else queue.push(from);
+        }
+      }
+      return out;
+    };
+  }
   return components;
 }
 
@@ -723,8 +918,9 @@ function load(root) {
   const { cfg, palette } = loadConfigAndPalette(root);
   const tsconfig = loadTsconfig(root, cfg);
   const nearMisses = [];
-  const components = loadComponents(root, cfg, makeResolver(root, tsconfig), nearMisses);
-  return { cfg, palette, components, nearMisses, tsconfig };
+  const graph = {};
+  const components = loadComponents(root, cfg, makeResolver(root, tsconfig), nearMisses, graph);
+  return { cfg, palette, components, nearMisses, tsconfig, graph };
 }
 
 function malformedLines(palette) {
@@ -733,9 +929,9 @@ function malformedLines(palette) {
 
 function cmdCheck(root) {
   const { cfg, palette, components, nearMisses } = load(root);
-  const findings = malformedLines(palette);
+  const findings = [...malformedLines(palette), ...palette.extendsFindings];
   // Debt lines are printed with the findings but never change the exit status.
-  const debts = [];
+  const debts = [...palette.extendsDebts];
   for (const nm of nearMisses) findings.push(`NEAR-MISS ${nm.path}:${nm.line}: ${nm.text}`);
   const declared = new Set();
   for (const [file, comp] of components) {
@@ -777,7 +973,7 @@ function cmdCheck(root) {
 // Returns {malformed: [lines]} when a spec is malformed, else {cfg, map}. Shared with ui-affected.cjs
 // so the selection script reads exactly the map `map` prints, and the roots from the same config.
 function buildMap(root) {
-  const { cfg, palette, components, tsconfig } = load(root);
+  const { cfg, palette, components, tsconfig, graph } = load(root);
   if (palette.malformed.length > 0) return { malformed: malformedLines(palette) };
   const implementers = new Map();
   for (const [file, comp] of components) {
@@ -789,7 +985,12 @@ function buildMap(root) {
   const elements = {};
   for (const id of [...palette.elements.keys()].sort(cmp)) {
     const el = palette.elements.get(id);
-    elements[id] = { components: [...(implementers.get(id) || [])].sort(cmp), styles: el.styles, version: el.version };
+    // `styles`, `states`, `events` and `textSlots` are the resolved contract, in the order of resolution
+    elements[id] = {
+      components: [...(implementers.get(id) || [])].sort(cmp), derived: el.derived, events: el.events,
+      extends: el.extends === null ? null : el.extends.base, states: el.states, styles: el.styles,
+      textSlots: el.textSlots, version: el.version,
+    };
   }
   const comps = {};
   for (const file of [...components.keys()].sort(cmp)) {
@@ -802,7 +1003,7 @@ function buildMap(root) {
     for (const id of [...impl.keys()].sort(cmp)) implementsObj[id] = impl.get(id);
     comps[file] = { composes: comp.composes, implements: implementsObj };
   }
-  return { cfg, tsconfig, map: { components: comps, elements, version: 1 } };
+  return { cfg, tsconfig, graph, map: { components: comps, elements, version: 1 } };
 }
 
 function cmdMap(root) {
@@ -864,6 +1065,6 @@ function readPalette(root) {
 }
 
 module.exports = {
-  readPalette, malformedLines, cmp, UsageError,
+  readPalette, malformedLines, cmp, UsageError, validateSpec, resolveDraft,
   buildMap, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
 };

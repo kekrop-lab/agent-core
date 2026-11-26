@@ -1,15 +1,16 @@
 ### UI-EST-1 — `ui-estimate.cjs` reads one mockup and reports its palette impact
 - **kind:** req
-- **depends:** UI-LAY-3, UI-MCK-1, UI-EST-2, UI-EST-3, UI-EST-5, UI-EST-9, UI-EST-10, UI-EST-11
+- **depends:** UI-LAY-3, UI-MCK-1, UI-EST-2, UI-EST-3, UI-EST-5, UI-EST-9, UI-EST-10, UI-EST-11, UI-EST-33, UI-EST-34, UI-EST-35
 
 The layer ships the script at `.claude/stack/ui/tooling/ui-estimate.cjs`, run as `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged] [--root <dir>]`. `<mockup>` is the mockup folder, resolved against `--root` (default: the current directory). Without `--json` the output is the text form of UI-EST-10, with it the JSON form of UI-EST-11.
 Like the linkage script it is a Node-core-only `.cjs` that reads only the working tree. Exit 0: the report was printed, with no untagged element or with `--allow-untagged` (UI-EST-9). Exit 1: findings (UI-EST-2, UI-EST-3, UI-EST-5, and by default an untagged element, UI-EST-9). Exit 2: usage error (an unknown option, a missing or extra `<mockup>`, a `<mockup>` that is not a directory, or a bad linkage config); the usage line names `--allow-untagged`.
 
 ### UI-EST-2 — The palette is read in the element spec format, from the linkage config's palette directory
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-4, UI-LNK-1, UI-LNK-8, UI-LNK-9, UI-EST-1
+- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-11, UI-LNK-1, UI-LNK-8, UI-LNK-9, UI-EST-1
 
 The palette directory is the `palette` key of the linkage config (UI-LNK-1) under `--root`; the estimate defines no palette format or config key of its own. An absent palette directory is an empty palette, so every tagged ID is new.
+The estimate reads the resolved contract of an element (UI-PAL-11), and a tagged instance of a derived element is judged against it.
 A spec that is malformed in the sense of UI-LNK-9 prints its `MALFORMED <path>: <reason>` line, in the order of UI-LNK-8, the estimate prints no report, and the exit code is 1.
 
 ### UI-EST-3 — Every `*.html` file under the mockup folder is read, in path order
@@ -76,9 +77,9 @@ The document is indented by 2 spaces, has object keys in byte order and ends wit
 
 ### UI-EST-12 — Each JSON entry has a fixed shape per group
 - **kind:** req
-- **depends:** UI-EST-11, UI-EST-10
+- **depends:** UI-EST-11, UI-EST-10, UI-EST-37, UI-EST-38
 
-`reused`: `{"id", "version", "count"}`. `extended`: `{"id", "version", "count", "changes"}` with `changes` an array of strings. `new`: `{"id", "count"}`. `untagged`: `{"file", "line", "element"}` with `file` relative to the root.
+`reused`: `{"id", "version", "count"}`. `extended`: `{"id", "version", "count", "changes"}` with `changes` an array of strings. `new`: `{"count", "id", "similar", "similarReason"}` (UI-EST-37, UI-EST-38). `untagged`: `{"file", "line", "element"}` with `file` relative to the root.
 `version` and `count` and `line` are JSON integers. Arrays are sorted as in UI-EST-10.
 
 ### UI-EST-13 — The estimate judges nothing about the quality of the mockup
@@ -203,3 +204,52 @@ HTML void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, 
 
 The reader applies the HTML tokenization rules and the fixed nesting rules of UI-EST-19 and UI-EST-20. It does not run the tree-construction algorithm of HTML, so elements a parser would insert or move (implied `html`, `head`, `body` and `tbody`, foster parenting, the adoption agency for misnested formatting tags) are not modelled.
 The `font` break-out of UI-EST-16 is not modelled either. A mockup written as well-formed HTML is read the same as in a browser.
+
+### UI-EST-32 — The similarity of two elements is the Jaccard overlap of their feature sets
+- **kind:** req
+- **depends:** UI-PAL-6, UI-PAL-8, UI-PAL-11, UI-PAL-12, UI-EST-2, UI-EST-35, UI-EST-36
+
+The feature set of an element is the set of the names of its resolved states, events and textSlots (UI-PAL-11), each prefixed by its kind (`state:`, `event:`, `textSlot:`; for example `state:open`, `event:select`), plus the explicit ARIA roles of its state samples, each as `role:<value>` (UI-EST-36). The samples are those of UI-PAL-12, one per resolved state, so a derived element is read through its resolved contract, inheritance included.
+The score of two elements is the size of the intersection of their feature sets divided by the size of their union, printed with two decimals. When both feature sets are empty the score is 0, never a division error. A score is a mechanical hint from names and roles: elements whose names differ can be duplicates and still score low.
+
+### UI-EST-35 — A new element is scored from a draft spec in the mockup folder
+- **kind:** req
+- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-PAL-11, UI-EST-3, UI-EST-8, UI-EST-13, UI-EST-32
+
+A new element (UI-EST-8) is in no palette, so it has no spec of its own. Its feature set (UI-EST-32) comes from a draft spec, the file `<mockup>/<ID>.json` in the mockup folder, written in the palette element spec format (UI-PAL-4). The estimate validates the draft with the same spec rules as a palette spec, and a draft with `extends` is resolved against the palette like any spec (UI-PAL-11): the base must be an element of the palette, or the draft is invalid. A mismatch between the version the draft pins and the current version of its base is tolerated, because the output is only a hint.
+A draft is read only for the similar-elements output; the file is not an HTML file, so UI-EST-3 does not read it, and the estimate writes to neither the draft nor the palette (UI-EST-13).
+
+### UI-EST-36 — A role is an explicit role value written in a state sample of the element
+- **kind:** req
+- **depends:** UI-PAL-6, UI-PAL-12, UI-EST-32, UI-EST-35
+
+A `role:<value>` feature is the value of an explicit role written in one of the element's own state samples: the `role="..."` attribute of web markup, and the `role` or `accessibilityRole` prop of React Native. An implicit ARIA role of a native tag is not counted, and neither are the attributes `aria-role` and `data-role`. The attribute name is matched case-insensitively (`ROLE=` and `accessibilityrole=` count), the value is trimmed, and an empty value adds no feature.
+Only the element's own state samples are read: a derived draft does not take the roles of its base.
+For a new element the samples are those named by its draft spec (UI-EST-35), for an existing one those of its resolved states (UI-PAL-12).
+
+### UI-EST-33 — Each new element lists up to three existing elements by score
+- **kind:** req
+- **depends:** UI-EST-8, UI-EST-10, UI-EST-11, UI-EST-32, UI-EST-35, UI-EST-37
+
+For each element of the group `new` (UI-EST-8), the text form (UI-EST-10) and the JSON form (UI-EST-11) list up to 3 existing palette elements with the highest score (UI-EST-32), each with its score. They are sorted by score descending, and equal scores in byte order of the ID. An element with score 0 is not listed; when none is left, the output says there is none.
+The new element is compared by its draft spec (UI-EST-35) against every palette element.
+Text form: after the last `UNTAGGED` line there is one group per new ID, in the order of the `NEW` lines. A group has up to 3 lines `SIMILAR <newID> <existingID> <score>` with the score as in UI-EST-32, or the single line `SIMILAR <newID> none` when none is left.
+
+### UI-EST-38 — The JSON form carries the similar elements in each `new` entry
+- **kind:** req
+- **depends:** UI-EST-11, UI-EST-12, UI-EST-33, UI-EST-37
+
+Each `new` entry of the JSON form (UI-EST-11) has the keys `count`, `id`, `similar` and `similarReason`, in byte order. With a usable draft spec, `similar` is an array of `{"id", "score"}` in the order of UI-EST-33, where `score` is a string with two decimals, an empty array means none, and `similarReason` is `null`.
+With a missing or invalid draft spec (UI-EST-37), `similar` is `null` and `similarReason` is the reason string.
+
+### UI-EST-37 — A new element with no usable draft spec gets a no-data similar-elements line
+- **kind:** req
+- **depends:** UI-EST-35, UI-EST-33, UI-EST-34
+
+When the draft spec of a new element (UI-EST-35) is missing or invalid under the spec rules, the similar-elements output for that element says there is no data. In the text form the line is `SIMILAR <newID> no data: <reason>`; in the JSON form `similar` is `null` and `similarReason` is the `<reason>` string. The reason is `no draft spec <mockup-rel>/<ID>.json` when the file is missing, and `draft spec <path> is invalid: <validator reason>` when it fails the spec rules, `<validator reason>` being the reason the validator gives. A leading byte order mark of the draft is stripped before it is validated. When the validation itself throws (for example a sample file that cannot be resolved), the reason is `draft spec <path> is unreadable: <message>`, `<message>` being the error message. That is not a finding: the exit code and every verdict stay as without the feature (UI-EST-34).
+
+### UI-EST-34 — The similar-elements lines never change the verdict of the estimate
+- **kind:** req
+- **depends:** UI-EST-1, UI-EST-5, UI-EST-9, UI-EST-32, UI-EST-33, UI-EST-37
+
+The similar-elements output (UI-EST-33, UI-EST-37) changes neither the exit code nor any other verdict or line of the estimate (UI-EST-1, UI-EST-5, UI-EST-9); it is a hint for the reviewer of a design merge request, never a gate. A sample that cannot be read is skipped for the `role:` part of the feature set only, and the existing handling of a sample error stays as it is.

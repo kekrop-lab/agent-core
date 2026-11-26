@@ -24,11 +24,15 @@ const JOBS = {
   'ui-react-native-a11y': { file: 'ui-react-native/ci/ui-rn-a11y.yml', hook: '.ui-react-native-a11y-project', kind: 'mr+push', own: 'ui-rn-a11y.yml', layer: 'ui-react-native' },
   'ui-react-native-screenshots': { file: 'ui-react-native/ci/ui-rn-screenshots.yml', hook: '.ui-react-native-screenshots-project', kind: 'mr+push', own: 'ui-rn-screenshots.yml', layer: 'ui-react-native' },
   'ui-react-native-lint': { file: 'ui-react-native/ci/ui-rn-lint.yml', hook: '.ui-react-native-lint-project', kind: 'always', own: 'ui-rn-lint.yml', layer: 'ui-react-native' },
+  // The format job (UI-FMT-6) has the same shape as the jobs above and is held to it, but it is not one of the heavy jobs of UI-RN-55: the matrix below is their contract.
+  'ui-react-native-format': { file: 'ui-react-native/ci/ui-rn-format.yml', hook: '.ui-react-native-format-project', kind: 'format', own: 'ui-rn-format.yml', layer: 'ui-react-native' },
   'ui-react-native-tokens': { file: 'ui-react-native/ci/ui-rn-tokens.yml', hook: '.ui-react-native-tokens-project', kind: 'always', own: 'ui-rn-tokens.yml', layer: 'ui-react-native' },
   'java-verify': { file: 'java/ci/java-verify.yml', hook: '.java-verify-project', kind: 'always', own: 'java-verify.yml', layer: 'java' },
   'java-agent-layers-check': { file: 'java/ci/agent-layers-sync.yml', hook: '.java-verify-project', kind: 'always', own: 'agent-layers-sync.yml', layer: 'java' },
 };
-const NAMES = Object.keys(JOBS);
+const FORMAT = 'ui-react-native-format';
+const NAMES = Object.keys(JOBS).filter((n) => n !== FORMAT);
+const SHAPED = [...NAMES, FORMAT];
 const RN = NAMES.filter((n) => JOBS[n].layer === 'ui-react-native');
 const MR_AND_PUSH = NAMES.filter((n) => JOBS[n].kind === 'mr+push');
 const ALWAYS_BEFORE = NAMES.filter((n) => JOBS[n].kind === 'always');
@@ -51,7 +55,7 @@ const ONLY = (...names) => names.slice().sort().join(' ');
 const ALL = ONLY(...NAMES);
 
 // ---- CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4: the shape of every filtered job ----------------------------------------------------
-for (const name of NAMES) {
+for (const name of SHAPED) {
   const { layer, own } = JOBS[name];
   const job = jobOf(name);
   const mrRule = job.rules[0];
@@ -110,6 +114,8 @@ const MATRIX = [
   ['design/style/tokens.ts', RN_LAYER],
   ['design/style/button.styles.ts', RN_LAYER],
   ['design/tokens/color.json', ONLY('ui-react-native-tokens', 'ui-react-native-screenshots', 'ui-react-native-a11y')],
+  ['src/screens/Home.tsx', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['design/style/screens/home.styles.ts', RN_LAYER],
   ['src/components/button/button.styles.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['src/components/button/button.styles.ios.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['src/components/button/button.tsx', ONLY('ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
@@ -216,6 +222,8 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   eq('CI-FP-4 UI-RN-55 the style directory of the hook starts the tokens job, the default one no longer does', true, included('ui-react-native-tokens', mr(['assets/style/x.ts']), hooks['ui-react-native-tokens']) && !included('ui-react-native-tokens', mr(['design/style/x.ts']), hooks['ui-react-native-tokens']));
   eq('CI-FP-4 UI-RN-55 a brace list in the hook names two token directories', true, included('ui-react-native-tokens', mr(['brand/tokens/color.json']), hooks['ui-react-native-tokens']) && included('ui-react-native-tokens', mr(['design/tokens/color.json']), hooks['ui-react-native-tokens']));
   eq('CI-FP-4 UI-RN-55 the component style files of the hook start lint, the default ones no longer do', true, included('ui-react-native-lint', mr(['app/x/y.styles.ts']), hooks['ui-react-native-lint']) && !included('ui-react-native-lint', mr(['src/x/y.styles.ts']), hooks['ui-react-native-lint']));
+  const screenHook = { variables: { UI_RN_SCREENS_INPUT: 'app/screens/**/*', UI_RN_SCREENSTYLES_INPUT: 'app/layout/**/*' } };
+  eq('CI-FP-4 UI-RN-60 the screen variables of the hook start lint for a moved screen directory and screen stylesheet directory, the default screen directory no longer does', true, included('ui-react-native-lint', mr(['app/screens/Home.tsx']), screenHook) && included('ui-react-native-lint', mr(['app/layout/home.styles.ts']), screenHook) && !included('ui-react-native-lint', mr(['src/screens/Home.tsx']), screenHook));
   eq('CI-FP-4 UI-RN-55 the source and palette variables of the hook start the screenshot job', true, included('ui-react-native-screenshots', mr(['app/page/x.vue']), hooks['ui-react-native-screenshots']) && included('ui-react-native-screenshots', mr(['specs/DS-BTN.json']), hooks['ui-react-native-screenshots']));
   eq('CI-FP-4 VEN-STK-20 the source variable of the hook starts java-verify for a layout with no src directory', true, included('java-verify', mr(['app/data/seed.csv']), hooks['java-verify']) && included('java-verify', mr(['lib/x.txt']), hooks['java-verify']) && !included('java-verify', mr(['src/main/resources/x.txt']), hooks['java-verify']));
   eq('CI-FP-4 VEN-STK-6 VEN-STK-20 the java-verify hook reaches java-agent-layers-check too, and that job reads none of the source variable', false, included('java-agent-layers-check', mr(['app/data/seed.csv']), hooks['java-verify']));
@@ -231,8 +239,8 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   const rnReadme = fs.readFileSync(path.join(STACKS, 'ui-react-native', 'README.md'), 'utf8');
   const javaReadme = fs.readFileSync(path.join(STACKS, 'java', 'README.md'), 'utf8');
   const defaults = {};
-  for (const name of RN) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_RN_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
-  eq('CI-FP-4 UI-RN-55 the react-native fragments define exactly the six variables of the layout-dependent part', 'UI_RN_BASELINES_INPUT UI_RN_COMPONENTS_INPUT UI_RN_PALETTE_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  for (const name of [...RN, FORMAT]) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_RN_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
+  eq('CI-FP-4 UI-RN-55 the react-native fragments define exactly the nine variables of the layout-dependent part (UI-RN-60 adds the screens and the screen stylesheets)', 'UI_RN_BASELINES_INPUT UI_RN_COMPONENTS_INPUT UI_RN_FORMAT_INPUT UI_RN_PALETTE_INPUT UI_RN_SCREENSTYLES_INPUT UI_RN_SCREENS_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
   for (const [k, v] of Object.entries(defaults)) {
     if (k === 'UI_RN_SOURCE_INPUT') {
       const kinds = /\{([^}]+)\}/.exec(v)[1].split(',');
@@ -245,13 +253,40 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   check('CI-FP-4 UI-RN-55 the react-native README says where to override: the project hook of the job', /`\.<job>-project` hook/.test(rnReadme) && rnReadme.includes('.ui-react-native-lint-project:\n    variables:'));
   check('CI-FP-4 CI-FP-7 UI-RN-55 the react-native README states the price of a wrong list', /the default-branch pipeline turns red right after the merge/.test(rnReadme));
   const fastPath = rnReadme.split('## The merge request fast path')[1].split('\n## ')[0];
-  for (const name of RN) check(`CI-FP-4 UI-RN-55 the react-native README names ${name} in the fast path section`, fastPath.includes(`\`${name}\``));
+  for (const name of [...RN, FORMAT]) check(`CI-FP-4 UI-RN-55 the react-native README names ${name} in the fast path section`, fastPath.includes(`\`${name}\``));
   const javaDefault = jobOf('java-verify').variables.JAVA_VERIFY_SOURCE_INPUT;
   check(`CI-FP-4 VEN-STK-20 the java README states the default of JAVA_VERIFY_SOURCE_INPUT: ${javaDefault}`, javaReadme.includes(`| \`JAVA_VERIFY_SOURCE_INPUT\` | \`${javaDefault}\` |`), javaDefault);
   check('CI-FP-4 VEN-STK-20 the java README says where to override: the project hook, and that a `rules:` of the hook does not replace the filter', javaReadme.includes('JAVA_VERIFY_SOURCE_INPUT:') && /does not replace/.test(javaReadme));
   check('CI-FP-4 CI-FP-7 VEN-STK-19 the java README states the price of a wrong list', /the default-branch pipeline turns red right after the merge/.test(javaReadme));
   const javaSection = javaReadme.split('## The merge request fast path')[1].split('\n## ')[0];
   for (const name of ['java-verify', 'java-agent-layers-check']) check(`CI-FP-4 VEN-STK-19 the java README names ${name} in the fast path section`, javaSection.includes(`\`${name}\``));
+}
+
+// ---- UI-FMT-6: the format job: a merge request holds it only when an input changed, every other pipeline runs it ------------------------------
+{
+  const inFmt = (pipeline, hook) => included(FORMAT, pipeline, hook);
+  eq('UI-FMT-6 CI-FP-3 the last rule of the format job is every other pipeline source, no filter', '$CI_PIPELINE_SOURCE != "merge_request_event"', jobOf(FORMAT).rules[jobOf(FORMAT).rules.length - 1].if);
+  const IN = [
+    '.gitlab-ci.yml', '.claude/ui-react-native.json', '.claude/ui-affected.json', '.claude/ui-linkage.json',
+    '.claude/stack/ui-react-native/ci/ui-rn-format.yml', '.claude/stack/ui-react-native/README.md', '.claude/stack/ui/tooling/prettier.config.cjs',
+    'prettier.config.cjs', 'prettier.config.mjs', '.prettierrc', '.prettierrc.json', '.prettierignore',
+    'package.json', 'apps/shop/package.json', 'src/components/button/button.tsx', 'src/components/button/button.styles.ts',
+    'src/App.tsx', 'design/style/tokens.ts', 'design/style/colors.styles.ts',
+  ];
+  const OUT = [...DOCS_ONLY, 'design/tokens/color.json', 'design/screenshots/DS-BTN/default.png', 'design/palette/DS-BTN.json', '.npmrc', 'yarn.lock', 'tsconfig.json', 'eslint.config.cjs', 'libs/ui/button.tsx'];
+  for (const f of IN) eq(`UI-FMT-6 CI-FP-1 CI-FP-2 a merge request that changes ${f} is in ui-react-native-format`, true, inFmt(mr([f])));
+  for (const f of OUT) eq(`UI-FMT-6 CI-FP-1 a merge request that changes only ${f} is not in ui-react-native-format`, false, inFmt(mr([f])));
+  eq('UI-FMT-6 CI-FP-1 a merge request that changes no file is not in ui-react-native-format', false, inFmt(mr([])));
+  eq('UI-FMT-6 CI-FP-3 a push to the default branch that changes only docs runs ui-react-native-format', true, inFmt(push('main', DOCS_ONLY)));
+  eq('UI-FMT-6 CI-FP-3 a push to a release branch runs ui-react-native-format', true, inFmt(RELEASE_BRANCH));
+  eq('UI-FMT-6 CI-FP-3 a release tag pipeline runs ui-react-native-format', true, inFmt(tagPush('v2.33.0')));
+  eq('UI-FMT-6 CI-FP-3 a push to a task branch with no merge request runs ui-react-native-format', true, inFmt(push('task/12-x', ['docs/a.md'])));
+  eq('UI-FMT-6 CI-FP-3 a scheduled pipeline runs ui-react-native-format', true, inFmt(other('schedule')));
+  // CI-FP-4: the source glob and the style glob are the layout-dependent part, set in the hook of the job.
+  const hook = { variables: { UI_RN_FORMAT_INPUT: '{app,lib}/**/*', UI_RN_STYLE_INPUT: 'assets/style/**/*' } };
+  eq('UI-FMT-6 CI-FP-4 the source glob of the hook starts the job, the default source directory no longer does', true, inFmt(mr(['lib/a.ts']), hook) && !inFmt(mr(['src/a.ts']), hook));
+  eq('UI-FMT-6 CI-FP-4 the style glob of the hook starts the job, the default style directory no longer does', true, inFmt(mr(['assets/style/a.ts']), hook) && !inFmt(mr(['design/style/a.ts']), hook));
+  eq('UI-FMT-6 CI-FP-4 an override never removes the machinery: the fragment still starts the job', true, inFmt(mr(['.claude/stack/ui-react-native/ci/ui-rn-format.yml']), hook));
 }
 
 // ---- the jobs that stay unconditional: the release-only jobs, qodana, dependency-check, angular-structure ----------------------------

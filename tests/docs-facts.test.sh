@@ -35,7 +35,7 @@
 #   VEN-STK-13 - check fails a test-file name in a fact, code spans included
 #   VEN-STK-14 - the fact-content failures have no ignore list, config switch or soft mode
 #   VEN-STK-15 - a file name is test-shaped when its stem matches one of four clauses
-#   UI-DSG-36 - with stack/ui selected, docs-facts check fails a repo-file asset inside the design or the palette directory
+#   UI-DSG-36 - with stack/ui selected, docs-facts check fails a repo-file asset inside the design, the palette or the screen stylesheet directory
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -2003,6 +2003,17 @@ expect_red "ui asset in a configured palette directory" "fact R-A-1: asset mock/
 # the palette key of ui-linkage.json is the only one read; its other keys are not judged here
 printf '{ "palette": "mock/pal", "components": ["src"] }\n' > "$D/.claude/ui-linkage.json"
 expect_red "ui asset: other ui-linkage keys do not matter" "asset mock/pal/e.json"
+
+# the screen stylesheet directory: default (inside design here), and a configured one outside designDir
+uibase "$UI_LAYERS" "design/style/screens/home.css"
+expect_red "ui asset in the default screenStyles directory" "fact R-A-1: asset design/style/screens/home.css"
+uibase "$UI_LAYERS" "ui/screens/home.css"
+mkdir -p "$D/ui/screens"; printf 'X' > "$D/ui/screens/home.css"; write_a "assets: ui/screens/home.css"; run init
+expect_green "ui asset: a directory that is not configured as screenStyles is not judged"
+printf '{ "screenStyles": "ui/screens" }\n' > "$D/.claude/ui-linkage.json"
+expect_red "ui asset in a configured screenStyles directory outside designDir" "fact R-A-1: asset ui/screens/home.css"
+printf '{ "screenStyles": 7 }\n' > "$D/.claude/ui-linkage.json"
+expect_red "ui config: screenStyles of the wrong type" ".claude/ui-linkage.json: \"screenStyles\""
 
 # config refused by the Designer write boundary: check fails naming the file and the key
 uibase "$UI_LAYERS" "docs/assets/m.png"

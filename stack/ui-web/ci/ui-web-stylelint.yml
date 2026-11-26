@@ -6,7 +6,7 @@
 # (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
 # directory and the component directories, with the project's own stylelint config when it has one.
 # No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a
-# merge request (facts CI-FP-1..4, UI-WEB-67): a merge request pipeline holds the job only when the merge
+# merge request (the CI-FP facts, UI-WEB-67): a merge request pipeline holds the job only when the merge
 # request changes a path of the input list below. Every other pipeline (the push to the default branch, a
 # release branch, a tag, a task branch with no merge request) runs it with no filter, so a list that omits a path
 # the job reads is caught on the default branch right after the merge (CI-FP-7).
@@ -22,8 +22,10 @@
 #   UI_WEB_COMPONENTS_INPUT  the component stylesheets  default src/**/*.css
 #   UI_WEB_PALETTE_INPUT     the element specs          default design/palette/**/*
 #   UI_WEB_SAMPLES_INPUT     the state samples          default design/samples/**/*
+#   UI_WEB_SCREENS_INPUT     the screen stylesheets     default design/style/screens/**/*
 # The class-ownership check reads the element specs, their samples and their stylesheets, so a change to a spec or a
-# sample starts the job (UI-WEB-79); a changed element stylesheet is already in the style or components list.
+# sample starts the job (UI-WEB-79); the screen stylesheets are linted too (layout properties only), and a project whose
+# `screenStyles` in .claude/ui-linkage.json lies outside the style layer sets UI_WEB_SCREENS_INPUT; a changed element stylesheet is already in the style or components list.
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
@@ -35,11 +37,12 @@
 .ui-web-stylelint-defaults:
   image: $UI_WEB_IMAGE
   variables:
-    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-2"
+    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_COMPONENTS_INPUT: "src/**/*.css"
     UI_WEB_PALETTE_INPUT: "design/palette/**/*"
     UI_WEB_SAMPLES_INPUT: "design/samples/**/*"
+    UI_WEB_SCREENS_INPUT: "design/style/screens/**/*"
 
 ui-web-stylelint:
   extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
@@ -66,6 +69,7 @@ ui-web-stylelint:
           - '$UI_WEB_COMPONENTS_INPUT'
           - '$UI_WEB_PALETTE_INPUT'
           - '$UI_WEB_SAMPLES_INPUT'
+          - '$UI_WEB_SCREENS_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

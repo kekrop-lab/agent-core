@@ -3,6 +3,7 @@
 #   TLS-16 — task-cleanup.sh removes a merged Task's worktrees and branches once, at close, and stops with exit 2 and nothing removed on anything unsafe
 #   TLS-23 — task-cleanup.sh --sweep removes what is merged, lists the rest with the reason, goes on past a failing item
 #   TLS-24 — task-cleanup.sh --sweep treats a registered worktree as protected
+#   TLS-30 — every exit-2 STOP of task-cleanup.sh ends with one rule line
 #   TLS-25 — task-cleanup.sh never removes a linked worktree whose folder holds another registered worktree, and the per-Task mode stops naming both paths
 #   TLS-26 — task-cleanup.sh --sweep and --list name the nested-worktree reason for an outer worktree that holds another registered worktree
 # ---------------------------------------------------------------------------
@@ -90,6 +91,8 @@ scenario sweep
 nested_fixture
 OUT=$(cd "$MAIN" && sh "$SCRIPT" --sweep 2>&1) && RC=0 || RC=$?
 [ "$RC" = 2 ] || fail "sweep: expected exit 2, got $RC: $OUT"
+case "$(printf '%s
+' "$OUT" | tail -n 1)" in "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.") ;; *) fail "sweep: exit-2 output does not end with the STOP rule line (TLS-30)" ;; esac
 exists "$INNER/work.txt" "sweep"
 exists "$WTR/outer" "sweep"
 git -C "$MAIN" rev-parse -q --verify refs/heads/task/outer >/dev/null || fail "sweep: the outer branch was deleted"
@@ -104,6 +107,8 @@ scenario pertask
 nested_fixture
 OUT=$(cd "$MAIN" && sh "$SCRIPT" task/outer 2>&1) && RC=0 || RC=$?
 [ "$RC" = 2 ] || fail "pertask: expected exit 2, got $RC: $OUT"
+case "$(printf '%s
+' "$OUT" | tail -n 1)" in "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.") ;; *) fail "pertask: exit-2 output does not end with the STOP rule line (TLS-30)" ;; esac
 exists "$INNER/work.txt" "pertask"
 exists "$WTR/outer" "pertask"
 git -C "$MAIN" rev-parse -q --verify refs/heads/task/outer >/dev/null || fail "pertask: the Task branch was deleted"

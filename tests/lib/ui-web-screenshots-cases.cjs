@@ -181,6 +181,34 @@ function change(root, rel, text) {
   eq('UI-WEB-31 a changed sample file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
+  // UI-WEB-100: a derived element is selected by a change to any of its resolved styles, but by a change to its own
+  // samples only; the base's sample is never a file of the derived element.
+  const root = fx.project({ layer: false });
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
+  put(root, 'design/style/derived.css', '.derived { color: x }\n');
+  put(root, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
+    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'design/samples/derived-default.html' }], events: [], textSlots: [], styles: ['design/style/derived.css'],
+  }));
+  fx.git(root, 'init', '-q', '-b', 'main');
+  fx.commitAll(root, 'base');
+  fx.git(root, 'checkout', '-q', '-b', 'feature');
+  change(root, 'design/style/btn.css', '.derived { color: x }\n');
+  eq('UI-WEB-100 UI-RN-21 a changed style of the base selects the derived element too', 'DS-BTN\nDS-CARD\nDS-DERIVED', out(shots(root, ['select', '--target', 'main'])));
+  const sampleRoot = fx.project({ layer: false });
+  put(sampleRoot, 'design/style/derived.css', '.derived { color: x }\n');
+  put(sampleRoot, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(sampleRoot, 'design/palette/DS-DERIVED.json', fs.readFileSync(path.join(root, 'design/palette/DS-DERIVED.json'), 'utf8'));
+  fx.git(sampleRoot, 'init', '-q', '-b', 'main');
+  fx.commitAll(sampleRoot, 'base');
+  fx.git(sampleRoot, 'checkout', '-q', '-b', 'feature');
+  change(sampleRoot, 'design/samples/btn-hover.html', '<div data-ds="DS-BTN" data-fake="9,9,9">x</div>\n');
+  eq('UI-WEB-100 UI-RN-21 a changed sample of the base does not select the derived element', 'DS-BTN', out(shots(sampleRoot, ['select', '--target', 'main'])));
+  change(sampleRoot, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n'.replace('7,7,7', '8,8,8'));
+  eq('UI-WEB-100 UI-RN-21 a changed own sample selects the derived element', 'DS-BTN\nDS-DERIVED', out(shots(sampleRoot, ['select', '--target', 'main'])));
+}
+{
   const root = repoProject();
   change(root, 'design/style/btn.css', '.btn { color: x }\n');
   eq('UI-WEB-31 a restyled element selects its components and itself', 'DS-BTN\nDS-CARD', out(shots(root, ['select', '--target', 'main'])));
@@ -231,6 +259,11 @@ for (const [label, rel, text] of [
   const root = repoProject();
   change(root, rel, text);
   eq(`UI-WEB-31 UI-WEB-37 ${label} is a full run: every element of the palette`, 'DS-BTN\nDS-CARD\nDS-LONE', out(shots(root, ['select', '--target', 'main'])));
+}
+{
+  const root = repoProject();
+  change(root, 'src/btn/btn.stories.tsx', "import './btn';\nexport default { changed: true };\n");
+  eq('UI-WEB-31 UI-WEB-37 UI-AFF-28 a changed story file that imports a component selects that component, and its composer, not every element (a story reaching none stays a full run)', 'DS-BTN\nDS-CARD', out(shots(root, ['select', '--target', 'main'])));
 }
 {
   const root = repoProject();
@@ -401,6 +434,22 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   eq('UI-WEB-27 a sample page without the tagged element is NO-ROOT naming the sample file, and compares nothing', 'NO-ROOT design/samples/lone-default.html DS-LONE default', out(compare(root)));
   put(root, 'design/samples/lone-default.html', '<div data-ds="DS-LONER" data-fake="1,1,1">other element</div>\n');
   eq('UI-WEB-27 an ID that only starts with the element ID is another element', 'NO-ROOT design/samples/lone-default.html DS-LONE default', out(compare(root)));
+}
+{
+  // UI-PAL-12: a derived element is enumerated through its resolved states, each rendered from its OWN sample; an
+  // inherited state it gives no sample for is a MISSING-SAMPLE finding, never skipped and never rendered from the base.
+  const root = compareProject();
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
+  put(root, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
+    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'design/samples/derived-default.html' }], events: [], textSlots: [], styles: btn.styles,
+  }));
+  const elements = path.join(root, 'derived.txt');
+  fs.writeFileSync(elements, 'DS-DERIVED\n');
+  const r = shots(root, ['compare', '--elements', elements, '--out', path.join(root, 'result'), '--renderer', FAKE]);
+  eq('UI-WEB-99 UI-PAL-12 UI-WEB-29 a derived element: its own state is rendered from its own sample, the inherited state it does not redefine is MISSING-SAMPLE', 'MISSING-BASELINE DS-DERIVED default\nMISSING-SAMPLE DS-DERIVED hover', out(r));
+  eq('UI-WEB-99 UI-PAL-12 the sample of the base is never rendered for the derived element', 'DS-DERIVED/default.png', listing(path.join(root, 'result')));
 }
 {
   // a state without a baseline compares no story, and several findings sort together

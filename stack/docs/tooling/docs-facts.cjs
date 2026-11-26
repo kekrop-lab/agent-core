@@ -889,7 +889,8 @@ function uiDesignDirs(root) {
     const designDir = design.designDir === undefined ? 'design' : uiRel(UI_DESIGN_CONFIG, 'designDir', design.designDir);
     const linkage = uiReadJson(root, UI_LINKAGE_CONFIG);
     const palette = linkage.palette === undefined ? 'design/palette' : uiRel(UI_LINKAGE_CONFIG, 'palette', linkage.palette);
-    return { dirs: [designDir, palette].map((d) => d.toLowerCase()) };
+    const screens = linkage.screenStyles === undefined ? 'design/style/screens' : uiRel(UI_LINKAGE_CONFIG, 'screenStyles', linkage.screenStyles);
+    return { dirs: [designDir, palette, screens].map((d) => d.toLowerCase()) };
   } catch (e) {
     return { error: e.message };
   }

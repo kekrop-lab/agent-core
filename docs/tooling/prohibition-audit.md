@@ -45,16 +45,16 @@ A role working only on its own Task's branch, and never reaching into another wo
 - **kind:** info
 - **depends:** TOOL-HOOKS-5, TOOL-HOOKS-8
 
-Mechanism: the token on a git command line (TOOL-HOOKS-5), `glab auth login`/`glab config set token` (blanket `glab` denial where `gitlab-fence` is armed, TOOL-HOOKS-8), cancelling or retrying pipelines only through MCP tools.
-Prose only: which credential a call actually used (never fall back past the shared `agent.pat` to the ambient `glab` config, and never reach for another role's token on a permission floor); `$SECRETS_DIR/<role>.pat` outside a `git`/`glab` command, which the fence's literal substring match cannot see; keeping `.claude/secrets/` out of `.worktreeinclude`, which has no validator.
+Mechanism: a literal secrets path in any word of a command, including an assignment-only statement or an assignment value (TOOL-HOOKS-8), the token on a git command line (TOOL-HOOKS-5), `glab auth login`/`glab config set token` (blanket `glab` denial where `gitlab-fence` is armed, TOOL-HOOKS-8), cancelling or retrying pipelines only through MCP tools.
+Prose only: which credential a call actually used (never reach for another role's or a stronger identity's token on a permission floor); a secrets directory held in a variable (`$SECRETS_DIR/<role>.pat`), which the fence's literal substring match cannot see; keeping `.claude/secrets/` out of `.worktreeinclude`, which has no validator.
 A confirmed-dead MCP server is still not grounds for a hand-built `glab`/`curl` call: the fence is a static command-shape check, indifferent to server health.
 
 ### TOOL-AUDIT-8 — Tracker-discipline rules about timing and need are discretion, not mechanism
 - **kind:** info
 - **depends:** TOOL-MCPENF-6
 
-No tool checks: when the Architect may touch `blocked` (the two named moments); that no second Draft MR is opened alongside an existing one (`mr_create` has no duplicate-MR check); that a close happens only after a human gate; that an MR which must never merge is actually closed (only who may close is enforced); that a follow-up label is needed or not invented; that an opaque `depends-on` token holds no comma (the schema bars free prose, not a comma).
-Every other label mutation outside `blocked` is covered by TOOL-MCPENF-6. Who pushes to a protected release branch is enforced only where GitLab branch protection is configured.
+No tool checks: when the Architect may touch `blocked` (the two named moments); that a close happens only after a human gate; that an MR which must never merge is actually closed (only who may close is enforced); that a follow-up label is needed or not invented; that an opaque `depends-on` token holds no comma (the schema bars free prose, not a comma).
+Every other label mutation outside `blocked` is covered by TOOL-MCPENF-6. Who pushes to a protected release branch is enforced only where GitLab branch protection is configured. The push to a protected release branch is driven by `release_plan`, not by the Architect core.
 
 ### TOOL-AUDIT-9 — Content-quality and scope rules have no mechanism and cannot get one from a static check
 - **kind:** info

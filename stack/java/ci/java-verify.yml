@@ -27,7 +27,7 @@
 # for this job: it needs converting the report to another format, extra
 # machinery beyond the two surfaces above.
 #
-# When the job is in the pipeline (facts CI-FP-1..4, VEN-STK-6): the job is blocking and has no report-only mode;
+# When the job is in the pipeline (the CI-FP facts, VEN-STK-6): the job is blocking and has no report-only mode;
 # its `rules:` decide only whether it is in the pipeline. A merge-request pipeline holds it only when the merge
 # request changes a path of the input list below, compared with the default branch, so a documentation-only merge
 # request does not pay for a full `mvn verify`. Every other pipeline (the push to the default branch, a release

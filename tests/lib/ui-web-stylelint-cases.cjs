@@ -38,13 +38,24 @@ function keyMatches(key, prop) {
 function rulesFor(file) {
   const rules = Object.assign({}, config.rules);
   for (const o of config.overrides) {
-    if (o.files.some((g) => g === '**/*.fonts.css' && file.endsWith('.fonts.css'))) Object.assign(rules, o.rules);
+    if (o.files.some((g) => overrideMatches(g, file))) Object.assign(rules, o.rules);
   }
   return rules;
+}
+// An override glob: `**/*.fonts.css`, or the absolute `<root>/<screenStyles>/**/*.css` of the screen stylesheets (its
+// metacharacters in one-character classes, as the config writes them).
+function overrideMatches(glob, file) {
+  if (glob === '**/*.fonts.css') return file.endsWith('.fonts.css');
+  const dir = glob.slice(0, -'/**/*.css'.length).replace(/\[([()[\]{}!@+?*|])\]/g, '$1');
+  return glob.endsWith('/**/*.css') && file.startsWith(dir + '/') && file.endsWith('.css');
 }
 // The reason a declaration is rejected, or null.
 function reject(prop, value, file) {
   const rules = rulesFor(file || 'src/comp/c.css');
+  // stylelint's `property-allowed-list`: a property that matches no entry is rejected (custom properties included, as the
+  // real stylelint does; the real-stylelint case of UI-WEB-109 below keeps this model honest).
+  const props = rules['property-allowed-list'];
+  if (props && !props.some((p) => (p instanceof RegExp ? p.test(prop) : p === prop))) return 'property-allowed-list';
   const dis = rules['declaration-property-value-disallowed-list'];
   if (dis) {
     for (const [key, list] of Object.entries(dis)) {
@@ -213,7 +224,8 @@ const SCOPED_ELEMENT = [
   // this set and fails here.
   const VALUE_RULES = ['color-named', 'color-no-hex', 'declaration-property-value-allowed-list', 'declaration-property-value-disallowed-list', 'function-disallowed-list'];
   const enabled = new Set(Object.keys(config.rules));
-  for (const o of config.overrides) for (const n of Object.keys(o.rules)) enabled.add(n);
+  // the override of the screen stylesheets is judged on its own below: it has an at-rule list by design
+  for (const o of config.overrides) if (o.files.every((g) => g === '**/*.fonts.css')) for (const n of Object.keys(o.rules)) enabled.add(n);
   eq('UI-WEB-87 the shipped config enables only the five value rules, none of which reports an at-rule or a selector', VALUE_RULES.join(' '), [...enabled].sort().join(' '));
   eq('UI-WEB-87 the shipped config has no at-rule rule (at-rule-no-unknown and the like), so @scope is not reported', '', [...enabled].filter((n) => /^at-rule/.test(n)).join(' '));
   eq('UI-WEB-83 UI-WEB-87 the shipped config has no selector rule, so the pair root [data-ds="<ID>"], [data-ds^="<ID>@"] (a selector list with ^=) is not reported', '', [...enabled].filter((n) => /^selector/.test(n)).join(' '));
@@ -253,12 +265,12 @@ const SCOPED_ELEMENT = [
   const r1 = tmp('ui-web-stylelint-run');
   const g1 = run(RUNNER, ['--root', r1, 'globs']);
   eq('UI-WEB-13 default globs: the style layer and the default components directory (exit)', 0, g1.status);
-  eq('UI-WEB-13 default globs: the style layer and the default components directory', 'design/style/**/*.css\nsrc/**/*.css', g1.stdout.trim());
+  eq('UI-WEB-13 default globs: the style layer and the default components directory', 'design/style/**/*.css\nsrc/**/*.css\ndesign/style/screens/**/*.css', g1.stdout.trim());
   put(r1, '.claude/ui-web.json', '{"style": "assets/css"}');
   put(r1, '.claude/ui-linkage.json', '{"components": ["app", "libs/ui"]}');
-  eq('UI-WEB-13 configured globs', 'assets/css/**/*.css\napp/**/*.css\nlibs/ui/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
+  eq('UI-WEB-13 configured globs', 'assets/css/**/*.css\napp/**/*.css\nlibs/ui/**/*.css\ndesign/style/screens/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
   put(r1, '.claude/ui-web.json', '{"style": "app"}');
-  eq('UI-WEB-13 a directory named twice is listed once', 'app/**/*.css\nlibs/ui/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
+  eq('UI-WEB-13 a directory named twice is listed once', 'app/**/*.css\nlibs/ui/**/*.css\ndesign/style/screens/**/*.css', run(RUNNER, ['--root', r1, 'globs']).stdout.trim());
   put(r1, '.claude/ui-web.json', '{"bogus": 1}');
   const bad = run(RUNNER, ['--root', r1, 'globs']);
   eq('UI-WEB-3 an unknown key of the web config exits 2', 2, bad.status);
@@ -300,7 +312,7 @@ const SCOPED_ELEMENT = [
   const ok = run(vendored, ['--root', spaced], withEnv(0));
   eq('UI-WEB-13 a clean stylelint run exits 0', 0, ok.status);
   const args = JSON.parse(fs.readFileSync(path.join(spaced, 'args.json'), 'utf8'));
-  eq('UI-WEB-13 a path with a space is one argument: the shipped config, then the empty-input flag, then the globs', ['--config', path.join(spaced, '.claude/stack/ui-web/tooling/stylelint.config.cjs'), '--allow-empty-input', 'design/style/**/*.css', 'src/**/*.css'].join('|'), args.join('|'));
+  eq('UI-WEB-13 a path with a space is one argument: the shipped config, then the empty-input flag, then the globs', ['--config', path.join(spaced, '.claude/stack/ui-web/tooling/stylelint.config.cjs'), '--allow-empty-input', 'design/style/**/*.css', 'src/**/*.css', 'design/style/screens/**/*.css'].join('|'), args.join('|'));
   eq('UI-WEB-13 stylelint found problems: exit 1', 1, run(vendored, ['--root', spaced], withEnv(2)).status);
   const broken = run(vendored, ['--root', spaced], withEnv(78));
   eq('UI-WEB-13 stylelint could not run: exit 1', 1, broken.status);
@@ -308,6 +320,35 @@ const SCOPED_ELEMENT = [
   put(spaced, 'stylelint.config.cjs', 'module.exports = {};');
   run(vendored, ['--root', spaced], withEnv(0));
   eq('UI-WEB-13 with a project config of its own no --config is passed', '--allow-empty-input', JSON.parse(fs.readFileSync(path.join(spaced, 'args.json'), 'utf8'))[0]);
+}
+
+// ---- screen stylesheets: layout properties only, token values (UI-WEB-106, UI-WEB-108) --------------------------------
+{
+  const base = root.split(path.sep).join('/');
+  const screenFile = `${base}/design/style/screens/home.css`;
+  const judge = (prop, value, file) => reject(prop, value, file);
+  for (const [prop, value] of [['display', 'grid'], ['gap', 'var(--space-2)'], ['row-gap', 'var(--space-2)'], ['grid-template-columns', '1fr 2fr'], ['flex-direction', 'column'], ['order', '1'], ['align-items', 'center'], ['justify-content', 'center'], ['place-items', 'center'], ['padding-inline', 'var(--space-2)'], ['margin', 'var(--space-2)'], ['width', '100%'], ['max-width', 'var(--space-2)'], ['min-block-size', '0'], ['inline-size', '50%'], ['overflow-x', 'auto'], ['position', 'sticky'], ['position', 'static'], ['inset-block-start', '0'], ['top', '0'], ['left', '0'], ['box-sizing', 'border-box'], ['container-type', 'inline-size'], ['container-name', 'screen']]) {
+    eq(`UI-WEB-106 a screen stylesheet may set ${prop}: ${value}`, null, judge(prop, value, screenFile));
+  }
+  for (const prop of ['color', 'border', 'background', 'font-family', 'font-size', 'z-index', 'opacity', 'transition', 'box-shadow', 'container', 'content', '--local']) {
+    eq(`UI-WEB-106 UI-WEB-109 a screen stylesheet may not set ${prop}`, 'property-allowed-list', judge(prop, 'var(--fg)', screenFile));
+  }
+  const screenOverride = config.overrides.find((o) => !o.files.includes('**/*.fonts.css'));
+  eq('UI-WEB-108 the screen override allows exactly the at-rules media, container and supports', 'container media supports', [...screenOverride.rules['at-rule-allowed-list']].sort().join(' '));
+  for (const value of ['fixed', 'absolute', 'relative']) eq(`UI-WEB-106 UI-WEB-109 position: ${value} is rejected in a screen stylesheet`, 'allowed-list', judge('position', value, screenFile));
+  eq('UI-WEB-108 a raw value is the existing raw-value finding in a screen stylesheet', 'disallowed-list', judge('gap', '8px', screenFile));
+  eq('UI-WEB-108 an undefined token is the existing finding in a screen stylesheet', 'disallowed-list', judge('gap', 'var(--nowhere)', screenFile));
+  eq('UI-WEB-106 the same property in another stylesheet is not judged by the list', null, judge('color', 'var(--color-brand-primary)', `${base}/design/style/elements/chip.css`));
+  eq('UI-WEB-106 a file below the screen directory with another name is a screen stylesheet', 'property-allowed-list', judge('color', 'var(--fg)', `${base}/design/style/screens/deep/x.css`));
+  // `screenStyles` of the linkage config moves the directory
+  const moved = tmp('ui-web-stylelint-screens-moved');
+  put(moved, '.claude/ui-linkage.json', '{"screenStyles": "app/screens"}');
+  const movedConfig = configModule.build(moved);
+  const movedBase = moved.split(path.sep).join('/');
+  const applies = (file) => movedConfig.overrides.some((o) => o.files.some((g) => overrideMatches(g, file) && g.includes('app')));
+  eq('UI-WEB-106 the screenStyles key moves the screen directory', true, applies(`${movedBase}/app/screens/a.css`));
+  eq('UI-WEB-106 the default screen directory no longer applies once the key moves it', false, applies(`${movedBase}/design/style/screens/a.css`));
+  eq('UI-WEB-106 the runner lists the configured screenStyles directory', 'design/style/**/*.css\nsrc/**/*.css\napp/screens/**/*.css', run(RUNNER, ['--root', moved, 'globs']).stdout.trim());
 }
 
 // ---- the real stylelint, when this machine has it ---------------------------------------------------------
@@ -339,6 +380,27 @@ if (stylelint !== null) {
   (async () => {
     for (const [css, expected, label] of cases) eq(`stylelint ${label}: ${css}`, expected, await lint('src/comp/c.css', css));
     eq('stylelint accepts @font-face descriptors in a *.fonts.css file', false, await lint('design/style/inter.fonts.css', '@font-face { font-family: "Inter"; font-weight: 400; src: url(fonts/inter.woff2) format("woff2"); font-display: swap; unicode-range: U+0000-00FF; }'));
+    // UI-WEB-106, UI-WEB-108: a screen stylesheet under the default screenStyles directory
+    eq('UI-WEB-106 stylelint accepts layout properties with tokens in a screen stylesheet', false, await lint('design/style/screens/home.css', '.s { display: grid; gap: var(--space-2); position: sticky; top: 0; }\n@media (min-width: 40rem) { .s { padding: var(--space-2); } }\n@container (min-width: 20rem) { .s { margin: var(--space-2); } }\n@supports (display: grid) { .s { gap: var(--space-2); } }'));
+    eq('UI-WEB-106 stylelint rejects color in a screen stylesheet', true, await lint('design/style/screens/home.css', '.s { color: var(--color-brand-primary); }'));
+    eq('UI-WEB-106 stylelint rejects border in a screen stylesheet', true, await lint('design/style/screens/home.css', '.s { border: 0 none; }'));
+    eq('UI-WEB-106 stylelint rejects position: fixed in a screen stylesheet', true, await lint('design/style/screens/home.css', '.s { position: fixed; }'));
+    eq('UI-WEB-108 stylelint rejects a raw gap in a screen stylesheet', true, await lint('design/style/screens/home.css', '.s { gap: 8px; }'));
+    for (const atRule of ['@font-face { font-display: swap; }', '@keyframes k { from { gap: 0 } to { gap: 0 } }', '@layer base { .s { gap: 0; } }', '@import "a.css";']) {
+      eq(`UI-WEB-108 stylelint rejects an at-rule other than media, container and supports in a screen stylesheet: ${atRule}`, true, await lint('design/style/screens/home.css', atRule));
+    }
+    eq('UI-WEB-108 stylelint accepts an at-rule of another stylesheet', false, await lint('design/style/elements/chip.css', '@keyframes k { from { opacity: 0 } to { opacity: 0 } }'));
+    put(real, 'design/style/screens/home.css', '@keyframes k { from { gap: 0 } }');
+    const at = (await stylelint.lint({ files: [path.join(real, 'design/style/screens/home.css')], configFile: path.join(real, 'stylelint.config.cjs') })).results[0].warnings;
+    check('UI-WEB-108 UI-WEB-109 the finding names the at-rule and its line', at.length === 1 && at[0].text === 'Disallowed at-rule "@keyframes" (at-rule-allowed-list)' && at[0].line === 1, JSON.stringify(at));
+    put(real, 'design/style/screens/home.css', '.s {\n  --x: var(--space-2);\n}');
+    const custom = (await stylelint.lint({ files: [path.join(real, 'design/style/screens/home.css')], configFile: path.join(real, 'stylelint.config.cjs') })).results[0].warnings;
+    check('UI-WEB-109 a custom property in a screen stylesheet is one finding naming the line', custom.length === 1 && custom[0].line === 2 && custom[0].text.includes('"--x"'), JSON.stringify(custom));
+    eq('UI-WEB-109 stylelint accepts a custom property in another stylesheet', false, await lint('design/style/elements/chip.css', ':root { --x: var(--space-2); }'));
+    eq('UI-WEB-106 stylelint does not apply the list to another stylesheet', false, await lint('design/style/elements/chip.css', '.s { color: var(--color-brand-primary); }'));
+    put(real, 'design/style/screens/home.css', '.s { color: var(--color-brand-primary); }');
+    const found = (await stylelint.lint({ files: [path.join(real, 'design/style/screens/home.css')], configFile: path.join(real, 'stylelint.config.cjs') })).results[0].warnings;
+    check('UI-WEB-106 the finding names the property and its line', found.length === 1 && found[0].text.includes('"color"') && found[0].line === 1, JSON.stringify(found));
     eq('stylelint rejects @font-face descriptors in an ordinary file', true, await lint('design/style/inter.css', '@font-face { font-family: "Inter"; src: url(a.woff2); }'));
     const t = await stylelint.lint({ files: [path.join(real, 'design/style/tokens.css')], configFile: path.join(real, 'stylelint.config.cjs') });
     put(real, 'design/style/a.inline.css', '.a { color: #fff; }\n');

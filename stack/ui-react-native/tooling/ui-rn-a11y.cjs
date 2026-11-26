@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ui-rn-a11y.cjs — the accessibility gate of the React Native layer through react-native-web: axe-core on the states of
 // the elements of a run and on the listed screens of the application's react-native-web build, and a keyboard walk of
-// each. The specification of record is the fact set UI-RNA-1..31; where this file and that contract differ, the contract
+// each. The specification of record is the UI-RNA facts; where this file and that contract differ, the contract
 // wins. The implementation is shared with stack/ui-web and lives in stack/ui (ui-a11y-core.cjs, where the commands, the
 // exit codes and the profile are described); this file passes the React Native profile: its config, the attribute
 // `data-testid` (the form a testID takes in react-native-web, UI-RN-19) that tags a root element, the two body

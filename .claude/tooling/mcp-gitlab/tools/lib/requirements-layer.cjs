@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/requirements-layer.cjs — the checks over an Issue's requirement field that read the requirements layer
  * at the project's default branch (agent-core Task #974, child of Issue #973). The Issue-side counterpart of

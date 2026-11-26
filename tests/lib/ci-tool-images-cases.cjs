@@ -109,7 +109,7 @@ function layerImages(layer, variable) {
 }
 const web = layerImages('ui-web', 'UI_WEB_IMAGE');
 const rn = layerImages('ui-react-native', 'UI_RN_IMAGE');
-for (const [what, set, variable, count] of [['TOOL-IMG-3 the web layer', web, '$UI_WEB_IMAGE', 5], ['TOOL-IMG-4 the React Native layer', rn, '$UI_RN_IMAGE', 4]]) {
+for (const [what, set, variable, count] of [['TOOL-IMG-3 the web layer', web, '$UI_WEB_IMAGE', 6], ['TOOL-IMG-4 the React Native layer', rn, '$UI_RN_IMAGE', 5]]) {
   check(`${what}: the hidden defaults jobs name an image (${count} fragments)`, set.images.length === count, set.images.length);
   for (const [where, image] of set.images) eq(`${what}: ${where} runs on ${variable}`, variable, image);
   eq(`${what}: every fragment sets the default of the variable`, count, set.defaults.length);

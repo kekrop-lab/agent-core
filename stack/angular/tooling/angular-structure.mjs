@@ -1,13 +1,15 @@
-// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51, UI-ANG-54 to UI-ANG-56): checks the source directory
-// of a project against structure.md, the styles of a palette component against invariants.md#styles-and-behaviour and
-// the inline-disable ban of invariants.md#linter that the ESLint config cannot check (UI-ANG-33).
+// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51, UI-ANG-54 to UI-ANG-56, UI-ANG-61 to UI-ANG-64): checks
+// the source directory of a project against structure.md, the styles of a palette component and the styles and templates
+// of the feature components against invariants.md#styles-and-behaviour, and the inline-disable ban of invariants.md#linter that
+// the ESLint config cannot check (UI-ANG-33).
 //
 //   node angular-structure.mjs <src-dir>
 //
 // One finding per stdout line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then a summary line.
 // Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error (message on stderr, nothing on stdout).
 // The repository root is the current directory: the element specs and their `styles` pointers are repo-root-relative.
-// It reads files and writes nothing. It checks no literal user-visible text: that stays with `ui-locale-check`.
+// It reads files and writes nothing. It checks no literal user-visible text beyond the elements and the text a feature
+// template may not carry (screen-template): the rest stays with `ui-locale-check`.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix, relative, resolve } from 'node:path';
 
@@ -20,6 +22,7 @@ const DECL_RE = /\bimplements[ \t]+(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@\S+/g;
 const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/;
 const LINKAGE_CONFIG = '.claude/ui-linkage.json';
 const DEFAULT_PALETTE = 'design/palette';
+const DEFAULT_SCREENS = 'design/style/screens';
 
 // A `/` starts a regular expression where an expression may begin: at the start of the file, after an operator or an
 // opening bracket, a comma, a colon, a semicolon or a brace, and after a keyword such as `return`. After an identifier,
@@ -356,15 +359,17 @@ function normalizeRel(value) {
   return n;
 }
 
-// The element spec directory (UI-ANG-57): the `palette` key of the linkage config, `design/palette` when the file or
-// the key is absent. A file that cannot be parsed, or a key that is present and not a non-empty string, is a config
-// error, never a fallback.
-function paletteDir(repoRoot) {
+// The directories of the linkage config: the element spec directory (UI-ANG-57), the `palette` key, `design/palette`
+// when the file or the key is absent, and the screen stylesheet directory (UI-ANG-63), the `screenStyles` key,
+// `design/style/screens` when absent. A file that cannot be parsed, or a key that is present and not a non-empty
+// string, is a config error, never a fallback.
+function linkageDirs(repoRoot) {
+  const dirs = { palette: DEFAULT_PALETTE, screens: DEFAULT_SCREENS };
   let text;
   try {
     text = readFileSync(`${repoRoot}/${LINKAGE_CONFIG}`, 'utf8');
   } catch (e) {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return DEFAULT_PALETTE;
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return dirs;
     throw new ConfigError(`${LINKAGE_CONFIG} cannot be read: ${e.message}`);
   }
   let cfg;
@@ -376,12 +381,192 @@ function paletteDir(repoRoot) {
   if (cfg === null || typeof cfg !== 'object' || Array.isArray(cfg)) {
     throw new ConfigError(`${LINKAGE_CONFIG} must be a JSON object`);
   }
-  if (!('palette' in cfg)) return DEFAULT_PALETTE;
-  if (typeof cfg.palette !== 'string' || cfg.palette.trim() === '') {
-    throw new ConfigError(`${LINKAGE_CONFIG}: key "palette" must be a non-empty string`);
+  for (const [key, field] of [['palette', 'palette'], ['screenStyles', 'screens']]) {
+    if (!(key in cfg)) continue;
+    if (typeof cfg[key] !== 'string' || cfg[key].trim() === '') {
+      throw new ConfigError(`${LINKAGE_CONFIG}: key "${key}" must be a non-empty string`);
+    }
+    // a palette directory outside the repository is not read: every spec is then reported as unreadable
+    const norm = normalizeRel(cfg[key]);
+    // a screens directory outside the repository is an invalid key, like the one of the linkage check
+    if (norm === null && field === 'screens') {
+      throw new ConfigError(`${LINKAGE_CONFIG}: key "${key}" must be a directory below the repository root`);
+    }
+    dirs[field] = norm ?? cfg[key];
   }
-  // a palette directory outside the repository is not read: every spec is then reported as unreadable
-  return normalizeRel(cfg.palette) ?? cfg.palette;
+  return dirs;
+}
+
+// ---- screen-template (UI-ANG-61, UI-ANG-62) --------------------------------------------------------------------------
+const CONTAINERS = new Set([
+  'div', 'section', 'main', 'nav', 'header', 'footer', 'aside', 'article', 'ul', 'ol', 'li', 'ng-container', 'ng-template',
+]);
+// An attribute that carries visible text; on a component it is an input and allowed (UI-ANG-62).
+const TEXT_ATTRIBUTES = new Set(['title', 'placeholder', 'alt', 'aria-label', 'label']);
+// The names of Angular control flow; an `@` followed by anything else is text.
+const BLOCK_RE = /@(?:else\s+if|else|if|for|empty|switch|case|default|defer|placeholder|loading|error|let)(?![\w$-])/y;
+// A selector that is one element name with a hyphen: the only kind that can stand for a tag. `button[ds-x]` or `[dsX]`
+// match an existing tag or an attribute, so allowing them would allow `<button>` itself.
+const ELEMENT_SELECTOR = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/i;
+
+// Offset just after the bracket that closes the one at `from` (`(` or `{`), skipping quoted strings; the text length
+// when it never closes.
+function skipBalanced(text, from) {
+  const open = text[from];
+  const close = open === '(' ? ')' : '}';
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const e = text.indexOf(c, i + 1);
+      if (e === -1) return text.length;
+      i = e;
+    } else if (c === open) depth++;
+    else if (c === close && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+const snippet = (text) => {
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t.length > 30 ? `${t.slice(0, 30)}...` : t;
+};
+
+// Walks one template and calls `found(offset, message)` for every place the rule reports. `tags` is the set of
+// component selectors a template may use besides the containers and `router-outlet`.
+function lintTemplate(text, tags, found) {
+  const n = text.length;
+  let depth = 0; // open control-flow blocks, so a `}` closing one is no text
+  const isBlockAt = (k) => {
+    BLOCK_RE.lastIndex = k;
+    return BLOCK_RE.test(text);
+  };
+  let i = 0;
+  while (i < n) {
+    const c = text[i];
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === '<') {
+      if (text.startsWith('<!--', i)) {
+        const e = text.indexOf('-->', i + 4);
+        i = e === -1 ? n : e + 3;
+        continue;
+      }
+      const nameAt = /^<([A-Za-z][\w:.-]*)/.exec(text.slice(i, i + 100));
+      if (nameAt) {
+        const name = nameAt[1];
+        const container = CONTAINERS.has(name.toLowerCase());
+        let j = i + nameAt[0].length;
+        // the attributes: a quoted value may hold `>`
+        for (;;) {
+          while (j < n && /\s/.test(text[j])) j++;
+          if (j >= n) break;
+          if (text[j] === '>') {
+            j++;
+            break;
+          }
+          if (text[j] === '/') {
+            j++;
+            continue;
+          }
+          const attr = /[^\s=>/'"]+/y;
+          attr.lastIndex = j;
+          const am = attr.exec(text);
+          const attrAt = j;
+          if (am === null) {
+            j++;
+            continue;
+          }
+          j += am[0].length;
+          let k = j;
+          while (k < n && /\s/.test(text[k])) k++;
+          if (text[k] === '=') {
+            k++;
+            while (k < n && /\s/.test(text[k])) k++;
+            if (text[k] === '"' || text[k] === "'") {
+              const e = text.indexOf(text[k], k + 1);
+              j = e === -1 ? n : e + 1;
+            } else {
+              const v = /[^\s>]+/y;
+              v.lastIndex = k;
+              const vm = v.exec(text);
+              j = vm === null ? k : k + vm[0].length;
+            }
+          }
+          // `[title]="x"` and `[attr.aria-label]="x"` write the same text through a binding
+          const bare = am[0].replace(/^\[(?:attr\.)?/, '').replace(/\]$/, '').toLowerCase();
+          if (container && TEXT_ATTRIBUTES.has(bare)) found(attrAt, `attribute ${am[0]} on <${name}> holds visible text`);
+        }
+        if (!container && name !== 'router-outlet' && !tags.has(name)) {
+          // a <style> element is the finding of feature-styles already; one place, one finding
+          if (name.toLowerCase() !== 'style') found(i, `element <${name}> is not allowed in a feature template`);
+          // the content of a script or a style element is code, not text
+          if (/^(?:script|style)$/i.test(name)) {
+            const e = text.toLowerCase().indexOf(`</${name.toLowerCase()}`, j);
+            j = e === -1 ? n : e;
+          }
+        }
+        i = j;
+        continue;
+      }
+      if (text[i + 1] === '/' || text[i + 1] === '!' || text[i + 1] === '?') {
+        const e = text.indexOf('>', i);
+        i = e === -1 ? n : e + 1;
+        continue;
+      }
+    }
+    if (c === '{' && text[i + 1] === '{') {
+      const e = text.indexOf('}}', i + 2);
+      const end = e === -1 ? n : e + 2;
+      found(i, `interpolation ${snippet(text.slice(i, end))} in a text position`);
+      i = end;
+      continue;
+    }
+    if (c === '@' && isBlockAt(i)) {
+      // the header of a block: `@if (cond) {`, `@else {`, `@case (x) {`; `@let x = expr;` ends at its semicolon
+      let k = BLOCK_RE.lastIndex;
+      if (/^@let/.test(text.slice(i, i + 4))) {
+        while (k < n && text[k] !== ';') {
+          if (text[k] === '"' || text[k] === "'" || text[k] === '`') {
+            const e = text.indexOf(text[k], k + 1);
+            k = e === -1 ? n : e;
+          }
+          k++;
+        }
+        i = Math.min(k + 1, n);
+        continue;
+      }
+      while (k < n && /\s/.test(text[k])) k++;
+      if (text[k] === '(') k = skipBalanced(text, k);
+      while (k < n && /\s/.test(text[k])) k++;
+      if (text[k] === '{') {
+        depth++;
+        k++;
+      }
+      i = k;
+      continue;
+    }
+    if (c === '}' && depth > 0) {
+      depth--;
+      i++;
+      continue;
+    }
+    // a text node: up to the next tag, interpolation, block or closing brace of a block
+    let j = i + 1;
+    while (
+      j < n &&
+      text[j] !== '<' &&
+      !(text[j] === '{' && text[j + 1] === '{') &&
+      !(text[j] === '@' && isBlockAt(j)) &&
+      !(text[j] === '}' && depth > 0)
+    ) {
+      j++;
+    }
+    found(i, `text "${snippet(text.slice(i, j))}" in a feature template`);
+    i = j;
+  }
 }
 
 function isFileAt(path) {
@@ -573,12 +758,41 @@ function check(root) {
       }
     }
   }
+  // The repository root is the current directory, like the linkage check; `styleUrl` is relative to the component file
+  // and the linkage config names directories relative to the repository root.
+  const repoRoot = process.cwd();
+  const { palette, screens } = linkageDirs(repoRoot);
+  const repoPathOf = (rel, url) => {
+    const dirFromRepo = relative(repoRoot, resolve(root, dirOf(rel))).replace(/\\/g, '/') || '.';
+    return posix.normalize(posix.join(dirFromRepo, url));
+  };
+  const underScreens = (p) => STYLE_EXT.test(p) && (screens === '.' ? !p.startsWith('../') : p.startsWith(`${screens}/`));
   for (const rel of components) {
     if (!rel.startsWith('features/')) continue;
     const s = scanFile(rel);
+    const page = /^features\/[^/]+\/pages\//.test(rel);
     for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
+      const links = [];
       for (const p of styleProperties(s, m.index)) {
-        add(rel, lineAt(s.starts, p), 'feature-styles', 'styles in the component metadata');
+        if (/^['"]?styles\b/.test(s.blank.slice(p, p + 10))) add(rel, lineAt(s.starts, p), 'feature-styles', 'styles in the component metadata');
+        else links.push(p);
+      }
+      // A page may link exactly one stylesheet, its screen stylesheet (UI-ANG-63): one literal in all of its
+      // `styleUrl` and `styleUrls` properties together, under the screens directory. Anything the script cannot read
+      // statically is not the exception.
+      let screenLink = false;
+      if (page && links.length > 0) {
+        const urls = [];
+        let readable = true;
+        for (const p of links) {
+          const r = styleUrlValues(s.blank, p, /^['"]?styleUrls/.test(s.blank.slice(p, p + 12)));
+          if (r.problems.length > 0) readable = false;
+          urls.push(...r.values);
+        }
+        screenLink = readable && urls.length === 1 && underScreens(repoPathOf(rel, urls[0]));
+      }
+      if (!screenLink) {
+        for (const p of links) add(rel, lineAt(s.starts, p), 'feature-styles', 'styles in the component metadata');
       }
     }
     for (const m of s.blank.matchAll(/<style(?=[\s>/]|$)/gi)) {
@@ -586,11 +800,66 @@ function check(root) {
     }
   }
 
-  // palette-styles (UI-ANG-54 to UI-ANG-60). The repository root is the current directory, like the linkage check.
-  // The problems of one place are collected and printed as ONE line (UI-ANG-58): `order` is the fact of the problem
-  // (54, 55, 56, 59 as 1 to 4) and its position in the list of the fact, `n` the order of discovery.
-  const repoRoot = process.cwd();
-  const palette = paletteDir(repoRoot);
+  // screen-template (UI-ANG-61, UI-ANG-62): the template of every feature component. The tags a template may use
+  // besides the containers are the selectors of the components under `ui/` (the palette layer, the folder the
+  // `palette` rule and the boundaries config call the `ui` layer) and under `features/`. Only a selector that is one
+  // hyphenated element name counts as a tag.
+  const selectorsOf = (prefix) => {
+    const set = new Set();
+    for (const rel of components) {
+      if (!rel.startsWith(prefix)) continue;
+      const s = scanFile(rel);
+      for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
+        for (const p of styleProperties(s, m.index, 'selector')) {
+          const at = valueStart(s.blank, p);
+          const lit = at === -1 ? { value: null } : literalAt(s.blank, at);
+          for (const part of (lit.value ?? '').split(',')) if (ELEMENT_SELECTOR.test(part.trim())) set.add(part.trim());
+        }
+      }
+    }
+    return set;
+  };
+  const tags = new Set([...selectorsOf('ui/'), ...selectorsOf('features/')]);
+  const templateFindings = new Map(); // `<file>\0<line>` -> messages: one line, one finding
+  const templateFound = (file, line, message) => {
+    const key = `${file}\0${line}`;
+    if (!templateFindings.has(key)) templateFindings.set(key, { file, line, list: [] });
+    const { list } = templateFindings.get(key);
+    if (!list.includes(message)) list.push(message);
+  };
+  for (const rel of components) {
+    if (!rel.startsWith('features/')) continue;
+    const s = scanFile(rel);
+    for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
+      for (const p of styleProperties(s, m.index, 'template|templateUrl')) {
+        const inline = /^['"]?template(?![\w$])/.test(s.blank.slice(p, p + 12));
+        const at = valueStart(s.blank, p);
+        const lit = at === -1 ? { value: null } : literalAt(s.blank, at);
+        if (!inline) {
+          // a template file that is not in the tree is not read (the Angular build reports it); one that cannot be
+          // named statically is a finding, like a non-literal inline template
+          if (lit.value === null) templateFound(rel, lineAt(s.starts, p), 'templateUrl is not a string literal, so it cannot be read');
+          const html = lit.value === null ? null : posix.normalize(posix.join(dirOf(rel), lit.value));
+          if (html !== null && fileSet.has(html)) {
+            const text = read(html);
+            const starts = lineStarts(text);
+            lintTemplate(text, tags, (offset, message) => templateFound(html, lineAt(starts, offset), message));
+          }
+        } else if (lit.value === null && lit.body === undefined) {
+          templateFound(rel, lineAt(s.starts, p), 'template is not a string literal, so it cannot be read');
+        } else {
+          // an escape is blanked to two characters of the same length: its newline stays, the offsets stay
+          const body = (lit.value ?? lit.body).replace(/\\([\s\S])/g, (e, ch) => (ch === '\n' ? ' \n' : ` ${/['"`]/.test(ch) ? ch : ' '}`));
+          lintTemplate(body, tags, (offset, message) => templateFound(rel, lineAt(s.starts, at + 1 + offset), message));
+        }
+      }
+    }
+  }
+  for (const { file, line, list } of templateFindings.values()) add(file, line, 'screen-template', list.join(' | '));
+
+  // palette-styles (UI-ANG-54 to UI-ANG-60). The problems of one place are collected and printed as ONE line (UI-ANG-58):
+  // `order` is the fact of the problem (54, 55, 56, 59 as 1 to 4) and its position in the list of the fact, `n` the order of
+  // discovery.
   const places = new Map();
   let seq = 0;
   const problem = (rel, line, order, message) => {

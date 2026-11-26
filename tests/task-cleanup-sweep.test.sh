@@ -4,6 +4,8 @@
 #   TLS-21 — a worktree folder git left on disk is deleted only inside .claude/worktrees/ and never through a link
 #   TLS-23 — task-cleanup.sh --sweep removes what is merged, lists the rest with the reason, goes on past a failing item
 #   TLS-24 — task-cleanup.sh --sweep fails closed on a failed fetch or an unreadable worktree list, and treats a registered worktree, a link and a plain file as protected
+#   TLS-31 — task-cleanup.sh --sweep lists a failing item and goes on, prints removed and left, exits 2 with the STOP rule line when anything is left (full fixture, failing-item case)
+#   TLS-30 — every exit-2 STOP of task-cleanup.sh ends with one rule line (expect_rc checks it on every exit-2 case)
 # ---------------------------------------------------------------------------
 # Oracle for the removing `--sweep` mode of tooling/task-cleanup.sh (Task
 # #1126, Issue #1124). Every case runs the REAL script against a throwaway
@@ -134,7 +136,19 @@ run() {
   REMOVED=$(printf '%s\n' "$OUT" | sed -n '/^Removed:/,/^Left (/p')
   LEFT=$(printf '%s\n' "$OUT" | sed -n '/^Left (/,$p')
 }
-expect_rc() { [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"; }
+# TLS-30: every exit-2 STOP ends with the one rule line.
+expect_stop_tail() {
+  last=$(printf '%s
+' "$OUT" | tail -n 1)
+  case "$last" in
+    "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.") ;;
+    *) fail "$1: exit-2 output does not end with the STOP rule line (TLS-30); last line: $last" ;;
+  esac
+}
+expect_rc() {
+  [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"
+  if [ "$RC" = 2 ]; then expect_stop_tail "$2"; fi
+}
 removed_has() { case "$REMOVED" in *"$1"*) ;; *) fail "$2: the removed list lacks '$1': $OUT" ;; esac; }
 removed_lacks() { case "$REMOVED" in *"$1"*) fail "$2: the removed list wrongly has '$1': $OUT" ;; esac; }
 # left_reason <entry-needle> <reason> <case> — the line naming the entry carries the reason.

@@ -25,8 +25,13 @@ const FRAGMENTS = {
   'ui-web-icons': 'ui-web-icons',
   'ui-web-screenshots': 'ui-web-screenshots',
   'ui-web-a11y': 'ui-web-a11y',
+  'ui-web-format': 'ui-web-format',
 };
-const FILTERED = Object.keys(FRAGMENTS);
+// The five heavy jobs (UI-WEB-67) are FILTERED; the format job (UI-FMT-6) has the same shape and is held to it (SHAPED), but is
+// kept out of the five-job matrix below, which is the contract of UI-WEB-67, and has its own cases after it.
+const FORMAT = 'ui-web-format';
+const FILTERED = Object.keys(FRAGMENTS).filter((n) => n !== FORMAT);
+const SHAPED = [...FILTERED, FORMAT];
 // The two that had a merge-request-only rule before and gain a default-branch push rule.
 const MR_AND_PUSH = ['ui-web-screenshots', 'ui-web-a11y'];
 // The three that had no rules at all: they run wherever a pipeline is created, as before.
@@ -64,7 +69,7 @@ const setOf = (pipeline, hooks = {}) => FILTERED.filter((n) => included(n, pipel
 
 // ---- CI-FP-1, CI-FP-2, CI-FP-3, UI-WEB-67: the shape of every filtered job -----------------------------------------------
 const MACHINERY = ['.gitlab-ci.yml', '.claude/stack/ui-web/**/*', '.claude/stack/ui/**/*', '.claude/ui-web.json', '.claude/ui-affected.json', '.claude/ui-linkage.json'];
-for (const name of FILTERED) {
+for (const name of SHAPED) {
   const job = jobOf(name);
   const mrRule = job.rules[0];
   eq(`CI-FP-1 UI-WEB-67 ${name}: the first rule is the merge-request-event rule`, '$CI_PIPELINE_SOURCE == "merge_request_event"', mrRule.if);
@@ -158,6 +163,11 @@ const MATRIX = [
 ];
 // UI-WEB-79: the class-ownership check runs in the stylelint job, so a changed sample, element spec or element stylesheet must put that job in.
 for (const f of ['design/samples/btn-default.html', 'design/palette/DS-BTN.json', 'design/style/elements/btn.css', 'src/app/btn/btn.component.css']) eq(`UI-WEB-79 a merge request that changes ${f} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([f])));
+// UI-WEB-107: a merge request that changes only a screen stylesheet gets the stylelint job, also when the style layer moved.
+eq('UI-WEB-107 a merge request that changes a screen stylesheet is in ui-web-stylelint', true, included('ui-web-stylelint', mr(['design/style/screens/home.css'])));
+eq('UI-WEB-107 the default screen directory still starts the job once the hook moves the style layer', true, included('ui-web-stylelint', mr(['design/style/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } }));
+eq('UI-WEB-107 the screen directory of the hook starts the job', true, included('ui-web-stylelint', mr(['app/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*', UI_WEB_SCREENS_INPUT: 'app/screens/**/*' } }));
+eq('UI-WEB-107 the default screen directory no longer starts the job once the hook moves it away from the style layer', false, included('ui-web-stylelint', mr(['design/style/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*', UI_WEB_SCREENS_INPUT: 'app/screens/**/*' } }));
 for (const [file, expected] of MATRIX) eq(`CI-FP-1 CI-FP-2 UI-WEB-67 a merge request that changes ${file} is in: ${expected || 'none'}`, expected, setOf(mr([file])));
 eq('CI-FP-1 a merge request that changes a documentation file and one input is in the jobs of the input', ONLY('ui-web-tokens', 'ui-web-screenshots', 'ui-web-a11y'), setOf(mr(['docs/requirements/REQ-1.md', 'design/tokens/color.json'])));
 
@@ -212,8 +222,8 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
 {
   const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
   const defaults = {};
-  for (const name of FILTERED) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_WEB_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
-  eq('CI-FP-4 the fragments define exactly the seven variables of the layout-dependent part', 'UI_WEB_BASELINES_INPUT UI_WEB_COMPONENTS_INPUT UI_WEB_PALETTE_INPUT UI_WEB_SAMPLES_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  for (const name of SHAPED) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_WEB_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
+  eq('CI-FP-4 the fragments define exactly the nine variables of the layout-dependent part', 'UI_WEB_BASELINES_INPUT UI_WEB_COMPONENTS_INPUT UI_WEB_FORMAT_INPUT UI_WEB_PALETTE_INPUT UI_WEB_SAMPLES_INPUT UI_WEB_SCREENS_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
   for (const [k, v] of Object.entries(defaults)) {
     // UI_WEB_SOURCE_INPUT is documented by its file kinds; every other default is written out in the table.
     if (k === 'UI_WEB_SOURCE_INPUT') {
@@ -226,7 +236,35 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
   }
   check('CI-FP-4 the README says where to override: the project hook of the job', /project` hook|`\.<job>-project` hook/.test(readme) && readme.includes('.ui-web-icons-project:\n    variables:'));
   check('CI-FP-4 CI-FP-7 the README states the price of a wrong list', /the default-branch pipeline turns red right after the merge/.test(readme));
-  for (const name of FILTERED) check(`CI-FP-4 the README names ${name} in the fast path section`, readme.split('## The merge request fast path')[1].split('\n## ')[0].includes(`\`${name}\``));
+  for (const name of SHAPED) check(`CI-FP-4 the README names ${name} in the fast path section`, readme.split('## The merge request fast path')[1].split('\n## ')[0].includes(`\`${name}\``));
+}
+
+// ---- UI-FMT-6: the format job: a merge request holds it only when an input changed, every other pipeline runs it ----------------------
+{
+  const inFmt = (pipeline, hook) => included(FORMAT, pipeline, hook);
+  eq('UI-FMT-6 CI-FP-3 the format job has two rules: the filtered merge request and everything else', 2, jobOf(FORMAT).rules.length);
+  eq('UI-FMT-6 CI-FP-3 the second rule is every pipeline source but the merge request, with no filter', '$CI_PIPELINE_SOURCE != "merge_request_event"', jobOf(FORMAT).rules[1].if);
+  const IN = [
+    '.gitlab-ci.yml', '.claude/ui-web.json', '.claude/ui-affected.json', '.claude/ui-linkage.json',
+    '.claude/stack/ui-web/ci/ui-web-format.yml', '.claude/stack/ui-web/README.md', '.claude/stack/ui/tooling/prettier.config.cjs',
+    'prettier.config.cjs', 'prettier.config.mjs', '.prettierrc', '.prettierrc.json', '.prettierignore',
+    'package.json', 'apps/shop/package.json', 'src/app/button.component.ts', 'src/app/button.component.html', 'src/app/button.component.css',
+    'src/main.ts', 'design/style/button.css', 'design/style/tokens.css',
+  ];
+  const OUT = [...DOCS_ONLY, 'docs/requirements/REQ-LOGIN-1.md', 'design/tokens/color.json', 'design/screenshots/DS-BTN/default.png', 'design/palette/DS-BTN.json', 'design/samples/btn-default.html', '.npmrc', 'pnpm-lock.yaml', 'libs/ui/button.css', '.storybook/preview.ts'];
+  for (const f of IN) eq(`UI-FMT-6 CI-FP-1 CI-FP-2 a merge request that changes ${f} is in ui-web-format`, true, inFmt(mr([f])));
+  for (const f of OUT) eq(`UI-FMT-6 CI-FP-1 a merge request that changes only ${f} is not in ui-web-format`, false, inFmt(mr([f])));
+  eq('UI-FMT-6 CI-FP-1 a merge request that changes no file is not in ui-web-format', false, inFmt(mr([])));
+  eq('UI-FMT-6 CI-FP-3 a push to the default branch that changes only docs runs ui-web-format', true, inFmt(push('main', DOCS_ONLY)));
+  eq('UI-FMT-6 CI-FP-3 a push to a release branch runs ui-web-format', true, inFmt(RELEASE_BRANCH));
+  eq('UI-FMT-6 CI-FP-3 a release tag pipeline runs ui-web-format', true, inFmt(tagPush('v2.33.0')));
+  eq('UI-FMT-6 CI-FP-3 a push to a task branch with no merge request runs ui-web-format', true, inFmt(push('task/12-x', ['docs/a.md'])));
+  eq('UI-FMT-6 CI-FP-3 a scheduled pipeline runs ui-web-format', true, inFmt(other('schedule')));
+  // CI-FP-4: the source glob and the style glob are the layout-dependent part, set in the hook of the job.
+  const hook = { variables: { UI_WEB_FORMAT_INPUT: '{web,projects}/**/*', UI_WEB_STYLE_INPUT: 'assets/css/**/*' } };
+  eq('UI-FMT-6 CI-FP-4 the source glob of the hook starts the job, the default source directory no longer does', true, inFmt(mr(['projects/app/a.ts']), hook) && !inFmt(mr(['src/a.ts']), hook));
+  eq('UI-FMT-6 CI-FP-4 the style glob of the hook starts the job, the default style directory no longer does', true, inFmt(mr(['assets/css/a.css']), hook) && !inFmt(mr(['design/style/a.css']), hook));
+  eq('UI-FMT-6 CI-FP-4 an override never removes the machinery: the fragment still starts the job', true, inFmt(mr(['.claude/stack/ui-web/ci/ui-web-format.yml']), hook));
 }
 
 // ---- CI-FP-5: the light guard jobs stay unconditional -----------------------------------------------------------------------------

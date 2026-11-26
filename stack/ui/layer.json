@@ -6,6 +6,16 @@
     ".claude/ui-design.json",
     ".claude/ui-translator.json"
   ],
+  "localChecks": [
+    {
+      "name": "ui-linkage-check",
+      "command": "node .claude/stack/ui/tooling/ui-linkage.cjs check"
+    },
+    {
+      "name": "ui-locale-check",
+      "command": "node .claude/stack/ui/tooling/ui-locale.cjs check"
+    }
+  ],
   "roles": [
     {
       "name": "designer",

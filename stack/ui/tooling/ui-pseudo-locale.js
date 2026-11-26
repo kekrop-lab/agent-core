@@ -6,8 +6,8 @@
 //
 // It makes every visible string about 40% longer and puts a diacritic on every ASCII letter, so a
 // layout that survives it survives a long language, without a translation of the mockup and without
-// translation keys. The specification of record is the layer's pseudo-locale contract (the facts
-// UI-PSL-1..8); where this file and that contract differ, the contract wins.
+// translation keys. The specification of record is the layer's pseudo-locale contract (
+// the UI-PSL facts); where this file and that contract differ, the contract wins.
 //
 //   pseudoLocale.enable() / .disable() / .toggle()   change the state (a repeat call changes nothing)
 //   pseudoLocale.isEnabled()                          boolean

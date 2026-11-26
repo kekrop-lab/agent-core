@@ -25,6 +25,7 @@
 # Docs facts checked here (docs/ui/designer.md):
 #   UI-DSG-5 — the hook reads `styleLayer`/`designDir` from .claude/ui-design.json and the palette directory
 #              from .claude/ui-linkage.json; an invalid configuration refuses every write
+#   UI-DSG-40 — the screen stylesheet directory (`screenStyles`) is writable with no style layer entry covering it
 #   UI-DSG-6 — a write is allowed only inside the style layer, the design directory or the palette directory
 #   UI-DSG-7 — every other write is refused with a message naming the path and the allowed set; a tool or
 #              payload outside the file-writing set is not judged
@@ -128,6 +129,17 @@ function denies(label, res, ...fragments) {
   denies('UI-DSG-5 a component path stays refused with the palette configured', write(r, path.join(r, 'src', 'DS-A.ts')), 'ds/palette');
 }
 {
+  // UI-DSG-40: the screen stylesheet directory is writable with no styleLayer entry covering it, by default
+  // (inside the design directory), when the design directory is moved, and when screenStyles is configured.
+  const r = root({ '.claude/ui-design.json': JSON.stringify({ designDir: 'mockups' }) });
+  allows('UI-DSG-40 UI-DSG-5 the default screenStyles directory is writable although designDir moved and no styleLayer covers it', write(r, 'design/style/screens/home.css'));
+  denies('UI-DSG-6 a sibling of the default screenStyles directory stays refused', write(r, 'design/style/screens-extra/x.css'), 'design/style/screens');
+  const r2 = root({ '.claude/ui-linkage.json': JSON.stringify({ screenStyles: 'ui/layout' }) });
+  allows('UI-DSG-40 a configured screenStyles directory is writable', write(r2, 'ui/layout/home.css'));
+  denies('UI-DSG-40 the default screenStyles directory is replaced by the configured one', write(r2, 'src/home.css'), 'ui/layout');
+  denies('UI-DSG-6 the refusal names the screen stylesheet directory', write(r2, 'src/x.ts'), 'screen stylesheet directory');
+}
+{
   // A palette outside the design directory stays writable; the design directory is still the default.
   const r = root({ '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/palette' }) });
   allows('UI-DSG-5 a palette outside the design directory is writable', write(r, 'ds/palette/DS-A.json'));
@@ -192,6 +204,9 @@ const badConfigs = [
   ['ui-linkage.json not JSON', { '.claude/ui-linkage.json': '{ nope' }, 'ui-linkage.json'],
   ['ui-linkage.json not an object', { '.claude/ui-linkage.json': '"x"' }, 'ui-linkage.json'],
   ['palette not a string', { '.claude/ui-linkage.json': '{"palette": 1}' }, 'palette'],
+  ['UI-DSG-40 screenStyles not a string', { '.claude/ui-linkage.json': '{"screenStyles": 1}' }, 'screenStyles'],
+  ['UI-DSG-40 screenStyles is the repository root', { '.claude/ui-linkage.json': '{"screenStyles": "."}' }, 'screenStyles'],
+  ['UI-DSG-40 screenStyles leaves the repository', { '.claude/ui-linkage.json': '{"screenStyles": "../s"}' }, 'screenStyles'],
   ['palette leaves the repository', { '.claude/ui-linkage.json': '{"palette": "../p"}' }, 'palette'],
 ];
 for (const [label, files, fragment] of badConfigs) {

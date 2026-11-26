@@ -21,14 +21,14 @@ Before the new window opens, any dispatch window still open on the report is aut
 
 ### MCP-STAT-4 — `handoff_signal` is an execution role's one tracker act per dispatch and adds exactly one signal label to its own Task
 - **kind:** req
-- **depends:** MCP-STAT-16
+- **depends:** MCP-STAT-16, TOOL-MCPENF-2
 
-`kind: "done"` (the default) adds `handoff::done`; `kind: "question"` adds `handoff::question` to escalate an ambiguity. Never both in one call. The one exception is the Task-less release-step mode (MCP-STAT-16), where the role makes no tracker call at all.
+`kind: "done"` (the default) adds `handoff::done`; `kind: "question"` adds `handoff::question` to escalate an ambiguity. Never both in one call. Two cases do not call it. In the Task-less release-step mode (MCP-STAT-16) the role makes no tracker call at all. The Runner is a helper inside another Task with no stage of its own: it has no `handoff_signal`, returns its result or its question in its final message, and the Architect transitions and parks (its matrix entry is reads only, TOOL-MCPENF-2).
 
 ### MCP-STAT-16 — A Tech-Writer dispatched for a release-plan step with no Task iid makes no tracker call and ends the dispatch with its final chat message
 - **kind:** req
 
-The mode applies when the Tech-Writer is dispatched for a `release_plan` step that carries no Task iid (today only the `release-notes` step). There is no own Task to signal on, so the role calls neither `handoff_signal` nor any other tracker tool. Its final chat message is the act that ends the dispatch: the result when the work is done, or the question when it hits an ambiguity. Every other Tech-Writer dispatch, and every other role's, is unchanged and still ends with `handoff_signal` on its own Task.
+The mode applies when the Tech-Writer is dispatched for a `release_plan` step that carries no Task iid (today only the `release-notes` step). There is no own Task to signal on, so the role calls neither `handoff_signal` nor any other tracker tool. Its final chat message is the act that ends the dispatch: the result when the work is done, or the question when it hits an ambiguity. Every other Tech-Writer dispatch, and every other role's except the Runner's, is unchanged and still ends with `handoff_signal` on its own Task.
 
 ### MCP-STAT-5 — `handoff_accept` removes the handoff label and advances the status in one request, under the same round-declaration gate
 - **kind:** req

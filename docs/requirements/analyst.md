@@ -26,11 +26,11 @@ The `tools:` line of the Analyst's agent file names exactly one `mcp__mcp-gitlab
 The identity table of the project's `project_params.md` carries a row whose folded label is `analyst`, and the project config `roles` carries the key `analyst` with `username`, `patFile` and `email`. `provision-identities` creates the user, the membership and the token of that row, and the server launched for `MCP_GITLAB_ROLE=analyst` reads `analyst.pat`.
 A project that selects the layer and has no such row fails the provisioning check by naming the role.
 
-### REQ-ANL-5 — The Analyst's skill stamps the banner `[Claude Log | Analyst]`
+### REQ-ANL-5 — The Analyst stamps the banner `[Claude Log | Analyst]` through the manifesto's Silent Mode rule
 - **kind:** req
 - **depends:** MCP-LROLE-17, REQ-ANL-2
 
-The banner name of the role `analyst` is `Analyst`, so the skill stamps exactly `[Claude Log | Analyst]` once on receiving a task.
+The banner name of the role `analyst` is `Analyst`, so the role stamps exactly `[Claude Log | Analyst]` once on receiving a task, as the manifesto's Silent Mode rule requires of every role. Its skill carries no banner line of its own.
 
 ### REQ-ANL-6 — The role contract section of the Analyst's agent definition equals the body of its skill
 - **kind:** req

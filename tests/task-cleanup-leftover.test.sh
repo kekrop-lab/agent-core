@@ -19,6 +19,7 @@
 # Docs facts (docs/tooling) checked here:
 #   TLS-16 - task-cleanup.sh removes a merged Task's worktrees and branches once, at close
 #   TLS-21 - task-cleanup.sh deletes a worktree folder that git left on disk, only inside .claude/worktrees/ and never through a link
+#   TLS-30 - every exit-2 STOP of task-cleanup.sh ends with one rule line
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -108,7 +109,19 @@ run() {
   mode=$1; shift
   OUT=$(cd "$MAIN" && SHIM_MODE=$mode PATH="$SHIM:$PATH" sh "$SCRIPT" "$@" 2>&1) && RC=0 || RC=$?
 }
-expect_rc() { [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"; }
+# TLS-30: every exit-2 STOP ends with the one rule line.
+expect_stop_tail() {
+  last=$(printf '%s
+' "$OUT" | tail -n 1)
+  case "$last" in
+    "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.") ;;
+    *) fail "$1: exit-2 output does not end with the STOP rule line (TLS-30); last line: $last" ;;
+  esac
+}
+expect_rc() {
+  [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"
+  if [ "$RC" = 2 ]; then expect_stop_tail "$2"; fi
+}
 expect_out() { case "$OUT" in *"$1"*) ;; *) fail "$2: output lacks '$1': $OUT" ;; esac; }
 expect_dir() { [ -d "$1" ] || fail "$2: '$1' should still exist"; }
 expect_no_dir() { [ ! -e "$1" ] || fail "$2: '$1' should be gone"; }

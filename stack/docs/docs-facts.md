@@ -141,6 +141,7 @@ Three things are deliberately outside it. The **title** is outside because a ren
 * **Coverage = covered `req` facts / all `req` facts.** `info` facts are in neither count. **With zero `req` facts, coverage passes** (read as 100 %).
 * Only reference presence is checked; how deeply a test exercises a fact is a separate request to a test role.
 * **Threshold:** default 100 (percent of `req` facts); the project may override it (#project-config).
+* **Marker rules.** Put an `implements:` line or a test reference to a fact ID only where the code or the test really realises that fact. Put no fact ID in a prose comment. A doc comment never contradicts its fact.
 
 <!-- id: limits -->
 ## 6. Limits

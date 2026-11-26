@@ -18,6 +18,7 @@
 #
 # Docs facts (docs/tooling) checked here:
 #   TLS-16 - task-cleanup.sh removes a merged Task's worktrees and branches once, at close
+#   TLS-30 - every exit-2 STOP of task-cleanup.sh ends with one rule line (expect_rc checks it on every exit-2 case)
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -87,7 +88,19 @@ merge_on_origin() {
 
 run() { OUT=$(cd "$MAIN" && sh "$SCRIPT" "$@" 2>&1) && RC=0 || RC=$?; }
 
-expect_rc() { [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"; }
+# TLS-30: every exit-2 STOP ends with the one rule line.
+expect_stop_tail() {
+  last=$(printf '%s
+' "$OUT" | tail -n 1)
+  case "$last" in
+    "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.") ;;
+    *) fail "$1: exit-2 output does not end with the STOP rule line (TLS-30); last line: $last" ;;
+  esac
+}
+expect_rc() {
+  [ "$RC" = "$1" ] || fail "$2: expected exit $1, got $RC: $OUT"
+  if [ "$RC" = 2 ]; then expect_stop_tail "$2"; fi
+}
 expect_out() { case "$OUT" in *"$1"*) ;; *) fail "$2: output lacks '$1': $OUT" ;; esac; }
 has_branch() { git -C "$MAIN" rev-parse -q --verify "refs/heads/$1" >/dev/null 2>&1; }
 expect_branch() { has_branch "$1" || fail "$2: branch '$1' should exist"; }
@@ -515,11 +528,12 @@ run "$TASK" --agents; expect_rc 1 "dispatch/agents-without-value"
 if grep -nE 'branch +(-D|--delete +--force|-d +-f)|branch +-[a-zA-Z]*D' "$SCRIPT" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v 'human:' | grep -v 'echo' >/dev/null; then
   fail "static: script contains a force branch delete"
 fi
-# Outside comments, --force may appear exactly three times: the one flag
-# assignment and the two human-command hints in stop reports. A fourth (or a
+# Outside comments, --force may appear exactly four times: the one flag
+# assignment, the two human-command hints in stop reports and the TLS-30 STOP
+# rule line. A fifth (or a
 # second assignment) is a new force path and must be argued for in review.
 force_code=$(grep -- '--force' "$SCRIPT" | grep -vc '^[[:space:]]*#' || true)
-[ "$force_code" -eq 3 ] || fail "static: expected exactly 3 non-comment --force lines, found $force_code"
+[ "$force_code" -eq 4 ] || fail "static: expected exactly 4 non-comment --force lines, found $force_code"
 force_assign=$(grep -c 'flag="--force"' "$SCRIPT" || true)
 [ "$force_assign" -eq 1 ] || fail "static: expected exactly one flag=\"--force\" assignment, found $force_assign"
 

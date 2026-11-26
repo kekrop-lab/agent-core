@@ -1,10 +1,11 @@
 # ui-react-native-lint — this layer's blocking CI check that a style file (`*.styles.ts`, `*.styles.ios.ts`,
 # `*.styles.android.ts`) imports the token file only and holds no raw colour, font, weight or size (facts
-# UI-RN-5, UI-RN-10..13, UI-RN-28). Runs ESLint with the shipped config
-# (.claude/stack/ui-react-native/tooling/eslint.config.cjs) over those files under the style directory and the
-# component directories, with the project's own ESLint config when it has one.
+# UI-RN-5, UI-RN-10..13, UI-RN-28), and that a screen component renders layout only and a screen stylesheet holds
+# layout properties only (UI-RN-56..60). Runs ESLint with the shipped config
+# (.claude/stack/ui-react-native/tooling/eslint.config.cjs) over those files under the style directory, the
+# component directories, `screenDirs` and `screenStyles`, with the project's own ESLint config when it has one.
 # No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a merge
-# request (facts CI-FP-1..4, UI-RN-28): a merge request pipeline holds the job only when the merge request changes a
+# request (the CI-FP facts, UI-RN-28): a merge request pipeline holds the job only when the merge request changes a
 # path of the input list below. Every other pipeline (the push to the default branch, a release branch, a tag, a task
 # branch with no merge request) runs it with no filter, so a list that omits a path the job reads is caught on the
 # default branch right after the merge (CI-FP-7).
@@ -12,12 +13,14 @@
 # The input list is the machinery that decides the verdict (this fragment, the layer under
 # .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the
 # ESLint config files of the project (it decides which rules run), tsconfig*.json (the TypeScript parser reads it),
-# .npmrc (it steers the install of ESLint) and every package.json; not overridable) plus the two layout-dependent
-# paths below. A consumer whose directories differ from the defaults, or who set `style` in
-# .claude/ui-react-native.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
-# `.ui-react-native-lint-project` hook. A variable holds ONE glob, so several directories are written with braces.
+# .npmrc (it steers the install of ESLint) and every package.json; not overridable) plus the four layout-dependent
+# paths below. A consumer whose directories differ from the defaults, or who set `style` or `screenDirs` in
+# .claude/ui-react-native.json, or `components` or `screenStyles` in .claude/ui-linkage.json, sets the matching
+# variable in the `.ui-react-native-lint-project` hook. A variable holds ONE glob, so several directories are written with braces.
 #   UI_RN_STYLE_INPUT       the style layer               default design/style/**/*
 #   UI_RN_COMPONENTS_INPUT  the component style files     default src/**/*.styles*.ts
+#   UI_RN_SCREENS_INPUT     the screen components         default src/screens/**/*
+#   UI_RN_SCREENSTYLES_INPUT the screen stylesheets      default design/style/screens/**/*
 # `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
 # hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
@@ -29,9 +32,11 @@
 .ui-react-native-lint-defaults:
   image: $UI_RN_IMAGE
   variables:
-    UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-2"
+    UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
     UI_RN_STYLE_INPUT: "design/style/**/*"
     UI_RN_COMPONENTS_INPUT: "src/**/*.styles*.ts"
+    UI_RN_SCREENS_INPUT: "src/screens/**/*"
+    UI_RN_SCREENSTYLES_INPUT: "design/style/screens/**/*"
 
 ui-react-native-lint:
   extends: [.ui-react-native-lint-defaults, .ui-react-native-lint-project]
@@ -57,6 +62,8 @@ ui-react-native-lint:
           - '.node-version'
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_COMPONENTS_INPUT'
+          - '$UI_RN_SCREENS_INPUT'
+          - '$UI_RN_SCREENSTYLES_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

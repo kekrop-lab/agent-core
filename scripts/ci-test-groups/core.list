@@ -110,6 +110,7 @@ sh tests/ui-linkage-map.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
 sh tests/ui-estimate.test.sh
+sh tests/ui-palette-extends.test.sh
 sh tests/ui-determinism.test.sh
 sh tests/ui-pseudo-locale.test.sh
 sh tests/ui-inline-script-safe.test.sh
@@ -118,6 +119,7 @@ bash tests/ui-designer-layer.test.sh
 bash tests/ui-design-review.test.sh
 sh tests/ui-locale.test.sh
 sh tests/ui-web-stylelint.test.sh
+sh tests/ui-format.test.sh
 sh tests/ui-web-stylelint-extends.test.sh
 sh tests/ui-web-class-ownership.test.sh
 sh tests/ui-web-tokens.test.sh
@@ -134,7 +136,6 @@ bash tests/ui-angular-structure.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh
-sh tests/ui-rn-lint.test.sh
 sh tests/ui-rn-screenshots.test.sh
 sh tests/ui-rn-ci.test.sh
 sh tests/ui-rn-locale.test.sh
@@ -148,6 +149,7 @@ sh tests/layer-ci-node-image.test.sh
 sh tests/ui-interface.test.sh
 sh tests/ui-accessibility.test.sh
 sh tests/ui-index-routing.test.sh
+sh tests/java-index-on-demand.test.sh
 bash tests/case-guard.test.sh
 bash tests/inline-harness-guard.test.sh
 sh tests/ci-workflow-rules-block.test.sh
@@ -160,3 +162,4 @@ sh tests/ui-deps-cache.test.sh
 sh tests/ci-tool-images.test.sh
 sh tests/check-image-tags.test.sh
 sh tests/container-image-presence.test.sh
+bash tests/layer-checks.test.sh

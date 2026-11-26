@@ -23,7 +23,7 @@
 # Docs facts checked here (docs/ui/translator.md; mechanism facts in docs/vendoring, docs/mcp):
 #   UI-TRN-1   the role is declared in stack/ui/layer.json; installed with the layer, absent without it, seeded once
 #   UI-TRN-3   tools {like: tech-writer}; the agent grants its own server only
-#   UI-TRN-4   the banner [Claude Log | Translator]
+#   UI-TRN-4   the banner [Claude Log | Translator] is stamped through the manifesto's Silent Mode rule; the skill carries no banner line of its own
 #   UI-TRN-5   index rows with the role name translator
 #   UI-TRN-21  the role text: the hook does not see a shell write, the role never makes one
 #   UI-TRN-22  the one reviewer row (merge request of a kind::translation Task) and the locale.md review section
@@ -97,9 +97,9 @@ assert_eq "UI-TRN-3 the agent definition names the translator's own server" "1" 
 assert_eq "UI-TRN-3 and no other role's server" "0" \
   "$(printf '%s\n' "$AGENT_TEXT" | grep '^tools:' | grep -o 'mcp__mcp-gitlab-[a-z-]*' | grep -vc '^mcp__mcp-gitlab-translator$' || true)"
 
-# UI-TRN-4: the banner, in the skill and in the agent's copy of it.
-assert_has "UI-TRN-4 the skill stamps the banner" "$(cat "$SKILL")" '[Claude Log | Translator]'
-assert_has "UI-TRN-4 the agent's contract stamps the banner" "$AGENT_TEXT" '[Claude Log | Translator]'
+# UI-TRN-4: the banner is stamped through the manifesto's Silent Mode rule; neither the skill nor the agent's copy of it carries a banner line of its own.
+assert_lacks "UI-TRN-4 the skill carries no banner line of its own" "$(cat "$SKILL")" '[Claude Log | Translator]'
+assert_lacks "UI-TRN-4 the agent's contract carries no banner line of its own" "$AGENT_TEXT" '[Claude Log | Translator]'
 
 # UI-TRN-5: routing rows are ordinary rows of the layer's index whose role column is translator.
 INDEX_ROWS="$(grep -c '^| translator | locale.md | ' "$LAYER/index.md" || true)"
@@ -211,7 +211,7 @@ SEEDED="$(cat "$W/.claude/skills/translator/project_patterns.md")"
 assert_has "UI-TRN-1 the seeded file carries the sections" "$SEEDED" '## Key naming convention'
 assert_lacks "UI-TRN-1 the seeded file lost the TEMPLATE title suffix" "$SEEDED" '(TEMPLATE)'
 assert_eq "UI-TRN-1 the seeded file is outside the drift manifest" "0" "$(manifest_count "$W" ".claude/skills/translator/project_patterns.md")"
-assert_has "UI-TRN-4 the installed skill stamps the banner" "$(cat "$W/.claude/skills/translator/SKILL.md")" '[Claude Log | Translator]'
+assert_lacks "UI-TRN-4 the installed skill carries no banner line of its own" "$(cat "$W/.claude/skills/translator/SKILL.md")" '[Claude Log | Translator]'
 assert_eq "UI-TRN-7 the installed agent carries the hook entry in its frontmatter" "Write|Edit|MultiEdit|NotebookEdit => $HOOK_CMD" \
   "$(node -e '
     const { frontmatterPreToolUse } = require(process.argv[1] + "/tooling/layer-roles.cjs");

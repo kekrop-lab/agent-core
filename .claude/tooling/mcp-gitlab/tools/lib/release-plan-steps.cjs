@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-steps.cjs — the release checklist as DATA (agent-core Task #705): the ordered step
  * list `release_plan` walks, each step's instruction text, and the resolution of a project's own declared
@@ -36,7 +36,7 @@
  *   release-notes            manual  Tech-Writer drafts, the Architect reviews
  *   tag-and-release          check   annotated tag v<X.Y.Z> AND its Release object exist
  *   publish                  check   the tag's newest pipeline is green
- *   local-sweep              manual  task-cleanup.sh on the release branch, then its read-only --list
+ *   local-sweep              manual  task-cleanup.sh on the release branch, then its removing --sweep
  *                                    of every remaining worktree and local branch (always last, built-in)
  * (check* = checks when it can, otherwise degrades to a manual step rather than guessing.)
  * The order is the former checklist's with one deliberate reading: the milestone reconcile runs after the
@@ -245,11 +245,13 @@ const BUILTIN_STEPS = [
     instruction:
       'First run `sh .claude/tooling/task-cleanup.sh {branch}` from the main checkout: it removes the release branch\'s own worktrees ' +
       'and its local branch with every safety rule of that script (the release branch is not a Task, so closing a Task never runs ' +
-      'this cleanup for it). Then run `sh .claude/tooling/task-cleanup.sh --list`: a read-only listing of every remaining linked ' +
-      'worktree and every local branch other than the default branch, each with the reason it is still there (unmerged HEAD, ' +
-      'uncommitted changes, untracked files, lock). The listing removes nothing; what to do with its entries is the human\'s ' +
-      'decision, and no removal beyond the release branch\'s own worktrees and branch belongs to this step. Pass this step in ' +
-      '`confirmed` once both ran. Record it under "notApplicable" where a project keeps no local worktrees.',
+      'this cleanup for it). Then, only when no execution sub-session of this project is live (a just-spawned worktree sits at ' +
+      'the default branch tip and counts as merged), run `sh .claude/tooling/task-cleanup.sh --sweep`: it removes every clean, ' +
+      'unlocked linked worktree, every orphan folder under `.claude/worktrees/` and every local branch that is merged into the ' +
+      'default branch, then lists each remaining worktree and local branch with the reason it stays (unmerged HEAD or branch, ' +
+      'uncommitted changes, untracked files, lock, a folder that could not be deleted). Decide on each listed item yourself and ' +
+      'remove it only when its work is known to be finished or worthless; ask the owner about any item you cannot decide. Pass ' +
+      'this step in `confirmed` once that is done. Record it under "notApplicable" where a project keeps no local worktrees.',
   },
 ];
 

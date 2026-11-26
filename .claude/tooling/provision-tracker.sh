@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # agent-core tracker provisioning — creates the workflow label taxonomy the
 # vendored instructions assume, in a consumer's GitLab project.

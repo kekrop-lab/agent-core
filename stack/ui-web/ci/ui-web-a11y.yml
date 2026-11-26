@@ -1,4 +1,4 @@
-# ui-web-a11y / ui-web-a11y-release — this layer's accessibility gate (facts UI-WA-1..22). Both jobs run the one
+# ui-web-a11y / ui-web-a11y-release — this layer's accessibility gate (the UI-WA facts). Both jobs run the one
 # script .claude/stack/ui-web/tooling/ui-web-a11y-job.sh, which
 #   1. runs `select` of the screenshot jobs (Node only, seconds) and ends the job green when it prints "skipped (no
 #      affected element)" and no screen is listed in .claude/ui-web.json: no install, no build, no browser;
@@ -12,7 +12,7 @@
 # Both are blocking (no allow_failure) and publish ui-web-a11y/ (the element list and the raw axe result of each state)
 # as an artifact whether the job passes or fails.
 #
-# - ui-web-a11y: a merge-request pipeline that changes one of the inputs listed below (facts CI-FP-1..4, UI-WEB-67): the
+# - ui-web-a11y: a merge-request pipeline that changes one of the inputs listed below (the CI-FP facts, UI-WEB-67): the
 #   elements ui-affected.cjs selects (as for the screenshot job) and every listed screen. And a push to the default
 #   branch, with no input filter: the whole palette (`select --full`, mode `push` of the job script) and every listed
 #   screen, but WITHOUT `--release`, so the debt lines stay tolerated as on a merge request. This push run is what
@@ -66,7 +66,7 @@
 .ui-web-a11y-defaults:
   image: $UI_WEB_IMAGE
   variables:
-    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-2"
+    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
     UI_WEB_BASELINES_INPUT: "design/screenshots/**/*"

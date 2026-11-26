@@ -100,6 +100,12 @@
 # ---------------------------------------------------------------------------
 set -eu
 
+# stop_rule — the closing line of every exit-2 output (TLS-30): printed last,
+# right where a role reads it, so the never-force rule needs no copy elsewhere.
+stop_rule() {
+  echo "STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed."
+}
+
 usage() {
   echo "Usage: $0 <task-branch> [<worktree-path>] [--agents <id>[,<id>...]] | $0 --list | $0 --sweep" >&2
   exit 1
@@ -446,7 +452,7 @@ if [ "${1:-}" = "--sweep" ]; then
     echo "Folders under .claude/worktrees/ that could not be deleted:"
     while IFS="$LTAB" read -r fp fw; do echo "  $fp: $fw"; done <"$LTMP/folders-left"
   fi
-  if [ $((lcount + bcount + nfolders)) -gt 0 ]; then exit 2; fi
+  if [ $((lcount + bcount + nfolders)) -gt 0 ]; then stop_rule; exit 2; fi
   exit 0
 fi
 
@@ -716,6 +722,7 @@ fi
 if [ -s "$STOPS" ]; then
   echo "task-cleanup.sh: stopped on '$task' — nothing was removed. Found:"
   cat "$STOPS"
+  stop_rule
   exit 2
 fi
 
@@ -738,6 +745,7 @@ while IFS="$TAB" read -r p force del; do
       echo "task-cleanup.sh: stopped — 'git worktree remove' refused $p (already removed before it:${done_wts:- none}):"
       echo "  $out"
       echo "  human: inspect it with 'git worktree list --porcelain'; a lock is the harness's own, leave it"
+      stop_rule
       exit 2
     fi
     rm_failed=1
@@ -749,6 +757,7 @@ while IFS="$TAB" read -r p force del; do
       echo "task-cleanup.sh: stopped — $p is no longer a registered worktree but its folder is still on disk (already removed before it:${done_wts:- none}):"
       echo "$LEFTOVER_WHY"
       echo "  human: close whatever holds the folder open, delete $p yourself, then re-run"
+      stop_rule
       exit 2
     fi
     echo "OK: deleted leftover folder $p (git had already deregistered the worktree${out:+: $out})"
@@ -764,6 +773,7 @@ if ! out=$(g merge --ff-only "$upstream" 2>&1); then
   echo "task-cleanup.sh: stopped — local '$default' is not a fast-forward of origin/$default:"
   echo "  $out"
   echo "  human: git -C $main status; git -C $main log --oneline origin/$default..$default"
+  stop_rule
   exit 2
 fi
 echo "OK: local '$default' is at origin/$default"
@@ -774,6 +784,7 @@ for b in $dels $task; do
     echo "task-cleanup.sh: stopped — 'git branch -d $b' refused:"
     echo "  $out"
     echo "  human: git -C $main log --oneline $default..$b   # unmerged commits? delete with -D only if you mean to lose them"
+    stop_rule
     exit 2
   fi
   echo "OK: deleted branch $b"

@@ -103,7 +103,7 @@ For a layer set none of whose layers ships roles, the role set is the seven core
 - **kind:** req
 - **depends:** MCP-LROLE-4
 
-The banner name of a layer role is derived from its role name: `designer` gives `Designer` and `ui-designer` gives `UiDesigner`. The role's `SKILL.md` must stamp exactly `[Claude Log | <that name>]`; the one-session-one-role gate recognises that banner for every role of the selected layers, and a skill that stamps another spelling is not protected by it.
+The banner name of a layer role is derived from its role name: `designer` gives `Designer` and `ui-designer` gives `UiDesigner`. The role must stamp exactly `[Claude Log | <that name>]`, as the manifesto's Silent Mode rule requires of every role; the one-session-one-role gate recognises that banner for every role of the selected layers, and a role that stamps another spelling is not protected by it.
 
 ### MCP-LROLE-16 — A layer role's agent definition grants the tools of its own server only
 - **kind:** info

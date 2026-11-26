@@ -16,6 +16,7 @@
 #
 # Docs facts (docs/tooling) checked here:
 #   SCR-2 - check-core-budget.cjs fails when a core or a tool text outgrows its budget
+#   SCR-3 - core-texts.cjs counts only the seeded part of the AGENTS.md template in the universal core
 #   SCR-5 - check-core-reads.cjs fails when a core tells the role to go and read a file
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -349,6 +350,51 @@ printf '
 We read the log. See `docs/other.md` for background.
 ' >> "$FX/core/skills/coder/SKILL.md"
 run "$READS" "$FX"; expect "verb and path in different sentences pass" 0
+
+# ---- universal core counts only the seeded part of the AGENTS.md template (SCR-3, #1157) ----
+# measured_universal <root>: prints the universal text coreTexts() measures for that root.
+measured_universal() {
+  node -e 'const { coreTexts } = require(process.argv[1]); process.stdout.write(coreTexts(process.argv[2]).find((c) => c.label === "universal").text);' "$REPO_ROOT/scripts/core-texts.cjs" "$1"
+}
+# SCR-3: the measured text is the manifesto followed by the seeded part, which starts at the first line below the
+# template's `---` boundary; none of the preamble is in it. The old measurement (the whole template) fails this.
+U_REAL="$WORK_DIR/u-real.txt"
+measured_universal "$REPO_ROOT" > "$U_REAL"
+node -e '
+const fs = require("fs");
+const manifesto = fs.readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");
+const u = fs.readFileSync(process.argv[2], "utf8");
+const tpl = fs.readFileSync(process.argv[3], "utf8").replace(/\r\n/g, "\n");
+const below = tpl.slice(tpl.indexOf("\n---\n") + 5).replace(/^\s+/, "");
+if (u !== manifesto + "\n" + below) { console.error("universal is not manifesto + the template below its boundary"); process.exit(1); }
+if (u.includes("Fill-in template.") || u.includes("Delete this preamble")) { console.error("preamble text is still measured"); process.exit(1); }
+' "$REPO_ROOT/core/manifesto.md" "$U_REAL" "$REPO_ROOT/core/templates/AGENTS.md" || fail "SCR-3: universal text is not manifesto + the seeded part of the template"
+
+# SCR-3: a preamble change leaves the measurement untouched; a change below the boundary moves it.
+new_fixture u1
+measured_universal "$FX" > "$WORK_DIR/u-before.txt"
+printf '* A planted extra preamble bullet that nobody loads.\n' > "$WORK_DIR/pre.txt"
+node -e '
+const fs = require("fs");
+const f = process.argv[1];
+const t = fs.readFileSync(f, "utf8");
+fs.writeFileSync(f, t.replace("\n---\n", "\n" + fs.readFileSync(process.argv[2], "utf8") + "\n---\n"));
+' "$FX/core/templates/AGENTS.md" "$WORK_DIR/pre.txt"
+measured_universal "$FX" > "$WORK_DIR/u-after-preamble.txt"
+cmp -s "$WORK_DIR/u-before.txt" "$WORK_DIR/u-after-preamble.txt" || fail "SCR-3: a preamble change changed the measured universal text"
+printf 'A planted extra line below the boundary.\n' >> "$FX/core/templates/AGENTS.md"
+measured_universal "$FX" > "$WORK_DIR/u-after-body.txt"
+if cmp -s "$WORK_DIR/u-before.txt" "$WORK_DIR/u-after-body.txt"; then fail "SCR-3: a change below the boundary did not change the measured universal text"; fi
+
+# SCR-3: a template with no boundary is refused, never measured whole.
+new_fixture u2
+grep -v '^---$' "$REPO_ROOT/core/templates/AGENTS.md" > "$FX/core/templates/AGENTS.md"
+run "$BUDGET" "$FX"; [ "$RC" -ne 0 ] || fail "SCR-3: a template without a boundary was measured: $OUT"
+
+# SCR-3: bootstrap.sh seeds through the same function (tooling/layer-roles.cjs), and its text starts at the heading.
+node "$REPO_ROOT/tooling/layer-roles.cjs" seeded-agents-md --file "$REPO_ROOT/core/templates/AGENTS.md" > "$WORK_DIR/u-seeded.txt"
+head -1 "$WORK_DIR/u-seeded.txt" | grep -q '^# <project> Guidelines$' || fail "SCR-3: the seeded text does not start at '# <project> Guidelines'"
+case "$(cat "$U_REAL")" in *"$(cat "$WORK_DIR/u-seeded.txt")"*) ;; *) fail "SCR-3: the measured universal text lacks the seeded text" ;; esac
 
 # Unusable input (a repo root with none of the config files) is exit 2 for both scripts, never a finding.
 run "$BUDGET" "$WORK_DIR/no-such-root"; expect "budget unusable input" 2

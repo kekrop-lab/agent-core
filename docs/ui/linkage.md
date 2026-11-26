@@ -1,8 +1,8 @@
-### UI-LNK-1 — The linkage check reads four optional keys from `.claude/ui-linkage.json`
+### UI-LNK-1 — The linkage check reads five optional keys from `.claude/ui-linkage.json`
 - **kind:** req
-- **depends:** UI-LNK-7
+- **depends:** UI-LNK-7, UI-DSG-40
 
-`palette` is the palette directory (default `design/palette`); `components` is an array of directories scanned for component sources (default `["src"]`); `requireAllImplemented` is a boolean (default `false`) that turns on the unimplemented-element verdict (UI-LNK-7); `tsconfig` is the path of the TypeScript config read for import aliases (default `tsconfig.json`).
+`palette` is the palette directory (default `design/palette`); `components` is an array of directories scanned for component sources (default `["src"]`); `requireAllImplemented` is a boolean (default `false`) that turns on the unimplemented-element verdict (UI-LNK-7); `tsconfig` is the path of the TypeScript config read for import aliases (default `tsconfig.json`); `screenStyles` is a repo-relative directory, a string (default `design/style/screens`), that holds the screen stylesheets, one per screen (UI-DSG-40).
 An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type is a usage error: exit 2 with one message naming the key.
 
 ### UI-LNK-2 — `ui-linkage.cjs` has two commands and one exit-code contract
@@ -56,9 +56,9 @@ An absent palette directory is an empty palette: with no declarations either, th
 
 ### UI-LNK-9 — A malformed spec is reported as MALFORMED and the spec is not used for any other verdict
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-LNK-8
+- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-PAL-10, UI-LNK-8
 
-Each file `*.json` in the palette directory that is not valid JSON, breaks a rule of UI-PAL-1 to UI-PAL-9, or has a pointer naming a missing file prints `MALFORMED <path>: <reason>` (the reason wording is free) and fails the check.
+Each file `*.json` in the palette directory that is not valid JSON, breaks a rule of UI-PAL-1 to UI-PAL-9, has an `extends` whose spelling is not that of UI-PAL-10, or has a pointer naming a missing file prints `MALFORMED <path>: <reason>` (the reason wording is free) and fails the check.
 A declaration naming a malformed element is judged against nothing and reported only through that MALFORMED line, never also as UNKNOWN or STALE.
 
 ### UI-LNK-23 — A near-miss declaration is a comment line with `implements` and a DS-like operand that is not a valid declaration
@@ -91,16 +91,16 @@ A near-miss never makes a file a component (UI-LNK-4) and adds nothing to `imple
 
 ### UI-LNK-10 — `map` prints the linkage map as one JSON document with fixed top-level keys
 - **kind:** req
-- **depends:** UI-LNK-2, UI-LNK-4, UI-LNK-9
+- **depends:** UI-LNK-2, UI-LNK-4, UI-LNK-9, UI-LNK-32
 
-`map` prints to standard output an object with `version` (the integer 1), `elements` and `components`, in 2-space indent, with object keys and every array sorted in byte order, and a single trailing newline, so equal trees give identical bytes.
+`map` prints to standard output an object with `version` (the integer 1), `elements` and `components`, in 2-space indent, with object keys and every array sorted in byte order, except the resolved `states`, `events`, `textSlots` and `styles` of an element (UI-LNK-32), which keep the order of resolution; it ends with a single trailing newline, so equal trees give identical bytes.
 `map` judges nothing: stale, older, newer and unknown declarations do not change its exit code. Only a malformed spec makes it fail, with the MALFORMED lines of UI-LNK-9 and no JSON.
 
 ### UI-LNK-11 — Every palette element is an entry of the map's `elements` object, keyed by its ID
 - **kind:** req
-- **depends:** UI-LNK-10, UI-PAL-9
+- **depends:** UI-LNK-10, UI-PAL-9, UI-PAL-11, UI-LNK-32
 
-Each entry is `{"version": <current version>, "styles": [<the element's styles pointers>], "components": [<paths of every component declaring the element at any version>]}`. An element no component declares has an empty `components` array.
+Each entry is `{"version": <current version>, "styles": [<the element's resolved styles pointers, UI-PAL-11>], "components": [<paths of every component declaring the element at any version>]}`, with the further keys of UI-LNK-32. An element no component declares has an empty `components` array.
 This is the element-to-components direction, and `styles` is what links a changed style file to the elements it belongs to.
 
 ### UI-LNK-12 — Every component is an entry of the map's `components` object, keyed by its path
@@ -166,6 +166,27 @@ It applies on every branch, the default branch included: a design merge request 
 
 A declared canonical integer above the element's `version` prints `NEWER <component>: <ID>@<declared> declared, current version is <current>` and fails the check (exit 1). It is a typo or a declaration ahead of the palette, not a debt, so it is never softened to a debt line, on any branch.
 Every such declaration is reported, none is skipped after the first, and the line is ordered with the others by UI-LNK-8.
+
+### UI-LNK-30 — An `extends` naming a missing or malformed element, or forming a cycle, is a failing finding
+- **kind:** req
+- **depends:** UI-PAL-10, UI-LNK-2, UI-LNK-8, UI-LNK-9
+
+An element whose `extends` names an ID with no element in the palette, or whose base spec is itself malformed (UI-LNK-9) so that its contract cannot be resolved, fails the check with one finding line that names both IDs, the extending one and the base. The malformed base reports its own MALFORMED line as before.
+A cycle of `extends` (an element reaching itself through its bases) fails the check with one finding line that names the chain. Both lines are printed with the other findings, sorted as UI-LNK-8 says.
+
+### UI-LNK-31 — A base pinned at another version than the base's current one is a debt, a failure, or malformed
+- **kind:** req
+- **depends:** UI-PAL-10, UI-LNK-16, UI-LNK-27, UI-LNK-28, UI-LNK-9
+
+The pinned version in `extends` is judged against the current `version` of the base as a component declaration is (UI-LNK-16): a canonical integer below it prints `DEBT <spec path>: <ID> extends <BASE>@<pin>, current version is <current>` for the extending element (the spec path is that of the extending element's file, repo-root-relative with `/` separators), which is not a failure and never changes the exit status (UI-LNK-27); one above it prints a `NEWER` line and fails the check (UI-LNK-28); a spelling that is not a canonical integer is a `MALFORMED` line (UI-LNK-9).
+A pin equal to the base's version prints nothing.
+
+### UI-LNK-32 — The map entry of an element carries its base, its direct extensions and its resolved contract
+- **kind:** req
+- **depends:** UI-LNK-10, UI-LNK-11, UI-PAL-10, UI-PAL-11
+
+Besides the keys of UI-LNK-11, each entry of `elements` carries `extends` (the ID of the base, or `null`), `derived` (the IDs of the elements extending it directly, sorted in byte order) and the resolved `states`, `events`, `textSlots` and `styles` of UI-PAL-11, in the order of resolution. The first three are arrays of entries in the form of the spec.
+The keys are an addition: an element that extends nothing and is extended by nothing has `extends` `null`, an empty `derived` and its own entries as the resolved ones.
 
 ### UI-LNK-18 — The TypeScript config read is the `tsconfig` key of `.claude/ui-linkage.json`, default `tsconfig.json`, relative to `--root`
 - **kind:** req

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ui-web-stylelint.cjs — runs stylelint over the CSS the Designer's rules apply to (facts UI-WEB-13):
 // every `*.css` under the `style` directory of `.claude/ui-web.json` and under every `components`
-// directory of `.claude/ui-linkage.json`. It picks the files and starts stylelint, whose rules are all in
+// directory and the `screenStyles` directory of `.claude/ui-linkage.json`. It picks the files and starts stylelint, whose rules are all in
 // the shipped config, stylelint.config.cjs; then it runs the class-ownership check of
 // ui-web-class-ownership.cjs (facts UI-WEB-74..82), which stylelint's built-in rules cannot express.
 //
@@ -30,7 +30,8 @@ const PROJECT_CONFIGS = [
 ];
 
 function globs(root) {
-  const dirs = [loadConfig(root).style, ...loadLinkageConfig(root).components];
+  // The screen stylesheets are linted for layout properties only (the shipped config) and may lie outside the style layer.
+  const dirs = [loadConfig(root).style, ...loadLinkageConfig(root).components, loadLinkageConfig(root).screenStyles];
   return [...new Set(dirs)].map((d) => (d === '.' ? '**/*.css' : `${d}/**/*.css`));
 }
 

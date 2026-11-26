@@ -1,0 +1,64 @@
+# ui-react-native-format — this layer's blocking CI check that the source tree and the style layer are formatted by Prettier
+# with the shared config (.claude/stack/ui/tooling/prettier.config.cjs, re-exported by the project's own
+# prettier.config.cjs; facts UI-FMT-1, UI-FMT-4..7). Runs `prettier --check` over the two globs below, with the
+# exclusions of the project's .prettierignore (the template is .claude/stack/ui/tooling/prettierignore.txt).
+# On a failure Prettier lists each unformatted file; the fix is `prettier --write` on them, never hand-edited
+# whitespace.
+# No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a merge
+# request (the CI-FP facts, UI-FMT-6): a merge request pipeline holds the job only when the merge request changes a
+# path of the input list below. Every other pipeline (the push to the default branch, a release branch, a tag, a task
+# branch with no merge request) runs it with no filter, so a list that omits a path the job reads is caught on the
+# default branch right after the merge (CI-FP-7).
+#
+# The input list is the machinery that decides the verdict (this fragment, the layer under .claude/stack/ui-react-native/
+# and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the Prettier config files of
+# the project, .prettierignore (it decides which files are checked) and every package.json (a `prettier` key may hold a
+# config); not overridable) plus the two layout-dependent paths below. A consumer whose directories differ from the
+# defaults, or who set `style` in .claude/ui-react-native.json, sets the matching variable in the `.ui-react-native-format-project`
+# hook. A variable holds ONE glob, so several directories are written with braces.
+#   UI_RN_STYLE_INPUT   the style layer       default design/style/**/*
+#   UI_RN_FORMAT_INPUT  the source tree       default src/**/*
+# Prettier gets the same two globs, quoted so that Prettier expands them and not the shell. `--ignore-unknown` skips a
+# file of a kind Prettier has no parser for (an image, a font) instead of failing on it, and
+# `--no-error-on-unmatched-pattern` keeps a glob that matches nothing (a project with no style layer yet) from failing.
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
+# hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
+#
+# The job runs on the layer image UI_RN_IMAGE (agent-core-ui-react-native of the project's own registry, an exact tag), which
+# carries the Prettier version of the table in .claude/stack/ui-react-native/README.md, so nothing is installed and a
+# consumer's package.json need not list it for CI (it lists it for local runs, at the same version).
+# tests/ui-rn-ci.test.sh keeps the tag equal to the table. A consumer that needs another image sets UI_RN_IMAGE
+# (extends order: defaults first, hook last, so a value set in the hook wins).
+.ui-react-native-format-defaults:
+  image: $UI_RN_IMAGE
+  variables:
+    UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
+    UI_RN_STYLE_INPUT: "design/style/**/*"
+    UI_RN_FORMAT_INPUT: "src/**/*"
+
+ui-react-native-format:
+  extends: [.ui-react-native-format-defaults, .ui-react-native-format-project]
+  stage: verify
+  needs: [ui-react-native-image-build]
+  # Reads and reports only; a superseded pipeline's run is safe to kill.
+  interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-react-native/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '**/prettier.config.*'
+          - '**/.prettierrc*'
+          - '.prettierignore'
+          - '**/package.json'
+          - '$UI_RN_STYLE_INPUT'
+          - '$UI_RN_FORMAT_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - prettier --check --ignore-unknown --no-error-on-unmatched-pattern "$UI_RN_FORMAT_INPUT" "$UI_RN_STYLE_INPUT"

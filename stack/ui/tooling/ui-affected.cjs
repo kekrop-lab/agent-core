@@ -3,7 +3,7 @@
 //
 // Owns: listing the merge request's changed paths, classifying each against the linkage map and the
 // project config `.claude/ui-affected.json`, and printing one verdict: a component list, `full run`
-// or `none`. The specification of record is the fact set UI-AFF-1..18; where this file and
+// or `none`. The specification of record is the UI-AFF facts; where this file and
 // that contract differ, the contract wins.
 //
 // Deliberately NOT here: any judgement of the linkage itself (stale declarations are the `check`
@@ -16,6 +16,8 @@
 // Exit: 0 a verdict was printed (also `none` and `full run`); 1 no verdict could be reached;
 // 2 usage error. Under-selection is the one failure that must never happen, so every doubt resolves
 // to a wider selection.
+//
+// A changed path under the `screenStyles` directory of .claude/ui-linkage.json is a screen stylesheet (UI-AFF-27).
 //
 // Project config (all keys optional arrays of repo-root-relative paths), `.claude/ui-affected.json`:
 //   globalBase  a change forces a full run      tokens  a change forces a full run
@@ -32,6 +34,8 @@ const { UsageError, cmp, normalizeRel } = linkage;
 const CONFIG_REL = '.claude/ui-affected.json';
 const CONFIG_KEYS = ['globalBase', 'tokens', 'roots', 'ignore'];
 const TEST_FILE_RE = /\.(?:spec|test)\./;
+const STORY_FILE_RE = /\.stories\./;
+const SCRIPT_EXT_RE = /\.(?:ts|tsx|js|jsx)$/;
 // UI-AFF-19: a change to either file moves the UI roots, the palette or the global base.
 const CONFIG_FILES = ['.claude/ui-linkage.json', CONFIG_REL];
 
@@ -131,6 +135,7 @@ function loadMapFile(file) {
     if (!isObject(e) || !stringArray(e.components) || !stringArray(e.styles)) {
       throw bad(`element ${JSON.stringify(id)} needs "components" and "styles" arrays of paths`);
     }
+    if (e.derived !== undefined && !stringArray(e.derived)) throw bad(`element ${JSON.stringify(id)}: "derived" must be an array of element IDs`);
   }
   return map;
 }
@@ -162,7 +167,39 @@ function closure(map, seeds) {
   return seen;
 }
 
-function select(paths, map, cfg, lcfg, tsconfigFiles) {
+// The components of element `id` and of every element extending it, directly or through a chain
+// (UI-AFF-14). A map from an older version of the linkage tool has no `derived`: that is no extension.
+function componentsWithDerived(map, id) {
+  const out = new Set();
+  const seen = new Set([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    const el = map.elements[cur];
+    if (!el) continue;
+    for (const c of el.components) out.add(c);
+    for (const d of Array.isArray(el.derived) ? el.derived : []) {
+      if (!seen.has(d)) { seen.add(d); queue.push(d); }
+    }
+  }
+  return out;
+}
+
+// UI-AFF-27: a screen stylesheet directory under (or equal to) a global base entry would read every screen
+// stylesheet as global base, so the pair is a config error naming both.
+// The pair is judged only when the key is set or the default directory exists, so a project that never
+// uses screens keeps a broad globalBase entry such as "design" working.
+function checkScreenStyles(root, cfg, lcfg) {
+  if (!lcfg.screenStylesSet && !fs.existsSync(path.join(root, ...lcfg.screenStyles.split('/')))) return;
+  const hit = matchEntry(cfg.globalBase, lcfg.screenStyles);
+  if (hit !== null) {
+    throw new UsageError(`config: "screenStyles" (${JSON.stringify(lcfg.screenStyles)}) of .claude/ui-linkage.json lies under the "globalBase" entry ${JSON.stringify(hit)} of ${CONFIG_REL}; a screen stylesheet must never be read as global base`);
+  }
+}
+
+// `getGraph()` returns the import-graph queries of the one scan of this run (UI-AFF-28, UI-AFF-29);
+// it is called only when a path needs it, and the scan happens once.
+function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph) {
   const palette = lcfg.palette;
   const uiRoots = [...new Set([palette, ...lcfg.components, ...cfg.roots])];
   const seeds = new Set();
@@ -187,21 +224,38 @@ function select(paths, map, cfg, lcfg, tsconfigFiles) {
     // a component and an element's style pointer or spec file at once.
     let classified = false;
     if (Object.prototype.hasOwnProperty.call(map.components, p)) { classified = true; seeds.add(p); }
-    for (const el of Object.values(map.elements)) {
+    for (const [id, el] of Object.entries(map.elements)) {
       if (el.styles.includes(p)) {
         classified = true;
-        for (const c of el.components) seeds.add(c);
+        for (const c of componentsWithDerived(map, id)) seeds.add(c);
       }
     }
     if (specToId.has(p)) {
       classified = true;
-      for (const c of map.elements[specToId.get(p)].components) seeds.add(c);
+      for (const c of componentsWithDerived(map, specToId.get(p))) seeds.add(c);
     }
+    // UI-AFF-27: a screen stylesheet seeds no component and is never a full run, because the accessibility
+    // jobs already check every listed screen. Reached only after steps 1 and 2, so a `tokens` entry still
+    // forces a full run and an `ignore` entry still hides the path.
+    if (p === lcfg.screenStyles || p.startsWith(lcfg.screenStyles + '/')) classified = true;
     if (classified) continue;
 
     if (TEST_FILE_RE.test(path.posix.basename(p))) continue;
     hit = matchEntry(uiRoots, p);
-    if (hit !== null) { reasons.add(`${p}: unclassified under UI root (${hit})`); continue; }
+    if (hit === null) continue;
+    // A deleted path cannot be walked; its importers changed too and are seeded on their own (UI-AFF-30).
+    const deleted = !fs.existsSync(path.join(root, ...p.split('/')));
+    if (!deleted && SCRIPT_EXT_RE.test(p)) {
+      // UI-AFF-28: a stories file seeds what it imports; UI-AFF-29: any other source module seeds every
+      // component whose import walk reaches it. No component found is a full run: an unresolvable import
+      // may hide an importer, so a walk that finds nothing proves nothing.
+      const isStory = STORY_FILE_RE.test(path.posix.basename(p));
+      const found = isStory ? getGraph().reachFrom(p) : getGraph().reachedBy(p);
+      if (found.size > 0) { for (const c of found) seeds.add(c); continue; }
+      reasons.add(isStory ? `${p}: story imports no component (${hit})` : `${p}: no component imports it (${hit})`);
+      continue;
+    }
+    reasons.add(`${p}: unclassified under UI root (${hit})`);
   }
 
   if (reasons.size > 0) return { verdict: 'full', components: [], reasons: [...reasons].sort(cmp) };
@@ -255,6 +309,7 @@ function run(o) {
   let map = null;
   let lcfg;
   let tsconfig;
+  let graph = null;
   if (o.map !== null) {
     map = loadMapFile(o.map);
     lcfg = linkage.loadConfig(o.root);
@@ -265,8 +320,19 @@ function run(o) {
     map = built.map;
     lcfg = built.cfg;
     tsconfig = built.tsconfig;
+    graph = built.graph;
   }
-  return select(changedPaths(o.root, o.target), map, cfg, lcfg, tsconfig.files);
+  checkScreenStyles(o.root, cfg, lcfg);
+  // With --map the map file is not a scan of the tree, so the import graph is scanned from the working
+  // tree on first need; with the built map it is the same scan the map came from.
+  const getGraph = () => {
+    if (graph === null) {
+      graph = {};
+      linkage.loadComponents(o.root, lcfg, linkage.makeResolver(o.root, tsconfig), [], graph);
+    }
+    return graph;
+  };
+  return select(changedPaths(o.root, o.target), map, cfg, lcfg, tsconfig.files, o.root, getGraph);
 }
 
 function main() {

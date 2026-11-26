@@ -4,8 +4,10 @@
  *
  * WHAT COUNTS (this repository's OWN cores only — a consumer's own text cannot be checked from here):
  *   * "universal"  = what EVERY session receives through CLAUDE.md: core/manifesto.md (Part 1 of AGENTS.md)
- *                    plus core/templates/AGENTS.md (the AGENTS.md text vendored to consumers). Concatenated
- *                    in that order, LF-normalised. The module lifecycle is not part of it: it is the opt-in
+ *                    plus ONLY the part of core/templates/AGENTS.md below its `---` boundary, the part bootstrap.sh seeds
+ *                    into a consumer's AGENTS.md (the preamble above it is filling instructions nobody loads; the
+ *                    boundary is defined once, by seededAgentsMd in tooling/layer-roles.cjs, which bootstrap.sh runs
+ *                    too). Concatenated in that order, LF-normalised. The module lifecycle is not part of it: it is the opt-in
  *                    stack/modules layer, which only a consumer that selects it receives.
  *   * one core per execution role = core/agents/<role>.md, taken from a FRESH in-memory assembly by
  *                    scripts/assemble-cores.cjs (never the committed file, so a stale output cannot hide
@@ -22,7 +24,7 @@
 
 const path = require('path');
 const { readLf, skillBody, assemble, outputs, ARCHITECT_OUT } = require('./assemble-cores.cjs');
-const { rolesOfSourceTree } = require('../tooling/layer-roles.cjs');
+const { rolesOfSourceTree, seededAgentsMd } = require('../tooling/layer-roles.cjs');
 
 const UNIVERSAL_FILES = [
   'core/manifesto.md',
@@ -33,6 +35,9 @@ const UNIVERSAL_FILES = [
 function coreTexts(root) {
   const list = [];
   const parts = UNIVERSAL_FILES.map((f) => readLf(path.join(root, f)));
+  const seeded = seededAgentsMd(parts[1]);
+  if (seeded === null) throw new Error("core/templates/AGENTS.md has no standalone '---' preamble boundary");
+  parts[1] = seeded;
   list.push({ label: 'universal', files: UNIVERSAL_FILES, text: parts.join('\n') });
   for (const o of outputs(root)) {
     const text = assemble(readLf(o.head), skillBody(readLf(o.skill), o.skill), o.head);

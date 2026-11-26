@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ui-locale.cjs — the locale check of the shared `stack/ui` layer: missing and unused keys and locale
-// parity of JSON locale files. The specification of record is the fact set UI-LOC-1..18; where this
+// parity of JSON locale files. The specification of record is the UI-LOC facts; where this
 // file and that contract differ, the contract wins.
 //
 // Owns: reading the key catalogue of the locale files, finding the keys the code uses, and printing

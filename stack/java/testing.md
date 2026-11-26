@@ -21,6 +21,17 @@ consumer vendoring `stack/java` previously had no answer for at all.
   boundaries (e.g., File I/O, ClassLoaders, network calls). Mocking pure data structures, domain
   models, or Builders is STRICTLY PROHIBITED. Use real instances for model testing.
 
+<!-- id: format-gate -->
+## Formatting: the parent's format gate
+
+* **Before every commit the Coder and QA run `mvn spotless:apply`** and commit what it produced; the
+  gate is `mvn verify`, which fails on any file the formatter would change (`build-gates.md#format-gate`).
+* **Where the gate is active** (the consumer's `<parent>` is `agent-core-parent` at the version that
+  introduced the gate or later, and `spotless.check.skip` is not set), the formatter decides
+  formatting, line width (100 columns), wrapping and import order. These are never review findings,
+  and a role never hand-edits whitespace to satisfy them.
+* **Where it is not active** (another parent, or the skip property set), these stay open to review.
+
 ## Where tests live, and the unit/integration split
 
 * Both kinds of test live under the standard Maven test root, `src/test/java` (mirroring the

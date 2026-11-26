@@ -14,6 +14,8 @@
 //              accessibility gate checks besides the element states (UI-RNA-15):
 //              [{id, path, steps?}]; id is a lower-case slug, unique; path starts
 //              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}   default []
+//   screenDirs directories that hold the screen components (UI-RN-56): a .tsx/.jsx file under one
+//              of them, other than *.stories.*, *.test.*, *.spec.*, is a screen        default ["src/screens"]
 // Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of the wrong
 // type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
 
@@ -28,7 +30,7 @@ const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 const CONFIG_REL = '.claude/ui-react-native.json';
 const PATH_KEYS = ['style', 'tokens', 'baselines'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
-const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS];
+const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', 'screenDirs', ...TOLERANCE_KEYS];
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
 class ConfigError extends Error {}
@@ -42,7 +44,7 @@ function parseViewport(value, what) {
 function loadConfig(root) {
   const cfg = {
     style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots',
-    viewport: { width: 390, height: 844 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001,
+    viewport: { width: 390, height: 844 }, screens: [], screenDirs: ['src/screens'], channelTolerance: 8, pixelTolerance: 0.001,
   };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
@@ -66,6 +68,13 @@ function loadConfig(root) {
       const complaint = toleranceKeyError(key, raw[key]);
       if (complaint !== null) throw new ConfigError(complaint);
       cfg[key] = raw[key];
+    } else if (key === 'screenDirs') {
+      if (!Array.isArray(raw.screenDirs)) throw new ConfigError('config: key "screenDirs" must be an array of directory paths');
+      cfg.screenDirs = [...new Set(raw.screenDirs.map((d) => {
+        const r = normalizeRel(d);
+        if (r.error) throw new ConfigError(`config: key "screenDirs" entry ${JSON.stringify(d)} ${r.error}`);
+        return r.path;
+      }))];
     } else if (key === 'screens') {
       cfg.screens = parseScreens(raw.screens, ConfigError, root);
     } else {
@@ -84,4 +93,20 @@ function styleGlobs(root) {
   return [...new Set(dirs)].flatMap((d) => STYLE_SUFFIXES.map((s) => (d === '.' ? `**/*.${s}` : `${d}/**/*.${s}`)));
 }
 
-module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, styleGlobs };
+// The globs of the screen components (UI-RN-56): the .tsx and .jsx files under each of `screenDirs`, relative to the
+// root, and the globs of the files that are not screens even there.
+const SCREEN_EXTENSIONS = ['tsx', 'jsx'];
+const NOT_SCREEN_GLOBS = ['**/*.stories.*', '**/*.test.*', '**/*.spec.*'];
+function screenGlobs(root) {
+  const { screenDirs } = loadConfig(root);
+  return { files: screenDirs.flatMap((d) => SCREEN_EXTENSIONS.map((x) => (d === '.' ? `**/*.${x}` : `${d}/**/*.${x}`))), ignores: NOT_SCREEN_GLOBS };
+}
+
+// The globs of the screen stylesheets (UI-RN-59): the three kinds of style file under the `screenStyles` directory of
+// the linkage config.
+function screenStyleGlobs(root) {
+  const d = linkageConfig(root).screenStyles;
+  return STYLE_SUFFIXES.map((s) => `${d}/**/*.${s}`);
+}
+
+module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, styleGlobs, screenGlobs, screenStyleGlobs };

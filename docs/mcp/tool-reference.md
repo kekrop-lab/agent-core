@@ -106,7 +106,7 @@ Architect-only. Input `milestoneId`. It lists the milestone's items first and re
 - **kind:** req
 - **depends:** MCP-MR-4
 
-Available to the implementing roles (Coder, DevOps, Tech-Writer) and the Architect. Inputs `sourceBranch`, `targetBranch`, `title`, `description` of `{why, refs}`; `draft` is ignored. The source branch must match a declared pattern; the MR is created as a Draft with source-branch removal forced; a closing keyword or a non-Latin letter in the title or description is refused (MCP-MR-4). A refusal names the rule.
+Available to the implementing roles (Coder, DevOps, Tech-Writer) and the Architect. Inputs `sourceBranch`, `targetBranch`, `title`, `description` of `{why, refs}`; `draft` is ignored. The source branch must match a declared pattern; the MR is created as a Draft with source-branch removal forced; a closing keyword or a non-Latin letter in the title or description is refused (MCP-MR-4). Before creating, it refuses when an open merge request already exists for the same source branch, naming that MR's iid and URL so the caller uses it; a branch whose only merge requests are merged or closed still gets a new one. A refusal names the rule.
 
 ### MCPT-22 — `mr_get` reads one merge request's own fields
 - **kind:** req

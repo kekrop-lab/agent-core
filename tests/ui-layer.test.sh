@@ -48,7 +48,7 @@ assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
 # ---- A: the source tree ----------------------------------------------------------------
-for f in palette.md index.md README.md tooling/ui-linkage.cjs ci/ui-linkage.yml; do
+for f in palette.md index.md README.md tooling/ui-linkage.cjs ci/ui-linkage.yml tooling/prettier.config.cjs tooling/prettierignore.txt; do
   assert_eq "UI-LAY-3 shipped file stack/ui/$f" "yes" "$(exists "$LAYER/$f")"
 done
 
@@ -93,7 +93,7 @@ assert_eq "UI-LNK-15 no CI job without the layer" "0" "$(job_count "$T")"
 # ---- C: a consumer with the layer ---------------------------------------------------------
 new_target withlayer
 run "$T" "core,tooling,stack/ui"
-for f in palette.md index.md README.md tooling/ui-linkage.cjs ci/ui-linkage.yml; do
+for f in palette.md index.md README.md tooling/ui-linkage.cjs ci/ui-linkage.yml tooling/prettier.config.cjs tooling/prettierignore.txt; do
   assert_eq "UI-LAY-3 vendored .claude/stack/ui/$f" "yes" "$(exists "$T/.claude/stack/ui/$f")"
   assert_eq "UI-LAY-3 manifest lists $f" "1" "$(grep -c "\.claude/stack/ui/$f\$" "$T/.claude/instructions.yml" || true)"
 done

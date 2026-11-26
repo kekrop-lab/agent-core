@@ -13,7 +13,7 @@ Exit 1 on a core over its budget, a core with no budget entry, a budget entry na
 ### SCR-3 — `scripts/core-texts.cjs` is the one definition of which texts count as a core
 - **kind:** info
 
-A library required by `check-core-budget.cjs` and `check-core-reads.cjs`, never run on its own. `coreTexts(root)` returns `{label, files, text}` for `universal` (`core/manifesto.md` plus `core/templates/AGENTS.md`, LF-normalised), one entry per execution role and `architect`, the last two taken from a fresh in-memory assembly by `assemble-cores.cjs`, never from the committed file. `repoRootFromArgv` reads `--repo-root`.
+A library required by `check-core-budget.cjs` and `check-core-reads.cjs`, never run on its own. `coreTexts(root)` returns `{label, files, text}` for `universal` (`core/manifesto.md` plus only the part of `core/templates/AGENTS.md` below the template's `---` boundary, the part `bootstrap.sh` seeds into a consumer, never the preamble above it; LF-normalised; the boundary is defined once and shared with `bootstrap.sh`), one entry per execution role and `architect`, the last two taken from a fresh in-memory assembly by `assemble-cores.cjs`, never from the committed file. `repoRootFromArgv` reads `--repo-root`.
 Reference documents (workflow, field notes, project patterns, skills read on demand) are deliberately not cores.
 
 ### SCR-4 — `scripts/tool-text-measure.cjs` measures the tool payloads, tool descriptions and hook texts that the budget check limits

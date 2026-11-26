@@ -94,9 +94,16 @@ A layer that exists at the target tag, not at the previous pin, and is not in `#
 
 ### TLS-16 — `tooling/task-cleanup.sh` removes a merged Task's worktrees and branches once, at close
 - **kind:** req
+- **depends:** TLS-30
 
 Agent-facing, run by the Architect once per Task at close (the `item_close` next step), never CI: `sh .claude/tooling/task-cleanup.sh <task-branch> [<worktree-path>] [--agents <id>[,<id>...]]`. It selects the linked worktrees on the Task branch, those on a `worktree-agent-*` placeholder at its tip, the optional path, and the worktree of every `--agents` id (a dispatch's `agent_id` in the Task's report) with the local branch checked out in it (an id with no worktree is skipped), fetches with prune, requires all of them clean and merged, removes them, fast-forwards the local default branch and runs `git branch -d` (never `-D`).
-Exit 0 done or nothing to do; 1 usage or precondition error; 2 stopped with nothing removed and a report on stdout (dirty or untracked files, an unmerged branch or HEAD, a locked worktree, a main checkout off the default branch, a non-fast-forward). A tracked diff is first saved to a patch file outside every worktree.
+Exit 0 done or nothing to do; 1 usage or precondition error; 2 stopped with nothing removed (the report and the closing rule are TLS-30).
+
+### TLS-30 — Every exit-2 STOP of `tooling/task-cleanup.sh` ends its output with the STOP rule line
+- **kind:** req
+
+In the per-Task mode, exit 2 is a stop with nothing removed and a report on stdout (dirty or untracked files, an unmerged branch or HEAD, a locked worktree, a main checkout off the default branch, a non-fast-forward). A tracked diff is first saved to a patch file outside every worktree.
+Every exit-2 STOP, in every mode, ends its output with this line: `STOP rule: nothing listed here was removed; never force past it with --force or -D; never discard a saved patch; ask the owner about each item listed.`
 
 ### TLS-21 — `tooling/task-cleanup.sh` deletes a worktree folder that git left on disk, only inside `.claude/worktrees/` and never through a link
 - **kind:** req
@@ -111,12 +118,18 @@ When the folder cannot be deleted fully, the script exits 2 with a report that n
 
 `sh .claude/tooling/task-cleanup.sh --list`, with no other argument, lists every remaining linked worktree and every local branch other than the default branch. Each entry carries the reason it remains: an unmerged HEAD, uncommitted changes, untracked files, or a lock. The listing deletes, prunes and modifies nothing: the repository's file tree, branches and worktrees are identical before and after it.
 
-### TLS-23 — `tooling/task-cleanup.sh --sweep` removes what is merged into the default branch, lists the rest with the reason, and goes on past a failing item
+### TLS-23 — `tooling/task-cleanup.sh --sweep` removes what is merged into the default branch
 - **kind:** req
 - **depends:** TLS-21, TLS-22, MCP-PLAN-16
 
 `sh .claude/tooling/task-cleanup.sh --sweep`, with no other argument, fetches with prune, then removes each linked worktree that is clean (no tracked change, no untracked file), not locked, and whose HEAD is merged into the default branch; a folder left on disk goes through `remove_leftover`. It removes each entry directly under `.claude/worktrees/` that git does not list as a worktree (an orphan) through `remove_leftover`, and deletes each local branch merged into the default branch with `git branch -d`, never `-D`, except the default branch and a branch checked out in a remaining worktree. The main checkout and anything outside `.claude/worktrees/` are never touched.
+
+### TLS-31 — `tooling/task-cleanup.sh --sweep` lists a failing item and goes on, prints what it removed and what is left, and exits 2 with the STOP rule line when anything is left
+- **kind:** req
+- **depends:** TLS-23, TLS-30
+
 A failure on one item is listed with its reason and the sweep continues. It prints what was removed, then the `--list` per-item list with reasons for everything left, plus a folder that could not be deleted. Exit 0: nothing left; 2: finished with at least one item listed as left; 1: usage or precondition error.
+On exit 2 the output ends with the STOP rule line of TLS-30.
 
 ### TLS-24 — `tooling/task-cleanup.sh --sweep` fails closed on a failed fetch or an unreadable worktree list, and treats a registered worktree, a link and a plain file as protected
 - **kind:** req
@@ -128,10 +141,10 @@ A linked worktree outside `.claude/worktrees/` is never removed by the sweep and
 
 ### TLS-25 — `tooling/task-cleanup.sh` never removes a linked worktree whose folder holds another registered worktree, and the per-Task mode stops naming both paths
 - **kind:** req
-- **depends:** TLS-16, TLS-24
+- **depends:** TLS-16, TLS-24, TLS-30
 
 A linked worktree whose folder holds another registered worktree is never removed, even when it is clean and merged: removing the outer folder would delete the inner one with its uncommitted work, and when the inner worktree sits under a git-ignored folder (such as the outer's own `.claude/worktrees/`), `git status` of the outer worktree does not report it. The guard itself looks only at the registered paths, not at `git status` or ignore rules. The check, `holds_registered` in strict mode over the list `build_registered` reads, compares a path in either spelling (git's and the shell's) and also when the outer entry is a link into a folder that holds one. The worktree's own path does not count, only one inside it.
-Per-Task mode (TLS-16) stops with exit 2, nothing removed, and a report naming both the outer worktree path and the inner worktree path.
+Per-Task mode (TLS-16) stops with exit 2, nothing removed, and a report naming both the outer worktree path and the inner worktree path. The closing rule line is TLS-30.
 
 ### TLS-26 — `tooling/task-cleanup.sh --sweep` and `--list` name the nested-worktree reason for an outer worktree that holds another registered worktree
 - **kind:** req
@@ -164,3 +177,24 @@ Only a layer absent from the list is refused, with the message that names it, th
 - **kind:** req
 
 In the scripts that run under `set -o pipefail` (`bootstrap.sh`, `tooling/*.sh`, the vendored copies), a command that feeds an early-exiting reader (`grep -q`, `head`, `sed -q`) is never used as a condition or a `!` operand. A writer killed by SIGPIPE makes the whole pipeline fail even though the reader matched, and the condition flips. The input is passed by a here-string, a file or a variable expansion instead, or the reader consumes all of its input.
+
+### TLS-27 — `tooling/layer-checks.sh` runs the local checks that the selected layers of a consumer declare
+- **kind:** req
+- **depends:** VEN-LCHK-1, VEN-ROLE-14
+
+Agent-facing, read-only, POSIX sh, run from the repository root; in a consumer it is `.claude/tooling/layer-checks.sh`, vendored with the core tooling. It reads the selected layers from the `# layers:` line of `.claude/instructions.yml` and the `localChecks` of each selected layer's vendored `.claude/stack/<layer>/layer.json` (the selection rule of VEN-ROLE-14); the manifest of a layer that is not selected is never read.
+A selected layer that has no vendored `layer.json` declares no check; that is not an error.
+It runs under Git Bash on Windows and in the CI images.
+
+### TLS-28 — `tooling/layer-checks.sh` runs every declared check, never stops at the first failure and prints one line per check and a verdict line
+- **kind:** req
+- **depends:** TLS-27
+
+Checks run in layer order, then in declaration order. A failing check's own output is shown before its line. Each check prints one line: `ok   <name>` or `FAIL <name> (exit <n>)`.
+The last line is `layer-checks: OK (<passed>/<total> checks passed)` when every check passed, otherwise `layer-checks: FAILED (<failed> of <total>: <names>)`, the failed names joined with `, ` in run order. When no selected layer declares a check, the line is `layer-checks: OK (0/0 checks passed)`.
+
+### TLS-29 — `tooling/layer-checks.sh` exits 0 when every check passes, 1 when any fails and 2 when an input is unreadable or invalid
+- **kind:** req
+- **depends:** TLS-27, TLS-28
+
+Exit 0: all declared checks passed. Exit 1: at least one check failed, after all of them ran. Exit 2: `.claude/instructions.yml` or a selected layer's manifest is unreadable or invalid; the message names the file.

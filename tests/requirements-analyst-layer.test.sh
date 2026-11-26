@@ -24,7 +24,7 @@
 #   REQ-ANL-2  the manifest declares the Analyst with skill, agent, patterns and hook; project specifics stay placeholders
 #   REQ-ANL-3  the tool set is the Tech-Writer's; the agent definition grants exactly one mcp__mcp-gitlab- prefix
 #   REQ-ANL-4  the identity row of the role is provisioned and the server reads analyst.pat (provisioning: requirements-analyst-provision.test.sh)
-#   REQ-ANL-5  the skill stamps the banner [Claude Log | Analyst]
+#   REQ-ANL-5  the Analyst stamps the banner [Claude Log | Analyst] through the manifesto's Silent Mode rule; its skill carries no banner line of its own
 #   REQ-ANL-6  the contract section of the agent definition equals the skill body
 #   REQ-ANL-7  the four challenges; the requirement is written after the owner's answer
 #   REQ-ANL-8  draft by default; approved only on the owner's recorded approval, quoted in the final message
@@ -162,7 +162,7 @@ const banner = entry.name.split('-').map((p) => p.charAt(0).toUpperCase() + p.sl
 check('REQ-ANL-5 the banner name of the role analyst is Analyst', banner === 'Analyst', banner);
 for (const f of [entry.skill, entry.agent]) {
   const text = read(LAYER, f);
-  check(`REQ-ANL-5 ${f} stamps [Claude Log | Analyst] once`, text.split('[Claude Log | Analyst]').length === 2, f);
+  check(`REQ-ANL-5 ${f} carries no banner line of its own (the Silent Mode rule of the manifesto stamps [Claude Log | Analyst])`, !text.includes('[Claude Log | Analyst]'), f);
   check(`REQ-ANL-5 ${f} is titled as the role Analyst`, /^# Role: Analyst\b/m.test(text), f);
   check(`REQ-ANL-5 ${f} stamps no other role's banner`, !/\[Claude Log \| (?!Analyst\]|<Role>\])/.test(text), f);
 }

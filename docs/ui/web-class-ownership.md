@@ -5,11 +5,46 @@
 The classes owned by an element E are the class names in E's state samples (the `sample` of each of the `states` of its spec, UI-PAL-6) on the nodes whose nearest `data-ds` ancestor-or-self is the root of E.
 A class on a node under a nested `data-ds="<other ID>"` root belongs to that other element and not to E.
 
+### UI-WEB-101 — A derived element owns its own classes and every class owned by each element of its base chain; ownership flows down the chain, never up
+- **kind:** req
+- **depends:** UI-PAL-10, UI-PAL-12, UI-WEB-74, UI-WEB-75, UI-WEB-99
+
+An element that extends another (UI-PAL-10) owns, in addition to the classes it owns by UI-WEB-74, every class owned by each element of its base chain. The base chain is resolved through the `extends` of the linkage map (UI-PAL-12). The classes of the element itself are read from its own samples only, never from the samples of a base (UI-WEB-99).
+A selector in the stylesheet of a derived element that uses a class owned by an element of its base chain is not a finding of UI-WEB-75.
+Ownership flows down the chain and never up: a class owned only by a derived element is not owned by its base, so a selector in the stylesheet of the base that uses it is still a finding of UI-WEB-75, which names the derived element as the owner. A class owned by an element outside the chain is still a finding.
+
+### UI-WEB-102 — The root node of a sample of a derived element carries the root class of each element of its base chain with its own; the classes on that node count as the derived element's
+- **kind:** req
+- **depends:** UI-WEB-74, UI-WEB-83, UI-WEB-101
+
+The root node of a sample of a derived element carries the root class of each element of its base chain together with its own root class, and its `data-ds` names the derived element, not a base. The classes on that node are classes of the derived element (UI-WEB-74), so the `@scope` root of a base (UI-WEB-83) matches the node and the stylesheet of the base applies to it unchanged.
+Example: the root of a sample of `DS-FIELD-NUMBER`, which extends `DS-INPUT`, has `class="ds-input ds-field-number"`.
+
+### UI-WEB-105 — A base chain that names an element absent from the palette or that forms a cycle is walked as far as it resolves; the check adds no finding of its own for the break
+- **kind:** req
+- **depends:** UI-LNK-30, UI-WEB-101, UI-WEB-103
+
+The class-ownership check walks the base chain of UI-WEB-101 from the element upward as far as it resolves. The walk ends at a base whose element is absent from the palette, and at an element it has already visited, so a cycle of `extends` ends it too and the check does not loop. The classes of the elements reached before the end are the ones the element may style; the check prints no finding for the break itself, which is a failing finding of the linkage check (UI-LNK-30).
+When the base of an element is absent from the palette, none of its stylesheets counts as inherited (UI-WEB-103), so the whole resolved `styles` of that element are checked under its own ID.
+
+### UI-WEB-103 — A stylesheet of a base chain is checked once, under the element whose own spec lists it, never again under a derived element
+- **kind:** req
+- **depends:** UI-PAL-11, UI-WEB-75, UI-WEB-83, UI-WEB-86, UI-WEB-101
+
+The resolved `styles` of a derived element include the stylesheets of its base chain (UI-PAL-11). The class-ownership check judges each stylesheet once, under the element whose own spec lists it. A stylesheet that the derived element inherits from its base is not checked again under the ID of the derived element.
+So the `@scope` root of an inherited stylesheet stays the root of the base (UI-WEB-83, UI-WEB-86), and the derived element is not reported for it.
+
+### UI-WEB-104 — The owner list of a class-ownership finding names every other element whose own samples carry the class
+- **kind:** req
+- **depends:** UI-WEB-74, UI-WEB-75, UI-WEB-99, UI-WEB-101
+
+The owners named by a finding of UI-WEB-75 are every element other than E whose own samples carry the class (UI-WEB-74, UI-WEB-99), in byte order of the IDs, separated by a comma and a space. Example: `owned by DS-FIELD-NUMBER, DS-INPUT`.
+
 ### UI-WEB-75 — A selector in an element stylesheet that uses a class owned by another element and not by itself is a finding that names the stylesheet, the selector, the class and the owner
 - **kind:** req
-- **depends:** UI-WEB-69, UI-WEB-70, UI-WEB-74
+- **depends:** UI-WEB-69, UI-WEB-70, UI-WEB-74, UI-WEB-101
 
-A check of UI-WEB-70 reports a finding for a selector in a stylesheet of element E (the `styles` of its spec, UI-WEB-69) that uses a class owned by another element and not owned by E (UI-WEB-74). The finding names E's stylesheet, the selector, the class and the owning element.
+A check of UI-WEB-70 reports a finding for a selector in a stylesheet of element E (the `styles` of its spec, UI-WEB-69) that uses a class owned by another element and not owned by E (UI-WEB-74, UI-WEB-101). The finding names E's stylesheet, the selector, the class and the owning element.
 Example: `.sheet-block .chip` in the stylesheet of `DS-SHEET-BLOCK`, where `.chip` is owned by `DS-CHIP` only.
 
 ### UI-WEB-76 — A class owned by both elements and a class owned by no element are not findings of the check

@@ -126,7 +126,7 @@ function loadShipped(root) {
   eq('UI-RN-10 the directories come from the React Native config and the linkage config', 'app/style/**/*.styles.ts app/style/**/*.styles.ios.ts app/style/**/*.styles.android.ts app/ui/**/*.styles.ts app/ui/**/*.styles.ios.ts app/ui/**/*.styles.android.ts app/screens/**/*.styles.ts app/screens/**/*.styles.ios.ts app/screens/**/*.styles.android.ts', moved[0].files.join(' '));
   eq('UI-RN-10 the token file follows the style directory', path.join('app', 'style', 'tokens.ts'), path.relative(path.join(root, '..'), moved[0].rules['ui-rn/style-imports'][1].tokensFile).split(path.sep).slice(1).join(path.sep));
   const globs = run(path.join(TOOLING, 'ui-rn-lint.cjs'), ['--root', root, 'globs']);
-  eq('UI-RN-10 the runner prints the same globs', entry.files.join('\n'), globs.stdout.trim());
+  eq('UI-RN-10 UI-RN-56 UI-RN-59 the runner prints the same globs, then the screen globs and the screen stylesheet globs', [...entry.files, 'src/screens/**/*.tsx', 'src/screens/**/*.jsx', 'design/style/screens/**/*.styles.ts', 'design/style/screens/**/*.styles.ios.ts', 'design/style/screens/**/*.styles.android.ts'].join('\n'), globs.stdout.trim());
 }
 
 // ---- the runner, with a stand-in for ESLint ------------------------------------------------------------------
@@ -157,13 +157,19 @@ function runner(root, exitCode) {
   const own = runner(root, 0);
   check('UI-RN-10 with a config of the project\'s own the runner passes no --config (the project includes the shipped one)', !own.calls[0].args.includes('--config'), own.calls[0].args.join(' '));
   const bare = fx.project({ layer: true });
-  const missing = run(path.join(TOOLING, 'ui-rn-lint.cjs'), ['--root', bare]);
+  // The runner also looks up from its own directory, so an image with ESLint at an ancestor (/node_modules in the tests-eslint
+  // image) would find it; a preload makes the package unresolvable whatever the image carries.
+  const hide = tmp('ui-rn-no-eslint');
+  put(hide, 'hide-eslint.cjs', "const M = require('module');\nconst orig = M._resolveFilename;\nM._resolveFilename = function (request, ...rest) {\n  if (request === 'eslint' || request.startsWith('eslint/')) { const e = new Error(`Cannot find module '${request}'`); e.code = 'MODULE_NOT_FOUND'; throw e; }\n  return orig.call(this, request, ...rest);\n};\n");
+  const missing = run(path.join(TOOLING, 'ui-rn-lint.cjs'), ['--root', bare], { env: Object.assign({}, process.env, { NODE_OPTIONS: `--require=${path.join(hide, 'hide-eslint.cjs').replace(/\\/g, '/')}` }) });
   eq('UI-RN-10 without ESLint installed the runner fails (exit)', 1, missing.status);
   check('UI-RN-10 and names the table of versions', missing.stderr.includes('ESLint is not installed') && missing.stderr.includes('README.md'), missing.stderr);
   eq('UI-RN-10 an unknown command is a usage error', 2, run(path.join(TOOLING, 'ui-rn-lint.cjs'), ['--root', root, 'fix']).status);
 }
 
 // ---- the real thing, when the packages are installed -------------------------------------------------------------
+// In CI a missing package is a failure, never a silent corpus-only run.
+if (process.env.UI_RN_LINT_REQUIRE === '1') check('UI-RN-10 the real ESLint and parser are installed where UI_RN_LINT_REQUIRE=1', REAL, `UI_RN_LINT_DEPS=${process.env.UI_RN_LINT_DEPS}`);
 if (REAL) {
   for (const item of CORPUS) {
     const live = treeOf(require(require.resolve('@typescript-eslint/parser', { paths: [DEPS] })), item.source);

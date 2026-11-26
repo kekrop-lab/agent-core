@@ -28,9 +28,9 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-RN-35 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Storybook, react-native-web, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|ESLint|Layer image tag|Node|Playwright|Storybook|TypeScript|TypeScript parser|Yarn|axe-core|pnpm|react-native-web', Object.keys(table).sort().join('|'));
+eq('UI-RN-35 UI-FMT-3 the table lists Node, ESLint, the TypeScript parser (and its TypeScript), Prettier, Storybook, react-native-web, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|ESLint|Layer image tag|Node|Playwright|Prettier|Storybook|TypeScript|TypeScript parser|Yarn|axe-core|pnpm|react-native-web', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn']) {
+for (const tool of ['Node', 'ESLint', 'TypeScript parser', 'TypeScript', 'Prettier', 'Storybook', 'react-native-web', 'Playwright', 'pnpm', 'Yarn']) {
   check(`UI-RN-35 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
 check('UI-RN-35 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>-<N>, never latest', new RegExp(`^v${table.Playwright.replace(/\./g, '\\.')}-[1-9][0-9]*$`).test(table['Layer image tag']), table['Layer image tag']);
@@ -42,23 +42,23 @@ const RN_DEFAULT = `$CI_REGISTRY_IMAGE/agent-core-ui-react-native:${table['Layer
   eq('TOOL-IMG-4 UI-RN-35 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
   const pkgs = {};
   for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
-  eq('TOOL-IMG-4 UI-RN-35 UI-RNA-20 the Dockerfile installs exactly Playwright, axe, ESLint, the TypeScript parser, TypeScript, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], eslint: table.ESLint, '@typescript-eslint/parser': table['TypeScript parser'], typescript: table.TypeScript, pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
+  eq('TOOL-IMG-4 UI-RN-35 UI-RNA-20 UI-FMT-3 the Dockerfile installs exactly Playwright, axe, ESLint, the TypeScript parser, TypeScript, Prettier, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], eslint: table.ESLint, '@typescript-eslint/parser': table['TypeScript parser'], typescript: table.TypeScript, prettier: table.Prettier, pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
   check('TOOL-IMG-4 UI-RN-50 the Dockerfile holds no Storybook and no react-native-web', !/storybook|react-native-web/i.test(dockerfile));
 }
 check('UI-RN-35 no cell of the table is a range or latest', Object.values(table).every((v) => !/[\^~*<>]|latest|\|\|/.test(v)));
 check('UI-RN-35 the only place a version is stated is the table: the README names each version elsewhere only as an install command or the image', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => Object.values(table).some((cell) => cell.includes(v))));
-check('UI-RN-35 the install commands of the README repeat the table', readme.includes(`npm install --save-dev eslint@${table.ESLint} @typescript-eslint/parser@${table['TypeScript parser']} typescript@${table.TypeScript}`) && readme.includes(`Storybook ${table.Storybook}`) && readme.includes(`react-native-web ${table['react-native-web']}`) && readme.includes(`Playwright ${table.Playwright}`));
+check('UI-RN-35 the install commands of the README repeat the table', readme.includes(`npm install --save-dev eslint@${table.ESLint} @typescript-eslint/parser@${table['TypeScript parser']} typescript@${table.TypeScript}`) && readme.includes(`npm install --save-dev prettier@${table.Prettier}`) && readme.includes(`Storybook ${table.Storybook}`) && readme.includes(`react-native-web ${table['react-native-web']}`) && readme.includes(`Playwright ${table.Playwright}`));
 {
   const checks = (readme.match(/Selecting it makes (\w+) CI checks/) || [])[1];
   const named = /Selecting it makes[^\n]*\n/.exec(readme)[0].match(/`ui-[a-z-]+`/g).filter((n, i, a) => a.indexOf(n) === i && !/screenshots/.test(n));
-  eq('UI-RN-28 the README counts the blocking checks it lists', 'four', checks);
-  eq('UI-RN-28 the README lists four blocking checks', 4, named.length);
+  eq('UI-RN-28 UI-FMT-5 the README counts the blocking checks it lists', 'five', checks);
+  eq('UI-RN-28 UI-FMT-5 the README lists five blocking checks', 5, named.length);
   check('UI-RN-9 UI-RN-23 the README says what the first pipeline needs: tokens.ts and .claude/ui-affected.json', /first pipeline is red until/.test(readme) && /ui-rn-tokens\.cjs build/.test(readme) && /\.claude\/ui-affected\.json/.test(readme));
   check('UI-RN-24 the README lists .storybook/ under globalBase', /globalBase[^\n]*\.storybook\//.test(readme));
 }
 
 // ---- UI-RN-28: the fragments -------------------------------------------------------------------------------
-eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-image.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-RN-28 UI-FMT-5 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-format.yml ui-rn-image.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-rn-tokens');
   eq('UI-RN-28 the tokens fragment defines the job and its defaults', '.ui-react-native-tokens-defaults ui-react-native-tokens', Object.keys(tokens).sort().join(' '));
@@ -74,7 +74,15 @@ eq('UI-RN-28 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-image.yml ui-rn
   eq('UI-RN-10 UI-RN-28 TOOL-IMG-1 the lint job installs nothing: it runs the runner only (ESLint, the parser and TypeScript are in the image)', 'node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs', ljob.script.join(' && '));
   eq('UI-RN-28 TOOL-IMG-4 the lint image is the variable UI_RN_IMAGE', '$UI_RN_IMAGE', lint['.ui-react-native-lint-defaults'].image);
   eq('UI-RN-27 TOOL-IMG-6 the lint default image is the layer image with the tag of the table', RN_DEFAULT, lint['.ui-react-native-lint-defaults'].variables.UI_RN_IMAGE);
-  for (const [name, doc, j] of [['ui-react-native-tokens', tokens, job], ['ui-react-native-lint', lint, ljob]]) {
+  const fmt = fragment('ui-rn-format');
+  eq('UI-FMT-5 the format fragment defines the job and its defaults', '.ui-react-native-format-defaults ui-react-native-format', Object.keys(fmt).sort().join(' '));
+  const fjob = fmt['ui-react-native-format'];
+  eq('UI-FMT-5 the format job extends the defaults, then the project hook', '.ui-react-native-format-defaults .ui-react-native-format-project', fjob.extends.join(' '));
+  eq('UI-FMT-5 UI-FMT-7 TOOL-IMG-1 the format job installs nothing: it runs prettier --check over the two globs, Prettier is in the image', 'prettier --check --ignore-unknown --no-error-on-unmatched-pattern "$UI_RN_FORMAT_INPUT" "$UI_RN_STYLE_INPUT"', fjob.script.join(' && '));
+  eq('UI-FMT-5 TOOL-IMG-4 the format image is the variable UI_RN_IMAGE', '$UI_RN_IMAGE', fmt['.ui-react-native-format-defaults'].image);
+  eq('UI-FMT-3 TOOL-IMG-6 the format default image is the layer image with the tag of the table', RN_DEFAULT, fmt['.ui-react-native-format-defaults'].variables.UI_RN_IMAGE);
+  eq('UI-FMT-6 the format job waits for the image build and for nothing else', 'ui-react-native-image-build', fjob.needs.join(' '));
+  for (const [name, doc, j] of [['ui-react-native-tokens', tokens, job], ['ui-react-native-lint', lint, ljob], ['ui-react-native-format', fmt, fjob]]) {
     eq(`UI-RN-28 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-RN-28 ${name} is interruptible`, true, j.interruptible);
     // UI-RN-28 CI-FP-1 CI-FP-3: the job carries the input filter of a merge request and runs unfiltered everywhere else; it is
@@ -139,7 +147,7 @@ function releaseRules(label, job) {
   check('UI-RN-47 TOOL-IMG-1 it installs nothing: Playwright and the axe packages are in the image', !/npm install|apk add|playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
   check('UI-RN-47 and makes a missing browser a failure, not a skip', /UI_RN_RENDERER_REQUIRE_BROWSER: "1"/.test(body));
   check('UI-RN-47 merge requests only, like the other test groups', /merge_request_event/.test(body));
-  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser, the render determinism across launches and the image wait for a root that appears during the first settle, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh\nsh tests/ui-browser-late-root.test.sh',fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
+  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser, the render determinism across launches and the image wait for a root that appears during the first settle and real Prettier on the format jobs, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh\nsh tests/ui-browser-late-root.test.sh\nsh tests/ui-format-prettier.test.sh',fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
   check('UI-RN-47 no other test list runs it (it is CI-only in its own job)', ['core', 'coreutils', 'curl', 'alpine', 'maven'].every((g) => !fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', `${g}.list`), 'utf8').includes('ui-rn-renderer')));
   const real = fs.readFileSync(path.join(fx.repo, 'tests', 'lib', 'ui-rn-renderer-cases.cjs'), 'utf8').replace(/^\/\/.*$/gm, '');
   check('UI-RN-47 the renderer cases use no fake of Playwright', !/fake-playwright|fake-rn-renderer|fake-renderer/.test(real));
@@ -151,9 +159,9 @@ function releaseRules(label, job) {
   const jobs = {};
   for (const f of fs.readdirSync(path.join(LAYER, 'ci'))) Object.assign(jobs, fragment(f.replace(/\.yml$/, '')));
   const names = Object.keys(jobs).filter((n) => !n.startsWith('.')).sort();
-  eq('UI-RN-28 UI-RNA-6 the layer defines exactly six jobs on its image and the job that builds the image', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-image-build ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
+  eq('UI-RN-28 UI-RNA-6 the layer defines exactly seven jobs on its image and the job that builds the image', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-format ui-react-native-image-build ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
   eq('UI-RN-26 only the two release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
-  eq('UI-RN-25 only the screenshot, the accessibility, the tokens and the lint job run on a merge request', 'ui-react-native-a11y ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
+  eq('UI-RN-25 only the screenshot, the accessibility, the tokens, the lint and the format job run on a merge request', 'ui-react-native-a11y ui-react-native-format ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
   check('UI-RN-28 every job of the layer extends its own .<job>-project hook last', names.every((n) => jobs[n].extends[jobs[n].extends.length - 1] === `.${n}-project`));
   check('UI-RN-28 every job namespaced ui-react-native- (VEN-SEAM-9, the layer basename)', names.every((n) => n.startsWith('ui-react-native-')));
 }

@@ -18,6 +18,7 @@ RUN npm install --global --no-audit --no-fund \
       @axe-core/playwright@4.14.0 \
       axe-core@4.14.0 \
       stylelint@17.16.0 \
+      prettier@3.10.1 \
       style-dictionary@5.7.1 \
       pnpm@12.16.1 \
       yarn@1.22.22 \

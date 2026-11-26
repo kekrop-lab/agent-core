@@ -10,7 +10,7 @@ How a screen goes from requirements to implementation Tasks, and what the Archit
 3. Approval is the closing of the design Task. The design directory then holds the mockup folder, the baseline screenshots of the approved state and the output of `ui-estimate.cjs` for that mockup, produced without `--allow-untagged`.
 4. Only then are the implementation Tasks cut (where `stack/requirements` is selected, after the owner's approval is recorded on the Issue and a `requirements` Task sets `approved`).
 
-A feature is always an Issue; the design Task is one of its Tasks. A purely visual change of an existing element (restyling only; no change of states, events, text slots or screen behaviour) needs no facts and no implementation Tasks: it is a design Task alone.
+A feature is always an Issue; the design Task is one of its Tasks. A purely visual change of an existing element (restyling only; no change of states, events, text slots or screen behaviour) needs no facts and no implementation Tasks: it is a design Task alone. A change that defines or alters the states, events or text slots of an element, new or existing, or the behaviour of a screen, starts from the facts: the Designer stops and asks before drawing it. Before it adds an element, the Designer follows `palette.md#reuse`.
 
 <!-- id: routing -->
 ## 2. Routing a design Task (Architect)
@@ -40,7 +40,8 @@ The Designer cuts nothing. A layout the mockup does not show is a question to th
 ## 4. The Designer's tools and config (Designer)
 
 * Palette impact estimate: `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged]`. Pseudo-locale toggle: copy `.claude/stack/ui/tooling/ui-pseudo-locale.js` into the mockup folder and include it with `<script src="ui-pseudo-locale.js"></script>`. Linkage check: `node .claude/stack/ui/tooling/ui-linkage.cjs check`.
-* The write boundary reads `.claude/ui-design.json`, every key optional; an absent file means the defaults. The palette directory is read from `.claude/ui-linkage.json` and is writable too.
+* The write boundary reads `.claude/ui-design.json`, every key optional; an absent file means the defaults. The palette directory and the screen stylesheet directory (`screenStyles`, default `design/style/screens`) are read from `.claude/ui-linkage.json` and are writable too, even when no `styleLayer` entry covers them.
+* The screen layout is delivered twice: drawn in the mockup, and written as the screen stylesheet, one file per screen, in the `screenStyles` directory. It holds layout properties and token values only. A screen has no text or control of its own and a palette element names no screen (`screens.md#screens`).
 
 | key | type | default | meaning |
 |---|---|---|---|
@@ -54,7 +55,7 @@ An unreadable file, an unknown key or a value of the wrong type makes the hook r
 
 The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own. Go through every item.
 
-1. **Write set.** The hook does not judge a write made by a shell command, so the diff is the check: every path the merge request touches lies inside the Designer's allowed write set, that is the style layer and the design directory from `.claude/ui-design.json` and the palette directory from `.claude/ui-linkage.json` (defaults in section 4). A path outside that set is a finding, whatever it contains.
+1. **Write set.** The hook does not judge a write made by a shell command, so the diff is the check: every path the merge request touches lies inside the Designer's allowed write set, that is the style layer and the design directory from `.claude/ui-design.json` and the palette directory and the screen stylesheet directory (`screenStyles`) from `.claude/ui-linkage.json` (defaults in section 4). A path outside that set is a finding, whatever it contains.
 2. **State matrix.** The mockup shows the state matrix complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project. A missing cell is a failed item.
 3. **Operability.** Each interaction the Task's requirements name is operable in the mockup, in addition to the static state matrix: a toggle, the locale switch, an appearing field error or form notice, a loading and a result state, an opening popup or dialog. An interaction that cannot be triggered in the mockup is a failed item.
 4. **Tokens.** Every colour, size, spacing and font in a style is a design token; a raw value is a failed item.
@@ -65,5 +66,7 @@ The checklist below is the whole review of a `kind::design` merge request; it ad
 9. **Version linkage.** Each element version bump in the diff is accompanied by the result of the linkage check (`ui-linkage.cjs check`) in the merge request. The review accepts the `DEBT` lines that a bump introduces (a component still declaring the older version is the catch-up work of a later Task) and likewise the `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines that the screenshot and accessibility runs of the merge request print for those components, counting none of them as a failed item; any other line of the check (`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`) is a failed item.
 10. **Baselines.** A baseline screenshot changes only in the design Task, and the changed files are the ones the CI job published as its job artifact, not a screenshot rendered on the Designer's machine. A baseline changed in a Task of another kind, or differing from the artifact, is a failed item.
 11. **Stability.** The mockup keeps A1 of `interface.md#a1-stability` in every cell of the state matrix, that is every state, every locale and every breakpoint: no change of state or locale, appearing message or appearing indicator changes an element's width or moves a container, space for what can appear is reserved (a message about an element takes the place of the text already shown for that element and adds no space beside or below it; each element has one reserved slot, sized for the longest single thing it can show, never for the sum of the things it can show; messages are written to fit the slot, and the slot does not grow to fit them), and the screens of one flow share one frame in every locale. A2 to A8 are orientation for the Designer and are not review items.
+12. **Screen-agnostic elements.** A new or renamed palette element whose ID or spec names a screen, or whose only purpose is one screen's layout or state, is a failed item (`screens.md#screens`).
+13. **Reuse.** Every new palette element in the diff names the closest existing elements and the reason none of them fits (a variant, a size, a state, or an element extending one of them), in the merge request description or the spec (`palette.md#reuse`). A new element without it, or one whose reason the `SIMILAR` lines of the committed estimate plainly contradict, is a failed item.
 
 A failed item is an ordinary inline finding of the merge request, reported and cleared like any other review finding.

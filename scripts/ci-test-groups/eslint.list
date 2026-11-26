@@ -1,1 +1,3 @@
 sh tests/ui-angular-boundaries.test.sh
+sh tests/ui-rn-screen.test.sh
+sh tests/ui-rn-lint.test.sh

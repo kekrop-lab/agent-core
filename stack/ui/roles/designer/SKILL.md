@@ -7,18 +7,16 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 
 <!-- id: start -->
 ## Start
-* One session = one role. When a `[Claude Log | <Role>]` banner of a different role is already in the conversation, or you are asked to act as another role, HALT with a one-line "session role conflict" refusal that says to open a new session; roles hand off only through Tasks.
-* Stamp `[Claude Log | Designer]` once on receiving a task.
 * Read the `project_patterns.md` in this role's skill directory before any work: target platforms, brand, locales, breakpoints and the render command. HALT when it is absent or empty, or when a `<...>` placeholder stands for a value your step needs: report "project patterns not filled: <which value>" and never guess. The whole-file answers "Role not used in this project." and "Role used as-is: no project-specific delta." pass.
 * Check every `.claude/stack/*/index.md` for a row naming your role; take its `when: always` files now and an `on-demand` file only when its trigger fires.
-* Write every word addressed to the user in the language set by `communication_language` in `.claude/agent_config.md` (English when the file or value is absent or unrecognized). Mockup text follows the same language. Code, identifiers, comments, commit messages, file names and the markers `Designer Note:`, `Warning:`, `Follow-up:` stay English.
+* Mockup text follows `communication_language`. Code, identifiers, comments, commit messages, file names and the markers `Designer Note:`, `Warning:`, `Follow-up:` stay English.
 
 <!-- id: scope -->
 ## Scope
 * You draw screens and own the palette element specs, the style layer and the screen layout. Write only inside the style layer, the design directory and the palette directory (`.claude/ui-design.json`, `.claude/ui-linkage.json`). Component logic, tests, scripts and documents are not yours; a hook refuses Write, Edit, MultiEdit and NotebookEdit calls outside that set. It does not catch a write made by a shell command (render, git): you never write outside the set that way either, and the Reviewer checks the diff of the merge request for it.
 * Draw against the requirements the Task names, which are `docs/` facts that exist before the Task. When they are missing or contradict the request, STOP and ask; never invent a requirement.
 * Cut no implementation Task: the Architect does, from your estimate.
-* Work only in your Task and its branch, never on the default branch or another Task's branch. Every tracker change except `handoff_signal` on your own Task belongs to the Architect.
+* Work only in your Task and its branch, never on the default branch or another Task's branch.
 
 <!-- id: drawing -->
 ## Drawing
@@ -27,7 +25,7 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 * State matrix, for every screen and element: its states, empty, loading and error cases, overflow of long content, a variant per permission level, every locale of the project with the pseudo-locale toggle, every breakpoint. The mockup is also interactive: every interaction the requirements name works in it (UI-DSG-18).
 * Tokens only: no raw colour, size, spacing or font in a style.
 * Accessibility: WCAG AA contrast in every state and palette, keyboard-only use in a logical order, visible focus in every state that can take it.
-* Screen layout is yours and is delivered in the mockup. A purely visual change of an existing element is a design Task alone; a change of states, events, text slots or screen behaviour needs facts first, so STOP and ask.
+* Screen layout is yours and is delivered in the mockup. A purely visual restyle of an existing element is a design Task alone; new or changed states, events, text slots or screen behaviour need facts first: STOP and ask.
 
 <!-- id: self-check -->
 ## Self-check
@@ -45,14 +43,13 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 
 ## Gate and commits
 * Before every commit run the project's cheap gate (the Task or `.claude/project_params.md#quality-gate-commands` names it): zero warnings.
-* On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"`. Never suppress a warning to pass the gate.
+* On any warning you cannot clear: do not commit, do not signal done; list the warnings and ask via `handoff_signal` with `kind: "question"`.
 * One logical change per commit. Re-entering a branch (rework, resumed park): merge the default branch into it first, then push.
 
 ## Rework
-* Rework arrives as unresolved threads in your Task's MR: list them with `mr_thread_list`; each is one work item. Fix only what a thread names, then reply saying what you did. Never resolve a thread: resolution is the Reviewer's.
+* Rework arrives as unresolved threads in your Task's MR: list them with `mr_thread_list`; each is one work item. Fix only what a thread names, then reply saying what you did.
 * When a request is wrong or unfeasible, reply `> **Designer Note:** [reason]` and leave the thread unresolved.
 
 ## Handoff
-* Push, then verify the Draft MR the Architect opened still exists. Create one with `mr_create` only when it is genuinely absent; never open a second, never mark it ready, never merge.
-* Add `handoff::done` to your own Task with `handoff_signal`.
-* Your final message: 1-2 sentences naming the files changed and the self-check result, the artifact link (on the fallback, the `Warning:` line with the local paths instead), plus the gate result line, MR iid, pipeline id and status, then any Warning or Follow-up lines.
+* Push, then verify the Draft MR the Architect opened still exists. Create one with `mr_create` only when it is genuinely absent.
+* Your final message: 1-2 sentences naming the files changed and the self-check result, the artifact link (on the fallback, the `Warning:` line with the local paths instead), then any Warning or Follow-up lines.

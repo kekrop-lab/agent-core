@@ -1,6 +1,6 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Table-driven oracle for `stack/ui/tooling/ui-affected.cjs` (agent-core Task #928; facts UI-AFF-1..18):
+# Table-driven oracle for `stack/ui/tooling/ui-affected.cjs` (agent-core Task #928; the UI-AFF facts in docs/ui/affected.md):
 # which components a merge request must screenshot. Every rule has a case: the changed paths (rename,
 # deletion, a path with a space), the three verdicts and their text and JSON bytes, the transitive and
 # cyclic composition closure, element styles and specs, the global base, tokens, the conservative
@@ -283,8 +283,8 @@ check "UI-AFF-12 UI-AFF-8 an empty config has no global base: the reset file is 
 reset_base
 put "$R" src/helper.ts "export const h = 2;"
 commit_all
-check "UI-AFF-15 a helper without a declaration under a component directory forces a full run, with the reason" \
-  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)')"
+check "UI-AFF-15 UI-AFF-26 a helper without a declaration under a component directory forces a full run, with the reason" \
+  "$(nl 'full run' 'reason: src/helper.ts: no component imports it (src)')"
 
 reset_base
 put "$R" src/helper.ts "export const h = 2;"
@@ -292,7 +292,7 @@ put "$R" src/button/index.tsx "// implements DS-BUTTON@1
 export const B = 4;"
 commit_all
 check "UI-AFF-4 a full run wins over a list" \
-  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)')"
+  "$(nl 'full run' 'reason: src/helper.ts: no component imports it (src)')"
 
 reset_base
 G "$R" rm -q src/card/card.tsx
@@ -310,13 +310,13 @@ reset_base
 G "$R" mv src/helper.ts "src/sp ace/helper moved.ts"
 G "$R" commit -q -m rename2
 check "UI-AFF-2 UI-AFF-15 both sides of a rename are reported, a space in the path kept whole (sorted)" \
-  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)' 'reason: src/sp ace/helper moved.ts: unclassified under UI root (src)')"
+  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)' 'reason: src/sp ace/helper moved.ts: no component imports it (src)')"
 
 reset_base
 put "$R" lib/ui/x.ts "x"
 commit_all
 check "UI-AFF-15 UI-AFF-8 a file under an extra root forces a full run" \
-  "$(nl 'full run' 'reason: lib/ui/x.ts: unclassified under UI root (lib/ui)')"
+  "$(nl 'full run' 'reason: lib/ui/x.ts: no component imports it (lib/ui)')"
 
 reset_base
 put "$R" lib/ui/x.ts "x"
@@ -335,13 +335,13 @@ reset_base
 put "$R" README.md "changed"
 put "$R" docs/x.md "x"
 commit_all
-check "UI-AFF-17 paths outside every UI root are not UI-relevant: none" "none"
+check "UI-AFF-17 UI-AFF-26 paths outside every UI root are not UI-relevant: none" "none"
 
 reset_base
 put "$R" src/button/index.spec.tsx "x"
 put "$R" src/helper.test.ts "x"
 commit_all
-check "UI-AFF-17 *.spec.* and *.test.* files under a root are not UI-relevant" "none"
+check "UI-AFF-17 UI-AFF-26 *.spec.* and *.test.* files under a root are not UI-relevant" "none"
 
 reset_base
 put "$R" src/ignored/story.ts "changed"
@@ -454,7 +454,7 @@ put "$M" web/lib/new.ts "y"
 G "$M" add -A
 G "$M" commit -q -m new
 aff --target base --map "$WORK_DIR/map.json"
-assert_eq "UI-AFF-15 --map: a file the map does not know under the configured component directory is a full run" "$(nl 'full run' 'reason: web/lib/new.ts: unclassified under UI root (web/lib)')" "$OUT"
+assert_eq "UI-AFF-15 --map: a file the map does not know under the configured component directory is a full run" "$(nl 'full run' 'reason: web/lib/new.ts: no component imports it (web/lib)')" "$OUT"
 G "$M" reset -q --hard base
 put "$M" web/pal/DS-D.json "y"
 G "$M" add -A
@@ -713,6 +713,199 @@ aff --target -x
 assert_eq "UI-AFF-7 a --target starting with a dash is a usage error" "2" "$RC"
 assert_eq "UI-AFF-7 and prints nothing on stdout" "" "$OUT"
 
+# ---- screen stylesheets (UI-AFF-27, UI-AFF-25) -----------------------------------------------------------------
+R="$(new_root proj5)"
+G "$R" init -q
+spec "$R" DS-BUTTON 1
+put "$R" src/button/index.tsx "// implements DS-BUTTON@1
+export const B = 1;"
+put "$R" design/style/screens/home.css "/* layout */"
+put "$R" ui/layout/home.css "/* layout */"
+put "$R" design/style/screens-extra/x.css "x"
+put "$R" design/style/global.css "x"
+put "$R" .claude/ui-affected.json '{ "roots": ["design"] }'
+G "$R" add -A
+G "$R" commit -q -m base
+G "$R" tag base
+
+put "$R" design/style/screens/home.css "changed"
+commit_all
+check "UI-AFF-27 a change only to a screen stylesheet under the default screenStyles is none although the path lies under a UI root" "none"
+
+reset_base
+put "$R" design/style/screens/home.css "changed"
+put "$R" design/style/screens/new-page.css "new"
+put "$R" src/button/index.tsx "// implements DS-BUTTON@1
+export const B = 2;"
+commit_all
+check "UI-AFF-27 UI-AFF-25 a screen stylesheet together with a component change selects that component only" \
+  "$(nl components src/button/index.tsx)"
+
+reset_base
+put "$R" design/style/screens-extra/x.css "changed"
+commit_all
+check "UI-AFF-27 a sibling directory that only shares the screenStyles prefix is no screen stylesheet: unclassified under a UI root, full run" \
+  "$(nl 'full run' 'reason: design/style/screens-extra/x.css: unclassified under UI root (design)')"
+
+reset_base
+put "$R" design/style/screens/home.css "changed"
+commit_all
+put "$R" .claude/ui-affected.json '{ "roots": ["design"], "tokens": ["design/style/screens/home.css"] }'
+check "UI-AFF-27 UI-AFF-10 a tokens entry covering a screen stylesheet wins: step 1 comes before step 3, a full run" \
+  "$(nl 'full run' 'reason: design/style/screens/home.css: token (design/style/screens/home.css)')"
+
+put "$R" .claude/ui-affected.json '{ "roots": ["design"], "ignore": ["design/style/screens"] }'
+check "UI-AFF-27 UI-AFF-10 an ignore entry covering a screen stylesheet hides it: step 2 comes before step 3" "none"
+
+reset_base
+put "$R" ui/layout/home.css "changed"
+put "$R" design/style/screens/home.css "changed"
+commit_all
+put "$R" .claude/ui-affected.json '{ "roots": ["design", "ui"] }'
+put "$R" .claude/ui-linkage.json '{ "screenStyles": "ui/layout/" }'
+check "UI-AFF-27 a configured screenStyles directory is the one read: its stylesheet is none, the default directory is then an ordinary UI-root path" \
+  "$(nl 'full run' 'reason: design/style/screens/home.css: unclassified under UI root (design)')"
+
+# a screenStyles directory under or equal to a globalBase entry is a config error naming both
+put "$R" .claude/ui-linkage.json '{}'
+for _gb in 'design/style' 'design/style/screens' '.'; do
+  put "$R" .claude/ui-affected.json "{ \"globalBase\": [\"$_gb\"] }"
+  aff --target base
+  assert_eq "UI-AFF-27 UI-AFF-12 a screenStyles directory under or equal to the globalBase entry [$_gb]: exit 2" "2" "$RC"
+  assert_eq "UI-AFF-27 no verdict on stdout for [$_gb]" "" "$OUT"
+  case "$ERR" in *screenStyles*globalBase*) ;; *) fail "UI-AFF-27 the message names both keys for [$_gb]" "$ERR" ;; esac
+  case "$ERR" in *"\"$_gb\""*) ;; *) fail "UI-AFF-27 the message names the globalBase entry [$_gb]" "$ERR" ;; esac
+done
+put "$R" .claude/ui-affected.json '{ "globalBase": ["design/style/screens-extra", "design/style/global.css"] }'
+aff --target base
+assert_eq "UI-AFF-27 a globalBase entry that only shares a prefix with screenStyles, or sits beside it, is no error" "0" "$RC"
+put "$R" .claude/ui-affected.json '{ "globalBase": ["design/style"] }'
+aff --full
+assert_eq "UI-AFF-27 --full reads no config: the conflicting pair does not stop it" "0" "$RC"
+
+# the error applies only when screenStyles is set explicitly or the default directory exists in the tree
+R="$(new_root proj6)"
+G "$R" init -q
+put "$R" design/style/other.css "x"
+put "$R" .claude/ui-affected.json '{ "globalBase": ["design"] }'
+G "$R" add -A
+G "$R" commit -q -m base
+G "$R" tag base
+put "$R" design/style/other.css "changed"
+commit_all
+aff --target base
+assert_eq "UI-AFF-27 neither the key nor the default directory: a globalBase entry over the default path is no error" "0" "$RC"
+assert_eq "UI-AFF-27 UI-AFF-12 and the path is global base as before" "$(nl 'full run' 'reason: design/style/other.css: global base (design)')" "$OUT"
+put "$R" .claude/ui-linkage.json '{ "screenStyles": "design/style/screens" }'
+aff --target base
+assert_eq "UI-AFF-27 the key set explicitly under a globalBase entry, the directory absent: exit 2" "2" "$RC"
+case "$ERR" in *screenStyles*globalBase*) ;; *) fail "UI-AFF-27 the message names both keys (explicit key)" "$ERR" ;; esac
+put "$R" .claude/ui-linkage.json '{}'
+put "$R" design/style/screens/home.css "x"
+aff --target base
+assert_eq "UI-AFF-27 the default directory exists in the tree under a globalBase entry: exit 2" "2" "$RC"
+
+# ---- L: the import graph (UI-AFF-26, UI-AFF-28, UI-AFF-29, UI-AFF-30) ------------------------------------
+# A imports a helper and a barrel that re-exports B; C composes A; D is unrelated; a story imports B; an
+# orphan module is imported by nobody.
+R="$(new_root proj4)"
+G "$R" init -q
+spec "$R" DS-A 1
+spec "$R" DS-B 1
+spec "$R" DS-C 1
+spec "$R" DS-D 1
+put "$R" src/a/A.tsx "// implements DS-A@1
+import { fit } from './_support/fit';
+import { B } from './index';"
+put "$R" src/a/index.ts "export { B } from '../b/B';"
+put "$R" src/a/_support/fit.ts "export const fit = 1;"
+put "$R" src/a/_support/unused.ts "export const unused = 1;"
+put "$R" src/b/B.tsx "// implements DS-B@1
+export const B = 1;"
+put "$R" src/b/B.stories.ts "import { B } from './B';"
+put "$R" src/b/Bare.stories.ts "export default {};"
+put "$R" src/c/C.tsx "// implements DS-C@1
+import { A } from '../a/A';"
+put "$R" src/d/D.tsx "// implements DS-D@1
+export const D = 1;"
+G "$R" add -A
+G "$R" commit -q -m base
+G "$R" tag base
+
+reset_base
+put "$R" src/a/_support/fit.ts "export const fit = 2;"
+commit_all
+check "UI-AFF-29 UI-AFF-11 a changed helper seeds the component that imports it, its composer follows, an unrelated component never" \
+  "$(nl components src/a/A.tsx src/c/C.tsx)"
+
+reset_base
+put "$R" src/b/B.stories.ts "import { B } from './B'; // changed"
+commit_all
+check "UI-AFF-28 UI-AFF-11 a changed story seeds the component it imports, and the components that compose it (B, A through the barrel, C)" \
+  "$(nl components src/a/A.tsx src/b/B.tsx src/c/C.tsx)"
+
+reset_base
+put "$R" src/a/index.ts "export { B } from '../b/B'; // changed"
+commit_all
+check "UI-AFF-29 a changed barrel is just a module: it seeds the components that import it, and their composers" \
+  "$(nl components src/a/A.tsx src/c/C.tsx)"
+
+reset_base
+put "$R" src/a/_support/unused.ts "export const unused = 2;"
+commit_all
+check "UI-AFF-29 UI-AFF-16 a module no component imports is a full run, the reason names it" \
+  "$(nl 'full run' 'reason: src/a/_support/unused.ts: no component imports it (src)')"
+
+reset_base
+put "$R" src/b/Bare.stories.ts "export default { changed: 1 };"
+commit_all
+check "UI-AFF-28 UI-AFF-16 a story that imports no component is a full run, the reason names it" \
+  "$(nl 'full run' 'reason: src/b/Bare.stories.ts: story imports no component (src)')"
+
+reset_base
+G "$R" rm -q src/a/_support/fit.ts
+G "$R" commit -q -m delete
+check "UI-AFF-30 a deleted module keeps the full run, though its importer was walked before" \
+  "$(nl 'full run' 'reason: src/a/_support/fit.ts: unclassified under UI root (src)')"
+
+reset_base
+put "$R" src/a/_support/fit.ts "export const fit = 2;"
+put "$R" src/a/_support/unused.ts "export const unused = 2;"
+commit_all
+check "UI-AFF-4 UI-AFF-29 a full run for one module wins over the components another one selected" \
+  "$(nl 'full run' 'reason: src/a/_support/unused.ts: no component imports it (src)')"
+
+reset_base
+put "$R" src/a/_support/fit.ts "export const fit = 3;"
+commit_all
+aff --target base --json
+assert_eq "UI-AFF-29 --json carries the same selection" "$(nl '{' '  "version": 1,' '  "verdict": "components",' '  "components": [' '    "src/a/A.tsx",' '    "src/c/C.tsx"' '  ],' '  "reasons": []' '}')" "$OUT"
+
+# --map: the map file stays the component list, the import graph is read from the working tree on need
+node "$REPO_ROOT/stack/ui/tooling/ui-linkage.cjs" map --root "$R" > "$WORK_DIR/map4.json"
+check "UI-AFF-3 UI-AFF-31 UI-AFF-29 --map: a changed helper selects through the import graph of the working tree" \
+  "$(nl components src/a/A.tsx src/c/C.tsx)" --map "$WORK_DIR/map4.json"
+
+reset_base
+put "$R" src/b/B.stories.mdx "import { B } from './B'"
+commit_all
+check "UI-AFF-28 UI-AFF-16 a .stories.mdx file cannot be walked: a full run with the unclassified reason" \
+  "$(nl 'full run' 'reason: src/b/B.stories.mdx: unclassified under UI root (src)')"
+
+reset_base
+put "$R" src/b/B.stories.ts "import { B } from './B';
+import z from '@nope/z';"
+commit_all
+check "UI-AFF-28 a story that reaches a component is not widened by an import it cannot resolve" \
+  "$(nl components src/a/A.tsx src/b/B.tsx src/c/C.tsx)"
+
+reset_base
+put "$R" src/a/_support/fit.ts "import z from '@nope/z';
+export const fit = 4;"
+commit_all
+check "UI-AFF-29 a module reached by a component is not widened by an import it cannot resolve" \
+  "$(nl components src/a/A.tsx src/c/C.tsx)"
+
 # ---- J: shape of the script itself (UI-AFF-1, UI-LAY-3) -----------------------------------------------------
 REQUIRES="$(grep -o "require('[^']*')" "$AFF" | sort -u | tr '\n' ' ')"
 assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the sibling ui-linkage.cjs (no second map parser)" \
@@ -723,4 +916,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "FAILED ($FAIL_COUNT):$FAILURES" >&2
   exit 1
 fi
-echo "OK: ui-affected - the closure (transitive, cyclic, shared composers), element styles and specs, global base, tokens, the conservative fallback with reasons, ignored and test paths, a path matching two entries, renames, deletions and paths with spaces, text and JSON bytes, --map, --full without git or map, and the exit codes 0/1/2"
+echo "OK: ui-affected - the closure (transitive, cyclic, shared composers), element styles and specs, global base, tokens, the conservative fallback with reasons, ignored and test paths, a path matching two entries, renames, deletions and paths with spaces, text and JSON bytes, --map, --full without git or map, screen stylesheets (never a full run, tokens and ignore keep their step, the globalBase config error), the import graph (stories, helpers, barrels, orphans, deletions), and the exit codes 0/1/2"

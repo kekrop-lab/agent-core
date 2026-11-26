@@ -1,6 +1,6 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the interface principles of the UI layer, stack/ui/interface.md (facts UI-IFC-1..13):
+# Oracle for the interface principles of the UI layer, stack/ui/interface.md (the UI-IFC facts in docs/ui/interface.md):
 # the topic file holds the eight principles under their stable anchors and names no framework, number
 # or narrow example (UI-IFC-1, UI-IFC-13); each principle carries its agreed wording (UI-IFC-2..9);
 # stack/ui/index.md has a designer row and a coder row naming it and the designer SKILL.md carries

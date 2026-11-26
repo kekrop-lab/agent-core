@@ -21,10 +21,10 @@ function prune(node) {
   return out;
 }
 
-// {ast} for a source the parser accepts, {error} for one it rejects.
-function treeOf(parser, source) {
+// {ast} for a source the parser accepts, {error} for one it rejects. `jsx` reads the source as .tsx (a screen component).
+function treeOf(parser, source, jsx) {
   try {
-    return { ast: prune(parser.parse(source, { loc: true, range: false, sourceType: 'module', ecmaVersion: 'latest' })) };
+    return { ast: prune(parser.parse(source, { loc: true, range: false, sourceType: 'module', ecmaVersion: 'latest', ...(jsx ? { ecmaFeatures: { jsx: true } } : {}) })) };
   } catch (e) {
     return { error: String(e.message).split('\n')[0], line: e.lineNumber === undefined ? null : e.lineNumber };
   }

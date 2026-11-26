@@ -55,7 +55,7 @@ for f in index.md README.md structure.md invariants.md layer.json; do
   assert_eq "UI-ANG-3 UI-ANG-2 shipped file stack/angular/$f" "yes" "$(exists "$LAYER/$f")"
 done
 MANIFEST="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(m).join(",")+"|"+JSON.stringify(m.requires))' "$LAYER/layer.json")"
-assert_eq "UI-ANG-2 the manifest has the key requires with the single entry stack/ui-web and no roles key" 'requires|["stack/ui-web"]' "$MANIFEST"
+assert_eq "UI-ANG-2 the manifest has the key requires with the single entry stack/ui-web and no roles key (its only other key is localChecks)" 'requires,localChecks|["stack/ui-web"]' "$MANIFEST"
 for d in roles; do
   assert_eq "UI-ANG-5 the layer ships no $d directory" "no" "$(exists "$LAYER/$d")"
 done
@@ -185,7 +185,12 @@ assert_has "UI-ANG-22 B10.6 the error is chosen by a machine-readable code" "$(s
 assert_has "UI-ANG-23 B10.7 hiding is not denying" "$(section_body hide-not-deny)" "Data a user must not see is never sent to that user's client; the front never relies on hiding it in the UI."
 assert_has "UI-ANG-24 B10.8 heavy islands" "$(section_body heavy-islands)" 'Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.'
 assert_has "UI-ANG-25 B10.9 styles and behaviour" "$(section_body styles-and-behaviour)" "Styles are the Designer's, behaviour the Coder's."
-assert_has "UI-ANG-25 B10.9 feature components carry no styles" "$(section_body styles-and-behaviour)" 'Feature components carry no styles.'
+assert_has "UI-ANG-25 B10.9 a feature component carries no styles, a page links its screen stylesheet" "$(section_body styles-and-behaviour)" 'A feature component carries no styles, with one exception: a page'
+assert_has "UI-ANG-25 the page links exactly one stylesheet under screenStyles" "$(section_body styles-and-behaviour)" 'links exactly one stylesheet, its screen stylesheet under the `screenStyles` directory'
+assert_has "UI-ANG-25 the components of a feature are part of its screen" "$(section_body styles-and-behaviour)" 'The components of a feature under `components/` are part of its screen and follow the same template rule as its pages.'
+for item in '`div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container` and `ng-template`' '`router-outlet`' '(`@if`, `@for`, `@switch`, `@defer`, `@let`)' '`title`, `placeholder`, `alt`, `aria-label` and `label` on a container'; do
+  assert_has "UI-ANG-61 UI-ANG-62 the section states $item" "$(section_body styles-and-behaviour)" "$item"
+done
 assert_has "UI-ANG-52 a palette component links the stylesheets of its element through styleUrl or styleUrls and writes no CSS of its own" "$(section_body styles-and-behaviour)" 'through `styleUrl` or `styleUrls`, writes no CSS of its own,'
 assert_has "UI-ANG-52 a palette component writes encapsulation: ViewEncapsulation.None explicitly" "$(section_body styles-and-behaviour)" 'writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`'
 assert_has "UI-ANG-52 the element stylesheet is bounded by its @scope block, not by Angular" "$(section_body styles-and-behaviour)" 'The boundary of the element'"'"'s styles is the `@scope` block of the element stylesheet'
@@ -208,7 +213,7 @@ for r in coder reviewer; do
   assert_eq "UI-ANG-50 the $r has exactly one row naming the job angular-structure" "1" "$(printf '%s\n' "$INDEX" | grep -c "^| $r | structure.md | on-demand: .*angular-structure" || true)"
   ROW3="$(row $r 3)"
   assert_has "UI-ANG-50 the third $r row names the job being red" "$ROW3" "when the CI job \`angular-structure\` is red"
-  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'palette-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
+  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'screen-template:invariants.md#styles-and-behaviour' 'palette-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
     assert_has "UI-ANG-50 the third $r row maps the rule ${pair%%:*}" "$ROW3" "\`${pair%%:*}\`"
     assert_has "UI-ANG-50 the third $r row names ${pair#*:}" "$ROW3" "${pair#*:}"
   done

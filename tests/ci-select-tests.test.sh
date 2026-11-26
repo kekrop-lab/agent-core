@@ -26,7 +26,7 @@ trap 'rm -rf "$W"' EXIT
 FAILS=0
 fail() { FAILS=$((FAILS + 1)); echo "FAIL [$1]: $2"; }
 
-ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven agent-layers-sync-test tests-playwright tests-eslint"
+ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven tests-maven-jdk25 agent-layers-sync-test tests-playwright tests-eslint"
 CU="tests-core tests-core-coreutils"   # the two groups that always run
 
 # sel <paths-with-newlines-or-empty> [extra selector args...] - sets RC and OUT
@@ -89,11 +89,15 @@ sel ".claude/tooling/hooks/x.cjs
 sel "stack/java/foo.md
 "; runs "A8 stack/java: always-run + maven" "$CU tests-maven"
 sel "pom.xml
-"; runs "A8 pom.xml: always-run + maven" "$CU tests-maven"
+"; runs "A8 pom.xml: always-run + both maven groups" "$CU tests-maven tests-maven-jdk25"
 sel "tooling/provision-identities.sh
 "; runs "A9 tooling: always-run + curl + alpine" "$CU tests-core-curl tests-alpine"
 sel "tests/agent-layer-check.test.sh
 "; runs "A10 a test file runs its own group (+ always-run)" "$CU tests-maven"
+sel "tests/java-format-gate.test.sh
+"; runs "A10 the JDK 25 format-gate test runs its own group (+ always-run)" "$CU tests-maven-jdk25"
+sel "tests/java-format-gate-jdk17.test.sh
+"; runs "A10 the JDK 17 format-gate test runs tests-maven" "$CU tests-maven"
 sel "tests/provision-identities-expiry.test.sh
 "; runs "A10 a curl-group test" "$CU tests-core-curl"
 sel "tests/mcp-gitlab-merge.test.sh
@@ -130,7 +134,7 @@ sel "stack/ui/tooling/ui-browser.cjs
 sel "stack/ui/tooling/ui-determinism.js
 "; runs "A18 ui-determinism.js runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-png.cjs
-"; runs "A18 ui-png.cjs runs tests-playwright" "$CU tests-playwright"
+"; runs "A18 ui-png.cjs runs tests-playwright and tests-eslint (the RN config reads it)" "$CU tests-playwright tests-eslint"
 sel "stack/ui/tooling/ui-a11y-core.cjs
 "; runs "A18 the shared a11y engine runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui-react-native/tooling/ui-rn-a11y.cjs
@@ -139,7 +143,7 @@ sel "tests/ui-rn-renderer.test.sh
 "; runs "A18 its own test file" "$CU tests-playwright"
 sel "scripts/ci-test-groups/playwright.list
 "; runs "A18 its list file" "$CU tests-playwright"
-sel "stack/ui-react-native/README.md
+sel "stack/ui-react-native/style.md
 stack/ui/design.md
 "; runs "A18 a layer doc / unrelated ui file do not run tests-playwright" "$CU"
 sel "stack/ui-react-native/index.md
@@ -154,6 +158,12 @@ sel "tests/ui-angular-boundaries.test.sh
 "; runs "A19 its own test file" "$CU tests-eslint"
 sel "scripts/ci-test-groups/eslint.list
 "; runs "A19 its list file" "$CU tests-eslint"
+sel "stack/ui-react-native/tooling/ui-rn-screen-rules.cjs
+"; runs "A19 the screen rules run tests-eslint (real parser, tests/ui-rn-screen.test.sh) and tests-playwright (the RN tooling dir)" "$CU tests-playwright tests-eslint"
+sel "stack/ui-react-native/README.md
+"; runs "A19 the React Native README table of versions runs tests-eslint" "$CU tests-eslint"
+sel "tests/ui-rn-screen.test.sh
+"; runs "A19 the screen test file runs tests-eslint" "$CU tests-eslint"
 sel "stack/angular/structure.md
 stack/angular/invariants.md
 "; runs "A19 a layer doc of stack/angular does not run tests-eslint" "$CU"

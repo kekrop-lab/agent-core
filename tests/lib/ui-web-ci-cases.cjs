@@ -28,9 +28,9 @@ const table = {};
   const section = readme.slice(readme.indexOf('## Tool versions'), readme.indexOf('## What selecting it does'));
   for (const m of section.matchAll(/^\| ([^|]+?) \| ([^|]+?) \|$/gm)) if (m[1] !== 'tool' && !/^-+$/.test(m[1])) table[m[1]] = m[2];
 }
-eq('UI-WEB-22 the table lists Node, Style Dictionary, stylelint, Storybook, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|Layer image tag|Node|Playwright|Storybook|Style Dictionary|Yarn|axe-core|pnpm|stylelint', Object.keys(table).sort().join('|'));
+eq('UI-WEB-22 UI-FMT-3 the table lists Node, Style Dictionary, stylelint, Prettier, Storybook, Playwright, @axe-core/playwright, axe-core, pnpm, Yarn and the tag of the layer image', '@axe-core/playwright|Layer image tag|Node|Playwright|Prettier|Storybook|Style Dictionary|Yarn|axe-core|pnpm|stylelint', Object.keys(table).sort().join('|'));
 const SEMVER = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Storybook', 'Playwright', '@axe-core/playwright', 'axe-core', 'pnpm', 'Yarn']) {
+for (const tool of ['Node', 'Style Dictionary', 'stylelint', 'Prettier', 'Storybook', 'Playwright', '@axe-core/playwright', 'axe-core', 'pnpm', 'Yarn']) {
   check(`UI-WEB-22 ${tool} has one exact version, never a range or latest`, SEMVER.test(table[tool]), table[tool]);
 }
 check('UI-WEB-22 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>-<N>, never latest', new RegExp(`^v${table.Playwright.replace(/\./g, '\\.')}-[1-9][0-9]*$`).test(table['Layer image tag']), table['Layer image tag']);
@@ -42,23 +42,23 @@ const WEB_DEFAULT = `$CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image t
   eq('TOOL-IMG-3 UI-WEB-22 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
   const pkgs = {};
   for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
-  eq('TOOL-IMG-3 UI-WEB-22 UI-WA-14 the Dockerfile installs exactly Playwright, axe, stylelint, Style Dictionary, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], stylelint: table.stylelint, 'style-dictionary': table['Style Dictionary'], pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
+  eq('TOOL-IMG-3 UI-WEB-22 UI-WA-14 UI-FMT-3 the Dockerfile installs exactly Playwright, axe, stylelint, Prettier, Style Dictionary, pnpm and Yarn, each at the version of the table', JSON.stringify({ playwright: table.Playwright, '@axe-core/playwright': table['@axe-core/playwright'], 'axe-core': table['axe-core'], stylelint: table.stylelint, prettier: table.Prettier, 'style-dictionary': table['Style Dictionary'], pnpm: table.pnpm, yarn: table.Yarn }), JSON.stringify(pkgs));
   check('TOOL-IMG-3 UI-WEB-44 the Dockerfile holds no Storybook', !/storybook/i.test(dockerfile));
 }
 check('UI-WEB-22 the only place a version is stated is the table: the README names each version elsewhere only as an install command or the image', (readme.match(/\b\d+\.\d+\.\d+\b/g) || []).every((v) => Object.values(table).some((cell) => cell.includes(v))));
-check('UI-WEB-22 the install commands of the README repeat the table', readme.includes(`npm install --save-dev playwright@${table.Playwright}`) && readme.includes(`npm install --save-dev style-dictionary@${table['Style Dictionary']}`) && readme.includes(`npm install --save-dev stylelint@${table.stylelint}`) && readme.includes(`Storybook ${table.Storybook}`));
+check('UI-WEB-22 the install commands of the README repeat the table', readme.includes(`npm install --save-dev playwright@${table.Playwright}`) && readme.includes(`npm install --save-dev style-dictionary@${table['Style Dictionary']}`) && readme.includes(`npm install --save-dev stylelint@${table.stylelint}`) && readme.includes(`npm install --save-dev prettier@${table.Prettier}`) && readme.includes(`Storybook ${table.Storybook}`));
 const SD = table['Style Dictionary'];
 {
   const checks = (readme.match(/Selecting it makes (\w+) CI checks/) || [])[1];
   const named = /Selecting it makes[^\n]*\n/.exec(readme)[0].match(/`ui-[a-z-]+`/g).filter((n, i, a) => a.indexOf(n) === i && !/screenshots|a11y/.test(n));
-  eq('UI-WEB-23 the README counts the blocking checks it lists', 'five', checks);
-  eq('UI-WEB-23 the README lists five blocking checks', 5, named.length);
+  eq('UI-WEB-23 UI-FMT-4 the README counts the blocking checks it lists', 'six', checks);
+  eq('UI-WEB-23 UI-FMT-4 the README lists six blocking checks', 6, named.length);
   check('UI-WEB-7 UI-WEB-36 the README says what the first pipeline needs: tokens.css and .claude/ui-affected.json', /first pipeline is red until/.test(readme) && /ui-web-tokens\.cjs build/.test(readme) && /\.claude\/ui-affected\.json/.test(readme));
   check('UI-WEB-37 the README lists .storybook/ under globalBase', /globalBase[^\n]*\.storybook\//.test(readme));
 }
 
 // ---- UI-WEB-23: the fragments ---------------------------------------------------------------------------
-eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui-web-image.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-WEB-23 UI-FMT-4 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-format.yml ui-web-icons.yml ui-web-image.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-web-tokens');
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));
@@ -81,7 +81,19 @@ eq('UI-WEB-23 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-icons.yml ui
   eq('UI-WEB-59 the icons job runs check, and nothing else: no install, no browser', 'node .claude/stack/ui-web/tooling/ui-web-icons.cjs check', ijob.script.join(' && '));
   eq('UI-WEB-59 UI-WEB-23 TOOL-IMG-3 the icons image is the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', icons['.ui-web-icons-defaults'].image);
   eq('UI-WEB-35 TOOL-IMG-6 the icons default image is the layer image with the tag of the table', WEB_DEFAULT, icons['.ui-web-icons-defaults'].variables.UI_WEB_IMAGE);
-  for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob], ['ui-web-icons', icons, ijob]]) {
+  const fmt = fragment('ui-web-format');
+  eq('UI-FMT-4 the format fragment defines the job and its defaults', '.ui-web-format-defaults ui-web-format', Object.keys(fmt).sort().join(' '));
+  const fjob = fmt['ui-web-format'];
+  eq('UI-FMT-4 the format job extends the defaults, then the project hook', '.ui-web-format-defaults .ui-web-format-project', fjob.extends.join(' '));
+  eq('UI-FMT-4 UI-FMT-7 TOOL-IMG-1 the format job installs nothing: it runs prettier --check over the two globs, Prettier is in the image', 'prettier --check --ignore-unknown --no-error-on-unmatched-pattern "$UI_WEB_FORMAT_INPUT" "$UI_WEB_STYLE_INPUT"', fjob.script.join(' && '));
+  eq('UI-FMT-4 TOOL-IMG-3 the format image is the variable UI_WEB_IMAGE', '$UI_WEB_IMAGE', fmt['.ui-web-format-defaults'].image);
+  eq('UI-FMT-3 TOOL-IMG-6 the format default image is the layer image with the tag of the table', WEB_DEFAULT, fmt['.ui-web-format-defaults'].variables.UI_WEB_IMAGE);
+  eq('UI-FMT-6 the format job waits for the image build and for nothing else', 'ui-web-image-build', fjob.needs.join(' '));
+  // UI-WEB-98: no job that starts no browser runs the Playwright preflight; the format job is one of them.
+  for (const [name, j] of [['ui-web-tokens', job], ['ui-web-stylelint', sjob], ['ui-web-icons', ijob], ['ui-web-format', fjob]]) {
+    check(`UI-WEB-98 ${name} starts no browser and runs no preflight`, !/preflight|playwright|screenshots-job|a11y-job/i.test(j.script.join(' ')), j.script.join(' && '));
+  }
+  for (const [name, doc, j] of [['ui-web-tokens', tokens, job], ['ui-web-stylelint', styl, sjob], ['ui-web-icons', icons, ijob], ['ui-web-format', fmt, fjob]]) {
     eq(`UI-WEB-23 ${name} is in the verify stage`, 'verify', j.stage);
     eq(`UI-WEB-23 ${name} is interruptible`, true, j.interruptible);
     // UI-WEB-67: the job carries the input filter of a merge request and runs unfiltered everywhere else; it is still

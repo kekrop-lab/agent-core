@@ -4,7 +4,7 @@
 // Owns: reading the `data-ds` / `data-ds-change` tags of one mockup folder (every `*.html` under it),
 // comparing them with the palette, and the report in two forms: reused / extended / new / untagged.
 // The specification of record is the layer's mockup and estimate contract (the facts UI-MCK-5..7 and
-// UI-EST-1..13); where this file and that contract differ, the contract wins.
+// UI-EST-1..13, 32..37); where this file and that contract differ, the contract wins.
 //
 // Deliberately NOT here: the palette format and the palette reader (ui-linkage.cjs owns both; this file
 // requires its reader, so there is exactly one place that knows what an element spec is), any
@@ -549,7 +549,67 @@ function splitChanges(value) {
   return value.split('|').map((c) => c.trim()).filter((c) => c !== '');
 }
 
+// ---------------------------------------------------------------------------
+// Similar existing elements (UI-EST-32..37): a hint for the reviewer, never a verdict
+// ---------------------------------------------------------------------------
+
+// An explicit role written in a sample: the `role="..."` attribute of web markup, the `role` or
+// `accessibilityRole` prop of React Native (a string literal, bare or in braces). The lookbehind keeps
+// `aria-role` and `data-role` out; an implicit role of a native tag is never counted (UI-EST-36).
+const ROLE_RE = /(?<![\w-])(?:role|accessibilityRole)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*(?:"([^"]*)"|'([^']*)')\s*\})/gi;
+
+// The feature set of a resolved element (UI-EST-32). A sample that cannot be read is skipped for the
+// role part only (UI-EST-34).
+function featureSet(root, el) {
+  const f = new Set();
+  for (const s of el.states) f.add(`state:${s.name}`);
+  for (const e of el.events) f.add(`event:${e.name}`);
+  for (const t of el.textSlots) f.add(`textSlot:${t.name}`);
+  // roles come from the element's own samples, never from a base's (UI-PAL-12)
+  for (const s of el.ownStates) {
+    let text;
+    try { text = fs.readFileSync(path.join(root, ...s.sample.split('/')), 'utf8'); } catch (_) { continue; }
+    for (const m of text.matchAll(ROLE_RE)) {
+      const v = (m[1] ?? m[2] ?? m[3] ?? m[4]).trim();
+      if (v !== '') f.add(`role:${v}`);
+    }
+  }
+  return f;
+}
+
+// The draft spec of a new element, `<mockup>/<ID>.json` (UI-EST-35), resolved against the palette.
+// Returns {element} or {reason}; a missing or invalid draft is "no data", never a finding (UI-EST-37).
+function readDraft(root, abs, rel, palette, id) {
+  const file = path.join(abs, `${id}.json`);
+  const shown = rel === '.' ? `${id}.json` : `${rel}/${id}.json`;
+  let text;
+  try { text = fs.readFileSync(file, 'utf8').replace(/^﻿/, ''); } catch (_) { return { reason: `no draft spec ${shown}` }; }
+  let r;
+  try { r = linkage.validateSpec(root, fs.realpathSync(root), id, text, shown); } catch (e) { return { reason: `draft spec ${shown} is unreadable: ${e.message}` }; }
+  if (r.reason) return { reason: `draft spec ${shown} is invalid: ${r.reason}` };
+  const d = linkage.resolveDraft(palette, r.element);
+  if (d.reason) return { reason: `draft spec ${shown} is invalid: ${d.reason}` };
+  return d;
+}
+
+// Up to three palette elements with the highest Jaccard score, score 0 never listed (UI-EST-33).
+// Scores are compared as fractions, so equal scores are equal and tie in byte order of the ID.
+function similarTo(palette, feats, featsOf) {
+  const rows = [];
+  for (const id of palette.elements.keys()) {
+    const other = featsOf(id);
+    let inter = 0;
+    for (const x of feats) if (other.has(x)) inter++;
+    const union = feats.size + other.size - inter;
+    if (inter > 0) rows.push({ id, inter, union });
+  }
+  rows.sort((a, b) => b.inter * a.union - a.inter * b.union || cmp(a.id, b.id));
+  return rows.slice(0, 3).map((r) => ({ id: r.id, score: (r.inter / r.union).toFixed(2) }));
+}
+
 function estimate(root, mockupArg, allowUntagged) {
+  // readPalette returns each element with its resolved contract (UI-PAL-11), so a tagged instance of a derived
+  // element is judged against it (UI-EST-2); the version a tag names is the element's own.
   const palette = linkage.readPalette(root);
   const abs = path.resolve(root, mockupArg);
   let isDir = false;
@@ -589,11 +649,21 @@ function estimate(root, mockupArg, allowUntagged) {
   if (unique.length > 0) return { findings: unique };
 
   const report = { extended: [], mockup: rel, new: [], reused: [], untagged: [], version: 1 };
+  const featCache = new Map();
+  const featsOf = (id) => {
+    if (!featCache.has(id)) featCache.set(id, featureSet(root, palette.elements.get(id)));
+    return featCache.get(id);
+  };
   for (const id of [...ids.keys()].sort(cmp)) {
     const e = ids.get(id);
     const el = palette.elements.get(id);
-    if (!el) report.new.push({ count: e.count, id });
-    else if (e.changes.size > 0) report.extended.push({ changes: [...e.changes].sort(cmp), count: e.count, id, version: el.version });
+    if (!el) {
+      // the similar-elements hint (UI-EST-33, UI-EST-37): `similar` is the list, [] for none and null
+      // for no data, with `similarReason` then naming why; it adds to the entry and changes no verdict
+      const d = readDraft(root, abs, rel, palette, id);
+      if (d.reason) report.new.push({ count: e.count, id, similar: null, similarReason: d.reason });
+      else report.new.push({ count: e.count, id, similar: similarTo(palette, featureSet(root, d.element), featsOf), similarReason: null });
+    } else if (e.changes.size > 0) report.extended.push({ changes: [...e.changes].sort(cmp), count: e.count, id, version: el.version });
     else report.reused.push({ count: e.count, id, version: el.version });
   }
   report.untagged = untagged
@@ -608,6 +678,12 @@ function textForm(r) {
   for (const e of r.extended) lines.push(`EXTENDED ${e.id}@${e.version} x${e.count}: ${e.changes.join(' | ')}`);
   for (const e of r.new) lines.push(`NEW ${e.id} x${e.count}`);
   for (const u of r.untagged) lines.push(`UNTAGGED ${u.file}:${u.line} ${u.element}`);
+  // after every other line, so the lines of the estimate itself stay as they were (UI-EST-34)
+  for (const e of r.new) {
+    if (e.similar === null) lines.push(`SIMILAR ${e.id} no data: ${e.similarReason}`);
+    else if (e.similar.length === 0) lines.push(`SIMILAR ${e.id} none`);
+    else for (const s of e.similar) lines.push(`SIMILAR ${e.id} ${s.id} ${s.score}`);
+  }
   return lines.join('\n') + '\n';
 }
 

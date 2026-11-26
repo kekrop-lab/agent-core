@@ -156,11 +156,12 @@ Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `
 
 `#heavy-islands` states: heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.
 
-### UI-ANG-25 — Styles are the Designer's, behaviour the Coder's, and a feature component carries no styles
+### UI-ANG-25 — Styles are the Designer's, behaviour the Coder's, and a feature component carries no styles, except that a page links its screen stylesheet
 - **kind:** req
-- **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-52
+- **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-44, UI-ANG-52, UI-ANG-61, UI-DSG-40
 
-`#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. Feature components carry no styles.
+`#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. A feature component carries no styles, with one exception: a page (a unit under `<src>/features/<feature>/pages/`, UI-ANG-44) may link exactly one stylesheet, its screen stylesheet under the `screenStyles` directory (UI-DSG-40), through `styleUrl` or `styleUrls`, with `ViewEncapsulation.None` like a palette component (UI-ANG-52). Every other feature component still carries no styles.
+The section also states the element tags a feature template may use (UI-ANG-61), and that the components of a feature under `components/` are part of its screen and follow the same template rule as the pages.
 A palette component links its element's stylesheets with `ViewEncapsulation.None`, as UI-ANG-52 says.
 
 ### UI-ANG-52 — A palette component links its element's stylesheets and sets `encapsulation: ViewEncapsulation.None` explicitly
@@ -171,10 +172,16 @@ A palette component links its element's stylesheets with `ViewEncapsulation.None
 
 ### UI-ANG-26 — The linter checks the layers, the entry of a feature, the wiring of adapters and the cycles; the structure checker checks the folders, the description, the feature styles, the palette styles and the disable ban; the other invariants are review judgements
 - **kind:** info
-- **depends:** UI-ANG-18, UI-ANG-19, UI-ANG-20, UI-ANG-21, UI-ANG-22, UI-ANG-23, UI-ANG-24, UI-ANG-25, UI-ANG-34, UI-ANG-35, UI-ANG-36, UI-ANG-42, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60
+- **depends:** UI-ANG-18, UI-ANG-19, UI-ANG-20, UI-ANG-21, UI-ANG-22, UI-ANG-23, UI-ANG-24, UI-ANG-25, UI-ANG-34, UI-ANG-35, UI-ANG-36, UI-ANG-42, UI-ANG-65, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, UI-ANG-61, UI-ANG-62
 
 The linter of this layer checks the import arrows of the layers, the entry of a feature through `index.ts`, the wiring of adapters by `app` alone, and the absence of cycles between palette groups and between features. It also reports an inline `eslint-disable` that names or covers one of these rules (UI-ANG-34, UI-ANG-35).
-The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component, the stylesheets a palette component links (UI-ANG-54 to UI-ANG-60), and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check` and is not checked by the structure checker.
+The structure checker is stated in UI-ANG-65.
+
+### UI-ANG-65 — The structure checker does not check the data flow, the model ownership, the translation keys, the data a client receives or the heavy islands
+- **kind:** info
+- **depends:** UI-ANG-42, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-60, UI-ANG-61, UI-ANG-62, UI-ANG-63
+
+The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component (a page may link its screen stylesheet), the elements and the text of a feature template (UI-ANG-61, UI-ANG-62), the stylesheets a palette component links (UI-ANG-54 to UI-ANG-60), and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check`; the structure checker rejects only the text and the elements that a feature template may not carry (UI-ANG-61, UI-ANG-62).
 
 ### UI-ANG-27 — The layer ships an extendable ESLint flat config `eslint.boundaries.mjs` under `tooling/`, consumed by import with the project's paths as options
 - **kind:** req

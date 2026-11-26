@@ -367,8 +367,12 @@ assert_contains "contract: project_params template records Maintainer (40) for D
 assert_contains "contract: project_params template records the push-to-No-one precondition" \
   'allows push to "No one"' "$TEMPLATE_TEXT"
 SKILL_TEXT="$(cat "$REPO_ROOT/core/skills/devops/SKILL.md")"
-assert_contains "contract: devops SKILL says DevOps never reads a variable value" \
-  'Never read a value' "$SKILL_TEXT"
+# "Never read a value" is no longer retold in the skill: the matrix refuses variable_get (asserted above), so
+# the skill keeps the identity line and the rule the matrix cannot enforce (set only a value the Task hands over).
+assert_contains "contract: devops SKILL states the Maintainer identity" \
+  'Your identity is a project Maintainer' "$SKILL_TEXT"
+assert_contains "contract: devops SKILL says to set only a value the Task hands over" \
+  'Set only a value the Task hands you' "$SKILL_TEXT"
 
 # =====================================================================
 # 6. ENFORCED (#335, replacing #334 rework r1's "not enforced" — see the

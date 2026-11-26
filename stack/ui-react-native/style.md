@@ -7,7 +7,7 @@ The contract of the `stack/ui-react-native` layer for the roles that touch code:
 
 * The Designer owns the style layer (default directory `design/style`): `*.styles.ts` files of plain style objects, with `*.styles.ios.ts` / `*.styles.android.ts` variants (the default file must exist whenever a variant does), the design tokens (`design/tokens`, JSON in the W3C design token format) and the `*.sample.tsx` samples. The Coder writes components and stories.
 * A component imports the Designer's style objects and passes them as `style`; it carries no style value of its own. The lint covers the style files only, so an inline `style` object or a `StyleSheet.create` in a component is a review judgement, not a check. The root element of a component and of a sample carries `testID="<ID>"` (the element ID).
-* `design/style/tokens.ts` is generated (`node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build`) and committed; nobody edits it by hand. Config: `.claude/ui-react-native.json` with the optional keys `style`, `tokens`, `baselines`, `viewport` (`<width>x<height>` in points, default `390x844`), `channelTolerance` (integer 0 to 255, default `8`) and `pixelTolerance` (0 to 1, default `0.001`), the bounds of the react-native-web screenshot comparison.
+* `design/style/tokens.ts` is generated (`node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build`) and committed; nobody edits it by hand. Config: `.claude/ui-react-native.json` with the optional keys `style`, `tokens`, `baselines`, `viewport` (`<width>x<height>` in points, default `390x844`), `channelTolerance` (integer 0 to 255, default `8`) and `pixelTolerance` (0 to 1, default `0.001`), the bounds of the react-native-web screenshot comparison, and `screenDirs` (array of directories, default `["src/screens"]`), where the screen components are (section 8).
 
 <!-- id: rules -->
 ## 2. What a style file may import and hold
@@ -51,3 +51,20 @@ Baselines are `<baselines>/<ID>/<state>.png`, the react-native-web rendering of 
 ## 6. Locale files
 
 The i18n checks are those of `stack/ui` (`.claude/stack/ui/locale.md`), run on i18next JSON files: set `layout` to `namespaced`, write the namespace in the key (`t('common:save')`), use the `_one` and `_other` plural suffixes. This layer adds no locale check, format or job.
+
+<!-- id: format -->
+## 7. Formatting
+
+* Before every commit, the Coder and the Designer run `prettier --write` on the files they changed (the Designer writes the `*.styles.ts` style layer). The shared config is `.claude/stack/ui/tooling/prettier.config.cjs`, re-exported by the root `prettier.config.cjs`.
+* A red `ui-react-native-format` job is fixed by `prettier --write` on the files it lists, never by editing whitespace by hand.
+* Where `ui-react-native-format` runs in the project's pipeline, formatting is not a review finding: the job is the oracle.
+
+<!-- id: screens -->
+## 8. Screens
+
+A screen component is a `.tsx` or `.jsx` file under a directory of `screenDirs` (not `*.stories.*`, `*.test.*`, `*.spec.*`); a directory that does not exist is skipped. The stack-neutral rules are `.claude/stack/ui/screens.md`. `ui-react-native-lint` runs two more rules, on the same shipped config:
+
+* `ui-rn/screen-markup` on every screen component. Allowed elements: the containers `View`, `ScrollView`, `SafeAreaView`, `KeyboardAvoidingView`, `FlatList` and `SectionList`, the fragment (`<>` or `React.Fragment`), a component imported from a `components` directory of `.claude/ui-linkage.json` (a palette component) and a component imported from another file under `screenDirs`. `accessibilityRole` is allowed on a container. A finding names the element or prop and the line, for: any other element (`Text`, `TextInput`, `Pressable`, `TouchableOpacity`, `Button`, `Image`, another `react-native` primitive, a component that does not resolve to a palette component or a screen); a JSX text node that is not whitespace; a string or template literal as a JSX child; the props `accessibilityLabel`, `accessibilityHint`, `placeholder`, `title`, `label` on a container (on a palette component they are its inputs and pass). Fix: move the text, the control or the image into a palette component, pass the text through its inputs (`t('home.title')`), and keep only containers and palette components in the screen.
+* `ui-rn/screen-style-props` on `*.styles.ts`, `*.styles.ios.ts` and `*.styles.android.ts` under `screenStyles` of `.claude/ui-linkage.json` (default `design/style/screens`). Allowed keys: `display` (`flex` or `none`), `flex`, `flexBasis`, `flexDirection`, `flexGrow`, `flexShrink`, `flexWrap`, `justifyContent`, `alignItems`, `alignSelf`, `alignContent`, `gap`, `rowGap`, `columnGap`, every `padding*` and `margin*`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `aspectRatio`, `overflow`, `direction`. Any other key (colour, border, shadow, font, `opacity`, `transform`, `position`, `zIndex`) is a finding naming the key. The values stay under `ui-rn/style-values` (token constants only).
+
+The Coder fixes a `ui-rn/screen-markup` finding in the screen. The screen stylesheet is the Designer's file (`.claude/stack/ui/design.md`), so a `ui-rn/screen-style-props` finding goes back to the Designer through the Task. The Reviewer treats a screen that renders text or a control of its own as a failed item.

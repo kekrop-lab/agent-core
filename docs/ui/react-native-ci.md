@@ -36,10 +36,10 @@ Rendering is made deterministic and two images are equal as UI-WEB-28 defines it
 
 ### UI-RN-20 — A run compares each sample with its baseline and each state story with the same baseline, and prints one finding per line
 - **kind:** req
-- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-RN-21
+- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-WEB-99, UI-RN-21
 
 `compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
-The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, and `MISSING-SAMPLE` for a derived element as UI-WEB-99 says), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
@@ -62,9 +62,9 @@ When the set of UI-RN-21 is empty, `select` prints the single line `ui-rn-screen
 
 ### UI-RN-24 — The Storybook configuration directory is declared as the global base by the consumer
 - **kind:** info
-- **depends:** UI-AFF-12, UI-AFF-15, UI-WEB-37
+- **depends:** UI-AFF-12, UI-AFF-28, UI-WEB-37
 
-A consumer lists the Storybook configuration directory `.storybook/` and the style files every element renders on under `globalBase` of `.claude/ui-affected.json`, as UI-WEB-37 says for the web layer; a changed story file also yields a full run (UI-AFF-15).
+A consumer lists the Storybook configuration directory `.storybook/` and the style files every element renders on under `globalBase` of `.claude/ui-affected.json`, as UI-WEB-37 says for the web layer; a changed story file seeds the components it imports, and yields a full run only when it reaches none (UI-AFF-28).
 
 ### UI-RN-25 — The job `ui-react-native-screenshots` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and is blocking
 - **kind:** req
@@ -123,6 +123,12 @@ Every job of the layer, the screenshot jobs included, follows the fragment rules
 `ui-react-native-a11y`, `ui-react-native-tokens`, `ui-react-native-lint` and `ui-react-native-screenshots` each declare an input list in their fragment under `.claude/stack/ui-react-native/ci/`, as CI-FP-1 and CI-FP-2 say, and a merge request that changes none of its paths gets a pipeline without the job. The layout-dependent part is set as CI-FP-4 says, in the variables `UI_RN_STYLE_INPUT`, `UI_RN_TOKENS_INPUT`, `UI_RN_BASELINES_INPUT`, `UI_RN_PALETTE_INPUT`, `UI_RN_SOURCE_INPUT` and `UI_RN_COMPONENTS_INPUT`, set in the `.<job>-project` hook of the job that reads them.
 Each of the four also runs with no filter on a push to the default branch (CI-FP-3), `ui-react-native-a11y` and `ui-react-native-screenshots` included: they run in the mode `push` (full selection, no `--release`), so the debt lines are tolerated as on a merge request. Tokens and lint run unfiltered on every other pipeline too. The release jobs carry no filter, and none of the four is a barrier job (CI-FP-6).
 
+### UI-RN-60 — The input list of `ui-react-native-lint` includes the `screenDirs` directories and the `screenStyles` directory
+- **kind:** req
+- **depends:** UI-RN-55, UI-RN-56, UI-RN-58, UI-RN-59, CI-FP-4
+
+The job `ui-react-native-lint` also runs the rules `ui-rn/screen-markup` and `ui-rn/screen-style-props` (UI-RN-58, UI-RN-59), so its input list (UI-RN-55) holds the directories of `screenDirs` and the `screenStyles` directory of `.claude/ui-linkage.json`. Each is a layout-dependent part set in a variable of the `.ui-react-native-lint-project` hook by the convention of UI-RN-55 and CI-FP-4: `UI_RN_SCREENS_INPUT` (default `src/screens/**/*`) for `screenDirs` and `UI_RN_SCREENSTYLES_INPUT` (default `design/style/screens/**/*`) for `screenStyles`, so a merge request that changes only a screen component or a screen stylesheet gets the job.
+
 ### UI-RN-34 — `--renderer <module>` replaces the browser for the layer's own tests, and nothing else can
 - **kind:** req
 - **depends:** UI-RN-20, UI-RN-25, UI-RN-26, UI-WEB-41
@@ -132,9 +138,9 @@ No environment variable selects it, and the jobs of the layer never pass it: a C
 
 ### UI-RN-35 — The tool versions are exact, current stable, and recorded in one table of the layer's README
 - **kind:** req
-- **depends:** UI-WEB-22, UI-RNA-20
+- **depends:** UI-WEB-22, UI-RNA-20, UI-FMT-3
 
-The README table lists Node, ESLint, the TypeScript parser, Storybook, react-native-web, Playwright, `@axe-core/playwright`, axe-core (UI-RNA-20), pnpm, Yarn and the tag of the layer image, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the Dockerfile of the layer image read or repeat it from there, as UI-WEB-22 says.
+The README table lists Node, ESLint, the TypeScript parser, Prettier (UI-FMT-3), Storybook, react-native-web, Playwright, `@axe-core/playwright`, axe-core (UI-RNA-20), pnpm, Yarn and the tag of the layer image, each with one exact version, never a range or `latest`. The table is the only place a version is stated: the CI fragments and the Dockerfile of the layer image read or repeat it from there, as UI-WEB-22 says.
 The Storybook and react-native-web rows are the versions the layer's templates were tested with; no CI job installs them, because they are the consumer's dependencies.
 Playwright and its browser build are paired: the layer image carries the browser build of the recorded Playwright version.
 

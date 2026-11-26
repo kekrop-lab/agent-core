@@ -1,17 +1,17 @@
 {
   "tokenRatio": 4,
   "budgets": {
-    "universal": 9000,
-    "architect": 20591,
-    "coder": 8350,
-    "devops": 8728,
-    "qa": 8793,
-    "reviewer": 8600,
-    "runner": 4750,
-    "tech-writer": 8454,
-    "translator": 9425,
-    "analyst": 10249,
-    "designer": 11426
+    "universal": 8303,
+    "architect": 19914,
+    "coder": 7764,
+    "devops": 6730,
+    "qa": 7436,
+    "reviewer": 7227,
+    "runner": 3922,
+    "tech-writer": 7041,
+    "translator": 7812,
+    "analyst": 8639,
+    "designer": 9890
   },
   "toolPayloads": {
     "served": 135547,

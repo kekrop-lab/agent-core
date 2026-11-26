@@ -17,12 +17,13 @@ An ID matches `DS-[A-Z0-9]+(-[A-Z0-9]+)*`, for example `DS-FIELD-TEXT`. It is ne
 `version` is a JSON integer of 1 or more, written without a fraction or exponent. It is increased whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning.
 A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change.
 
-### UI-PAL-4 — A spec has eight required keys and every reader ignores any other key
+### UI-PAL-4 — A spec has eight required keys, `extends` is the one optional key, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11
 
-The keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing key, or a value of the wrong JSON type, makes the spec malformed.
-A key outside this list is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
+The required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed.
+The optional key is `extends` (UI-PAL-10). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
+A key outside these nine is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
 - **kind:** req
@@ -32,9 +33,9 @@ A key outside this list is ignored by the linkage check, so another reader of th
 
 ### UI-PAL-6 — States are named and each names a sample of that state
 - **kind:** req
-- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9
+- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9, UI-PAL-11
 
-`states` is a non-empty array of objects `{"name": ..., "sample": ...}`. `name` follows the naming rule of UI-PAL-5 (for example `default`, `hover`, `focus`, `disabled`, `error`) and is unique within the element.
+`states` is an array of objects `{"name": ..., "sample": ...}`, non-empty once resolved (UI-PAL-11; the own array of a spec with `extends` may be empty, UI-PAL-4). `name` follows the naming rule of UI-PAL-5 (for example `default`, `hover`, `focus`, `disabled`, `error`) and is unique within the element.
 `sample` is the pointer of UI-PAL-9 to a sample that shows the element in exactly that state, so every state of every element is browsable and comparable.
 
 ### UI-PAL-7 — Events are named by meaning, not by a platform event
@@ -56,3 +57,24 @@ Example: `{"name": "change", "meaning": "the user changed the text", "payload": 
 
 `styles` is a non-empty array of pointers to the files that carry the element's styles; a `sample` of UI-PAL-6 is a pointer to a sample file. A pointer is a repo-root-relative path with `/` separators that stays inside the repository and names an existing file.
 The spec says nothing about the kind of file behind a pointer (CSS, a `*.styles.ts` object, HTML): that is the platform layer's business.
+
+### UI-PAL-10 — An element may extend one base element with `extends`, to a chain of any depth
+- **kind:** req
+- **depends:** UI-PAL-2, UI-PAL-3, UI-PAL-4, UI-PAL-11, UI-LNK-16
+
+`extends` is a string `DS-<BASE>@<version>`: the ID of the base element (UI-PAL-2), `@`, and the base version the element was written against, spelled by the version rules of UI-LNK-16. An element extends at most one base; the base may itself extend another, to any depth.
+The spec has no syntax to remove an inherited entry: an element adds entries and replaces inherited ones by name (UI-PAL-11).
+
+### UI-PAL-11 — The resolved contract of an element is its base's resolved contract, then its own entries
+- **kind:** req
+- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-6, UI-PAL-7, UI-PAL-8, UI-PAL-9, UI-PAL-10
+
+`sizes` and `variants`: the union of the base's and the own entries, base order first. `states`, `events` and `textSlots`: matched by `name`; an own entry with the name of an inherited one replaces it in place, and new ones are appended after the inherited ones.
+`styles`: the base's resolved styles first, then the element's own ones in byte order, duplicate pointers dropped; the own `styles` of a spec are read in byte order whatever order the file lists them in. The resolved `states` must be non-empty.
+
+### UI-PAL-12 — Every reader that needs an element's contract uses the resolved contract
+- **kind:** req
+- **depends:** UI-PAL-11, UI-LNK-32, UI-AFF-14, UI-EST-2
+
+The linkage map (UI-LNK-32), the affected-components selection (UI-AFF-14), the estimate (UI-EST-2) and the enumeration of the states of an element for the accessibility and screenshot checks read the resolved contract (UI-PAL-11), never the own entries of a spec alone.
+For a derived element, that enumeration takes one sample per resolved state from the derived element's own samples, exactly as for any element, and never falls back to the samples of the base.

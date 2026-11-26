@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for `stack/ui/tooling/ui-estimate.cjs` (agent-core Task #924; facts UI-MCK-5,
-# UI-MCK-6 and UI-EST-1..12): the four report groups (reused / extended / new / untagged), the exact
+# UI-MCK-6 and UI-EST-1..12 and UI-EST-32..37): the four report groups (reused / extended / new / untagged), the exact
 # text and JSON bytes, the STALE / BADTAG / EMPTY / MALFORMED findings and their exit codes, the usage
 # errors, and an adversarial table for the HTML reader (markup that must be hidden - comments, script,
 # style, template, raw-text elements, attribute values, CDATA - and markup the browser does see).
@@ -88,7 +88,9 @@ NEW DS-NAV x1
 UNTAGGED mock/index.html:11 a
 UNTAGGED mock/index.html:13 input
 UNTAGGED mock/index.html:17 ul
-UNTAGGED mock/sub/Second.HTML:1 button'
+UNTAGGED mock/sub/Second.HTML:1 button
+SIMILAR DS-GHOST no data: no draft spec mock/DS-GHOST.json
+SIMILAR DS-NAV no data: no draft spec mock/DS-NAV.json'
 assert_eq "UI-EST-6 UI-EST-7 UI-EST-8 UI-EST-9 UI-EST-10 UI-MCK-5 UI-MCK-6 the text form, group order, sorting and counts" "$EXPECTED_A" "$OUT"
 
 # ---- B: the JSON form of the same mockup, byte for byte ------------------------------------
@@ -120,11 +122,15 @@ cat > "$WORK_DIR/expected-b.json" <<'EOF'
   "new": [
     {
       "count": 2,
-      "id": "DS-GHOST"
+      "id": "DS-GHOST",
+      "similar": null,
+      "similarReason": "no draft spec mock/DS-GHOST.json"
     },
     {
       "count": 1,
-      "id": "DS-NAV"
+      "id": "DS-NAV",
+      "similar": null,
+      "similarReason": "no draft spec mock/DS-NAV.json"
     }
   ],
   "reused": [
@@ -196,7 +202,8 @@ R="$(new_root c-nopalette)"
 put "$R" m/index.html '<b data-ds="DS-ANY@7">x</b>'
 est "$R" m
 assert_eq "UI-EST-2 no palette directory: every ID is new, the version is ignored" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
-NEW DS-ANY x1" "$OUT"
+NEW DS-ANY x1
+SIMILAR DS-ANY no data: no draft spec m/DS-ANY.json" "$OUT"
 # the palette directory is the config key of the linkage config, not a second setting
 R="$(new_root c-config)"
 put "$R" .claude/ui-linkage.json '{ "palette": "ds/elements" }'
@@ -716,6 +723,203 @@ est "$R" good --json
 assert_eq "UI-EST-9 UI-EST-11 --allow-untagged --json: a fully tagged mockup exits 0" "0" "$RC"
 est_strict "$R" bad --nope --allow-untagged
 assert_eq "UI-EST-1 an unknown option still exits 2 next to --allow-untagged" "2" "$RC"
+
+# ---- G: similar existing elements next to each new one (UI-EST-32..37) -------------------------
+# el <root> <dir> <ID> <states> <events> <slots> <sample text> [<extends>]: writes <dir>/<ID>.json (a palette
+# element, or a draft spec when <dir> is a mockup folder) with one sample per state, all holding the text
+el() {
+  _lower="$(printf '%s' "$3" | tr 'A-Z' 'a-z')"
+  put "$1" "design/styles/$_lower.css" "/* styles */"
+  _st=""; _ev=""; _sl=""; _sep=""
+  for _s in $4; do
+    put "$1" "design/samples/$_lower-$_s.html" "$7"
+    _st="$_st$_sep{ \"name\": \"$_s\", \"sample\": \"design/samples/$_lower-$_s.html\" }"; _sep=", "
+  done
+  _sep=""
+  for _e in $5; do _ev="$_ev$_sep{ \"name\": \"$_e\", \"meaning\": \"m\" }"; _sep=", "; done
+  _sep=""
+  for _t in $6; do _sl="$_sl$_sep{ \"name\": \"$_t\", \"purpose\": \"p\" }"; _sep=", "; done
+  _ext=""
+  [ -z "${8:-}" ] || _ext="\"extends\": \"$8\","
+  put "$1" "$2/$3.json" "{ \"id\": \"$3\", \"version\": 1, $_ext \"sizes\": [], \"variants\": [], \"states\": [$_st], \"events\": [$_ev], \"textSlots\": [$_sl], \"styles\": [\"design/styles/$_lower.css\"] }"
+}
+PAL=design/palette
+R="$(new_root g-similar)"
+el "$R" $PAL DS-COMBOBOX "default open" "select input" "" '<div role="combobox"></div>'
+el "$R" $PAL DS-PANEL "static" "" "" '<section>no role</section>'
+put "$R" m/index.html '<div data-ds="DS-LOOKUP">x</div><button data-ds="DS-PANEL">y</button>'
+el "$R" m DS-LOOKUP "default open" "select" "" '<div role="combobox"></div>'
+est "$R" m
+# features: LOOKUP {state:default, state:open, event:select, role:combobox}, COMBOBOX the same plus event:input,
+# so the intersection is 4 and the union 5; PANEL {state:static} shares nothing
+assert_eq "UI-EST-32 UI-EST-33 the score is intersection over union, two decimals, and a score of 0 is not listed" "ui-estimate: 1 reused, 0 extended, 1 new, 0 untagged
+REUSED DS-PANEL@1 x1
+NEW DS-LOOKUP x1
+SIMILAR DS-LOOKUP DS-COMBOBOX 0.80" "$OUT"
+assert_eq "UI-EST-34 exit code with a usable draft" "0" "$RC"
+est "$R" m --json
+assert_eq "UI-EST-38 UI-EST-12 UI-EST-33 JSON: the new entry lists the similar element with its score" '[{"count":1,"id":"DS-LOOKUP","similar":[{"id":"DS-COMBOBOX","score":"0.80"}],"similarReason":null}]' "$(printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).new)))')"
+# the exit code and the other lines are those of the same mockup without the draft (UI-EST-34, UI-EST-37)
+est_strict "$R" m
+_with_rc="$RC"; _with_out="$(printf '%s\n' "$OUT" | grep -v '^SIMILAR ')"
+rm "$R/m/DS-LOOKUP.json"
+est_strict "$R" m
+assert_eq "UI-EST-34 the exit code is the one without the draft" "$RC" "$_with_rc"
+assert_eq "UI-EST-34 UI-EST-37 every line but the SIMILAR ones is the output without the draft" "$(printf '%s\n' "$OUT" | grep -v '^SIMILAR ')" "$_with_out"
+assert_eq "UI-EST-37 a missing draft spec is a no-data line, not a finding" "ui-estimate: 1 reused, 0 extended, 1 new, 0 untagged
+REUSED DS-PANEL@1 x1
+NEW DS-LOOKUP x1
+SIMILAR DS-LOOKUP no data: no draft spec m/DS-LOOKUP.json" "$OUT"
+assert_eq "UI-EST-37 a missing draft: exit 0" "0" "$RC"
+est "$R" m --json
+assert_eq "UI-EST-38 UI-EST-12 UI-EST-37 JSON: no data is similar null with the reason" '[{"count":1,"id":"DS-LOOKUP","similar":null,"similarReason":"no draft spec m/DS-LOOKUP.json"}]' "$(printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).new)))')"
+# an invalid draft: not JSON, a missing key, an extends of no palette element
+put "$R" m/DS-LOOKUP.json '{ not json'
+est "$R" m
+assert_eq "UI-EST-37 an invalid draft (not JSON): exit 0" "0" "$RC"
+case "$OUT" in *"SIMILAR DS-LOOKUP no data: draft spec m/DS-LOOKUP.json is invalid: not valid JSON"*) ;; *) fail "UI-EST-37 an invalid draft (not JSON) is a no-data line" "$OUT" ;; esac
+put "$R" m/DS-LOOKUP.json '{ "id": "DS-LOOKUP" }'
+est "$R" m
+case "$OUT" in *'SIMILAR DS-LOOKUP no data: draft spec m/DS-LOOKUP.json is invalid: missing required key "version"'*) ;; *) fail "UI-EST-37 an invalid draft (missing key) is a no-data line" "$OUT" ;; esac
+el "$R" m DS-LOOKUP "default" "" "" '<div role="combobox"></div>' "DS-GHOST@1"
+est "$R" m
+case "$OUT" in *"SIMILAR DS-LOOKUP no data: draft spec m/DS-LOOKUP.json is invalid:"*"DS-GHOST"*) ;; *) fail "UI-EST-35 UI-EST-37 a draft extending no palette element is a no-data line" "$OUT" ;; esac
+assert_eq "UI-EST-37 an invalid draft is no finding: exit 0" "0" "$RC"
+# a draft with extends is resolved against the palette (UI-EST-35): it inherits the base entries, so its own
+# empty lists score as the base itself
+el "$R" m DS-LOOKUP "" "" "" '<p></p>' "DS-COMBOBOX@1"
+est "$R" m
+assert_eq "UI-EST-35 UI-EST-32 a draft that extends scores through the resolved contract" "ui-estimate: 1 reused, 0 extended, 1 new, 0 untagged
+REUSED DS-PANEL@1 x1
+NEW DS-LOOKUP x1
+SIMILAR DS-LOOKUP DS-COMBOBOX 0.80" "$OUT"
+# the palette element is read through its resolved contract too: a derived element inherits states and events
+el "$R" $PAL DS-DERIVED "" "" "" '<p></p>' "DS-COMBOBOX@1"
+est "$R" m
+assert_eq "UI-EST-32 a derived palette element is scored through its resolved contract (its roles from its own samples only, never the base's)" "ui-estimate: 1 reused, 0 extended, 1 new, 0 untagged
+REUSED DS-PANEL@1 x1
+NEW DS-LOOKUP x1
+SIMILAR DS-LOOKUP DS-DERIVED 1.00
+SIMILAR DS-LOOKUP DS-COMBOBOX 0.80" "$OUT"
+# draft files are not html and the palette is never written (UI-EST-35, UI-EST-13)
+assert_eq "UI-EST-35 the draft file is no palette entry" "no" "$([ -e "$R/design/palette/DS-LOOKUP.json" ] && echo yes || echo no)"
+
+# none listed: nothing in common, the line says so (UI-EST-33)
+R="$(new_root g-none)"
+el "$R" $PAL DS-PANEL "static" "" "" '<section></section>'
+put "$R" m/index.html '<div data-ds="DS-ODD">x</div>'
+el "$R" m DS-ODD "odd" "" "" '<i></i>'
+est "$R" m
+assert_eq "UI-EST-33 no element with a score above 0: the output says none" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-ODD x1
+SIMILAR DS-ODD none" "$OUT"
+est "$R" m --json
+assert_eq "UI-EST-38 UI-EST-12 UI-EST-33 JSON: none listed is an empty array" '[{"count":1,"id":"DS-ODD","similar":[],"similarReason":null}]' "$(printf '%s' "$OUT" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).new)))')"
+
+# at most three, by score descending, equal scores in byte order of the ID (UI-EST-33)
+R="$(new_root g-top3)"
+el "$R" $PAL DS-E "default" "a" "" '<i></i>'
+el "$R" $PAL DS-D "default" "a" "" '<i></i>'
+el "$R" $PAL DS-C "default" "a b" "" '<i></i>'
+el "$R" $PAL DS-B "default" "a" "" '<i></i>'
+el "$R" $PAL DS-A "default" "a b c" "" '<i></i>'
+put "$R" m/index.html '<div data-ds="DS-NEW">x</div>'
+el "$R" m DS-NEW "default" "a" "" '<i></i>'
+est "$R" m
+assert_eq "UI-EST-33 three at most, by score descending, ties in byte order of the ID" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-B 1.00
+SIMILAR DS-NEW DS-D 1.00
+SIMILAR DS-NEW DS-E 1.00" "$OUT"
+
+# roles: explicit values only, web and React Native props; an implicit role of a native tag is not counted (UI-EST-36)
+R="$(new_root g-roles)"
+el "$R" $PAL DS-WEB "default" "" "" '<div role="tablist"></div><span aria-role="x" data-role="y"></span>'
+el "$R" $PAL DS-RN "default" "" "" "<View accessibilityRole=\"tab\" role={'listbox'} />"
+el "$R" $PAL DS-NATIVE "default" "" "" '<button></button><select></select>'
+put "$R" m/index.html '<div data-ds="DS-NEW">x</div>'
+el "$R" m DS-NEW "default" "" "" '<div role="tablist"></div>'
+est "$R" m
+assert_eq "UI-EST-36 an explicit web role counts, aria-role and data-role do not, an implicit native role is not counted" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-WEB 1.00
+SIMILAR DS-NEW DS-NATIVE 0.50
+SIMILAR DS-NEW DS-RN 0.25" "$OUT"
+el "$R" m DS-NEW "default" "" "" '<View accessibilityRole="tab" role="listbox" />'
+est "$R" m
+assert_eq "UI-EST-36 the React Native role and accessibilityRole props count" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-RN 1.00
+SIMILAR DS-NEW DS-NATIVE 0.33
+SIMILAR DS-NEW DS-WEB 0.25" "$OUT"
+
+# role attribute names are case-insensitive, a value is trimmed and an empty one adds nothing (UI-EST-36)
+R="$(new_root g-rolecase)"
+el "$R" $PAL DS-PAL "default" "" "" '<div ROLE="tablist"></div><View accessibilityrole="tab" />'
+put "$R" m/index.html '<div data-ds="DS-NEW">x</div>'
+el "$R" m DS-NEW "default" "" "" '<div role="tablist"></div><View accessibilityRole="tab" />'
+est "$R" m
+assert_eq "UI-EST-36 ROLE= and accessibilityrole= count: the roles of both samples are equal" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-PAL 1.00" "$OUT"
+R="$(new_root g-rolepad)"
+el "$R" $PAL DS-PAL "default" "" "" '<div role="  tablist  "></div><div role=""></div><div role="   "></div>'
+put "$R" m/index.html '<div data-ds="DS-NEW">x</div>'
+el "$R" m DS-NEW "default" "" "" '<div role="tablist"></div>'
+est "$R" m
+assert_eq "UI-EST-36 a padded role value is trimmed and an empty or blank one adds no feature" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-PAL 1.00" "$OUT"
+
+# a draft with a leading byte order mark is read, not invalid (UI-EST-37)
+{ printf '\357\273\277'; cat "$R/m/DS-NEW.json"; } > "$WORK_DIR/bom-draft.json"
+cp "$WORK_DIR/bom-draft.json" "$R/m/DS-NEW.json"
+est "$R" m
+assert_eq "UI-EST-37 a BOM-prefixed draft spec is validated without the mark" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-PAL 1.00" "$OUT"
+
+# Read failures that cannot be made portably with file modes are injected: a preload patches fs for the one
+# path named by an environment variable, and the real CLI runs, so the exit code is the real one
+cat > "$WORK_DIR/fs-fail.cjs" <<'EOF'
+const fs = require('fs');
+const readFileSync = fs.readFileSync;
+const realpathSync = fs.realpathSync;
+const failRead = process.env.EST_FAIL_READ;
+const failReal = process.env.EST_FAIL_REALPATH;
+fs.readFileSync = function (p, ...rest) {
+  if (failRead && typeof p === 'string' && p.replace(/\\/g, '/').endsWith(failRead)) throw new Error('injected read failure');
+  return readFileSync.call(this, p, ...rest);
+};
+fs.realpathSync = Object.assign(function (p, ...rest) {
+  if (failReal && typeof p === 'string' && p.replace(/\\/g, '/').endsWith(failReal)) throw new Error('injected resolve failure');
+  return realpathSync.call(this, p, ...rest);
+}, realpathSync);
+EOF
+est_fail() {
+  _root="$1"; shift
+  RC=0
+  OUT="$(node -r "$WORK_DIR/fs-fail.cjs" "$EST" --root "$_root" --allow-untagged "$@" 2>"$WORK_DIR/stderr")" || RC=$?
+}
+R="$(new_root g-unreadable)"
+el "$R" $PAL DS-PAL "default" "" "" '<div role="tablist"></div>'
+put "$R" m/index.html '<div data-ds="DS-NEW">x</div>'
+el "$R" m DS-NEW "default" "" "" '<div role="tablist"></div>'
+est "$R" m
+_base_rc="$RC"
+assert_eq "UI-EST-34 baseline: both samples readable, the roles match" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-PAL 1.00" "$OUT"
+EST_FAIL_READ="ds-pal-default.html" est_fail "$R" m
+assert_eq "UI-EST-34 an unreadable sample is skipped for the roles only: the element is still scored by its states" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW DS-PAL 0.50" "$OUT"
+assert_eq "UI-EST-34 an unreadable sample leaves the exit code as it was" "$_base_rc" "$RC"
+EST_FAIL_REALPATH="ds-new-default.html" est_fail "$R" m
+assert_eq "UI-EST-37 a validation that throws is the unreadable reason, in the text form" "ui-estimate: 0 reused, 0 extended, 1 new, 0 untagged
+NEW DS-NEW x1
+SIMILAR DS-NEW no data: draft spec m/DS-NEW.json is unreadable: injected resolve failure" "$OUT"
+assert_eq "UI-EST-37 an unreadable draft is no finding: the exit code is as it was" "$_base_rc" "$RC"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2

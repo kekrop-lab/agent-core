@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/report-schema-store.cjs — loads the TWO shipped report schema
  * documents from disk (agent-core Task #486) and exposes them, ALREADY

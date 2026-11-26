@@ -272,10 +272,18 @@ SEED_FNS="$WORK_DIR/seed-fns.sh"
 { extract 'seed_project_file() {' '}'; extract 'seed_agents_md() {' '}'; extract 'seed_role_project_patterns() {' '}'; } > "$SEED_FNS"
 grep -q '^seed_agents_md() {$' "$SEED_FNS" && grep -q '^seed_role_project_patterns() {$' "$SEED_FNS" \
   || { echo "ERROR: could not extract the seeding functions from bootstrap.sh" >&2; exit 1; }
+# seed_agents_md derives the seeded text with tooling/layer-roles.cjs read from the pinned tag (the one boundary
+# definition shared with the size budget, SCR-3), so the hand-built targets get a one-file tag to read it from.
+SEED_SRC="$WORK_DIR/seed-src"
+mkdir -p "$SEED_SRC/tooling"
+git init -q -b main "$SEED_SRC"
+cp "$REPO_ROOT/tooling/layer-roles.cjs" "$SEED_SRC/tooling/layer-roles.cjs"
+git -C "$SEED_SRC" add tooling/layer-roles.cjs
+git -C "$SEED_SRC" "${GIT_ID[@]}" commit -q -m seed-source
 run_seed() { # <target> <function> [args...] -> OUT (stdout+stderr), RC
   local t="$1"; shift
   RC=0
-  OUT="$(TARGET="$t" bash -c '. "$1"; shift; "$@"' _ "$SEED_FNS" "$@" 2>&1)" || RC=$?
+  OUT="$(TARGET="$t" SOURCE_REPO="$SEED_SRC" TAG=HEAD bash -c '. "$1"; shift; "$@"' _ "$SEED_FNS" "$@" 2>&1)" || RC=$?
 }
 HDR='<!-- VENDORED from agent-core@v0.0.0 — do not edit here; open a task in agent-core -->'
 # absent templates: silent, nothing written
@@ -308,6 +316,34 @@ assert_eq "VEN-SEED-3 role patterns: H1 without the suffix, preamble gone, body 
 run_seed "$D" seed_agents_md
 assert_eq "VEN-SEED-3 AGENTS.md: everything above the first standalone --- dropped" \
   "$(printf '# <project> Guidelines\n\nbody line')" "$(cat "$D/.claude/AGENTS.md")"
+# seed_agents_md takes the seeded text from the tag's own tooling/layer-roles.cjs and from nothing else (SCR-3): a tag
+# whose module is a stub printing a marker seeds exactly that marker; a tag without the module refuses and writes nothing.
+STUB_SRC="$WORK_DIR/stub-src"
+mkdir -p "$STUB_SRC/tooling"
+git init -q -b main "$STUB_SRC"
+printf '%s\n' "if (process.argv[2] === 'seeded-agents-md') process.stdout.write('STUB-SEEDED\\n');" > "$STUB_SRC/tooling/layer-roles.cjs"
+git -C "$STUB_SRC" add tooling/layer-roles.cjs
+git -C "$STUB_SRC" "${GIT_ID[@]}" commit -q -m stub-source
+empty_dir seed-stub
+mkdir -p "$D/.claude/templates"
+cp "$WORK_DIR/seed-good/.claude/templates/AGENTS.md" "$D/.claude/templates/AGENTS.md"
+RC=0
+OUT="$(TARGET="$D" SOURCE_REPO="$STUB_SRC" TAG=HEAD bash -c '. "$1"; seed_agents_md' _ "$SEED_FNS" 2>&1)" || RC=$?
+assert_eq "SCR-3 seed_agents_md uses the tag's layer-roles.cjs" "STUB-SEEDED" "$(cat "$D/.claude/AGENTS.md")"
+NOMOD_SRC="$WORK_DIR/nomod-src"
+mkdir -p "$NOMOD_SRC"
+git init -q -b main "$NOMOD_SRC"
+printf 'no tooling here\n' > "$NOMOD_SRC/README"
+git -C "$NOMOD_SRC" add README
+git -C "$NOMOD_SRC" "${GIT_ID[@]}" commit -q -m nomod-source
+empty_dir seed-nomod
+mkdir -p "$D/.claude/templates"
+cp "$WORK_DIR/seed-good/.claude/templates/AGENTS.md" "$D/.claude/templates/AGENTS.md"
+RC=0
+OUT="$(TARGET="$D" SOURCE_REPO="$NOMOD_SRC" TAG=HEAD bash -c '. "$1"; seed_agents_md' _ "$SEED_FNS" 2>&1)" || RC=$?
+assert_eq "SCR-3 seed_agents_md without the module: refused" "1" "$RC"
+assert_has "SCR-3 seed_agents_md without the module: names the module" "$OUT" "tooling/layer-roles.cjs is missing"
+assert_no_file "SCR-3 seed_agents_md without the module: nothing seeded" "$D/.claude/AGENTS.md"
 # seeded with the header stripped, an existing destination untouched (the never-overwrite half of VEN-SEED-1)
 printf 'mine\n' > "$D/.claude/AGENTS.md"
 run_seed "$D" seed_agents_md

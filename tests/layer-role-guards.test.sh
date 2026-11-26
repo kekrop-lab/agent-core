@@ -15,7 +15,8 @@
 #                  harness refuses it for want of an agent definition, not the guard; the Architect is not an
 #                  execution role; core behaviour is unchanged
 #   MCP-LROLE-17   the banner of a layer role is its name with each hyphen part capitalised and joined
-#                  (designer -> Designer, ui-designer -> UiDesigner); the role-skill gate recognises exactly it
+#                  (designer -> Designer, ui-designer -> UiDesigner), stamped as the manifesto's Silent Mode
+#                  rule requires of every role; the role-skill gate recognises exactly it
 #   TOOL-HOOKS-12  the role-skill gate knows the roles of the selected layers
 #   TOOL-HOOKS-13  the execution roles the guard scopes itself to are the six core ones and the selected layers'
 #   MCP-LROLE-14   the commit-identity guard accepts a layer role's identity pair from its row of the identity

@@ -1027,7 +1027,7 @@ async function main() {
     onlyFails('L7-bug-code-before-asset', r.byRule, ['doc-first-facts-first']);
 
     // A design Task's mockup (a chore here: the design kind belongs to a layer this fixture does not select) lists no fact as an asset (docs-facts check refuses such an asset with stack/ui,
-    // UI-DSG-36), so the Designer's own commit to it is no fact-file commit and the author check passes.
+    // UI-DSG-36, the screen stylesheet directory included), so the Designer's own commit to it is no fact-file commit and the author check passes.
     const MOCKUP = 'design/mockup.png';
     const DESIGNER = 'kekrop-designer@kekrop.local';
     r = await legs({ taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: DESIGNER, paths: [MOCKUP] }], headLock: noAsset, baseLock: noAsset });

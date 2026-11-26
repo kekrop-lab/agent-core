@@ -1,3 +1,9 @@
 {
-  "requires": ["stack/ui-web"]
+  "requires": ["stack/ui-web"],
+  "localChecks": [
+    {
+      "name": "angular-structure",
+      "command": "node .claude/stack/angular/tooling/angular-structure.mjs src"
+    }
+  ]
 }

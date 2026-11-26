@@ -47,6 +47,7 @@
 #   MCP-WI-33 (item_close on a Task naming elements refuses while any is still a debt element)
 #   MCP-WI-34 (without stack/ui nothing is checked and the stored block is not examined; with it an unreadable stored block refuses the close first)
 #   MCP-WI-35 (the server's debt reading equals the linkage check's except: a symlink is skipped, an invalid linkage config fails closed, tsconfig and imports are not read)
+#   MCP-WI-40 (a derived element's pinned-base DEBT line is a debt line of the server's reading, as ui-linkage check prints it)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
@@ -545,6 +546,14 @@ function spec(id, version) {
 const LAYERS_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: core,tooling,stack/docs,stack/ui\n';
 const LAYERS_NO_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: core,tooling,stack/docs\n';
 
+// a derived element: own states empty, so the resolved ones come from its base
+function extending(id, version, extendsValue) {
+  return JSON.stringify(
+    { id, version, extends: extendsValue, sizes: [], variants: [], states: [], events: [], textSlots: [], styles: ['design/styles/tokens.css'] },
+    null,
+    2,
+  ) + '\n';
+}
 // stack/ui selected: DS-BUTTON (v3) is declared at v2 by src/button/button.tsx and at v1 by src/old/legacy.ts (two
 // debt components); DS-CARD (v2) is current. The palette and the components directory are the defaults.
 function uiRepo(extra) {
@@ -998,7 +1007,7 @@ const FIXTURES = {
     'src/m.ts': ['// implements DS-BAD@0', '// implements DS-NOPTR@1', '// implements DS-MISMATCH@1', '// implements DS-NESTED@1', '// implements DS-BOM@1', ''].join('\n'),
   }),
   'custom-config': Object.assign(uiRepo(), {
-    '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/els', components: ['app', 'lib'], requireAllImplemented: true, tsconfig: 'tsconfig.json' }),
+    '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/els', components: ['app', 'lib'], requireAllImplemented: true, tsconfig: 'tsconfig.json', screenStyles: 'ds/screens' }),
     'tsconfig.json': '{}\n',
     'ds/els/DS-BUTTON.json': spec('DS-BUTTON', 4),
     'ds/els/DS-CARD.json': spec('DS-CARD', 2),
@@ -1013,6 +1022,19 @@ const FIXTURES = {
   }),
   'defaults-no-config': (() => { const f = uiRepo(); delete f['.claude/ui-linkage.json']; return f; })(),
   'no-palette': { '.claude/instructions.yml': LAYERS_UI, 'src/a.ts': '// implements DS-BUTTON@1\n' },
+  // Palette inheritance: DS-FIELD extends DS-BUTTON@2 (older than 3: debt), DS-WIDE extends DS-FIELD@1 (current: none),
+  // DS-NEWER pins a newer base (a failure, no debt), DS-NOBASE and DS-BADPIN print no debt either.
+  extends: Object.assign(uiRepo(), {
+    'design/palette/DS-FIELD.json': extending('DS-FIELD', 1, 'DS-BUTTON@2'),
+    'design/palette/DS-WIDE.json': extending('DS-WIDE', 1, 'DS-FIELD@1'),
+    'design/palette/DS-NEWER.json': extending('DS-NEWER', 1, 'DS-BUTTON@9'),
+    'design/palette/DS-NOBASE.json': extending('DS-NOBASE', 1, 'DS-NOPE@1'),
+    'design/palette/DS-BADPIN.json': extending('DS-BADPIN', 1, 'DS-BUTTON@2.0'),
+    'design/palette/DS-LOOPA.json': extending('DS-LOOPA', 1, 'DS-LOOPB@1'),
+    'design/palette/DS-LOOPB.json': extending('DS-LOOPB', 2, 'DS-LOOPA@1'),
+    'src/button/button.tsx': '// implements DS-BUTTON@3\nexport const Button = 1;\n',
+    'src/old/legacy.ts': '/* implements DS-BUTTON@1 */\nexport const Legacy = 1;\n',
+  }),
   'duplicate-declarations': Object.assign(uiRepo(), {
     'src/dup.ts': '// implements DS-BUTTON@1\n// implements DS-BUTTON@1\n// implements DS-BUTTON@2\n',
   }),
@@ -1077,6 +1099,10 @@ async function sharedFixtureCases() {
     const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
     assertEq('E-' + name + '-debt-lines-equal-the-script', got, expected);
     if (name === 'basic') assertEq('E-basic-has-two-debt-lines', expected.length, 2);
+    if (name === 'extends') {
+      assertTrue('MCP-WI-40 E-extends-debt-line-of-the-derived-element', expected.some((l) => l.indexOf('design/palette/DS-FIELD.json: DS-FIELD extends DS-BUTTON@2, current version is 3') !== -1), JSON.stringify(expected));
+      assertEq('MCP-WI-40 E-extends-only-the-older-pins-are-debts', expected.filter((l) => l.indexOf(' extends ') !== -1).length, 2);
+    }
     if (name === 'edge-versions') assertTrue('E-edge-versions-has-debt', expected.length >= 6, JSON.stringify(expected));
   }
 
@@ -1118,6 +1144,7 @@ async function sharedFixtureCases() {
     ['palette-outside-repo', JSON.stringify({ palette: '../x' })],
     ['components-not-array', JSON.stringify({ components: 'src' })],
     ['require-all-not-boolean', JSON.stringify({ requireAllImplemented: 'yes' })],
+    ['screen-styles-not-string', JSON.stringify({ screenStyles: 3 })],
   ];
   for (const [label, cfg] of badConfigs) {
     const files = uiRepo({ '.claude/ui-linkage.json': cfg });

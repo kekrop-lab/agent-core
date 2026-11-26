@@ -29,7 +29,7 @@
 #   UI-DSG-32 — without the tool or on a failed publish: a Warning line with local paths, nothing extra committed
 #   UI-DSG-33 — the routing text tells the Architect how option comparison reaches the user
 #   UI-DSG-37 — the approval rule publishes the mockup folder through the Artifact tool's files and checks the published references after every publish
-#   UI-DSG-4  — the skill stamps the banner `[Claude Log | Designer]`
+#   UI-DSG-4  — the Designer stamps the banner `[Claude Log | Designer]` through the manifesto's Silent Mode rule; its skill carries no banner line of its own
 #   UI-DSG-10 — the kind `design` with the route Designer then Reviewer
 #   UI-DSG-11 — the kind `design` follows `chore`
 #   UI-DSG-24 — a reviewer row routes the merge request of a kind::design Task to the check that its diff stays inside the write set
@@ -187,7 +187,7 @@ const banner = entry.name.split('-').map((p) => p.charAt(0).toUpperCase() + p.sl
 check('UI-DSG-4 the banner name of the role designer is Designer', banner === 'Designer', banner);
 for (const f of [entry.skill, entry.agent]) {
   const text = read(LAYER, f);
-  check(`UI-DSG-4 ${f} stamps [Claude Log | Designer] once`, text.split('[Claude Log | Designer]').length === 2, f);
+  check(`UI-DSG-4 ${f} carries no banner line of its own (the Silent Mode rule of the manifesto stamps [Claude Log | Designer])`, !text.includes('[Claude Log | Designer]'), f);
   check(`UI-DSG-4 ${f} is titled as the role ${banner}`, new RegExp(`^# Role: ${banner}\\b`, 'm').test(text), f);
   check(`UI-DSG-4 ${f} stamps no other role's banner`, !/\[Claude Log \| (?!Designer\]|<Role>\])/.test(text), f);
 }
@@ -245,7 +245,7 @@ check('UI-DSG-24 it is on-demand and triggered by the merge request of a kind::d
 const designDoc = read(LAYER, 'design.md');
 const para = designDoc.split('<!-- id: review-diff -->')[1] || '';
 check('UI-DSG-24 the paragraph states every diff path lies inside the allowed write set', /every path the merge request touches lies inside the Designer's allowed write set/.test(para), para);
-check('UI-DSG-24 it names the style layer, the design directory and the palette directory', ['style layer', 'design directory', 'palette directory'].every((w) => para.includes(w)), para);
+check('UI-DSG-24 it names the style layer, the design directory, the palette directory and the screen stylesheet directory', ['style layer', 'design directory', 'palette directory', 'screen stylesheet directory'].every((w) => para.includes(w)), para);
 check('UI-DSG-24 it names the shell writes the hook does not judge', /shell command/.test(para), para);
 // The row lives in the layer's index only: no other layer's index carries it.
 const otherIndexes = fs.readdirSync(path.join(repoRoot, 'stack')).filter((d) => d !== 'ui' && fs.existsSync(path.join(repoRoot, 'stack', d, 'index.md')));

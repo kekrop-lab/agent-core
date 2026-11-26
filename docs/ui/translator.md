@@ -22,7 +22,7 @@ Its agent definition grants the tools of its own server only (MCP-LROLE-16).
 - **kind:** req
 - **depends:** UI-TRN-1, MCP-LROLE-17
 
-The skill stamps exactly this banner, the spelling MCP-LROLE-17 derives from the role name `translator`, so the one-session-one-role gate recognises it.
+The role stamps exactly this banner, the spelling MCP-LROLE-17 derives from the role name `translator`, as the manifesto's Silent Mode rule requires of every role, so the one-session-one-role gate recognises it. Its skill carries no banner line of its own.
 
 ### UI-TRN-5 — The layer's index routes the Translator's on-demand text with the role name `translator`
 - **kind:** req

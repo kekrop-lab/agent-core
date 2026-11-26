@@ -47,8 +47,8 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml ci/ui-rn-image.yml images/agent-core-ui-react-native/Dockerfile tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs"
-JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release ui-react-native-image-build"
+FILES="README.md index.md style.md layer.json templates/storybook-main.ts templates/storybook-preview.ts ci/ui-rn-tokens.yml ci/ui-rn-lint.yml ci/ui-rn-format.yml ci/ui-rn-screenshots.yml ci/ui-rn-a11y.yml ci/ui-rn-image.yml images/agent-core-ui-react-native/Dockerfile tooling/ui-rn-config.cjs tooling/ui-rn-tokens.cjs tooling/eslint.config.cjs tooling/ui-rn-style-rules.cjs tooling/ui-rn-screen-rules.cjs tooling/ui-rn-lint.cjs tooling/ui-rn-screenshots.cjs tooling/ui-rn-screenshots-job.sh tooling/ui-rn-a11y.cjs tooling/ui-rn-a11y-job.sh a11y.md tooling/ui-rn-renderer.cjs tooling/ui-rn-samples.cjs"
+JOBS="ui-react-native-tokens ui-react-native-lint ui-react-native-format ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-a11y ui-react-native-a11y-release ui-react-native-image-build"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do
@@ -105,12 +105,17 @@ assert_eq "UI-RN-40 the vendored locale check is green on a consumer with no loc
 assert_eq "UI-RN-40 the vendored locale check prints the OK line" "ui-locale: OK (0 locales, 0 keys)" "$JOB_OUT"
 GLOB_OUT="$(cd "$T" && node .claude/stack/ui-react-native/tooling/ui-rn-lint.cjs globs 2>&1)" && GLOB_RC=0 || GLOB_RC=$?
 assert_eq "UI-RN-10 the vendored lint runner resolves its sibling and stack/ui from the vendored paths (exit)" "0" "$GLOB_RC"
-assert_eq "UI-RN-10 the vendored lint runner prints the globs" "design/style/**/*.styles.ts
+assert_eq "UI-RN-10 UI-RN-56 UI-RN-59 the vendored lint runner prints the style globs, then the screen and screen stylesheet globs" "design/style/**/*.styles.ts
 design/style/**/*.styles.ios.ts
 design/style/**/*.styles.android.ts
 src/**/*.styles.ts
 src/**/*.styles.ios.ts
-src/**/*.styles.android.ts" "$GLOB_OUT"
+src/**/*.styles.android.ts
+src/screens/**/*.tsx
+src/screens/**/*.jsx
+design/style/screens/**/*.styles.ts
+design/style/screens/**/*.styles.ios.ts
+design/style/screens/**/*.styles.android.ts" "$GLOB_OUT"
 TOK_OUT="$(cd "$T" && node .claude/stack/ui-react-native/tooling/ui-rn-tokens.cjs build 2>&1)" && TOK_RC=0 || TOK_RC=$?
 assert_eq "UI-RN-7 the vendored token build runs from the consumer root (exit)" "0" "$TOK_RC"
 assert_eq "UI-RN-7 the vendored token build writes the file" "ui-rn-tokens: wrote design/style/tokens.ts (0 tokens)" "$TOK_OUT"

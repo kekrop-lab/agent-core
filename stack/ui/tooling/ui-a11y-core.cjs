@@ -1,6 +1,6 @@
 // ui-a11y-core.cjs — the accessibility gate of the platform layers that render in a browser: axe-core on the states of
 // the elements of a run and on the listed screens of the application, and a keyboard walk of each. One implementation for
-// stack/ui-web (facts UI-WA-1..38) and stack/ui-react-native (UI-RNA-1..43); each layer's `*-a11y.cjs` is a few lines that
+// stack/ui-web (the UI-WA facts) and stack/ui-react-native (the UI-RNA facts); each layer's `*-a11y.cjs` is a few lines that
 // pass its profile to `bind`. Not a command: it is required. The specification of record is those fact sets; where
 // this file and that contract differ, the contract wins.
 //

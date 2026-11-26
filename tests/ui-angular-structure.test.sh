@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Oracle for the structure checker of `stack/angular` (agent-core Task #1009; facts UI-ANG-42 to UI-ANG-51; the
-# edited facts UI-ANG-9, UI-ANG-26, UI-ANG-33, UI-ANG-36).
+# edited facts UI-ANG-9, UI-ANG-26, UI-ANG-33, UI-ANG-36; the screen stylesheet of a page and the template rule of Task #1142,
+# facts UI-ANG-25, UI-ANG-61 to UI-ANG-64).
 #
 #   A — one clean tree exits 0 and prints the OK line alone; it holds the borderline cases of every rule that must NOT
 #       be reported (5 files in a palette folder, a `_support/` subfolder over the count, a node_modules folder,
@@ -386,6 +387,285 @@ printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', styles: ['
 run
 assert_eq "UI-ANG-47 feature-styles: a palette component is not a feature component" "angular-structure: OK" "$OUT"
 
+# feature-styles: a page may link one screen stylesheet (UI-ANG-25, UI-ANG-47, UI-ANG-63). From a page folder
+# `src/features/orders/pages/list/` the repository root is five folders up.
+SCREEN="../../../../../design/style/screens/home.css"
+page_with() { # page_with <metadata properties>: the list page with one more `@Component` property block
+  printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  $1 })" "export class List {}" > src/features/orders/pages/list/list.ts
+}
+
+new_case
+page_with "styleUrl: '$SCREEN'"
+run
+assert_eq "UI-ANG-63 a page that links one stylesheet under screenStyles gives no finding (styleUrl)" "angular-structure: OK" "$OUT"
+
+new_case
+page_with "styleUrls: ['$SCREEN']"
+run
+assert_eq "UI-ANG-63 a page that links one stylesheet under screenStyles gives no finding (styleUrls)" "angular-structure: OK" "$OUT"
+
+new_case
+page_with "styleUrl: '../../../../../design/style/screens/deep/home.css'"
+run
+assert_eq "UI-ANG-63 a stylesheet below the screens directory counts" "angular-structure: OK" "$OUT"
+
+new_case
+page_with "styleUrl: './list.css'"
+expect_one "UI-ANG-63 a page that links a stylesheet beside it is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+page_with "styleUrl: '../../../../../design/style/other/home.css'"
+expect_one "UI-ANG-63 a page that links a stylesheet outside screenStyles is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+page_with "styleUrl: '../../../../../design/style/screens-extra/home.css'"
+expect_one "UI-ANG-63 a directory that only starts with the screens directory name is not under it" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+page_with "styleUrls: ['$SCREEN', '../../../../../design/style/screens/two.css']"
+expect_one "UI-ANG-63 a page that links two stylesheets is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  styleUrl: '$SCREEN'," "  styleUrls: ['$SCREEN'] })" "export class List {}" > src/features/orders/pages/list/list.ts
+run
+assert_eq "UI-ANG-63 styleUrl and styleUrls together link two stylesheets: a finding on each property" "src/features/orders/pages/list/list.ts:3: [angular-structure/feature-styles] styles in the component metadata
+src/features/orders/pages/list/list.ts:4: [angular-structure/feature-styles] styles in the component metadata
+angular-structure: 2 findings" "$OUT"
+
+new_case
+page_with "styleUrl: '$SCREEN', styles: ['a{}']"
+expect_one "UI-ANG-63 a page with inline styles is a finding, its screen stylesheet is not" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/pages/list/list.html
+page_with "styleUrl: '$SCREEN'"
+expect_one "UI-ANG-63 a page with a <style> element is a finding, its screen stylesheet is not" "src/features/orders/pages/list/list.html:2" feature-styles "<style> element in a template"
+
+new_case
+page_with "styleUrl: someConstant"
+expect_one "UI-ANG-63 a styleUrl that is no string literal is not the exception" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+mkdir -p .claude
+printf '%s\n' '{"screenStyles": "app/screens"}' > .claude/ui-linkage.json
+page_with "styleUrl: '../../../../../app/screens/home.css'"
+run
+assert_eq "UI-ANG-63 the screenStyles key of the linkage config moves the directory" "angular-structure: OK" "$OUT"
+page_with "styleUrl: '$SCREEN'"
+expect_one "UI-ANG-63 the default directory is no longer the screens directory once the key moves it" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+mkdir -p .claude
+printf '%s\n' '{"screenStyles": 5}' > .claude/ui-linkage.json
+RC=0
+OUT="$(node "$CHECKER" src 2> "$WORK_DIR/stderr")" || RC=$?
+assert_eq "UI-ANG-63 UI-ANG-68 a screenStyles key that is not a string is a config error: exit 2" "2" "$RC"
+assert_eq "UI-ANG-63 a config error prints nothing on stdout" "" "$OUT"
+case "$(cat "$WORK_DIR/stderr")" in *'key "screenStyles" must be a non-empty string'*) ;; *) fail "UI-ANG-63 the message names the key" "$(cat "$WORK_DIR/stderr")" ;; esac
+
+new_case
+mkdir -p .claude
+printf '%s\n' '{"screenStyles": "../outside"}' > .claude/ui-linkage.json
+RC=0
+OUT="$(node "$CHECKER" src 2> "$WORK_DIR/stderr")" || RC=$?
+assert_eq "UI-ANG-68 a screenStyles value that leaves the repository is a config error: exit 2" "2" "$RC"
+assert_eq "UI-ANG-68 that config error prints nothing on stdout" "" "$OUT"
+case "$(cat "$WORK_DIR/stderr")" in *'key "screenStyles" must be a directory below the repository root'*) ;; *) fail "UI-ANG-68 the message names the key" "$(cat "$WORK_DIR/stderr")" ;; esac
+
+# screen-template (UI-ANG-61, UI-ANG-62): the template of every feature component.
+LIST_HTML=src/features/orders/pages/list/list.html
+ROW_TS=src/features/orders/components/row/row.ts
+TAG_MSG() { printf 'element <%s> is not allowed in a feature template' "$1"; }
+
+new_case
+cat > $LIST_HTML <<'EOF'
+<!-- a <p> and some text in a comment are nothing -->
+<main>
+  <section class="orders" id="list">
+    <ds-gap [size]="'large'" title="a title is an input of a component" aria-label="so is this"></ds-gap>
+    <app-row />
+    <app-row></app-row>
+    <ul><li><app-row /></li></ul>
+    <nav><ol><li></li></ol></nav>
+    <header></header><footer></footer><aside></aside><article></article>
+    <ng-container *ngIf="shown"><div [class]="a"></div></ng-container>
+    <ng-template #empty><div></div></ng-template>
+  </section>
+</main>
+@if (a > 1 && b < 2) {
+  <div></div>
+} @else if (c) {
+  <app-row />
+} @else {
+  <ds-gap />
+}
+@for (item of items; track item.id) {
+  <app-row [row]="item" />
+} @empty {
+  <div></div>
+}
+@switch (kind) {
+  @case ('a') { <div></div> }
+  @default { <div></div> }
+}
+@defer (on viewport) { <app-row /> } @placeholder (minimum 500ms) { <div></div> } @loading { <div></div> }
+@let total = items.length + ')' ;
+<router-outlet />
+EOF
+run
+assert_eq "UI-ANG-61 a page of containers, palette and feature components, router-outlet and control flow gives no finding" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "<main>" "  <section><ds-gap [size]=\"'m'\" /><app-row /></section>" "</main>" "@if (a) {" "  <div></div>" "}" > $LIST_HTML
+run
+assert_eq "UI-ANG-61 the page of the oracle (palette component, same-feature component, @if) gives no finding" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', template: \`" "  <main><ds-gap /><app-row /></main>" "  @if (x) { <div></div> }" "\` })" "export class List {}" > src/features/orders/pages/list/list.ts
+run
+assert_eq "UI-ANG-61 an inline template is read too, and a clean one gives no finding" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "<div></div>" "<p>Hello</p>" > $LIST_HTML
+expect_one "UI-ANG-62 a <p> with its text is one finding with the file and the line" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
+
+for tag in h1 h2 h6 span button input img svg a label form table video; do
+  new_case
+  printf '%s\n' "<div></div>" "<$tag></$tag>" > $LIST_HTML
+  expect_one "UI-ANG-62 a <$tag> is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG "$tag")"
+done
+
+new_case
+printf '%s\n' "<div></div>" "<h1></h1>" > $LIST_HTML
+expect_one "UI-ANG-62 an empty <h1> is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG h1)"
+
+new_case
+printf '%s\n' "<div>" "  Hello world" "</div>" > $LIST_HTML
+expect_one "UI-ANG-62 a bare text node is a finding on its own line" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello world" in a feature template'
+
+new_case
+printf '%s\n' "<main>" "  <div></div> Hello" "</main>" > $LIST_HTML
+expect_one "UI-ANG-62 a text node after a tag is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello" in a feature template'
+
+new_case
+printf '%s\n' "<div>" "  {{ title }}" "</div>" > $LIST_HTML
+expect_one "UI-ANG-62 an interpolation in a text position is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'interpolation {{ title }} in a text position'
+
+new_case
+printf '%s\n' "<div>" "  Hello {{ title }}" "</div>" > $LIST_HTML
+expect_one "UI-ANG-62 UI-ANG-67 a text node and an interpolation on one line are one finding naming both" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello" in a feature template | interpolation {{ title }} in a text position'
+
+new_case
+printf '%s\n' "@if (x) {" "  Loading" "}" > $LIST_HTML
+expect_one "UI-ANG-62 a text node inside a block is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'text "Loading" in a feature template'
+
+new_case
+printf '%s\n' "@if (x) {" "  <div></div>" "} @else {" "  Empty" "}" > $LIST_HTML
+expect_one "UI-ANG-62 a text node in an @else block is a finding" "src/features/orders/pages/list/list.html:4" screen-template 'text "Empty" in a feature template'
+
+new_case
+printf '%s\n' "<div></div>" "<div title=\"x\"></div>" > $LIST_HTML
+expect_one "UI-ANG-62 a title on a container is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'attribute title on <div> holds visible text'
+
+for attr in placeholder alt aria-label label '[title]' '[attr.aria-label]'; do
+  new_case
+  printf '%s\n' "<div></div>" "<section $attr=\"x\"></section>" > $LIST_HTML
+  expect_one "UI-ANG-62 UI-ANG-67 $attr on a container is a finding" "src/features/orders/pages/list/list.html:2" screen-template "attribute $attr on <section> holds visible text"
+done
+
+new_case
+printf '%s\n' "<div></div>" "<ds-gap title=\"x\" placeholder=\"y\" label=\"z\" alt=\"w\" aria-label=\"v\" />" > $LIST_HTML
+run
+assert_eq "UI-ANG-62 the visible-text attributes on a component are its inputs and allowed" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "<div></div>" "<app-unknown></app-unknown>" > $LIST_HTML
+expect_one "UI-ANG-61 a component that is no palette or feature component is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG app-unknown)"
+
+new_case
+printf '%s\n' "<div></div>" "<DS-GAP></DS-GAP>" > $LIST_HTML
+expect_one "UI-ANG-61 UI-ANG-66 a selector is case-sensitive" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG DS-GAP)"
+
+new_case
+printf '%s\n' "/** A button. */" "@Component({ selector: 'button[ds-button]', template: '' })" "export class Button {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "<div></div>" "<button ds-button></button>" > $LIST_HTML
+expect_one "UI-ANG-61 UI-ANG-66 a component with an attribute selector does not make its host tag allowed" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG button)"
+
+new_case
+printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button, ds-legacy-button', template: '' })" "export class Button {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "<ds-button></ds-button><ds-legacy-button></ds-legacy-button>" > $LIST_HTML
+run
+assert_eq "UI-ANG-61 UI-ANG-66 every selector of a list counts as a tag" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styleUrl: '$SCREEN' })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-63 a feature component that is not a page linking a screen stylesheet is a finding" "src/features/orders/components/row/row.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<div></div><p>Hello</p>' })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-62 a <p> in the inline template of a feature component (components/) is a finding" "src/features/orders/components/row/row.ts:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: './row.html' })" "export class Row {}" > $ROW_TS
+printf '%s\n' "<div></div>" "<p>x</p>" > src/features/orders/components/row/row.html
+expect_one "UI-ANG-62 a <p> in the template file of a feature component (components/) is a finding" "src/features/orders/components/row/row.html:2" screen-template "$(TAG_MSG p) | text \"x\" in a feature template"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: \`" "  <div></div>" "  <h1>" "  </h1>" "\` })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-62 the line of a finding in an inline template is the line in the file" "src/features/orders/components/row/row.ts:4" screen-template "$(TAG_MSG h1)"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<div></div>\\n<p></p>' })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-62 an escape in an inline template is no text" "src/features/orders/components/row/row.ts:2" screen-template "$(TAG_MSG p)"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: TEMPLATE_URL })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-67 a templateUrl that is no string literal cannot be read: a finding" "src/features/orders/components/row/row.ts:2" screen-template "templateUrl is not a string literal, so it cannot be read"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: './absent.html' })" "export class Row {}" > $ROW_TS
+run
+assert_eq "UI-ANG-67 a templateUrl whose file is absent from the tree is skipped" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "<DIV><Section></Section></DIV>" > $LIST_HTML
+run
+assert_eq "UI-ANG-66 container tag names match case-insensitively" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: TEMPLATE })" "export class Row {}" > $ROW_TS
+expect_one "UI-ANG-61 UI-ANG-67 an inline template that is no string literal cannot be read: a finding" "src/features/orders/components/row/row.ts:2" screen-template "template is not a string literal, so it cannot be read"
+
+new_case
+mkdir -p src/ui/layout/card
+printf '%s\n' "/** A card. */" "@Component({ selector: 'ds-card', template: '<p>Hello</p>' })" "export class Card {}" > src/ui/layout/card/card.ts
+printf '%s\n' "export {};" > src/ui/layout/card/card.spec.ts
+run
+assert_eq "UI-ANG-61 a palette component template is not a feature template: no finding" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<div></div>' })" "export class Row { readonly title = 'Orders'; readonly label = \`Hello \${1}\`; }" > $ROW_TS
+printf '%s\n' "<div></div>" "<!-- <p>Hello</p> -->" > $LIST_HTML
+run
+assert_eq "UI-ANG-64 literal text outside a template is no finding of the checker (it stays with ui-locale-check)" "angular-structure: OK" "$OUT"
+
+new_case
+printf '%s\n' "<div></div>" "<p>Hello</p>" "<h1></h1>" "<div title=\"x\"></div>" > $LIST_HTML
+run
+assert_eq "UI-ANG-43 screen-template findings are sorted by line, one line each, and counted" "src/features/orders/pages/list/list.html:2: [angular-structure/screen-template] $(TAG_MSG p) | text \"Hello\" in a feature template
+src/features/orders/pages/list/list.html:3: [angular-structure/screen-template] $(TAG_MSG h1)
+src/features/orders/pages/list/list.html:4: [angular-structure/screen-template] attribute title on <div> holds visible text
+angular-structure: 3 findings" "$OUT"
+
+new_case
+printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > $LIST_HTML
+expect_one "UI-ANG-47 UI-ANG-67 a <style> element is the finding of feature-styles alone, screen-template does not report it twice" "src/features/orders/pages/list/list.html:2" feature-styles "<style> element in a template"
+
+new_case
+printf '%s\n' "<div></div>" "<script>var a = 'x'; <p>Hello</p></script>" > $LIST_HTML
+expect_one "UI-ANG-62 the content of a <script> element is not read as text" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG script)"
+
+
 # palette-styles (UI-ANG-54 to UI-ANG-56): a palette component declares an element in a comment, and the specs and the
 # stylesheets live at the repository root, which is the current directory of the run.
 BTN="../../../../design/styles/button.css"
@@ -663,4 +943,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT case(s)" >&2
   exit 1
 fi
-echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its eleven rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"
+echo "OK: the structure checker of stack/angular stays silent on a clean tree, reports each of its twelve rules as one exact line, orders and counts findings, and refuses a bad argument with exit 2 (cases A-C)"

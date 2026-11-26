@@ -205,6 +205,35 @@ hold.
   `kekrop-lab/agent-core/instructions` (the parent's actual source of truth) — re-check that file for the
   current plugin versions rather than trusting this copy to stay current.
 
+<!-- id: format-gate -->
+## Format gate: Spotless + google-java-format (AOSP)
+
+* **What it is.** `agent-core-parent` declares the Spotless Maven plugin in `<build><plugins>` (not in
+  `pluginManagement`), so every child is gated with no declaration of its own. It runs
+  google-java-format in the `AOSP` style (4-space indent, 100 columns) with the formatter's own import
+  ordering and unused-import removal. Javadoc is never reflowed (`formatJavadoc` false) and string
+  literals are never rewrapped (`reflowLongStrings` false).
+* **The gate.** The `check` goal is bound to `verify`: `mvn verify` ends in BUILD FAILURE on an
+  unformatted file and the message names it. **The fix is `mvn spotless:apply`**, then `mvn verify`
+  again. The Coder and QA run it before every commit (`testing.md#format-gate`).
+* **Versions are properties of the parent**, exact, bumped by redeclaring them in the consumer's own
+  `<properties>` with no new agent-core tag:
+
+  | Property | Default | Meaning |
+  |---|---|---|
+  | `spotless.version` | `3.12.0` | the Spotless Maven plugin |
+  | `google-java-format.version` | `1.28.0` below Java 21, `2.0.0` on Java 21 or newer | the formatter |
+  | `spotless.check.skip` | `false` | `true` skips the `check` goal only |
+
+* **The build JVM decides the formatter.** google-java-format 2.x needs a build JVM of Java 21 or
+  newer; on an older JVM Spotless refuses it, so the parent defaults to `1.28.0` there. Only 2.x
+  formats the newest Java syntax (a module import declaration among it); a project that writes it
+  builds on a JVM that can compile it, which is 21 or newer.
+* **`spotless.check.skip` is an escape hatch, not the adoption path.** It skips the check and nothing
+  else (`spotless:apply` still works). Adopt the gate on an existing tree by running
+  `mvn spotless:apply` once over the whole tree in one formatting-only commit, listed in
+  `.git-blame-ignore-revs`.
+
 ## Version single-sourcing: `<revision>` + `flatten-maven-plugin`
 
 * The reactor version lives in **one place**: a `<revision>` property in the root `pom.xml`. Every

@@ -8,7 +8,7 @@ An Angular web frontend. This layer is the Angular part on top of `stack/ui-web`
 
 * **Selecting it:** `--layers core,tooling,stack/angular`. It requires `stack/ui-web`, which bootstrap adds on its own and announces on one line; `stack/ui` arrives through `stack/ui-web`. A selection that keeps `stack/angular` and drops `stack/ui-web` is refused.
 * **It ships no role and one CI job.** The job `angular-structure` is blocking: it runs the structure checker over `src` (see "The structure checker" below). The rest of the layer is instruction text, one ESLint config, the Storybook build script and two Storybook templates. The ESLint config is not run by a job of the layer; that check is your own ESLint run, and the Storybook script is run by the screenshot jobs of `stack/ui-web`.
-* **The conventions are partly checked.** The checker verifies the folder layout, the tests beside the units, the 5-file limit, the layout of a feature, the description of a public component and the absence of styles in a feature component; the rest (for example whether a feature is one capability, or whether a description is true) the Coder follows and the Reviewer judges on a diff that adds or moves files under `src/`.
+* **The conventions are partly checked.** The checker verifies the folder layout, the tests beside the units, the 5-file limit, the layout of a feature, the description of a public component, the absence of styles in a feature component (a page may link its screen stylesheet) and the elements and text of a feature template; the rest (for example whether a feature is one capability, or whether a description is true) the Coder follows and the Reviewer judges on a diff that adds or moves files under `src/`.
 * **Of the invariants the linter checks the import arrows, the entry of a feature, the wiring of adapters and the cycles.** The rest are review judgements: the Coder follows them and the Reviewer judges them.
 
 ## What selecting it does to your project
@@ -18,6 +18,7 @@ An Angular web frontend. This layer is the Angular part on top of `stack/ui-web`
 | the conventions (`structure.md`), the invariants (`invariants.md`), the ESLint config and the Storybook build script (`tooling/`) and the Storybook templates (`templates/`), vendored | `.claude/stack/angular/` | agent-core (drift-guarded, never hand-edited) |
 | the wiring of the config, with your own paths | your `eslint.config.*` | **you** |
 | the job `angular-structure`, spliced into the managed block | your `.gitlab-ci.yml` | agent-core (the job); **you** (the optional `.angular-structure-project` hook) |
+| its `localChecks` entry `angular-structure` (`node .claude/stack/angular/tooling/angular-structure.mjs src`), which `.claude/tooling/layer-checks.sh` runs | `.claude/stack/angular/layer.json` | agent-core (drift-guarded, never hand-edited) |
 | the `build-storybook` target and the Storybook preview, copied from the templates | `angular.json`, `.storybook/preview.ts` | **you** |
 | the layers it requires, vendored with it | `.claude/stack/ui-web/`, `.claude/stack/ui/` | agent-core |
 
@@ -115,7 +116,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 
 ## The structure checker
 
-`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error, or a `.claude/ui-linkage.json` that cannot be parsed or has an invalid `palette` key. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
+`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error, or a `.claude/ui-linkage.json` that cannot be parsed or has an invalid `palette` or `screenStyles` key. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
 
 | rule | reported when |
 |---|---|
@@ -127,8 +128,9 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `feature-layout` | a feature component sits outside `pages/` and `components/`, or directly in `pages/` |
 | `palette` | a folder directly in a `src/ui/<group>/`, other than `_support/`, holds no component file |
 | `description` | an exported component class is not preceded by a non-empty `/** */` comment |
-| `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element |
+| `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element; a page that links exactly one stylesheet under `screenStyles` of `.claude/ui-linkage.json` (default `design/style/screens`) is the one exception |
+| `screen-template` | the template of a feature component (a page or a component under `components/`, inline or `templateUrl`) holds a tag other than the containers (`div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container`, `ng-template`), `router-outlet` and the selectors of the components under `src/ui/` and `src/features/`, a text node, an interpolation in a text position, or `title`, `placeholder`, `alt`, `aria-label` or `label` on a container; Angular control flow is allowed; a `<style>` element is left to `feature-styles`; an inline `template` that is no string literal is a finding; the findings at one line are one line joined with ` | ` |
 | `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (compared as normalized repo-root-relative paths; spec directory: `palette` of `.claude/ui-linkage.json`, default `design/palette`; repository root: the current directory), or has a `styles` property, a `<style>` element, or no `encapsulation` or one other than `ViewEncapsulation.None`; an unreadable spec, a `styles` pointer to no file or outside the repository, a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
 
-The checker checks no literal user-visible text: that stays with `ui-locale-check`.
+The checker checks no literal user-visible text beyond what `screen-template` rejects in a feature template: the rest stays with `ui-locale-check`.

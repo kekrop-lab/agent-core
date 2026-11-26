@@ -222,3 +222,9 @@ A project whose default branch does not select `stack/ui` (MCP-WI-31) closes eve
 - **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27
 
 The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at three points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
+
+### MCP-WI-40 — A derived element's pinned-base debt is a debt line of the server's reading, in the check's own form
+- **kind:** req
+- **depends:** MCP-WI-31, MCP-WI-32, MCP-WI-35, UI-LNK-31
+
+An element whose `extends` pins a base version older than the base's current version yields `DEBT <spec path>: <ID> extends <BASE>@<pin>, current version is <current>`, the line `ui-linkage.cjs check` prints for it (UI-LNK-31). Its element ID is a debt element of MCP-WI-31, and the spec path stands where a component path stands in the refusals of MCP-WI-32.

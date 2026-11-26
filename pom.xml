@@ -90,6 +90,27 @@
       shipped local-run script overrides it from its own flag through the same property.
     -->
     <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+
+    <!--
+      Format gate (stack/java/build-gates.md, stack/java/maven-parent.md): the Spotless Maven plugin and
+      the google-java-format it runs, both exact versions a consumer bumps by redeclaring the property
+      in its own <properties> (the dependency-check.version pattern), with no new agent-core tag.
+      google-java-format 2.x is built for Java 21, so on a build JVM older than 21 it cannot run at
+      all (Spotless refuses with a "jvm-version" lint naming 1.28.0 as the newest that can): the
+      profile at the end of this pom therefore keeps 1.28.0 as the default below and raises it to
+      2.0.0 only where the build JVM is 21 or newer. 2.0.0 is the version that formats the Java 25
+      syntax this gate promises (module import declarations among it); 1.28.0 does not, which costs
+      nothing on a JVM that cannot compile that syntax either.
+    -->
+    <spotless.version>3.12.0</spotless.version>
+    <google-java-format.version>1.28.0</google-java-format.version>
+
+    <!--
+      Escape hatch, not the adoption path: true (here, in a consumer pom, or -Dspotless.check.skip=true)
+      skips ONLY the format check below; spotless:apply and the rest of the build are untouched. The
+      plugin reads this very property name itself, so declaring it here only documents it.
+    -->
+    <spotless.check.skip>false</spotless.check.skip>
   </properties>
 
   <!--
@@ -247,6 +268,52 @@
           </execution>
         </executions>
       </plugin>
+
+      <!--
+        Format gate (stack/java/build-gates.md): ACTIVE and INHERITED like flatten above, so a child gets
+        it with no declaration. google-java-format, style AOSP (4-space indent, 100 columns), with its
+        own import ordering and unused-import removal. formatJavadoc is off: Javadoc blocks (fact IDs,
+        lists, long lines) are never reflowed. reflowLongStrings is off: it rewrites string literals.
+        The check goal runs in verify (its default phase, named here so it cannot drift) and fails the
+        build naming each unformatted file; the fix is "mvn spotless:apply".
+      -->
+      <plugin>
+        <groupId>com.diffplug.spotless</groupId>
+        <artifactId>spotless-maven-plugin</artifactId>
+        <version>${spotless.version}</version>
+        <configuration>
+          <java>
+            <googleJavaFormat>
+              <version>${google-java-format.version}</version>
+              <style>AOSP</style>
+              <reflowLongStrings>false</reflowLongStrings>
+              <formatJavadoc>false</formatJavadoc>
+            </googleJavaFormat>
+          </java>
+        </configuration>
+        <executions>
+          <execution>
+            <id>spotless-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
+
+  <!-- See the google-java-format.version note in <properties>: 2.x needs a build JVM of 21 or newer. -->
+  <profiles>
+    <profile>
+      <id>google-java-format-2</id>
+      <activation>
+        <jdk>[21,)</jdk>
+      </activation>
+      <properties>
+        <google-java-format.version>2.0.0</google-java-format.version>
+      </properties>
+    </profile>
+  </profiles>
 </project>

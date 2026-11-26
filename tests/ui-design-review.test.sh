@@ -24,6 +24,11 @@
 #   UI-DSG-27 — the checklist checks that baselines change only in the design Task and come from the CI artifact
 #   UI-DSG-28 — a failed checklist item is an ordinary inline finding of the merge request
 #   UI-DSG-29 — the checklist checks the accessibility rules in every state and palette, with a logical keyboard order and visible focus
+#   UI-DSG-41 — the checklist checks that no new or renamed element is bound to one screen
+#   UI-DSG-42 — before adding a palette element the Designer names the closest existing elements and says why none fits
+#   UI-DSG-43 — before adding a palette component the Coder checks for an existing one; a derived element's component may inherit its base's
+#   UI-DSG-44 — common styling goes in the tokens and global base stylesheets, shared styling in a base element
+#   UI-DSG-45 — the checklist checks that every new element names the closest existing elements and the reason none fits
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -96,7 +101,7 @@ const items = section.split('\n').filter((l) => /^\d+\. /.test(l));
 const first = items[0] || '';
 check('UI-DSG-24 the write-set item is the first item', /^1\. \*\*Write set\.\*\*/.test(first), first);
 check('UI-DSG-24 it keeps the diff-inside-the-allowed-write-set check', /every path the merge request touches lies inside the Designer's allowed write set/.test(first), first);
-check('UI-DSG-24 it names the style layer, the design directory and the palette directory', ['style layer', 'design directory', 'palette directory'].every((w) => first.includes(w)), first);
+check('UI-DSG-24 it names the style layer, the design directory, the palette directory and the screen stylesheet directory', ['style layer', 'design directory', 'palette directory', 'screen stylesheet directory'].every((w) => first.includes(w)), first);
 check('UI-DSG-24 it names the shell writes the hook does not judge', /shell command/.test(first), first);
 const need = [
   ['UI-DSG-25', 'state matrix: states', /state matrix/i, /empty, loading and error/],
@@ -114,6 +119,7 @@ const need = [
   ['UI-DSG-26', 'DEBT lines accepted, every other line of the linkage check a failed item', /accepts the `DEBT` lines/, /`STALE`, `NEWER`, `UNKNOWN`, `NEAR-MISS`, `MALFORMED`\) is a failed item/],
   ['UI-DSG-27', 'baselines only in the design Task, from the CI artifact', /baseline/i, /design Task/, /job artifact/, /Designer's machine/],
   ['UI-DSG-28', 'a failed item is an ordinary inline finding', /failed item is an ordinary inline finding/],
+  ['UI-DSG-41', 'no new or renamed element bound to one screen', /Screen-agnostic elements/, /ID or spec names a screen/, /only purpose is one screen's layout or state, is a failed item/],
 ];
 for (const [id, label, ...res] of need) {
   check(`${id} the checklist covers ${label}`, res.every((re) => re.test(section)), res.filter((re) => !re.test(section)).map(String));
@@ -138,6 +144,34 @@ check('UI-DSG-24 no core file and no other layer carries the row or the section'
 check('UI-DSG-25 the operability item is item 3, right after the state matrix', /^3\. \*\*Operability\.\*\*/.test(items[2] || ''), items[2]);
 check('UI-DSG-29 the accessibility item is item 5, after the state matrix, the operability and the tokens', /^5\. \*\*Accessibility\.\*\*/.test(items[4] || ''), items[4]);
 
+// ---- E: reuse first (UI-DSG-42..45) ----
+const palette = read(LAYER, 'palette.md');
+const reuse = palette.split('<!-- id: reuse -->')[1] || '';
+check('UI-DSG-42 the palette has the reuse anchor once', palette.split('<!-- id: reuse -->').length === 2, 'anchor');
+for (const [id, label, ...res] of [
+  ['UI-DSG-42', 'the Designer names the closest elements and why a variant, size, state or extends does not fit', /\*\*Designer\.\*\*/, /name the closest existing elements/, /variant, size or state/, /`extends`/],
+  ['UI-DSG-42', 'the SIMILAR lines are the starting list, not the whole search', /`SIMILAR` lines/, /starting list, not the whole search/],
+  ['UI-DSG-42', 'the reason is recorded in the MR description or the spec', /merge request description or in the spec/],
+  ['UI-DSG-43', 'the Coder checks for an existing component, a variant or an extending one', /\*\*Coder\.\*\*/, /existing component does the job/, /a variant of it, or a component that extends it/],
+  ['UI-DSG-43', 'a derived element component may inherit its base component', /may inherit the component of its base element/, /FieldNumber extends InputBase<number>/],
+  ['UI-DSG-43', 'a new component is justified in the MR description', /why no existing one fits/],
+  ['UI-DSG-44', 'common styling goes in the tokens and global base stylesheets', /common to the whole application/, /design tokens and the global base stylesheets/],
+  ['UI-DSG-44', 'shared styling is a base element extended, never a copied rule', /base element that the others extend/, /copied into the stylesheets of several elements is not the way/],
+]) {
+  check(`${id} palette.md#reuse covers ${label}`, res.every((re) => re.test(reuse)), res.filter((re) => !re.test(reuse)).map(String));
+}
+const reviewItem = items.find((i) => /^13\. /.test(i)) || '';
+check('UI-DSG-45 the reuse item is item 13, after the screen-agnostic item', /^13\. \*\*Reuse\.\*\*/.test(reviewItem) && /^12\. \*\*Screen-agnostic/.test(items[11] || ''), items.slice(11));
+for (const re of [/closest existing elements and the reason none of them fits/, /a variant, a size, a state, or an element extending one of them/, /`SIMILAR` lines of the committed estimate plainly contradict, is a failed item/]) {
+  check(`UI-DSG-45 the reuse item says ${re}`, re.test(reviewItem), reviewItem);
+}
+const flow = read(LAYER, 'design.md').split('<!-- id: flow -->')[1].split('<!-- id: routing -->')[0];
+check('UI-DSG-42 the flow sends the Designer to palette.md#reuse', /palette\.md#reuse/.test(flow), flow);
+check('UI-DSG-16 the flow starts a states, events or text slots change of a new or existing element from the facts', /states, events or text slots of an element, new or existing/.test(flow) && /starts from the facts/.test(flow), flow);
+const skill = read(LAYER, 'roles', 'designer', 'SKILL.md');
+check('UI-DSG-16 the Designer skill sends a states, events or text slots change of any element to facts first', /new or changed states, events, text slots or screen behaviour need facts first: STOP and ask/.test(skill), 'skill');
+check('UI-DSG-16 the Designer skill and the finished agent file carry the same drawing rule', read(LAYER, 'roles', 'designer', 'agent.md').includes('new or changed states, events, text slots or screen behaviour need facts first: STOP and ask.'), 'agent');
+
 // ---- D: installed with the layer, absent without it (real bootstrap runs) ----
 const installed = (variant, f) => fs.existsSync(path.join(work, `consumer-${variant}`, '.claude', 'stack', 'ui', f));
 for (const f of ['index.md', 'design.md']) {
@@ -157,4 +191,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-design-review.test.sh"
   exit 1
 fi
-echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29)"
+echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29, UI-DSG-41, UI-DSG-42, UI-DSG-43, UI-DSG-44, UI-DSG-45)"

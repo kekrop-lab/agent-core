@@ -4,8 +4,8 @@
 # "intermediate push: push with ci.skip" when another round on the same branch follows; the last push of a chain and a
 # prompt without the line run CI) and PROC-WF-28 (a chain broken after a skipped push leaves a head without a pipeline,
 # and the Architect starts one with mr_pipeline_create); docs/tooling/credentials.md: TOOL-CRED-20 (an execution role
-# pushes with `-o ci.skip` only when its prompt says "intermediate push", in every role text that carries a push
-# instruction and in the push reminder after a commit).
+# pushes with `-o ci.skip` only when its prompt says "intermediate push", stated in the push reminder after a commit; the
+# role texts carry no push recipe of their own, so the reminder is the one place the option is named).
 # ---------------------------------------------------------------------------
 # Text-contract oracle of Task #1082. The rule lives in prose and one hook string, so the check is a presence check on the
 # SOURCE files that carry it: scripts/agent-heads/<role>.md for coder, devops, qa and tech-writer (core/agents/<role>.md is
@@ -44,11 +44,17 @@ for f in core/skills/architect/SKILL.md core/output-styles/architect.md; do
 done
 has core/workflow.md 'runs CI, as does any push without it' "PROC-WF-27/default-runs-ci"
 
-# TOOL-CRED-20: every role text with a push instruction, and the push reminder.
+# TOOL-CRED-20: the push reminder names the rule; no role text states a push option of its own, and each keeps the
+# placeholder-branch line, the one push instruction nothing else tells before the first commit.
+lacks() {
+  [ -f "$REPO_ROOT/$1" ] || { fail "$3: $1 is missing"; return; }
+  if grep -F -- "$2" "$REPO_ROOT/$1" >/dev/null 2>&1; then fail "$3: $1 contains: $2"; fi
+}
 for f in scripts/agent-heads/coder.md scripts/agent-heads/devops.md scripts/agent-heads/qa.md scripts/agent-heads/tech-writer.md \
   core/agents/coder.md core/agents/devops.md core/agents/qa.md core/agents/tech-writer.md \
   stack/requirements/roles/analyst/agent.md stack/ui/roles/translator/agent.md stack/ui/roles/designer/agent.md; do
-  has "$f" '`-o ci.skip` only when your prompt says "intermediate push"' "TOOL-CRED-20/role-text"
+  lacks "$f" '-o ci.skip' "TOOL-CRED-20/role-text-no-option"
+  has "$f" 'On a placeholder branch (`worktree-agent-*`), branch from `origin/<task-branch>` and push `HEAD:<task-branch>`.' "TOOL-CRED-20/placeholder-branch-line"
 done
 has tooling/hooks/after-command-hints.cjs '`-o ci.skip` only when your prompt says "intermediate push"' "TOOL-CRED-20/push-reminder"
 
@@ -57,4 +63,4 @@ if [ -n "$FAILURES" ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: the intermediate-push rule is stated in the Architect role text and the workflow dispatch section (the prompt line, the default of a CI run, mr_pipeline_create for a broken chain), in every role text that carries a push instruction and in the after-commit push reminder"
+echo "OK: the intermediate-push rule is stated in the Architect role text and the workflow dispatch section (the prompt line, the default of a CI run, mr_pipeline_create for a broken chain), in the after-commit push reminder, with no push option in any role text"

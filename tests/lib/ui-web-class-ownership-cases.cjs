@@ -24,7 +24,10 @@ const spec = (id, lower, extraStyles) => ({
 const scoped = (id, css) => `@scope ([data-ds="${id}"], [data-ds^="${id}@"]) to ([data-ds]) {\n${css}${css.endsWith('\n') ? '' : '\n'}}\n`;
 // A stylesheet text that must reach the check as written, not wrapped in its element's block.
 const raw = (css) => ({ raw: css });
-const ELEMENT_OF = { 'design/style/elements/sheet-block.css': 'DS-SHEET-BLOCK', 'design/style/elements/chip.css': 'DS-CHIP', 'design/style/elements/tab.css': 'DS-TAB' };
+const ELEMENT_OF = {
+  'design/style/elements/sheet-block.css': 'DS-SHEET-BLOCK', 'design/style/elements/chip.css': 'DS-CHIP', 'design/style/elements/tab.css': 'DS-TAB',
+  'design/style/elements/input.css': 'DS-INPUT', 'design/style/elements/field-number.css': 'DS-FIELD-NUMBER', 'design/style/elements/other.css': 'DS-OTHER',
+};
 
 // A project of three elements. `files` overrides or adds files (path -> text, or null to delete). The text of one
 // of the three element stylesheets is wrapped in that element's @scope block unless given through raw().
@@ -338,6 +341,61 @@ const ownership = (r) => lines(r).filter((l) => l.startsWith('OWNERSHIP'));
   check('UI-WEB-75 both reports appear in one run', both.stdout.includes('FAKE-STYLELINT') && both.stdout.includes('OWNERSHIP'), both.stdout);
   eq('UI-WEB-75 a stylelint failure alone still exits 1', 1, run(RUNNER, ['--root', withFake({}, 2)]).status);
   eq('UI-WEB-80 a config error of the ownership check exits 2 through the job command', 2, run(RUNNER, ['--root', withFake({ '.claude/ui-affected.json': { what: [] } }, 0)]).status);
+}
+
+// ---- UI-WEB-101, UI-WEB-102: a derived element owns the classes of its base chain; ownership never flows up ------------------
+{
+  const derivedSpec = (id, lower, base) => Object.assign(spec(id, lower), { extends: `${base}@1` });
+  const family = (files) => project(Object.assign({
+    'design/palette/DS-INPUT.json': spec('DS-INPUT', 'input'),
+    'design/palette/DS-FIELD-NUMBER.json': derivedSpec('DS-FIELD-NUMBER', 'field-number', 'DS-INPUT'),
+    'design/palette/DS-OTHER.json': spec('DS-OTHER', 'other'),
+    'design/samples/input-default.html': '<div data-ds="DS-INPUT" class="ds-input input"><span class="input-label">x</span></div>\n',
+    // UI-WEB-102: the root carries the base root class with its own, and data-ds names the derived element.
+    'design/samples/field-number-default.html': '<div data-ds="DS-FIELD-NUMBER" class="ds-input ds-field-number input stepper">x</div>\n',
+    'design/samples/other-default.html': '<div data-ds="DS-OTHER" class="other">x</div>\n',
+    'design/style/elements/input.css': '.input { margin: 0; }\n',
+    'design/style/elements/field-number.css': '.input { margin: 0; }\n.stepper { margin: 0; }\n',
+    'design/style/elements/other.css': '.other { margin: 0; }\n',
+  }, files || {}));
+
+  const ok = go(family());
+  check('UI-WEB-101 a derived stylesheet styling a base class and its own class is no finding', ownership(ok).length === 0, ok.stdout);
+  eq('UI-WEB-101 the stylesheet of a base is checked under the base only: the family run is clean, six stylesheets of six elements', 0, ok.status);
+  check('UI-WEB-101 the OK line counts each stylesheet and own sample once', /OK \(6 element stylesheets, 6 samples\)/.test(ok.stdout), ok.stdout);
+
+  check('UI-WEB-103 the base stylesheet is not re-checked under the derived ID: no SCOPE finding', !lines(ok).some((l) => l.startsWith('SCOPE')), ok.stdout);
+  const badBase = go(family({ 'design/style/elements/input.css': { raw: '.input { margin: 0; }\n' } }));
+  const scopeLines = lines(badBase).filter((l) => l.startsWith('SCOPE'));
+  check('UI-WEB-103 a base stylesheet with a bad scope is reported under the base only, never under the derived ID', scopeLines.length > 0 && scopeLines.every((l) => l.startsWith('SCOPE design/style/elements/input.css DS-INPUT:')), badBase.stdout);
+
+  const up = go(family({ 'design/style/elements/input.css': '.input { margin: 0; }\n.stepper { margin: 0; }\n' }));
+  eq('UI-WEB-101 a base stylesheet styling a class of a derived element is a finding naming the stylesheet, selector, class and the derived owner', 'OWNERSHIP design/style/elements/input.css DS-INPUT: selector ".stepper" uses class ".stepper" owned by DS-FIELD-NUMBER', ownership(up).join('\n'));
+
+  const other = go(family({ 'design/style/elements/other.css': '.other .input { margin: 0; }\n' }));
+  check('UI-WEB-101 an unrelated element styling the base class is still a finding', ownership(other).some((l) => l.includes('design/style/elements/other.css DS-OTHER:') && /class "\.input" owned by .*DS-INPUT/.test(l)), other.stdout);
+  eq('UI-WEB-104 the owners list is every other element whose own samples carry the class, in byte order, joined by a comma and a space',
+    'OWNERSHIP design/style/elements/other.css DS-OTHER: selector ".other .input" uses class ".input" owned by DS-FIELD-NUMBER, DS-INPUT', ownership(other).join('\n'));
+  check('UI-WEB-101 the derived element is no finding on the base chain class', !ownership(other).some((l) => l.includes('DS-FIELD-NUMBER:')), other.stdout);
+
+  // UI-WEB-99: the base's classes come through the chain, not from the base's samples read as the derived element's.
+  const own1 = go(family({ 'design/style/elements/field-number.css': '.input-label { margin: 0; }\n' }));
+  check('UI-WEB-101 a class only in the base sample, below its root, is a base-chain class and no finding', ownership(own1).length === 0, own1.stdout);
+  const noOwn = go(family({ 'design/samples/field-number-default.html': '<div data-ds="DS-FIELD-NUMBER" class="ds-field-number">x</div>\n' }));
+  check('UI-WEB-101 the classes of a derived element come from its own samples only: .stepper is owned by nobody then', ownership(noOwn).length === 0, noOwn.stdout);
+  eq('UI-WEB-105 a cycle in extends ends the walk and the ownership check adds no finding for it', 0, own.check(family({
+    'design/palette/DS-INPUT.json': derivedSpec('DS-INPUT', 'input', 'DS-FIELD-NUMBER'),
+  })).findings.filter((l) => l.startsWith('OWNERSHIP')).length);
+  // UI-WEB-105: a base absent from the palette contributes nothing; no stylesheet counts as inherited, so the whole
+  // resolved styles of the derived element are checked under its own ID, and the break is the linkage check's finding.
+  const gone = family({
+    'design/palette/DS-FIELD-NUMBER.json': derivedSpec('DS-FIELD-NUMBER', 'field-number', 'DS-GONE'),
+    'design/style/elements/field-number.css': '.stepper { margin: 0; }\n.other { margin: 0; }\n',
+  });
+  const goneRun = own.check(gone);
+  eq('UI-WEB-105 a base absent from the palette: the only finding is the foreign class of the derived sheet, under its own ID',
+    'OWNERSHIP design/style/elements/field-number.css DS-FIELD-NUMBER: selector ".other" uses class ".other" owned by DS-OTHER', goneRun.findings.join('\n'));
+  eq('UI-WEB-105 the whole resolved styles of that element are checked under its own ID: six stylesheets', 6, goneRun.sheets);
 }
 
 // ---- UI-WEB-82: the rule text states the scope rule, the browser floor and what the check does not catch ----------------------

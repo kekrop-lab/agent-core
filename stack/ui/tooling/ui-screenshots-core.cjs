@@ -106,7 +106,9 @@ function cmdSelect(profile, o) {
     // Plus every element whose own files changed: a new or restyled element no component declares yet.
     const changed = new Set(affected.changedPaths(o.root, o.target));
     for (const [id, el] of palette) {
-      const own = [`${lcfg.palette}/${id}.json`, ...el.styles, ...el.states.map((s) => s.sample)];
+      // The resolved styles (a base stylesheet restyles the derived element) but only the element's OWN samples:
+      // a base sample is never a file of the derived element (UI-PAL-12).
+      const own = [`${lcfg.palette}/${id}.json`, ...el.styles, ...el.ownStates.map((s) => s.sample)];
       if (own.some((p) => changed.has(p))) ids.add(id);
     }
     // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element; a baseline file
@@ -218,7 +220,11 @@ async function cmdCompare(profile, o) {
     };
     for (const id of wanted) {
       const el = palette.get(id);
+      // A derived element is enumerated through its resolved states; the sample of each is its own, never a
+      // base's (UI-PAL-12), so an inherited state it does not redefine has nothing to render.
+      const ownNames = new Set(el.ownStates.map((s) => s.name));
       for (const state of el.states) {
+        if (!ownNames.has(state.name)) { findings.push(`MISSING-SAMPLE ${id} ${state.name}`); continue; }
         const baselineFile = path.join(baselinesDir, id, `${state.name}.png`);
         const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
         const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);

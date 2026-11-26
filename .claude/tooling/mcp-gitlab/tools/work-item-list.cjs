@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-list.cjs — `work_item_list` (#252). Filtered reads
  * (state, labels, milestone, parent) for the sweeps the Architect runs.

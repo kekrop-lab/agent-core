@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Table-driven oracle for `stack/ui/tooling/ui-linkage.cjs map` (agent-core Task #923; facts
-# UI-LNK-10..14): the exact bytes of the linkage map of a fixture project, its determinism, what it
+# UI-LNK-10..14, UI-LNK-32 keys): the exact bytes of the linkage map of a fixture project, its determinism, what it
 # does not judge, the composition rules (relative specifiers in the four import forms, the extension
 # and index resolution, self-import, chains through undeclared files, barrels and cycles) and the malformed-spec
 # refusal. Fixture projects come from tests/lib/ui-fixture.sh; the script runs against its
@@ -134,17 +134,48 @@ cat > "$WORK_DIR/expected-a.json" <<'EOF'
         "src/button/index.tsx",
         "src/form/lazy.ts"
       ],
+      "derived": [],
+      "events": [
+        {
+          "meaning": "the user changed the text",
+          "name": "change",
+          "payload": "value"
+        }
+      ],
+      "extends": null,
+      "states": [
+        {
+          "name": "default",
+          "sample": "design/samples/ds-button-default.html"
+        }
+      ],
       "styles": [
         "design/styles/ds-button.css"
+      ],
+      "textSlots": [
+        {
+          "name": "label",
+          "purpose": "the caption"
+        }
       ],
       "version": 1
     },
     "DS-CHIP": {
       "components": [],
+      "derived": [],
+      "events": [],
+      "extends": null,
+      "states": [
+        {
+          "name": "default",
+          "sample": "design/samples/ds-button-default.html"
+        }
+      ],
       "styles": [
         "design/styles/ds-button.css",
         "design/styles/z.css"
       ],
+      "textSlots": [],
       "version": 1
     },
     "DS-FIELD-TEXT": {
@@ -152,8 +183,29 @@ cat > "$WORK_DIR/expected-a.json" <<'EOF'
         "src/field/field-text.component.ts",
         "src/form/login-extra.js"
       ],
+      "derived": [],
+      "events": [
+        {
+          "meaning": "the user changed the text",
+          "name": "change",
+          "payload": "value"
+        }
+      ],
+      "extends": null,
+      "states": [
+        {
+          "name": "default",
+          "sample": "design/samples/ds-field-text-default.html"
+        }
+      ],
       "styles": [
         "design/styles/ds-field-text.css"
+      ],
+      "textSlots": [
+        {
+          "name": "label",
+          "purpose": "the caption"
+        }
       ],
       "version": 3
     }

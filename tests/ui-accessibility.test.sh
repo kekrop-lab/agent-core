@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the accessibility minimum of the UI layer, stack/ui/accessibility.md (facts
-# UI-A11Y-1..9): the topic file holds the six rule anchors and the scope section, each exactly once
+# Oracle for the accessibility minimum of the UI layer, stack/ui/accessibility.md (the UI-A11Y facts in docs/ui/accessibility.md):
+# the topic file holds the six rule anchors and the scope section, each exactly once
 # and no other (UI-A11Y-1); each rule carries its agreed wording (UI-A11Y-2..7); the file names no
 # framework, platform API or tool (UI-A11Y-8); stack/ui/index.md routes it to the designer, coder,
 # reviewer and qa roles with an on-demand trigger each (UI-A11Y-9); design.md#review-diff names the

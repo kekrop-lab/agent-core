@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.37.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.38.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-thread-resolve.cjs — the "mr_thread_resolve" tool (#255, child of
  * the mcp-gitlab server Issue #248). Marks one discussion RESOLVED — never

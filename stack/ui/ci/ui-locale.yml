@@ -1,6 +1,6 @@
 # ui-locale-check — this layer's blocking CI check of the locale files: a key the code uses and the
 # source locale lacks, a key of the source locale nobody uses, a locale that differs from the source
-# locale in its keys, and a locale file that cannot be read all turn the pipeline red (facts UI-LOC-1..17).
+# locale in its keys, and a locale file that cannot be read all turn the pipeline red (the UI-LOC facts).
 # Runs the vendored script's `check` command on every pipeline, merge-request and default branch alike.
 # There is deliberately no report-only mode and no rules: filter, like ui-linkage-check.
 #

@@ -52,10 +52,19 @@ This describes the Bash path; the same guards read a PowerShell call with the Po
 
 ### TOOL-HOOKS-8 — gitlab-fence denies glab, direct curl or wget to the project's GitLab host, and any reference to the secrets directory in every session
 - **kind:** req
-- **depends:** TOOL-CTX-16, MCP-FENCE-17
+- **depends:** TOOL-CTX-16, MCP-FENCE-17, MCP-FENCE-21, TOOL-HOOKS-28
 
 `gitlab-fence.cjs` guards the Bash and PowerShell tools (MCP-FENCE-17) and is armed only when the committed `.mcp.json` names a determinable GitLab host. Each refusal names the `mcp__mcp-gitlab-<role>__*` tool to use instead.
 `git` is the one carve-out, because the MCP does not cover git itself and the credential helper is invoked by git internally.
+A secrets-directory path in any word of a Bash command is denied (TOOL-HOOKS-28).
+`curl` or `wget` is denied when its URL host part is not statically known (a `$` or a backtick in the authority) and only when the call carries a `PRIVATE-TOKEN`, `JOB-TOKEN` or `Authorization` header (an unauthenticated call is not denied by this rule, whatever its path); a literal foreign host with a variable only in the path stays allowed. A host assigned literally earlier in the same command line is resolved before the literal host check, also inside a `( ... )` group.
+A computed PowerShell web URL is denied unconditionally (MCP-FENCE-21).
+
+### TOOL-HOOKS-28 — The gitlab-fence secrets-path check is a literal substring match and is blind to session type
+- **kind:** info
+- **depends:** TOOL-HOOKS-8, TOOL-CTX-16, MCP-FENCE-17
+
+A secrets-directory path in any word of a Bash command (`git` excepted) is denied, including an assignment-only statement such as `X=<secrets-path>` and an assignment value; the rule applies on the PowerShell path too (MCP-FENCE-17).
 The secrets-path check is a literal substring match with no shell-variable expansion: `$SECRETS_DIR/coder.pat` is invisible to it and only a literal `.claude/secrets/...` token is caught: `cd .claude` followed by a relative path, an 8.3 short name such as `CLAUDE~1`, and a directory held in a variable are not caught either. It is session-type-blind on purpose, because a PreToolUse payload carries no field that identifies a sub-session.
 It catches confusion and drift; the boundary that holds is the credential (TOOL-CTX-16).
 
@@ -85,7 +94,7 @@ It does not tell `glab auth login` from any other subcommand, so on a project wi
 - **depends:** MCP-LROLE-17
 
 `session-hygiene.cjs` (PreToolUse on Skill) denies a role skill invoked after a `[Claude Log | <Role>]` banner of a different role, with the canonical one-session-one-role block; any non-role skill passes untouched. The roles it knows are the seven core roles and the roles of the selected layers, whose banner spelling is derived from the role name (MCP-LROLE-17).
-It rests on the banner marker alone, with no extra state, and fails open on any unexpected error, leaving the per-skill instruction as the backstop.
+It rests on the banner marker alone, with no extra state, and fails open on any unexpected error, leaving the manifesto's single-role-per-session rule as the backstop.
 A dispatched sub-session shares the orchestrating transcript lineage, so its own `Skill` call is denied as a side effect.
 
 ### TOOL-HOOKS-13 — An Agent dispatch of an execution role is denied unless its label, isolation and MCP server pass

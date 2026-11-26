@@ -62,14 +62,13 @@ function containsNul(value) {
 module.exports = {
   name: 'mr_create',
   description:
-    'Creates one merge request. The server ALWAYS creates it as a Draft, regardless of any "draft" ' +
-    'argument or of the caller\'s own title text — a caller cannot obtain a non-draft MR from this tool. ' +
-    'sourceBranch must match this project\'s task-branch or release-branch naming pattern, the shipped ' +
-    're-vendor default (chore/agent-core-vX.Y.Z), or a project-declared naming["extra-branches"] pattern. ' +
-    'The description is assembled from validated parts (why + optional refs), never accepted as a single ' +
-    'opaque string. Refuses if the final title or description carries a closing-keyword reference ' +
-    '(Closes/Fixes/Resolves/Implements #N) — reference tracker items as plain "#N" instead. Also refuses a ' +
-    'title or description carrying a letter of a non-Latin script (MR text is English).',
+    'Creates one merge request, ALWAYS as a Draft (the "draft" argument is ignored; a caller cannot obtain a ' +
+    'non-draft MR). sourceBranch must match this project\'s task-branch or release-branch naming pattern, the ' +
+    'shipped re-vendor default (chore/agent-core-vX.Y.Z), or a project-declared naming["extra-branches"] ' +
+    'pattern. The description is assembled from validated parts (why + optional refs). Refuses when an open MR ' +
+    'already exists for sourceBranch (naming its iid and URL), when the final title or description carries a ' +
+    'closing-keyword reference (Closes/Fixes/Resolves/Implements #N; use plain "#N"), or a letter of a ' +
+    'non-Latin script (MR text is English).',
   inputSchema: {
     type: 'object',
     properties: {
@@ -147,6 +146,21 @@ module.exports = {
 
     return ctxLib.asToolResult(async () => {
       const { client, projectId } = ctxLib.getClient();
+
+      // MCPT-21: one open MR per source branch. state=opened keeps a branch
+      // whose MRs are all merged/closed creatable; one row is enough to refuse.
+      const existing = await client.rest({
+        method: 'GET',
+        path: ctxLib.projectPath(projectId, '/merge_requests'),
+        query: { source_branch: a.sourceBranch, state: 'opened', per_page: 1 },
+      });
+      const open = Array.isArray(existing.json) ? existing.json.find((m) => m.source_branch === a.sourceBranch) : null;
+      if (open) {
+        return refusal(
+          `(open-mr-exists) an open merge request already exists for source branch ${a.sourceBranch}: ` +
+            `!${open.iid} — ${open.web_url || ''} — use it, never open a second.`,
+        );
+      }
 
       const res = await client.rest({
         method: 'POST',

@@ -10,7 +10,7 @@
 # contract and stack/java/agent-layers.md for the consumer-facing one.
 #
 # On a merge-request pipeline the job is in the pipeline only when the merge request changes one of its inputs, compared
-# with the default branch (facts CI-FP-1..4, VEN-STK-6): this fragment and the layer under .claude/stack/java/,
+# with the default branch (the CI-FP facts, VEN-STK-6): this fragment and the layer under .claude/stack/java/,
 # .gitlab-ci.yml, .claude/instructions.yml (the `# agent-layers:` line), every synced layer under .claude/stack/, every
 # pom.xml, the Maven wrapper and its directory (mvnw*, .mvn/) and every Maven settings file (settings*.xml): what
 # `mvn dependency:list` resolves from. Not overridable, and no layout-dependent path (the job reads no source file).

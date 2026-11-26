@@ -19,6 +19,7 @@ The command word is also resolved after the shell reserved words `then`, `do`, `
 - **kind:** req
 - **depends:** MCP-FENCE-18
 
+A `curl` or `wget` whose URL host part is not statically known (a `$` or a backtick in the authority: a variable or a command substitution) is denied only when the call carries a `PRIVATE-TOKEN`, `JOB-TOKEN` or `Authorization` header; an unauthenticated call is not denied by this rule, whatever its path. A literal foreign host with a variable only in the path or query stays allowed. A host assigned literally earlier in the same command line is resolved before the literal host check, also inside a `( ... )` group of that line.
 The rule covers a Bash call and, with the PowerShell web commands of MCP-FENCE-18, a PowerShell call. The host set is every `mcpServers.*.env.MCP_GITLAB_HOST` in the `.mcp.json` committed at the current branch's git HEAD, in both scheme-qualified and bare `host[:port]` form, plus the `localhost`, `127.0.0.1` and `::1` aliases (same port) of whichever one is configured.
 
 ### MCP-FENCE-5 — When the GitLab host cannot be determined the fence denies every `curl` and `wget`
@@ -40,7 +41,7 @@ Not covered, in either fence: a custom `/etc/hosts` alias, an IPv4-mapped IPv6 l
 - **kind:** req
 - **depends:** MCP-FENCE-19
 
-Any command (`git` excepted), in a Bash or a PowerShell call (MCP-FENCE-19), whose command word or argument tokens reference `.claude/secrets` is denied, not a fixed list of reader binaries: `awk`, `sed`, `grep`, `python3 -c` and a `curl -F file=@<pat-path>` upload all read or exfiltrate the file, so a list of reader binaries cannot be complete. That includes `cp`/`mv` of a PAT file into a worktree, which is never needed because worktrees fall back to the main checkout's file.
+Any command (`git` excepted), in a Bash or a PowerShell call (MCP-FENCE-19), whose command word or argument tokens reference `.claude/secrets` is denied, and so is a reference in any other word of the command, including an assignment-only statement (`X=<secrets-path>`) and an assignment value; this is not a fixed list of reader binaries: `awk`, `sed`, `grep`, `python3 -c` and a `curl -F file=@<pat-path>` upload all read or exfiltrate the file, so a list of reader binaries cannot be complete. That includes `cp`/`mv` of a PAT file into a worktree, which is never needed because worktrees fall back to the main checkout's file.
 
 ### MCP-FENCE-9 — The one carve-out is `git`, and anything else that seems to need one is a missing MCP tool
 - **kind:** info
@@ -87,12 +88,14 @@ For a PowerShell call the same limit applies to a script file run with `pwsh -Fi
 
 ### MCP-FENCE-17 — A PowerShell call is checked by the same three rules as a Bash call, after the shared PowerShell tokenizer
 - **kind:** req
-- **depends:** TOOL-PS-1, TOOL-PS-6, MCP-FENCE-22, MCP-FENCE-30
+- **depends:** TOOL-PS-1, TOOL-PS-6, MCP-FENCE-4, MCP-FENCE-8, MCP-FENCE-21, MCP-FENCE-22, MCP-FENCE-30
 
 `gitlab-fence.cjs` splits a PowerShell command with the shared PowerShell tokenizer and applies to every command it yields the three rules it applies to a Bash call: any `glab` is denied, a web call to the project's GitLab host is denied, and a reference to a path under the secrets directory is denied.
 `git` is the one carve-out, exactly as for a Bash call.
 A PowerShell command the tokenizer cannot analyse is denied (TOOL-PS-6), unlike a Bash command the Bash tokenizer cannot analyse; the one Bash case denied as unanalysable is a glob character in a command word (MCP-FENCE-30).
 The refusal names the tool families to use instead.
+The secrets-path addition of MCP-FENCE-8 applies on this path too: a secrets path in any word, including an assignment-only statement, is denied.
+A web call with a computed URL is denied unconditionally by MCP-FENCE-21, with no credential-header condition.
 A raw-text check (MCP-FENCE-22) runs before this parse.
 
 ### MCP-FENCE-18 — A PowerShell web call to the GitLab host is denied, to an unrelated host allowed, and to every host denied while the host is indeterminate
@@ -108,7 +111,7 @@ While the host cannot be determined (MCP-FENCE-5) every PowerShell web call is d
 - **kind:** req
 - **depends:** TOOL-PS-1
 
-Any PowerShell command (`git` excepted) whose command word or argument tokens reference `.claude/secrets` is denied, whichever cmdlet, alias or native program reads it: `Get-Content`, `gc`, `type`, `cat`, `Copy-Item` and `Select-String` are all refused as a class, with no list of reader commands.
+Any PowerShell command (`git` excepted) whose command word or argument tokens reference `.claude/secrets`, or any other word of it, including an assignment-only statement and an assignment value, is denied, whichever cmdlet, alias or native program reads it: `Get-Content`, `gc`, `type`, `cat`, `Copy-Item` and `Select-String` are all refused as a class, with no list of reader commands.
 The reference is found in the tokens after quoting and escapes are resolved, and inside the nested shells and script blocks the tokenizer recurses into.
 
 ### MCP-FENCE-20 — The fence is wired with the matcher `Bash|PowerShell`, by bootstrap.sh and in this repository's own settings

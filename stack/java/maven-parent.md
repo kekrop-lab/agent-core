@@ -215,6 +215,24 @@ invokes the goal; the opt-in CI job `java-dependency-check` and `tooling/depende
 * A project that does not take this parent can still run the check: the script passes the CVSS 7 gate on
   its own command line.
 
+## Format gate — active, inherited, on by default
+
+Unlike Dependency-Check, the format gate is **not inert**: the parent's `<build><plugins>` carries the
+Spotless Maven plugin with google-java-format (style `AOSP`, 100 columns, `formatJavadoc` and
+`reflowLongStrings` off), and its `check` goal is bound to `verify`. A consumer that takes this parent
+at the version that introduced the gate has it with no declaration of its own: `mvn verify` fails on an
+unformatted file, naming it, and `mvn spotless:apply` fixes it (`build-gates.md#format-gate`).
+
+* **Properties** (redeclare in the consumer's own `<properties>`; no new agent-core tag is needed):
+  `spotless.version` (default `3.12.0`), `google-java-format.version` (default `1.28.0` below Java 21,
+  `2.0.0` on Java 21 or newer, because 2.x cannot run on an older build JVM) and `spotless.check.skip`
+  (default `false`).
+* **`spotless.check.skip` is an escape hatch, not the adoption path.** Set to `true` it skips only the
+  `check` goal. To adopt the gate, bump the parent, run `mvn spotless:apply` once over the whole tree
+  when no task branch is open, commit the result alone and list that commit in `.git-blame-ignore-revs`.
+* A consumer whose build runs on a JDK older than 21 gets formatter `1.28.0`, whose output can differ
+  from `2.0.0`; keep one build JVM per project so a local run and CI format alike.
+
 ## What this parent deliberately does NOT decide
 
 * No dependency versions beyond the plugin coordinates above — no logging framework, no test-library

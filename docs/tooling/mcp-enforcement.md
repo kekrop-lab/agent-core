@@ -9,7 +9,7 @@ The detailed tool contracts are the MCP area's subject; this fact records which 
 - **kind:** info
 
 Coder, DevOps and Tech-Writer: reads, `handoff_signal`, `mr_create`/`mr_update` (narrowed to Draft, `narrowMrDraftOnly`) and `mr_thread_reply`. They have no `mr_thread_resolve` and no `mr_label_verify`: the tool is absent, not narrowed.
-Reviewer and QA: reads, `handoff_signal`, `mr_thread_create`, `mr_thread_reply`, `mr_thread_resolve` (own threads only) and `mr_label_verify` (add-only, and only the role's own labels: Reviewer `review::approved`, `review::no-behaviour-change` and `review::bug-confirmed`, QA `qa::passed`). Runner: reads only.
+Reviewer and QA: reads, `handoff_signal`, `mr_thread_create`, `mr_thread_reply`, `mr_thread_resolve` (own threads only) and `mr_label_verify` (add-only, and only the role's own labels: Reviewer `review::approved`, `review::no-behaviour-change` and `review::bug-confirmed`, QA `qa::passed`). Runner: reads only, with no `handoff_signal` because it has no stage of its own.
 `handoff_signal` has no narrowing: "own Task only" is deliberately unenforced, as the tool's own description says.
 
 ### TOOL-MCPENF-3 — A thread is resolved only by its own author, decided from GitLab and never from the call's arguments

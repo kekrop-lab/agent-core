@@ -21,6 +21,7 @@ RUN npm install --global --no-audit --no-fund \
       eslint@10.13.0 \
       @typescript-eslint/parser@8.72.1 \
       typescript@6.0.3 \
+      prettier@3.10.1 \
       pnpm@12.16.1 \
       yarn@1.22.22 \
  && npm cache clean --force

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ui-web-a11y.cjs — the web accessibility gate: axe-core on the states of the elements of a run and on the
-// listed screens of the application, and a keyboard walk of each. The specification of record is the fact set
-// UI-WA-1..26; where this file and that contract differ, the contract wins. The implementation is shared with
+// listed screens of the application, and a keyboard walk of each. The specification of record is
+// the UI-WA facts; where this file and that contract differ, the contract wins. The implementation is shared with
 // stack/ui-react-native and lives in stack/ui (ui-a11y-core.cjs, where the commands, the exit codes and the profile
 // are described); this file passes the web layer's profile: its config, the attribute `data-ds` that tags a root
 // element, the two body attributes of a story and the variable UI_WEB_APP_URL.

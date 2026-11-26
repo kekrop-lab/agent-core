@@ -1,17 +1,23 @@
 ### UI-ANG-42 — The layer ships `angular-structure.mjs` under `tooling/`, run on the source directory, with exit 0 clean, 1 findings and 2 usage error
 - **kind:** req
-- **depends:** UI-ANG-1, UI-ANG-3, UI-ANG-26, UI-ANG-33, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, VEN-SEAM-5
+- **depends:** UI-ANG-1, UI-ANG-3, UI-ANG-26, UI-ANG-33, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, UI-ANG-64, VEN-SEAM-5
 
 `stack/angular/tooling/angular-structure.mjs` is a Node script with no dependency. The project runs it as `node .claude/stack/angular/tooling/angular-structure.mjs <src-dir>`, with the source directory of the project (for example `src`) as the one argument. It reads the files under that directory, skipping every `node_modules` folder and every `*.spec.ts`, `*.stories.ts` and `*.d.ts` file where a rule says so, and writes nothing.
 Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error, that is no argument, more than one, or an argument that is not a directory, and also the config error of UI-ANG-57; the message goes to stderr and no finding is printed.
-The script checks `structure.md`, the styles of a palette component of `invariants.md#styles-and-behaviour` (UI-ANG-54 to UI-ANG-60) and the inline-disable ban of `invariants.md#linter` that the config cannot check (UI-ANG-33). It checks no literal user-visible text, which stays with `ui-locale-check`.
+What the script checks is stated in UI-ANG-64.
 
-### UI-ANG-43 — A finding is one stdout line `<path>[:<line>]: [angular-structure/<rule>] <message>`, from eleven fixed rule names
+### UI-ANG-64 — The script checks `structure.md`, the feature styles and templates, the palette styles and the disable ban, and no other literal text
+- **kind:** req
+- **depends:** UI-ANG-33, UI-ANG-42, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, UI-ANG-61, UI-ANG-62
+
+The script checks `structure.md`, the styles of a palette component of `invariants.md#styles-and-behaviour` (UI-ANG-54 to UI-ANG-60) and the inline-disable ban of `invariants.md#linter` that the config cannot check (UI-ANG-33). It checks the elements and the text of the templates of the feature components (UI-ANG-61, UI-ANG-62); it checks no other literal user-visible text, which stays with `ui-locale-check`.
+
+### UI-ANG-43 — A finding is one stdout line `<path>[:<line>]: [angular-structure/<rule>] <message>`, from twelve fixed rule names
 - **kind:** req
 - **depends:** UI-ANG-42
 
 The path is the argument joined with the path below it, with `/` on every platform; `<line>` (1-based) is present only for a rule that points into a file. The message is the fixed text of the rule, given in the fact of that rule. Findings are sorted by path, then line, then rule, and one place and rule is reported once.
-The rule names are `unit-folder`, `unit-test`, `page-test`, `palette-size`, `feature-index`, `feature-layout`, `palette`, `description`, `feature-styles`, `palette-styles` and `disable-ban`.
+The rule names are `unit-folder`, `unit-test`, `page-test`, `palette-size`, `feature-index`, `feature-layout`, `palette`, `description`, `feature-styles`, `screen-template`, `palette-styles` and `disable-ban`.
 The last stdout line is `angular-structure: OK` on exit 0 and `angular-structure: <n> findings` on exit 1; it carries no `[angular-structure/` and is not a finding.
 The `disable-ban` rule reads `.ts`, `.mts`, `.cts`, `.js`, `.mjs`, `.cjs` and `.html` files, specs and stories included; the other rules read the files named in their own facts.
 
@@ -48,15 +54,16 @@ A public component is a class declared with `export` (also `export default` and 
 A `//` comment, a `/* */` block with one star and a comment elsewhere in the file are no description. Finding: path and the line of the first decorator; message `public component has no description comment`.
 The checker does not read whether the text names the inputs and the outputs, nor whether it is true; the Reviewer judges that.
 
-### UI-ANG-47 — `feature-styles` reports a style file, a styles property in the metadata and a `<style>` element in a feature
+### UI-ANG-47 — `feature-styles` reports a style file, a styles property in the metadata and a `<style>` element in a feature, and lets a page link one screen stylesheet
 - **kind:** req
-- **depends:** UI-ANG-25, UI-ANG-43
+- **depends:** UI-ANG-25, UI-ANG-43, UI-ANG-44, UI-ANG-63
 
 A feature component is a component (a file with `@Component(`) under `<src-dir>/features/`, in `pages/` and `components/` alike. Three things count, each with the message below:
 * a `.css`, `.scss`, `.sass` or `.less` file anywhere under `<src-dir>/features/`: path is the file; message `style file in a feature`;
 * a property `styles`, `styleUrl` or `styleUrls` in the object passed to `@Component(`: path and line of the property; message `styles in the component metadata`;
 * an opening tag `<style` in a `.html` file under the features or in the `.ts` text of a feature component, outside a comment: path and line; message `<style> element in a template`.
 A `[style.x]` binding, a `style` attribute and a `host` binding do not count; a component outside the features is not checked.
+A page that links one screen stylesheet is the one exception (UI-ANG-63).
 
 ### UI-ANG-48 — `disable-ban` reports an inline disable that names the ban rule or a boundaries rule, in every directive form
 - **kind:** req
@@ -77,7 +84,62 @@ The job is blocking and carries no `rules:` filter and no report-only mode: it r
 - **kind:** req
 - **depends:** UI-ANG-4, UI-ANG-17, UI-ANG-43, UI-ANG-49
 
-`stack/angular/index.md` has a row for `coder` and a row for `reviewer`, each naming `structure.md` as an on-demand file whose `when` names the job `angular-structure` being red. The `when` maps the rule of a finding to its section: `unit-folder`, `unit-test` and `page-test` to `structure.md#unit-folder`; `palette-size` to `structure.md#palette-size`; `palette` to `structure.md#palette`; `feature-index` and `feature-layout` to `structure.md#feature`; `description` to `structure.md#description`; `feature-styles` and `palette-styles` to `invariants.md#styles-and-behaviour`; `disable-ban` to `invariants.md#linter`. The `invariants.md` sections are read already, by the `always` rows (UI-ANG-17).
+`stack/angular/index.md` has a row for `coder` and a row for `reviewer`, each naming `structure.md` as an on-demand file whose `when` names the job `angular-structure` being red. The `when` maps the rule of a finding to its section: `unit-folder`, `unit-test` and `page-test` to `structure.md#unit-folder`; `palette-size` to `structure.md#palette-size`; `palette` to `structure.md#palette`; `feature-index` and `feature-layout` to `structure.md#feature`; `description` to `structure.md#description`; `feature-styles`, `screen-template` and `palette-styles` to `invariants.md#styles-and-behaviour`; `disable-ban` to `invariants.md#linter`. The `invariants.md` sections are read already, by the `always` rows (UI-ANG-17).
+
+### UI-ANG-61 — `screen-template` allows only the containers, the palette components, the feature components, `router-outlet` and control flow in a feature template
+- **kind:** req
+- **depends:** UI-ANG-25, UI-ANG-43, UI-ANG-44, UI-ANG-47
+
+`screen-template` reads the template of every feature component, a component under `<src-dir>/features/` in `pages/` and `components/` alike (UI-ANG-47): the inline `template` and the file named by `templateUrl`. A feature component is part of a screen, so a `<p>` moved from a page into a component of the feature is found as well.
+The element tags allowed in such a template are:
+* the containers `div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container` and `ng-template`;
+* a palette component, that is a component under the `ui` layer;
+* a component of the same feature, and an entry component of another feature, that is a component under `features/`;
+* `router-outlet`.
+Angular control flow (`@if`, `@for`, `@switch`, `@defer` and `@let`) is allowed. A screen is layout plus its states; any text goes through a palette element.
+
+### UI-ANG-62 — `screen-template` reports any other tag, a text node, an interpolation in a text position and a visible-text attribute on a container
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-61
+
+Each of these is a finding of the rule `screen-template`, in the format of UI-ANG-43 with the path of the file that holds the template and the line of the place: `<path>:<line>: [angular-structure/screen-template] <message>`, whose message names the tag, the text or the attribute:
+* any tag other than those of UI-ANG-61, for example `p`, `h1` to `h6`, `span`, `button`, `input`, `img`, `svg`, `a` and `label`;
+* a text node that holds a non-whitespace character;
+* an interpolation `{{ ... }}` in a text position;
+* one of the attributes `title`, `placeholder`, `alt`, `aria-label` and `label` written on an allowed container. On a component these are its inputs and are allowed.
+
+### UI-ANG-63 — `feature-styles` gives no finding for a page that links one stylesheet under `screenStyles`, read from `.claude/ui-linkage.json`
+- **kind:** req
+- **depends:** UI-ANG-47, UI-DSG-40, UI-LNK-1
+
+A page whose `styleUrl` or `styleUrls` links exactly one stylesheet, which is under the `screenStyles` directory, gets no finding for that property. A page that links any other stylesheet or more than one, a page with inline `styles` or a `<style>` element, and a feature component that is not a page with any of these, stay findings with the messages of UI-ANG-47.
+
+The directory of UI-ANG-47 is the `screenStyles` key of `.claude/ui-linkage.json` (UI-LNK-1, UI-DSG-40), and is `design/style/screens` when the file or the key is absent.
+
+### UI-ANG-66 — `screen-template` recognises a palette component or a feature component by the `selector` literal of a component file under `ui/` or `features/`
+- **kind:** req
+- **depends:** UI-ANG-61
+
+The layer is the folder: a component under `<src-dir>/ui/` is a palette component, and one under `<src-dir>/features/` is a feature component (UI-ANG-61). The allowed tag set is built from the `selector` literal in `@Component({ ... })` of every component file under `ui/` and `features/`.
+* Only a selector that is a single hyphenated element name counts, for example `app-page-title`. The comparison with a template tag is case-sensitive. The container tag names of UI-ANG-61 are the exception: they are HTML tag names and match case-insensitively, so `<DIV>` is allowed.
+* A component with an attribute selector, for example `button[ds-x]`, does not make its host tag allowed.
+* Every selector under `features/` counts, an entry component of another feature and a component of the same feature alike, and not only the entry components.
+
+### UI-ANG-67 — `screen-template` also catches visible-text attribute bindings, joins findings on one line and reports an inline `template` that is not a literal
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-47, UI-ANG-58, UI-ANG-62
+
+* The visible-text attributes of UI-ANG-62 are caught as bindings too, `[title]` and `[attr.aria-label]` for example, when written on an allowed container.
+* Findings of `screen-template` on the same line of the same file are joined into one finding line with ` | `, as UI-ANG-43 reports a place once.
+* An inline `template` of a feature component that is not a string literal is itself a `screen-template` finding, since it cannot be read.
+* A `templateUrl` that is not a string literal is a `screen-template` finding in the same way, so `templateUrl: URL_CONST` does not escape the rule; a `templateUrl` whose file is absent from the tree is skipped and not reported, since the Angular build reports it.
+* A `<style>` element in a template is reported by `feature-styles` (UI-ANG-47) only, never by `screen-template`.
+
+### UI-ANG-68 — A `screenStyles` key of `.claude/ui-linkage.json` that is present but invalid is a config error, exit 2, like a bad `palette` key
+- **kind:** req
+- **depends:** UI-ANG-57, UI-ANG-63
+
+A `screenStyles` key that is present but not a non-empty string, or whose value leaves the repository, ends the run of `angular-structure` with exit 2 and a message on stderr that names the file, and prints no finding on stdout, as UI-ANG-57 says for a bad `palette` key. It is never a fallback to the default `design/style/screens`.
 
 ### UI-ANG-54 — `palette-styles` reports a palette component whose linked stylesheets differ from the `styles` of the elements it declares
 - **kind:** req

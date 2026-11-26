@@ -223,6 +223,12 @@ const server = http.createServer((req, res) => {
       return;
     }
 
+    // mr_create's open-MR-exists pre-check (MCPT-21): no MR is open here.
+    if (method === 'GET' && pathname === `/api/v4/projects/${PROJECT_ID}/merge_requests`) {
+      json(200, []);
+      return;
+    }
+
     if (method === 'POST' && pathname === `/api/v4/projects/${PROJECT_ID}/merge_requests`) {
       const iid = nextMrIid;
       nextMrIid += 1;

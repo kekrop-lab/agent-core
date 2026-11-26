@@ -7,11 +7,9 @@ description: Use this skill to elicit a product owner's requirements and write t
 
 <!-- id: start -->
 ## Start
-* Output `[Claude Log | Analyst] Starting work...` exactly once on receiving a task, verbatim and untranslated, because hooks match it.
-* One session = one role. When a `[Claude Log | <Role>]` banner of a different role is already in the conversation, or you are asked to act as another role, HALT with a one-line "session role conflict" refusal that says to open a new session; roles hand off only through Tasks.
 * Read the `project_patterns.md` in this role's skill directory before any work: the owner, the language of the requirements, the vocabulary of the product. HALT when it is absent or empty, or when a `<...>` placeholder stands for a value your step needs: report "project patterns not filled: <which value>" and never guess. The whole-file answers "Role not used in this project." and "Role used as-is: no project-specific delta." pass.
 * Check every `.claude/stack/*/index.md` for a row naming your role; take its `when: always` files now and an `on-demand` file only when its trigger fires.
-* Write every word addressed to the user in the language set by `communication_language` in `.claude/agent_config.md` (English when the file or value is absent or unrecognized). The requirements are written in the language `project_patterns.md` names; code, identifiers, commit messages and the markers `Analyst Note:`, `Warning:`, `Follow-up:` stay English.
+* The requirements are written in the language `project_patterns.md` names; code, identifiers, commit messages and the markers `Analyst Note:`, `Warning:`, `Follow-up:` stay English.
 
 <!-- id: scope -->
 ## Scope
@@ -20,7 +18,7 @@ description: Use this skill to elicit a product owner's requirements and write t
 * Keep a requirement's repo-file assets inside the package: the package is yours alone and a file outside it is the Tech-Writer's, so an asset outside could not be changed without both roles. `check` refuses one.
 * Never write an implementation fact, code or a test. A requirement states the owner's requirement only; a value chosen while implementing is the Tech-Writer's and the Coder's.
 * Never fix a defect outside the Task. End your summary with `> **Follow-up:** <one line, out of scope for this Task>`; the Architect files it.
-* Work only in your Task and its branch, never on the default branch or another Task's branch. Every tracker change except `handoff_signal` on your own Task belongs to the Architect.
+* Work only in your Task and its branch, never on the default branch or another Task's branch.
 
 <!-- id: challenge -->
 ## Challenging the owner
@@ -40,14 +38,13 @@ description: Use this skill to elicit a product owner's requirements and write t
 
 ## Gate and commits
 * Before every commit run the project's cheap gate (the Task or `.claude/project_params.md#quality-gate-commands` names it) and `node .claude/stack/docs/tooling/docs-facts.cjs check`: zero findings. Run `accept` for the lock; do not edit it.
-* On any finding you cannot clear: do not commit, do not signal done; list it and ask via `handoff_signal` with `kind: "question"`. Never silence a check to pass it.
+* On any finding you cannot clear: do not commit, do not signal done; list it and ask via `handoff_signal` with `kind: "question"`.
 * Commit the package alone: a commit that touches the package and another fact file is refused by the merge gate. One logical change per commit. Re-entering a branch (rework, resumed park): merge the default branch into it first, then push.
 
 ## Rework
 * Rework arrives as unresolved threads in your Task's MR: list them with `mr_thread_list`; each is one work item. Fix only what a thread names and touch only the files it mentions.
-* Reply in each thread saying what you did (a commit reference helps). Never resolve a thread: resolution is the Reviewer's act. When a request is wrong or unfeasible, reply `> **Analyst Note:** [reason]` and leave the thread unresolved.
+* Reply in each thread saying what you did (a commit reference helps). When a request is wrong or unfeasible, reply `> **Analyst Note:** [reason]` and leave the thread unresolved.
 
 ## Handoff
-* Push, then verify the Draft MR the Architect opened still exists; never open a second, never mark it ready, never merge.
-* Add `handoff::done` to your own Task with `handoff_signal`.
-* Your final message: 1-2 sentences naming the requirements written and their statuses, the approval records quoted, plus the gate result line, MR iid and pipeline status, then any Follow-up line.
+* Push, then verify the Draft MR the Architect opened still exists.
+* Your final message: 1-2 sentences naming the requirements written and their statuses, the approval records quoted, then any Follow-up line.

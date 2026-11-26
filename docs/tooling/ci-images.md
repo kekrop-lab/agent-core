@@ -17,18 +17,18 @@ A layer whose jobs need a tool beyond these has an image of its own and does not
 
 ### TOOL-IMG-3 — `agent-core-ui-web` carries the browser and every pinned tool of the web layer and is the image of all its jobs
 - **kind:** req
-- **depends:** TOOL-IMG-1, UI-WEB-22
+- **depends:** TOOL-IMG-1, UI-WEB-22, UI-FMT-3, UI-FMT-4
 
-The image is built on the official Playwright image of the Playwright version recorded in UI-WEB-22, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, stylelint, Style Dictionary, pnpm and Yarn, each at the exact version of the README table of UI-WEB-22. It holds no Storybook: Storybook is a dependency of the consumer's project, installed from its lockfile.
-It is the image of `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots`, `ui-web-screenshots-release`, `ui-web-a11y` and `ui-web-a11y-release`.
+The image is built on the official Playwright image of the Playwright version recorded in UI-WEB-22, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, stylelint, Style Dictionary, Prettier (UI-FMT-3), pnpm and Yarn, each at the exact version of the README table of UI-WEB-22. It holds no Storybook: Storybook is a dependency of the consumer's project, installed from its lockfile.
+It is the image of `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots`, `ui-web-screenshots-release`, `ui-web-a11y`, `ui-web-a11y-release` and `ui-web-format` (UI-FMT-4).
 A test keeps every version in its Dockerfile equal to the table.
 
 ### TOOL-IMG-4 — `agent-core-ui-react-native` carries the browser and every pinned tool of the React Native layer and is the image of all its jobs
 - **kind:** req
-- **depends:** TOOL-IMG-1, UI-RN-35
+- **depends:** TOOL-IMG-1, UI-RN-35, UI-FMT-3, UI-FMT-5
 
-The image is built on the official Playwright image of the Playwright version recorded in UI-RN-35, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, ESLint, `@typescript-eslint/parser`, TypeScript, pnpm and Yarn, each at the exact version of the README table of UI-RN-35. It holds no Storybook and no react-native-web: both are dependencies of the consumer's project, installed from its lockfile.
-It is the image of `ui-react-native-tokens`, `ui-react-native-lint`, `ui-react-native-screenshots`, `ui-react-native-screenshots-release`, `ui-react-native-a11y` and `ui-react-native-a11y-release`.
+The image is built on the official Playwright image of the Playwright version recorded in UI-RN-35, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, ESLint, `@typescript-eslint/parser`, TypeScript, Prettier (UI-FMT-3), pnpm and Yarn, each at the exact version of the README table of UI-RN-35. It holds no Storybook and no react-native-web: both are dependencies of the consumer's project, installed from its lockfile.
+It is the image of `ui-react-native-tokens`, `ui-react-native-lint`, `ui-react-native-screenshots`, `ui-react-native-screenshots-release`, `ui-react-native-a11y`, `ui-react-native-a11y-release` and `ui-react-native-format` (UI-FMT-5).
 A test keeps every version in its Dockerfile equal to the table.
 
 ### TOOL-IMG-5 — The shipped images are `agent-core-base`, `agent-core-ui-web` and `agent-core-ui-react-native`, `agent-core-ci` runs this repository's jobs, and own-job images exist beside them, each built from one Dockerfile

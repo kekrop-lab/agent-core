@@ -16,6 +16,17 @@
 // @font-face descriptors (a quoted font-family, a numeric font-weight) live: no built-in rule can skip one
 // at-rule block, so the exemption is by file name and the Designer keeps @font-face blocks there.
 //
+// A screen stylesheet (a file under `screenStyles` of .claude/ui-linkage.json) is layout and nothing else: only the
+// properties below, `position` only as sticky or static, the values token-only by the rules above. At-rules are not
+// declarations, and only @media, @container and @supports are allowed. A custom property (`--x`) matches no entry of the
+// property list, so it is a finding too (measured with stylelint 17.16.0: `property-allowed-list` reports `--*`).
+const SCREEN_PROPERTIES = new RegExp(
+  '^(?:display|gap|row-gap|column-gap|order|grid(?:-.*)?|flex(?:-.*)?|align-.*|justify-.*|place-.*|padding(?:-.*)?|margin(?:-.*)?' +
+  '|(?:min-|max-)?(?:width|height|inline-size|block-size)|overflow(?:-.*)?|position|inset(?:-.*)?|top|bottom|left|right' +
+  '|box-sizing|container-type|container-name)$',
+  'i',
+);
+
 // The set of defined custom properties is read from `<style>/tokens.css` and from every `*.css` under
 // `<style>` of the project the command runs in (the current directory), once, when the config loads.
 
@@ -24,6 +35,7 @@
 const fs = require('fs');
 const path = require('path');
 const { loadConfig, listFiles } = require('./ui-web-config.cjs');
+const { loadConfig: loadLinkageConfig } = require('../../ui/tooling/ui-linkage.cjs');
 
 const UNITS = [
   'px', 'rem', 'em', 'ch', 'ex', 'vw', 'vh', 'vmin', 'vmax', 'pt', 'pc', 'cm', 'mm', 'in', 'q', 'lh', 'rlh',
@@ -100,6 +112,7 @@ function build(root) {
     return list;
   };
   const slash = (p) => p.split(path.sep).join('/');
+  const screens = `${globLiteral(slash(path.join(root, ...loadLinkageConfig(root).screenStyles.split('/'))))}/**/*.css`;
   return {
     // The generated file is the one place a value is written down. A generated style copy (`*.inline.css`,
     // UI-WEB-55) is its stylesheet with icons inlined as data: URLs; the original is what is linted.
@@ -120,6 +133,15 @@ function build(root) {
       'declaration-property-value-allowed-list': { 'font-family': [fontFamily] },
     },
     overrides: [
+      {
+        // Absolute, like ignoreFiles above: a consumer extends this config from the vendored directory.
+        files: [screens],
+        rules: {
+          'property-allowed-list': [SCREEN_PROPERTIES],
+          'at-rule-allowed-list': ['media', 'container', 'supports'],
+          'declaration-property-value-allowed-list': { position: [/^\s*(?:sticky|static)\s*$/i] },
+        },
+      },
       {
         files: ['**/*.fonts.css'],
         rules: {

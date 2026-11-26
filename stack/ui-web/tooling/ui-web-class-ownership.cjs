@@ -432,7 +432,9 @@ function check(root) {
   // Ownership from every sample of every element, read once.
   const owned = new Map(); // ID -> Set of classes
   const samples = new Set();
-  for (const el of palette.elements.values()) for (const s of el.states) samples.add(s.sample);
+  // Only an element's OWN samples are its files (UI-WEB-99); `states` is the resolved list that also carries the
+  // base chain's samples, which the base owns and the derived element reaches through its chain (UI-WEB-101).
+  for (const el of palette.elements.values()) for (const s of el.ownStates) samples.add(s.sample);
   for (const rel of [...samples].sort(cmp)) {
     let map;
     try {
@@ -448,10 +450,31 @@ function check(root) {
     }
   }
 
+  // The classes an element may style: its own plus those of every element of its base chain (UI-WEB-101), never
+  // those of a derived element, so ownership flows down the chain only. The visited set ends a cycle (the
+  // linkage check reports it).
+  const mineOf = (id) => {
+    const mine = new Set();
+    const visited = new Set();
+    for (let cur = id; cur && !visited.has(cur) && palette.elements.has(cur); ) {
+      visited.add(cur);
+      for (const c of owned.get(cur) || []) mine.add(c);
+      const ext = palette.elements.get(cur).extends;
+      cur = ext === null ? null : ext.base;
+    }
+    return mine;
+  };
+
   let sheets = 0;
   for (const id of [...palette.elements.keys()].sort(cmp)) {
-    const mine = owned.get(id) || new Set();
+    const mine = mineOf(id);
+    // `styles` is the resolved list, so it also holds the stylesheets of the base chain; those are the bases' own
+    // and are checked under their own element (a base sheet judged as the derived element's would fail its scope root).
+    const ext = palette.elements.get(id).extends;
+    const base = ext === null ? undefined : palette.elements.get(ext.base);
+    const inherited = new Set(base ? base.styles : []);
     for (const rel of palette.elements.get(id).styles) {
+      if (inherited.has(rel)) continue;
       if (!rel.endsWith('.css') || rel.endsWith('.inline.css') || isGlobal(rel)) continue;
       sheets++;
       let preludes;

@@ -14,7 +14,7 @@
 # or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
 # nothing pushes them. No preview of a merge request is hosted: the artifact is the only thing published.
 #
-# - ui-web-screenshots: a merge-request pipeline that changes one of the inputs listed below (facts CI-FP-1..4,
+# - ui-web-screenshots: a merge-request pipeline that changes one of the inputs listed below (the CI-FP facts,
 #   UI-WEB-67): covers the elements of the components ui-affected.cjs selects plus the elements whose own files
 #   changed (a full run when the change cannot be limited). And a push to the default branch, with no input filter:
 #   the whole palette (`select --full`, mode `push` of the job script) but WITHOUT `--release`, so the debt lines stay
@@ -71,7 +71,7 @@
 .ui-web-screenshots-defaults:
   image: $UI_WEB_IMAGE
   variables:
-    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-2"
+    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
     UI_WEB_BASELINES_INPUT: "design/screenshots/**/*"

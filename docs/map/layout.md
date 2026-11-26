@@ -23,8 +23,9 @@ Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the s
 
 ### MAP-LAY-4 — pom.xml is the published parent POM of the java stack and scripts/ci-maven-settings.xml is the credential wiring of its publish job
 - **kind:** info
+- **depends:** VEN-FMT-1
 
-`pom.xml` at the root is the one build file of this repository: a `pom`-packaging parent (`com.kekrop-lab.agent-core:agent-core-parent`) that carries the build configuration `stack/java/build-gates.md` describes. It is never built from a normal checkout; the `publish-maven-parent` job publishes it to this instance's Maven registry on a `vX.Y.Z` tag pipeline with the version set from the tag.
+`pom.xml` at the root is the one build file of this repository: a `pom`-packaging parent (`com.kekrop-lab.agent-core:agent-core-parent`) that carries the build configuration `stack/java/build-gates.md` describes, including the active google-java-format (AOSP) format gate of VEN-FMT-1. It is never built from a normal checkout; the `publish-maven-parent` job publishes it to this instance's Maven registry on a `vX.Y.Z` tag pipeline with the version set from the tag.
 `scripts/ci-maven-settings.xml` holds the authentication-only Maven settings that job passes with `mvn -s`; it is this repository's own and never vendored. A Java consumer reads `stack/java/maven-parent.md`, and when it disagrees with `pom.xml`, `pom.xml` wins.
 
 ### MAP-LAY-5 — .gitlab-ci.yml, Dockerfile.ci and .mcp.json are this repository's own pipeline, CI image and MCP server declaration

@@ -14,7 +14,8 @@
 # typescript>) the same corpus is parsed live and the shipped config runs through the real ESLint.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
-# (scripts/ci-test-groups/core.list). Needs sh and node on PATH; no network.
+# (scripts/ci-test-groups/eslint.list, the job tests-eslint, which sets UI_RN_LINT_DEPS and UI_RN_LINT_REQUIRE=1 so the real half always
+# runs). Needs sh and node on PATH; no network.
 #
 # Usage: sh tests/ui-rn-lint.test.sh   (bash works too)
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.

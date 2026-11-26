@@ -5,12 +5,12 @@
  * A PreToolUse hook wired ONLY in the frontmatter of the Designer's agent definition, so Claude Code runs it
  * while the Designer subagent is active and never for the main session or another role. It allows a call of a
  * file-writing tool (Write, Edit, MultiEdit, NotebookEdit) whose target lies inside the style layer, the design
- * directory or the palette directory, and denies every other one before the tool runs.
+ * directory, the palette directory or the screen stylesheet directory, and denies every other one before the tool runs.
  *
  * Paths come from the project:
  *   .claude/ui-design.json   optional keys: `styleLayer` (array of repo-relative files or directories, default
  *                            none) and `designDir` (one repo-relative directory, default "design")
- *   .claude/ui-linkage.json  the `palette` key only (default "design/palette"); the other keys belong to the
+ *   .claude/ui-linkage.json  the `palette` (default "design/palette") and `screenStyles` (default "design/style/screens") keys only; the other keys belong to the
  *                            linkage check
  * An absent file means the defaults. An unreadable file, an unknown key (ui-design.json) or a value of the wrong
  * type denies EVERY write with a message naming the file and the key: a boundary that opens on a configuration
@@ -71,7 +71,7 @@ function readConfig(root, rel) {
   return doc;
 }
 
-// The allowed repo-relative paths, in the order style layer, design directory, palette directory.
+// The allowed repo-relative paths, in the order style layer, design directory, palette directory, screen stylesheet directory.
 function allowedRel(root) {
   const design = readConfig(root, DESIGN_CONFIG) || {};
   for (const k of Object.keys(design)) {
@@ -85,7 +85,9 @@ function allowedRel(root) {
   const designDir = design.designDir === undefined ? 'design' : normalizeRel(DESIGN_CONFIG, 'designDir', design.designDir);
   const linkage = readConfig(root, LINKAGE_CONFIG) || {};
   const palette = linkage.palette === undefined ? 'design/palette' : normalizeRel(LINKAGE_CONFIG, 'palette', linkage.palette);
-  return [...styleLayer, designDir, palette];
+  // The screen stylesheets belong to the Designer even when no styleLayer entry covers them.
+  const screenStyles = linkage.screenStyles === undefined ? 'design/style/screens' : normalizeRel(LINKAGE_CONFIG, 'screenStyles', linkage.screenStyles);
+  return [...styleLayer, designDir, palette, screenStyles];
 }
 
 // Resolves a path the way the tool will see it: the deepest existing ancestor for real (symlinks followed),
@@ -118,7 +120,7 @@ function judge(root, target) {
   const rootReal = canonicalize(path.resolve(root));
   const real = canonicalize(path.resolve(root, target));
   if (rootReal !== null && real !== null && rel.some((r) => isEqualOrUnder(real, path.resolve(rootReal, r)))) return null;
-  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory and the palette directory: ${rel.join(', ')}. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
+  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory, the palette directory and the screen stylesheet directory: ${rel.join(', ')}. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
 }
 
 // The project root is the checkout the role works in: the nearest ancestor of the payload cwd (the cwd itself included)

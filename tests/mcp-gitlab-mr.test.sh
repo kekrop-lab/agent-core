@@ -91,7 +91,7 @@
 #   MCP-MR-3 — an anchored thread must come back as a DiffNote
 #   MCP-MR-4 — English-only, no closing keyword, no NUL in MR text
 #   MCP-MR-5 — mr_update verifies every changed field with one re-fetch
-#   MCPT-21 - mr_create always creates a Draft with source-branch removal forced
+#   MCPT-21 - mr_create always creates a Draft with source-branch removal forced, and refuses while an open MR exists for the source branch
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): records that this file
 # started running, before anything else — see tests/lib/mark-ran.sh
@@ -556,6 +556,43 @@ async function main() {
   assertTrue('create-accepts-release-branch', releaseBranchRes.isError === false, JSON.stringify(releaseBranchRes));
 
   // =====================================================================
+  // Case 3a (MCPT-21): an OPEN MR on the same source branch refuses the
+  // create, naming its iid and URL; a branch whose only MRs are merged or
+  // closed still gets a new one.
+  // =====================================================================
+  const mrCountBeforeDupCase = mrs.size;
+  const dupRes = await mrCreate.handler(
+    Object.assign({}, base, {
+      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      targetBranch: 'master',
+      title: 'Second MR for the same branch',
+      description: { why: 'harmless' },
+    }),
+  );
+  assertTrue('create-refuses-open-duplicate', dupRes.isError === true, JSON.stringify(dupRes));
+  assertTrue(
+    'create-duplicate-names-iid-and-url',
+    dupRes.content[0].text.indexOf('!' + mrIid) !== -1 && dupRes.content[0].text.indexOf('http://127.0.0.1/mr/' + mrIid) !== -1,
+    dupRes.content[0].text,
+  );
+  assertTrue('create-duplicate-creates-nothing', mrs.size === mrCountBeforeDupCase, 'a refused duplicate still created an MR');
+
+  for (const [state, iid, branch] of [
+    ['merged', 995, 'task/995-only-merged'],
+    ['closed', 996, 'task/996-only-closed'],
+  ]) {
+    mrs.set(iid, {
+      id: iid, iid, title: 'old', description: 'n/a', source_branch: branch, target_branch: 'master',
+      state, draft: false, web_url: 'http://127.0.0.1/mr/' + iid,
+    });
+    discussionsByMr.set(iid, []);
+    const reRes = await mrCreate.handler(
+      Object.assign({}, base, { sourceBranch: branch, targetBranch: 'master', title: 'New MR', description: { why: 'harmless' } }),
+    );
+    assertTrue('create-allowed-after-' + state, reRes.isError === false, JSON.stringify(reRes));
+  }
+
+  // =====================================================================
   // Case 3b: NUL-byte rejection — each tool
   // implements this check independently (no shared helper), so each is
   // exercised on its own rather than assuming one covers the rest.
@@ -616,7 +653,7 @@ async function main() {
   // (em-dash, curly quotes, arrow, multiplication sign, "naive" with a diaeresis).
   const punctCreate = await mrCreate.handler(
     Object.assign({}, base, {
-      sourceBranch: 'task/255-mcp-merge-requests-threads',
+      sourceBranch: 'task/255-punctuation-case',
       targetBranch: 'master',
       title: 'Add mr tools ' + cp(0x2014) + ' ' + cp(0x201c) + 'quoted' + cp(0x201d),
       description: { why: 'Arrow ' + cp(0x2192) + ' and 2 ' + cp(0xd7) + ' 3, na' + cp(0xef) + 've caf' + cp(0xe9) + '.' },

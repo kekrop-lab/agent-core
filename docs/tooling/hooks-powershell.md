@@ -156,9 +156,9 @@ A wildcard in an ordinary argument, such as `Get-ChildItem *.txt`, is not affect
 
 ### TOOL-PS-20 — Secrets-path forms that the PowerShell fence does not catch
 - **kind:** info
-- **depends:** TOOL-PS-10, TOOL-HOOKS-8
+- **depends:** TOOL-PS-10, TOOL-HOOKS-28
 
 Beyond the computed and wildcard paths of TOOL-PS-10, the secrets-path check does not catch `Set-Location .claude` followed by a relative path, an 8.3 short name such as `CLAUDE~1`, and a directory held in a variable.
-The Bash fence has the same limit for the secrets path (TOOL-HOOKS-8).
+The Bash fence has the same limit for the secrets path (TOOL-HOOKS-28).
 The boundary that holds is the credential.
 

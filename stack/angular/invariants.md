@@ -46,7 +46,15 @@ Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin A
 <!-- id: styles-and-behaviour -->
 ## Styles and behaviour
 
-Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls`, writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (`stack/ui-web/style.md`), checked by `ui-web-stylelint`, not Angular. Feature components carry no styles.
+Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls`, writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (`stack/ui-web/style.md`), checked by `ui-web-stylelint`, not Angular.
+
+A feature component carries no styles, with one exception: a page (a unit under `<src>/features/<feature>/pages/`) links exactly one stylesheet, its screen stylesheet under the `screenStyles` directory of `.claude/ui-linkage.json` (default `design/style/screens`), through `styleUrl` or `styleUrls`, with `encapsulation: ViewEncapsulation.None` like a palette component. Every other feature component links none, and no feature component has inline `styles` or a `<style>` element.
+
+A screen is layout plus its states, and any text goes through a palette element. The components of a feature under `components/` are part of its screen and follow the same template rule as its pages. The template of a feature component holds only:
+* the containers `div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container` and `ng-template`;
+* palette components, components of the same feature and entry components of other features, and `router-outlet`;
+* Angular control flow (`@if`, `@for`, `@switch`, `@defer`, `@let`).
+It holds no other tag (`p`, `h1` to `h6`, `span`, `button`, `input`, `img`, `svg`, `a`, `label`), no text node, no interpolation `{{ ... }}` in a text position, and none of the attributes `title`, `placeholder`, `alt`, `aria-label` and `label` on a container; on a component they are its inputs and are allowed. `angular-structure` checks this (`feature-styles`, `screen-template`).
 
 <!-- id: linter -->
 ## The linter

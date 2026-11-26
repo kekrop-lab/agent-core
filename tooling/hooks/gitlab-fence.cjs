@@ -538,8 +538,16 @@
  * an unreadable command is exactly where a fenced one can sit.
  *
  * Deliberately still a heuristic, not a shell parser, and the following are
- * known, accepted gaps rather than oversights: no variable expansion (`curl
- * $GITLAB_HOST/...` is invisible to the host check), no alias/function
+ * known, accepted gaps rather than oversights: no general variable expansion
+ * (#1152: only a literal assigned earlier on the same command line is
+ * resolved for the host check, and a `curl`/`wget` whose URL still holds a
+ * variable or substitution is denied when it carries a `PRIVATE-TOKEN`/
+ * `JOB-TOKEN`/`Authorization` header; an unauthenticated `curl "$U/api/v4/x"`
+ * stays invisible; only the HOST part counts, a variable in the path or
+ * query of a literal host is allowed; a literal host assigned inside a
+ * `( ... )` group is resolved too, but a `for H in <host>; do curl "$H/x"; done`
+ * loop binding is NOT an assignment and stays a known gap), a secrets path is denied in ANY word, an assignment-only
+ * statement included (#1152), no alias/function
  * resolution, a `glab`/`curl`/`cat` call hidden inside a script this hook
  * cannot see (`bash foo.sh`, i.e. a shell invocation WITHOUT `-c`, and
  * without the stdin-here-doc shape #388 now covers) is invisible to it, and
@@ -789,6 +797,67 @@ function argMatchesHost(argToken, hostPatterns) {
   return false;
 }
 
+// #1152 (MCP-FENCE-4): literal assignments, variable expansion and URL candidates of a curl/wget call.
+const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'readonly', 'local', 'typeset']);
+const DYNAMIC_WORD_RE = /\$|`/;
+const GITLAB_AUTH_HEADER_RE = /(?:private-token|job-token|authorization)\s*:/i;
+// Options whose value is the NEXT word (never the URL). Deliberately short: skipping the value of an
+// option that is boolean in the other tool (curl `-O`, wget `-O FILE`) would hide a URL.
+const CURL_VALUE_FLAGS = new Set([
+  '-H', '--header', '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '-o', '--output',
+  '-X', '--request', '-u', '--user', '-F', '--form', '-A', '--user-agent', '--post-data',
+]);
+
+/** Records `NAME=value` words: a literal value is remembered, a dynamic one forgets the name. */
+function recordAssignments(words, vars) {
+  if (!vars) return;
+  for (const w of words) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/.exec(w);
+    if (!m) continue;
+    if (DYNAMIC_WORD_RE.test(m[2])) vars.delete(m[1]);
+    else vars.set(m[1], m[2]);
+  }
+}
+
+/** Replaces `$NAME` / `${NAME}` with its recorded literal value; an unknown name stays as it is. */
+function expandKnownVars(word, vars) {
+  if (!vars || vars.size === 0) return word;
+  return word.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (all, a, b) => (vars.has(a || b) ? vars.get(a || b) : all));
+}
+
+/**
+ * The authority part of a URL word (userinfo and host): the text up to the first `/`, `?` or `#`,
+ * after a `scheme://` when there is one. A variable only in the path or query leaves the host static.
+ */
+function urlAuthority(word) {
+  // Only a LEADING `scheme://` is a scheme: a `://` later in the word sits in the query or fragment
+  // and must not make a variable host look static.
+  const rest = word.replace(/^[A-Za-z][A-Za-z0-9+.-]*:\/\//, '');
+  const end = rest.search(/[/?#]/);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+/** The words of a curl/wget call that may be its URL: every word that is not an option or an option's value. */
+function curlUrlCandidates(words) {
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--url' && i + 1 < words.length) { out.push(words[++i]); continue; }
+    if (w.startsWith('--url=')) { out.push(w.slice(6)); continue; }
+    if (CURL_VALUE_FLAGS.has(w)) { i++; continue; }
+    if (w.startsWith('-')) continue;
+    out.push(w);
+  }
+  return out;
+}
+
+const CURL_DYNAMIC_URL_MESSAGE =
+  '**Blocked: `curl`/`wget` with a URL whose host is not statically known (a variable or a command substitution) ' +
+  'and a GitLab credential header (#1152).** The gitlab-fence cannot tell such a call ' +
+  'from a direct GitLab access, so it is refused. Write the URL out literally, or use the ' +
+  '`mcp__mcp-gitlab-<role>__*` tools; if none covers the call, that is a missing MCP tool to raise. The only ' +
+  'carve-out this fence recognizes is `git` itself.';
+
 const GLAB_DENY_MESSAGE =
   '**Blocked: `glab` reaches GitLab directly, bypassing the mcp-gitlab fence (#248/#259).** Every ' +
   'operation this project needs is one of the `mcp__mcp-gitlab-<role>__*` tools instead: `work_item_*` ' +
@@ -977,11 +1046,20 @@ function checkAdminSegment(base, args, depth, getHostResult) {
  * is `undefined` for a `find -exec` clause (that leg's own documented,
  * accepted gap).
  */
-function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
+function checkSegment(segment, depth, getHostResult, rawSegment, globExempt, vars) {
   // The `time` / array-assignment skip of #908 lives in stripReservedPrefix()
   // now, so it also applies after `{`, `then`, `sudo`, a function header ...
   const { command, args } = resolveFenceCommand(segment);
-  if (command === null) return null;
+  if (command === null) {
+    // #1152 (MCP-FENCE-8): a statement with no command word is only assignments (`X=<path>`), but the
+    // value is still a word of the command line: a later `$(cat $X)` reads it. Scan the whole segment.
+    if (segment.some((t) => SECRETS_PATH_RE.test(t)) || (rawSegment && rawSegment.some((t) => SECRETS_PATH_RE.test(t)))) {
+      return PAT_DENY_MESSAGE;
+    }
+    // A `( ... )` group glues its `(` to the first word, so strip the reserved prefix first.
+    recordAssignments(stripReservedPrefix(segment), vars);
+    return null;
+  }
 
   // MCP-FENCE-30: the shell expands a glob in a command word to a file the
   // fence never sees spelled (`C:/x/gl*.exe` -> glab), so the command is
@@ -1015,11 +1093,22 @@ function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
     return PAT_DENY_MESSAGE;
   }
 
+  if (ASSIGNING_BUILTINS.has(base)) recordAssignments(args, vars);
+
   if (CURL_LIKE.has(base)) {
     const hostResult = getHostResult();
     if (!hostResult.known) return CURL_HOST_UNKNOWN_MESSAGE;
-    const hostHit = args.find((a) => argMatchesHost(a, hostResult.patterns));
+    // #1152 (MCP-FENCE-4): a variable assigned a literal earlier on the line is replaced by its value
+    // before the literal host check; both the original and the expanded words are matched.
+    const expanded = args.map((a) => expandKnownVars(a, vars));
+    const hostHit = args.concat(expanded).find((a) => argMatchesHost(a, hostResult.patterns));
     if (hostHit !== undefined) return curlDenyMessage(hostHit);
+    // A URL still carrying a variable or substitution hides its host: denied when the call also
+    // carries a GitLab credential header (an unauthenticated `curl "$U/api/v4/x"` stays allowed).
+    if (curlUrlCandidates(expanded).some((a) => DYNAMIC_WORD_RE.test(urlAuthority(a))) &&
+        expanded.some((a) => GITLAB_AUTH_HEADER_RE.test(a))) {
+      return CURL_DYNAMIC_URL_MESSAGE;
+    }
   }
 
   if (SHELL_WRAPPERS.has(base)) {
@@ -1032,7 +1121,7 @@ function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
       // recursion checkpoint in this function.
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       const inner = args[cIdx + 1];
-      const nested = evaluateCommandString(inner, depth + 1, getHostResult, globExempt);
+      const nested = evaluateCommandString(inner, depth + 1, getHostResult, globExempt, vars);
       if (nested !== null) return nested;
     }
   }
@@ -1044,7 +1133,7 @@ function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
     const evalString = commandResolve.evalOperandString(args);
     if (evalString !== null) {
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
-      const nested = evaluateCommandString(evalString, depth + 1, getHostResult, globExempt);
+      const nested = evaluateCommandString(evalString, depth + 1, getHostResult, globExempt, vars);
       if (nested !== null) return nested;
     }
   }
@@ -1054,7 +1143,7 @@ function checkSegment(segment, depth, getHostResult, rawSegment, globExempt) {
     if (execSegments.length > 0) {
       if (depth >= MAX_RECURSION_DEPTH) return commandResolve.RECURSION_BOUND_DENY_MESSAGE;
       for (const execArgs of execSegments) {
-        const nested = checkSegment(execArgs, depth + 1, getHostResult, undefined, globExempt);
+        const nested = checkSegment(execArgs, depth + 1, getHostResult, undefined, globExempt, vars);
         if (nested !== null) return nested;
       }
     }
@@ -1223,7 +1312,9 @@ function resolveFenceCommand(segment) {
  * on its inner string (`checkSegment()` above), the raw-text leg applies at
  * every recursion level this way, not only at the top of the command line.
  */
-function evaluateCommandString(commandText, depth, getHostResult, globExempt) {
+function evaluateCommandString(commandText, depth, getHostResult, globExempt, varsIn) {
+  // Literal variable assignments seen so far on this command line (#1152), shared with nested strings.
+  const vars = varsIn || new Map();
   // MCP-FENCE-33: comments are skipped by the tokenizer, so an apostrophe in one cannot flip the quoting
   // and its words are never command words. A comment is still scanned for a secrets path, as before.
   const tokens = shellTokenize.tokenize(commandText, { comments: true });
@@ -1305,11 +1396,11 @@ function evaluateCommandString(commandText, depth, getHostResult, globExempt) {
       }
     }
     if (head !== null) {
-      const hv = checkSegment(head, depth, getHostResult, raw ? rawSegments[i].slice(0, 3) : undefined, globExempt);
+      const hv = checkSegment(head, depth, getHostResult, raw ? rawSegments[i].slice(0, 3) : undefined, globExempt, vars);
       if (hv !== null) return hv;
     }
     if (seg.length > 0) {
-      const verdict = checkSegment(seg, depth, getHostResult, raw, globExempt || arithSeg);
+      const verdict = checkSegment(seg, depth, getHostResult, raw, globExempt || arithSeg, vars);
       if (verdict !== null) return verdict;
     }
     if (caseDepth > 0 && (afterOps[i].includes(';;') || afterOps[i].includes(';&'))) patternPos = true;
@@ -1343,7 +1434,7 @@ function evaluateCommandString(commandText, depth, getHostResult, globExempt) {
       // commands. Its own words
       // (`*` is a multiplication) are exempt, but a substitution nested in it runs as a
       // command and is checked with the exemption reset (it is per level, never inherited).
-      const verdict = evaluateCommandString(body, depth + 1, getHostResult, isArithmeticBody(body) && !shellTokenize.isBacktickBody(tokens, body));
+      const verdict = evaluateCommandString(body, depth + 1, getHostResult, isArithmeticBody(body) && !shellTokenize.isBacktickBody(tokens, body), vars);
       if (verdict !== null) return verdict;
     }
     // MCP-FENCE-31 (fail closed): a heredoc body is exempt from the glob rule only when every
@@ -1364,7 +1455,7 @@ function evaluateCommandString(commandText, depth, getHostResult, globExempt) {
           if (afterOps[k] !== '|' && afterOps[k] !== '|&') break;
         }
       }
-      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult, textOnly);
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult, textOnly, vars);
       if (verdict !== null) return verdict;
     }
   }

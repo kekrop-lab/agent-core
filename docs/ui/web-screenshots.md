@@ -35,16 +35,30 @@ Two images are equal only when they have the same size, every channel of every p
 
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
-- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31
+- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99
 
-The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec: the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
+The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec, resolved for a derived element (UI-WEB-99): the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
 So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against.
+
+### UI-WEB-99 — A resolved state of a derived element with no sample of its own is a failing `MISSING-SAMPLE` finding
+- **kind:** req
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-WEB-29, UI-WEB-30
+
+For an element that extends another (UI-PAL-10), `compare` enumerates every resolved state (UI-PAL-11) and renders each from the element's own sample, never from the base's (UI-PAL-12). A resolved state for which the element's own `states` give no sample, an inherited state the element does not redefine, prints `MISSING-SAMPLE <ID> <state>`.
+The line fails the run like the other findings of UI-WEB-30 (exit 1), and such a state is neither rendered nor compared with a baseline or a story.
+
+### UI-WEB-100 — `select` takes a derived element for any change in its resolved styles, but for a sample only its own
+- **kind:** req
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-WEB-31, UI-WEB-99, UI-RN-21
+
+Among the files of UI-WEB-31 that make an element one of the run, for an element that extends another (UI-PAL-10) the `styles` file is any file of its resolved `styles` (UI-PAL-11), so a changed stylesheet of the base selects the derived element too.
+Its sample file is a sample of its own `states` only, never a sample of the base (UI-PAL-12, UI-WEB-99). The `select` of UI-RN-21 follows the same rule.
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`.
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>` and `MISSING-SAMPLE <ID> <state>` (UI-WEB-99).
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
 In a run without the flag `--release` two findings are printed as non-failing debt lines (UI-WEB-62).
 
@@ -127,10 +141,10 @@ So a token change is always a full run, and a style layer file that no element l
 
 ### UI-WEB-37 — Reset and font files of the style layer are declared as the global base by the consumer
 - **kind:** info
-- **depends:** UI-AFF-12, UI-AFF-15, UI-WEB-36, UI-WEB-73
+- **depends:** UI-AFF-12, UI-AFF-28, UI-WEB-36, UI-WEB-73
 
 Which style layer files every element renders on (a reset, the fonts) is the project's declaration alone (UI-AFF-12), so the script cannot check it. A consumer lists them under `globalBase` of `.claude/ui-affected.json`; a style layer file not listed there and not named by any element is still a full run, through UI-WEB-36.
-A changed story file is not classified by the selection and also yields a full run (UI-AFF-15).
+A changed story file seeds the components it imports, and yields a full run only when it reaches none (UI-AFF-28).
 The self-hosted fonts and the small base of the global stylesheets (UI-WEB-73) are named under this `globalBase`; the tokens stay under the `tokens` key, and no second list of global stylesheets is introduced.
 The documented setup also lists the Storybook configuration directory `.storybook/` under `globalBase`, because a preview or main configuration restyles every story and lies under no UI root, so nothing else would select anything for it.
 

@@ -43,6 +43,7 @@ const BATCH = 8;
 // ---- the parts below mirror stack/ui/tooling/ui-linkage.cjs; keep them equal (the shared-fixture test compares) ----
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const SOURCE_EXTS = ['.ts', '.tsx', '.js', '.jsx'];
 const NOT_COMPONENT_RE = /\.(?:spec|test|stories)\./;
 const DECL_RE = /\bimplements[ \t]+(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(\S+)/g;
@@ -101,6 +102,10 @@ function parseConfig(text) {
     } else if (key === 'tsconfig') {
       const r = normalizeRel(raw.tsconfig);
       if (r.error) throw new Error(`${CONFIG_REL} key "tsconfig" ${r.error}`);
+    } else if (key === 'screenStyles') {
+      // Validated as the script validates it; the guard reads no screen stylesheet.
+      const r = normalizeRel(raw.screenStyles);
+      if (r.error || r.path === '.') throw new Error(`${CONFIG_REL} key "screenStyles" ${r.error || 'must be a directory below the repository root'}`);
     } else {
       throw new Error(`${CONFIG_REL} has an unknown key "${key}"`);
     }
@@ -141,7 +146,7 @@ function topLevelRawToken(text, key) {
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 
 /** Validates one parsed spec like the script's validateSpec; `exists(rel)` is the async file-presence probe. Returns `{element}` or `{reason}`. */
-async function validateSpec(exists, baseName, text) {
+async function validateSpec(exists, baseName, text, relPath) {
   let spec;
   try { spec = JSON.parse(text); } catch (e) { return { reason: `not valid JSON: ${e.message}` }; }
   if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { reason: 'the spec must be a JSON object' };
@@ -152,6 +157,14 @@ async function validateSpec(exists, baseName, text) {
   if (spec.id !== baseName) return { reason: `"id" ${spec.id} must equal the file base name ${baseName}` };
   const token = topLevelRawToken(text, 'version');
   if (!Number.isSafeInteger(spec.version) || spec.version < 1 || !/^[0-9]+$/.test(token || '')) return { reason: 'bad "version"' };
+
+  // the optional `extends`: DS-<BASE>@<canonical integer>; own states may then be empty
+  let ext = null;
+  if ('extends' in spec) {
+    const m = typeof spec.extends === 'string' ? EXTENDS_RE.exec(spec.extends) : null;
+    if (m === null || !CANONICAL_VERSION_RE.test(m[2])) return { reason: 'bad "extends"' };
+    ext = { base: m[1], pin: m[2] };
+  }
 
   const nameList = (key) => {
     const v = spec[key];
@@ -200,7 +213,7 @@ async function validateSpec(exists, baseName, text) {
     }
     return null;
   };
-  let err = await objectList('states', ['sample'], [], true);
+  let err = await objectList('states', ['sample'], [], ext === null);
   if (err) return { reason: err };
   err = await objectList('events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
@@ -211,7 +224,7 @@ async function validateSpec(exists, baseName, text) {
     const p = await pointer(s); // eslint-disable-line no-await-in-loop -- few pointers per spec
     if (p.reason) return { reason: `"styles" ${p.reason}` };
   }
-  return { element: { id: spec.id, version: spec.version } };
+  return { element: { id: spec.id, version: spec.version, path: relPath, extends: ext } };
 }
 
 /** `implements DS-<NAME>@<version>` declarations of one source text: only comment lines count. */
@@ -302,7 +315,7 @@ async function readDebt(client, projectId, ref) {
   await mapBatched(names, async (name) => {
     const raw = await gate.readRaw(client, projectId, prefix + name, ref);
     if (raw.absent) return;
-    const r = await validateSpec(exists, name.slice(0, -'.json'.length), raw.text.replace(/^﻿/, ''));
+    const r = await validateSpec(exists, name.slice(0, -'.json'.length), raw.text.replace(/^﻿/, ''), prefix + name);
     if (r.element) elements.set(r.element.id, r.element);
   });
 
@@ -320,6 +333,14 @@ async function readDebt(client, projectId, ref) {
     }
   }
   const lines = new Map();
+  // A derived element whose pinned base version is a plain integer below the base's current one is a debt of the
+  // derived element, like an older component declaration; the spec file stands in for the component.
+  for (const el of elements.values()) {
+    const base = el.extends === null ? undefined : elements.get(el.extends.base);
+    if (!base || String(base.version) === el.extends.pin || !(BigInt(el.extends.pin) < BigInt(base.version))) continue;
+    const line = `DEBT ${el.path}: ${el.id} extends ${el.extends.base}@${el.extends.pin}, current version is ${base.version}`;
+    lines.set(line, { component: el.path, element: el.id, declared: el.extends.pin, current: String(base.version), line });
+  }
   await mapBatched([...files].sort(cmp), async (file) => {
     const raw = await gate.readRaw(client, projectId, file, ref);
     if (raw.absent) return;

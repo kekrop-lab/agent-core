@@ -257,4 +257,4 @@ const plugin = {
   },
 };
 
-module.exports = { plugin, importFindings, valueFindings, isTokenModule };
+module.exports = { plugin, importFindings, valueFindings, isTokenModule, walk, unwrap, lineOf, propertyName };

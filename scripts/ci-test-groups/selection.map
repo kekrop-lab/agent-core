@@ -43,6 +43,7 @@ group tests-core-coreutils  scripts/ci-test-groups/coreutils.list
 group tests-core-curl       scripts/ci-test-groups/curl.list
 group tests-alpine          scripts/ci-test-groups/alpine.list
 group tests-maven           scripts/ci-test-groups/maven.list
+group tests-maven-jdk25     scripts/ci-test-groups/maven-jdk25.list
 group agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list
 group tests-playwright      scripts/ci-test-groups/playwright.list
 group tests-eslint          scripts/ci-test-groups/eslint.list
@@ -76,6 +77,10 @@ watch tests-alpine tooling/* scripts/publish-release.sh scripts/install.sh.in
 # tests-maven: the Java agent-layer check/packaging (stack/java, the parent pom.xml).
 watch tests-maven stack/java/* pom.xml
 
+# tests-maven-jdk25 (#1145): tests/java-format-gate.test.sh and tests/lib/java-format-gate.sh (an `all` path) run the parent pom.xml
+# as the <parent> of scratch projects; the stack/java prose is never read by it. The pom is the one repository file it reads.
+watch tests-maven-jdk25 pom.xml
+
 # agent-layers-sync-test (own job, ~250 s, the single most expensive test job): tests/agent-layers-sync.test.sh
 # drives stack/java/tooling/agent-layers-sync.sh and the shared stack/java/tooling/AgentLayerCheck.java
 # against fixtures it builds itself, and slices bootstrap.sh's header_for() out for a stamping check.
@@ -93,6 +98,9 @@ watch agent-layers-sync-test stack/java/tooling/*
 # requires ui-web-config.cjs and, from stack/ui/tooling, ui-a11y-core.cjs (-> ui-a11y-fixtures.cjs, ui-screens.cjs via the config), ui-screenshots-core.cjs (-> ui-linkage.cjs,
 # ui-affected.cjs, ui-png.cjs, ui-files.cjs) and ui-browser.cjs. Watch the web tooling dir whole and those files. #1006: tests/ui-rn-a11y-browser.test.sh runs stack/ui-react-native/tooling/ui-rn-a11y.cjs, the same engine with the React Native profile (its tooling dir is watched whole).
 # #1105: tests/ui-determinism-browser.test.sh loads stack/ui/tooling/ui-determinism.js in a real page, so a change to that file alone runs this group.
+# #1147: tests/ui-format-prettier.test.sh runs real Prettier with stack/ui/tooling/prettier.config.cjs and prettierignore.txt, the script line of the two
+# format fragments (the README version rows are read too, but a README change alone is a tests-core matter: tests/ci-select-tests.test.sh A18).
+watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/ui/tooling/prettierignore.txt stack/ui-web/ci/ui-web-format.yml stack/ui-react-native/ci/ui-rn-format.yml
 watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
 
 # tests-eslint (#991; one test, CI-only, real eslint and eslint-plugin-boundaries): tests/ui-angular-boundaries.test.sh ->
@@ -100,3 +108,8 @@ watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-
 # .gitlab-ci.yml (an `all` path) and loads stack/angular/tooling/eslint.boundaries.mjs, which imports angular-no-cycle.mjs.
 # tests/lib/* is an `all` path. Watch the tooling directory whole and the README.
 watch tests-eslint stack/angular/tooling/* stack/angular/README.md
+
+# tests-eslint, second and third test (tests/ui-rn-screen.test.sh and tests/ui-rn-lint.test.sh, real parser and ESLint): each runs the shipped ESLint config and the lint runner of
+# stack/ui-react-native over a fixture project, so it reads exactly those tooling files and the lint fragment and README table, and, through
+# ui-rn-config.cjs, stack/ui/tooling ui-linkage.cjs, ui-screens.cjs and ui-png.cjs. tests/lib/* is an `all` path.
+watch tests-eslint stack/ui-react-native/tooling/eslint.config.cjs stack/ui-react-native/tooling/ui-rn-config.cjs stack/ui-react-native/tooling/ui-rn-style-rules.cjs stack/ui-react-native/tooling/ui-rn-screen-rules.cjs stack/ui-react-native/tooling/ui-rn-lint.cjs stack/ui-react-native/ci/ui-rn-lint.yml stack/ui-react-native/README.md stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-png.cjs

@@ -7,7 +7,8 @@
 # (1) extracts that example from the real denial text (never a second hand-copied string), then
 # (2) runs it, with the inline GIT_AUTHOR_*/GIT_COMMITTER_* identity prefix every commit needs, through
 # EVERY Bash PreToolUse hook wired in .claude/settings.json and asserts none denies it, and
-# (3) checks the agent definitions no longer tell roles to keep the file inside the worktree.
+# (3) checks the agent definitions no longer tell roles to keep the file inside the worktree and carry no commit-message
+# recipe of their own: the denial text is where the recipe is stated.
 #
 # Usage: sh tests/commit-message-file-advice.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists each failed check and exits non-zero.
@@ -77,7 +78,7 @@ if (!m) {
 for (const role of ['coder', 'qa', 'devops', 'tech-writer']) {
   const text = fs.readFileSync(path.join(root, 'core', 'agents', role + '.md'), 'utf8');
   if (/inside your worktree/.test(text)) fail(`core/agents/${role}.md still says "inside your worktree"`);
-  if (!/outside every worktree[^\n]*then remove it/.test(text)) fail(`core/agents/${role}.md lacks the outside-worktree and removal advice`);
+  if (/-F <file>|mktemp. file/.test(text)) fail(`core/agents/${role}.md carries a commit-message recipe of its own; the commit-message-guard denial states it`);
 }
 
 if (failures.length) {

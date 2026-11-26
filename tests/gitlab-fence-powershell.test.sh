@@ -308,6 +308,14 @@ ps('TOOL-PS-9', 'deep-nesting-refusal-says-could-not-analyse', 'Get-Date ' + '"$
 check('TOOL-PS-9', 'bash-path-failure-direction-unchanged', run(hook, 'Bash', 'echo ok', repo), 'allow');
 
 // --- MCP-FENCE-21: computed web URLs are denied -----------------------------
+// #1152: the secrets-path addition (an assignment-only statement) is new behaviour on the PowerShell
+// path. The three web cases below are regression guards only: MCP-FENCE-21 already denied every web
+// call with a computed URL, unconditionally, before this Task.
+ps('MCP-FENCE-8', 'secrets-path-in-assignment-only-statement-denied', "$x='.claude/secrets/gitlab/a.pat'; 'hi'", 'deny');
+ps('MCP-FENCE-8', 'secrets-path-in-bare-assignment-denied', "$x='.claude/secrets/gitlab/a.pat'", 'deny');
+ps('MCP-FENCE-21', 'host-var-literal-then-web-call-denied', "$h='" + HOST + "'; curl.exe -s \"$h/api/v4/projects/3\"", 'deny');
+ps('MCP-FENCE-21', 'host-var-from-subexpression-then-web-call-denied', "$h=$(git config --get remote.origin.url); curl.exe -s \"$h/api/v4/x\"", 'deny');
+ps('MCP-FENCE-21', 'web-url-from-subexpression-denied', 'curl.exe -s "$(git config --get remote.origin.url)/api/v4/x"', 'deny');
 ps('MCP-FENCE-21', 'variable-base-url-denied', "$u='" + HOST + "'; irm \"$u/api/v4/projects\"", 'deny');
 ps('MCP-FENCE-21', 'computed-url-refusal-says-could-not-analyse', '$u="https://example.com"; irm "$u/api"', 'deny', 'could not be analysed');
 ps('MCP-FENCE-21', 'variable-in-argument-denied', "$u='" + HOST + "'; irm $u/api", 'deny');
