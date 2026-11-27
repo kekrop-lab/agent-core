@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -31,8 +31,10 @@ or fix that script grows reaches both entry points for free (the trampoline cont
   neither is available, the script fails with a clear message naming both — set up one of them
   first. Never `glab auth login` / `glab config set token`: that writes the shared, user-global
   `glab` config and silently swaps the identity every other concurrent session's `glab` calls run
-  under (`field-notes.md#token-and-identity-discipline`). Your own git identity is also configured in this working copy
-  (`git config user.name` / `user.email`) — both are read below, never left to a generic placeholder.
+  under (`field-notes.md#token-and-identity-discipline`). The commit identity is the inline `GIT_AUTHOR_NAME` /
+  `GIT_AUTHOR_EMAIL` pair when both are exported, otherwise this working copy's `git config user.name` /
+  `user.email`; step 2 refuses when neither yields both, or when an exported committer pair differs from
+  the resolved author.
 
 ## What it does
 
@@ -134,19 +136,49 @@ CI_DEFAULT_BRANCH="${CI_DEFAULT_BRANCH#origin/}"
 
 export CI_SERVER_URL CI_API_V4_URL CI_PROJECT_ID CI_PROJECT_PATH CI_DEFAULT_BRANCH
 
-# --- 2. Commit identity — preserve YOUR OWN identity. sync-instructions.sh
-#        unconditionally sets user.name/user.email on this checkout from
-#        GITLAB_USER_NAME/GITLAB_USER_EMAIL (falling back to a generic
-#        "agent-core sync" placeholder when unset) — harmless in a CI job's
-#        throwaway container, but would silently overwrite your real git
-#        identity in THIS persistent working copy if left unset here. ------
-GITLAB_USER_NAME="$(git config user.name || true)"
-GITLAB_USER_EMAIL="$(git config user.email || true)"
-[ -n "$GITLAB_USER_NAME" ] && [ -n "$GITLAB_USER_EMAIL" ] || {
-  echo "ERROR: git user.name/user.email are not configured in this working copy." >&2
-  echo "       git config user.name \"Your Name\" && git config user.email you@example.com" >&2
+# --- 2. Commit identity — ONE identity for author and committer. The inline
+#        GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL pair (the role identity a session
+#        exports per command) wins when both are set and non-empty; otherwise
+#        `git config user.name/user.email`, so a working copy with no inline
+#        identity keeps working. sync-instructions.sh passes the result inline
+#        to apply.sh's commit and never writes git config. ------------------
+if [ -n "${GIT_AUTHOR_NAME:-}" ] || [ -n "${GIT_AUTHOR_EMAIL:-}" ]; then
+  # Half a pair is refused, never completed from git config: that would mix
+  # two identities into one commit.
+  [ -n "${GIT_AUTHOR_NAME:-}" ] || {
+    echo "ERROR: GIT_AUTHOR_EMAIL is set but GIT_AUTHOR_NAME is missing or empty." >&2
+    echo "       Export both GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or neither." >&2
+    exit 1
+  }
+  [ -n "${GIT_AUTHOR_EMAIL:-}" ] || {
+    echo "ERROR: GIT_AUTHOR_NAME is set but GIT_AUTHOR_EMAIL is missing or empty." >&2
+    echo "       Export both GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or neither." >&2
+    exit 1
+  }
+  GITLAB_USER_NAME="$GIT_AUTHOR_NAME"
+  GITLAB_USER_EMAIL="$GIT_AUTHOR_EMAIL"
+else
+  GITLAB_USER_NAME="$(git config user.name || true)"
+  GITLAB_USER_EMAIL="$(git config user.email || true)"
+  [ -n "$GITLAB_USER_NAME" ] && [ -n "$GITLAB_USER_EMAIL" ] || {
+    echo "ERROR: no commit identity found. Neither source yields both a name and an e-mail:" >&2
+    echo "       1. the inline GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL environment variables" >&2
+    echo "       2. git config user.name / user.email in this working copy" >&2
+    echo "       Export GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or:" >&2
+    echo "       git config user.name \"Your Name\" && git config user.email you@example.com" >&2
+    exit 1
+  }
+fi
+# The sync commit has a single identity: an exported committer pair that
+# differs from it would be silently dropped, so refuse instead.
+if { [ -n "${GIT_COMMITTER_NAME:-}" ] && [ "$GIT_COMMITTER_NAME" != "$GITLAB_USER_NAME" ]; } ||
+   { [ -n "${GIT_COMMITTER_EMAIL:-}" ] && [ "$GIT_COMMITTER_EMAIL" != "$GITLAB_USER_EMAIL" ]; }; then
+  echo "ERROR: the committer identity differs from the author identity; the sync commit uses one." >&2
+  echo "       author:    $GITLAB_USER_NAME <$GITLAB_USER_EMAIL>" >&2
+  echo "       committer: ${GIT_COMMITTER_NAME:-<unset>} <${GIT_COMMITTER_EMAIL:-<unset>}>" >&2
+  echo "       Make the two pairs equal or unset GIT_COMMITTER_NAME/GIT_COMMITTER_EMAIL." >&2
   exit 1
-}
+fi
 export GITLAB_USER_NAME GITLAB_USER_EMAIL
 
 # --- 3. Optional arguments: a tag override (otherwise sync-instructions.sh

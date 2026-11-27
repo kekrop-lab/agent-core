@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/runner-support.cjs — what the six runner tools (runner_list, runner_create, runner_update,
  * runner_delete, runner_enable_for_project, runner_disable_for_project) share: the scope of a call

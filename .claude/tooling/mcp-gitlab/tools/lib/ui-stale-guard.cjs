@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-stale-guard.cjs — the checks over the UI-elements field of a Task that read the `stack/ui` layer at the
  * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35). Async and read-only;

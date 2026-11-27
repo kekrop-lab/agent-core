@@ -4,6 +4,25 @@ Portable, layered instructions for AI coding agents (Architect / Coder / QA / Re
 Tech-Writer / DevOps). This repository is the **single source**; a consumer project holds a **synced
 copy**, never a hand-edited fork.
 
+**What this is.** A multi-agent, role-based AI coding workflow for [Claude Code](https://claude.com/claude-code).
+Separate roles (Architect, Coder, Reviewer, Tech-Writer, DevOps and others) work through GitLab, which
+serves as both the tracker and the memory bus between sessions. Humans keep the gates: nothing is
+dispatched, closed or released without a human-invoked command (`/dispatch`, `/close`, `/turnkey`,
+`/release-turnkey`). Every change goes through a merge request reviewed by a separate Reviewer role and
+merged only on a green pipeline plus its approval. The instructions are vendored into your repository at a pinned tag
+and hash-checked in CI, so a local edit turns the pipeline red.
+
+**Who it is for.** Teams that already use GitLab and Claude Code and want a repeatable, reviewable agent
+process. **Not for you** if you have no GitLab instance you control or do not use Claude Code; see
+[chapter 1](#1-what-this-is-and-whether-you-need-it) for the full argument.
+
+**Recommended install.** Hand this README to Claude Code in your repository and ask it to set up
+agent-core; [chapter 2](#2-getting-to-a-working-setup) is written so that an agent can follow it end to
+end. Installing by hand is the same chapter 2.
+
+**Canonical home:** <https://gitlab.com/kekrop-lab/agent-core/instructions> (releases, `install.sh`,
+contributions). Reading this on the GitHub mirror? Go there.
+
 ## Table of contents
 
 | Chapter | Who it is for |
@@ -189,7 +208,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.39.2   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.39.3   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 

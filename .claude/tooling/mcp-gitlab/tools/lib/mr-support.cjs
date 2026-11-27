@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
@@ -39,6 +39,7 @@ const policy = require('../../policy.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 const { buildHitRegex } = require('./closing-keywords.cjs');
 const { findNonLatinLetter } = require('./non-latin-script.cjs');
+const { walkRecursiveTreeFiles, diffTreeFiles, ChangedPathsError, asChangedPathsError } = require('./repo-tree.cjs');
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -287,53 +288,112 @@ function checkClosingKeywordsInCommits(commits, opts) {
 }
 
 /**
- * The MR's complete changed-file list (`diffs[]`, each with `old_path`/`new_path`) for a gate decision (Task #1162,
- * MCP-MR-41, MCP-CONF-12). Read from the paginated `GET /merge_requests/:iid/diffs`, never from `repository/compare`:
- * compare is capped at 1000 entries and answers `changes_count` "N+" past the instance diff limits, so a gate built
- * on it refused every large MR permanently. Completeness is still confirmed, never assumed:
- *   - the walk runs to the end through restPaginated, so exhausting its page bound throws naming the bound;
- *   - the MR is re-read AFTER the walk and its head sha must still equal the head the caller judges, so a push
- *     in between (a list for a different head) is a refusal;
- *   - `changes_count` must be present: a plain number must equal the list length, an overflow "N+" means MORE than N, so
- *     it needs a list of at least N+1 entries (exactly N is the shape of a read cut at the limit, refused).
- * Throws a plain Error (the caller turns it into its own refusal); returns the diffs array.
+ * The MR's complete changed-file list (`diffs[]`, each with `old_path`/`new_path`) for a gate decision (MCP-MR-41,
+ * MCP-CONF-12). Two sources, because the MR diff endpoint is not complete for an MR over the instance diff limits:
+ * GitLab then stores a truncated diff and every page of `GET /merge_requests/:iid/diffs` serves that same truncated set
+ * (measured: 1702 changed files, changes_count "239+", 232 entries returned — Task #1167; `repository/compare` is capped
+ * the same way). So:
+ *   - fast path: `changes_count` is a plain number equal to the entries the paginated `/diffs` walk returned — that list;
+ *   - overflow path (changes_count "N+", or a plain count that disagrees): the changed paths come from comparing the
+ *     recursive trees of `diff_refs.base_sha` and `diff_refs.head_sha` (walkRecursiveTreeFiles, not subject to the diff
+ *     limits). Still tied to the judged head: `diff_refs.head_sha` must equal the MR `sha`, and completeness is checked —
+ *     the tree-derived set must be larger than N for "N+" (at least the plain count otherwise) and must contain every path
+ *     the `/diffs` walk did return.
+ * In both paths the MR is re-read AFTER the reads and its head sha must still equal the head the caller judges; every
+ * walk exhausting its page bound throws naming the bound. Throws a ChangedPathsError (the caller turns it into its own
+ * refusal; token, verification and context errors propagate as they are); returns `{diffs, served, fromTrees, treeFiles}` — served is the raw /diffs walk (the only entries that carry diff bodies; a truncated subset on overflow), fromTrees is true when the list came from the tree comparison (the MR
+ * overflowed), and treeFiles then holds the two walked trees (Map sha -> files) so a caller in the same call can reuse them.
  */
-async function readMrChangedDiffs({ client, projectId, mr, mrIid }) {
+async function readMrChangedDiffsDetailed({ client, projectId, mr, mrIid }) {
   const refs = (mr && mr.diff_refs) || {};
   if (typeof refs.head_sha !== 'string' || refs.head_sha === '') {
-    throw new Error(`MR !${mrIid} has no diff_refs.head_sha — the changed-file list cannot be tied to a head`);
+    throw new ChangedPathsError(`MR !${mrIid} has no diff_refs.head_sha — the changed-file list cannot be tied to a head`);
   }
   const raw = mr.changes_count;
   if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new Error(
+    throw new ChangedPathsError(
       `MR !${mrIid}'s own changes_count is missing or not a string (${JSON.stringify(raw)}) — the file list cannot be confirmed complete`,
-    );
-  }
-  const mrPath = `/projects/${projectId}/merge_requests/${mrIid}`;
-  // maxPages 100 x 100 rows: far above any real MR, still bounded; exhaustion throws naming the bound (MCP-PAGE-3).
-  const diffs = await restPaginated(client, `${mrPath}/diffs`, {}, { maxPages: 100 });
-  const reread = await client.rest({ method: 'GET', path: mrPath });
-  const nowHead = reread.json && reread.json.diff_refs && reread.json.diff_refs.head_sha;
-  if (nowHead !== refs.head_sha) {
-    throw new Error(
-      `MR !${mrIid}'s head moved from ${refs.head_sha} to ${JSON.stringify(nowHead)} while its changed files were read — ` +
-        'the list may belong to a different head, refusing',
     );
   }
   const trimmed = raw.trim();
   const overflow = /^(\d+)\+$/.exec(trimmed);
-  const okCount = overflow ? diffs.length > Number(overflow[1]) : /^\d+$/.test(trimmed) && Number(trimmed) === diffs.length;
-  if (!okCount) {
-    throw new Error(
-      `GET /merge_requests/${mrIid}/diffs returned ${diffs.length} changed file(s) but the MR's own changes_count is ` +
-        `${JSON.stringify(raw)} — the file list cannot be confirmed complete`,
+  const plain = /^\d+$/.test(trimmed);
+  if (!overflow && !plain) {
+    throw new ChangedPathsError(
+      `MR !${mrIid}'s own changes_count ${JSON.stringify(raw)} is neither a number nor "N+" — the file list cannot be confirmed complete`,
     );
   }
-  return diffs;
+  const mrPath = `/projects/${projectId}/merge_requests/${mrIid}`;
+  const confirmHeadUnmoved = async () => {
+    const reread = await client.rest({ method: 'GET', path: mrPath });
+    const nowHead = reread.json && reread.json.diff_refs && reread.json.diff_refs.head_sha;
+    if (nowHead !== refs.head_sha) {
+      throw new ChangedPathsError(
+        `MR !${mrIid}'s head moved from ${refs.head_sha} to ${JSON.stringify(nowHead)} while its changed files were read — ` +
+          'the list may belong to a different head, refusing',
+      );
+    }
+  };
+  // maxPages 100 x 100 rows: far above any real MR, still bounded; exhaustion throws naming the bound (MCP-PAGE-3).
+  const diffs = await restPaginated(client, `${mrPath}/diffs`, {}, { maxPages: 100 });
+  if (plain && Number(trimmed) === diffs.length) {
+    await confirmHeadUnmoved();
+    return { diffs, served: diffs, fromTrees: false, treeFiles: null };
+  }
+
+  // Overflow path: the /diffs list is a truncated subset at best; the trees are the source.
+  if (typeof refs.base_sha !== 'string' || refs.base_sha === '') {
+    throw new ChangedPathsError(
+      `MR !${mrIid}'s changes_count is ${JSON.stringify(raw)} but /diffs returned ${diffs.length} entries and the MR has no ` +
+        'diff_refs.base_sha to compare trees from — the file list cannot be confirmed complete',
+    );
+  }
+  if (mr.sha !== refs.head_sha) {
+    throw new ChangedPathsError(
+      `MR !${mrIid}'s diff_refs.head_sha ${refs.head_sha} differs from its sha ${JSON.stringify(mr.sha)} — the tree comparison would ` +
+        'not be of the head the gate judges, refusing',
+    );
+  }
+  const readTree = async (label, sha) => {
+    try {
+      return await walkRecursiveTreeFiles(client, projectId, sha);
+    } catch (err) {
+      throw asChangedPathsError(err, `MR !${mrIid}: the ${label} tree (${sha}) cannot be read completely`);
+    }
+  };
+  const baseFiles = await readTree('base', refs.base_sha);
+  const headFiles = await readTree('head', refs.head_sha);
+  const changed = diffTreeFiles(baseFiles, headFiles);
+  const need = overflow ? Number(overflow[1]) + 1 : Number(trimmed);
+  if (changed.length < need) {
+    throw new ChangedPathsError(
+      `MR !${mrIid}: the base/head tree comparison found ${changed.length} changed path(s) but changes_count ${JSON.stringify(raw)} ` +
+        `needs ${overflow ? 'more than ' + overflow[1] : 'at least ' + trimmed} — the file list cannot be confirmed complete`,
+    );
+  }
+  const changedPaths = new Set(changed.map((d) => d.new_path));
+  for (const d of diffs) {
+    for (const p of [d && d.old_path, d && d.new_path]) {
+      if (typeof p === 'string' && p !== '' && !changedPaths.has(p)) {
+        throw new ChangedPathsError(
+          `MR !${mrIid}: /diffs lists ${JSON.stringify(p)} as changed but the base/head tree comparison does not — ` +
+            'the file list cannot be confirmed complete',
+        );
+      }
+    }
+  }
+  await confirmHeadUnmoved();
+  return { diffs: changed, served: diffs, fromTrees: true, treeFiles: new Map([[refs.base_sha, baseFiles], [refs.head_sha, headFiles]]) };
+}
+
+/** readMrChangedDiffsDetailed's list alone, for the callers that do not care which source it came from. */
+async function readMrChangedDiffs(args) {
+  return (await readMrChangedDiffsDetailed(args)).diffs;
 }
 
 module.exports = {
   readMrChangedDiffs,
+  readMrChangedDiffsDetailed,
   composeMrDescription,
   checkEnglishOnly,
   validateSourceBranchName,

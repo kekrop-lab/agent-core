@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * tools/container-registry-set.cjs — `container_registry_set` (#1114). Writes
  * only `container_registry_access_level` through `PUT /projects/:id`. The

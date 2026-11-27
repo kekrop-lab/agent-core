@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * agent-core version-check — a SessionStart hook. Advisory only: it
  * compares the tag pinned in the consumer's own vendoring manifest

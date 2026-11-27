@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
 /*
  * tools/group-variable-list.cjs — `group_variable_list`. Lists the CI/CD
  * variables of the pinned project's parent group (or a higher ancestor
