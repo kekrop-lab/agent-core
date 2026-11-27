@@ -384,6 +384,24 @@ const server = http.createServer((req, res) => {
       send(200, { default_branch: DEFAULT_BRANCH });
       return;
     }
+    const lastCompareAnswer = null; // this stub always compares to an empty diff
+    // Task #1168: the mr-less path reads the changed paths from the trees of the merge base and the branch head. The base
+    // is empty and the head holds exactly the paths of the last compare answer, so every changed path was served.
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/merge_base' && req.method === 'GET') {
+      send(200, { id: 'stub-base-sha' });
+      return;
+    }
+    if (pathname.startsWith('/api/v4/projects/' + PROJECT_ID + '/repository/commits/') && req.method === 'GET') {
+      send(200, { id: 'stub-head-sha' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/tree' && req.method === 'GET') {
+      const rows = url.searchParams.get('ref') === 'stub-head-sha'
+        ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
+        : [];
+      send(200, rows);
+      return;
+    }
     if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
       send(200, { commits: [], diffs: [] });
       return;

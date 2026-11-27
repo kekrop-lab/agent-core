@@ -12,7 +12,7 @@
 #   2. a walk that never ends is refused naming its page bound (never a truncated list).
 #   3. the MR's head sha moving during the walk is refused.
 #   4. a plain count that differs from the list length is refused; an equal one is accepted.
-#   5. "N+" means more than N: exactly N entries refused, N+1 accepted.
+#   5. "N+" means more than N: exactly N entries refused; N+1 /diffs entries alone are not trusted (the trees decide, Task #1167).
 #   6. a missing/non-string changes_count and a missing head sha are refused.
 #   7. a renamed entry keeps both old_path and new_path.
 # ---------------------------------------------------------------------------
@@ -67,11 +67,13 @@ function fakeClient({ list, endless, rereadHead }) {
         const last = !endless && page * perPage >= list.length;
         return { json: rows, headers: { 'x-next-page': last ? '' : String(page + 1) } };
       }
+      // Overflow path (Task #1167): both trees empty, so the tree comparison finds no changed path at all.
+      if (/\/repository\/tree$/.test(req.path)) return { json: [], headers: {} };
       return { json: { diff_refs: { head_sha: rereadHead === undefined ? HEAD : rereadHead } }, headers: {} };
     },
   };
 }
-const mrOf = (changes, over) => Object.assign({ changes_count: changes, diff_refs: { base_sha: 'b'.repeat(40), head_sha: HEAD } }, over || {});
+const mrOf = (changes, over) => Object.assign({ sha: HEAD, changes_count: changes, diff_refs: { base_sha: 'b'.repeat(40), head_sha: HEAD } }, over || {});
 async function read(client, mr) {
   try {
     return { diffs: await readMrChangedDiffs({ client, projectId: 1, mr, mrIid: 7 }) };
@@ -104,8 +106,10 @@ async function main() {
   // 5. "N+" means more than N
   r = await read(fakeClient({ list: entries(1000) }), mrOf('1000+'));
   check('5-exactly-N-refused', r.error && /"1000\+"/.test(r.error), JSON.stringify(r.error));
+  // Task #1167: a /diffs list above N is no longer trusted on its own (every page may be the same truncated set); the
+  // trees must confirm it (tests/mcp-gitlab-mr-changed-trees.test.sh holds the accepting cases).
   r = await read(fakeClient({ list: entries(1001) }), mrOf('1000+'));
-  check('5-N-plus-1-accepted', r.diffs && r.diffs.length === 1001, JSON.stringify(r.error));
+  check('5-N-plus-1-not-trusted-without-trees', r.error && /"1000\+"/.test(r.error), JSON.stringify(r));
 
   // 6. missing inputs
   r = await read(fakeClient({ list: entries(1) }), mrOf(undefined));
@@ -127,7 +131,7 @@ async function main() {
   caseGuard.reached();
   process.stdout.write(
     'OK: all mcp-gitlab-mr-changed-diffs.test.sh cases passed (multi-page walk to the end, page-bound exhaustion refused naming the bound, ' +
-      'head moved during the walk refused, count mismatch refused, "N+" with exactly N refused and N+1 accepted, missing inputs refused, rename keeps both paths)\n',
+      'head moved during the walk refused, count mismatch refused, "N+" with exactly N refused and N+1 not trusted without the trees, missing inputs refused, rename keeps both paths)\n',
   );
 }
 

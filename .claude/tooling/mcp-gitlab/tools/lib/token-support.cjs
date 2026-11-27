@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-support.cjs — what the four token tools share: resolving
  * the type to a REST base path (the group guard runs here, before any

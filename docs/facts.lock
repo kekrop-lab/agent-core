@@ -14643,6 +14643,14 @@
       "fingerprint": "a4db8a507f1dcbda",
       "kind": "info"
     },
+    "VEN-SYNC-18": {
+      "depends": {
+        "VEN-SYNC-13": "15abab70c73b3242",
+        "VEN-SYNC-14": "fbb4101d76009fe3"
+      },
+      "fingerprint": "3db22ae4543ef71b",
+      "kind": "req"
+    },
     "VEN-SYNC-2": {
       "depends": {},
       "fingerprint": "238e75683aaec286",
@@ -16347,6 +16355,10 @@
       "MCP-CONF-12": "3a4628a671a2a0be",
       "MCP-MR-41": "56656389b9282e67"
     },
+    "tests/mcp-gitlab-mr-changed-trees.test.sh": {
+      "MCP-CONF-12": "3a4628a671a2a0be",
+      "MCP-MR-41": "56656389b9282e67"
+    },
     "tests/mcp-gitlab-mr-close.test.sh": {
       "MCP-MR-18": "af24349034d43b02"
     },
@@ -16546,6 +16558,10 @@
       "MCP-DIAG-15": "4cb19d537f0372b8",
       "MCP-DIAG-17": "dbaf82d32bb9198a",
       "MCP-DIAG-18": "cd32af4f78c3b786"
+    },
+    "tests/mcp-gitlab-report-mining-overflow.test.sh": {
+      "MCPT-3": "5bc7d937a089c100",
+      "REP-MINE-8": "5e99905d1c70845f"
     },
     "tests/mcp-gitlab-report-mining.test.sh": {
       "REP-MINE-1": "613dc449e74ecb00",
@@ -17184,6 +17200,9 @@
       "TOOL-HOOKS-23": "1544dc4989058742",
       "TOOL-HOOKS-24": "9e3d45afc620fff3",
       "TOOL-HOOKS-25": "3304fcb687216978"
+    },
+    "tests/sync-command-identity.test.sh": {
+      "VEN-SYNC-18": "3db22ae4543ef71b"
     },
     "tests/sync-instructions-layer-argument.test.sh": {
       "TLS-1": "b4a5c04bea3c5bc4",

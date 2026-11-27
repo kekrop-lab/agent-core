@@ -209,6 +209,7 @@ let discussionsByMr = {};
 let pipelinesByBranch = {};
 let pipelineDetailById = {};
 let mrResourceByIid = {};
+let lastCompareAnswer = null; // Task #1168: the last GET /repository/compare answer, mirrored by the tree stub
 let compareOverrideByKey = {}; // `${from}|${to}` -> {commits, diffs}
 let issueStateByTask = {}; // Task #478 -- {state, closed_at} override per task iid
 const DEFAULT_BRANCH = 'master';
@@ -272,10 +273,28 @@ const server = http.createServer((req, res) => {
       send(200, { default_branch: DEFAULT_BRANCH });
       return;
     }
+    // Task #1168: the mr-less path reads the changed paths from the trees of the merge base and the branch head. The base
+    // is empty and the head holds exactly the paths of the last compare answer, so every changed path was served.
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/merge_base' && req.method === 'GET') {
+      send(200, { id: 'stub-base-sha' });
+      return;
+    }
+    if (pathname.startsWith('/api/v4/projects/' + PROJECT_ID + '/repository/commits/') && req.method === 'GET') {
+      send(200, { id: 'stub-head-sha' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/tree' && req.method === 'GET') {
+      const rows = url.searchParams.get('ref') === 'stub-head-sha'
+        ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
+        : [];
+      send(200, rows);
+      return;
+    }
     if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
       const cmp = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
+      lastCompareAnswer = cmp;
       send(200, cmp);
       return;
     }

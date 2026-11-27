@@ -505,6 +505,8 @@ module.exports = {
     // (a `GitlabContextError`, a transport failure) still propagates
     // unchanged to that outer wrapper, exactly as before.
     let mined;
+    // Task #1168: set when a pattern rule was NOT derived because the diff overflowed GitLab's limits.
+    let testsAddedOverflowNote = null;
     try {
       mined = await mineReportFields(client, restPaginated, ctx.projectId, {
         taskIid,
@@ -513,7 +515,17 @@ module.exports = {
         dispatches: reportWithResolvedDispatches.dispatches,
         // Task #702: only when the project declares a rule; undeclared => tests_added stays the caller's.
         deriveTestsAdded: cfg.testsAdded
-          ? (diffs) => (Object.prototype.hasOwnProperty.call(cfg.testsAdded, 'fixed') ? cfg.testsAdded.fixed : closeConfig.countTestsAdded(diffs, cfg.testsAdded))
+          ? (diffs, meta) => {
+              if (Object.prototype.hasOwnProperty.call(cfg.testsAdded, 'fixed')) return cfg.testsAdded.fixed;
+              if (meta && meta.incomplete) {
+                // A pattern count over the served part of an overflowed diff would be a guess: not derived, the caller counts.
+                testsAddedOverflowNote =
+                  `the diff overflowed GitLab's limits (only ${meta.servedCount} of ${meta.totalCount} changed paths had a diff served), ` +
+                  'so the declared testsAdded pattern was not derived — count the test methods the whole change adds and pass that number';
+                return undefined;
+              }
+              return closeConfig.countTestsAdded(diffs, cfg.testsAdded);
+            }
           : null,
       });
     } catch (e) {
@@ -550,7 +562,7 @@ module.exports = {
       authoredFields[key] = Object.assign({}, callerFields[key], { cap: cap.value });
       derived.push({ field: `${key}.cap`, value: cap.value, from: cap.from });
     }
-    if (cfg.testsAdded && mined.code) {
+    if (cfg.testsAdded && mined.code && testsAddedOverflowNote === null) {
       if (authoredFields.code && typeof authoredFields.code === 'object') {
         authoredFields.code = Object.assign({}, authoredFields.code);
         delete authoredFields.code.tests_added;
@@ -613,7 +625,7 @@ module.exports = {
     // call itself can reach — see that function's own header.
     const testsAddedCheck = validateTestsAddedRequired(mergedFieldsToApply);
     if (!testsAddedCheck.ok) {
-      return errorResult(`${testsAddedCheck.rule}: ${testsAddedCheck.reason}`);
+      return errorResult(`${testsAddedCheck.rule}: ${testsAddedCheck.reason}${testsAddedOverflowNote ? ` Here: ${testsAddedOverflowNote}.` : ''}`);
     }
 
     const codeCommitsThisCall =

@@ -352,6 +352,13 @@ const server = http.createServer((req, res) => {
     if (req.method === 'DELETE' && p === '/api/v4/projects/1/repository/branches/to-delete-branch') {
       return send(204, '');
     }
+    // Task #1168: branch_compare takes its changed paths from the trees (empty base, head holding the one compared file).
+    if (req.method === 'GET' && p === '/api/v4/projects/1/repository/merge_base') return send(200, { id: 'base-sha' });
+    if (req.method === 'GET' && p.startsWith('/api/v4/projects/1/repository/commits/')) return send(200, { id: 'head-sha' });
+    if (req.method === 'GET' && p === '/api/v4/projects/1/repository/tree') {
+      const isHead = new URL(req.url, 'http://x').searchParams.get('ref') === 'head-sha';
+      return send(200, isHead ? [{ id: 'blob-f', name: 'f.txt', type: 'blob', path: 'f.txt', mode: '100644' }] : []);
+    }
     if (req.method === 'GET' && p === '/api/v4/projects/1/repository/compare') {
       return send(200, {
         commits: [

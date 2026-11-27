@@ -144,6 +144,14 @@ const server = http.createServer(async (req, res) => {
     if (decodeURIComponent(m[1]) === 'v9.9.9') return send(res, 403, { message: 'Gitlab::Access::AccessDeniedError protected tag' });
     return send(res, 204, '');
   }
+  // Task #1168: branch_compare takes its changed paths from the trees of the merge base and of the target commit: an
+  // empty base and a head holding the one file the compare below lists.
+  if (req.method === 'GET' && p === '/projects/1/repository/merge_base') return send(res, 200, { id: 'base-sha' });
+  if (req.method === 'GET' && p.startsWith('/projects/1/repository/commits/')) return send(res, 200, { id: 'head-sha' });
+  if (req.method === 'GET' && p === '/projects/1/repository/tree') {
+    const isHead = new URL(req.url, 'http://x').searchParams.get('ref') === 'head-sha';
+    return send(res, 200, isHead ? [{ id: 'blob-a', name: 'a', type: 'blob', path: 'a', mode: '100644' }] : []);
+  }
   if (req.method === 'GET' && p === '/projects/1/repository/compare') {
     return send(res, 200, {
       commits: [{ id: 'a1', short_id: 'a1', title: 't', message: 'm', author_name: 'n', authored_date: 'd' }],

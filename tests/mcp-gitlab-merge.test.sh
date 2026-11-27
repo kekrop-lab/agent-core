@@ -236,6 +236,7 @@ const compareDiffsByMr = new Map();
 // head sha change as soon as its diffs were read (a push during the read).
 const shortByMr = new Map();
 const movesHeadMr = new Set();
+const origHeadByMr = new Map(); // iid -> the head sha an MR in movesHeadMr had before its diffs were read
 
 function draftFromTitle(title) {
   return /^draft:|^wip:/i.test(String(title || '').trim());
@@ -410,6 +411,26 @@ const server = http.createServer((req, res) => {
       return json(200, { commits: [], diffs: diffs.slice(0, 1000) });
     }
 
+    // Task #1167: GET .../repository/tree, the recursive trees an over-the-limit MR is read from (keyset pagination,
+    // Link rel="next"). The base tree is empty and the head tree holds every path of the MR's list, so the tree
+    // comparison yields exactly that list.
+    if (pathname === `/api/v4/projects/${PROJECT_ID}/repository/tree` && method === 'GET') {
+      if (urlObj.searchParams.get('pagination') !== 'keyset' || urlObj.searchParams.get('recursive') !== 'true') {
+        return json(500, { message: 'stub: the tree must be walked recursively with keyset pagination' });
+      }
+      const ref = urlObj.searchParams.get('ref');
+      let rows = [];
+      for (const [iid, mr] of mrs.entries()) {
+        if (mr.diff_refs && (mr.diff_refs.head_sha === ref || origHeadByMr.get(iid) === ref)) {
+          rows = (compareDiffsByMr.get(iid) || []).map((d, i) => ({ id: 'blob' + i, name: d.new_path.split('/').pop(), type: 'blob', path: d.new_path, mode: '100644' }));
+        }
+      }
+      const perPage = Number(urlObj.searchParams.get('per_page') || 20);
+      const offset = Number(urlObj.searchParams.get('page_token') || 0);
+      const next = offset + perPage;
+      return json(200, rows.slice(offset, next), next < rows.length ? { Link: '<http://stub/tree?page_token=' + next + '&pagination=keyset>; rel="next"' } : {});
+    }
+
     // Task #1162: GET .../merge_requests/:iid/diffs, paginated via X-Next-Page, never capped.
     const mrDiffsMatch = pathname.match(new RegExp('^' + base + '/(\\d+)/diffs$'));
     if (mrDiffsMatch && method === 'GET') {
@@ -419,7 +440,10 @@ const server = http.createServer((req, res) => {
       const perPage = Number(urlObj.searchParams.get('per_page') || 20);
       const page = Number(urlObj.searchParams.get('page') || 1);
       const last = page * perPage >= all.length;
-      if (movesHeadMr.has(iid) && last) mrs.get(iid).diff_refs.head_sha = 'moved-head-sha';
+      if (movesHeadMr.has(iid) && last && !origHeadByMr.has(iid)) {
+        origHeadByMr.set(iid, mrs.get(iid).diff_refs.head_sha);
+        mrs.get(iid).diff_refs.head_sha = 'moved-head-sha';
+      }
       return json(200, all.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': last ? '' : String(page + 1) });
     }
 
@@ -944,7 +968,15 @@ async function main() {
   // serves only 1 diff) -> refused, rule "not-applicable-diff" — proves
   // the leg refuses on a mismatch even when every actually-returned path
   // would otherwise pass.
-  baseMr(28, { labels: ['review::not-applicable'], changes_count: '2' });
+  // Task #1167: a disagreeing count falls back to the trees, which needs diff_refs.head_sha == the MR sha; the trees
+  // then also hold only the one path, so the count still cannot be confirmed.
+  baseMr(28, {
+    labels: ['review::not-applicable'],
+    changes_count: '2',
+    sha: 'a'.repeat(38) + '28',
+    head_pipeline: { id: 528, status: 'success', sha: 'a'.repeat(38) + '28' },
+    diff_refs: { base_sha: 'base-sha-28', head_sha: 'a'.repeat(38) + '28', start_sha: 'start-sha-28' },
+  });
   compareDiffsByMr.set(28, [{ old_path: 'docs/measurement-baseline.md', new_path: 'docs/measurement-baseline.md' }]);
   const truncatedMismatchRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 28, requireQaPassed: false }));
   assertTrue('truncated-mismatch-refused', truncatedMismatchRes.isError === true, JSON.stringify(truncatedMismatchRes));
@@ -1006,45 +1038,59 @@ async function main() {
   const bigDocs = [];
   for (let i = 0; i < 1200; i += 1) bigDocs.push({ old_path: 'docs/big-' + i + '.md', new_path: 'docs/big-' + i + '.md' });
 
+  // Task #1167: an over-the-limit MR is read from the base/head trees, which needs diff_refs.head_sha == the MR sha
+  // (a distinct head per MR also tells the tree stub whose paths to serve).
+  const bigOverrides = (iid) => {
+    const head = String(iid).padStart(40, 'a');
+    return {
+      labels: ['review::not-applicable'],
+      changes_count: '1000+',
+      sha: head,
+      head_pipeline: { id: 500 + iid, status: 'success', sha: head },
+      diff_refs: { base_sha: 'base-sha-' + iid, head_sha: head, start_sha: 'start-sha-' + iid },
+    };
+  };
+
   // Case 1162-a: all 1200 paths are measurement-only -> merges (the leg no longer refuses an overflow count).
-  baseMr(32, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  baseMr(32, bigOverrides(32));
   compareDiffsByMr.set(32, bigDocs);
   const bigCleanRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 32, requireQaPassed: false }));
   assertTrue('big-mr-clean-ok', bigCleanRes.isError === false, JSON.stringify(bigCleanRes));
   assertTrue('big-mr-clean-merge-called-once', mergeCalledByMr.get(32) === 1, 'merge endpoint call count: ' + mergeCalledByMr.get(32));
 
   // Case 1162-b: a logic path at index 1100 (beyond compare's cap) is found -> refused naming it.
-  baseMr(33, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  baseMr(33, bigOverrides(33));
   const bigLogic = bigDocs.slice();
   bigLogic[1100] = { old_path: 'tooling/beyond-cap.cjs', new_path: 'tooling/beyond-cap.cjs' };
   compareDiffsByMr.set(33, bigLogic);
   const bigLogicRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 33, requireQaPassed: false }));
   assertTrue('big-mr-logic-refused', bigLogicRes.isError === true && /tooling\/beyond-cap\.cjs/.test(bigLogicRes.content[0].text), JSON.stringify(bigLogicRes));
 
-  // Case 1162-c: a short paginated read (fewer entries than the overflow count promises) is still refused.
-  baseMr(34, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  // Case 1162-c (Task #1167): a /diffs read cut short (what the instance serves for an over-the-limit MR) no longer
+  // refuses: the complete list comes from the trees, so the MR is judged over all 1200 paths and merges.
+  baseMr(34, bigOverrides(34));
   compareDiffsByMr.set(34, bigDocs);
   shortByMr.set(34, 300);
   const bigShortRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 34, requireQaPassed: false }));
-  assertTrue('big-mr-short-read-refused', bigShortRes.isError === true && /\(not-applicable-diff\)/.test(bigShortRes.content[0].text), JSON.stringify(bigShortRes));
+  assertTrue('big-mr-short-diffs-read-served-by-trees', bigShortRes.isError === false && mergeCalledByMr.get(34) === 1, JSON.stringify(bigShortRes));
 
   // Case 1162-d: the head moved while the list was read -> refused, rule not-applicable-diff.
-  baseMr(35, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  baseMr(35, bigOverrides(35));
   compareDiffsByMr.set(35, bigDocs);
   movesHeadMr.add(35);
   const bigMovedRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 35, requireQaPassed: false }));
-  assertTrue('big-mr-head-moved-refused', bigMovedRes.isError === true && /\(not-applicable-diff\)/.test(bigMovedRes.content[0].text), JSON.stringify(bigMovedRes));
+  assertTrue('big-mr-head-moved-refused', bigMovedRes.isError === true && /\(not-applicable-diff\)/.test(bigMovedRes.content[0].text) && /head moved/.test(bigMovedRes.content[0].text), JSON.stringify(bigMovedRes));
   // Case 1162-e/f (MCP-CONF-12): "1000+" means MORE than 1000 -- exactly 1000 entries is a read cut at the limit
   // (refused), 1001 is accepted.
-  baseMr(36, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  baseMr(36, bigOverrides(36));
   compareDiffsByMr.set(36, bigDocs.slice(0, 1000));
   const bigExactRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 36, requireQaPassed: false }));
   assertTrue('big-mr-exactly-N-refused', bigExactRes.isError === true && /\(not-applicable-diff\)/.test(bigExactRes.content[0].text), JSON.stringify(bigExactRes));
-  baseMr(37, { labels: ['review::not-applicable'], changes_count: '1000+' });
+  baseMr(37, bigOverrides(37));
   compareDiffsByMr.set(37, bigDocs.slice(0, 1001));
   const bigNPlusOneRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 37, requireQaPassed: false }));
   assertTrue('big-mr-N-plus-1-ok', bigNPlusOneRes.isError === false, JSON.stringify(bigNPlusOneRes));
-  for (const iid of [33, 34, 35, 36]) {
+  for (const iid of [33, 35, 36]) {
     assertTrue('non-mutating-merge-' + iid, (mergeCalledByMr.get(iid) || 0) === 0, 'merge endpoint was called for a refused mrIid=' + iid);
   }
 

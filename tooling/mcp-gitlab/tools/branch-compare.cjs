@@ -6,11 +6,17 @@
  * the raw unified-diff text (`diffs[].diff`), which this tool deliberately
  * drops: mining that text is Out of scope for this Task ("Mining logic —
  * the close procedure keeps its own scripts; this Task exposes raw reads").
+ *
+ * GitLab documents no truncation signal for the compare endpoint and cuts its list on files, lines and bytes, so the
+ * changed-path list ALWAYS comes from the tree diff of the merge base and the target commit (tools/lib/repo-tree.cjs);
+ * the compare supplies the commit list. `filesSource` states that source (Task #1168). A tree that cannot be read
+ * completely is a tool refusal, never a short list.
  */
 
 'use strict';
 
 const ctxLib = require('../context.cjs');
+const { readCompareChangedPaths } = require('./lib/repo-tree.cjs');
 
 module.exports = {
   name: 'branch_compare',
@@ -51,16 +57,16 @@ module.exports = {
             authoredDate: c.authored_date,
           }))
         : [];
-      const diffs = Array.isArray(json.diffs)
-        ? json.diffs.map((d) => ({
-            oldPath: d.old_path,
-            newPath: d.new_path,
-            newFile: !!d.new_file,
-            deletedFile: !!d.deleted_file,
-            renamedFile: !!d.renamed_file,
-          }))
-        : [];
-      return ctxLib.textResult({ from, to, commitCount: commits.length, commits, filesChanged: diffs.length, diffs });
+      const rawDiffs = (await readCompareChangedPaths(client, projectId, from, to)).diffs;
+      const filesSource = 'tree-diff';
+      const diffs = rawDiffs.map((d) => ({
+        oldPath: d.old_path,
+        newPath: d.new_path,
+        newFile: !!d.new_file,
+        deletedFile: !!d.deleted_file,
+        renamedFile: !!d.renamed_file,
+      }));
+      return ctxLib.textResult({ from, to, commitCount: commits.length, commits, filesChanged: diffs.length, filesSource, diffs });
     });
   },
 };

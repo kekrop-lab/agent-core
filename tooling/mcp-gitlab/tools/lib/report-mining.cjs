@@ -141,6 +141,8 @@
 const { classify } = require('../../../mine-severity.cjs');
 const { GitlabRequestError } = require('../../gitlab.cjs');
 const { isGuessedBoundEntry } = require('./report-schema.cjs');
+const { readMrChangedDiffsDetailed } = require('./mr-support.cjs');
+const { readCompareChangedPaths, ChangedPathsError } = require('./repo-tree.cjs');
 
 const STATUS_PREFIX = 'status::';
 const AWAITING_ANSWER = 'awaiting-answer';
@@ -457,6 +459,12 @@ function diffBodyOmitted(d) {
  * never omitted the way `review`/`qa` are when a whole role was never
  * dispatched.
  *
+ * Task #1168 — two optional inputs for a source that served only part of the range: `completePaths` (the tree-diff
+ * entries of the whole range) and `overflowSource` (the endpoint that served the entries in `diffs`). When
+ * `completePaths` holds paths no served entry covers, `files_changed`/`modules` come from it, `loc_*` still count only the
+ * served entries, and `loc_unmeasured_reason` names how many paths had no diff served; when every path is served nothing is
+ * flagged, however many entries there are.
+ *
  * `loc_unmeasured_reason` (Task #524) — `null` when every diff entry's body
  * was actually readable (the ordinary case, and the ONLY case before this
  * Task). Non-null names every path whose entry came back
@@ -482,6 +490,15 @@ function diffBodyOmitted(d) {
 function mineCode(compareJson) {
   const commits = Array.isArray(compareJson && compareJson.commits) ? compareJson.commits : [];
   const diffs = Array.isArray(compareJson && compareJson.diffs) ? compareJson.diffs : [];
+  // Task #1168: `completePaths` (tree-diff entries, no bodies) is the complete changed-path set when the caller has one,
+  // `diffs` then being only the entries GitLab served with a body; `overflowSource` names the endpoint that served them.
+  // Only when completePaths holds paths no served entry covers is the served list short: files_changed/modules then come
+  // from completePaths and a reason is written. When every path is served, the served list is the truth (a rename is one
+  // entry there, two in the tree diff) and nothing is flagged.
+  const completePaths = Array.isArray(compareJson && compareJson.completePaths) ? compareJson.completePaths : null;
+  const overflowSource = (compareJson && compareJson.overflowSource) || null;
+  const unserved = completePaths ? unservedPaths(completePaths, diffs) : [];
+  const pathEntries = unserved.length > 0 ? completePaths : diffs;
 
   let locAdded = 0;
   let locRemoved = 0;
@@ -495,26 +512,53 @@ function mineCode(compareJson) {
       locAdded += stats.added;
       locRemoved += stats.removed;
     }
+  }
+  for (const d of pathEntries) {
     for (const p of [d && d.new_path, d && d.old_path]) {
       if (typeof p === 'string' && p.includes('/')) modules.add(p.split('/')[0]);
     }
   }
 
+  const reasons = [];
+  if (unserved.length > 0) {
+    reasons.push(
+      `the diff overflowed GitLab's limits: ${overflowSource || 'the diff endpoint'} served ${diffs.length} entr${
+        diffs.length === 1 ? 'y' : 'ies'
+      } of ${completePaths.length} changed paths, so ${unserved.length} path${unserved.length === 1 ? ' had' : 's had'} no diff served. ` +
+        'loc_added/loc_removed count only the served entries and undercount the real change by an unknown amount; ' +
+        'files_changed/modules come from the complete tree comparison and are unaffected.',
+    );
+  }
+  if (omittedPaths.length > 0) {
+    reasons.push(
+      `GitLab's own GET /repository/compare marked ${omittedPaths.length} diff entr${
+        omittedPaths.length === 1 ? 'y' : 'ies'
+      } collapsed/too_large (empty diff body sent, real content omitted server-side — never a genuinely ` +
+        `empty change): ${omittedPaths.join(', ')}. loc_added/loc_removed exclude these files entirely and ` +
+        'undercount the real change by an unknown amount; commits/files_changed/modules are unaffected.',
+    );
+  }
+
   return {
     commits: commits.length,
-    files_changed: diffs.length,
+    files_changed: pathEntries.length,
     loc_added: locAdded,
     loc_removed: locRemoved,
     modules: Array.from(modules).sort(),
-    loc_unmeasured_reason:
-      omittedPaths.length === 0
-        ? null
-        : `GitLab's own GET /repository/compare marked ${omittedPaths.length} diff entr${
-            omittedPaths.length === 1 ? 'y' : 'ies'
-          } collapsed/too_large (empty diff body sent, real content omitted server-side — never a genuinely ` +
-          `empty change): ${omittedPaths.join(', ')}. loc_added/loc_removed exclude these files entirely and ` +
-          'undercount the real change by an unknown amount; commits/files_changed/modules are unaffected.',
+    loc_unmeasured_reason: reasons.length === 0 ? null : reasons.join(' '),
   };
+}
+
+/**
+ * The entries of `completePaths` (tree-diff entries) none of whose paths appears in a served diff entry (old or new
+ * path), i.e. the changed paths GitLab sent no diff for. Task #1168.
+ */
+function unservedPaths(completePaths, servedDiffs) {
+  const served = new Set();
+  for (const d of servedDiffs) {
+    for (const p of [d && d.new_path, d && d.old_path]) if (typeof p === 'string' && p !== '') served.add(p);
+  }
+  return completePaths.filter((d) => !served.has(d && d.new_path) && !served.has(d && d.old_path));
 }
 
 // ---------------------------------------------------------------------------
@@ -635,12 +679,18 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   // while `/merge_requests/9/diffs` returned its full ~23KB body,
   // `collapsed: false`. Both endpoints are fed to the SAME, unchanged
   // `mineCode` pure function (`mineCode({ commits, diffs })`) either way —
-  // it will simply never see a collapsed entry from this source, so
-  // `loc_unmeasured_reason` stays `null` for an MR-backed report unless
-  // GitLab genuinely omits something these two endpoints also fail to
-  // carry. This also drops the `diff_refs`/`base_sha`/`head_sha` read
-  // entirely for the MR path: the MR-scoped endpoints need only the MR's
-  // own iid, nothing from the merge request resource itself.
+  // it will simply never see a collapsed entry from this source.
+  //
+  // Task #1168: the MR path does read the merge request resource again, because
+  // its `changes_count` ("N+" over the instance diff limits) is the one
+  // server-side signal that `/diffs` is truncated. `readMrChangedDiffsDetailed`
+  // (mr-support.cjs) reads `/diffs` and, on overflow, the complete changed
+  // paths from the base/head trees; `mineCode` then counts `loc_*` over the
+  // served entries only and `loc_unmeasured_reason` is non-null whenever tree
+  // paths had no diff served. The mr-less compare path has no such signal
+  // (GitLab truncates `/repository/compare` on files, lines and bytes without
+  // a flag), so its changed paths ALWAYS come from the tree diff of the merge
+  // base and the branch head, and the same rule applies.
   //
   // A Task with no MR at all (`mr: null` — the outcome-without-diff case,
   // a Task that ships a decision instead of a diff)
@@ -649,7 +699,8 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   // own default branch — `code.commits` is still mined as a real 0 rather
   // than left null, and GitLab's collapse behaviour there is a genuine,
   // currently unavoidable limit for that one path still, honestly named via
-  // `loc_unmeasured_reason` when it fires.
+  // `loc_unmeasured_reason` when it fires (collapsed entries, or tree paths the
+  // compare did not serve).
   //
   // Either path: a 404 is ALWAYS a genuine "the diff could not be read"
   // fact, never "there is no diff" — refused and named, a plain, specific
@@ -672,10 +723,14 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
   if (!branch && deriveTestsAdded) code.tests_added = deriveTestsAdded([]);
   if (branch) {
     if (mrIid) {
-      let diffs;
+      let read;
       let commits;
       try {
-        diffs = await restPaginated(client, `/projects/${projectId}/merge_requests/${mrIid}/diffs`);
+        // Task #1168: the MR's own changes_count decides whether /diffs is complete; over the instance diff limits the
+        // reader returns the complete path set from the trees next to the truncated served entries (no second copy of
+        // the detection or the walk).
+        const mrRes = await client.rest({ method: 'GET', path: `/projects/${projectId}/merge_requests/${mrIid}` });
+        read = await readMrChangedDiffsDetailed({ client, projectId, mr: mrRes.json || {}, mrIid });
         commits = await restPaginated(client, `/projects/${projectId}/merge_requests/${mrIid}/commits`);
       } catch (e) {
         // Only a 404 (the MR genuinely could not be found) is "the diff is
@@ -687,10 +742,21 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
               '(404, not found) — refused rather than recorded as a zero diff',
           );
         }
+        // The reader's ChangedPathsError means the changed-file list could not be confirmed complete: refused and named,
+        // never mined as a smaller number. Token, verification and context errors propagate unchanged.
+        if (e instanceof ChangedPathsError) {
+          throw new Error(`code-diff-unreadable: the changed files of MR !${mrIid} for Task #${taskIid} could not be read completely: ${e.message}`);
+        }
         throw e;
       }
-      code = mineCode({ commits, diffs });
-      if (deriveTestsAdded) code.tests_added = deriveTestsAdded(diffs);
+      const completePaths = read.fromTrees === true ? read.diffs : null;
+      code = mineCode({ commits, diffs: read.served, completePaths, overflowSource: `GET /merge_requests/${mrIid}/diffs` });
+      if (deriveTestsAdded) {
+        const unserved = completePaths ? unservedPaths(completePaths, read.served).length : 0;
+        const tests = deriveTestsAdded(read.served, { incomplete: unserved > 0, servedCount: read.served.length, totalCount: completePaths ? completePaths.length : read.served.length });
+        // undefined = the rule cannot be derived over an incomplete diff; the caller supplies the number.
+        if (tests !== undefined) code.tests_added = tests;
+      }
     } else {
       const projectRes = await client.rest({ method: 'GET', path: `/projects/${projectId}` });
       const fromRef = projectRes.json && projectRes.json.default_branch;
@@ -701,8 +767,16 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
             path: `/projects/${projectId}/repository/compare`,
             query: { from: fromRef, to: branch },
           });
-          code = mineCode(cmpRes.json);
-          if (deriveTestsAdded) code.tests_added = deriveTestsAdded((cmpRes.json && cmpRes.json.diffs) || []);
+          const cmpDiffs = (cmpRes.json && cmpRes.json.diffs) || [];
+          // Task #1168: compare has no truncation signal, so the complete paths always come from the trees; the compare
+          // supplies the commits and the entries that carry a body.
+          const complete = (await readCompareChangedPaths(client, projectId, fromRef, branch)).diffs;
+          code = mineCode({ commits: cmpRes.json && cmpRes.json.commits, diffs: cmpDiffs, completePaths: complete, overflowSource: 'GET /repository/compare' });
+          if (deriveTestsAdded) {
+            const unserved = unservedPaths(complete, cmpDiffs).length;
+            const tests = deriveTestsAdded(cmpDiffs, { incomplete: unserved > 0, servedCount: cmpDiffs.length, totalCount: complete.length });
+            if (tests !== undefined) code.tests_added = tests;
+          }
         } catch (e) {
           // Same 404-only distinction as the MR path above.
           if (e instanceof GitlabRequestError && e.statusCode === 404) {
@@ -710,6 +784,9 @@ async function mineReportFields(client, restPaginated, projectId, opts) {
               `code-diff-unreadable: GET /repository/compare?from=${fromRef}&to=${branch} for Task #${taskIid} ` +
                 'failed (404, not found) — refused rather than recorded as a zero diff',
             );
+          }
+          if (e instanceof ChangedPathsError) {
+            throw new Error(`code-diff-unreadable: the changed files of ${fromRef}..${branch} for Task #${taskIid} could not be read completely: ${e.message}`);
           }
           throw e;
         }

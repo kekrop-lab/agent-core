@@ -163,3 +163,4 @@ sh tests/ci-tool-images.test.sh
 sh tests/check-image-tags.test.sh
 sh tests/container-image-presence.test.sh
 bash tests/layer-checks.test.sh
+bash tests/sync-command-identity.test.sh

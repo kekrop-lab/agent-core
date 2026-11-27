@@ -1291,6 +1291,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { execFileSync } = require('child_process');
 
 // ---------------------------------------------------------------------------
 // Assertion functions — pure, JSON in, array of violation strings out.
@@ -2928,6 +2929,58 @@ function violationsForRestMrDiffsPage(evidence) {
       if (typeof d[key] !== 'boolean') out.push(`rest-mr-diffs: entry ${idx} .${key} missing/not a boolean (marks an added/deleted/renamed path)`);
     }
   });
+  return out;
+}
+
+/** Self-test helper: rows `[path, id, mode]` -> Map path -> {id, mode}. */
+function treeMap(rows) {
+  return new Map(rows.map(([p, id, mode]) => [p, { id, mode }]));
+}
+
+/**
+ * Pure: the proof that the recursive repository tree walk (Task #1167) that tools/lib/mr-support.cjs's
+ * `readMrChangedDiffs` overflow path stands on is complete AND carries the values the reader compares. `evidence` is
+ * `{sha, apiFiles, localFiles}`: two Maps path -> {id, mode}, `apiFiles` from the SAME walk the reader uses
+ * (walkRecursiveTreeFiles, directories dropped), `localFiles` parsed from `git ls-tree -r --full-tree -z <sha>` of the
+ * job's own checkout. This repository's tree spans many pages, so equal counts prove the paginated walk is not capped or
+ * running on an ignored pagination mode; and since the reader marks a path changed only when its blob id or mode differs,
+ * every path must also carry the identical id and mode on both sides (an id/mode that did not track content would keep
+ * the counts equal and silently hide every modified-in-place file). Any difference is a violation.
+ */
+function violationsForRestRepositoryTree(evidence) {
+  const out = [];
+  const { sha, apiFiles, localFiles } = evidence || {};
+  if (!isNonEmptyString(sha)) out.push('rest-repository-tree: no commit sha to read the tree of');
+  if (!(apiFiles instanceof Map) || !(localFiles instanceof Map)) {
+    out.push('rest-repository-tree: apiFiles/localFiles must both be Maps of path -> {id, mode}');
+    return out;
+  }
+  for (const [key, m] of [['apiFiles', apiFiles], ['localFiles', localFiles]]) {
+    if (m.size === 0) out.push(`rest-repository-tree: ${key} is empty — an empty tree proves nothing`);
+  }
+  if (out.length > 0) return out;
+  if (apiFiles.size !== localFiles.size) {
+    out.push(
+      `rest-repository-tree: the paginated recursive tree walk returned ${apiFiles.size} file entries for ${sha} but ` +
+        `git ls-tree -r --full-tree lists ${localFiles.size} — the walk is incomplete (capped, or its pagination mode is not honoured)`,
+    );
+  }
+  const mismatches = [];
+  for (const [p, l] of localFiles) {
+    const a = apiFiles.get(p);
+    if (a === undefined) mismatches.push(`${p} (only in git ls-tree)`);
+    else if (a.id !== l.id) mismatches.push(`${p} (id API ${a.id} vs git ${l.id})`);
+    else if (a.mode !== l.mode) mismatches.push(`${p} (mode API ${a.mode} vs git ${l.mode})`);
+  }
+  for (const p of apiFiles.keys()) {
+    if (!localFiles.has(p)) mismatches.push(`${p} (only in the API walk)`);
+  }
+  if (mismatches.length > 0) {
+    out.push(
+      `rest-repository-tree: ${mismatches.length} path(s) differ between the API tree and git ls-tree in id/mode/presence — the reader ` +
+        `compares exactly these fields, so a changed file could go unseen; first: ${mismatches.slice(0, 5).join('; ')}`,
+    );
+  }
   return out;
 }
 
@@ -4730,6 +4783,59 @@ const SELF_TEST_CASES = [
     expectClean: false,
     mustMention: 'X-Next-Page',
   },
+  {
+    // Task #1167: complete and value-identical: same paths, same ids, same modes.
+    name: 'restRepositoryTree-good-identical-trees',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([['a.md', '1', '100644'], ['b.sh', '2', '100755'], ['sub', '3', '160000']]), localFiles: treeMap([['a.md', '1', '100644'], ['b.sh', '2', '100755'], ['sub', '3', '160000']]) },
+    expectClean: true,
+  },
+  {
+    // Mutation: a walk capped at a page limit returns fewer entries than git lists.
+    name: 'restRepositoryTree-bad-capped-walk',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([['a.md', '1', '100644']]), localFiles: treeMap([['a.md', '1', '100644'], ['b.md', '2', '100644']]) },
+    expectClean: false,
+    mustMention: 'incomplete',
+  },
+  {
+    // Equal counts, one id differing: the count check alone would pass this.
+    name: 'restRepositoryTree-bad-equal-counts-one-id-differs',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([['a.md', '1', '100644'], ['b.md', '9', '100644']]), localFiles: treeMap([['a.md', '1', '100644'], ['b.md', '2', '100644']]) },
+    expectClean: false,
+    mustMention: 'b.md (id API 9 vs git 2)',
+  },
+  {
+    // Equal counts, one mode differing.
+    name: 'restRepositoryTree-bad-equal-counts-one-mode-differs',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([['a.md', '1', '100644'], ['b.sh', '2', '100644']]), localFiles: treeMap([['a.md', '1', '100644'], ['b.sh', '2', '100755']]) },
+    expectClean: false,
+    mustMention: 'b.sh (mode API 100644 vs git 100755)',
+  },
+  {
+    // Equal counts, a different path on each side.
+    name: 'restRepositoryTree-bad-equal-counts-different-path',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([['a.md', '1', '100644'], ['x.md', '2', '100644']]), localFiles: treeMap([['a.md', '1', '100644'], ['y.md', '2', '100644']]) },
+    expectClean: false,
+    mustMention: 'only in git ls-tree',
+  },
+  {
+    name: 'restRepositoryTree-bad-empty-tree-proves-nothing',
+    fn: violationsForRestRepositoryTree,
+    input: { sha: 'a'.repeat(40), apiFiles: treeMap([]), localFiles: treeMap([]) },
+    expectClean: false,
+    mustMention: 'empty',
+  },
+  {
+    name: 'restRepositoryTree-bad-no-sha',
+    fn: violationsForRestRepositoryTree,
+    input: { apiFiles: treeMap([['a.md', '1', '100644']]), localFiles: treeMap([['a.md', '1', '100644']]) },
+    expectClean: false,
+    mustMention: 'no commit sha',
+  },
   // subagent-usage (Task #539) — a real, well-shaped assistant-message
   // usage object (mirroring tests/fixtures/mine-dispatch-tokens' own
   // fixture shape) vs. the #539 harness-update regression: a field renamed
@@ -5609,6 +5715,46 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       },
     },
     {
+      // Task #1167 — the recursive repository tree walk behind readMrChangedDiffs's overflow path (an MR over the
+      // instance diff limits, whose /diffs list is truncated). Runs the SAME walkRecursiveTreeFiles the reader runs, over
+      // a client adapter onto this script's own HTTP plumbing, never a reimplementation of the walk, and compares the
+      // entry count with `git ls-tree -r --full-tree <sha>` of the job's own checkout (blobs and submodule entries, the
+      // basis the walk keeps; directories are dropped on both sides). This repository's tree spans many pages, so equality
+      // proves the walk is complete: not capped, and keyset pagination actually honoured. Never SKIPs: a missing git or
+      // an unreadable sha is a FAIL.
+      name: 'rest-repository-tree',
+      standsFor:
+        'the GET .../repository/tree?recursive=true&pagination=keyset stubs of tests/mcp-gitlab-mr-changed-trees.test.sh, ' +
+        'tests/mcp-gitlab-doc-first-gate.test.sh and tests/mcp-gitlab-merge.test.sh (each serves rows in pages with a ' +
+        'Link rel="next" page_token header); the live walk of this pipeline\'s own commit must return exactly as many ' +
+        'file entries as git ls-tree -r --full-tree lists, which a capped or non-keyset walk cannot.',
+      run: async (host, token, project) => {
+        const { walkRecursiveTreeFiles } = require(path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'tools', 'lib', 'repo-tree.cjs'));
+        const sha = (process.env.CI_COMMIT_SHA || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })).trim();
+        const client = {
+          async rest(req) {
+            const qs = new URLSearchParams(Object.entries(req.query || {}).map(([k, v]) => [k, String(v)])).toString();
+            const page = await restGetPage(host, token, `${req.path}${qs ? '?' + qs : ''}`);
+            return { json: page.body, headers: page.headers };
+          },
+        };
+        const files = await walkRecursiveTreeFiles(client, encodeURIComponent(project), sha);
+        // -z: NUL-terminated records, so a path containing a newline cannot skew the count.
+        const listing = execFileSync('git', ['ls-tree', '-r', '--full-tree', '-z', sha], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+        // Each record is `<mode> SP <type> SP <sha> TAB <path>`; -r already omits tree entries.
+        const localFiles = new Map();
+        for (const rec of listing.split('\0')) {
+          if (rec === '') continue;
+          const m = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(rec);
+          if (!m) throw new Error(`rest-repository-tree: cannot parse a git ls-tree record: ${JSON.stringify(rec)}`);
+          localFiles.set(m[4], { id: m[3], mode: m[1] });
+        }
+        process.stdout.write(`  rest-repository-tree: API walk returned ${files.size} file entries, git ls-tree -r --full-tree ${sha} lists ${localFiles.size}\n`);
+        const evidence = { sha, apiFiles: files, localFiles };
+        return { evidence, violations: violationsForRestRepositoryTree(evidence) };
+      },
+    },
+    {
       // TASK #403 — see this file's own header, "TASK #403", for the
       // incident and why this reaches past the tests/mcp-gitlab-*.test.sh
       // coverage set entirely: milestone-reconcile.sh and
@@ -5731,7 +5877,11 @@ const NOT_COVERED = [
       'evaluateNotApplicableDiffLeg(), which mr-merge.cjs and mr-merge-checks.cjs both delegate to) and the ' +
       'doc-first gate do NOT read this endpoint (Task #1162: it is capped at 1000 entries): both read the MR\'s ' +
       'changed paths through tools/lib/mr-support.cjs\'s readMrChangedDiffs from GET .../merge_requests/:iid/diffs, ' +
-      'whose shape and X-Next-Page header are live-checked by the rest-mr-diffs contract point; their truncation ' +
+      'whose shape and X-Next-Page header are live-checked by the rest-mr-diffs contract point; that endpoint alone is ' +
+      'NOT the complete source for an MR over the instance diff limits (Task #1167: it serves a truncated list, ' +
+      'changes_count "N+"), so the reader then compares the recursive repository trees of diff_refs.base_sha and ' +
+      'head_sha, whose paginated walk is live-checked, count against git ls-tree, by the rest-repository-tree ' +
+      'contract point; the truncation ' +
       'cross-check against mr.changes_count is live-checked as a field on the rest-merge-request contract point. ' +
       'TASK #477 ALSO makes this endpoint\'s 404 STATUS CODE — for a deleted/nonexistent branch — load-bearing ' +
       'for the first time (report-mining.cjs\'s own header: a 404 there now mines code as a real zero rather ' +
@@ -6151,6 +6301,7 @@ module.exports = {
   violationsForRestWhoami,
   violationsForRestNote,
   violationsForRestPaginationPage,
+  violationsForRestRepositoryTree,
   violationsForSubagentUsage,
   findLocalSubagentUsageSample,
   extractBacktickConst,

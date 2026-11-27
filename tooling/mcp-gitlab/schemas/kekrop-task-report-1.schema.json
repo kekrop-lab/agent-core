@@ -294,7 +294,7 @@
         "tests_added": { "type": "integer", "minimum": 0 },
         "loc_unmeasured_reason": {
           "type": ["string", "null"],
-          "description": "Additive, optional (#524) — absent-as-null on every report predating this field, no schema version bump. Non-null names every diff path GitLab's own GET /repository/compare marked collapsed/too_large (empty diff body, real content omitted server-side) rather than a genuinely empty change — loc_added/loc_removed then EXCLUDE those files and undercount the real change by an unknown amount, never a guessed real number. tools/lib/report-mining.cjs's own mineCode is this field's only writer."
+          "description": "Additive, optional (#524) — absent-as-null on every report predating this field, no schema version bump. Non-null names every diff path GitLab's own GET /repository/compare marked collapsed/too_large (empty diff body, real content omitted server-side) rather than a genuinely empty change — loc_added/loc_removed then EXCLUDE those files and undercount the real change by an unknown amount, never a guessed real number. It is also non-null when the MR's or compare range's diff overflowed GitLab's limits (#1168): it then names how many changed paths had no diff served, loc_added/loc_removed count only the served entries, and files_changed/modules come from the complete tree comparison. tools/lib/report-mining.cjs's own mineCode is this field's only writer."
         }
       },
       "additionalProperties": false

@@ -106,6 +106,11 @@ const server = http.createServer((req, res) => {
       send(200, /commits$/.test(pathname) ? [{ id: 'c1' }] : [], { 'X-Next-Page': '' });
       return;
     }
+    // Task #1168: mining reads the MR resource (changes_count must equal the one diff served below).
+    if (/\/merge_requests\/\d+$/.test(pathname) && req.method === 'GET') {
+      send(200, { sha: 'head', changes_count: '1', diff_refs: { base_sha: 'base', head_sha: 'head' } });
+      return;
+    }
     if (/\/merge_requests\/\d+\/diffs$/.test(pathname) && req.method === 'GET') {
       send(200, [{ old_path: 'a', new_path: 'a', diff: '@@ -1 +1 @@\n-x\n+y\n' }], { 'X-Next-Page': '' });
       return;

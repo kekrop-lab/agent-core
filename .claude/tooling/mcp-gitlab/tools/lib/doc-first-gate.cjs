@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -90,6 +90,7 @@ const ctxLib = require('../../context.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 const policy = require('../../policy.cjs');
 // Pure (no require of its own): the one parser of the Task's Facts field, shared with the admission check.
+const { readMrChangedDiffs } = require('./mr-support.cjs');
 const { parseFacts } = require('./facts-field.cjs');
 
 const DOCS_FACTS_CONFIG_PATH = '.claude/docs-facts.json';
@@ -331,21 +332,17 @@ function pathsOfDiff(diffs) {
   return [...out];
 }
 
-/** Reads the MR diff's changed paths (base..head), refusing a list that cannot be confirmed complete (the same defense the not-applicable-diff leg applies). */
+/**
+ * Reads the MR diff's changed paths (base..head) from the complete paginated MR diffs, refusing a list that cannot be
+ * confirmed complete (Task #1162: no longer capped at repository/compare's 1000 entries; the not-applicable-diff leg
+ * uses the same read).
+ */
 async function readMrDiffPaths({ client, projectId, mr, mrIid }) {
-  const refs = mr.diff_refs || {};
-  const res = await client.rest({
-    method: 'GET',
-    path: ctxLib.projectPath(projectId, '/repository/compare'),
-    query: { from: refs.base_sha, to: refs.head_sha },
-  });
-  const diffs = Array.isArray(res.json && res.json.diffs) ? res.json.diffs : [];
-  const raw = mr.changes_count;
-  if (typeof raw !== 'string' || raw === '' || /\+\s*$/.test(raw.trim()) || Number(raw) !== diffs.length) {
-    throw new Error(
-      `MR !${mrIid}: repository/compare returned ${diffs.length} changed file(s) but the MR's own changes_count is ` +
-        `${JSON.stringify(raw)} — the file list cannot be confirmed complete, so the doc-first checks refuse rather than trust it`,
-    );
+  let diffs;
+  try {
+    diffs = await readMrChangedDiffs({ client, projectId, mr, mrIid });
+  } catch (err) {
+    throw new Error(`MR !${mrIid}: ${err.message} — so the doc-first checks refuse rather than trust it`);
   }
   return pathsOfDiff(diffs);
 }

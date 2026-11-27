@@ -518,22 +518,30 @@ async function runOrchestratorCases() {
   // never a branch-name or diff_refs-based /repository/compare call, so it
   // never even asks GitLab to compare the deleted branch and never sees a
   // 404 at all.
+  // Task #1168: mining reads the MR resource (changes_count) and, through the shared reader, /diffs by client.rest; only
+  // /commits still goes through the injected restPaginated.
+  const case1Diffs = [
+    {
+      old_path: 'tooling/x.cjs',
+      new_path: 'tooling/x.cjs',
+      diff: '--- a/tooling/x.cjs\n+++ b/tooling/x.cjs\n@@ -1,1 +1,2 @@\n-old\n+new one\n+new two\n',
+    },
+  ];
   const deletedBranchIssueClient = {
     async rest({ method, path: reqPath }) {
       if (method === 'GET' && reqPath === '/projects/1/issues/1') {
         return { json: { state: 'opened', closed_at: null } };
       }
+      if (method === 'GET' && reqPath === '/projects/1/merge_requests/10') {
+        return { json: { sha: 'h', changes_count: '1', diff_refs: { base_sha: 'b', head_sha: 'h' } } };
+      }
+      if (method === 'GET' && reqPath === '/projects/1/merge_requests/10/diffs') {
+        return { json: case1Diffs, headers: { 'x-next-page': '' } };
+      }
       throw new Error('deletedBranchIssueClient: no handler for ' + method + ' ' + reqPath);
     },
   };
   const case1 = loggedRestPaginated({
-    '/projects/1/merge_requests/10/diffs': [
-      {
-        old_path: 'tooling/x.cjs',
-        new_path: 'tooling/x.cjs',
-        diff: '--- a/tooling/x.cjs\n+++ b/tooling/x.cjs\n@@ -1,1 +1,2 @@\n-old\n+new one\n+new two\n',
-      },
-    ],
     '/projects/1/merge_requests/10/commits': [{ id: 'c1' }, { id: 'c2' }],
   });
   const resultDeletedBranch = await rm.mineReportFields(deletedBranchIssueClient, case1.restPaginated, 1, {
@@ -560,11 +568,16 @@ async function runOrchestratorCases() {
       if (method === 'GET' && reqPath === '/projects/1/issues/1') {
         return { json: { state: 'opened', closed_at: null } };
       }
+      if (method === 'GET' && reqPath === '/projects/1/merge_requests/11') {
+        return { json: { sha: 'h', changes_count: '0', diff_refs: { base_sha: 'b', head_sha: 'h' } } };
+      }
+      if (method === 'GET' && reqPath === '/projects/1/merge_requests/11/diffs') {
+        return { json: [], headers: { 'x-next-page': '' } };
+      }
       throw new Error('noDiffIssueClient: no handler for ' + method + ' ' + reqPath);
     },
   };
   const case2 = loggedRestPaginated({
-    '/projects/1/merge_requests/11/diffs': [],
     '/projects/1/merge_requests/11/commits': [],
   });
   const resultNoDiff = await rm.mineReportFields(noDiffIssueClient, case2.restPaginated, 1, {
@@ -593,14 +606,13 @@ async function runOrchestratorCases() {
       if (method === 'GET' && reqPath === '/projects/1/issues/1') {
         return { json: { state: 'opened', closed_at: null } };
       }
+      if (method === 'GET' && reqPath === '/projects/1/merge_requests/12') {
+        throw new GitlabRequestError('GitLab REST GET /projects/1/merge_requests/12 failed: HTTP 404', { statusCode: 404 });
+      }
       throw new Error('unreadableIssueClient: no handler for ' + method + ' ' + reqPath);
     },
   };
-  const case3 = loggedRestPaginated({
-    '/projects/1/merge_requests/12/diffs': () => {
-      throw new GitlabRequestError('GitLab REST GET /projects/1/merge_requests/12/diffs failed: HTTP 404', { statusCode: 404 });
-    },
-  });
+  const case3 = loggedRestPaginated({});
   let unreadableMessage = null;
   try {
     await rm.mineReportFields(unreadableIssueClient, case3.restPaginated, 1, {
@@ -698,6 +710,10 @@ async function runOrchestratorCases() {
       if (method === 'GET' && reqPath === '/projects/1/repository/compare') {
         return { json: { commits: [], diffs: [] } };
       }
+      // Task #1168: the mr-less path reads the changed paths from the trees (an empty range here).
+      if (method === 'GET' && reqPath.startsWith('/projects/1/repository/merge_base')) return { json: { id: 'b' } };
+      if (method === 'GET' && reqPath.startsWith('/projects/1/repository/commits/')) return { json: { id: 'h' } };
+      if (method === 'GET' && reqPath === '/projects/1/repository/tree') return { json: [], headers: {} };
       throw new Error('closedItemClient: no handler for ' + method + ' ' + reqPath);
     },
   };
@@ -729,6 +745,9 @@ async function runOrchestratorCases() {
       if (method === 'GET' && reqPath === '/projects/1/repository/compare') {
         return { json: { commits: [], diffs: [] } };
       }
+      if (method === 'GET' && reqPath.startsWith('/projects/1/repository/merge_base')) return { json: { id: 'b' } };
+      if (method === 'GET' && reqPath.startsWith('/projects/1/repository/commits/')) return { json: { id: 'h' } };
+      if (method === 'GET' && reqPath === '/projects/1/repository/tree') return { json: [], headers: {} };
       throw new Error('openItemClient: no handler for ' + method + ' ' + reqPath);
     },
   };

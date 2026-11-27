@@ -100,3 +100,10 @@ It handles all three exit paths (new MR, already-open MR, "already up to date", 
 
 `scripts/publish-release.sh` renders `install.sh` from `scripts/install.sh.in` while publishing a release, baking in the tag and clone URL, and attaches it to the GitLab Release as a permanent-link asset (`.../-/releases/<tag>/downloads/install.sh`).
 It preflights the prerequisites, clones the repository at the baked-in tag into a private temporary directory, runs that clone's `bootstrap.sh` with `--target` (plus `--layers` and `--source-url` when given, or on an existing consumer the `--source-url` read from its manifest), deletes the clone, appends the missing lines of `/.claude/secrets/`, `/.claude/agent_config.md` and `temp_md/` to the target's `.gitignore`, and prints the remaining manual steps. Updating a vendored consumer stays the sync button, `/sync-instructions` or a newer `install.sh`.
+
+### VEN-SYNC-18 — The sync-instructions command takes the sync commit identity from the inline GIT_AUTHOR pair, else git config
+- **kind:** req
+- **depends:** VEN-SYNC-13, VEN-SYNC-14
+
+Step 2 of `/sync-instructions` resolves one identity, exported as `GITLAB_USER_NAME` and `GITLAB_USER_EMAIL` for `sync-instructions.sh` (which attributes author and committer to it, VEN-SYNC-13), in this order: the exported `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` when both are set and non-empty; otherwise `git config user.name` and `user.email`, so a consumer with no inline identity keeps working; when neither source yields both values the command exits `1` with an error naming both sources.
+A half inline pair (exactly one of `GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` set and non-empty) exits `1` with an error naming the missing variable; the half is never mixed with `git config`. When `GIT_COMMITTER_NAME` or `GIT_COMMITTER_EMAIL` is exported and differs from the resolved author pair, the command exits `1` with an error naming both pairs, because the committer would otherwise be dropped; an equal or unset committer pair proceeds. The command never writes git config.

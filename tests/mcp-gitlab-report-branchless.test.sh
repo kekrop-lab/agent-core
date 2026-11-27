@@ -156,6 +156,7 @@ let notesByTask = {};
 let nextId = 1;
 let networkyEndpointHits = 0;
 let pipelinesByBranch = {};
+let lastCompareAnswer = null; // Task #1168: the last GET /repository/compare answer, mirrored by the tree stub
 let compareOverrideByKey = {}; // `${from}|${to}` -> {commits, diffs} -- mr-less `code` fallback only (Task #526)
 let mrResourceByIid = {};
 let mrDiffsByMr = {}; // mr iid -> diffs[] entries (Task #526, the MR-backed `code` path's own endpoint)
@@ -227,17 +228,44 @@ const server = http.createServer((req, res) => {
       send(200, pipelinesByBranch[ref] || [], { 'X-Next-Page': '' });
       return;
     }
+    // Task #1168: the mr-less path reads the changed paths from the trees of the merge base and the branch head. The base
+    // is empty and the head holds exactly the paths of the last compare answer, so every changed path was served.
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/merge_base' && req.method === 'GET') {
+      send(200, { id: 'stub-base-sha' });
+      return;
+    }
+    if (pathname.startsWith('/api/v4/projects/' + PROJECT_ID + '/repository/commits/') && req.method === 'GET') {
+      send(200, { id: 'stub-head-sha' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/tree' && req.method === 'GET') {
+      const rows = url.searchParams.get('ref') === 'stub-head-sha'
+        ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
+        : [];
+      send(200, rows);
+      return;
+    }
     if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
       networkyEndpointHits += 1;
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
-      send(200, compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] });
+      lastCompareAnswer = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
+      send(200, lastCompareAnswer);
       return;
     }
     const mrResourceMatch = pathname.match(new RegExp('^/api/v4/projects/' + PROJECT_ID + '/merge_requests/(\\d+)$'));
     if (mrResourceMatch && req.method === 'GET') {
       networkyEndpointHits += 1;
-      send(200, mrResourceByIid[mrResourceMatch[1]] || { diff_refs: { base_sha: DEFAULT_BRANCH, head_sha: 'generic-head-sha' } });
+      // Task #1168: mining reads the MR resource again (changes_count decides whether /diffs is complete), so the default
+      // carries a sha and a plain changes_count equal to the diffs this stub serves for that MR.
+      send(
+        200,
+        mrResourceByIid[mrResourceMatch[1]] || {
+          sha: 'generic-head-sha',
+          changes_count: String((mrDiffsByMr[mrResourceMatch[1]] || []).length),
+          diff_refs: { base_sha: DEFAULT_BRANCH, head_sha: 'generic-head-sha' },
+        },
+      );
       return;
     }
     // Task #526: the MR-backed `code` path's own two endpoints, replacing

@@ -290,7 +290,8 @@ const server = http.createServer((req, res) => {
           title: 'commit ' + c.sha.slice(0, 8),
           message: 'commit ' + c.sha.slice(0, 8),
           author_email: c.email || CODER,
-          parent_ids: c.merge ? ['p1', 'p2'] : ['p1'],
+          // Task #1167: a chain, so the first parent of a commit is the previous commit (the first one's is the base).
+          parent_ids: (() => { const prev = sc.commits.indexOf(c) > 0 ? sc.commits[sc.commits.indexOf(c) - 1].sha : BASE; return c.merge ? [prev, 'p2'] : [prev]; })(),
         }));
       return json(200, list, { 'X-Next-Page': '' });
     }
@@ -299,7 +300,8 @@ const server = http.createServer((req, res) => {
       const c = sc.commits.find((x) => x.sha === cd[1]);
       if (!c || c.merge) return json(500, { message: 'stub: this commit diff must never be read: ' + cd[1] });
       // A path is a string (touched in place) or {old, new} (a rename: the diff carries both paths).
-      return json(200, c.paths.map((x) => (typeof x === 'string' ? { old_path: x, new_path: x } : { old_path: x.old, new_path: x.new })), { 'X-Next-Page': '' });
+      // c.served (Task #1167): what the instance serves for a commit over the diff limits, a truncated list.
+      return json(200, (c.served || c.paths).map((x) => (typeof x === 'string' ? { old_path: x, new_path: x } : { old_path: x.old, new_path: x.new })), { 'X-Next-Page': '' });
     }
     if (p === root + '/repository/branches/main') return json(200, { name: 'main', commit: { id: TIP } });
     if (p === root + '/repository/compare') {
@@ -314,6 +316,38 @@ const server = http.createServer((req, res) => {
       const page = Number(urlObj.searchParams.get('page') || 1);
       const last = page * perPage >= all.length;
       return json(200, all.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': last ? '' : String(page + 1) });
+    }
+    // Task #1167: the recursive trees an over-the-limit MR is read from (keyset pagination, Link rel="next"). The base
+    // tree is empty and the head tree holds every path of the scenario, so the tree comparison yields sc.diffPaths.
+    if (p === root + '/repository/tree' && method === 'GET') {
+      if (urlObj.searchParams.get('pagination') !== 'keyset' || urlObj.searchParams.get('recursive') !== 'true') {
+        return json(500, { message: 'stub: the tree must be walked recursively with keyset pagination' });
+      }
+      const ref = urlObj.searchParams.get('ref');
+      (sc.treeRefs = sc.treeRefs || []).push(ref);
+      let files = [];
+      if (ref === HEAD) {
+        files = sc.diffPaths.map((x, i) => [x, 'blob' + i]);
+      } else if (ref === 'unreadable-tree-ref' || (sc.badTreeRef && ref === sc.badTreeRef)) {
+        return json(404, { message: '404 Tree Not Found' });
+      } else if (sc.commits.some((c) => c.sha === ref)) {
+        // The cumulative tree at a commit: every path touched up to it, its id the last commit touching it (a rename
+        // deletes the old path and adds the new one).
+        const tree = new Map();
+        for (let i = 0; i <= sc.commits.findIndex((c) => c.sha === ref); i += 1) {
+          if (sc.commits[i].merge) { for (const x of sc.commits[i].mergeAdds || []) tree.set(x, 'm' + i); continue; } // a merge's own tree additions (rename on the default branch, conflict resolution)
+          for (const x of sc.commits[i].paths) {
+            if (typeof x === 'string') tree.set(x, 'c' + i);
+            else { tree.delete(x.old); tree.set(x.new, 'c' + i); }
+          }
+        }
+        files = [...tree.entries()];
+      }
+      const rows = files.map(([x, id]) => ({ id, name: x.split('/').pop(), type: 'blob', path: x, mode: '100644' }));
+      const perPage = Number(urlObj.searchParams.get('per_page') || 20);
+      const offset = Number(urlObj.searchParams.get('page_token') || 0);
+      const next = offset + perPage;
+      return json(200, rows.slice(offset, next), next < rows.length ? { Link: '<http://stub/tree?page_token=' + next + '&pagination=keyset>; rel="next"' } : {});
     }
     const f = p.match(new RegExp('^' + root + '/repository/files/(.+)/raw$'));
     if (f) {
@@ -751,12 +785,12 @@ async function main() {
     // completely through the paginated MR diffs.
     const bigPaths = [];
     for (let i = 0; i < 1200; i += 1) bigPaths.push('docs/area/big-' + i + '.md');
-    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: [FACT].concat(bigPaths.slice(1)), changesCount: '1000+' });
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT].concat(bigPaths.slice(1)) }], diffPaths: [FACT].concat(bigPaths.slice(1)), changesCount: '1000+' });
     check('I-over-cap-inputs-pass', r.byRule['doc-first-inputs'] === undefined && r.out.length === 14, JSON.stringify(r.out));
     onlyFails('I-over-cap-valid-shape-green', r.byRule, []);
     // a code file beyond entry 1000 (and beyond compare's cap) is still caught by check 2: the checks ran over the full list
     r = await legs({
-      commits: [{ sha: 'c1', email: CODER, paths: [CODE, FACT] }],
+      commits: [{ sha: 'c1', email: CODER, paths: bigPaths.concat([CODE, FACT]) }],
       diffPaths: bigPaths.concat([CODE]),
       changesCount: '1000+',
     });
@@ -765,17 +799,21 @@ async function main() {
     const exactly1000 = [FACT].concat(bigPaths.slice(1, 1000));
     r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: exactly1000, changesCount: '1000+' });
     check('I-over-cap-exactly-N-entries-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
-    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: [FACT].concat(bigPaths.slice(1, 1001)), changesCount: '1000+' });
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT].concat(bigPaths.slice(1, 1001)) }], diffPaths: [FACT].concat(bigPaths.slice(1, 1001)), changesCount: '1000+' });
     check('I-over-cap-N-plus-1-entries-accepted', r.byRule['doc-first-inputs'] === undefined && r.out.length === 14, JSON.stringify(r.out));
-    // a short paginated read is refused
-    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: bigPaths, changesCount: '1000+', diffsShortBy: 300 });
-    check('I-over-cap-short-read-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
+    // Task #1167: a /diffs read cut short (the instance serves a truncated diff for an over-the-limit MR) no longer
+    // refuses: the complete list comes from the trees, so the gate still classifies all 1200 paths.
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: bigPaths }], diffPaths: bigPaths, changesCount: '1000+', diffsShortBy: 300 });
+    check('I-over-cap-short-read-served-by-trees', r.byRule['doc-first-inputs'] === undefined && r.out.length === 14, JSON.stringify(r.out));
     // a head that moved during the read is refused
-    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }], diffPaths: bigPaths, changesCount: '1000+', rereadHead: 'f'.repeat(40) });
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: bigPaths }], diffPaths: bigPaths, changesCount: '1000+', rereadHead: 'f'.repeat(40) });
     check('I-head-moved-fails-closed', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && r.out[0].result.ok === false, JSON.stringify(r.out));
-    // a declared non-task branch never reads the MR diff, so a bad count cannot block it
+    // Task #1167: check 3 applies to a declared non-task branch too, and its commit paths are confirmed against the MR's
+    // complete path set, so the MR diff is read there as well: a consistent one passes, a count nothing can confirm refuses.
+    r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    onlyFails('I-declared-branch-consistent-diff-passes', r.byRule, []);
     r = await legs({ branch: 'chore/release-v1.2.3', commits: [{ sha: 'c1', email: TW, paths: [FACT] }], changesCount: '5' });
-    onlyFails('I-declared-branch-needs-no-diff', r.byRule, []);
+    check('I-declared-branch-unconfirmable-count-refused', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs', JSON.stringify(r.out));
   }
 
   // ============================ K. rework round 1 ===============================
@@ -1480,6 +1518,92 @@ async function main() {
     check('N16-chore-runs-existing-kept-only', isPass(r.byRule[rule33]) && isNA(r.byRule[rule34]) && isNA(r.byRule[rule27]) && isNA(r.byRule[ruleAdds]), JSON.stringify(r.byRule));
     r = await applicable('chore', { branch: 'chore/release-v1.2.3', taskLabels: [] });
     check('N16-declared-branch-runs-none-of-them', [rule27, rule33, rule34, ruleAdds].every((k) => isNA(r.byRule[k])), JSON.stringify(r.byRule));
+  }
+
+  // ============================ M. per-commit paths (Task #1167, item 8) =========
+  // GET /repository/commits/:sha/diff is truncated for a commit over the diff limits with no completeness signal, so
+  // checks 2 and 3 must not trust a commit's paths blindly: the union of the commits' paths has to cover the MR's
+  // complete changed-path set, else (or when the MR itself overflowed) every commit's paths come from its tree against
+  // its first parent's tree. c.served is what the stub serves for a commit; c.paths is what it really changed.
+  {
+    const authorOf = (r) => r.byRule['doc-first-author'];
+    // M1: one giant commit by a non-Tech-Writer whose truncated diff hides the fact file; check 3 must still see it.
+    let r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [FACT, CODE], served: [CODE] }] });
+    check('M1-hidden-fact-file-seen-by-check-3', authorOf(r).ok === false && /c1/.test(authorOf(r).reason) && /kekrop-coder@kekrop\.local/.test(authorOf(r).reason), JSON.stringify(authorOf(r)));
+    check('M1-detected-through-the-trees', (sc.treeRefs || []).includes('c1') && (sc.treeRefs || []).includes(BASE), JSON.stringify(sc.treeRefs));
+
+    // M2: an overflowed MR does not trust any commit diff, even when the union happens to cover every MR path.
+    const overflowCommits = () => [
+      { sha: 'c1', email: TW, paths: [FACT], served: [FACT] },
+      { sha: 'c2', email: CODER, paths: [FACT, CODE], served: [CODE] },
+    ];
+    r = await legs({ commits: overflowCommits(), changesCount: '1+' });
+    check('M2-overflowed-mr-distrusts-commit-diffs', authorOf(r).ok === false && /c2/.test(authorOf(r).reason), JSON.stringify(authorOf(r)));
+    // M2b (the named residual, documented in the code): the same commits in an MR that did NOT overflow, whose union
+    // covers every MR path, are not detected.
+    r = await legs({ commits: overflowCommits() });
+    check('M2b-residual-union-complete-not-detected', authorOf(r).ok === true && (sc.treeRefs || []).length === 0, JSON.stringify(authorOf(r)) + JSON.stringify(sc.treeRefs));
+
+    // M3: adjacent commits share a tree: each tree is walked once (base, c1, c2, c3 = four walks of one page each).
+    r = await legs({
+      commits: [
+        { sha: 'c1', email: CODER, paths: [CODE], served: [CODE] },
+        { sha: 'c2', email: CODER, paths: ['src/b.js'], served: ['src/b.js'] },
+        { sha: 'c3', email: CODER, paths: ['src/c.js', FACT], served: ['src/c.js'] },
+      ],
+    });
+    const refs = (sc.treeRefs || []).slice().sort();
+    check('M3-each-tree-walked-once', JSON.stringify(refs) === JSON.stringify([BASE, 'c1', 'c2', 'c3'].sort()), JSON.stringify(sc.treeRefs));
+    check('M3-fallback-paths-reach-check-3', authorOf(r).ok === false && /c3/.test(authorOf(r).reason), JSON.stringify(authorOf(r)));
+
+    // M4: still inconsistent after the fallback (an MR path no commit touches) is refused under doc-first-inputs naming it.
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT], served: [FACT] }], diffPaths: [FACT, 'ghost/never-touched.md'], changesCount: '2' });
+    check('M4-still-inconsistent-refused', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && /ghost\/never-touched\.md/.test(r.out[0].result.reason), JSON.stringify(r.out));
+    // M4b: an unreadable commit tree is refused under doc-first-inputs naming the commit.
+    r = await legs({ commits: [{ sha: 'c1', email: CODER, paths: [FACT, CODE], served: [CODE] }], badTreeRef: 'c1' });
+    check('M4b-unreadable-tree-refused', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && /c1/.test(r.out[0].result.reason), JSON.stringify(r.out));
+
+    // M6: a merge commit can carry a path no non-merge commit touches (master renamed R to R2 while the branch edited R:
+    // the merge result holds R2, the branch commit names only R). The merge's tree against its first parent accounts for
+    // it, so the gate passes; the merge's paths are never attributed to an author (check 3 stays on non-merge commits).
+    const mergedRename = () => [
+      { sha: 'c1', email: TW, paths: [FACT, CODE], served: [FACT, CODE] },
+      { sha: 'm1', email: CODER, merge: true, mergeAdds: ['src/renamed.js'] },
+    ];
+    r = await legs({ commits: mergedRename(), diffPaths: [FACT, CODE, 'src/renamed.js'], changesCount: '3' });
+    check('M6-merge-commit-path-accounted-for', r.byRule['doc-first-inputs'] === undefined, JSON.stringify(r.out.filter((l) => l.leg === 'doc-first-inputs')));
+    check('M6-merge-paths-not-attributed-to-an-author', r.byRule['doc-first-author'] && r.byRule['doc-first-author'].ok === true, JSON.stringify(r.byRule['doc-first-author']));
+    // M6b: a fact file that exists only through a merge commit is still not blamed on the merge's author (checks 2/3 keep
+    // excluding merge commits), and a path in neither a commit nor a merge still refuses.
+    r = await legs({ commits: mergedRename(), diffPaths: [FACT, CODE, 'src/renamed.js', 'ghost/none.md'], changesCount: '4' });
+    check('M6b-path-in-no-commit-and-no-merge-refused', r.out.length === 1 && r.out[0].result.rule === 'doc-first-inputs' && /ghost\/none\.md/.test(r.out[0].result.reason), JSON.stringify(r.out));
+    // M6d: a fact file that exists only through a merge commit (authored by a non-Tech-Writer) is never attributed to the
+    // merge: it only accounts for the MR path, so check 3 still excludes merge commits.
+    r = await legs({
+      commits: [{ sha: 'c1', email: TW, paths: [FACT, CODE], served: [FACT, CODE] }, { sha: 'm1', email: CODER, merge: true, mergeAdds: ['docs/area/from-master.md'] }],
+      diffPaths: [FACT, CODE, 'docs/area/from-master.md'],
+      changesCount: '3',
+    });
+    check('M6d-merge-fact-file-not-attributed-to-merge-author', r.byRule['doc-first-inputs'] === undefined && r.byRule['doc-first-author'] && r.byRule['doc-first-author'].ok === true, JSON.stringify(r.byRule['doc-first-author']));
+    // M6c: a merge's first-parent tree is read (the merge sha and its parent), and the base/head trees the MR read
+    // already walked are reused inside the same call: each ref is requested once.
+    r = await legs({ commits: mergedRename(), diffPaths: [FACT, CODE, 'src/renamed.js'], changesCount: '3' });
+    const refs6 = (sc.treeRefs || []).slice().sort();
+    check('M6c-each-tree-once', JSON.stringify(refs6) === JSON.stringify([...new Set(refs6)]) && refs6.includes('m1') && refs6.includes('c1'), JSON.stringify(sc.treeRefs));
+
+    // M7: an overflowed MR (its list came from the base/head trees): the commit fallback reuses those two walks.
+    r = await legs({
+      commits: [{ sha: HEAD, email: TW, paths: [FACT], served: [FACT] }],
+      diffPaths: [FACT],
+      changesCount: '0+',
+    });
+    const headWalks = (sc.treeRefs || []).filter((x) => x === HEAD).length;
+    const baseWalks = (sc.treeRefs || []).filter((x) => x === BASE).length;
+    check('M7-base-and-head-walked-once-per-call', headWalks === 1 && baseWalks === 1, JSON.stringify(sc.treeRefs));
+
+    // M5: consistent commit diffs cost no tree read at all.
+    r = await legs({ commits: [{ sha: 'c1', email: TW, paths: [FACT] }] });
+    check('M5-consistent-commits-read-no-tree', (sc.treeRefs || []).length === 0, JSON.stringify(sc.treeRefs));
   }
 
   server.close();

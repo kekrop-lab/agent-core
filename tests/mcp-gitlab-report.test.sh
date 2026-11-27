@@ -615,6 +615,9 @@ const server = http.createServer((req, res) => {
       send(
         200,
         mrResourceByIid[mrResourceMatch[1]] || {
+          // Task #1168: mining reads this resource again; changes_count must equal the diffs the stub serves.
+          sha: 'generic-head-sha',
+          changes_count: String((mrDiffsByMr[mrResourceMatch[1]] || []).length),
           target_branch: DEFAULT_BRANCH,
           diff_refs: { base_sha: DEFAULT_BRANCH, head_sha: 'generic-head-sha' },
         },

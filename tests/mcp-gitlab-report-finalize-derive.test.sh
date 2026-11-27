@@ -143,6 +143,7 @@ function findNote(id) {
 let mergeRequests = []; // [{iid, state, source_branch}]
 let mrDiffsByMr = {};
 let mrCommitsByMr = {};
+let lastCompareAnswer = null; // Task #1168: the last GET /repository/compare answer, mirrored by the tree stub
 let compareDiffs = [];
 const DEFAULT_LABEL_EVENTS = [{ action: 'add', label: { name: 'status::backlog' }, created_at: '2026-01-01T00:00:00.000Z' }];
 const mrListQueries = [];
@@ -193,6 +194,12 @@ const server = http.createServer((req, res) => {
       send(200, [], { 'X-Next-Page': '' });
       return;
     }
+    // Task #1168: mining reads the MR resource; changes_count must equal the diffs served for that MR.
+    const mrResource = pathname.match(new RegExp('^' + base + '/merge_requests/(\\d+)$'));
+    if (mrResource && req.method === 'GET') {
+      send(200, { sha: 'head', changes_count: String((mrDiffsByMr[mrResource[1]] || []).length), diff_refs: { base_sha: 'base', head_sha: 'head' } });
+      return;
+    }
     const diffs = pathname.match(new RegExp('^' + base + '/merge_requests/(\\d+)/diffs$'));
     if (diffs && req.method === 'GET') {
       send(200, mrDiffsByMr[diffs[1]] || [], { 'X-Next-Page': '' });
@@ -207,8 +214,26 @@ const server = http.createServer((req, res) => {
       send(200, { default_branch: 'master' });
       return;
     }
+    // Task #1168: the mr-less path reads the changed paths from the trees of the merge base and the branch head. The base
+    // is empty and the head holds exactly the paths of the last compare answer, so every changed path was served.
+    if (pathname === base + '/repository/merge_base' && req.method === 'GET') {
+      send(200, { id: 'stub-base-sha' });
+      return;
+    }
+    if (pathname.startsWith(base + '/repository/commits/') && req.method === 'GET') {
+      send(200, { id: 'stub-head-sha' });
+      return;
+    }
+    if (pathname === base + '/repository/tree' && req.method === 'GET') {
+      const rows = url.searchParams.get('ref') === 'stub-head-sha'
+        ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
+        : [];
+      send(200, rows);
+      return;
+    }
     if (pathname === base + '/repository/compare' && req.method === 'GET') {
-      send(200, { commits: [], diffs: compareDiffs });
+      lastCompareAnswer = { commits: [], diffs: compareDiffs };
+      send(200, lastCompareAnswer);
       return;
     }
     const issue = pathname.match(new RegExp('^' + base + '/issues/(\\d+)$'));

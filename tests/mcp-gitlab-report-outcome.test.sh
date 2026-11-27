@@ -154,6 +154,7 @@ let compareOverrideByKey = {}; // `${from}|${to}` -> {commits, diffs} -- mr-less
 // thrown Error caught directly in a test's try/catch. Only reachable via the
 // mr-less fallback path since Task #526 (see mr404Diffs below for the
 // MR-backed equivalent).
+let lastCompareAnswer = null; // Task #1168: the last GET /repository/compare answer, mirrored by the tree stub
 let compare404Keys = {};
 // Task #526: the MR-backed `code` path's own two endpoints, replacing the
 // diff_refs-based `repository/compare` call #487 introduced -- mr iid ->
@@ -241,6 +242,9 @@ const server = http.createServer((req, res) => {
       send(
         200,
         mrResourceByIid[mrResourceMatch[1]] || {
+          // Task #1168: mining reads this resource again; changes_count must equal the diffs the stub serves.
+          sha: 'generic-head-sha',
+          changes_count: String((mrDiffsByMr[mrResourceMatch[1]] || []).length),
           target_branch: DEFAULT_BRANCH,
           diff_refs: { base_sha: DEFAULT_BRANCH, head_sha: 'generic-head-sha' },
         },
@@ -251,6 +255,23 @@ const server = http.createServer((req, res) => {
       send(200, { default_branch: DEFAULT_BRANCH });
       return;
     }
+    // Task #1168: the mr-less path reads the changed paths from the trees of the merge base and the branch head. The base
+    // is empty and the head holds exactly the paths of the last compare answer, so every changed path was served.
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/merge_base' && req.method === 'GET') {
+      send(200, { id: 'stub-base-sha' });
+      return;
+    }
+    if (pathname.startsWith('/api/v4/projects/' + PROJECT_ID + '/repository/commits/') && req.method === 'GET') {
+      send(200, { id: 'stub-head-sha' });
+      return;
+    }
+    if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/tree' && req.method === 'GET') {
+      const rows = url.searchParams.get('ref') === 'stub-head-sha'
+        ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
+        : [];
+      send(200, rows);
+      return;
+    }
     if (pathname === '/api/v4/projects/' + PROJECT_ID + '/repository/compare' && req.method === 'GET') {
       const from = url.searchParams.get('from');
       const to = url.searchParams.get('to');
@@ -259,6 +280,7 @@ const server = http.createServer((req, res) => {
         return;
       }
       const cmp = compareOverrideByKey[from + '|' + to] || { commits: [], diffs: [] };
+      lastCompareAnswer = cmp;
       send(200, cmp);
       return;
     }
