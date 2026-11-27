@@ -759,6 +759,105 @@ rm design/palette/DS-GAP.json
 pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
 expect_one "UI-ANG-56 palette-styles: the unreadable spec of one of two elements is named" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-GAP cannot be read: design/palette/DS-GAP.json"
 
+# UI-ANG-69 UI-ANG-54: the expected set is the union of the resolved styles of the extends chain, the base first
+CHILD="../../../../design/styles/child.css"
+LEAF="../../../../design/styles/leaf.css"
+# pal_child <metadata>: the component declares DS-CHILD only; DS-CHILD (child.css) extends DS-BUTTON (button.css)
+pal_child() {
+  pal_case "$1"
+  mkdir -p design/styles
+  : > design/styles/child.css
+  printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON@1", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+  pal_button "implements DS-CHILD@1" "$1, encapsulation: ViewEncapsulation.None"
+}
+pal_child "styleUrls: ['$BTN', '$CHILD']"
+run
+assert_eq "UI-ANG-69 palette-styles: a derived element declared alone, its own and its base's stylesheets linked, passes" "angular-structure: OK" "$OUT"
+pal_child "styleUrls: ['$BTN', '$CHILD', 'extra.css']"
+expect_one "UI-ANG-69 palette-styles: a stylesheet outside the resolved set is extra" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra src/ui/inputs/button/extra.css"
+pal_child "styleUrls: ['$CHILD']"
+expect_one "UI-ANG-69 palette-styles: the stylesheet of the base is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+pal_child "styleUrls: ['$BTN']"
+expect_one "UI-ANG-69 palette-styles: the own stylesheet of the derived element is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/child.css"
+pal_child "styleUrls: ['$BTN', '$CHILD']"
+pal_button "implements DS-CHILD@1 and implements DS-BUTTON@1" "styleUrls: ['$BTN', '$CHILD'], encapsulation: ViewEncapsulation.None"
+run
+assert_eq "UI-ANG-69 palette-styles: declaring both the derived element and its base is a union and passes" "angular-structure: OK" "$OUT"
+# the pinned base version is not compared here
+printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON@99", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+run
+assert_eq "UI-ANG-69 palette-styles: the pinned base version of extends is not compared" "angular-structure: OK" "$OUT"
+
+# a three-level chain: DS-LEAF extends DS-CHILD extends DS-BUTTON
+pal_child "styleUrls: ['$BTN', '$CHILD', '$LEAF']"
+: > design/styles/leaf.css
+printf '%s\n' '{ "id": "DS-LEAF", "extends": "DS-CHILD@1", "styles": ["design/styles/leaf.css"] }' > design/palette/DS-LEAF.json
+pal_button "implements DS-LEAF@1" "styleUrls: ['$BTN', '$CHILD', '$LEAF'], encapsulation: ViewEncapsulation.None"
+run
+assert_eq "UI-ANG-69 palette-styles: a three-level chain resolves all three stylesheets" "angular-structure: OK" "$OUT"
+pal_button "implements DS-LEAF@1" "styleUrls: ['$BTN', '$LEAF'], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-69 palette-styles: the middle level of a three-level chain is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/child.css"
+
+# UI-ANG-70: a broken chain is a finding with the component file and no set comparison (styleUrls: [] would differ)
+pal_child "styleUrls: []"
+rm design/palette/DS-BUTTON.json
+expect_one "UI-ANG-70 palette-styles: a base spec absent from the palette, named, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-70 palette-styles: a base spec that is no JSON" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON" }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-70 palette-styles: a base spec without a styles array" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+expect_one "UI-ANG-70 palette-styles: an extends without @version makes the spec of its element unreadable" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-CHILD cannot be read: design/palette/DS-CHILD.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-CHILD", "extends": 5, "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+expect_one "UI-ANG-70 palette-styles: an extends that is no string makes the spec of its element unreadable" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-CHILD cannot be read: design/palette/DS-CHILD.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "ds-gap@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-70 palette-styles: a malformed extends in a base names that base" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-71 palette-styles: a two-element cycle, the path in walk order from the declared element" "src/ui/inputs/button/button.ts" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-BUTTON@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-71 palette-styles: a chain that ends in a self-extending base is a cycle" "src/ui/inputs/button/button.ts" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-BUTTON"
+
+# UI-ANG-56: a pointer of a base spec naming no file; UI-ANG-58: the order is 56, then 70
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/gone.css"] }' > design/palette/DS-BUTTON.json
+expect_one "UI-ANG-56 palette-styles: a styles pointer of a base spec names no file, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-NOPE@1", "styles": ["design/styles/gone.css"] }' > design/palette/DS-CHILD.json
+expect_one "UI-ANG-58 palette-styles: a pointer problem of UI-ANG-56 comes before a base problem of UI-ANG-70, not in the order of discovery" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css | spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json"
+# UI-ANG-70 UI-ANG-71 UI-ANG-58: each declared element walks its own chain; the order is 56, 70 (unreadable, then malformed), 71
+LOC="src/ui/inputs/button/button.ts"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-BUTTON@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-BUTTON@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-71 palette-styles: two declared elements reaching one cyclic base get one finding each" "$LOC" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-BUTTON | extends chain of DS-GAP forms a cycle: DS-GAP -> DS-BUTTON -> DS-BUTTON"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+pal_button "implements DS-BUTTON@1 and implements DS-CHILD@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-71 palette-styles: a cycle declared from both of its elements gets a finding for each lead" "$LOC" palette-styles "extends chain of DS-BUTTON forms a cycle: DS-BUTTON -> DS-CHILD -> DS-BUTTON | extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-NOPE@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-58 palette-styles: an unreadable base of UI-ANG-70 comes before a cycle of UI-ANG-71, not in the order of discovery" "$LOC" palette-styles "spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json | extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
+pal_child "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "bad", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-NOPE@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-70 palette-styles: an absent base comes before a base with a malformed extends, as in the list of the fact" "$LOC" palette-styles "spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json | spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+pal_case "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "extends": "bad", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+printf '%s\n' '{ "id": "DS-GAP", "styles": ["design/styles/gone.css"] }' > design/palette/DS-GAP.json
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-58 palette-styles: a malformed extends of a declared element is UI-ANG-70, after the pointer problem of UI-ANG-56" "$LOC" palette-styles "styles pointer names no file: design/styles/gone.css | spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+
 # the spec directory is the palette key of the linkage config
 pal_case "styleUrl: '$BTN'"
 mv design/palette design/ds

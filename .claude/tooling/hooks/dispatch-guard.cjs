@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.3 — do not edit here; open a task in agent-core
 /*
  * dispatch-guard — a PreToolUse hook on the `Agent` tool (#586, child of
  * #585), modelled directly on `tooling/hooks/vendored-file-write-fence.cjs`:

@@ -336,8 +336,11 @@ function keyPosition(blank, from, i) {
   return prev !== null && (prev[1] === '{' || prev[1] === ',');
 }
 
-// ---- palette-styles (UI-ANG-54 to UI-ANG-60) -------------------------------------------------------------------------
+// ---- palette-styles (UI-ANG-54 to UI-ANG-60, UI-ANG-69 to UI-ANG-71) -------------------------------------------------
 class ConfigError extends Error {}
+
+// The `extends` value of a spec (UI-PAL-10, UI-ANG-69): the base ID before `@`, the pinned version after it.
+const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(\S+)$/;
 
 // The IDs of the elements a file declares: `implements DS-<NAME>@<version>` on a comment line (UI-LNK-3).
 function declaredElements(text) {
@@ -857,9 +860,9 @@ function check(root) {
   }
   for (const { file, line, list } of templateFindings.values()) add(file, line, 'screen-template', list.join(' | '));
 
-  // palette-styles (UI-ANG-54 to UI-ANG-60). The problems of one place are collected and printed as ONE line (UI-ANG-58):
-  // `order` is the fact of the problem (54, 55, 56, 59 as 1 to 4) and its position in the list of the fact, `n` the order of
-  // discovery.
+  // palette-styles (UI-ANG-54 to UI-ANG-60, UI-ANG-69, UI-ANG-70, UI-ANG-71). The problems of one place are collected and printed as
+  // ONE line (UI-ANG-58): `order` is the fact of the problem (54, 55, 56, 70, 71, 59 as 1, 2, 3, 3.5 and 3.6, 3.7, 4) and its position in
+  // the list of the fact, `n` the order of discovery.
   const places = new Map();
   let seq = 0;
   const problem = (rel, line, order, message) => {
@@ -872,16 +875,20 @@ function check(root) {
     if (!specCache.has(id)) {
       const specPath = `${palette}/${id}.json`;
       let styles = null;
+      let extendsValue;
       // a palette outside the repository is never read
       if (normalizeRel(palette) !== null) {
         try {
           const spec = JSON.parse(readFileSync(`${repoRoot}/${specPath}`, 'utf8').replace(/^﻿/, ''));
-          if (Array.isArray(spec?.styles) && spec.styles.every((x) => typeof x === 'string')) styles = spec.styles;
+          if (Array.isArray(spec?.styles) && spec.styles.every((x) => typeof x === 'string')) {
+            styles = spec.styles;
+            extendsValue = spec.extends;
+          }
         } catch {
           styles = null;
         }
       }
-      specCache.set(id, { specPath, styles });
+      specCache.set(id, { specPath, styles, extendsValue });
     }
     return specCache.get(id);
   };
@@ -893,17 +900,33 @@ function check(root) {
     const dirFromRepo = relative(repoRoot, resolve(root, dirOf(rel))).replace(/\\/g, '/') || '.';
     const toRepoPath = (url) => posix.normalize(posix.join(dirFromRepo, url));
 
-    // the expected set: the union of the normalized `styles` of every declared element; an error path blocks the
-    // comparison
+    // the expected set: the union of the resolved `styles` of every declared element (UI-ANG-69), the base chain walked
+    // from the root down to the element; an error path blocks the comparison
     let failed = false;
     const expected = new Set();
-    for (const id of ids) {
-      const { specPath, styles } = readSpec(id);
-      if (styles === null) {
-        problem(rel, undefined, 3.0, `spec of ${id} cannot be read: ${specPath}`);
+    const resolveStyles = (id, path) => {
+      if (path.includes(id)) {
+        // the lead of the path is the declared element, the tail the element that closes the cycle
+        problem(rel, undefined, 3.7, `extends chain of ${path[0]} forms a cycle: ${[...path, id].join(' -> ')}`);
         failed = true;
-        continue;
+        return;
       }
+      const { specPath, styles, extendsValue } = readSpec(id);
+      // an `extends` that is no `DS-<BASE>@<version>` makes the spec of the element carrying it unreadable; it is the item
+      // of UI-ANG-70 whether the element is a base or a declared one
+      const base = extendsValue === undefined ? undefined : EXTENDS_RE.exec(typeof extendsValue === 'string' ? extendsValue : '');
+      if (styles === null) {
+        // the declared element is the item of UI-ANG-56, a base of the chain the item of UI-ANG-70
+        problem(rel, undefined, path.length === 0 ? 3.0 : 3.5, `spec of ${id} cannot be read: ${specPath}`);
+        failed = true;
+        return;
+      }
+      if (base === null) {
+        problem(rel, undefined, 3.6, `spec of ${id} cannot be read: ${specPath}`);
+        failed = true;
+        return;
+      }
+      if (base) resolveStyles(base[1], [...path, id]);
       for (const pointer of styles) {
         const norm = normalizeRel(pointer);
         if (norm !== null && isFileAt(`${repoRoot}/${norm}`)) {
@@ -913,7 +936,8 @@ function check(root) {
           failed = true;
         }
       }
-    }
+    };
+    for (const id of ids) resolveStyles(id, []);
 
     const compare = [];
     for (const m of s.blank.matchAll(/@Component\s*\(/g)) {

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.3 — do not edit here; open a task in agent-core
 /*
  * powershell-tokenize - the shared PowerShell command tokenizer, the
  * counterpart of `shell-tokenize.cjs` for the PowerShell tool (#900, parent

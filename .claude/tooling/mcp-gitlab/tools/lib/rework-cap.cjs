@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.2 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.39.3 — do not edit here; open a task in agent-core
 /*
  * tools/lib/rework-cap.cjs — the "may another rework round be opened?" gate
  * (agent-core Task #703, child of Issue #701). The rule it carries used to be
