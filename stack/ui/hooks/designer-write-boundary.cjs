@@ -5,13 +5,15 @@
  * A PreToolUse hook wired ONLY in the frontmatter of the Designer's agent definition, so Claude Code runs it
  * while the Designer subagent is active and never for the main session or another role. It allows a call of a
  * file-writing tool (Write, Edit, MultiEdit, NotebookEdit) whose target lies inside the style layer, the design
- * directory, the palette directory or the screen stylesheet directory, and denies every other one before the tool runs.
+ * directory or the `design/` subfolder of an entity folder, and denies every other one before the tool runs.
  *
  * Paths come from the project:
  *   .claude/ui-design.json   optional keys: `styleLayer` (array of repo-relative files or directories, default
  *                            none) and `designDir` (one repo-relative directory, default "design")
- *   .claude/ui-linkage.json  the `palette` (default "design/palette") and `screenStyles` (default "design/style/screens") keys only; the other keys belong to the
- *                            linkage check
+ *   the `design/` subfolder of an entity folder is recognised by the path alone, by the five shapes of
+ *   ui-entities.cjs (levelOfPath), so the first file of a new entity, which has no passport yet, is writable.
+ *   No key of .claude/ui-linkage.json is read: no directory of the palette or of the screen stylesheets is
+ *   configured any more.
  * An absent file means the defaults. An unreadable file, an unknown key (ui-design.json) or a value of the wrong
  * type denies EVERY write with a message naming the file and the key: a boundary that opens on a configuration
  * error is no boundary. A configured path naming the repository root itself is such an error too.
@@ -33,7 +35,6 @@ const path = require('path');
 
 const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 const DESIGN_CONFIG = '.claude/ui-design.json';
-const LINKAGE_CONFIG = '.claude/ui-linkage.json';
 const DESIGN_KEYS = ['styleLayer', 'designDir'];
 
 function emit(decision, reason) {
@@ -71,7 +72,8 @@ function readConfig(root, rel) {
   return doc;
 }
 
-// The allowed repo-relative paths, in the order style layer, design directory, palette directory, screen stylesheet directory.
+// The allowed repo-relative paths, in the order style layer, design directory. The `design/` subfolders of the
+// entities are not a list: they are recognised from the target path (inEntityDesign).
 function allowedRel(root) {
   const design = readConfig(root, DESIGN_CONFIG) || {};
   for (const k of Object.keys(design)) {
@@ -83,11 +85,24 @@ function allowedRel(root) {
     styleLayer = design.styleLayer.map((p) => normalizeRel(DESIGN_CONFIG, 'styleLayer', p));
   }
   const designDir = design.designDir === undefined ? 'design' : normalizeRel(DESIGN_CONFIG, 'designDir', design.designDir);
-  const linkage = readConfig(root, LINKAGE_CONFIG) || {};
-  const palette = linkage.palette === undefined ? 'design/palette' : normalizeRel(LINKAGE_CONFIG, 'palette', linkage.palette);
-  // The screen stylesheets belong to the Designer even when no styleLayer entry covers them.
-  const screenStyles = linkage.screenStyles === undefined ? 'design/style/screens' : normalizeRel(LINKAGE_CONFIG, 'screenStyles', linkage.screenStyles);
-  return [...styleLayer, designDir, palette, screenStyles];
+  return [...styleLayer, designDir];
+}
+
+// True when the real path `real` lies inside the `design/` subfolder of an entity folder: some ancestor segment
+// `design` whose parent folder, relative to the project root, is one of the five entity shapes (UI-ENT-2). The
+// shapes are matched on the lowercased relative path, so the case-insensitive boundary holds here too. The
+// entity module is required here, inside the judged call, so a module that cannot be loaded denies the write
+// instead of opening the boundary.
+function inEntityDesign(rootReal, real) {
+  const rel = path.relative(rootReal, real);
+  if (rel === '' || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return false;
+  const segs = rel.split(path.sep).map((s) => s.toLowerCase());
+  const { levelOfPath } = require('../tooling/ui-entities.cjs');
+  // at least one segment must follow `design`: the subfolder itself is no file to write
+  for (let i = 1; i < segs.length - 1; i++) {
+    if (segs[i] === 'design' && levelOfPath(segs.slice(0, i).join('/')).level !== null) return true;
+  }
+  return false;
 }
 
 // Resolves a path the way the tool will see it: the deepest existing ancestor for real (symlinks followed),
@@ -120,7 +135,8 @@ function judge(root, target) {
   const rootReal = canonicalize(path.resolve(root));
   const real = canonicalize(path.resolve(root, target));
   if (rootReal !== null && real !== null && rel.some((r) => isEqualOrUnder(real, path.resolve(rootReal, r)))) return null;
-  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory, the palette directory and the screen stylesheet directory: ${rel.join(', ')}. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
+  if (rootReal !== null && real !== null && inEntityDesign(rootReal, real)) return null;
+  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory and the \`design/\` subfolder of an entity folder: ${[...rel, '<entity folder>/design'].join(', ')}. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
 }
 
 // The project root is the checkout the role works in: the nearest ancestor of the payload cwd (the cwd itself included)

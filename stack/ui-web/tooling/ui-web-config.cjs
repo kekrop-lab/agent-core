@@ -4,7 +4,6 @@
 // Config file `.claude/ui-web.json`, all keys optional:
 //   style      directory of the style layer (CSS the Designer owns)     default "design/style"
 //   tokens     directory of the design token sources (*.json)           default "design/tokens"
-//   baselines  directory of the screenshot baselines                    default "design/screenshots"
 //   viewport   "<width>x<height>" in whole pixels, every screenshot     default "1280x800"
 //   screens    application screens the accessibility gate checks besides   default []
 //              the element states (UI-WA-17): [{id, path, steps?}]; id is a lower-case slug, unique; path starts
@@ -12,6 +11,8 @@
 //   channelTolerance  integer 0..255, the most a channel may differ in a screenshot comparison   default 8
 //   pixelTolerance    number 0..1, the largest share of pixels that may differ                  default 0.001
 //              (both 0 is the exact comparison, UI-WEB-28)
+// No key says where the baselines lie: they are `design/baselines/<state>.png` in the folder of each entity (UI-SCB-1), and the
+// key `baselines` of the old layout is refused with a message that names the migration section (UI-WEB-122).
 // Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
 // the wrong type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
 
@@ -20,13 +21,16 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeRel } = require('../../ui/tooling/ui-linkage.cjs');
+const { MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 // The file helpers are shared with stack/ui-react-native, so they live in stack/ui; re-exported here.
 const { isInside, listFiles } = require('../../ui/tooling/ui-files.cjs');
 const { parseScreens: parseScreensShared } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 
 const CONFIG_REL = '.claude/ui-web.json';
-const PATH_KEYS = ['style', 'tokens', 'baselines'];
+const PATH_KEYS = ['style', 'tokens'];
+// The key of the old layout (UI-WEB-122): the baselines lie in the entities now (UI-SCB-1), so no key says where.
+const OLD_LAYOUT_KEYS = ['baselines'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
@@ -42,7 +46,7 @@ function parseViewport(value, what) {
 const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root);
 
 function loadConfig(root) {
-  const cfg = { style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
+  const cfg = { style: 'design/style', tokens: 'design/tokens', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
@@ -67,6 +71,8 @@ function loadConfig(root) {
       cfg[key] = raw[key];
     } else if (key === 'screens') {
       cfg.screens = parseScreens(raw.screens, root);
+    } else if (OLD_LAYOUT_KEYS.includes(key)) {
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS].join(', ')})`);
     }

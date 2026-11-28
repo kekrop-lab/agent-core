@@ -124,10 +124,11 @@ const MATRIX = [
   ['src/app/shared/format.ts', ENGINE],
   ['src/app/shared/format.html', ENGINE],
   ['libs/ui/button/button.stories.ts', ENGINE],
-  ['design/screenshots/DS-BTN/default.png', ENGINE],
-  // UI-WEB-79: a spec or a sample starts the class-ownership check, which runs in the stylelint job.
-  ['design/palette/DS-BTN.json', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
-  ['design/samples/btn-default.html', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
+  // UI-WEB-79, UI-WEB-120: a passport, a sample, a stylesheet or a baseline of an entity starts the icons, the stylelint, the screenshot and the accessibility jobs.
+  ['src/ui/base/controls/btn/design/baselines/default.png', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
+  ['src/ui/base/controls/btn/design/btn.json', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
+  ['src/ui/base/controls/btn/design/samples/default.html', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
+  ['src/features/home/screens/main/design/main.css', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
   ['.storybook/preview.ts', ENGINE],
   ['apps/shop/.storybook/main.ts', ENGINE],
   ['package.json', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
@@ -161,13 +162,24 @@ const MATRIX = [
   ['docs/mockups/login.html', ENGINE],
   ['docs/ui/mockups/login.png', ENGINE],
 ];
-// UI-WEB-79: the class-ownership check runs in the stylelint job, so a changed sample, element spec or element stylesheet must put that job in.
-for (const f of ['design/samples/btn-default.html', 'design/palette/DS-BTN.json', 'design/style/elements/btn.css', 'src/app/btn/btn.component.css']) eq(`UI-WEB-79 a merge request that changes ${f} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([f])));
-// UI-WEB-107: a merge request that changes only a screen stylesheet gets the stylelint job, also when the style layer moved.
-eq('UI-WEB-107 a merge request that changes a screen stylesheet is in ui-web-stylelint', true, included('ui-web-stylelint', mr(['design/style/screens/home.css'])));
-eq('UI-WEB-107 the default screen directory still starts the job once the hook moves the style layer', true, included('ui-web-stylelint', mr(['design/style/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } }));
-eq('UI-WEB-107 the screen directory of the hook starts the job', true, included('ui-web-stylelint', mr(['app/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*', UI_WEB_SCREENS_INPUT: 'app/screens/**/*' } }));
-eq('UI-WEB-107 the default screen directory no longer starts the job once the hook moves it away from the style layer', false, included('ui-web-stylelint', mr(['design/style/screens/home.css']), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*', UI_WEB_SCREENS_INPUT: 'app/screens/**/*' } }));
+// UI-WEB-79, UI-WEB-107, UI-WEB-120: the class-ownership check runs in the stylelint job, so a changed passport, sample or stylesheet of an entity must put
+// that job in, and the `design/` subfolder of one entity starts the screenshot, the accessibility, the icons and the stylelint jobs (UI-WEB-120).
+const ENTITY = 'src/ui/base/controls/btn/design';
+const ENTITY_JOBS = ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y');
+for (const f of [`${ENTITY}/samples/default.html`, `${ENTITY}/btn.json`, 'design/style/elements/btn.css', 'src/app/btn/btn.component.css']) eq(`UI-WEB-79 a merge request that changes ${f} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([f])));
+// UI-WEB-107, UI-WEB-118: a merge request that changes only the design/ subfolder of one entity gets the stylelint job, also when the style layer moved.
+for (const f of [`${ENTITY}/btn.css`, `${ENTITY}/btn.json`, `${ENTITY}/samples/hover.html`, `${ENTITY}/baselines/default.png`, 'src/features/home/screens/main/design/main.css', 'src/ui/blocks/forms/field/design/field.json', 'src/app/layouts/shell/design/shell.css']) {
+  eq(`UI-WEB-107 UI-WEB-120 a merge request that changes ${f} is in the icons, stylelint, screenshot and accessibility jobs`, ENTITY_JOBS, setOf(mr([f])));
+}
+eq('UI-WEB-107 the entities of the default input still start the job once the hook moves the style layer', true, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } }));
+eq('UI-WEB-118 the entities input of the hook starts the job for a project whose source folder is not src', true, included('ui-web-stylelint', mr(['web/ui/base/controls/btn/design/btn.json']), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
+eq('UI-WEB-118 the default entities input no longer starts the job once the hook moves it away', false, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
+// UI-WEB-118: no fragment reads the variables of the old layout, so a hook that sets one changes nothing.
+for (const old of ['UI_WEB_PALETTE_INPUT', 'UI_WEB_SAMPLES_INPUT', 'UI_WEB_SCREENS_INPUT', 'UI_WEB_BASELINES_INPUT']) {
+  for (const name of FILTERED) {
+    eq(`UI-WEB-118 a hook that sets ${old} does not start ${name} for the path it names`, false, included(name, mr(['specs/old-layout/notes.md']), { variables: { [old]: 'specs/**/*' } }));
+  }
+}
 for (const [file, expected] of MATRIX) eq(`CI-FP-1 CI-FP-2 UI-WEB-67 a merge request that changes ${file} is in: ${expected || 'none'}`, expected, setOf(mr([file])));
 eq('CI-FP-1 a merge request that changes a documentation file and one input is in the jobs of the input', ONLY('ui-web-tokens', 'ui-web-screenshots', 'ui-web-a11y'), setOf(mr(['docs/requirements/REQ-1.md', 'design/tokens/color.json'])));
 
@@ -205,13 +217,13 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
     'ui-web-icons': { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } },
     'ui-web-tokens': { variables: { UI_WEB_TOKENS_INPUT: '{brand/tokens,design/tokens}/**/*', UI_WEB_STYLE_INPUT: 'assets/css/**/*' } },
     'ui-web-stylelint': { variables: { UI_WEB_COMPONENTS_INPUT: 'web/**/*.scss' } },
-    'ui-web-screenshots': { variables: { UI_WEB_SOURCE_INPUT: 'web/**/*', UI_WEB_PALETTE_INPUT: 'specs/**/*' } },
+    'ui-web-screenshots': { variables: { UI_WEB_SOURCE_INPUT: 'web/**/*', UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } },
   };
   eq('CI-FP-4 the default style directory no longer starts icons once the hook moves it', false, included('ui-web-icons', mr(['design/style/a.css']), hooks['ui-web-icons']));
   eq('CI-FP-4 the style directory of the hook starts icons', true, included('ui-web-icons', mr(['assets/css/a.css']), hooks['ui-web-icons']));
   eq('CI-FP-4 a brace list in the hook names two token directories', true, included('ui-web-tokens', mr(['brand/tokens/color.json']), hooks['ui-web-tokens']) && included('ui-web-tokens', mr(['design/tokens/color.json']), hooks['ui-web-tokens']));
   eq('CI-FP-4 the component stylesheets of the hook start stylelint, the default ones no longer do', true, included('ui-web-stylelint', mr(['web/x/y.scss']), hooks['ui-web-stylelint']) && !included('ui-web-stylelint', mr(['src/components/y.css']), hooks['ui-web-stylelint']));
-  eq('CI-FP-4 the source and palette variables of the hook start the screenshot job', true, included('ui-web-screenshots', mr(['web/page/x.vue']), hooks['ui-web-screenshots']) && included('ui-web-screenshots', mr(['specs/DS-BTN.json']), hooks['ui-web-screenshots']));
+  eq('CI-FP-4 UI-WEB-118 the source and entities variables of the hook start the screenshot job', true, included('ui-web-screenshots', mr(['web/page/x.vue']), hooks['ui-web-screenshots']) && included('ui-web-screenshots', mr(['web/ui/base/controls/btn/design/btn.png']), hooks['ui-web-screenshots']) && !included('ui-web-screenshots', mr(['src/ui/base/controls/btn/design/baselines/default.png']), { variables: { UI_WEB_SOURCE_INPUT: 'web/**/*.vue', UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
   eq('CI-FP-4 an override never removes the machinery: the fragment still starts the job', true, included('ui-web-icons', mr(['.claude/stack/ui-web/ci/ui-web-icons.yml']), hooks['ui-web-icons']));
   eq('CI-FP-4 a hook that sets a variable no job reads changes nothing', '', setOf(mr(['docs/requirements/REQ-1.md']), { 'ui-web-icons': { variables: { SOMETHING_ELSE: 'x' } } }));
   // An override of a job-level variable for the push pipeline is irrelevant: the push rule has no filter.
@@ -223,7 +235,25 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
   const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
   const defaults = {};
   for (const name of SHAPED) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_WEB_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
-  eq('CI-FP-4 the fragments define exactly the nine variables of the layout-dependent part', 'UI_WEB_BASELINES_INPUT UI_WEB_COMPONENTS_INPUT UI_WEB_FORMAT_INPUT UI_WEB_PALETTE_INPUT UI_WEB_SAMPLES_INPUT UI_WEB_SCREENS_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  eq('CI-FP-4 UI-WEB-118 the fragments define exactly the six variables of the layout-dependent part', 'UI_WEB_COMPONENTS_INPUT UI_WEB_ENTITIES_INPUT UI_WEB_FORMAT_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  // UI-WEB-118: the defaults of the five variables that are not the file kinds of the source, written out.
+  const FIXED = {
+    UI_WEB_STYLE_INPUT: 'design/style/**/*', UI_WEB_TOKENS_INPUT: 'design/tokens/**/*', UI_WEB_COMPONENTS_INPUT: 'src/**/*.css',
+    UI_WEB_ENTITIES_INPUT: 'src/**/design/**/*', UI_WEB_FORMAT_INPUT: 'src/**/*',
+  };
+  for (const [k, v] of Object.entries(FIXED)) eq(`UI-WEB-118 the default of ${k} is ${v}`, v, defaults[k]);
+  // UI-WEB-120: the path inputs each job reads, and no other.
+  const READS = {
+    'ui-web-tokens': ['UI_WEB_STYLE_INPUT', 'UI_WEB_TOKENS_INPUT'],
+    'ui-web-icons': ['UI_WEB_ENTITIES_INPUT', 'UI_WEB_STYLE_INPUT'],
+    'ui-web-stylelint': ['UI_WEB_COMPONENTS_INPUT', 'UI_WEB_ENTITIES_INPUT', 'UI_WEB_STYLE_INPUT'],
+    'ui-web-screenshots': ['UI_WEB_ENTITIES_INPUT', 'UI_WEB_SOURCE_INPUT', 'UI_WEB_STYLE_INPUT', 'UI_WEB_TOKENS_INPUT'],
+    'ui-web-a11y': ['UI_WEB_ENTITIES_INPUT', 'UI_WEB_SOURCE_INPUT', 'UI_WEB_STYLE_INPUT', 'UI_WEB_TOKENS_INPUT'],
+    'ui-web-format': ['UI_WEB_FORMAT_INPUT', 'UI_WEB_STYLE_INPUT'],
+  };
+  for (const [name, vars] of Object.entries(READS)) {
+    eq(`UI-WEB-120 ${name} lists the path inputs ${vars.join(', ')}`, vars.join(' '), jobOf(name).rules[0].changes.paths.filter((p) => p.startsWith('$')).map((p) => p.slice(1)).sort().join(' '));
+  }
   for (const [k, v] of Object.entries(defaults)) {
     // UI_WEB_SOURCE_INPUT is documented by its file kinds; every other default is written out in the table.
     if (k === 'UI_WEB_SOURCE_INPUT') {
@@ -278,6 +308,7 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
     ['docs/ci/docs-linked.yml', 'docs-linked-compare'],
     ['ui/ci/ui-linkage.yml', 'ui-linkage-check'],
     ['ui/ci/ui-locale.yml', 'ui-locale-check'],
+    ['ui/ci/ui-structure.yml', 'ui-structure-check'],
     ['requirements/ci/requirements-change-gate.yml', 'requirements-change-gate'],
   ];
   for (const [file, name] of guards) {

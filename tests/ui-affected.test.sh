@@ -83,17 +83,17 @@ spec "$R" DS-FIELD-TEXT 1
 spec "$R" DS-CHIP 1
 spec "$R" DS-CARD 1
 # DS-CARD shares a style file with DS-BUTTON
-put "$R" design/palette/DS-CARD.json '{
-  "id": "DS-CARD", "version": 1, "sizes": [], "variants": [],
-  "states": [{ "name": "default", "sample": "design/samples/ds-card-default.html" }],
+put "$R" src/ui/base/controls/ds-card/design/ds-card.json '{
+  "level": "base", "id": "DS-CARD", "version": 1, "sizes": [], "variants": [],
+  "states": [{ "name": "default", "sample": "src/ui/base/controls/ds-card/design/samples/default.html" }],
   "events": [], "textSlots": [],
-  "styles": ["design/styles/ds-card.css", "design/styles/shared.css"]
+  "styles": ["src/ui/base/controls/ds-card/design/ds-card.css", "design/styles/shared.css"]
 }'
-put "$R" design/palette/DS-BUTTON.json '{
-  "id": "DS-BUTTON", "version": 1, "sizes": [], "variants": [],
-  "states": [{ "name": "default", "sample": "design/samples/ds-button-default.html" }],
+put "$R" src/ui/base/controls/ds-button/design/ds-button.json '{
+  "level": "base", "id": "DS-BUTTON", "version": 1, "sizes": [], "variants": [],
+  "states": [{ "name": "default", "sample": "src/ui/base/controls/ds-button/design/samples/default.html" }],
   "events": [], "textSlots": [],
-  "styles": ["design/styles/ds-button.css", "design/styles/shared.css"]
+  "styles": ["src/ui/base/controls/ds-button/design/ds-button.css", "design/styles/shared.css"]
 }'
 put "$R" design/styles/shared.css "x"
 put "$R" src/button/index.tsx "// implements DS-BUTTON@1
@@ -165,7 +165,7 @@ check "UI-AFF-2 a component path with a space is read whole" "$(nl components 's
 
 # ---- B: element styles and specs (UI-AFF-14) ----------------------------------------------------
 reset_base
-put "$R" design/styles/ds-button.css "changed"
+put "$R" src/ui/base/controls/ds-button/design/ds-button.css "changed"
 commit_all
 check "UI-AFF-14 a changed element style selects the element's components and their composers" \
   "$(nl components src/button/index.tsx src/form/login.tsx src/page/page.tsx)"
@@ -177,19 +177,19 @@ check "UI-AFF-14 a style listed by two elements selects the components of both" 
   "$(nl components src/button/index.tsx src/card/card.tsx src/form/login.tsx src/page/page.tsx)"
 
 reset_base
-put "$R" design/palette/DS-FIELD-TEXT.json "$(cat "$R/design/palette/DS-FIELD-TEXT.json")
+put "$R" src/ui/base/controls/ds-field-text/design/ds-field-text.json "$(cat "$R/src/ui/base/controls/ds-field-text/design/ds-field-text.json")
 "
 commit_all
 check "UI-AFF-14 a changed element spec selects the element's components and their composers" \
   "$(nl components src/field/field.tsx src/form/login.tsx src/page/page.tsx)"
 
 reset_base
-put "$R" design/styles/ds-chip.css "changed"
+put "$R" src/ui/base/controls/ds-chip/design/ds-chip.css "changed"
 commit_all
 check "UI-AFF-14 a style of an element no component declares selects nothing" "none"
 
 reset_base
-put "$R" design/palette/DS-CHIP.json "$(cat "$R/design/palette/DS-CHIP.json")
+put "$R" src/ui/base/controls/ds-chip/design/ds-chip.json "$(cat "$R/src/ui/base/controls/ds-chip/design/ds-chip.json")
 "
 commit_all
 check "UI-AFF-14 the spec of an element no component declares selects nothing" "none"
@@ -213,7 +213,7 @@ check "UI-AFF-23 UI-AFF-12 a changed generated copy under a global base is judge
   "$(nl 'full run' 'reason: design/base/reset.css: global base (design/base)')"
 
 reset_base
-put "$R" design/styles/ds-button.inline.css "changed"
+put "$R" "$(edir DS-BUTTON)/design/ds-button.inline.css" "changed"
 commit_all
 check "UI-AFF-23 UI-AFF-14 a changed generated copy selects what its source stylesheet selects (the element's components and their composers)" \
   "$(nl components src/button/index.tsx src/form/login.tsx src/page/page.tsx)"
@@ -231,7 +231,7 @@ check "UI-AFF-23 UI-AFF-10 a copy of a file in both globalBase and ignore is jud
   "$(nl 'full run' 'reason: design/base/ignored.css: global base (design/base)')"
 
 reset_base
-put "$R" design/styles/ds-chip.inline.css "changed"
+put "$R" "$(edir DS-CHIP)/design/ds-chip.inline.css" "changed"
 commit_all
 check "UI-AFF-23 UI-AFF-14 a copy of a style no component declares selects nothing, like its source" "none"
 
@@ -325,10 +325,10 @@ put "$R" .claude/ui-affected.json '{}'
 check "UI-AFF-17 the same file without the extra root lies under no root: not UI-relevant" "none"
 
 reset_base
-put "$R" design/palette/README.md "x"
+put "$R" "$(edir DS-BUTTON)/notes.md" "x"
 commit_all
-check "UI-AFF-15 a stray file in the palette directory is unclassified" \
-  "$(nl 'full run' 'reason: design/palette/README.md: unclassified under UI root (design/palette)')"
+check "UI-AFF-15 a stray file in an entity folder, outside its design subfolder, is unclassified" \
+  "$(nl 'full run' "reason: $(edir DS-BUTTON)/notes.md: unclassified under UI root (src)")"
 
 # ---- E: not UI-relevant (UI-AFF-17) -----------------------------------------------------------------
 reset_base
@@ -419,7 +419,9 @@ put "$M" web/lib/b.ts "x"
 put "$M" web/lib/c.ts "x"
 put "$M" web/lib/d.ts "x"
 put "$M" web/theme/s.css "x"
-put "$M" .claude/ui-linkage.json '{ "palette": "web/pal", "components": ["web/lib"] }'
+put "$M" .claude/ui-linkage.json '{ "components": ["web/lib"] }'
+spec "$M" DS-D 1
+spec "$M" DS-GONE 1
 G "$M" add -A
 G "$M" commit -q -m base
 G "$M" tag base
@@ -456,17 +458,17 @@ G "$M" commit -q -m new
 aff --target base --map "$WORK_DIR/map.json"
 assert_eq "UI-AFF-15 --map: a file the map does not know under the configured component directory is a full run" "$(nl 'full run' 'reason: web/lib/new.ts: no component imports it (web/lib)')" "$OUT"
 G "$M" reset -q --hard base
-put "$M" web/pal/DS-D.json "y"
+put "$M" "$(edir DS-D)/design/samples/default.html" "y"
 G "$M" add -A
 G "$M" commit -q -m spec
 aff --target base --map "$WORK_DIR/map.json"
-assert_eq "UI-AFF-14 --map: <palette>/<ID>.json of a map element seeds its components" "$(nl components web/lib/d.ts)" "$OUT"
+assert_eq "UI-AFF-14 UI-ENT-3 --map: a file in the design subfolder of the entity whose id is a map element seeds its components" "$(nl components web/lib/d.ts)" "$OUT"
 G "$M" reset -q --hard base
-put "$M" web/pal/DS-GONE.json "y"
+put "$M" "$(edir DS-GONE)/design/samples/default.html" "y"
 G "$M" add -A
 G "$M" commit -q -m spec2
 aff --target base --map "$WORK_DIR/map.json"
-assert_eq "UI-AFF-14 UI-AFF-15 a spec file of an element the map lacks is unclassified: full run" "$(nl 'full run' 'reason: web/pal/DS-GONE.json: unclassified under UI root (web/pal)')" "$OUT"
+assert_eq "UI-AFF-14 UI-AFF-15 a file in the design subfolder of an entity whose id the map lacks is unclassified: full run" "$(nl 'full run' "reason: $(edir DS-GONE)/design/samples/default.html: unclassified under UI root ($(edir DS-GONE))")" "$OUT"
 
 printf '%s' '{"version": 2}' > "$WORK_DIR/bad-map.json"
 aff --target base --map "$WORK_DIR/bad-map.json"
@@ -515,12 +517,12 @@ aff --target --json
 assert_eq "UI-AFF-2 a --target that looks like an option is a usage error, never handed to git" "2" "$RC"
 
 # a malformed spec: MALFORMED lines on stderr, no verdict, exit 1
-put "$R" design/palette/DS-BAD.json '{ "version": 1 }'
+put "$R" src/ui/base/controls/ds-bad/design/ds-bad.json '{ "version": 1 }'
 aff --target base
 assert_eq "UI-AFF-3 UI-AFF-7 a malformed spec: exit 1" "1" "$RC"
 assert_eq "UI-AFF-7 a malformed spec: no verdict on stdout" "" "$OUT"
-case "$ERR" in *"MALFORMED design/palette/DS-BAD.json"*) ;; *) fail "UI-AFF-3 the MALFORMED line is printed" "$ERR" ;; esac
-rm -f "$R/design/palette/DS-BAD.json"
+case "$ERR" in *"MALFORMED src/ui/base/controls/ds-bad/design/ds-bad.json"*) ;; *) fail "UI-AFF-3 the MALFORMED line is printed" "$ERR" ;; esac
+rm -f "$R/src/ui/base/controls/ds-bad/design/ds-bad.json"
 
 # config errors
 put "$R" .claude/ui-affected.json '{ "globalBases": [] }'
@@ -559,11 +561,11 @@ check_full() {
 }
 check_full --full
 check_full --full --target no-such-ref
-put "$R" design/palette/DS-BAD.json '{ "version": 1 }'
+put "$R" src/ui/base/controls/ds-bad/design/ds-bad.json '{ "version": 1 }'
 check_full --full
 put "$R" .claude/ui-affected.json '{ nope'
 check_full --full
-rm -f "$R/design/palette/DS-BAD.json" "$R/.claude/ui-affected.json"
+rm -f "$R/src/ui/base/controls/ds-bad/design/ds-bad.json" "$R/.claude/ui-affected.json"
 RC=0
 node "$AFF" --root "$NOGIT" --full > "$WORK_DIR/out" 2>&1 || RC=$?
 assert_eq "UI-AFF-18 --full runs no git command: it works outside a work tree" "0" "$RC"
@@ -591,11 +593,11 @@ put "$R" src/card/card.tsx "// implements DS-CARD@1
 export const C = 1;"
 put "$R" src/page/page.tsx "// implements DS-PAGE@1
 import { B } from '../button';"
-put "$R" design/palette/DS-CARD.json '{
-  "id": "DS-CARD", "version": 1, "sizes": [], "variants": [],
-  "states": [{ "name": "default", "sample": "design/samples/ds-card-default.html" }],
+put "$R" src/ui/base/controls/ds-card/design/ds-card.json '{
+  "level": "base", "id": "DS-CARD", "version": 1, "sizes": [], "variants": [],
+  "states": [{ "name": "default", "sample": "src/ui/base/controls/ds-card/design/samples/default.html" }],
   "events": [], "textSlots": [],
-  "styles": ["design/styles/ds-card.css", "src/button/index.tsx"]
+  "styles": ["src/ui/base/controls/ds-card/design/ds-card.css", "src/button/index.tsx"]
 }'
 put "$R" .claude/ui-affected.json '{ "ignore": [".claude/ui-affected.json", ".claude/ui-linkage.json"] }'
 put "$R" .claude/ui-linkage.json '{}'
@@ -609,7 +611,7 @@ check "UI-AFF-10 UI-AFF-14 a path that is a component and an element's style poi
   "$(nl components src/button/index.tsx src/card/card.tsx src/page/page.tsx)"
 
 reset_base
-put "$R" .claude/ui-linkage.json '{ "palette": "design/palette" }'
+put "$R" .claude/ui-linkage.json '{ "components": ["src"] }'
 commit_all
 check "UI-AFF-19 a changed .claude/ui-linkage.json forces a full run although an ignore entry names it" \
   "$(nl 'full run' 'reason: .claude/ui-linkage.json: configuration (.claude/ui-linkage.json)')"
@@ -622,7 +624,7 @@ check "UI-AFF-19 a changed .claude/ui-affected.json forces a full run although a
 
 reset_base
 put "$R" .claude/ui-affected.json '{ "globalBase": [".claude"], "ignore": [".claude/ui-affected.json"], "tokens": [".claude"] }'
-put "$R" .claude/ui-linkage.json '{ "palette": "design/palette" }'
+put "$R" .claude/ui-linkage.json '{ "components": ["src"] }'
 commit_all
 check "UI-AFF-19 UI-AFF-16 the configuration reason comes before globalBase and tokens; both files give one reason each, sorted" \
   "$(nl 'full run' 'reason: .claude/ui-affected.json: configuration (.claude/ui-affected.json)' 'reason: .claude/ui-linkage.json: configuration (.claude/ui-linkage.json)')"
@@ -713,77 +715,103 @@ aff --target -x
 assert_eq "UI-AFF-7 a --target starting with a dash is a usage error" "2" "$RC"
 assert_eq "UI-AFF-7 and prints nothing on stdout" "" "$OUT"
 
-# ---- screen stylesheets (UI-AFF-27, UI-AFF-25) -----------------------------------------------------------------
+# ---- the design subfolder of an entity (UI-AFF-14, UI-AFF-25, UI-AFF-27) ------------------------------------------
 R="$(new_root proj5)"
 G "$R" init -q
 spec "$R" DS-BUTTON 1
+screen_spec "$R" home home main '["DS-BUTTON"]'
+layout_spec "$R" main
+SD="$(sdir home home)"
+LD="$(ldir main)"
+BD="$(edir DS-BUTTON)"
 put "$R" src/button/index.tsx "// implements DS-BUTTON@1
 export const B = 1;"
-put "$R" design/style/screens/home.css "/* layout */"
-put "$R" ui/layout/home.css "/* layout */"
-put "$R" design/style/screens-extra/x.css "x"
+put "$R" "$BD/design/baselines/default.png" "png"
 put "$R" design/style/global.css "x"
-put "$R" .claude/ui-affected.json '{ "roots": ["design"] }'
 G "$R" add -A
 G "$R" commit -q -m base
 G "$R" tag base
 
-put "$R" design/style/screens/home.css "changed"
+put "$R" "$SD/design/home.css" "changed"
 commit_all
-check "UI-AFF-27 a change only to a screen stylesheet under the default screenStyles is none although the path lies under a UI root" "none"
+check "UI-AFF-27 UI-AFF-25 a change only inside the design subfolder of a screen is none although the path lies under a UI root" "none"
 
 reset_base
-put "$R" design/style/screens/home.css "changed"
-put "$R" design/style/screens/new-page.css "new"
+put "$R" "$SD/design/home.css" "changed"
+put "$R" "$SD/design/samples/new.html" "new"
+put "$R" "$SD/design/baselines/default.png" "new"
+put "$R" "$SD/design/home.json" "$(cat "$R/$SD/design/home.json")
+"
+commit_all
+check "UI-AFF-27 its stylesheet, passport, samples and baselines are all classified: never a full run" "none"
+
+reset_base
+put "$R" "$LD/design/main.css" "changed"
+commit_all
+check "UI-AFF-27 the design subfolder of a layout seeds no component and is never a full run" "none"
+
+reset_base
+put "$R" "$SD/design/home.css" "changed"
 put "$R" src/button/index.tsx "// implements DS-BUTTON@1
 export const B = 2;"
 commit_all
-check "UI-AFF-27 UI-AFF-25 a screen stylesheet together with a component change selects that component only" \
+check "UI-AFF-27 UI-AFF-25 a screen design file together with a component change selects that component only" \
   "$(nl components src/button/index.tsx)"
 
 reset_base
-put "$R" design/style/screens-extra/x.css "changed"
+put "$R" "$SD/home.html" "changed"
 commit_all
-check "UI-AFF-27 a sibling directory that only shares the screenStyles prefix is no screen stylesheet: unclassified under a UI root, full run" \
-  "$(nl 'full run' 'reason: design/style/screens-extra/x.css: unclassified under UI root (design)')"
+check "UI-AFF-27 a file of the screen folder outside its design subfolder is no design file: unclassified under a UI root, full run" \
+  "$(nl 'full run' "reason: $SD/home.html: unclassified under UI root (src)")"
 
 reset_base
-put "$R" design/style/screens/home.css "changed"
+put "$R" "$BD/design/ds-button.css" "changed"
 commit_all
-put "$R" .claude/ui-affected.json '{ "roots": ["design"], "tokens": ["design/style/screens/home.css"] }'
-check "UI-AFF-27 UI-AFF-10 a tokens entry covering a screen stylesheet wins: step 1 comes before step 3, a full run" \
-  "$(nl 'full run' 'reason: design/style/screens/home.css: token (design/style/screens/home.css)')"
-
-put "$R" .claude/ui-affected.json '{ "roots": ["design"], "ignore": ["design/style/screens"] }'
-check "UI-AFF-27 UI-AFF-10 an ignore entry covering a screen stylesheet hides it: step 2 comes before step 3" "none"
+check "UI-AFF-14 the stylesheet in the design subfolder of a base element selects the components declaring it" \
+  "$(nl components src/button/index.tsx)"
 
 reset_base
-put "$R" ui/layout/home.css "changed"
-put "$R" design/style/screens/home.css "changed"
+put "$R" "$BD/design/samples/default.html" "changed"
 commit_all
-put "$R" .claude/ui-affected.json '{ "roots": ["design", "ui"] }'
-put "$R" .claude/ui-linkage.json '{ "screenStyles": "ui/layout/" }'
-check "UI-AFF-27 a configured screenStyles directory is the one read: its stylesheet is none, the default directory is then an ordinary UI-root path" \
-  "$(nl 'full run' 'reason: design/style/screens/home.css: unclassified under UI root (design)')"
+check "UI-AFF-14 a sample in the design subfolder of a base element selects the components declaring it" \
+  "$(nl components src/button/index.tsx)"
 
-# a screenStyles directory under or equal to a globalBase entry is a config error naming both
-put "$R" .claude/ui-linkage.json '{}'
-for _gb in 'design/style' 'design/style/screens' '.'; do
+reset_base
+put "$R" "$BD/design/baselines/default.png" "changed"
+commit_all
+check "UI-AFF-14 a baseline in the design subfolder of a base element selects the components declaring it" \
+  "$(nl components src/button/index.tsx)"
+
+reset_base
+put "$R" "$SD/design/home.css" "changed"
+commit_all
+put "$R" .claude/ui-affected.json "{ \"tokens\": [\"$SD/design/home.css\"] }"
+check "UI-AFF-27 UI-AFF-10 a tokens entry covering a screen design file wins: step 1 comes before step 3, a full run" \
+  "$(nl 'full run' "reason: $SD/design/home.css: token ($SD/design/home.css)")"
+
+put "$R" .claude/ui-affected.json "{ \"ignore\": [\"$SD/design\"] }"
+check "UI-AFF-27 UI-AFF-10 an ignore entry covering a screen design file hides it: step 2 comes before step 3" "none"
+
+# a globalBase entry that holds or equals the design subfolder of a screen or a layout is a config error naming both
+for _gb in 'src/features' "$SD/design" "$LD" 'src' '.'; do
   put "$R" .claude/ui-affected.json "{ \"globalBase\": [\"$_gb\"] }"
   aff --target base
-  assert_eq "UI-AFF-27 UI-AFF-12 a screenStyles directory under or equal to the globalBase entry [$_gb]: exit 2" "2" "$RC"
+  assert_eq "UI-AFF-27 UI-AFF-12 a globalBase entry [$_gb] over a screen or layout design subfolder: exit 2" "2" "$RC"
   assert_eq "UI-AFF-27 no verdict on stdout for [$_gb]" "" "$OUT"
-  case "$ERR" in *screenStyles*globalBase*) ;; *) fail "UI-AFF-27 the message names both keys for [$_gb]" "$ERR" ;; esac
+  case "$ERR" in *"design subfolder"*globalBase*) ;; *) fail "UI-AFF-27 the message names the design subfolder and the globalBase key for [$_gb]" "$ERR" ;; esac
   case "$ERR" in *"\"$_gb\""*) ;; *) fail "UI-AFF-27 the message names the globalBase entry [$_gb]" "$ERR" ;; esac
 done
-put "$R" .claude/ui-affected.json '{ "globalBase": ["design/style/screens-extra", "design/style/global.css"] }'
+put "$R" .claude/ui-affected.json "{ \"globalBase\": [\"$SD/design-extra\", \"design/style/global.css\", \"$LD/design/main.cssx\"] }"
 aff --target base
-assert_eq "UI-AFF-27 a globalBase entry that only shares a prefix with screenStyles, or sits beside it, is no error" "0" "$RC"
-put "$R" .claude/ui-affected.json '{ "globalBase": ["design/style"] }'
+assert_eq "UI-AFF-27 a globalBase entry that only shares a prefix with a design subfolder, or sits beside it, is no error" "0" "$RC"
+put "$R" .claude/ui-affected.json "{ \"globalBase\": [\"$BD/design\"] }"
+aff --target base
+assert_eq "UI-AFF-27 the error is for the design subfolder of a screen or a layout only: one of a base element under globalBase is none" "0" "$RC"
+put "$R" .claude/ui-affected.json '{ "globalBase": ["src"] }'
 aff --full
 assert_eq "UI-AFF-27 --full reads no config: the conflicting pair does not stop it" "0" "$RC"
 
-# the error applies only when screenStyles is set explicitly or the default directory exists in the tree
+# no screen or layout at all: a globalBase entry over the global design files is no error
 R="$(new_root proj6)"
 G "$R" init -q
 put "$R" design/style/other.css "x"
@@ -794,16 +822,33 @@ G "$R" tag base
 put "$R" design/style/other.css "changed"
 commit_all
 aff --target base
-assert_eq "UI-AFF-27 neither the key nor the default directory: a globalBase entry over the default path is no error" "0" "$RC"
+assert_eq "UI-AFF-27 with no screen or layout, a globalBase entry over the global design files is no error" "0" "$RC"
 assert_eq "UI-AFF-27 UI-AFF-12 and the path is global base as before" "$(nl 'full run' 'reason: design/style/other.css: global base (design)')" "$OUT"
-put "$R" .claude/ui-linkage.json '{ "screenStyles": "design/style/screens" }'
-aff --target base
-assert_eq "UI-AFF-27 the key set explicitly under a globalBase entry, the directory absent: exit 2" "2" "$RC"
-case "$ERR" in *screenStyles*globalBase*) ;; *) fail "UI-AFF-27 the message names both keys (explicit key)" "$ERR" ;; esac
-put "$R" .claude/ui-linkage.json '{}'
+
+# a directory of the old layout under --root is a usage error of every run that reads the entities (UI-ENT-6, UI-AFF-7)
+R="$(new_root proj-old)"
+G "$R" init -q
+spec "$R" DS-BUTTON 1
+put "$R" src/button/index.tsx "// implements DS-BUTTON@1
+export const B = 1;"
+put "$R" design/palette/DS-OLD.json "{}"
 put "$R" design/style/screens/home.css "x"
+G "$R" add -A
+G "$R" commit -q -m base
+G "$R" tag base
+put "$R" src/button/index.tsx "// implements DS-BUTTON@1
+export const B = 2;"
+commit_all
 aff --target base
-assert_eq "UI-AFF-27 the default directory exists in the tree under a globalBase entry: exit 2" "2" "$RC"
+assert_eq "UI-ENT-6 UI-AFF-7 a directory of the old layout under --root: usage error, exit 2" "2" "$RC"
+assert_eq "UI-ENT-6 UI-AFF-7 no verdict on stdout" "" "$OUT"
+case "$ERR" in *design/palette*design/style/screens*"Migrating from the old layout"*"stack/ui/README.md"*) ;; *) fail "UI-ENT-6 the message names every directory found and the migration section" "$ERR" ;; esac
+printf '%s' '{"components": {}, "elements": {}, "version": 1}' > "$WORK_DIR/empty-map.json"
+aff --target base --map "$WORK_DIR/empty-map.json"
+assert_eq "UI-ENT-6 UI-AFF-7 --map reads the entities too: exit 2" "2" "$RC"
+aff --full
+assert_eq "UI-AFF-18 UI-AFF-7 --full reads no entity: the old layout does not stop it" "0" "$RC"
+assert_eq "UI-AFF-18 --full verdict with an old layout on disk" "$(nl 'full run' 'reason: --full: requested')" "$OUT"
 
 # ---- L: the import graph (UI-AFF-26, UI-AFF-28, UI-AFF-29, UI-AFF-30) ------------------------------------
 # A imports a helper and a barrel that re-exports B; C composes A; D is unrelated; a story imports B; an
@@ -908,8 +953,8 @@ check "UI-AFF-29 a module reached by a component is not widened by an import it 
 
 # ---- J: shape of the script itself (UI-AFF-1, UI-LAY-3) -----------------------------------------------------
 REQUIRES="$(grep -o "require('[^']*')" "$AFF" | sort -u | tr '\n' ' ')"
-assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the sibling ui-linkage.cjs (no second map parser)" \
-  "require('./ui-linkage.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
+assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the siblings ui-linkage.cjs and ui-entities.cjs (no second map parser, no second entity finder)" \
+  "require('./ui-entities.cjs') require('./ui-linkage.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
 assert_eq "UI-AFF-1 the script ships beside ui-linkage.cjs" "yes" "$([ -f "$REPO_ROOT/stack/ui/tooling/ui-linkage.cjs" ] && echo yes || echo no)"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

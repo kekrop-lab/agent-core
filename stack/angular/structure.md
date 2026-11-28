@@ -5,25 +5,25 @@ Nine conventions for an Angular web frontend. Each is one section with a stable 
 <!-- id: palette -->
 ## The palette apart
 
-Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
-The helpers of a group are the non-element code of that group alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element. The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.
+Palette components live only in `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks), UI-ANG-7, UI-STL-1. Groups are by control type and domains by meaning (UI-STR-10); their names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
+The helpers of a group are the non-element code of that group or domain alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `_support/`, of the group or domain folder, and nowhere else in `src/ui/`. It holds no palette element. The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.
 
 <!-- id: unit-folder -->
 ## A folder per unit
 
-Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element also has `<name>.stories.ts`, required for a palette element only; a feature component, a directive and a pipe have no story. Tests sit next to the unit.
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element also has `<name>.stories.ts`, required for a palette element only; a feature component, a directive and a pipe have no story. Tests sit next to the unit. The folder of an entity (a base element, a block, a screen or a layout) also holds its `design/` subfolder, the Designer's alone: the Coder writes nothing inside it, and code of an entity with no `design/` subfolder fails the merge gate (UI-STR-8, UI-STR-11).
 
 <!-- id: palette-size -->
 ## At most 5 files per palette folder
 
-At most 5 files per palette folder. More means splitting into subfolders. The helper subfolder `src/ui/<group>/_support/` (see `palette`) is outside this count. The `angular-structure` job reports a folder over the count.
+At most 5 files per palette folder. More means splitting into subfolders. The helper subfolder `_support/` of a group or a domain (see `palette`) is outside this count. The `angular-structure` job reports a folder over the count.
 For the rest of the code it is a wish, not a rule: a folder that has grown is split into subfolders by meaning.
 
 <!-- id: feature -->
 ## A feature
 
-A feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside. A page also has its own folder with its own test.
-A feature holds only the folders it needs: a feature with no pages, such as a service, a pipe or a signal bridge, has no `pages/` and no `routing/`, and `index.ts` stays.
+A feature is `src/features/<feature>/{screens,blocks,routing}/` plus `index.ts`, its only entry from outside (UI-ANG-10). A screen (`screens/<screen>/`, UI-STL-3) and a block of the feature (`blocks/<name>/`, UI-STL-2) each have their own folder with their own test; a block lives in the feature only when it needs something from it, every other block lives in `src/ui/blocks/` (UI-STL-1, UI-STL-2). A layout lives in `src/app/layouts/<name>/` (UI-STL-3).
+A feature holds only the folders it needs: a feature with no screens, such as a service, a pipe or a signal bridge, has no `screens/` and no `routing/`, and `index.ts` stays.
 
 <!-- id: no-shared-feature -->
 ## No grab-bag shared package

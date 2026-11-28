@@ -114,8 +114,13 @@ const MATRIX = [
   ['design/style/tokens.ts', RN_LAYER],
   ['design/style/button.styles.ts', RN_LAYER],
   ['design/tokens/color.json', ONLY('ui-react-native-tokens', 'ui-react-native-screenshots', 'ui-react-native-a11y')],
-  ['src/screens/Home.tsx', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
-  ['design/style/screens/home.styles.ts', RN_LAYER],
+  // UI-RN-65: the screen and layout folders, and the design subfolder of every entity, are inputs; the directory of the old layout is not
+  ['src/features/shop/screens/home/Home.tsx', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/app/layouts/main/Main.tsx', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/screens/Home.tsx', ONLY('ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/features/shop/screens/home/design/home.styles.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/features/shop/blocks/promo/design/promo.styles.ios.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/ui/base/controls/btn/design/btn.styles.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['src/components/button/button.styles.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['src/components/button/button.styles.ios.ts', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['src/components/button/button.tsx', ONLY('ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
@@ -123,8 +128,9 @@ const MATRIX = [
   ['libs/ui/button.tsx', RN_STORYBOOK],
   ['assets/logo.png', RN_STORYBOOK],
   ['assets/fonts/Inter.ttf', RN_STORYBOOK],
-  ['design/screenshots/DS-BTN/default.png', RN_STORYBOOK],
-  ['design/palette/DS-BTN.json', RN_STORYBOOK],
+  ['src/ui/base/controls/btn/design/baselines/default.png', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/ui/base/controls/btn/design/btn.json', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
+  ['src/ui/base/controls/btn/design/samples/default.sample.tsx', ONLY('ui-react-native-lint', 'ui-react-native-screenshots', 'ui-react-native-a11y', 'java-verify')],
   ['.storybook/preview.tsx', RN_STORYBOOK],
   ['.rnstorybook/index.js', RN_STORYBOOK],
   ['apps/shop/.storybook/main.ts', RN_STORYBOOK],
@@ -216,15 +222,15 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   const hooks = {
     'ui-react-native-tokens': { variables: { UI_RN_TOKENS_INPUT: '{brand/tokens,design/tokens}/**/*', UI_RN_STYLE_INPUT: 'assets/style/**/*' } },
     'ui-react-native-lint': { variables: { UI_RN_COMPONENTS_INPUT: 'app/**/*.styles*.ts' } },
-    'ui-react-native-screenshots': { variables: { UI_RN_SOURCE_INPUT: 'app/**/*', UI_RN_PALETTE_INPUT: 'specs/**/*' } },
+    'ui-react-native-screenshots': { variables: { UI_RN_SOURCE_INPUT: 'app/**/*', UI_RN_DESIGN_INPUT: 'specs/**/design/**/*' } },
     'java-verify': { variables: { JAVA_VERIFY_SOURCE_INPUT: '{app,lib}/**/*' } },
   };
   eq('CI-FP-4 UI-RN-55 the style directory of the hook starts the tokens job, the default one no longer does', true, included('ui-react-native-tokens', mr(['assets/style/x.ts']), hooks['ui-react-native-tokens']) && !included('ui-react-native-tokens', mr(['design/style/x.ts']), hooks['ui-react-native-tokens']));
   eq('CI-FP-4 UI-RN-55 a brace list in the hook names two token directories', true, included('ui-react-native-tokens', mr(['brand/tokens/color.json']), hooks['ui-react-native-tokens']) && included('ui-react-native-tokens', mr(['design/tokens/color.json']), hooks['ui-react-native-tokens']));
   eq('CI-FP-4 UI-RN-55 the component style files of the hook start lint, the default ones no longer do', true, included('ui-react-native-lint', mr(['app/x/y.styles.ts']), hooks['ui-react-native-lint']) && !included('ui-react-native-lint', mr(['src/x/y.styles.ts']), hooks['ui-react-native-lint']));
-  const screenHook = { variables: { UI_RN_SCREENS_INPUT: 'app/screens/**/*', UI_RN_SCREENSTYLES_INPUT: 'app/layout/**/*' } };
-  eq('CI-FP-4 UI-RN-60 the screen variables of the hook start lint for a moved screen directory and screen stylesheet directory, the default screen directory no longer does', true, included('ui-react-native-lint', mr(['app/screens/Home.tsx']), screenHook) && included('ui-react-native-lint', mr(['app/layout/home.styles.ts']), screenHook) && !included('ui-react-native-lint', mr(['src/screens/Home.tsx']), screenHook));
-  eq('CI-FP-4 UI-RN-55 the source and palette variables of the hook start the screenshot job', true, included('ui-react-native-screenshots', mr(['app/page/x.vue']), hooks['ui-react-native-screenshots']) && included('ui-react-native-screenshots', mr(['specs/DS-BTN.json']), hooks['ui-react-native-screenshots']));
+  const screenHook = { variables: { UI_RN_SCREENS_INPUT: 'app/screens/**/*', UI_RN_DESIGN_INPUT: 'app/**/design/**/*' } };
+  eq('CI-FP-4 UI-RN-60 UI-RN-65 the screen and design variables of the hook start lint for a moved screen directory and design subfolder, the default screen folders and design subfolders no longer do', true, included('ui-react-native-lint', mr(['app/screens/Home.tsx']), screenHook) && included('ui-react-native-lint', mr(['app/x/design/home.styles.ts']), screenHook) && !included('ui-react-native-lint', mr(['src/features/shop/screens/home/Home.tsx']), screenHook) && !included('ui-react-native-lint', mr(['src/ui/base/controls/btn/design/btn.json']), screenHook));
+  eq('CI-FP-4 UI-RN-55 UI-RN-65 the source and design variables of the hook start the screenshot job', true, included('ui-react-native-screenshots', mr(['app/page/x.vue']), hooks['ui-react-native-screenshots']) && included('ui-react-native-screenshots', mr(['specs/btn/design/baselines/default.png']), hooks['ui-react-native-screenshots']) && !included('ui-react-native-screenshots', mr(['src/ui/base/controls/btn/design/baselines/default.png']), { variables: { UI_RN_SOURCE_INPUT: 'app/**/*.vue', UI_RN_DESIGN_INPUT: 'specs/**/design/**/*' } }));
   eq('CI-FP-4 VEN-STK-20 the source variable of the hook starts java-verify for a layout with no src directory', true, included('java-verify', mr(['app/data/seed.csv']), hooks['java-verify']) && included('java-verify', mr(['lib/x.txt']), hooks['java-verify']) && !included('java-verify', mr(['src/main/resources/x.txt']), hooks['java-verify']));
   eq('CI-FP-4 VEN-STK-6 VEN-STK-20 the java-verify hook reaches java-agent-layers-check too, and that job reads none of the source variable', false, included('java-agent-layers-check', mr(['app/data/seed.csv']), hooks['java-verify']));
   eq('CI-FP-4 UI-RN-55 VEN-STK-20 an override never removes the machinery: the fragment still starts the job', true, included('ui-react-native-tokens', mr(['.claude/stack/ui-react-native/ci/ui-rn-tokens.yml']), hooks['ui-react-native-tokens']) && included('java-verify', mr(['pom.xml']), hooks['java-verify']));
@@ -240,7 +246,17 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   const javaReadme = fs.readFileSync(path.join(STACKS, 'java', 'README.md'), 'utf8');
   const defaults = {};
   for (const name of [...RN, FORMAT]) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_RN_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
-  eq('CI-FP-4 UI-RN-55 the react-native fragments define exactly the nine variables of the layout-dependent part (UI-RN-60 adds the screens and the screen stylesheets)', 'UI_RN_BASELINES_INPUT UI_RN_COMPONENTS_INPUT UI_RN_FORMAT_INPUT UI_RN_PALETTE_INPUT UI_RN_SCREENSTYLES_INPUT UI_RN_SCREENS_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  eq('CI-FP-4 UI-RN-55 UI-RN-65 the react-native fragments define exactly the seven variables of the layout-dependent part: none names a baselines, palette or screen stylesheet directory', 'UI_RN_COMPONENTS_INPUT UI_RN_DESIGN_INPUT UI_RN_FORMAT_INPUT UI_RN_SCREENS_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
+  const { UI_RN_SOURCE_INPUT: sourceDefault, ...pathDefaults } = defaults;
+  eq('UI-RN-65 the default of each input variable names the per-entity paths', JSON.stringify({ UI_RN_COMPONENTS_INPUT: 'src/**/*.styles*.ts', UI_RN_DESIGN_INPUT: 'src/**/design/**/*', UI_RN_FORMAT_INPUT: 'src/**/*', UI_RN_SCREENS_INPUT: 'src/{features/*/screens,app/layouts}/**/*', UI_RN_STYLE_INPUT: 'design/style/**/*', UI_RN_TOKENS_INPUT: 'design/tokens/**/*' }), JSON.stringify(Object.fromEntries(Object.entries(pathDefaults).sort(([a], [b]) => (a < b ? -1 : 1)))));
+  check('UI-RN-65 UI_RN_SOURCE_INPUT is every file of the build kinds, from the repository root', /^\*\*\/\*\.\{[a-z,0-9]+\}$/.test(sourceDefault) && sourceDefault.includes('tsx') && sourceDefault.includes('png'), sourceDefault);
+  // each job reads the variables UI-RN-65 lists for it
+  const readBy = (name) => jobOf(name).rules[0].changes.paths.filter((p) => p.startsWith('$')).map((p) => p.slice(1)).sort().join(' ');
+  eq('UI-RN-65 tokens reads the tokens and style variables', 'UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', readBy('ui-react-native-tokens'));
+  eq('UI-RN-65 lint reads the style, components, screens and design variables', 'UI_RN_COMPONENTS_INPUT UI_RN_DESIGN_INPUT UI_RN_SCREENS_INPUT UI_RN_STYLE_INPUT', readBy('ui-react-native-lint'));
+  eq('UI-RN-65 screenshots reads the style, tokens, design and source variables', 'UI_RN_DESIGN_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', readBy('ui-react-native-screenshots'));
+  eq('UI-RN-65 accessibility reads the style, tokens, design and source variables', 'UI_RN_DESIGN_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', readBy('ui-react-native-a11y'));
+  eq('UI-RN-65 format reads the style and format variables', 'UI_RN_FORMAT_INPUT UI_RN_STYLE_INPUT', readBy(FORMAT));
   for (const [k, v] of Object.entries(defaults)) {
     if (k === 'UI_RN_SOURCE_INPUT') {
       const kinds = /\{([^}]+)\}/.exec(v)[1].split(',');
@@ -272,8 +288,9 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
     'prettier.config.cjs', 'prettier.config.mjs', '.prettierrc', '.prettierrc.json', '.prettierignore',
     'package.json', 'apps/shop/package.json', 'src/components/button/button.tsx', 'src/components/button/button.styles.ts',
     'src/App.tsx', 'design/style/tokens.ts', 'design/style/colors.styles.ts',
+    'src/ui/base/controls/btn/design/btn.styles.ts', 'src/features/shop/screens/home/design/home.styles.ts', 'src/app/layouts/main/design/main.styles.ts',
   ];
-  const OUT = [...DOCS_ONLY, 'design/tokens/color.json', 'design/screenshots/DS-BTN/default.png', 'design/palette/DS-BTN.json', '.npmrc', 'yarn.lock', 'tsconfig.json', 'eslint.config.cjs', 'libs/ui/button.tsx'];
+  const OUT = [...DOCS_ONLY, 'design/tokens/color.json', 'design/screenshots/DS-BTN/default.png', '.npmrc', 'yarn.lock', 'tsconfig.json', 'eslint.config.cjs', 'libs/ui/button.tsx'];
   for (const f of IN) eq(`UI-FMT-6 CI-FP-1 CI-FP-2 a merge request that changes ${f} is in ui-react-native-format`, true, inFmt(mr([f])));
   for (const f of OUT) eq(`UI-FMT-6 CI-FP-1 a merge request that changes only ${f} is not in ui-react-native-format`, false, inFmt(mr([f])));
   eq('UI-FMT-6 CI-FP-1 a merge request that changes no file is not in ui-react-native-format', false, inFmt(mr([])));

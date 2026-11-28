@@ -1,9 +1,10 @@
 # ui-react-native-lint — this layer's blocking CI check that a style file (`*.styles.ts`, `*.styles.ios.ts`,
 # `*.styles.android.ts`) imports the token file only and holds no raw colour, font, weight or size (facts
-# UI-RN-5, UI-RN-10..13, UI-RN-28), and that a screen component renders layout only and a screen stylesheet holds
-# layout properties only (UI-RN-56..60). Runs ESLint with the shipped config
+# UI-RN-5, UI-RN-10..13, UI-RN-28), and that a screen component renders layout only and the stylesheet of a block, a
+# screen or a layout holds layout properties only (UI-RN-56..60). Runs ESLint with the shipped config
 # (.claude/stack/ui-react-native/tooling/eslint.config.cjs) over those files under the style directory, the
-# component directories, `screenDirs` and `screenStyles`, with the project's own ESLint config when it has one.
+# component directories, the `design/` subfolder of every entity and the folders of the screen and layout entities,
+# with the project's own ESLint config when it has one.
 # No report-only mode: when the job runs it blocks. Whether it is in the pipeline is decided by its inputs on a merge
 # request (the CI-FP facts, UI-RN-28): a merge request pipeline holds the job only when the merge request changes a
 # path of the input list below. Every other pipeline (the push to the default branch, a release branch, a tag, a task
@@ -14,13 +15,13 @@
 # .claude/stack/ui-react-native/ and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the
 # ESLint config files of the project (it decides which rules run), tsconfig*.json (the TypeScript parser reads it),
 # .npmrc (it steers the install of ESLint) and every package.json; not overridable) plus the four layout-dependent
-# paths below. A consumer whose directories differ from the defaults, or who set `style` or `screenDirs` in
-# .claude/ui-react-native.json, or `components` or `screenStyles` in .claude/ui-linkage.json, sets the matching
-# variable in the `.ui-react-native-lint-project` hook. A variable holds ONE glob, so several directories are written with braces.
+# paths below. A consumer whose directories differ from the defaults, or who set `style` in .claude/ui-react-native.json
+# or `components` in .claude/ui-linkage.json, sets the matching variable in the `.ui-react-native-lint-project` hook.
+# A variable holds ONE glob, so several directories are written with braces.
 #   UI_RN_STYLE_INPUT       the style layer               default design/style/**/*
 #   UI_RN_COMPONENTS_INPUT  the component style files     default src/**/*.styles*.ts
-#   UI_RN_SCREENS_INPUT     the screen components         default src/screens/**/*
-#   UI_RN_SCREENSTYLES_INPUT the screen stylesheets      default design/style/screens/**/*
+#   UI_RN_SCREENS_INPUT     the screen and layout folders default src/{features/*/screens,app/layouts}/**/*
+#   UI_RN_DESIGN_INPUT      the design/ subfolders        default src/**/design/**/*
 # `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the
 # hook), and an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE).
 #
@@ -35,8 +36,8 @@
     UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
     UI_RN_STYLE_INPUT: "design/style/**/*"
     UI_RN_COMPONENTS_INPUT: "src/**/*.styles*.ts"
-    UI_RN_SCREENS_INPUT: "src/screens/**/*"
-    UI_RN_SCREENSTYLES_INPUT: "design/style/screens/**/*"
+    UI_RN_SCREENS_INPUT: "src/{features/*/screens,app/layouts}/**/*"
+    UI_RN_DESIGN_INPUT: "src/**/design/**/*"
 
 ui-react-native-lint:
   extends: [.ui-react-native-lint-defaults, .ui-react-native-lint-project]
@@ -63,7 +64,7 @@ ui-react-native-lint:
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_COMPONENTS_INPUT'
           - '$UI_RN_SCREENS_INPUT'
-          - '$UI_RN_SCREENSTYLES_INPUT'
+          - '$UI_RN_DESIGN_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

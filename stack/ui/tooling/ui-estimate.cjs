@@ -6,14 +6,16 @@
 // The specification of record is the layer's mockup and estimate contract (the facts UI-MCK-5..7 and
 // UI-EST-1..13, 32..37); where this file and that contract differ, the contract wins.
 //
-// Deliberately NOT here: the palette format and the palette reader (ui-linkage.cjs owns both; this file
-// requires its reader, so there is exactly one place that knows what an element spec is), any
+// Deliberately NOT here: the palette format and the palette reader (ui-entities.cjs finds the passports and
+// ui-linkage.cjs reads the palette from them; this file requires that reader, so there is exactly one place
+// that knows what a passport is), any
 // judgement of the mockup's quality (UI-EST-13), execution of the mockup, and any write.
 //
 // Node core only (no third-party dependency), no build step; reads only the working tree.
 //   node ui-estimate.cjs <mockup> [--json] [--allow-untagged] [--root <dir>]
 // Exit: 0 the report was printed; 1 findings (MALFORMED / EMPTY / BADTAG / STALE lines and, unless
-// --allow-untagged is given, UNTAGGED lines; no report); 2 usage error. --allow-untagged keeps the
+// --allow-untagged is given, UNTAGGED lines; no report); 2 usage error (a directory of the old layout under
+// the root included, UI-EST-2). --allow-untagged keeps the
 // untagged elements as entries of the report (exit 0) instead of findings.
 //
 // The HTML reader is a tokenizer written after the HTML tokenization rules, not a regex over the file,
@@ -28,6 +30,7 @@
 const fs = require('fs');
 const path = require('path');
 const linkage = require('./ui-linkage.cjs');
+const entities = require('./ui-entities.cjs');
 
 const { cmp, UsageError } = linkage;
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
@@ -577,17 +580,19 @@ function featureSet(root, el) {
   return f;
 }
 
-// The draft spec of a new element, `<mockup>/<ID>.json` (UI-EST-35), resolved against the palette.
-// Returns {element} or {reason}; a missing or invalid draft is "no data", never a finding (UI-EST-37).
+// The draft spec of a new element, `<mockup>/<ID>.json` (UI-EST-35), resolved against the palette. A draft lies
+// in no entity folder, so its level is the one it states and must be base or block (UI-EST-39).
+// Returns {level, element} or {reason}; a missing or invalid draft is "no data", never a finding (UI-EST-37).
 function readDraft(root, abs, rel, palette, id) {
   const file = path.join(abs, `${id}.json`);
   const shown = rel === '.' ? `${id}.json` : `${rel}/${id}.json`;
   let text;
   try { text = fs.readFileSync(file, 'utf8').replace(/^﻿/, ''); } catch (_) { return { reason: `no draft spec ${shown}` }; }
   let r;
-  try { r = linkage.validateSpec(root, fs.realpathSync(root), id, text, shown); } catch (e) { return { reason: `draft spec ${shown} is unreadable: ${e.message}` }; }
+  try { r = entities.parsePassport(root, fs.realpathSync(root), text, undefined); } catch (e) { return { reason: `draft spec ${shown} is unreadable: ${e.message}` }; }
   if (r.reason) return { reason: `draft spec ${shown} is invalid: ${r.reason}` };
-  const d = linkage.resolveDraft(palette, r.element);
+  if (r.own.id !== id) return { reason: `draft spec ${shown} is invalid: "id" ${r.own.id} must equal the file base name ${id}` };
+  const d = linkage.resolveDraft(palette, r.level, r.own);
   if (d.reason) return { reason: `draft spec ${shown} is invalid: ${d.reason}` };
   return d;
 }
@@ -624,9 +629,12 @@ function estimate(root, mockupArg, allowUntagged) {
 
   const ids = new Map(); // id -> {count, changes: Set}
   const untagged = [];
+  const perFile = []; // {file (relative to the mockup folder), ids: Set} for the screens array (UI-EST-40)
   for (const f of files) {
     const r = readFileTags(fs.readFileSync(path.join(abs, ...f.split('/')), 'utf8'));
     const file = inRoot(f);
+    const fileIds = new Set();
+    perFile.push({ file: f, ids: fileIds });
     for (const u of r.untagged) untagged.push({ file, line: u.line, element: u.element });
     for (const t of r.tags) {
       const p = parseTagValue(t.value);
@@ -636,6 +644,7 @@ function estimate(root, mockupArg, allowUntagged) {
         findings.push(`STALE ${file}:${t.line}: ${p.id}@${p.version} tagged, current version is ${el.version}`);
         continue;
       }
+      fileIds.add(p.id);
       if (!ids.has(p.id)) ids.set(p.id, { count: 0, changes: new Set() });
       const e = ids.get(p.id);
       e.count++;
@@ -648,12 +657,13 @@ function estimate(root, mockupArg, allowUntagged) {
   const unique = [...new Set(findings)].sort(cmp);
   if (unique.length > 0) return { findings: unique };
 
-  const report = { extended: [], mockup: rel, new: [], reused: [], untagged: [], version: 1 };
+  const report = { extended: [], mockup: rel, new: [], reused: [], screens: [], untagged: [], version: 1 };
   const featCache = new Map();
   const featsOf = (id) => {
     if (!featCache.has(id)) featCache.set(id, featureSet(root, palette.elements.get(id)));
     return featCache.get(id);
   };
+  const levelOf = new Map(); // id -> base | block | null (UI-EST-39)
   for (const id of [...ids.keys()].sort(cmp)) {
     const e = ids.get(id);
     const el = palette.elements.get(id);
@@ -661,11 +671,27 @@ function estimate(root, mockupArg, allowUntagged) {
       // the similar-elements hint (UI-EST-33, UI-EST-37): `similar` is the list, [] for none and null
       // for no data, with `similarReason` then naming why; it adds to the entry and changes no verdict
       const d = readDraft(root, abs, rel, palette, id);
-      if (d.reason) report.new.push({ count: e.count, id, similar: null, similarReason: d.reason });
-      else report.new.push({ count: e.count, id, similar: similarTo(palette, featureSet(root, d.element), featsOf), similarReason: null });
-    } else if (e.changes.size > 0) report.extended.push({ changes: [...e.changes].sort(cmp), count: e.count, id, version: el.version });
-    else report.reused.push({ count: e.count, id, version: el.version });
+      // the level of a new element is the level of a usable draft; a missing or invalid one gives null
+      const level = d.reason ? null : d.element.level;
+      levelOf.set(id, level);
+      if (d.reason) report.new.push({ count: e.count, id, level, similar: null, similarReason: d.reason });
+      else report.new.push({ count: e.count, id, level, similar: similarTo(palette, featureSet(root, d.element), featsOf), similarReason: null });
+    } else if (e.changes.size > 0) {
+      levelOf.set(id, el.level);
+      report.extended.push({ changes: [...e.changes].sort(cmp), count: e.count, id, level: el.level, version: el.version });
+    } else {
+      levelOf.set(id, el.level);
+      report.reused.push({ count: e.count, id, level: el.level, version: el.version });
+    }
   }
+  // base, then block, then null; within a level by ID in byte order (UI-EST-39)
+  const rank = (l) => (l === 'base' ? 0 : l === 'block' ? 1 : 2);
+  const byLevel = (a, b) => rank(a.level) - rank(b.level) || cmp(a.id, b.id);
+  for (const g of [report.reused, report.extended, report.new]) g.sort(byLevel);
+  // the screens (UI-EST-40): one entry per HTML file, the block IDs it tags; a report entry only
+  report.screens = perFile
+    .map((pf) => ({ blocks: [...pf.ids].filter((id) => levelOf.get(id) === 'block').sort(cmp), file: pf.file }))
+    .sort((a, b) => cmp(a.file, b.file));
   report.untagged = untagged
     .sort((a, b) => cmp(a.file, b.file) || a.line - b.line || cmp(a.element, b.element))
     .map((u) => ({ element: u.element, file: u.file, line: u.line }));
@@ -673,10 +699,11 @@ function estimate(root, mockupArg, allowUntagged) {
 }
 
 function textForm(r) {
-  const lines = [`ui-estimate: ${r.reused.length} reused, ${r.extended.length} extended, ${r.new.length} new, ${r.untagged.length} untagged`];
-  for (const e of r.reused) lines.push(`REUSED ${e.id}@${e.version} x${e.count}`);
-  for (const e of r.extended) lines.push(`EXTENDED ${e.id}@${e.version} x${e.count}: ${e.changes.join(' | ')}`);
-  for (const e of r.new) lines.push(`NEW ${e.id} x${e.count}`);
+  const lv = (e) => (e.level === null ? 'unknown' : e.level);
+  const lines = [`ui-estimate: ${r.reused.length} reused, ${r.extended.length} extended, ${r.new.length} new, ${r.untagged.length} untagged, ${r.screens.length} screens`];
+  for (const e of r.reused) lines.push(`REUSED ${lv(e)} ${e.id}@${e.version} x${e.count}`);
+  for (const e of r.extended) lines.push(`EXTENDED ${lv(e)} ${e.id}@${e.version} x${e.count}: ${e.changes.join(' | ')}`);
+  for (const e of r.new) lines.push(`NEW ${lv(e)} ${e.id} x${e.count}`);
   for (const u of r.untagged) lines.push(`UNTAGGED ${u.file}:${u.line} ${u.element}`);
   // after every other line, so the lines of the estimate itself stay as they were (UI-EST-34)
   for (const e of r.new) {
@@ -684,6 +711,7 @@ function textForm(r) {
     else if (e.similar.length === 0) lines.push(`SIMILAR ${e.id} none`);
     else for (const s of e.similar) lines.push(`SIMILAR ${e.id} ${s.id} ${s.score}`);
   }
+  for (const s of r.screens) lines.push(`SCREEN ${s.file}: ${s.blocks.length === 0 ? 'none' : s.blocks.join(' ')}`);
   return lines.join('\n') + '\n';
 }
 

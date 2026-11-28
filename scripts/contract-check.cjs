@@ -6113,9 +6113,9 @@ const NOT_COVERED = [
     // Task #1014 — the stack/ui stale-debt guard of item_close and the UI-elements write check. Reader: tools/lib/ui-stale-guard.cjs.
     file: 'tests/mcp-gitlab-ui-stale-close.test.sh',
     endpoints:
-      'GET .../repository/tree?ref=&path=[&recursive=true] (the entries\' `type`, `path` and `mode` of the palette directory ' +
-      'and of the component directories), GET .../repository/files/:path/raw?ref= (the layer line, the linkage config, the ' +
-      'palette specs, the pointers they name and the component sources; a 404 means absent) and GET .../issues?state=opened ' +
+      'GET .../repository/tree?ref=&path=[&recursive=true] (the entries\' `type`, `path` and `mode` of the whole tree, which holds ' +
+      'the entity passports, the directories of the old layout and the component directories), GET .../repository/files/:path/raw?ref= (the layer line, the linkage config, the ' +
+      'passports of the base elements and blocks, the pointers they name and the component sources; a 404 means absent) and GET .../issues?state=opened ' +
       '(each open item\'s `iid`, `issue_type` and `description`) — all read-only, each one a shape another reader already ' +
       'pins live (the tree and raw reads of doc-first-gate.cjs, the list of work-item-list); ui-stale-guard.cjs reads a ' +
       'different subset (the tree `mode` of a symlink, the item `issue_type`) that no live check here compares yet — left ' +

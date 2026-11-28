@@ -1,5 +1,5 @@
 // tests/lib/ui-web-fixture.cjs — the fixture project shared by the screenshot and CI cases of stack/ui-web:
-// a palette of three elements with samples, a style layer, components with story files, the configs, a built
+// a palette of three base elements, each in its entity folder with passport, stylesheet and samples, a style layer, components with story files, the configs, a built
 // "Storybook" for the fake renderer (tests/lib/fake-renderer.cjs), and git helpers (identity inline, no
 // global config read or written). Node core only.
 
@@ -35,11 +35,14 @@ function commitAll(root, message) {
   git(root, 'commit', '-q', '-m', message);
 }
 
+// The entity folder of a base element of the fixture (the per-entity layout).
+const entityDir = (lower) => `src/ui/base/controls/${lower}`;
+
 function spec(id, lower, states) {
   return {
-    id, version: 1, sizes: [], variants: [],
-    states: states.map(([name]) => ({ name, sample: `design/samples/${lower}-${name}.html` })),
-    events: [], textSlots: [], styles: [`design/style/${lower}.css`],
+    level: 'base', id, version: 1, sizes: [], variants: [],
+    states: states.map(([name]) => ({ name, sample: `${entityDir(lower)}/design/samples/${name}.html` })),
+    events: [], textSlots: [], styles: [`${entityDir(lower)}/design/${lower}.css`],
   };
 }
 
@@ -55,10 +58,10 @@ function project(options) {
   const o = options || {};
   const root = tmp('ui-web-project');
   for (const [id, lower, states] of ELEMENTS) {
-    put(root, `design/palette/${id}.json`, spec(id, lower, states));
-    put(root, `design/style/${lower}.css`, `.${lower} { }\n`);
+    put(root, `${entityDir(lower)}/design/${lower}.json`, spec(id, lower, states));
+    put(root, `${entityDir(lower)}/design/${lower}.css`, `.${lower} { }\n`);
     for (const [name, colour] of states) {
-      put(root, `design/samples/${lower}-${name}.html`, `<!doctype html><p>outside</p><div data-ds="${id}@1" data-fake="${colour}">${name}</div>\n`);
+      put(root, `${entityDir(lower)}/design/samples/${name}.html`, `<!doctype html><p>outside</p><div data-ds="${id}@1" data-fake="${colour}">${name}</div>\n`);
     }
   }
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
@@ -100,12 +103,12 @@ function storybook(root, overrides) {
   put(root, 'storybook-static/index.json', { v: 5, entries });
 }
 
-// Writes the proposed baselines of a compare run (out/<ID>/<state>.png) into the baselines directory.
+// Writes the proposed baselines of a compare run (out/<ID>/<state>.png) into the design/baselines folder of the entity of each element.
 function adopt(root, outDir) {
-  for (const [id] of ELEMENTS) {
+  for (const [id, lower] of ELEMENTS) {
     const from = path.join(outDir, id);
-    if (fs.existsSync(from)) copyDir(from, path.join(root, 'design', 'screenshots', id));
+    if (fs.existsSync(from)) copyDir(from, path.join(root, ...entityDir(lower).split('/'), 'design', 'baselines'));
   }
 }
 
-module.exports = { repo, copyDir, git, commitAll, project, storybook, adopt, ELEMENTS };
+module.exports = { entityDir, repo, copyDir, git, commitAll, project, storybook, adopt, ELEMENTS };

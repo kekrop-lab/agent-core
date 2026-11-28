@@ -184,7 +184,11 @@ run "$R" check
 assert_eq "UI-LNK-16 UI-LNK-3 UI-LNK-5 no suffix shape of a version is truncated to its integer prefix (@3.1x @3.x @3.1_ @3x @3_ @3-1 @3+1 @3/x @3.1.2 @3.1. @03 @x all fail with the token as written); sentence and block-comment endings (@3. @3, @3; @3: @3) @3*/) stay green" "$EXPECT" "$OUT"
 
 # ---- D: MALFORMED --------------------------------------------------------------------
-# body: a complete valid spec of DS-A with any key replaced (V_<key>=<raw json>) or omitted (V_<key>=__omit__)
+# The passport of DS-A lies in the entity folder src/ui/base/controls/ds-a (UI-STP-1, UI-STR-16); the file is
+# named after the folder, and `id` is a key inside it (UI-PAL-1).
+PA="src/ui/base/controls/ds-a"
+PP="$PA/design/ds-a.json"
+# body: a complete valid passport of DS-A with any key replaced (V_<key>=<raw json>) or omitted (V_<key>=__omit__)
 body() {
   _out=""
   _add() {
@@ -192,91 +196,133 @@ body() {
     [ "$_val" = "__omit__" ] && return 0
     _out="${_out:+$_out,}\"$1\":$_val"
   }
+  _add level '"base"'
   _add id '"DS-A"'
   _add version 3
   _add sizes '["compact","regular"]'
   _add variants '[]'
-  _add states '[{"name":"default","sample":"design/samples/a.html"}]'
+  _add states "[{\"name\":\"default\",\"sample\":\"$PA/design/samples/default.html\"}]"
   _add events '[{"name":"change","meaning":"the user changed the text","payload":"value"}]'
   _add textSlots '[{"name":"label","purpose":"the caption"}]'
-  _add styles '["design/styles/a.css"]'
+  _add styles "[\"$PA/design/ds-a.css\"]"
   printf '{%s}' "$_out"
 }
-# mal <label> <file base name> <json text>: the spec must come back as MALFORMED and fail the check
+# mal <label> <json text> <fact IDs> [named]: the passport must come back as MALFORMED and fail the check; with
+# `named` its `id` is still readable, so the declaration naming it gets no second verdict. Without it the ID of the
+# element is not readable from the passport (not JSON, no `id`, a bad `id`), so the passport cannot stand for one.
 mal() {
   R="$(new_root "d-$1")"
-  put "$R" design/styles/a.css "x"
-  put "$R" design/samples/a.html "x"
-  put "$R" "design/palette/$2.json" "$3"
+  put "$R" "$PA/design/ds-a.css" "x"
+  put "$R" "$PA/design/samples/default.html" "x"
+  put "$R" "$PP" "$2"
   put "$R" src/c.ts "// implements DS-A@3"
   run "$R" check
-  assert_eq "$4 [$1] exit" "1" "$RC"
-  assert_has "$4 [$1] reported as MALFORMED" "$OUT" "MALFORMED design/palette/$2.json: "
-  assert_lacks "$4 [$1] the element gets no second verdict" "$OUT" "STALE"
-  assert_lacks "$4 [$1] the element gets no second verdict (unknown)" "$OUT" "UNKNOWN"
+  assert_eq "$3 [$1] exit" "1" "$RC"
+  assert_has "$3 [$1] reported as MALFORMED" "$OUT" "MALFORMED $PP: "
+  if [ "${4:-}" = "named" ]; then
+    assert_lacks "$3 [$1] the element gets no second verdict" "$OUT" "STALE"
+    assert_lacks "$3 [$1] the element gets no second verdict (unknown)" "$OUT" "UNKNOWN"
+  else
+    # UI-LNK-9: a passport whose ID is not readable names no element, so its declaration is also UNKNOWN
+    assert_has "$3 [$1] a declaration of the unreadable ID is also UNKNOWN" "$OUT" "UNKNOWN src/c.ts: DS-A@3 names no palette element"
+  fi
 }
 
 R="$(new_root d-valid)"
-put "$R" design/styles/a.css "x"
-put "$R" design/samples/a.html "x"
-put "$R" design/palette/DS-A.json "$(body)"
+put "$R" "$PA/design/ds-a.css" "x"
+put "$R" "$PA/design/samples/default.html" "x"
+put "$R" "$PP" "$(body)"
 put "$R" src/c.ts "// implements DS-A@3"
 run "$R" check
-assert_eq "UI-PAL-1 UI-PAL-4 the baseline spec of this table is valid" "ui-linkage: OK (1 elements, 1 components)" "$OUT"
+assert_eq "UI-PAL-1 UI-PAL-4 UI-STP-4 the baseline passport of this table is valid" "ui-linkage: OK (1 elements, 1 components)" "$OUT"
 
 R="$(new_root d-extra)"
-put "$R" design/styles/a.css "x"
-put "$R" design/samples/a.html "x"
-put "$R" design/palette/DS-A.json "$(body | sed 's/}$/,"notes":{"owner":"design"}}/')"
-put "$R" design/palette/README.txt "not a spec"
-put "$R" design/palette/sub/DS-B.json "{ not read"
+put "$R" "$PA/design/ds-a.css" "x"
+put "$R" "$PA/design/samples/default.html" "x"
+put "$R" "$PP" "$(body | sed 's/}$/,"notes":{"owner":"design"}}/')"
+put "$R" "$PA/design/README.txt" "not a passport"
+put "$R" "$PA/design/other.json" "{ not read"
+put "$R" design/ds-b.json "{ not read: the design folder of the root is no entity"
+put "$R" src/ui/base/controls/loose/design/other.json "{ not read: no passport of the folder name"
 run "$R" check
-assert_eq "UI-PAL-4 a key outside the eight is ignored; UI-PAL-1 only <palette>/*.json files are specs" "ui-linkage: OK (1 elements, 0 components)" "$OUT"
+assert_eq "UI-PAL-4 a key outside the nine is ignored; UI-ENT-1 only design/<folder name>.json of an entity folder is a passport" "ui-linkage: OK (1 elements, 0 components)" "$OUT"
 
-mal not-json DS-A '{ "id": ' "UI-LNK-9"
-mal not-object DS-A '[]' "UI-LNK-9"
-for k in id version sizes variants states events textSlots styles; do
-  mal "missing-$k" DS-A "$(eval "V_$k=__omit__; body")" "UI-PAL-4"
+mal not-json '{ "id": ' "UI-LNK-9"
+mal not-object '[]' "UI-LNK-9"
+for k in level id version sizes variants states events textSlots styles; do
+  case "$k" in id) named="" ;; *) named="named" ;; esac
+  mal "missing-$k" "$(eval "V_$k=__omit__; body")" "UI-PAL-4 UI-STP-2" "$named"
 done
-mal id-mismatch DS-A "$(V_id='"DS-B"' body)" "UI-PAL-1"
-mal id-lowercase DS-A "$(V_id='"ds-a"' body)" "UI-PAL-2"
-mal id-bad-segment DS-A "$(V_id='"DS--A"' body)" "UI-PAL-2"
-mal id-not-string DS-A "$(V_id='7' body)" "UI-PAL-2"
-mal version-zero DS-A "$(V_version=0 body)" "UI-PAL-3"
-mal version-negative DS-A "$(V_version=-1 body)" "UI-PAL-3"
-mal version-fraction DS-A "$(V_version=3.0 body)" "UI-PAL-3"
-mal version-exponent DS-A "$(V_version=3e0 body)" "UI-PAL-3"
-mal version-string DS-A "$(V_version='"3"' body)" "UI-PAL-3"
-mal sizes-uppercase DS-A "$(V_sizes='["Big"]' body)" "UI-PAL-5"
-mal sizes-duplicate DS-A "$(V_sizes='["big","big"]' body)" "UI-PAL-5"
-mal sizes-not-array DS-A "$(V_sizes='"big"' body)" "UI-PAL-5"
-mal variants-not-string DS-A "$(V_variants='[1]' body)" "UI-PAL-5"
-mal states-empty DS-A "$(V_states='[]' body)" "UI-PAL-6"
-mal states-no-sample DS-A "$(V_states='[{"name":"default"}]' body)" "UI-PAL-6"
-mal states-duplicate DS-A "$(V_states='[{"name":"default","sample":"design/samples/a.html"},{"name":"default","sample":"design/samples/a.html"}]' body)" "UI-PAL-6"
-mal states-bad-name DS-A "$(V_states='[{"name":"Hover","sample":"design/samples/a.html"}]' body)" "UI-PAL-6"
-mal events-no-meaning DS-A "$(V_events='[{"name":"change"}]' body)" "UI-PAL-7"
-mal events-empty-meaning DS-A "$(V_events='[{"name":"change","meaning":"  "}]' body)" "UI-PAL-7"
-mal events-duplicate DS-A "$(V_events='[{"name":"c","meaning":"m"},{"name":"c","meaning":"m"}]' body)" "UI-PAL-7"
-mal events-payload-type DS-A "$(V_events='[{"name":"c","meaning":"m","payload":3}]' body)" "UI-PAL-7"
-mal slots-no-purpose DS-A "$(V_textSlots='[{"name":"label"}]' body)" "UI-PAL-8"
-mal slots-duplicate DS-A "$(V_textSlots='[{"name":"l","purpose":"p"},{"name":"l","purpose":"p"}]' body)" "UI-PAL-8"
-mal styles-empty DS-A "$(V_styles='[]' body)" "UI-PAL-9"
-mal styles-missing-file DS-A "$(V_styles='["design/styles/none.css"]' body)" "UI-PAL-9"
-mal styles-directory DS-A "$(V_styles='["design/styles"]' body)" "UI-PAL-9"
-mal styles-escape DS-A "$(V_styles='["../outside.css"]' body)" "UI-PAL-9"
-mal styles-absolute DS-A "$(V_styles='["/etc/hostname"]' body)" "UI-PAL-9"
-mal styles-backslash DS-A "$(V_styles='["design\\styles\\a.css"]' body)" "UI-PAL-9"
-mal sample-missing-file DS-A "$(V_states='[{"name":"default","sample":"design/samples/none.html"}]' body)" "UI-PAL-9"
+mal level-other-than-path "$(V_level='"block"' body)" "UI-LNK-9 UI-ENT-5 UI-STR-16" named
+mal level-screen-on-base-path "$(V_level='"screen"' body)" "UI-LNK-9 UI-ENT-5 UI-STR-16" named
+mal level-layout-on-base-path "$(V_level='"layout"' body)" "UI-LNK-9 UI-ENT-5 UI-STR-16" named
+mal level-unknown "$(V_level='"widget"' body)" "UI-LNK-9 UI-ENT-5 UI-STP-2" named
+mal level-not-string "$(V_level='1' body)" "UI-LNK-9 UI-ENT-5 UI-STP-2" named
+mal id-lowercase "$(V_id='"ds-a"' body)" "UI-PAL-2"
+mal id-bad-segment "$(V_id='"DS--A"' body)" "UI-PAL-2"
+mal id-not-string "$(V_id='7' body)" "UI-PAL-2"
+mal version-zero "$(V_version=0 body)" "UI-PAL-3" named
+mal version-negative "$(V_version=-1 body)" "UI-PAL-3" named
+mal version-fraction "$(V_version=3.0 body)" "UI-PAL-3" named
+mal version-exponent "$(V_version=3e0 body)" "UI-PAL-3" named
+mal version-string "$(V_version='"3"' body)" "UI-PAL-3" named
+mal sizes-uppercase "$(V_sizes='["Big"]' body)" "UI-PAL-5" named
+mal sizes-duplicate "$(V_sizes='["big","big"]' body)" "UI-PAL-5" named
+mal sizes-not-array "$(V_sizes='"big"' body)" "UI-PAL-5" named
+mal variants-not-string "$(V_variants='[1]' body)" "UI-PAL-5" named
+mal states-empty "$(V_states='[]' body)" "UI-PAL-6" named
+mal states-no-sample "$(V_states='[{"name":"default"}]' body)" "UI-PAL-6" named
+mal states-duplicate "$(V_states="[{\"name\":\"default\",\"sample\":\"$PA/design/samples/default.html\"},{\"name\":\"default\",\"sample\":\"$PA/design/samples/default.html\"}]" body)" "UI-PAL-6" named
+mal states-bad-name "$(V_states="[{\"name\":\"Hover\",\"sample\":\"$PA/design/samples/default.html\"}]" body)" "UI-PAL-6" named
+mal events-no-meaning "$(V_events='[{"name":"change"}]' body)" "UI-PAL-7" named
+mal events-empty-meaning "$(V_events='[{"name":"change","meaning":"  "}]' body)" "UI-PAL-7" named
+mal events-duplicate "$(V_events='[{"name":"c","meaning":"m"},{"name":"c","meaning":"m"}]' body)" "UI-PAL-7" named
+mal events-payload-type "$(V_events='[{"name":"c","meaning":"m","payload":3}]' body)" "UI-PAL-7" named
+mal slots-no-purpose "$(V_textSlots='[{"name":"label"}]' body)" "UI-PAL-8" named
+mal slots-duplicate "$(V_textSlots='[{"name":"l","purpose":"p"},{"name":"l","purpose":"p"}]' body)" "UI-PAL-8" named
+mal styles-empty "$(V_styles='[]' body)" "UI-PAL-9" named
+mal styles-missing-file "$(V_styles="[\"$PA/design/none.css\"]" body)" "UI-PAL-9" named
+mal styles-directory "$(V_styles="[\"$PA/design\"]" body)" "UI-PAL-9" named
+mal styles-escape "$(V_styles='["../outside.css"]' body)" "UI-PAL-9" named
+mal styles-absolute "$(V_styles='["/etc/hostname"]' body)" "UI-PAL-9" named
+mal styles-backslash "$(V_styles='["src\\ui\\base\\controls\\ds-a\\design\\ds-a.css"]' body)" "UI-PAL-9" named
+mal sample-missing-file "$(V_states="[{\"name\":\"default\",\"sample\":\"$PA/design/samples/none.html\"}]" body)" "UI-PAL-9" named
+
+# a block passport needs `builtFrom` (UI-STP-5); a base passport has none to need (UI-STP-8: an unlisted key is ignored)
+R="$(new_root d-block)"
+block_spec "$R" DS-FORM 1 '["DS-A"]'
+spec "$R" DS-A 1
+run "$R" check
+assert_eq "UI-STP-5 a valid block passport is an element" "ui-linkage: OK (2 elements, 0 components)" "$OUT"
+put "$R" "$(bpass DS-FORM)" "$(sed 's/"builtFrom": \["DS-A"\],//' "$R/$(bpass DS-FORM)")"
+run "$R" check
+assert_eq "UI-STP-5 a block passport without builtFrom is malformed: exit" "1" "$RC"
+assert_has "UI-STP-5 the MALFORMED line names the block passport and the key" "$OUT" "MALFORMED $(bpass DS-FORM): missing required key \"builtFrom\""
+put "$R" "$(bpass DS-FORM)" "$(sed 's/"level": "block"/"level": "block", "builtFrom": []/' "$R/$(bpass DS-FORM)")"
+run "$R" check
+assert_has "UI-STP-5 an empty builtFrom is malformed" "$OUT" "MALFORMED $(bpass DS-FORM): \"builtFrom\" must not be empty"
+
+# two passports with one ID are both malformed (UI-PAL-1)
+R="$(new_root d-dup)"
+spec "$R" DS-A 1
+put "$R" src/ui/base/controls/copy/design/copy.css "x"
+put "$R" src/ui/base/controls/copy/design/samples/default.html "x"
+put "$R" src/ui/base/controls/copy/design/copy.json "$(sed -e 's#controls/ds-a/design/ds-a.css#controls/copy/design/copy.css#' -e 's#controls/ds-a/design/samples#controls/copy/design/samples#' "$R/$(epass DS-A)")"
+put "$R" src/a.ts "// implements DS-A@1"
+run "$R" check
+assert_eq "UI-PAL-1 two passports carrying one ID fail the check" "1" "$RC"
+assert_has "UI-PAL-1 the first passport is MALFORMED" "$OUT" "MALFORMED src/ui/base/controls/copy/design/copy.json: \"id\" DS-A is also the ID of $(epass DS-A)"
+assert_has "UI-PAL-1 the second passport is MALFORMED" "$OUT" "MALFORMED $(epass DS-A): \"id\" DS-A is also the ID of src/ui/base/controls/copy/design/copy.json"
+assert_lacks "UI-LNK-9 a declaration naming the duplicated ID gets no second verdict" "$OUT" "UNKNOWN"
 
 # A malformed spec fails the check even with nothing declared, and does not hide the other findings.
 R="$(new_root d-mixed)"
 spec "$R" DS-OK 1
-put "$R" design/palette/DS-BAD.json "{}"
+put "$R" "$(edir DS-BAD)/design/ds-bad.json" '{ "level": "base", "id": "DS-BAD" }'
 put "$R" src/s.ts "// implements DS-OK@9
 // implements DS-BAD@1"
 run "$R" check
-EXPECT="MALFORMED design/palette/DS-BAD.json: missing required key \"id\"${NL}NEWER src/s.ts: DS-OK@9 declared, current version is 1"
+EXPECT="MALFORMED $(epass DS-BAD): missing required key \"version\"${NL}NEWER src/s.ts: DS-OK@9 declared, current version is 1"
 assert_eq "UI-LNK-9 UI-LNK-8 MALFORMED sorts among the other findings; DS-BAD gets no UNKNOWN" "$EXPECT" "$OUT"
 
 # ---- F: near-miss declarations (UI-LNK-23, UI-LNK-24) ---------------------------------------
@@ -406,7 +452,7 @@ assert_eq "UI-LNK-5 UI-LNK-16 UI-LNK-27 UI-LNK-29 @3.1 and @03 stay STALE (never
 # mixed: every kind sorted together in byte order, a failure means no OK line
 R="$(new_root g-mixed)"
 spec "$R" DS-A 3
-put "$R" design/palette/DS-BAD.json "{}"
+put "$R" "$(edir DS-BAD)/design/ds-bad.json" '{ "level": "base", "id": "DS-BAD" }'
 put "$R" src/d.ts "// implements DS-A@1"
 put "$R" src/n.ts "// implements DS-A@4"
 put "$R" src/s.ts "// implements DS-A@3x"
@@ -414,17 +460,25 @@ put "$R" src/u.ts "// implements DS-U@1"
 put "$R" src/m.ts "// implements ds-a@3"
 run "$R" check
 assert_eq "UI-LNK-8 UI-LNK-27 UI-LNK-28 a failure alongside a debt line exits 1" "1" "$RC"
-EXPECT="DEBT src/d.ts: DS-A@1 declared, current version is 3${NL}MALFORMED design/palette/DS-BAD.json: missing required key \"id\"${NL}NEAR-MISS src/m.ts:1: // implements ds-a@3${NL}NEWER src/n.ts: DS-A@4 declared, current version is 3${NL}STALE src/s.ts: DS-A@3x declared, current version is 3${NL}UNKNOWN src/u.ts: DS-U@1 names no palette element"
+EXPECT="DEBT src/d.ts: DS-A@1 declared, current version is 3${NL}MALFORMED $(epass DS-BAD): missing required key \"version\"${NL}NEAR-MISS src/m.ts:1: // implements ds-a@3${NL}NEWER src/n.ts: DS-A@4 declared, current version is 3${NL}STALE src/s.ts: DS-A@3x declared, current version is 3${NL}UNKNOWN src/u.ts: DS-U@1 names no palette element"
 assert_eq "UI-LNK-8 DEBT, MALFORMED, NEAR-MISS, NEWER, STALE and UNKNOWN lines share one byte-order sort, with no OK line" "$EXPECT" "$OUT"
 
 # ---- E: config and usage ----------------------------------------------------------------
 R="$(new_root e-cfg)"
 spec "$R" DS-A 1
-put "$R" ds/pal/ignored.txt "x"
-put "$R" .claude/ui-linkage.json '{ "palette": "ds/pal", "components": ["lib"] }'
+put "$R" .claude/ui-linkage.json '{ "components": ["lib"] }'
 put "$R" lib/a.ts "// implements DS-A@1"
+put "$R" src/b.ts "// implements DS-A@1"
 run "$R" check
-assert_eq "UI-LNK-1 the palette directory is configurable (design/palette is then not read)" "UNKNOWN lib/a.ts: DS-A@1 names no palette element" "$OUT"
+assert_eq "UI-LNK-1 the components directories are configurable; the palette is found wherever the entity folders lie, outside them too" "ui-linkage: OK (1 elements, 1 components)" "$OUT"
+# the keys of the old layout name no directory any more and are refused, valid value or not
+for key in palette screenStyles; do
+  put "$R" .claude/ui-linkage.json "{ \"$key\": \"ds/x\" }"
+  run "$R" check
+  assert_eq "UI-LNK-1 UI-STR-17 the old key $key is refused: exit" "2" "$RC"
+  assert_has "UI-LNK-1 UI-STR-17 the old key $key is named" "$OUT" "key \"$key\""
+  assert_has "UI-LNK-1 UI-STR-17 the old key $key message names the migration section" "$OUT" 'Migrating from the old layout'
+done
 
 cfg_case() { # label json key-expected
   R="$(new_root "e-$1")"

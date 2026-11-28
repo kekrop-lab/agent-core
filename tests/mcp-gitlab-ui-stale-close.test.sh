@@ -31,6 +31,11 @@
 #      allowed once another open Task names it, the closing Task itself and a closed Task do not count; a Task naming a
 #      debt element is refused, allowed once the code is current; unlisted or removed elements do not block; stack/ui
 #      off is unaffected and reads nothing; every failed read fails closed; the default branch only; the config keys.
+#   F. a default branch that holds a directory of the old layout (design/palette, design/samples, design/style/screens,
+#      a feature's pages or components folder, a group folder under src/ui) is refused, naming every directory found
+#      and the migration section, by the write of the field and by the close of a Task, never read as an empty
+#      palette; the places of the new layout that look alike are none; another ref and a project without stack/ui are
+#      not looked at; the script exits 2 on the same tree.
 #   E. one fixture set, both readers: the debt lines the server derives equal what stack/ui/tooling/ui-linkage.cjs
 #      check prints for the same tree; the stated differences are pinned: a symlink in the component scan is skipped by
 #      both, a symlink pointer leaving the repository is an element only for the server, and a linkage config the
@@ -48,6 +53,7 @@
 #   MCP-WI-34 (without stack/ui nothing is checked and the stored block is not examined; with it an unreadable stored block refuses the close first)
 #   MCP-WI-35 (the server's debt reading equals the linkage check's except: a symlink is skipped, an invalid linkage config fails closed, tsconfig and imports are not read)
 #   MCP-WI-40 (a derived element's pinned-base DEBT line is a debt line of the server's reading, as ui-linkage check prints it)
+#   MCP-WI-41 (a default branch that holds a directory of the old UI layout fails closed, naming the directory and the migration section)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
@@ -527,21 +533,37 @@ function anyPut() {
 }
 
 // ---- repository fixtures ---------------------------------------------------------------------------------------
-function spec(id, version) {
-  return JSON.stringify(
-    {
-      id,
-      version,
-      sizes: ['small', 'large'],
-      variants: ['primary'],
-      states: [{ name: 'default', sample: 'design/samples/sample.tsx' }],
-      events: [{ name: 'press', meaning: 'the user pressed it' }],
-      textSlots: [{ name: 'label', purpose: 'the caption' }],
-      styles: ['design/styles/tokens.css'],
-    },
-    null,
-    2,
-  ) + '\n';
+// The per-entity layout: an element is the passport design/<folder>.json of its entity folder (UI-STP-1), and the
+// shared sample and stylesheet its pointers name lie outside every entity folder and outside design/samples (a
+// directory of the old layout).
+const SAMPLE_PTR = 'design/shared/sample.tsx';
+const CSS_PTR = 'design/shared/tokens.css';
+const lowerOf = (id) => id.toLowerCase();
+function folderOf(id, level) {
+  return level === 'block' ? 'src/ui/blocks/forms/' + lowerOf(id) : 'src/ui/base/controls/' + lowerOf(id);
+}
+function passportOf(id, level) {
+  return folderOf(id, level) + '/design/' + lowerOf(id) + '.json';
+}
+function spec(id, version, level) {
+  const lv = level || 'base';
+  const doc = {
+    level: lv,
+    id,
+    version,
+    sizes: ['small', 'large'],
+    variants: ['primary'],
+    states: [{ name: 'default', sample: SAMPLE_PTR }],
+    events: [{ name: 'press', meaning: 'the user pressed it' }],
+    textSlots: [{ name: 'label', purpose: 'the caption' }],
+    styles: [CSS_PTR],
+  };
+  if (lv === 'block') doc.builtFrom = ['DS-BUTTON'];
+  return JSON.stringify(doc, null, 2) + '\n';
+}
+// the files of one base element (or block): { <passport path>: <text> }
+function ent(id, version, level) {
+  return { [passportOf(id, level)]: spec(id, version, level) };
 }
 const LAYERS_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: core,tooling,stack/docs,stack/ui\n';
 const LAYERS_NO_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: core,tooling,stack/docs\n';
@@ -549,25 +571,25 @@ const LAYERS_NO_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: 
 // a derived element: own states empty, so the resolved ones come from its base
 function extending(id, version, extendsValue) {
   return JSON.stringify(
-    { id, version, extends: extendsValue, sizes: [], variants: [], states: [], events: [], textSlots: [], styles: ['design/styles/tokens.css'] },
+    { level: 'base', id, version, extends: extendsValue, sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [CSS_PTR] },
     null,
     2,
   ) + '\n';
 }
 // stack/ui selected: DS-BUTTON (v3) is declared at v2 by src/button/button.tsx and at v1 by src/old/legacy.ts (two
-// debt components); DS-CARD (v2) is current. The palette and the components directory are the defaults.
+// debt components); DS-CARD (v2) is current. The components directory is the default.
 function uiRepo(extra) {
   return Object.assign(
     {
       '.claude/instructions.yml': LAYERS_UI,
-      'design/palette/DS-BUTTON.json': spec('DS-BUTTON', 3),
-      'design/palette/DS-CARD.json': spec('DS-CARD', 2),
-      'design/samples/sample.tsx': 'export const s = 1;\n',
-      'design/styles/tokens.css': ':root {}\n',
+      [SAMPLE_PTR]: 'export const s = 1;\n',
+      [CSS_PTR]: ':root {}\n',
       'src/button/button.tsx': '// implements DS-BUTTON@2\nexport const Button = 1;\n',
       'src/old/legacy.ts': '/* implements DS-BUTTON@1 */\nexport const Legacy = 1;\n',
       'src/card/card.tsx': '// implements DS-CARD@2\nexport const Card = 1;\n',
     },
+    ent('DS-BUTTON', 3),
+    ent('DS-CARD', 2),
     extra || {},
   );
 }
@@ -632,7 +654,7 @@ async function writeCases() {
   assertEq('C-unknown-no-write', putsOn(300), 0);
   assertEq('C-unknown-description-untouched', items.get(300).description, before);
   assertTrue('C-palette-read-at-default-branch', rawFileReads().length > 0 && rawFileReads().every((r) => r.ref === DEFAULT_BRANCH), JSON.stringify(rawFileReads()));
-  assertTrue('C-palette-file-probed', readPaths().indexOf('design/palette/DS-CARD.json') !== -1, JSON.stringify(readPaths()));
+  assertTrue('C-palette-file-probed', readPaths().indexOf(passportOf('DS-CARD')) !== -1, JSON.stringify(readPaths()));
   // An ID that is no well-formed element ID names no file and is never put into a path.
   requestLog.length = 0;
   const traversal = await workItemUpdate.handler({ iid: 300, uiElements: ['../../.claude/instructions'] });
@@ -684,17 +706,32 @@ async function writeCases() {
   const closedCfg = await workItemUpdate.handler({ iid: 300, uiElements: ['DS-CARD'] });
   assertTrue('C-config-500-fails-closed', closedCfg.isError === true && /could not be read/.test(textOf(closedCfg)), textOf(closedCfg));
   failPaths.clear();
-  failPaths.add('design/palette/DS-CARD.json');
+  failPaths.add(passportOf('DS-CARD'));
   const closedFile = await workItemUpdate.handler({ iid: 300, uiElements: ['DS-CARD'] });
   assertTrue('C-palette-file-500-fails-closed', closedFile.isError === true && /could not be read/.test(textOf(closedFile)), textOf(closedFile));
   failPaths.clear();
 
-  // The palette directory is the `palette` key of the linkage config.
-  useRepo(uiRepo({ '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/els' }), 'ds/els/DS-PANEL.json': spec('DS-PANEL', 1) }));
-  const custom = await workItemUpdate.handler({ iid: 300, uiElements: ['DS-PANEL'] });
-  assertTrue('C-custom-palette-accepts', custom.isError === false, textOf(custom));
-  const customMiss = await workItemUpdate.handler({ iid: 300, uiElements: ['DS-CARD'] });
-  assertTrue('C-custom-palette-refuses-default-palette-element', customMiss.isError === true && /DS-CARD/.test(textOf(customMiss)), textOf(customMiss));
+  // The palette is the base elements and the blocks the entity folders hold, wherever they lie (UI-ENT-1, UI-ENT-3): a
+  // block of a feature counts like a base element, and a passport that is no passport of its folder does not.
+  const featureBlock = { 'src/features/shop/blocks/ds-panel/design/ds-panel.json': spec('DS-PANEL', 1, 'block') };
+  useRepo(uiRepo(Object.assign({
+    // not a passport: the file is not named after its folder
+    'src/ui/base/controls/ds-stray/design/other.json': spec('DS-STRAY', 1),
+    // not a passport: its level is not the level of its path
+    'src/ui/base/controls/ds-wrong/design/ds-wrong.json': spec('DS-WRONG', 1, 'block'),
+    // not a passport: the folder is no entity folder
+    'src/misc/ds-loose/design/ds-loose.json': spec('DS-LOOSE', 1),
+    // not a passport: under node_modules
+    'node_modules/pkg/src/ui/base/controls/ds-vendored/design/ds-vendored.json': spec('DS-VENDORED', 1),
+    // not a passport: the design folder of the root is the global design directory
+    'design/design.json': spec('DS-GLOBAL', 1),
+  }, featureBlock)));
+  const custom = await workItemUpdate.handler({ iid: 300, uiElements: ['DS-PANEL', 'DS-CARD'] });
+  assertTrue('C-block-of-a-feature-and-base-element-accepted', custom.isError === false, textOf(custom));
+  for (const absent of ['DS-STRAY', 'DS-WRONG', 'DS-LOOSE', 'DS-VENDORED', 'DS-GLOBAL']) {
+    const miss = await workItemUpdate.handler({ iid: 300, uiElements: [absent] });
+    assertTrue('C-no-element-without-a-passport-of-its-folder-' + absent, miss.isError === true && new RegExp(absent).test(textOf(miss)), textOf(miss));
+  }
 
   // An Issue never carries the field.
   useRepo(uiRepo());
@@ -731,7 +768,7 @@ async function writeCases() {
 
   // ---- stack/ui not selected: any ID is accepted, and nothing but the layer line is read
   for (const [label, files] of [
-    ['layer-absent', { '.claude/instructions.yml': LAYERS_NO_UI, 'design/palette/DS-CARD.json': spec('DS-CARD', 2) }],
+    ['layer-absent', { '.claude/instructions.yml': LAYERS_NO_UI, [passportOf('DS-CARD')]: spec('DS-CARD', 2) }],
     ['no-instructions-file', {}],
     ['stack-ui-web-is-not-stack-ui', { '.claude/instructions.yml': '# layers: core,tooling,stack/ui-web\n' }],
   ]) {
@@ -891,9 +928,8 @@ async function closeCases() {
   resetItems();
   useRepo(
     uiRepo({
-      '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/els', components: ['app', 'lib'] }),
-      'ds/els/DS-BUTTON.json': spec('DS-BUTTON', 4),
-      'design/samples/sample.tsx': 'export const s = 1;\n',
+      '.claude/ui-linkage.json': JSON.stringify({ components: ['app', 'lib'] }),
+      [passportOf('DS-BUTTON')]: spec('DS-BUTTON', 4),
       'app/x.tsx': '// implements DS-BUTTON@3\n',
       'lib/y.ts': '// implements DS-BUTTON@4\n',
     }),
@@ -931,11 +967,10 @@ async function closeCases() {
   const failCases = [
     ['layer-line', () => failPaths.add('.claude/instructions.yml')],
     ['linkage-config', () => failPaths.add('.claude/ui-linkage.json')],
-    ['palette-spec', () => failPaths.add('design/palette/DS-CARD.json')],
+    ['palette-spec', () => failPaths.add(passportOf('DS-CARD'))],
     ['component-source', () => failPaths.add('src/card/card.tsx')],
-    ['sample-pointer', () => failPaths.add('design/samples/sample.tsx')],
-    ['palette-listing', () => failTreeDirs.add('design/palette')],
-    ['component-listing', () => failTreeDirs.add('src')],
+    ['sample-pointer', () => failPaths.add(SAMPLE_PTR)],
+    ['tree-listing', () => failTreeDirs.add('.')],
   ];
   for (const [label, arm] of failCases) {
     resetItems();
@@ -948,7 +983,7 @@ async function closeCases() {
     const namedFail = await closeTask(761);
     expectRefused('D-fail-' + label + '-named', namedFail, null, ['could not be read']);
   }
-  // an absent palette directory and an absent components directory are empty, not failures
+  // a tree with no entity and an absent components directory are empty, not failures
   resetItems();
   useRepo({ '.claude/instructions.yml': LAYERS_UI });
   seedTask(762, 'design', undefined);
@@ -971,7 +1006,7 @@ const FIXTURES = {
   basic: uiRepo(),
   clean: cleanUiRepo(),
   'edge-versions': Object.assign(uiRepo(), {
-    'design/palette/DS-BUTTON.json': spec('DS-BUTTON', 12),
+    [passportOf('DS-BUTTON')]: spec('DS-BUTTON', 12),
     'src/a.tsx': [
       '// implements DS-BUTTON@11',
       '// implements DS-BUTTON@11.',
@@ -997,20 +1032,30 @@ const FIXTURES = {
     'src/crlf.ts': '// implements DS-BUTTON@4\r\n// implements DS-BUTTON@5\r\n',
   }),
   'malformed-specs': Object.assign(uiRepo(), {
-    'design/palette/DS-BAD.json': SPEC_BAD_VERSION,
-    'design/palette/DS-NOPTR.json': spec('DS-NOPTR', 4).replace('design/styles/tokens.css', 'design/styles/missing.css'),
-    'design/palette/DS-OTHER.json': spec('DS-OTHER', 2),
-    'design/palette/DS-MISMATCH.json': spec('DS-OTHER', 2),
-    'design/palette/readme.txt': 'not a spec\n',
-    'design/palette/sub/DS-NESTED.json': spec('DS-NESTED', 5),
-    'design/palette/DS-BOM.json': '﻿' + spec('DS-BOM', 3),
-    'src/m.ts': ['// implements DS-BAD@0', '// implements DS-NOPTR@1', '// implements DS-MISMATCH@1', '// implements DS-NESTED@1', '// implements DS-BOM@1', ''].join('\n'),
+    [passportOf('DS-BAD')]: SPEC_BAD_VERSION,
+    [passportOf('DS-NOPTR')]: spec('DS-NOPTR', 4).replace(CSS_PTR, 'design/shared/missing.css'),
+    // two passports carrying one ID are both malformed (UI-PAL-1)
+    [passportOf('DS-OTHER')]: spec('DS-OTHER', 2),
+    'src/ui/base/controls/ds-twin/design/ds-twin.json': spec('DS-OTHER', 2),
+    'src/ui/base/controls/ds-other/design/readme.txt': 'not a passport\n',
+    'src/ui/base/controls/ds-nested/design/sub/ds-nested.json': spec('DS-NESTED', 5),
+    [passportOf('DS-BOM')]: '﻿' + spec('DS-BOM', 3),
+    // a level that is not the level of its path
+    'src/ui/base/controls/ds-lvl/design/ds-lvl.json': spec('DS-LVL', 3, 'block'),
+    // a block of a feature is an element like any other
+    'src/features/shop/blocks/ds-fb/design/ds-fb.json': spec('DS-FB', 6, 'block'),
+    // not entity folders: the root design folder, node_modules, a folder of no shape
+    'design/design.json': spec('DS-GLOBAL', 1),
+    'node_modules/pkg/src/ui/base/controls/ds-nm/design/ds-nm.json': spec('DS-NM', 1),
+    'src/misc/ds-loose/design/ds-loose.json': spec('DS-LOOSE', 1),
+    'src/m.ts': ['// implements DS-BAD@0', '// implements DS-NOPTR@1', '// implements DS-OTHER@1', '// implements DS-NESTED@1', '// implements DS-BOM@1', '// implements DS-LVL@1', '// implements DS-FB@2', '// implements DS-GLOBAL@0', '// implements DS-NM@0', '// implements DS-LOOSE@0', ''].join('\n'),
   }),
   'custom-config': Object.assign(uiRepo(), {
-    '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/els', components: ['app', 'lib'], requireAllImplemented: true, tsconfig: 'tsconfig.json', screenStyles: 'ds/screens' }),
+    '.claude/ui-linkage.json': JSON.stringify({ components: ['app', 'lib'], requireAllImplemented: true, tsconfig: 'tsconfig.json' }),
     'tsconfig.json': '{}\n',
-    'ds/els/DS-BUTTON.json': spec('DS-BUTTON', 4),
-    'ds/els/DS-CARD.json': spec('DS-CARD', 2),
+    // the elements are blocks of a feature here, in no default place
+    'src/features/shop/blocks/ds-button/design/ds-button.json': spec('DS-BUTTON', 4, 'block'),
+    'src/features/shop/blocks/ds-card/design/ds-card.json': spec('DS-CARD', 2, 'block'),
     'app/x.tsx': '// implements DS-BUTTON@3\n',
     'lib/y.ts': '// implements DS-BUTTON@4\n// implements DS-CARD@1\n',
   }),
@@ -1025,13 +1070,15 @@ const FIXTURES = {
   // Palette inheritance: DS-FIELD extends DS-BUTTON@2 (older than 3: debt), DS-WIDE extends DS-FIELD@1 (current: none),
   // DS-NEWER pins a newer base (a failure, no debt), DS-NOBASE and DS-BADPIN print no debt either.
   extends: Object.assign(uiRepo(), {
-    'design/palette/DS-FIELD.json': extending('DS-FIELD', 1, 'DS-BUTTON@2'),
-    'design/palette/DS-WIDE.json': extending('DS-WIDE', 1, 'DS-FIELD@1'),
-    'design/palette/DS-NEWER.json': extending('DS-NEWER', 1, 'DS-BUTTON@9'),
-    'design/palette/DS-NOBASE.json': extending('DS-NOBASE', 1, 'DS-NOPE@1'),
-    'design/palette/DS-BADPIN.json': extending('DS-BADPIN', 1, 'DS-BUTTON@2.0'),
-    'design/palette/DS-LOOPA.json': extending('DS-LOOPA', 1, 'DS-LOOPB@1'),
-    'design/palette/DS-LOOPB.json': extending('DS-LOOPB', 2, 'DS-LOOPA@1'),
+    [passportOf('DS-FIELD')]: extending('DS-FIELD', 1, 'DS-BUTTON@2'),
+    [passportOf('DS-WIDE')]: extending('DS-WIDE', 1, 'DS-FIELD@1'),
+    [passportOf('DS-NEWER')]: extending('DS-NEWER', 1, 'DS-BUTTON@9'),
+    [passportOf('DS-NOBASE')]: extending('DS-NOBASE', 1, 'DS-NOPE@1'),
+    [passportOf('DS-BADPIN')]: extending('DS-BADPIN', 1, 'DS-BUTTON@2.0'),
+    [passportOf('DS-LOOPA')]: extending('DS-LOOPA', 1, 'DS-LOOPB@1'),
+    [passportOf('DS-LOOPB')]: extending('DS-LOOPB', 2, 'DS-LOOPA@1'),
+    // a block extending a base element is across levels: a finding of the script, no debt
+    [passportOf('DS-CROSS', 'block')]: JSON.stringify({ level: 'block', id: 'DS-CROSS', version: 1, extends: 'DS-BUTTON@1', builtFrom: ['DS-BUTTON'], sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [CSS_PTR] }),
     'src/button/button.tsx': '// implements DS-BUTTON@3\nexport const Button = 1;\n',
     'src/old/legacy.ts': '/* implements DS-BUTTON@1 */\nexport const Legacy = 1;\n',
   }),
@@ -1082,8 +1129,8 @@ const SYMLINK_FIXTURES = {
     'src/link.ts': { symlink: 'real.ts' },
   }),
   'pointer-symlink-inside': Object.assign(uiRepo(), {
-    'design/styles/real.css': ':root {}\n',
-    'design/styles/tokens.css': { symlink: 'real.css', copyOnFallback: ':root {}\n' },
+    'design/shared/real.css': ':root {}\n',
+    [CSS_PTR]: { symlink: 'real.css', copyOnFallback: ':root {}\n' },
   }),
 };
 
@@ -1100,7 +1147,7 @@ async function sharedFixtureCases() {
     assertEq('E-' + name + '-debt-lines-equal-the-script', got, expected);
     if (name === 'basic') assertEq('E-basic-has-two-debt-lines', expected.length, 2);
     if (name === 'extends') {
-      assertTrue('MCP-WI-40 E-extends-debt-line-of-the-derived-element', expected.some((l) => l.indexOf('design/palette/DS-FIELD.json: DS-FIELD extends DS-BUTTON@2, current version is 3') !== -1), JSON.stringify(expected));
+      assertTrue('MCP-WI-40 E-extends-debt-line-of-the-derived-element', expected.some((l) => l.indexOf(passportOf('DS-FIELD') + ': DS-FIELD extends DS-BUTTON@2, current version is 3') !== -1), JSON.stringify(expected));
       assertEq('MCP-WI-40 E-extends-only-the-older-pins-are-debts', expected.filter((l) => l.indexOf(' extends ') !== -1).length, 2);
     }
     if (name === 'edge-versions') assertTrue('E-edge-versions-has-debt', expected.length >= 6, JSON.stringify(expected));
@@ -1126,7 +1173,7 @@ async function sharedFixtureCases() {
   // A symlink pointer that LEAVES the repository: the script calls every spec using it malformed (no element, no
   // debt); the server cannot see where a link leads and reads the specs as elements. This is the stated difference.
   {
-    const files = Object.assign(uiRepo(), { 'design/styles/tokens.css': { symlink: '../../../outside.css' } });
+    const files = Object.assign(uiRepo(), { [CSS_PTR]: { symlink: '../../../outside.css' } });
     const dir = path.join(workDir, 'fixture-pointer-symlink-outside');
     fs.writeFileSync(path.join(workDir, 'outside.css'), ':root {}\n', 'utf8');
     const made = writeTree(dir, files);
@@ -1141,10 +1188,12 @@ async function sharedFixtureCases() {
   const badConfigs = [
     ['not-json', '{ nope'],
     ['unknown-key', JSON.stringify({ palete: 'x' })],
-    ['palette-outside-repo', JSON.stringify({ palette: '../x' })],
+    ['old-palette-key', JSON.stringify({ palette: 'design/palette' })],
+    ['old-palette-key-outside-repo', JSON.stringify({ palette: '../x' })],
     ['components-not-array', JSON.stringify({ components: 'src' })],
     ['require-all-not-boolean', JSON.stringify({ requireAllImplemented: 'yes' })],
     ['screen-styles-not-string', JSON.stringify({ screenStyles: 3 })],
+    ['old-screen-styles-key', JSON.stringify({ screenStyles: 'design/style/screens' })],
   ];
   for (const [label, cfg] of badConfigs) {
     const files = uiRepo({ '.claude/ui-linkage.json': cfg });
@@ -1161,6 +1210,121 @@ async function sharedFixtureCases() {
       threw = e;
     }
     assertTrue('E-badcfg-' + label + '-server-refuses-the-read', threw !== null && /ui-linkage\.json/.test(threw.message), String(threw));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// F. MCP-WI-41: a default branch that holds a directory of the old layout is refused, never read as an empty palette
+// ---------------------------------------------------------------------------
+async function oldLayoutCases() {
+  const MIGRATION = 'Migrating from the old layout';
+  const { client } = ctxLib.getClient();
+  const oldDirs = {
+    'design/palette/DS-OLD.json': '{}\n',
+    'design/samples/old.html': '<p></p>\n',
+    'design/style/screens/home.css': '/* old */\n',
+    'src/features/orders/pages/list/list.ts': 'export const p = 1;\n',
+    'src/features/orders/components/row/row.ts': 'export const c = 1;\n',
+    'src/ui/inputs/text-field/text-field.ts': 'export const t = 1;\n',
+  };
+  const dirList = ['design/palette', 'design/samples', 'design/style/screens', 'src/features/orders/components', 'src/features/orders/pages', 'src/ui/inputs'];
+
+  // ---- the write of the UI-elements field (MCP-WI-30)
+  resetItems();
+  useRepo(uiRepo(oldDirs));
+  seed(800, 'Task', ['kind::feature', 'status::backlog', REPO_LABEL], descriptionWith({ uiElements: ['DS-CARD'] }, TASK_BODY));
+  const before = items.get(800).description;
+  const refused = await workItemUpdate.handler({ iid: 800, uiElements: ['DS-CARD'] });
+  assertTrue('F-write-refused-although-the-element-exists', refused.isError === true && /ui-elements-field/.test(textOf(refused)), textOf(refused));
+  for (const d of dirList) assertTrue('F-write-names-' + d, textOf(refused).indexOf(d) !== -1, textOf(refused));
+  assertTrue('F-write-names-the-migration-section', textOf(refused).indexOf(MIGRATION) !== -1 && textOf(refused).indexOf('stack/ui/README.md') !== -1, textOf(refused));
+  assertEq('F-write-no-put', putsOn(800), 0);
+  assertEq('F-write-description-untouched', items.get(800).description, before);
+  const sizeBefore = items.size;
+  const createRefused = await workItemCreate.handler(createArgs({ uiElements: ['DS-CARD'] }));
+  assertTrue('F-create-refused', createRefused.isError === true && textOf(createRefused).indexOf(MIGRATION) !== -1 && textOf(createRefused).indexOf('design/palette') !== -1, textOf(createRefused));
+  assertEq('F-create-creates-nothing', items.size, sizeBefore);
+
+  // one directory is enough, and it is named alone; the refusal never reads a passport, so it is no empty-palette answer
+  for (const [label, file, dir] of [
+    ['design-palette', 'design/palette/x.json', 'design/palette'],
+    ['design-samples', 'design/samples/x.html', 'design/samples'],
+    ['design-style-screens', 'design/style/screens/x.css', 'design/style/screens'],
+    ['feature-pages', 'src/features/a/pages/x.ts', 'src/features/a/pages'],
+    ['feature-components', 'src/features/a/components/x.ts', 'src/features/a/components'],
+    ['ui-group-folder', 'src/ui/forms/x.ts', 'src/ui/forms'],
+  ]) {
+    useRepo(uiRepo({ [file]: 'x\n' }));
+    const one = await workItemUpdate.handler({ iid: 800, uiElements: ['DS-CARD'] });
+    assertTrue('F-write-' + label + '-refused', one.isError === true && textOf(one).indexOf(dir) !== -1 && textOf(one).indexOf(MIGRATION) !== -1, textOf(one));
+    for (const other of dirList) if (other !== dir) assertTrue('F-write-' + label + '-names-no-other-directory-' + other, textOf(one).indexOf(other) === -1, textOf(one));
+  }
+
+  // the places of the new layout that look like old directories are none: base/ and blocks/ under src/ui, the
+  // design/samples folder of an entity, a design/palette file (not a directory)
+  useRepo(uiRepo({
+    'src/ui/base/controls/ds-card/design/samples/default.html': '<p></p>\n',
+    'src/ui/blocks/forms/x/x.ts': 'x\n',
+    'src/ui/index.ts': 'export {};\n',
+    'design/palette': 'a file, not a directory\n',
+    'src/features/a/screens/home/design/samples/default.html': '<p></p>\n',
+  }));
+  const fine = await workItemUpdate.handler({ iid: 800, uiElements: ['DS-CARD'] });
+  assertTrue('F-write-new-layout-places-are-no-old-directory', fine.isError === false, textOf(fine));
+
+  // the tree of another ref never counts
+  useRepo(uiRepo(), uiRepo(oldDirs));
+  const otherRef = await workItemUpdate.handler({ iid: 800, uiElements: ['DS-CARD'] });
+  assertTrue('F-write-old-layout-on-another-ref-does-not-count', otherRef.isError === false, textOf(otherRef));
+
+  // without stack/ui nothing is looked up, so nothing is refused (MCP-WI-41 last sentence)
+  useRepo(uiRepo(Object.assign({ '.claude/instructions.yml': LAYERS_NO_UI }, oldDirs)));
+  requestLog.length = 0;
+  const off = await workItemUpdate.handler({ iid: 800, uiElements: ['ANYTHING-1'] });
+  assertTrue('F-write-without-stack-ui-accepts', off.isError === false, textOf(off));
+  assertEq('F-write-without-stack-ui-reads-only-the-layer-line', readPaths(), ['.claude/instructions.yml']);
+  assertEq('F-write-without-stack-ui-no-tree-read', treeReads().length, 0);
+
+  // ---- the close of a Task (MCP-WI-31): a design Task and a Task naming elements, both
+  resetItems();
+  useRepo(cleanUiRepo(oldDirs));
+  seedTask(810, 'design', undefined);
+  const designRefused = await closeTask(810);
+  expectRefused('F-close-design-task', designRefused, null, ['design/palette', 'src/ui/inputs', MIGRATION, 'stack/ui/README.md']);
+  seedTask(811, 'feature', ['DS-CARD']);
+  expectRefused('F-close-task-naming-an-element', await closeTask(811), null, ['design/style/screens', MIGRATION]);
+  seedTask(812, 'feature', undefined);
+  expectClosed('F-close-task-with-no-field-is-no-subject', await closeTask(812));
+  // the old layout gone, the same Tasks close
+  useRepo(cleanUiRepo());
+  expectClosed('F-close-design-task-after-the-migration', await closeTask(810));
+  expectClosed('F-close-named-task-after-the-migration', await closeTask(811));
+  // without stack/ui the close reads nothing
+  resetItems();
+  useRepo(uiRepo(Object.assign({ '.claude/instructions.yml': LAYERS_NO_UI }, oldDirs)));
+  seedTask(813, 'design', undefined);
+  expectClosed('F-close-without-stack-ui-is-unaffected', await closeTask(813));
+  assertEq('F-close-without-stack-ui-reads-only-the-layer-line', readPaths(), ['.claude/instructions.yml']);
+
+  // ---- both readers on one tree: the script exits 2 with the same directories, the server throws naming them
+  {
+    const files = uiRepo(oldDirs);
+    const dir = path.join(workDir, 'fixture-old-layout');
+    writeTree(dir, files);
+    const run = runScript(dir);
+    assertEq('F-script-exits-2-on-the-old-layout', run.status, 2);
+    assertEq('F-script-prints-no-debt-on-the-old-layout', run.debt, []);
+    for (const d of dirList) assertTrue('F-script-names-' + d, run.stderr.indexOf(d) !== -1, run.stderr);
+    assertTrue('F-script-names-the-migration-section', run.stderr.indexOf(MIGRATION) !== -1, run.stderr);
+    useRepo(files);
+    let threw = null;
+    try {
+      await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH);
+    } catch (e) {
+      threw = e;
+    }
+    assertTrue('F-server-refuses-the-read', threw !== null && threw.dirs !== undefined, String(threw));
+    assertEq('F-server-names-the-same-directories', threw && threw.dirs, dirList);
   }
 }
 
@@ -1198,6 +1362,7 @@ async function main() {
   await getCases();
   await writeCases();
   await closeCases();
+  await oldLayoutCases();
   await sharedFixtureCases();
 
   server.close();

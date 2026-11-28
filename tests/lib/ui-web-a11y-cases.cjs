@@ -303,9 +303,9 @@ function loadOutcome(value) {
   eq('UI-WA-46 --release belongs to scan: self-test refuses it', 2, cli(['self-test', '--release']).status);
   eq('UI-WA-46 --release belongs to scan: check-routes refuses it', 2, cli(['check-routes', '--routes', 'r.txt', '--release']).status);
   eq('UI-WA-8 self-test takes no option', 2, cli(['self-test', '--out', 'o']).status);
-  const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'design/screenshots/a11y')]);
-  eq('UI-WA-8 an --out inside the baselines directory is exit 2', 2, inside.status);
-  check('UI-WA-8 the message names the baselines directory', inside.stderr.includes('baselines directory'), inside.stderr);
+  const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'src/ui/base/controls/btn/design/baselines/a11y')]);
+  eq('UI-WA-8 UI-SCB-2 an --out inside the baselines folder of an entity is exit 2', 2, inside.status);
+  check('UI-WA-8 UI-SCB-2 the message names the baselines folder', inside.stderr.includes('baselines folder'), inside.stderr);
   put(root, 'junk.txt', 'not an element\n');
   eq('UI-WA-8 an elements file that is not the output of select is exit 2', 2, cli(['scan', '--elements', path.join(root, 'junk.txt'), '--out', path.join(root, 'o')]).status);
   put(root, 'unknown.txt', 'DS-NOPE\n');
@@ -430,7 +430,7 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
     // UI-WA-46: a component declaring DS-BTN@1 while the element is at 2, with no story for a state
     const root = fx.project();
     fx.storybook(root, { 'btn--hover': null });
-    put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+    put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 2 }));
     put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
     const mr = await scan(root, 'DS-BTN\n', { 'btn--default': {} });
     eq('UI-WA-46 UI-WEB-61 without --release the missing story is exactly one DEBT-MISSING-STORY line', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2', mr.out.lines.join('\n'));

@@ -1,11 +1,11 @@
 // ui-rn-screen-rules.cjs — the two screen rules of the React Native layer (facts UI-RN-56..59). Not a command:
 // eslint.config.cjs registers them in the plugin `ui-rn` beside the two style rules.
 //
-//   ui-rn/screen-markup       a screen component (a .tsx/.jsx file under `screenDirs`) renders layout containers,
-//                             palette components and other screens only: no other element, no text in the markup,
-//                             no text-carrying prop on a container (UI-RN-57, UI-RN-58)
-//   ui-rn/screen-style-props  a screen stylesheet holds layout properties only (UI-RN-59); the values stay judged by
-//                             ui-rn/style-values
+//   ui-rn/screen-markup       a screen component (a .tsx/.jsx file in the folder of a screen or layout entity)
+//                             renders layout containers, palette components and other screens only: no other
+//                             element, no text in the markup, no text-carrying prop on a container (UI-RN-57, UI-RN-58)
+//   ui-rn/screen-style-props  the stylesheet of a block, a screen or a layout holds layout properties only (UI-RN-59);
+//                             the values stay judged by ui-rn/style-values
 //
 // The judgement is a function of the syntax tree (`markupFindings`, `stylePropFindings`), like the style rules, so it
 // does not depend on the parser. `markupFindings` takes the import resolver as a function, so the tests need no file
@@ -72,9 +72,9 @@ function classify(name, bindings, ctx) {
     if (b.source === 'react') return b.imported === 'Fragment' ? 'fragment' : { reason: 'it is not a container, a palette component or another screen' };
     const target = ctx.resolve(ctx.file, b.source);
     if (target === null) return { reason: `its import ${JSON.stringify(b.source)} does not resolve to a palette component or another screen` };
-    if (under(target, ctx.screenDirs)) return 'screen';
+    if (under(target, ctx.screenFolders)) return 'screen';
     if (under(target, ctx.components)) return 'palette';
-    return { reason: `${target} is neither under a component directory of the linkage config nor under screenDirs` };
+    return { reason: `${target} is neither under a component directory of the linkage config nor in the folder of a screen or layout entity` };
   };
   if (name.type === 'JSXIdentifier') {
     const b = bindings.get(name.name);
@@ -92,7 +92,7 @@ function classify(name, bindings, ctx) {
   return { reason: 'a namespaced element is not a container, a palette component or another screen' };
 }
 
-// ctx: {file: root-relative posix path, screenDirs, components: root-relative posix dirs,
+// ctx: {file: root-relative posix path, screenFolders: the root-relative folders of the screen and layout entities, components: root-relative posix dirs,
 //       resolve(fromRel, spec) -> root-relative path | null}
 function markupFindings(ast, ctx) {
   const findings = [];
@@ -161,10 +161,10 @@ function stylePropFindings(ast) {
       if (!isLayoutKey(name) && v.type === 'ObjectExpression' && !OBJECT_VALUED_PROPS.has(name)) { judgeObject(v); continue; }
       markInside(p.value);
       if (!isLayoutKey(name)) {
-        at(p, `the key ${name} is not a layout property; a screen stylesheet holds layout only (display, flex*, justifyContent, alignItems, alignSelf, alignContent, gap, rowGap, columnGap, padding*, margin*, width, height, min and max sizes, aspectRatio, overflow, direction); colour, border, shadow, font, opacity, transform, position and zIndex belong to a palette element`);
+        at(p, `the key ${name} is not a layout property; the stylesheet of a block, a screen or a layout holds layout only (display, flex*, justifyContent, alignItems, alignSelf, alignContent, gap, rowGap, columnGap, padding*, margin*, width, height, min and max sizes, aspectRatio, overflow, direction); colour, border, shadow, font, opacity, transform, position and zIndex belong to a palette element`);
         continue;
       }
-      if (name === 'display' && !(v.type === 'Literal' && (v.value === 'flex' || v.value === 'none'))) at(p, 'the key display must have the value "flex" or "none" in a screen stylesheet');
+      if (name === 'display' && !(v.type === 'Literal' && (v.value === 'flex' || v.value === 'none'))) at(p, 'the key display must have the value "flex" or "none" in the stylesheet of a block, a screen or a layout');
     }
   };
   // Every object literal in the file is a style object wherever it stands (wrapped in a call, an array, a conditional,
@@ -195,20 +195,20 @@ const rules = {
     meta: {
       type: 'problem',
       docs: { description: 'a screen component renders layout containers, palette components and other screens, and no text' },
-      schema: [{ type: 'object', properties: { root: { type: 'string' }, screenDirs: { type: 'array', items: { type: 'string' } }, components: { type: 'array', items: { type: 'string' } } }, required: ['root', 'screenDirs', 'components'], additionalProperties: false }],
+      schema: [{ type: 'object', properties: { root: { type: 'string' }, screenFolders: { type: 'array', items: { type: 'string' } }, components: { type: 'array', items: { type: 'string' } } }, required: ['root', 'screenFolders', 'components'], additionalProperties: false }],
     },
     create(context) {
       const o = context.options[0];
       return {
         Program(ast) {
           const file = path.relative(o.root, context.filename).split(path.sep).join('/');
-          for (const f of markupFindings(ast, { file, screenDirs: o.screenDirs, components: o.components, resolve: resolverFor(o.root) })) reportAt(context, f);
+          for (const f of markupFindings(ast, { file, screenFolders: o.screenFolders, components: o.components, resolve: resolverFor(o.root) })) reportAt(context, f);
         },
       };
     },
   },
   'screen-style-props': {
-    meta: { type: 'problem', docs: { description: 'a screen stylesheet holds layout properties only' }, schema: [] },
+    meta: { type: 'problem', docs: { description: 'the stylesheet of a block, a screen or a layout holds layout properties only' }, schema: [] },
     create(context) {
       return { Program(ast) { for (const f of stylePropFindings(ast)) reportAt(context, f); } };
     },

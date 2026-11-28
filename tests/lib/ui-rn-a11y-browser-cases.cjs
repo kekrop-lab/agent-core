@@ -265,8 +265,8 @@ if (!s) { document.body.className = 'sb-show-errordisplay'; } else {
     put(sb, 'index.json', { v: 5, entries: { 'btn--default': index.entries['btn--default'] } });
     const ok = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out2')], { UI_RN_APP_URL: server.url });
     check('UI-RNA-11 a state without a story is MISSING-STORY, the rest is checked', ok.status === 1 && ok.stdout.trim() === 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', ok.stdout + ok.stderr);
-    put(root, 'design/palette/DS-BTN.json', Object.assign(JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), {
-      states: [{ name: 'default', sample: 'design/samples/btn-default.sample.tsx' }],
+    put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign(JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), {
+      states: [{ name: 'default', sample: 'src/ui/base/controls/btn/design/samples/default.sample.tsx' }],
     }));
     const clean = await node(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, 'out3')], { UI_RN_APP_URL: server.url });
     eq('UI-RNA-11 a clean run prints the OK line with one story and two screens (exit)', 0, clean.status);

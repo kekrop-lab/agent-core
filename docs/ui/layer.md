@@ -6,10 +6,10 @@ The platform layers (`stack/ui-web`, `stack/ui-react-native`) sit on top of it a
 
 ### UI-LAY-2 — The palette element format is the contract of the design system between the Designer and the Coder
 - **kind:** info
-- **depends:** UI-LAY-1
+- **depends:** UI-LAY-1, UI-STR-8
 
-The Designer's palette (the design system) is a set of element specs; the Coder's palette is the set of framework components. Each component names the element version it implements, and the linkage check keeps the two in step.
-The Designer owns the style layer and the element specs, the Coder owns component behaviour; a spec never describes component logic, and a component writes no styles of its own: it uses the Designer's.
+The Designer's palette (the design system) is a set of element specs, the passports of the base elements and the blocks; the Coder's palette is the set of framework components. Each component names the element version it implements, and the linkage check keeps the two in step.
+The Designer owns the `design/` subfolder of every entity (UI-STR-8), with the passports and the stylesheets, and the global design files; the Coder owns component behaviour and everything outside `design/`. A spec never describes component logic, and a component writes no styles of its own: it uses the Designer's.
 
 ### UI-LAY-3 — The layer ships the format contract, the linkage script and the CI job at fixed paths
 - **kind:** req
@@ -20,10 +20,10 @@ The script is a Node-core-only `.cjs`: no dependency to install, and it reads on
 
 ### UI-LAY-4 — The layer also ships the shared screenshot engine and browser driver that the platform layers use
 - **kind:** info
-- **depends:** UI-LAY-1, UI-LAY-3
+- **depends:** UI-LAY-1, UI-LAY-3, UI-ENT-1, UI-SCK-1, UI-SCK-7, UI-SCK-16
 
-`.claude/stack/ui/tooling/` holds `ui-png.cjs` (PNG reader), `ui-browser.cjs` (browser driver), `ui-screenshots-core.cjs` (the comparison engine, parameterised by the platform layer's profile), `ui-tokens-source.cjs` (reader of design token sources) and `ui-files.cjs` (file helpers).
-They are of no use on their own: a project with `stack/ui` and no platform layer receives them and runs none. The browser dependency (Playwright) is loaded only when a screenshot command runs, so the linkage and locale scripts keep UI-LAY-3's no-dependency rule.
+`.claude/stack/ui/tooling/` holds `ui-png.cjs` (PNG reader), `ui-browser.cjs` (browser driver), `ui-screenshots-core.cjs` (the comparison engine, parameterised by the platform layer's profile), `ui-tokens-source.cjs` (reader of design token sources), `ui-files.cjs` (file helpers), `ui-entities.cjs` (the entity discovery, UI-ENT-1), `ui-composition.cjs` (the template reader, UI-SCK-1) and `ui-structure.cjs` (the structure checks, UI-SCK-7).
+Apart from `ui-structure.cjs`, which the CI job `ui-structure-check` of the layer runs (UI-SCK-16), they are of no use on their own: a project with `stack/ui` and no platform layer receives them and runs none of the others. The browser dependency (Playwright) is loaded only when a screenshot command runs, so the linkage and locale scripts keep UI-LAY-3's no-dependency rule.
 
 ### UI-LAY-5 — An upgrade removes the screenshot files that `stack/ui-web` shipped before the engine moved to `stack/ui`
 - **kind:** req

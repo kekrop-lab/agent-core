@@ -14,8 +14,9 @@
 //          component that declares the element, and compares each with the committed baseline. It writes
 //          into --out only: `<ID>/<state>.png` the rendering of each sample (the proposed baselines),
 //          `stories/<component>/<ID>/<state>.png` each story image compared, `diff/...` a difference
-//          image for each mismatch. It has no option that writes a baseline and refuses an --out inside
-//          the baselines directory (exit 2). Without --release, a MISMATCH of a component that declares the element at a
+//          image for each mismatch. A baseline is `design/baselines/<state>.png` in the folder of the entity
+//          (UI-SCB-1). It has no option that writes a baseline and refuses an --out inside the `design/baselines`
+//          folder of any entity (exit 2, UI-SCB-2). Without --release, a MISMATCH of a component that declares the element at a
 //          plain-integer version below the current one (the DEBT condition of ui-linkage.cjs, read from its map) is
 //          printed as the non-failing `DEBT-MISMATCH <component> <ID>@<declared> <state>, current version is <current>`
 //          (UI-WEB-53, UI-WEB-62); a MISSING-STORY of such a component is likewise the non-failing
@@ -28,7 +29,7 @@
 // module in the shape described in the layer's renderer module, resolved from the current directory; it exists
 // for the tests of the layer only (no environment variable selects a renderer, the CI jobs never pass the flag).
 //
-// The profile of a layer: { name, configRel, ConfigError, loadConfig(root) -> {tokens, style, baselines, viewport},
+// The profile of a layer: { name, configRel, ConfigError, loadConfig(root) -> {tokens, style, viewport},
 // tolerance(config) -> {channelTolerance, pixelTolerance}, defaultRenderer() -> module, RunError } — `name` is the script's name (the prefix of every line it prints),
 // `RunError` the class of a failure to carry the run out (a browser that cannot start), `tolerance` the bounded
 // comparison of images (ui-png.cjs `compare`): the web layer reads it from its config, the React Native layer
@@ -44,6 +45,7 @@ const linkage = require('./ui-linkage.cjs');
 const affected = require('./ui-affected.cjs');
 const png = require('./ui-png.cjs');
 const { isInside } = require('./ui-files.cjs');
+const { discover } = require('./ui-entities.cjs');
 
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
@@ -61,7 +63,30 @@ class FailError extends Error {}
 function loadProject(root) {
   const built = linkage.buildMap(root);
   if (built.malformed) throw new FailError(built.malformed.join('\n'));
-  return { lcfg: built.cfg, map: built.map, tsconfig: built.tsconfig, palette: linkage.readPalette(root).elements };
+  const read = linkage.readPalette(root);
+  return { lcfg: built.cfg, map: built.map, tsconfig: built.tsconfig, palette: read.elements, entries: read.entries };
+}
+
+// ---------------------------------------------------------------------------
+// Baselines (UI-SCB-1, UI-SCB-2): the baseline of a state is `design/baselines/<state>.png` in the folder of the entity
+// ---------------------------------------------------------------------------
+
+// The repo-relative path of the baseline of one state of a palette element (a base element or a block).
+function baselineRel(el, stateName) {
+  return `${el.dir}/design/baselines/${stateName}.png`;
+}
+
+// UI-SCB-2: --out inside the `design/baselines` folder of any entity (every level, whether or not its passport is
+// valid) is a usage error, so no run proposes a baseline over a committed one. Shared by compare and by the
+// accessibility gate, which writes to --out as well.
+function assertOutOutsideBaselines(root, out) {
+  const outDir = path.resolve(out);
+  for (const e of discover(root).entries) {
+    const dir = `${e.path}/design/baselines`;
+    if (isInside(path.join(root, ...dir.split('/')), outDir)) {
+      throw new UsageError(`--out ${JSON.stringify(out)} is inside the baselines folder ${dir} of an entity; the check never writes a baseline`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +116,7 @@ function runAffected(root, target) {
 function cmdSelect(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   checkAffectedConfig(o.root, profile, layerCfg);
-  const { lcfg, map, palette } = loadProject(o.root);
+  const { map, palette, entries } = loadProject(o.root);
   const ids = new Set();
   if (o.full) {
     for (const id of palette.keys()) ids.add(id);
@@ -108,17 +133,19 @@ function cmdSelect(profile, o) {
     for (const [id, el] of palette) {
       // The resolved styles (a base stylesheet restyles the derived element) but only the element's OWN samples:
       // a base sample is never a file of the derived element (UI-PAL-12).
-      const own = [`${lcfg.palette}/${id}.json`, ...el.styles, ...el.ownStates.map((s) => s.sample)];
+      const own = [el.path, ...el.styles, ...el.ownStates.map((s) => s.sample)];
       if (own.some((p) => changed.has(p))) ids.add(id);
     }
-    // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element; a baseline file
-    // that was added, edited or deleted selects its element, so a commit of baselines is itself verified. Only
-    // `<baselines>/<ID>/<state>.png` counts: a deeper path selects nothing.
+    // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element.
     if (changed.has(profile.configRel)) for (const id of palette.keys()) ids.add(id);
-    const prefix = `${layerCfg.baselines}/`;
-    for (const p of changed) {
-      const parts = p.startsWith(prefix) ? p.slice(prefix.length).split('/') : [];
-      if (parts.length === 2 && parts[1].endsWith('.png') && palette.has(parts[0])) ids.add(parts[0]);
+    // UI-SCB-3: a file added, edited or deleted anywhere in the `design/` subfolder of a base element or a block
+    // (passport, stylesheet, samples, baselines) selects that element, so a commit of baselines is itself verified.
+    // A screen and a layout have no ID, so the palette (base elements and blocks) lacks them and they select nothing; a path in no
+    // entity folder selects nothing either.
+    for (const e of entries) {
+      if (!palette.has(e.id)) continue;
+      const prefix = `${e.path}/design/`;
+      for (const p of changed) if (p.startsWith(prefix)) ids.add(e.id);
     }
   }
   if (ids.size === 0) {
@@ -196,10 +223,7 @@ const isDebtLine = (l) => l.startsWith(DEBT_MISMATCH) || l.startsWith(DEBT_MISSI
 async function cmdCompare(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   const outDir = path.resolve(o.out);
-  const baselinesDir = path.join(o.root, ...layerCfg.baselines.split('/'));
-  if (isInside(baselinesDir, outDir)) {
-    throw new UsageError(`--out ${JSON.stringify(o.out)} is inside the baselines directory ${layerCfg.baselines}; the check never writes a baseline`);
-  }
+  assertOutOutsideBaselines(o.root, o.out);
   const tolerance = profile.tolerance(layerCfg);
   const wanted = readElements(path.resolve(o.elements));
   const { map, palette } = loadProject(o.root);
@@ -225,7 +249,7 @@ async function cmdCompare(profile, o) {
       const ownNames = new Set(el.ownStates.map((s) => s.name));
       for (const state of el.states) {
         if (!ownNames.has(state.name)) { findings.push(`MISSING-SAMPLE ${id} ${state.name}`); continue; }
-        const baselineFile = path.join(baselinesDir, id, `${state.name}.png`);
+        const baselineFile = path.join(o.root, ...baselineRel(el, state.name).split('/'));
         const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
         const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
         if (sample === null) { findings.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); continue; }
@@ -335,4 +359,4 @@ async function main(profile) {
 
 // The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
 // UI-WA-2), which enumerates the same elements and stories.
-module.exports = { main, FailError, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };
+module.exports = { main, FailError, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };

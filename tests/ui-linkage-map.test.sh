@@ -47,12 +47,12 @@ runmap() {
 R="$(new_root a-map)"
 spec "$R" DS-FIELD-TEXT 3
 spec "$R" DS-BUTTON 1
-put "$R" design/styles/z.css "x"
-put "$R" design/palette/DS-CHIP.json '{
-  "id": "DS-CHIP", "version": 1, "sizes": [], "variants": [],
-  "states": [{ "name": "default", "sample": "design/samples/ds-button-default.html" }],
+put "$R" src/ui/base/controls/ds-chip/design/z.css "x"
+put "$R" src/ui/base/controls/ds-chip/design/ds-chip.json '{
+  "level": "base", "id": "DS-CHIP", "version": 1, "sizes": [], "variants": [],
+  "states": [{ "name": "default", "sample": "src/ui/base/controls/ds-button/design/samples/default.html" }],
   "events": [], "textSlots": [],
-  "styles": ["design/styles/z.css", "design/styles/ds-button.css"]
+  "styles": ["src/ui/base/controls/ds-chip/design/z.css", "src/ui/base/controls/ds-button/design/ds-button.css"]
 }'
 put "$R" src/field/field-text.component.ts "// implements DS-FIELD-TEXT@3
 export class FieldText {}"
@@ -146,11 +146,11 @@ cat > "$WORK_DIR/expected-a.json" <<'EOF'
       "states": [
         {
           "name": "default",
-          "sample": "design/samples/ds-button-default.html"
+          "sample": "src/ui/base/controls/ds-button/design/samples/default.html"
         }
       ],
       "styles": [
-        "design/styles/ds-button.css"
+        "src/ui/base/controls/ds-button/design/ds-button.css"
       ],
       "textSlots": [
         {
@@ -168,12 +168,12 @@ cat > "$WORK_DIR/expected-a.json" <<'EOF'
       "states": [
         {
           "name": "default",
-          "sample": "design/samples/ds-button-default.html"
+          "sample": "src/ui/base/controls/ds-button/design/samples/default.html"
         }
       ],
       "styles": [
-        "design/styles/ds-button.css",
-        "design/styles/z.css"
+        "src/ui/base/controls/ds-button/design/ds-button.css",
+        "src/ui/base/controls/ds-chip/design/z.css"
       ],
       "textSlots": [],
       "version": 1
@@ -195,11 +195,11 @@ cat > "$WORK_DIR/expected-a.json" <<'EOF'
       "states": [
         {
           "name": "default",
-          "sample": "design/samples/ds-field-text-default.html"
+          "sample": "src/ui/base/controls/ds-field-text/design/samples/default.html"
         }
       ],
       "styles": [
-        "design/styles/ds-field-text.css"
+        "src/ui/base/controls/ds-field-text/design/ds-field-text.css"
       ],
       "textSlots": [
         {
@@ -592,11 +592,11 @@ assert_eq "UI-LNK-21 map of a 200-component barrel tree: every component compose
 # ---- D: a malformed spec ----------------------------------------------------------------
 R="$(new_root d-malformed)"
 spec "$R" DS-OK 1
-put "$R" design/palette/DS-BAD.json "{}"
+put "$R" "$(edir DS-BAD)/design/ds-bad.json" '{ "level": "base" }'
 put "$R" src/s.ts "// implements DS-BAD@1"
 runmap "$R" "$WORK_DIR/out-d.json"
 assert_eq "UI-LNK-10 UI-LNK-9 malformed spec: exit" "1" "$RC"
-assert_eq "UI-LNK-10 UI-LNK-9 malformed spec: only the MALFORMED lines, no JSON" 'MALFORMED design/palette/DS-BAD.json: missing required key "id"' "$(cat "$WORK_DIR/out-d.json")"
+assert_eq "UI-LNK-10 UI-LNK-9 malformed spec: only the MALFORMED lines, no JSON" "MALFORMED $(epass DS-BAD): missing required key \"id\"" "$(cat "$WORK_DIR/out-d.json")"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2

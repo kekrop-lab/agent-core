@@ -39,32 +39,32 @@ The layer ships one CI fragment, with the blocking job `angular-structure` that 
 
 The enumeration of the layers in the facts of the repository layout (MAP-STK-7 and the layout fact that lists what `stack/<name>/` holds) names `angular` next to `ui-web` and `ui-react-native`, as does every other place that lists the selectable layers (the README, the help and the validation of `bootstrap.sh`), the same way `stack/ui-react-native` is listed.
 
-### UI-ANG-7 — The palette components live only in `src/ui/<group>/<element>/`, and nothing else lives in `src/ui/`
+### UI-ANG-7 — The palette components live only in `src/ui/base/<group>/<element>/` and `src/ui/blocks/<domain>/<element>/`, and nothing else lives in `src/ui/`
 - **kind:** req
-- **depends:** UI-ANG-3, UI-LAY-2
+- **depends:** UI-ANG-3, UI-LAY-2, UI-STL-1, UI-STR-10
 
-Palette components live only in `src/ui/<group>/<element>/`. Groups are by meaning (for example `inputs/`, `buttons/`, `layout/`); the group names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
-The helpers of a group are the non-element code of that group alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element.
+Palette components live only in `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks), by UI-STL-1. Groups and domains are by meaning (UI-STR-10); their names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
+The helpers of a group are the non-element code of that group or domain alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `_support/`, of the group folder (`src/ui/base/<group>/_support/`) or the domain folder (`src/ui/blocks/<domain>/_support/`), and nowhere else in `src/ui/`. It holds no palette element.
 
 ### UI-ANG-8 — Each component, directive and pipe has its own folder, with its test beside it
 - **kind:** req
-- **depends:** UI-ANG-7, UI-WEB-15
+- **depends:** UI-ANG-7, UI-WEB-15, UI-STP-10
 
-Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element also has `<name>.stories.ts`, required for a palette element only; a feature component, a directive and a pipe have no story. Tests sit next to the unit.
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template when it is a separate file. The stylesheet of a base element, a block, a screen or a layout lies in the `design/` subfolder of that folder (UI-STP-10), never beside the code. A palette element (a base element or a block, wherever its folder lies) also has `<name>.stories.ts`, required for a palette element only; a screen, a layout, a directive and a pipe have no story. Tests sit next to the unit.
 
 ### UI-ANG-9 — A palette folder holds at most 5 files, and the structure checker reports a folder over the count
 - **kind:** req
-- **depends:** UI-ANG-7, UI-ANG-8, UI-ANG-45
+- **depends:** UI-ANG-7, UI-ANG-8, UI-ANG-45, UI-STR-8
 
-At most 5 files per palette folder. More means splitting into subfolders. The helper subfolder `src/ui/<group>/_support/` (UI-ANG-7) is outside this count. The structure checker reports a folder over the count (UI-ANG-45).
+At most 5 files per palette folder. More means splitting into subfolders. The helper subfolder `_support/` of a group or a domain (UI-ANG-7) is outside this count, and so is the `design/` subfolder of an element with everything below it, which is the Designer's (UI-STR-8). The structure checker reports a folder over the count (UI-ANG-45).
 For the rest of the code it is a wish, not a rule: a folder that has grown is split into subfolders by meaning.
 
-### UI-ANG-10 — A feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside
+### UI-ANG-10 — A feature is `src/features/<feature>/{screens,blocks,routing}/` plus `index.ts`, its only entry from outside
 - **kind:** req
-- **depends:** UI-ANG-3
+- **depends:** UI-ANG-3, UI-STL-2, UI-STL-3
 
-A feature is `src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside. A page also has its own folder with its own test.
-A feature holds only the folders it needs: a feature with no pages, such as a service, a pipe or a signal bridge, has no `pages/` and no `routing/`, and `index.ts` stays.
+A feature is `src/features/<feature>/{screens,blocks,routing}/` plus `index.ts`, its only entry from outside. A screen (`screens/<screen>/`, UI-STL-3) and a block of the feature (`blocks/<name>/`, UI-STL-2) each have their own folder with their own test.
+A feature holds only the folders it needs: a feature with no screens, such as a service, a pipe or a signal bridge, has no `screens/` and no `routing/`, and `index.ts` stays.
 
 ### UI-ANG-11 — There is no grab-bag shared package; a feature several features need is one named capability
 - **kind:** req
@@ -112,12 +112,12 @@ A section states the invariant in the owner's agreed wording, adding and droppin
 
 `stack/angular/index.md` has, besides the seven rows for `structure.md` of UI-ANG-4, a row for `coder` and a row for `reviewer`, each naming `invariants.md` with `always` as the condition. The invariants bind every change to the application code, so they are read on every dispatch of these two roles and not only when a file is created or moved. The `tech-writer` has no row for `invariants.md`.
 
-### UI-ANG-18 — The layers are `core`, `ui`, `features` and `app`, imports go only down, and palette groups import each other without cycles
+### UI-ANG-18 — The layers are `core`, `ui`, `features` and `app`, imports go only down, a block may import the `core` store and a base element never, and palette groups import each other without cycles
 - **kind:** req
-- **depends:** UI-ANG-16, UI-ANG-7
+- **depends:** UI-ANG-16, UI-ANG-7, UI-STL-1, UI-STL-2, UI-STL-3, UI-STR-7
 
-`#layers` states four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette, presentational components only), `features` (the pages and smart components of features), `app` (the shell: routing, layout, i18n, wiring).
-Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `core`, `features` nor `app`; `core` imports none of them and no `@angular/*`. Palette groups may import each other, without cycles.
+`#layers` states four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette: base elements in `src/ui/base/` and the blocks that need nothing from a feature in `src/ui/blocks/`, UI-STL-1), `features` (the screens and the blocks of features, UI-STL-2, UI-STL-3), `app` (the shell: routing, layouts, i18n, wiring).
+Imports only go down: `features` imports `ui` and `core`; `core` imports none of them and no `@angular/*`; `ui` never imports `features` or `app`. Within `ui`, a block (`src/ui/blocks/`) may import `core`, its store signals and commands only, never adapters, HTTP, routes or permission logic (UI-STR-7), and a base element (`src/ui/base/`) and any other file of `ui` imports no `core`. Palette groups may import each other, without cycles.
 
 ### UI-ANG-19 — Features reach each other only through `index.ts`, without cycles, and only `app` wires adapters
 - **kind:** req
@@ -156,13 +156,20 @@ Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `
 
 `#heavy-islands` states: heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.
 
-### UI-ANG-25 — Styles are the Designer's, behaviour the Coder's, and a feature component carries no styles, except that a page links its screen stylesheet
+### UI-ANG-25 — Styles are the Designer's, behaviour the Coder's, and a feature component carries no styles, except that a screen links its own stylesheet
 - **kind:** req
-- **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-44, UI-ANG-52, UI-ANG-61, UI-DSG-40
+- **depends:** UI-ANG-16, UI-ANG-10, UI-ANG-52, UI-ANG-61, UI-ANG-73, UI-DSG-40, UI-STL-3, UI-STP-10, UI-STR-5
 
-`#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. A feature component carries no styles, with one exception: a page (a unit under `<src>/features/<feature>/pages/`, UI-ANG-44) may link exactly one stylesheet, its screen stylesheet under the `screenStyles` directory (UI-DSG-40), through `styleUrl` or `styleUrls`, with `ViewEncapsulation.None` like a palette component (UI-ANG-52). Every other feature component still carries no styles.
-The section also states the element tags a feature template may use (UI-ANG-61), and that the components of a feature under `components/` are part of its screen and follow the same template rule as the pages.
-A palette component links its element's stylesheets with `ViewEncapsulation.None`, as UI-ANG-52 says.
+`#styles-and-behaviour` states: styles are the Designer's, behaviour the Coder's. A feature component carries no styles, with one exception: a screen (a unit under `<src>/features/<feature>/screens/`, UI-STL-3) links exactly one stylesheet, its own, in the `design/` subfolder of its folder (UI-STP-10), through `styleUrl` or `styleUrls`, with `ViewEncapsulation.None` like a palette component (UI-ANG-52). Every other feature component links none.
+The stylesheet of a block, a screen and a layout has layout properties and token values only, and only a base element paints (UI-DSG-40). A screen is built only from blocks (UI-STR-5); the section states the element tags a feature template may use (UI-ANG-61), and that the blocks of a feature under `blocks/` follow the same template rule as its screens.
+A palette component links its element's stylesheets with `ViewEncapsulation.None`, as UI-ANG-52 says, and a block of a feature is one (UI-ANG-73).
+
+### UI-ANG-73 — A block of a feature declares an element, so it is a palette component and links the stylesheets of its element
+- **kind:** req
+- **depends:** UI-ANG-25, UI-ANG-52, UI-ANG-55, UI-STL-2, UI-STP-5
+
+A block that lies in `<src>/features/<feature>/blocks/<name>/` (UI-STL-2) is a block of the palette like one in `src/ui/blocks/`: its passport has `styles` (UI-STP-5), so its component links the stylesheets of its element with `ViewEncapsulation.None` (UI-ANG-52) and is judged by `palette-styles`, not by `feature-styles`. A `<style>` element in the template file of such a block is reported by `palette-styles` only (UI-ANG-55), never also by `feature-styles`.
+A feature component in the sense of UI-ANG-25 is a component under `<src>/features/` that declares no palette element, so a block of a feature is not one, and the one exception of UI-ANG-25 is the stylesheet of a screen.
 
 ### UI-ANG-52 — A palette component links its element's stylesheets and sets `encapsulation: ViewEncapsulation.None` explicitly
 - **kind:** req
@@ -181,22 +188,22 @@ The structure checker is stated in UI-ANG-65.
 - **kind:** info
 - **depends:** UI-ANG-42, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-60, UI-ANG-61, UI-ANG-62, UI-ANG-63, UI-ANG-69, UI-ANG-70, UI-ANG-71
 
-The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component (a page may link its screen stylesheet), the elements and the text of a feature template (UI-ANG-61, UI-ANG-62), the stylesheets a palette component links (UI-ANG-54 to UI-ANG-60, UI-ANG-69, UI-ANG-70, UI-ANG-71), and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check`; the structure checker rejects only the text and the elements that a feature template may not carry (UI-ANG-61, UI-ANG-62).
+The structure checker (UI-ANG-42) checks the folder layout of `structure.md`, the description of a public component, the absence of styles in a feature component (a screen may link its own stylesheet), the elements and the text of a feature template (UI-ANG-61, UI-ANG-62), the stylesheets a palette component links (UI-ANG-54 to UI-ANG-60, UI-ANG-69, UI-ANG-70, UI-ANG-71), and an inline disable that names the ban rule or a boundaries rule (UI-ANG-44 to UI-ANG-48). The data flow, the model ownership, the translation keys, the data a client receives and the heavy islands are not checked by the layer; the Coder follows them and the Reviewer judges them. Literal user-visible text stays with `ui-locale-check`; the structure checker rejects only the text and the elements that a feature template may not carry (UI-ANG-61, UI-ANG-62).
 
 ### UI-ANG-27 — The layer ships an extendable ESLint flat config `eslint.boundaries.mjs` under `tooling/`, consumed by import with the project's paths as options
 - **kind:** req
 - **depends:** UI-ANG-1, UI-ANG-18, UI-WEB-13, VEN-SEAM-5, UI-ANG-35
 
 `stack/angular/tooling/eslint.boundaries.mjs` is an ESLint flat config built on `eslint-plugin-boundaries` and `@eslint-community/eslint-plugin-eslint-comments`. It exports a function that takes the paths of the project and returns an array of flat-config entries; the project spreads it into its own ESLint config file and sets no rule of it to off, the rule that reports an inline disable (UI-ANG-35) included. The same pattern as the stylelint config of `stack/ui-web`.
-The options name the directories of `core`, `ui`, `features` and `app` relative to the repository root; each has a default of the form `src/<layer>`. A palette group is a direct subfolder of `ui`, a feature a direct subfolder of `features`, and the adapters are `core/adapters`.
+The options name the directories of `core`, `ui`, `features` and `app` relative to the repository root; each has a default of the form `src/<layer>`. Inside `ui` the folders `base` and `blocks` have fixed names; a palette group is a direct subfolder of `ui/base` or of `ui/blocks`, a feature a direct subfolder of `features`, and the adapters are `core/adapters`.
 The file is vendored with the layer, so a change to it reaches a consumer through the instructions sync and is never made by hand.
 
 ### UI-ANG-28 — The config reports a layer arrow, a deep feature import and an adapter import from outside `app`, each naming its rule
 - **kind:** req
-- **depends:** UI-ANG-27, UI-ANG-18, UI-ANG-19
+- **depends:** UI-ANG-27, UI-ANG-18, UI-ANG-19, UI-ANG-72
 
 The config reports four violations, each with a message that starts with `[angular-boundaries/<rule>]` and names the rule:
-* `layer-direction`: a file imports a layer it may not import (`ui` imports `core`, `features` or `app`; `core` imports `ui`, `features` or `app`; `features` imports `app`).
+* `layer-direction`: a file imports a layer it may not import: a file under `ui` imports `features` or `app`; a file under `ui` other than `ui/blocks` (a base element, or a file at the root of `ui`) imports `core`; `core` imports `ui`, `features` or `app`; `features` imports `app`. A file under `ui/blocks` that imports `core` is not reported by this rule (UI-ANG-18, UI-ANG-72).
 * `core-no-angular`: a file of `core` imports `@angular/*`.
 * `feature-entry`: a file imports a feature other than its own by anything but its `index.ts`.
 * `adapter-wiring`: a file outside `app` and outside `core/adapters` imports from `core/adapters`.
@@ -206,7 +213,13 @@ The config reports four violations, each with a message that starts with `[angul
 - **depends:** UI-ANG-27, UI-ANG-18, UI-ANG-19
 
 `stack/angular/tooling/angular-no-cycle.mjs` is a small ESLint rule shipped beside the config, because `eslint-plugin-boundaries` has no cycle check. It follows the imports between the features and between the palette groups and reports a cycle as `[angular-boundaries/feature-cycle]` or `[angular-boundaries/palette-cycle]`, listing the members of the cycle in order.
-A one-way import between two palette groups is not a violation, and neither is an import of a group by a member of the same group.
+A palette group is a folder `ui/base/<group>` or `ui/blocks/<domain>` (UI-ANG-27), and a base group and a domain of the same name are two groups. A one-way import between two palette groups is not a violation, and neither is an import of a group by a member of the same group.
+
+### UI-ANG-72 — The config does not tell the store signals and commands of `core` from the rest of `core`, so that a block imports only those stays a review judgement
+- **kind:** info
+- **depends:** UI-ANG-18, UI-ANG-28, UI-STR-7
+
+A file under `ui/blocks` may import `core` (UI-ANG-18), and the config reports its import of `core/adapters` through `adapter-wiring` (UI-ANG-28). That the import is a store signal or a command and nothing else of `core`, and that the block calls no HTTP, knows no route and decides no permission (UI-STR-7), is not checked by the config; the Reviewer judges it.
 
 ### UI-ANG-31 — The index routes `qa` to `invariants.md` by section, when verifying that the application code keeps its boundaries
 - **kind:** req

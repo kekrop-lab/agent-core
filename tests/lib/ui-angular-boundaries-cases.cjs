@@ -144,28 +144,37 @@ async function main() {
     const L = (layer) => `src/${layer}`;
     const layout = [
       'src/core/model.ts', 'src/core/stores/store.ts', 'src/core/adapters/api/client.ts',
-      'src/ui/kit/button/button.ts', 'src/ui/kit/other/other.ts', 'src/ui/forms/input/input.ts',
-      'src/features/a/index.ts', 'src/features/a/pages/page.ts', 'src/features/b/index.ts', 'src/features/b/pages/page.ts',
+      'src/ui/base/kit/button/button.ts', 'src/ui/base/kit/other/other.ts', 'src/ui/base/forms/input/input.ts',
+      'src/ui/blocks/forms/field/field.ts', 'src/ui/blocks/t/t.ts',
+      'src/features/a/index.ts', 'src/features/a/screens/page.ts', 'src/features/b/index.ts', 'src/features/b/screens/page.ts',
       'src/app/shell.ts',
     ];
     const model = `${L('core')}/model.ts`;
     const client = `${L('core')}/adapters/api/client.ts`;
-    const button = `${L('ui')}/kit/button/button.ts`;
-    const input = `${L('ui')}/forms/input/input.ts`;
+    const button = `${L('ui')}/base/kit/button/button.ts`;
+    const input = `${L('ui')}/base/forms/input/input.ts`;
     const aIndex = `${L('features')}/a/index.ts`;
     const bIndex = `${L('features')}/b/index.ts`;
-    const bPage = `${L('features')}/b/pages/page.ts`;
-    const aPage = `${L('features')}/a/pages/page.ts`;
+    const bPage = `${L('features')}/b/screens/page.ts`;
+    const aPage = `${L('features')}/a/screens/page.ts`;
     const shell = `${L('app')}/shell.ts`;
 
     // Rule name 'layer-direction', 'core-no-angular', 'feature-entry', 'adapter-wiring', 'feature-cycle',
     // 'palette-cycle'; null means the import is legal.
     const cases = [
-      // UI-ANG-18, UI-ANG-28 layer-direction: ui imports neither core, features nor app; core imports none of them.
-      ['src/ui/kit/v-core.ts', model, 'layer-direction'],
-      ['src/ui/kit/v-feature.ts', aIndex, 'layer-direction'],
-      ['src/ui/kit/v-app.ts', shell, 'layer-direction'],
+      // UI-ANG-28 layer-direction: a base element imports no core; nothing under ui imports features or app; core imports none of them.
+      // A block of ui/blocks may import core (UI-ANG-18, UI-ANG-72), which is the one difference from a base element.
+      ['src/ui/base/kit/v-core.ts', model, 'layer-direction'],
+      ['src/ui/base/kit/v-feature.ts', aIndex, 'layer-direction'],
+      ['src/ui/base/kit/v-app.ts', shell, 'layer-direction'],
+      ['src/ui/blocks/forms/v-feature.ts', aIndex, 'layer-direction'],
+      ['src/ui/blocks/forms/v-app.ts', shell, 'layer-direction'],
+      ['src/ui/v-feature-root.ts', aIndex, 'layer-direction'],
+      // UI-ANG-28: the fallback of ui (a file at the root of ui) is no block, so it may not import core either
       ['src/ui/v-core-root.ts', model, 'layer-direction'],
+      ['src/ui/blocks/forms/field/ok-core.ts', model, null],
+      ['src/ui/blocks/forms/field/ok-store.ts', `${L('core')}/stores/store.ts`, null],
+      ['src/ui/blocks/forms/ok-base.ts', button, null],
       ['src/core/v-ui.ts', button, 'layer-direction'],
       ['src/core/v-feature.ts', aIndex, 'layer-direction'],
       ['src/core/v-app.ts', shell, 'layer-direction'],
@@ -179,7 +188,8 @@ async function main() {
       ['src/features/a/v-deep.ts', bPage, 'feature-entry'],
       ['src/app/v-deep.ts', aPage, 'feature-entry'],
       // adapter-wiring: only app (and the adapters themselves) import from core/adapters.
-      ['src/ui/kit/v-adapters.ts', client, 'adapter-wiring'],
+      ['src/ui/base/kit/v-adapters.ts', client, 'adapter-wiring'],
+      ['src/ui/blocks/forms/v-adapters.ts', client, 'adapter-wiring'],
       ['src/features/a/v-adapters.ts', client, 'adapter-wiring'],
       ['src/features/v-adapters-root.ts', client, 'adapter-wiring'],
       ['src/core/stores/v-adapters.ts', client, 'adapter-wiring'],
@@ -196,13 +206,19 @@ async function main() {
       ['src/core/adapters/api/ok-core.ts', model, null],
       ['src/core/adapters/api/ok-adapters.ts', client, null],
       ['src/core/ok-http.ts', 'node:path', null],
-      ['src/ui/kit/ok-one-way.ts', input, null],
-      ['src/ui/kit/button/ok-same-group.ts', `${L('ui')}/kit/other/other.ts`, null],
+      ['src/ui/base/kit/ok-one-way.ts', input, null],
+      ['src/ui/base/kit/button/ok-same-group.ts', `${L('ui')}/base/kit/other/other.ts`, null],
       // UI-ANG-29 cycles: two features and two palette groups import each other.
       ['src/features/c/index.ts', `${L('features')}/d/index.ts`, 'feature-cycle', 'c -> d -> c'],
       ['src/features/d/index.ts', `${L('features')}/c/index.ts`, 'feature-cycle', 'd -> c -> d'],
-      ['src/ui/p/p.ts', `${L('ui')}/q/q.ts`, 'palette-cycle', 'p -> q -> p'],
-      ['src/ui/q/q.ts', `${L('ui')}/p/p.ts`, 'palette-cycle', 'q -> p -> q'],
+      ['src/ui/base/p/p.ts', `${L('ui')}/base/q/q.ts`, 'palette-cycle', 'base/p -> base/q -> base/p'],
+      ['src/ui/base/q/q.ts', `${L('ui')}/base/p/p.ts`, 'palette-cycle', 'base/q -> base/p -> base/q'],
+      // UI-ANG-29: a base group and a domain of the same name are two groups, so an import between them one way is none
+      // and both ways is a cycle; a block of a domain imports another domain of ui/blocks like a group imports a group.
+      ['src/ui/base/r/r.ts', `${L('ui')}/blocks/r/r.ts`, 'palette-cycle', 'base/r -> blocks/r -> base/r'],
+      ['src/ui/blocks/r/r.ts', `${L('ui')}/base/r/r.ts`, 'palette-cycle', 'blocks/r -> base/r -> blocks/r'],
+      ['src/ui/base/s/s.ts', `${L('ui')}/blocks/s/s.ts`, null],
+      ['src/ui/blocks/s/s.ts', `${L('ui')}/blocks/t/t.ts`, null],
       // The root barrel of features answers to feature-entry like a feature does: it reaches a feature by its index only.
       ['src/features/v-barrel-deep.ts', bPage, 'feature-entry'],
       ['src/features/ok-barrel-entry.ts', aIndex, null],
@@ -215,7 +231,7 @@ async function main() {
       ['src/core/v-syn-side-effect.ts', button, 'layer-direction', undefined, 'sideEffect'],
       ['src/core/v-syn-angular-import-type.ts', '@angular/core', 'core-no-angular', undefined, 'importType'],
       ['src/features/a/v-syn-deep-dynamic.ts', bPage, 'feature-entry', undefined, 'dynamic'],
-      ['src/ui/kit/v-syn-adapters-reexport.ts', client, 'adapter-wiring', undefined, 'reexport'],
+      ['src/ui/base/kit/v-syn-adapters-reexport.ts', client, 'adapter-wiring', undefined, 'reexport'],
       // ... and to the cycle rule: a cycle closed by a type import, and by a dynamic import with a re-export.
       ['src/features/t1/index.ts', `${L('features')}/t2/index.ts`, 'feature-cycle', 't1 -> t2 -> t1', 'type'],
       ['src/features/t2/index.ts', `${L('features')}/t1/index.ts`, 'feature-cycle', 't2 -> t1 -> t2'],
@@ -227,7 +243,7 @@ async function main() {
     for (const rel of layout) check(`UI-ANG-28 the untouched layout file ${rel} is clean`, (project.byFile.get(rel) ?? []).length === 0);
 
     // UI-ANG-29: a cycle that runs through the root barrel of features is found, and the barrel is no member.
-    await lint('barrel', ['src/features/e/pages/page.ts'], {}, [
+    await lint('barrel', ['src/features/e/screens/page.ts'], {}, [
       ['src/features/e/index.ts', 'src/features/index.ts', 'feature-cycle', 'e -> f -> e'],
       ['src/features/index.ts', 'src/features/f/index.ts', null],
       ['src/features/f/index.ts', 'src/features/e/index.ts', 'feature-cycle', 'f -> e -> f'],
@@ -240,11 +256,11 @@ async function main() {
     await lint('alias', [], {}, [
       ['src/features/g/index.ts', '@features/h/index', 'feature-cycle', 'g -> h -> g'],
       ['src/features/h/index.ts', '@features/g/index', 'feature-cycle', 'h -> g -> h'],
-      ['src/ui/p/p.ts', '@palette/q/q', 'palette-cycle', 'p -> q -> p'],
-      ['src/ui/q/q.ts', '@palette/p/p', 'palette-cycle', 'q -> p -> q'],
-      ['src/ui/kit/ok-one-way.ts', '@palette/forms/input', null],
-      ['src/ui/forms/input.ts', '@scope/package', null],
-    ], { 'tsconfig.json': tsconfig, 'src/features/g/pages/page.ts': 'export const x = 1;\n' });
+      ['src/ui/base/p/p.ts', '@palette/base/q/q', 'palette-cycle', 'base/p -> base/q -> base/p'],
+      ['src/ui/base/q/q.ts', '@palette/base/p/p', 'palette-cycle', 'base/q -> base/p -> base/q'],
+      ['src/ui/base/kit/ok-one-way.ts', '@palette/base/forms/input', null],
+      ['src/ui/base/forms/input.ts', '@scope/package', null],
+    ], { 'tsconfig.json': tsconfig, 'src/features/g/screens/page.ts': 'export const x = 1;\n' });
 
     // UI-ANG-29: text that only looks like an import (in a comment or a string) is no edge.
     await lint('comments', ['src/features/m/index.ts'], {}, [
@@ -256,10 +272,10 @@ async function main() {
     });
 
     // UI-ANG-27: the paths option names the directories of the four layers.
-    const moved = ['lib/domain/model.ts', 'lib/ui-kit/kit/button.ts', 'lib/pages/a/index.ts', 'lib/shell/shell.ts'];
+    const moved = ['lib/domain/model.ts', 'lib/ui-kit/base/kit/button.ts', 'lib/pages/a/index.ts', 'lib/shell/shell.ts'];
     await lint('moved', moved, { core: 'lib/domain', ui: 'lib/ui-kit', features: 'lib/pages', app: 'lib/shell' }, [
-      ['lib/domain/v-ui.ts', 'lib/ui-kit/kit/button.ts', 'layer-direction'],
-      ['lib/ui-kit/kit/v-core.ts', 'lib/domain/model.ts', 'layer-direction'],
+      ['lib/domain/v-ui.ts', 'lib/ui-kit/base/kit/button.ts', 'layer-direction'],
+      ['lib/ui-kit/base/kit/v-core.ts', 'lib/domain/model.ts', 'layer-direction'],
       ['lib/shell/ok-all.ts', 'lib/pages/a/index.ts', null],
       ['lib/pages/a/ok-down.ts', 'lib/domain/model.ts', null],
     ]);
@@ -270,7 +286,7 @@ async function main() {
     // (a real layer-direction violation) under one disable form.
     {
       const BAN = '@eslint-community/eslint-comments/no-restricted-disable';
-      const imp = "import { x } from '../ui/kit/button/button';";
+      const imp = "import { x } from '../ui/base/kit/button/button';";
       const violating = `${imp}\nexport const y = x;\n`;
       // [form, file text, rule the message must name ('*' = a blanket disable, null = nothing reported), line of the directive]
       const forms = [
@@ -302,8 +318,8 @@ async function main() {
         files[name] = `src/core/d-${name}.ts`;
         fs.writeFileSync(path.join(project, files[name]), text);
       }
-      fs.mkdirSync(path.join(project, 'src/ui/kit/button'), { recursive: true });
-      fs.writeFileSync(path.join(project, 'src/ui/kit/button/button.ts'), 'export const x = 1;\n');
+      fs.mkdirSync(path.join(project, 'src/ui/base/kit/button'), { recursive: true });
+      fs.writeFileSync(path.join(project, 'src/ui/base/kit/button/button.ts'), 'export const x = 1;\n');
       process.chdir(project);
       const eslint = new ESLint({ cwd: project, overrideConfigFile: true, overrideConfig: [{ files: ['**/*.ts'], languageOptions: { parser: tseslint.parser }, linterOptions: { reportUnusedDisableDirectives: 'off' } }, ...angularBoundaries({})] });
       const results = await eslint.lintFiles(['**/*.ts']);

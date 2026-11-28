@@ -345,9 +345,12 @@ function loadOutcome(value) {
   eq('UI-RNA-11 UI-WA-46 --release belongs to scan: self-test refuses it', 2, cli(['self-test', '--release']).status);
   eq('UI-RNA-11 UI-WA-46 --release belongs to scan: check-routes refuses it', 2, cli(['check-routes', '--routes', 'r.txt', '--release']).status);
   eq('UI-RNA-12 self-test takes no option', 2, cli(['self-test', '--out', 'o']).status);
-  const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'design/screenshots/a11y')]);
-  eq('UI-RNA-12 an --out inside the baselines directory is exit 2', 2, inside.status);
-  check('UI-RNA-12 the message names the baselines directory', inside.stderr.includes('baselines directory'), inside.stderr);
+  for (const dir of ['src/ui/base/controls/btn/design/baselines', 'src/ui/base/controls/btn/design/baselines/a11y', 'src/features/shop/screens/home/design/baselines']) {
+    const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, dir)]);
+    eq(`UI-RNA-12 UI-RN-67 an --out inside the design/baselines folder of an entity (${dir}) is exit 2`, 2, inside.status);
+    check(`UI-RNA-12 UI-RN-67 the message names the baselines folder (${dir})`, inside.stderr.includes('inside the baselines folder') && inside.stderr.includes('/design/baselines'), inside.stderr);
+  }
+  check('UI-RNA-12 UI-RN-67 an --out outside every baselines folder is not refused for that reason', !/baselines folder/.test(cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o')]).stderr));
   put(root, 'junk.txt', 'not an element\n');
   eq('UI-RNA-12 an elements file that is not the output of select is exit 2', 2, cli(['scan', '--elements', path.join(root, 'junk.txt'), '--out', path.join(root, 'o')]).status);
   put(root, 'unknown.txt', 'DS-NOPE\n');
@@ -472,7 +475,7 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
     // UI-RNA-11: a component declaring DS-BTN@1 while the element is at 2, with no story for a state
     const root = fx.project();
     fx.storybook(root, { 'btn--hover': null });
-    put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+    put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 2 }));
     put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
     const mr = await scan(root, 'DS-BTN\n', { 'btn--default': {} });
     eq('UI-RNA-11 UI-WEB-61 without --release the missing story is exactly one DEBT-MISSING-STORY line', 'DEBT-MISSING-STORY src/btn/btn.tsx DS-BTN@1 hover, current version is 2', mr.out.lines.join('\n'));

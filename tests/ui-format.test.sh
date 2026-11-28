@@ -1,9 +1,9 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the shared Prettier config and the .prettierignore template of the two TypeScript UI layers (agent-core
-# Task #1147; facts UI-FMT-1, UI-FMT-2): tooling/prettier.config.cjs of stack/ui sets a print width of 120 and single
+# Task #1147; facts UI-FMT-1, UI-FMT-2, UI-FMT-10): tooling/prettier.config.cjs of stack/ui sets a print width of 120 and single
 # quotes, gives the HTML files under a `src` directory the Angular parser and sets nothing else; the template
-# tooling/prettierignore.txt lists the generated, binary and vendored paths. Prettier-free: the config is a module, the
+# tooling/prettierignore.txt lists the generated, binary and vendored paths and formats of a design subfolder only its stylesheet. Prettier-free: the config is a module, the
 # template is text. What Prettier does with them is tests/ui-format-prettier.test.sh.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
@@ -12,7 +12,7 @@
 # Usage: sh tests/ui-format.test.sh   (bash works too)
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
 # ---------------------------------------------------------------------------
-# Docs facts checked here: UI-FMT-1, UI-FMT-2, UI-FMT-8, UI-FMT-9
+# Docs facts checked here: UI-FMT-1, UI-FMT-2, UI-FMT-8, UI-FMT-9, UI-FMT-10
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
 set -eu

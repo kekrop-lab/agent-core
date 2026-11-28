@@ -48,7 +48,7 @@ async function main() {
   // The synthetic Storybook: one iframe.html that renders the story named by ?id=, as the real one does.
   const root = tmp('ui-rn-renderer');
   const sb = path.join(root, 'storybook-static');
-  const SAMPLE = 'design/samples/btn-default.sample.tsx';
+  const SAMPLE = 'src/ui/base/controls/btn/design/samples/default.sample.tsx';
   put(root, SAMPLE, 'export default () => null;\n');
   put(sb, 'index.json', {
     v: 5,

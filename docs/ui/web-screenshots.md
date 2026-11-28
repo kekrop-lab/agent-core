@@ -1,15 +1,14 @@
-### UI-WEB-25 — A baseline is the approved rendering of one state sample, stored as `<ID>/<state>.png`
+### UI-WEB-25 — A web baseline is the approved rendering of one state sample and lies where UI-SCB-1 says
 - **kind:** req
-- **depends:** UI-PAL-6, UI-WEB-3
+- **depends:** UI-PAL-6, UI-SCB-1
 
-Under the `baselines` directory each state of each palette element has at most one file `<baselines>/<ID>/<state>.png`, the PNG rendering of the sample that the state names (UI-PAL-6). The Designer's samples are the only source of a baseline; a component is compared with it and never defines it.
-A baseline whose state is not in the element's spec, or whose element is not in the palette, is judged by nothing and is not an error.
+The baselines of the web layer lie and are judged as UI-SCB-1 says: `design/baselines/<state>.png` in the folder of the entity of a base element or a block. Each is the PNG rendering, by the renderer of this layer, of the sample that the state names (UI-PAL-6). The Designer's samples are the only source of a baseline; a component is compared with it and never defines it.
 
 ### UI-WEB-26 — Baselines are produced only in the CI image, and the checking script never writes one
 - **kind:** req
-- **depends:** UI-WEB-25, UI-WEB-21
+- **depends:** UI-WEB-25, UI-WEB-21, UI-SCB-2
 
-`node .claude/stack/ui-web/tooling/ui-web-screenshots.cjs` has no option that writes into the `baselines` directory, and its `compare` command refuses an `--out` inside it (exit 2). `compare` writes to the `--out` directory the rendering of every sample it processed, in the layout of UI-WEB-25 (the proposed baselines), the image of each story it compared, and a difference image for each mismatch.
+`node .claude/stack/ui-web/tooling/ui-web-screenshots.cjs` runs the engine of UI-SCB-2: it has no option that writes a baseline, its `compare` command refuses an `--out` inside the `design/baselines` folder of an entity (exit 2), and it writes the proposed baselines, the story images and the difference images to `--out` as UI-SCB-2 says, a proposed baseline as `<ID>/<state>.png`.
 A pixel-exact image of one machine differs from another's in fonts and rendering, so a baseline from a local run is never valid; the render command for the Designer's own check is UI-WEB-21.
 
 ### UI-WEB-27 — The captured region is the first element tagged with the element ID, in a sample and in a story alike
@@ -150,17 +149,17 @@ The documented setup also lists the Storybook configuration directory `.storyboo
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
 - **kind:** info
-- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32
+- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32, UI-SCB-1, UI-SCB-2
 
-A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying the proposed baselines of the job artifact into the `baselines` directory and committing them. Nothing pushes them automatically and no extra pipeline exists for it.
+A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying each proposed baseline `<ID>/<state>.png` of the job artifact (UI-WEB-26) to `design/baselines/<state>.png` in the entity folder of the element `<ID>` (UI-SCB-1, UI-SCB-2), and committing them. Nothing pushes them automatically and no extra pipeline exists for it.
 A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline. The exception is a `DEBT-MISMATCH` (UI-WEB-53) on a merge request: changing the component is the catch-up work of a later Task, which `item_close` requires to exist when the design Task closes (MCP-WI-32). The release run (UI-WEB-34) accepts no such line.
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements
 - **kind:** req
-- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31
+- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31, UI-SCB-3
 
-A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport`, `style` or `baselines` can alter every image or move the files compared, and nothing else sees the change.
-A baseline file `<baselines>/<ID>/<state>.png` (UI-WEB-25) that is added, edited or deleted selects the element `<ID>` whatever the other changes, so a commit of baselines is itself verified. Both rules apply to `select --target` and are read from the files that differ from the target.
+A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport` or `style` can alter every image, and nothing else sees the change.
+A file changed in the `design/` subfolder of an entity, a baseline of UI-WEB-25 included, selects the element of that entity as UI-SCB-3 says, so a commit of baselines is itself verified. Both rules apply to `select --target` and are read from the files that differ from the target.
 
 ### UI-WEB-41 — The `--renderer <module>` flag of `compare` replaces the browser for the layer's own tests, and nothing else can
 - **kind:** req
@@ -249,3 +248,9 @@ When the tag gives no version it exits 2 the same way with this line:
 `ui-web-screenshots: no Playwright version can be read from the tag of the image <image-reference> chosen by <variable>; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`
 The `<variable>` is the one the preflight read the image reference from, `CI_JOB_IMAGE` or `UI_WEB_IMAGE` (UI-WEB-49). Equal versions let the job go on; nothing is printed.
 The first line is the one that replaces an obscure browser-launch failure of a consumer who set `UI_WEB_IMAGE` to another version. The second is a refusal and not a pass: a version that cannot be read is not known to match.
+
+### UI-WEB-122 — The key `baselines` of the web config is an unknown key whose message names the migration section
+- **kind:** req
+- **depends:** UI-WEB-3, UI-RN-66, UI-SCB-1, UI-STR-17
+
+The key `baselines` of the old layout is an unknown key of `.claude/ui-web.json` (UI-WEB-3): the usage error, exit 2, names the key and also the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17), as UI-RN-66 says for the React Native config. The baselines lie where UI-SCB-1 says, so no key says where.

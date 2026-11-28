@@ -6,7 +6,7 @@
 // Opens the file from file:// at the viewport size (the `viewport` key of `.claude/ui-web.json`, default
 // 1280x800, or --viewport), waits for fonts and images, and writes `<dir>/<name>.png` for the full page.
 // --pseudo switches the pseudo-locale of the page on first (the page includes ui-pseudo-locale.js).
-// It writes nothing inside the `baselines` directory (exit 2): a baseline from a local machine is never
+// It writes nothing inside the `design/baselines` folder of any entity (exit 2, the rule of UI-SCB-2): a baseline from a local machine is never
 // valid, the CI image produces them (ui-web-screenshots.cjs).
 // Exit: 0 written; 1 the browser cannot start (the message names the install command); 2 usage error.
 
@@ -16,7 +16,8 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
-const { ConfigError, loadConfig, parseViewport, isInside } = require('./ui-web-config.cjs');
+const { ConfigError, loadConfig, parseViewport } = require('./ui-web-config.cjs');
+const { assertOutOutsideBaselines } = require('../../ui/tooling/ui-screenshots-core.cjs');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
 
 function parseArgs(argv) {
@@ -45,9 +46,9 @@ async function run(o) {
   const file = path.resolve(o.file);
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new UsageError(`${JSON.stringify(o.file)} is not a file`);
   const outDir = path.resolve(o.out);
-  if (isInside(path.join(o.root, ...cfg.baselines.split('/')), outDir)) {
-    throw new UsageError(`--out ${JSON.stringify(o.out)} is inside the baselines directory ${cfg.baselines}; a baseline from a local machine is never valid`);
-  }
+  // The same rule as the screenshot engine (UI-SCB-2): no entity's `design/baselines` folder, whether or not its
+  // passport is valid. An old-layout directory under the root is the usage error of the discovery (exit 2).
+  assertOutOutsideBaselines(o.root, o.out);
   const target = path.join(outDir, `${path.basename(file, path.extname(file))}.png`);
   const browser = await browserLib.launch();
   try {

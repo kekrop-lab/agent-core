@@ -1,4 +1,4 @@
-// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51, UI-ANG-54 to UI-ANG-56, UI-ANG-61 to UI-ANG-64): checks
+// Structure checker of stack/angular (facts UI-ANG-42 to UI-ANG-51, UI-ANG-54 to UI-ANG-71, UI-ANG-73 to UI-ANG-76): checks
 // the source directory of a project against structure.md, the styles of a palette component and the styles and templates
 // of the feature components against invariants.md#styles-and-behaviour, and the inline-disable ban of invariants.md#linter that
 // the ESLint config cannot check (UI-ANG-33).
@@ -7,22 +7,25 @@
 //
 // One finding per stdout line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then a summary line.
 // Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error (message on stderr, nothing on stdout).
-// The repository root is the current directory: the element specs and their `styles` pointers are repo-root-relative.
+// The repository root is the current directory: the entities (base elements, blocks, screens, layouts) are found there
+// through ui-entities.cjs of stack/ui (UI-ANG-57); no config file is read.
 // It reads files and writes nothing. It checks no literal user-visible text beyond the elements and the text a feature
 // template may not carry (screen-template): the rest stays with `ui-locale-check`.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { posix, relative, resolve } from 'node:path';
+
+// The one module that finds the entities and resolves their `extends` (UI-ANG-57), vendored beside this layer
+// (.claude/stack/ui/tooling), the way angular-no-cycle.mjs reads the linkage module.
+const { discover, UsageError } = createRequire(import.meta.url)('../../ui/tooling/ui-entities.cjs');
 
 const BAN_RULE = '@eslint-community/eslint-comments/no-restricted-disable';
 const SCRIPT_EXT = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const STYLE_EXT = /\.(?:css|scss|sass|less)$/;
 const MAX_PALETTE_FILES = 5;
-// The element declaration of UI-LNK-3 (read on comment lines only) and the palette key of the linkage config (UI-LNK-1).
+// The element declaration of UI-LNK-3, read on comment lines only.
 const DECL_RE = /\bimplements[ \t]+(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@\S+/g;
 const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/;
-const LINKAGE_CONFIG = '.claude/ui-linkage.json';
-const DEFAULT_PALETTE = 'design/palette';
-const DEFAULT_SCREENS = 'design/style/screens';
 
 // A `/` starts a regular expression where an expression may begin: at the start of the file, after an operator or an
 // opening bracket, a comma, a colon, a semicolon or a brace, and after a keyword such as `return`. After an identifier,
@@ -337,11 +340,6 @@ function keyPosition(blank, from, i) {
 }
 
 // ---- palette-styles (UI-ANG-54 to UI-ANG-60, UI-ANG-69 to UI-ANG-71) -------------------------------------------------
-class ConfigError extends Error {}
-
-// The `extends` value of a spec (UI-PAL-10, UI-ANG-69): the base ID before `@`, the pinned version after it.
-const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(\S+)$/;
-
 // The IDs of the elements a file declares: `implements DS-<NAME>@<version>` on a comment line (UI-LNK-3).
 function declaredElements(text) {
   const ids = new Set();
@@ -350,54 +348,6 @@ function declaredElements(text) {
     for (const m of line.matchAll(DECL_RE)) ids.add(m[1]);
   }
   return [...ids].sort();
-}
-
-// A repo-root-relative path in the normal form of `normalizeRel` of ui-linkage (UI-ANG-60): `/` separators, `.` and
-// `..` resolved, a trailing slash stripped. Null for a value that is not a string, has a backslash, or is absolute or
-// outside the repository after normalizing.
-function normalizeRel(value) {
-  if (typeof value !== 'string' || value.trim() === '' || value.includes('\\')) return null;
-  const n = posix.normalize(value).replace(/\/+$/, '') || '.';
-  if (n.startsWith('/') || /^[A-Za-z]:/.test(n) || n === '..' || n.startsWith('../')) return null;
-  return n;
-}
-
-// The directories of the linkage config: the element spec directory (UI-ANG-57), the `palette` key, `design/palette`
-// when the file or the key is absent, and the screen stylesheet directory (UI-ANG-63), the `screenStyles` key,
-// `design/style/screens` when absent. A file that cannot be parsed, or a key that is present and not a non-empty
-// string, is a config error, never a fallback.
-function linkageDirs(repoRoot) {
-  const dirs = { palette: DEFAULT_PALETTE, screens: DEFAULT_SCREENS };
-  let text;
-  try {
-    text = readFileSync(`${repoRoot}/${LINKAGE_CONFIG}`, 'utf8');
-  } catch (e) {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return dirs;
-    throw new ConfigError(`${LINKAGE_CONFIG} cannot be read: ${e.message}`);
-  }
-  let cfg;
-  try {
-    cfg = JSON.parse(text.replace(/^﻿/, ''));
-  } catch (e) {
-    throw new ConfigError(`${LINKAGE_CONFIG} cannot be parsed: ${e.message}`);
-  }
-  if (cfg === null || typeof cfg !== 'object' || Array.isArray(cfg)) {
-    throw new ConfigError(`${LINKAGE_CONFIG} must be a JSON object`);
-  }
-  for (const [key, field] of [['palette', 'palette'], ['screenStyles', 'screens']]) {
-    if (!(key in cfg)) continue;
-    if (typeof cfg[key] !== 'string' || cfg[key].trim() === '') {
-      throw new ConfigError(`${LINKAGE_CONFIG}: key "${key}" must be a non-empty string`);
-    }
-    // a palette directory outside the repository is not read: every spec is then reported as unreadable
-    const norm = normalizeRel(cfg[key]);
-    // a screens directory outside the repository is an invalid key, like the one of the linkage check
-    if (norm === null && field === 'screens') {
-      throw new ConfigError(`${LINKAGE_CONFIG}: key "${key}" must be a directory below the repository root`);
-    }
-    dirs[field] = norm ?? cfg[key];
-  }
-  return dirs;
 }
 
 // ---- screen-template (UI-ANG-61, UI-ANG-62) --------------------------------------------------------------------------
@@ -572,14 +522,6 @@ function lintTemplate(text, tags, found) {
   }
 }
 
-function isFileAt(path) {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
 // The string literal at `p` in `blank` (comments blanked, strings kept). `value` is null when the text there is not a
 // readable literal: an expression, a template with a substitution, a literal followed by an operator. A literal with a
 // backslash comes back with `backslash` set and its raw `body`.
@@ -656,6 +598,11 @@ function metadataSpreads(parsed, at) {
 }
 
 function check(root) {
+  // The entities of the current directory (UI-ANG-57); a directory of the old layout there is a UsageError raised
+  // before any file is read (UI-ANG-68), never a fallback and never an empty result.
+  const repoRoot = process.cwd();
+  const discovered = discover(repoRoot);
+  const { entries } = discovered;
   const { files, dirs } = walk(root);
   const out = new Map(); // key -> finding, one place and rule once
   const add = (rel, line, rule, message) => {
@@ -690,7 +637,7 @@ function check(root) {
     if (/@Component\s*\(/.test(s.blank)) components.push(rel);
   }
 
-  // unit-folder, unit-test, page-test (UI-ANG-44)
+  // unit-folder, unit-test, screen-test (UI-ANG-44)
   const perDir = new Map();
   for (const rel of units) perDir.set(dirOf(rel), (perDir.get(dirOf(rel)) ?? 0) + 1);
   for (const [dir, n] of perDir) {
@@ -700,16 +647,17 @@ function check(root) {
     const base = nameOf(rel).slice(0, -3);
     const spec = dirOf(rel) === '' ? `${base}.spec.ts` : `${dirOf(rel)}/${base}.spec.ts`;
     if (fileSet.has(spec)) continue;
-    const page = /^features\/[^/]+\/pages\//.test(rel);
-    add(rel, undefined, page ? 'page-test' : 'unit-test', `no ${base}.spec.ts beside it`);
+    const screen = /^features\/[^/]+\/screens\//.test(rel);
+    add(rel, undefined, screen ? 'screen-test' : 'unit-test', `no ${base}.spec.ts beside it`);
   }
 
-  // palette-size, feature-index, feature-layout (UI-ANG-45)
+  // palette-size, feature-index (UI-ANG-45) and feature-layout (UI-ANG-74)
   const counts = new Map();
   for (const rel of files) counts.set(dirOf(rel), (counts.get(dirOf(rel)) ?? 0) + 1);
   for (const dir of dirs) {
     if (dir !== 'ui' && !dir.startsWith('ui/')) continue;
-    if (dir.split('/').includes('_support')) continue;
+    // `_support/` is outside the count, and so is the `design/` subfolder of an element, which is the Designer's (UI-STR-8)
+    if (dir.split('/').some((seg) => seg === '_support' || seg === 'design')) continue;
     const n = counts.get(dir) ?? 0;
     if (n > MAX_PALETTE_FILES) add(dir, undefined, 'palette-size', `${n} files, at most ${MAX_PALETTE_FILES}`);
   }
@@ -717,23 +665,35 @@ function check(root) {
     if (/^features\/[^/]+$/.test(dir) && !fileSet.has(`${dir}/index.ts`)) add(dir, undefined, 'feature-index', 'no index.ts');
   }
   for (const rel of components) {
+    // a layout lies in its own folder under app/layouts/ (UI-ANG-74)
+    if (/^app\/layouts\/[^/]+$/.test(rel)) {
+      add(rel, undefined, 'feature-layout', 'component directly in layouts/, not in its own folder');
+      continue;
+    }
     const m = /^features\/[^/]+\/(.*)$/.exec(rel);
     if (!m) continue;
     const parts = m[1].split('/');
-    if (parts.length === 2 && parts[0] === 'pages') {
-      add(rel, undefined, 'feature-layout', 'component directly in pages/, not in its own folder');
-    } else if (parts[0] !== 'pages' && parts[0] !== 'components') {
-      add(rel, undefined, 'feature-layout', 'component outside pages/ and components/');
+    if (parts.length === 2 && (parts[0] === 'screens' || parts[0] === 'blocks')) {
+      add(rel, undefined, 'feature-layout', `component directly in ${parts[0]}/, not in its own folder`);
+    } else if (parts[0] !== 'screens' && parts[0] !== 'blocks') {
+      add(rel, undefined, 'feature-layout', 'component outside screens/ and blocks/');
     }
   }
 
-  // palette (UI-ANG-51): a folder directly under a group folder holds a component file or lives in `_support/`.
-  // Same component test as feature-layout, so a spec or a story carrying the decorator text does not count.
+  // palette (UI-ANG-51, UI-ANG-75): a folder directly under a group folder (`ui/base/<group>` or `ui/blocks/<domain>`)
+  // holds a component file or lives in `_support/`. Same component test as feature-layout, so a spec or a story
+  // carrying the decorator text does not count.
   const componentDirs = new Set(components.map(dirOf));
   for (const dir of dirs) {
-    // a `_support` directly in ui/ is no group, so nothing below it is a palette folder
-    if (!/^ui\/(?!_support\/)[^/]+\/[^/]+$/.test(dir) || nameOf(dir) === '_support') continue;
+    // a `_support` directly in ui/base/ or ui/blocks/ is no group, so nothing below it is a palette folder
+    if (!/^ui\/(?:base|blocks)\/(?!_support\/)[^/]+\/[^/]+$/.test(dir) || nameOf(dir) === '_support') continue;
     if (!componentDirs.has(dir)) add(dir, undefined, 'palette', 'folder holds no palette element; non-element helpers belong in _support/');
+  }
+  // a component that is no member of an element folder: directly in a group, in ui/base/, in ui/blocks/ or in ui/
+  for (const rel of components) {
+    if (/^ui\/(?:(?:base|blocks)\/(?:[^/]+\/)?)?[^/]+$/.test(rel) && !rel.split('/').includes('_support')) {
+      add(rel, undefined, 'palette', 'component outside its element folder <group>/<name>/');
+    }
   }
 
   // description (UI-ANG-46)
@@ -748,12 +708,27 @@ function check(root) {
     }
   }
 
-  // feature-styles (UI-ANG-47)
+  // feature-styles (UI-ANG-47, UI-ANG-73, UI-ANG-76). Nothing in a `design/` folder is read (UI-ANG-76): the folder is the
+  // Designer's. A component that declares a palette element, a block of a feature included, is judged by
+  // palette-styles (UI-ANG-73), and so is the template file it names, so neither is read here.
+  const inDesign = (rel) => rel.split('/').includes('design');
+  const declaring = new Set(components.filter((rel) => declaredElements(scanFile(rel).text).length > 0));
+  const paletteHtml = new Set();
+  for (const rel of declaring) {
+    const s = scanFile(rel);
+    for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
+      for (const p of styleProperties(s, m.index, 'templateUrl')) {
+        const at = valueStart(s.blank, p);
+        const lit = at === -1 ? { value: null } : literalAt(s.blank, at);
+        if (lit.value !== null) paletteHtml.add(posix.normalize(posix.join(dirOf(rel), lit.value)));
+      }
+    }
+  }
   for (const rel of files) {
-    if (!rel.startsWith('features/')) continue;
+    if (!rel.startsWith('features/') || inDesign(rel)) continue;
     if (STYLE_EXT.test(rel)) {
       add(rel, undefined, 'feature-styles', 'style file in a feature');
-    } else if (rel.endsWith('.html')) {
+    } else if (rel.endsWith('.html') && !paletteHtml.has(rel)) {
       const { blank } = scanHtml(read(rel));
       const starts = lineStarts(blank);
       for (const m of blank.matchAll(/<style(?=[\s>/]|$)/gi)) {
@@ -761,30 +736,27 @@ function check(root) {
       }
     }
   }
-  // The repository root is the current directory, like the linkage check; `styleUrl` is relative to the component file
-  // and the linkage config names directories relative to the repository root.
-  const repoRoot = process.cwd();
-  const { palette, screens } = linkageDirs(repoRoot);
+  // `styleUrl` is relative to the component file, the entities and the screen stylesheet are repo-root-relative paths.
   const repoPathOf = (rel, url) => {
     const dirFromRepo = relative(repoRoot, resolve(root, dirOf(rel))).replace(/\\/g, '/') || '.';
     return posix.normalize(posix.join(dirFromRepo, url));
   };
-  const underScreens = (p) => STYLE_EXT.test(p) && (screens === '.' ? !p.startsWith('../') : p.startsWith(`${screens}/`));
   for (const rel of components) {
-    if (!rel.startsWith('features/')) continue;
+    if (!rel.startsWith('features/') || inDesign(rel) || declaring.has(rel)) continue;
     const s = scanFile(rel);
-    const page = /^features\/[^/]+\/pages\//.test(rel);
+    // A screen may link exactly one stylesheet, `design/<screen>.css` in its own folder (UI-ANG-63); the folder of the
+    // screen is the one under screens/ that holds the component file.
+    const screen = /^features\/[^/]+\/screens\/([^/]+)\/[^/]+$/.exec(rel);
     for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
       const links = [];
       for (const p of styleProperties(s, m.index)) {
         if (/^['"]?styles\b/.test(s.blank.slice(p, p + 10))) add(rel, lineAt(s.starts, p), 'feature-styles', 'styles in the component metadata');
         else links.push(p);
       }
-      // A page may link exactly one stylesheet, its screen stylesheet (UI-ANG-63): one literal in all of its
-      // `styleUrl` and `styleUrls` properties together, under the screens directory. Anything the script cannot read
-      // statically is not the exception.
+      // One literal in all of its `styleUrl` and `styleUrls` properties together, and it is that file. Anything the
+      // script cannot read statically is not the exception.
       let screenLink = false;
-      if (page && links.length > 0) {
+      if (screen !== null && links.length > 0) {
         const urls = [];
         let readable = true;
         for (const p of links) {
@@ -792,7 +764,7 @@ function check(root) {
           if (r.problems.length > 0) readable = false;
           urls.push(...r.values);
         }
-        screenLink = readable && urls.length === 1 && underScreens(repoPathOf(rel, urls[0]));
+        screenLink = readable && urls.length === 1 && repoPathOf(rel, urls[0]) === repoPathOf(rel, `design/${screen[1]}.css`);
       }
       if (!screenLink) {
         for (const p of links) add(rel, lineAt(s.starts, p), 'feature-styles', 'styles in the component metadata');
@@ -861,7 +833,7 @@ function check(root) {
   for (const { file, line, list } of templateFindings.values()) add(file, line, 'screen-template', list.join(' | '));
 
   // palette-styles (UI-ANG-54 to UI-ANG-60, UI-ANG-69, UI-ANG-70, UI-ANG-71). The problems of one place are collected and printed as
-  // ONE line (UI-ANG-58): `order` is the fact of the problem (54, 55, 56, 70, 71, 59 as 1, 2, 3, 3.5 and 3.6, 3.7, 4) and its position in
+  // ONE line (UI-ANG-58): `order` is the fact of the problem (54, 55, 56, 70, 71, 59 as 1, 2, 3, 3.5, 3.7, 4) and its position in
   // the list of the fact, `n` the order of discovery.
   const places = new Map();
   let seq = 0;
@@ -870,74 +842,52 @@ function check(root) {
     if (!places.has(key)) places.set(key, { rel, line, list: [] });
     places.get(key).list.push({ order, n: seq++, message });
   };
-  const specCache = new Map();
-  const readSpec = (id) => {
-    if (!specCache.has(id)) {
-      const specPath = `${palette}/${id}.json`;
-      let styles = null;
-      let extendsValue;
-      // a palette outside the repository is never read
-      if (normalizeRel(palette) !== null) {
-        try {
-          const spec = JSON.parse(readFileSync(`${repoRoot}/${specPath}`, 'utf8').replace(/^﻿/, ''));
-          if (Array.isArray(spec?.styles) && spec.styles.every((x) => typeof x === 'string')) {
-            styles = spec.styles;
-            extendsValue = spec.extends;
-          }
-        } catch {
-          styles = null;
-        }
-      }
-      specCache.set(id, { specPath, styles, extendsValue });
+  // The entities of the elements a component may declare (UI-ANG-57): a base element or a block, found by its ID. The
+  // problems of the module are looked up by the passport path of an entity (UI-ANG-70, UI-ANG-71).
+  const entityById = new Map();
+  for (const e of entries) if (e.id !== null && !entityById.has(e.id)) entityById.set(e.id, e);
+  const entityProblems = new Map();
+  for (const pr of discovered.problems) {
+    if (!entityProblems.has(pr.path)) entityProblems.set(pr.path, []);
+    entityProblems.get(pr.path).push(pr);
+  }
+  // The entity of a declared element and the entities of its `extends` chain, the declared one first. The walk stops
+  // at an entity the chain does not name or has seen, so a cycle ends it.
+  const chainOf = (entity) => {
+    const chain = [];
+    for (let cur = entity; cur !== undefined && !chain.includes(cur); cur = cur.extendsRef ? entityById.get(cur.extendsRef.base) : undefined) {
+      chain.push(cur);
     }
-    return specCache.get(id);
+    return chain;
   };
   for (const rel of components) {
     const s = scanFile(rel);
     const ids = declaredElements(s.text);
     if (ids.length === 0) continue;
-    // `styleUrl` is relative to the component file; the specs name files relative to the repository root
+    // `styleUrl` is relative to the component file; the resolved `styles` are repo-root-relative paths
     const dirFromRepo = relative(repoRoot, resolve(root, dirOf(rel))).replace(/\\/g, '/') || '.';
     const toRepoPath = (url) => posix.normalize(posix.join(dirFromRepo, url));
 
-    // the expected set: the union of the resolved `styles` of every declared element (UI-ANG-69), the base chain walked
-    // from the root down to the element; an error path blocks the comparison
+    // the expected set: the union of the resolved `styles` of the entities of every declared element (UI-ANG-69, the
+    // `extends` chain is resolved by the module); a problem of an entity blocks the comparison
     let failed = false;
     const expected = new Set();
-    const resolveStyles = (id, path) => {
-      if (path.includes(id)) {
-        // the lead of the path is the declared element, the tail the element that closes the cycle
-        problem(rel, undefined, 3.7, `extends chain of ${path[0]} forms a cycle: ${[...path, id].join(' -> ')}`);
+    for (const id of ids) {
+      const entity = entityById.get(id);
+      if (entity === undefined) {
+        problem(rel, undefined, 3.0, `no entity with id ${id}`);
         failed = true;
-        return;
+        continue;
       }
-      const { specPath, styles, extendsValue } = readSpec(id);
-      // an `extends` that is no `DS-<BASE>@<version>` makes the spec of the element carrying it unreadable; it is the item
-      // of UI-ANG-70 whether the element is a base or a declared one
-      const base = extendsValue === undefined ? undefined : EXTENDS_RE.exec(typeof extendsValue === 'string' ? extendsValue : '');
-      if (styles === null) {
-        // the declared element is the item of UI-ANG-56, a base of the chain the item of UI-ANG-70
-        problem(rel, undefined, path.length === 0 ? 3.0 : 3.5, `spec of ${id} cannot be read: ${specPath}`);
-        failed = true;
-        return;
-      }
-      if (base === null) {
-        problem(rel, undefined, 3.6, `spec of ${id} cannot be read: ${specPath}`);
-        failed = true;
-        return;
-      }
-      if (base) resolveStyles(base[1], [...path, id]);
-      for (const pointer of styles) {
-        const norm = normalizeRel(pointer);
-        if (norm !== null && isFileAt(`${repoRoot}/${norm}`)) {
-          expected.add(norm);
-        } else {
-          problem(rel, undefined, 3.1, `styles pointer names no file: ${pointer}`);
+      for (const c of chainOf(entity)) {
+        for (const pr of entityProblems.get(c.passport) ?? []) {
+          // UI-ANG-71 for a cycle, UI-ANG-70 for every other code
+          problem(rel, undefined, pr.code === 'extends-cycle' ? 3.7 : 3.5, `entity of ${id} has a problem: ${pr.code}: ${pr.reason}`);
           failed = true;
         }
       }
-    };
-    for (const id of ids) resolveStyles(id, []);
+      if (entity.styles !== null) for (const st of entity.styles) expected.add(st);
+    }
 
     const compare = [];
     for (const m of s.blank.matchAll(/@Component\s*\(/g)) {
@@ -1050,8 +1000,8 @@ function main(argv) {
   try {
     findings = check(root);
   } catch (e) {
-    // a bad config ends the run like a usage error: nothing on stdout (UI-ANG-57)
-    if (!(e instanceof ConfigError)) throw e;
+    // an old layout under the current directory ends the run like a usage error: nothing on stdout (UI-ANG-68)
+    if (!(e instanceof UsageError)) throw e;
     process.stderr.write(`angular-structure: ${e.message}\n`);
     return 2;
   }

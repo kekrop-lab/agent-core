@@ -178,3 +178,10 @@ The names that stay global by nature, `@keyframes` and `@font-face` (UI-WEB-84),
 - **depends:** UI-WEB-70, UI-WEB-81, UI-WEB-83, UI-WEB-88, UI-WEB-111, UI-WEB-112
 
 The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with a short example and the browser floor of UI-WEB-88. The example shows the three-selector root of `DS-INPUT`, which `DS-FIELD-NUMBER` extends. The text states that the third selector is required when another element extends the element (UI-WEB-111) and that a sample root carrying the root class of an element outside its base chain is a finding (UI-WEB-112). It names the class-ownership check as the enforcement of the rule that an element stylesheet styles only the markup under its own root (UI-WEB-70), and states what the check does not catch: a `styles` pointer that is not a `.css` file and the names that stay global by nature (UI-WEB-81).
+
+### UI-WEB-121 — The class-ownership check covers the base elements and the blocks, and the stylesheet of a screen or a layout has no owner and is not checked for it
+- **kind:** info
+- **depends:** UI-WEB-75, UI-WEB-83, UI-WEB-117, UI-STR-1, UI-STP-3, UI-ENT-1
+
+The check reads the elements through the entity discovery (UI-ENT-1): the base elements and the blocks, the entities that carry an `id` (UI-STP-3). A block is an element of the check like a base element, so its stylesheet holds the `@scope` block of UI-WEB-83 and the classes it uses have an owner by UI-WEB-75.
+A screen and a layout are not elements (UI-STR-1): their stylesheets have no owner and no `@scope` block is required of them. The layout-only rule of UI-WEB-117 is what limits them.

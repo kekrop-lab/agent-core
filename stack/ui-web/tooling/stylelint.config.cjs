@@ -16,11 +16,13 @@
 // @font-face descriptors (a quoted font-family, a numeric font-weight) live: no built-in rule can skip one
 // at-rule block, so the exemption is by file name and the Designer keeps @font-face blocks there.
 //
-// A screen stylesheet (a file under `screenStyles` of .claude/ui-linkage.json) is layout and nothing else: only the
-// properties below, `position` only as sticky or static, the values token-only by the rules above. At-rules are not
+// A layout-only stylesheet (UI-WEB-117: a file in the `design/` subfolder of a block, a screen or a layout entity, found by
+// ui-entities.cjs, nested folders included) is layout and nothing else, since those entities have no look of their own
+// (UI-DSG-40); the `design/` subfolder of a base element paints and has no such limit. Only the properties below,
+// `position` only as sticky or static, the values token-only by the rules above. At-rules are not
 // declarations, and only @media, @container and @supports are allowed. A custom property (`--x`) matches no entry of the
 // property list, so it is a finding too (measured with stylelint 17.16.0: `property-allowed-list` reports `--*`).
-const SCREEN_PROPERTIES = new RegExp(
+const LAYOUT_PROPERTIES = new RegExp(
   '^(?:display|gap|row-gap|column-gap|order|grid(?:-.*)?|flex(?:-.*)?|align-.*|justify-.*|place-.*|padding(?:-.*)?|margin(?:-.*)?' +
   '|(?:min-|max-)?(?:width|height|inline-size|block-size)|overflow(?:-.*)?|position|inset(?:-.*)?|top|bottom|left|right' +
   '|box-sizing|container-type|container-name)$',
@@ -35,7 +37,7 @@ const SCREEN_PROPERTIES = new RegExp(
 const fs = require('fs');
 const path = require('path');
 const { loadConfig, listFiles } = require('./ui-web-config.cjs');
-const { loadConfig: loadLinkageConfig } = require('../../ui/tooling/ui-linkage.cjs');
+const { discover } = require('../../ui/tooling/ui-entities.cjs');
 
 const UNITS = [
   'px', 'rem', 'em', 'ch', 'ex', 'vw', 'vh', 'vmin', 'vmax', 'pt', 'pc', 'cm', 'mm', 'in', 'q', 'lh', 'rlh',
@@ -112,7 +114,12 @@ function build(root) {
     return list;
   };
   const slash = (p) => p.split(path.sep).join('/');
-  const screens = `${globLiteral(slash(path.join(root, ...loadLinkageConfig(root).screenStyles.split('/'))))}/**/*.css`;
+  // One glob per block, screen and layout entity: its `design/` subfolder (UI-WEB-117). A base element paints, so its
+  // subfolder has none. A directory of the old layout under the root is the error of the discovery (UI-WEB-119).
+  const layoutOnly = discover(root).entries.filter((e) => e.level === 'block' || e.level === 'screen' || e.level === 'layout')
+    .map((e) => `${globLiteral(slash(path.join(root, ...e.path.split('/'), 'design')))}/**/*.css`);
+  const blockOnly = discover(root).entries.filter((e) => e.level === 'block')
+    .map((e) => `${globLiteral(slash(path.join(root, ...e.path.split('/'), 'design')))}/**/*.css`);
   return {
     // The generated file is the one place a value is written down. A generated style copy (`*.inline.css`,
     // UI-WEB-55) is its stylesheet with icons inlined as data: URLs; the original is what is linted.
@@ -124,6 +131,8 @@ function build(root) {
     ignoreFiles: [
       `${globLiteral(slash(path.join(root, ...cfg.style.split('/'))))}/tokens.css`,
       `${globLiteral(slash(path.join(root, ...cfg.style.split('/'))))}/**/*.inline.css`,
+      // The generated copies in the `design/` subfolder of an entity are not linted either (UI-WEB-13, UI-WEB-55).
+      `${globLiteral(slash(root))}/**/design/**/*.inline.css`,
     ],
     rules: {
       'color-no-hex': true,
@@ -133,15 +142,24 @@ function build(root) {
       'declaration-property-value-allowed-list': { 'font-family': [fontFamily] },
     },
     overrides: [
-      {
+      // Stylelint refuses an override with no file: a project with no such entity has no such stylesheet.
+      ...(layoutOnly.length === 0 ? [] : [{
         // Absolute, like ignoreFiles above: a consumer extends this config from the vendored directory.
-        files: [screens],
+        files: layoutOnly,
         rules: {
-          'property-allowed-list': [SCREEN_PROPERTIES],
+          'property-allowed-list': [LAYOUT_PROPERTIES],
           'at-rule-allowed-list': ['media', 'container', 'supports'],
           'declaration-property-value-allowed-list': { position: [/^\s*(?:sticky|static)\s*$/i] },
         },
-      },
+      }]),
+      // A block stylesheet keeps its one required top-level `@scope` block (UI-WEB-83) and inside it holds layout properties
+      // and token values only, which the override above judges at any depth; a screen or a layout has no `@scope` block, so
+      // `@scope` there stays a disallowed at-rule (UI-WEB-109). That the block is single and top-level is the scope rule of the
+      // class-ownership check (UI-WEB-85), not a stylelint rule. Listed after the override above so its at-rule list wins.
+      ...(blockOnly.length === 0 ? [] : [{
+        files: blockOnly,
+        rules: { 'at-rule-allowed-list': ['media', 'container', 'supports', 'scope'] },
+      }]),
       {
         files: ['**/*.fonts.css'],
         rules: {

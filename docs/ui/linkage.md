@@ -1,16 +1,16 @@
-### UI-LNK-1 — The linkage check reads five optional keys from `.claude/ui-linkage.json`
+### UI-LNK-1 — The linkage check reads three optional keys from `.claude/ui-linkage.json`
 - **kind:** req
-- **depends:** UI-LNK-7, UI-DSG-40
+- **depends:** UI-LNK-7, UI-ENT-1, UI-STR-17
 
-`palette` is the palette directory (default `design/palette`); `components` is an array of directories scanned for component sources (default `["src"]`); `requireAllImplemented` is a boolean (default `false`) that turns on the unimplemented-element verdict (UI-LNK-7); `tsconfig` is the path of the TypeScript config read for import aliases (default `tsconfig.json`); `screenStyles` is a repo-relative directory, a string (default `design/style/screens`), that holds the screen stylesheets, one per screen (UI-DSG-40).
-An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type is a usage error: exit 2 with one message naming the key.
+`components` is an array of directories scanned for component sources (default `["src"]`); `requireAllImplemented` is a boolean (default `false`) that turns on the unimplemented-element verdict (UI-LNK-7); `tsconfig` is the path of the TypeScript config read for import aliases (default `tsconfig.json`). No key says where the palette or the screen stylesheets lie: the entities are found by their `design/` subfolders (UI-ENT-1).
+An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type is a usage error: exit 2 with one message naming the key. The keys `palette` and `screenStyles` of the former layout are unknown keys, and their message also names the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17).
 
 ### UI-LNK-2 — `ui-linkage.cjs` has two commands and one exit-code contract
 - **kind:** req
-- **depends:** UI-LAY-3, UI-LNK-1, UI-LNK-8, UI-LNK-10, UI-LNK-27
+- **depends:** UI-LAY-3, UI-LNK-1, UI-LNK-8, UI-LNK-10, UI-LNK-27, UI-ENT-6
 
 `check` judges the linkage and `map` emits the linkage map (UI-LNK-10); both accept `--root <dir>` (default: the current directory) and read the project's own config (UI-LNK-1).
-Exit 0 success; 1 the command found failures, each printed as one line (UI-LNK-8); 2 usage error (an unknown command or option, or a bad config).
+Exit 0 success; 1 the command found failures, each printed as one line (UI-LNK-8); 2 usage error (an unknown command or option, a bad config, or a directory of the old layout under `--root`, UI-ENT-6, which stops both commands with one message on standard error and nothing on standard output).
 A debt line (UI-LNK-27) is not a failure: it never changes the exit status, on any branch.
 
 ### UI-LNK-3 — A component declares an element version with the text `implements DS-<NAME>@<version>` in a comment
@@ -48,18 +48,18 @@ With `requireAllImplemented` true, each element that no component declares, at a
 
 ### UI-LNK-8 — Findings are printed one per line in a fixed order, and a clean tree prints one OK line
 - **kind:** req
-- **depends:** UI-LNK-2, UI-LNK-5, UI-LNK-6, UI-LNK-7, UI-LNK-27
+- **depends:** UI-LNK-2, UI-LNK-5, UI-LNK-6, UI-LNK-7, UI-LNK-27, UI-ENT-6
 
 `check` prints every finding of every kind, never stopping at the first, sorted by line text in byte order, and exits 1. A debt line (UI-LNK-27) is printed in the same sorted list with the failures, but it is not a finding for the exit status. With no finding it prints exactly `ui-linkage: OK (<E> elements, <C> components)` and exits 0, where E is the number of palette elements and C the number of components.
 With debt lines and no finding, `check` prints the debt lines sorted as above and then the same OK line as its last line, and exits 0. With a finding, no OK line is printed.
-An absent palette directory is an empty palette: with no declarations either, the output is `ui-linkage: OK (0 elements, 0 components)`.
+A tree with no base element and no block is an empty palette: with no declarations either, the output is `ui-linkage: OK (0 elements, 0 components)`. A tree that holds a directory of the old layout is never this case: it is the error of UI-ENT-6.
 
-### UI-LNK-9 — A malformed spec is reported as MALFORMED and the spec is not used for any other verdict
+### UI-LNK-9 — A malformed passport is reported as MALFORMED and the passport is not used for any other verdict
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-PAL-10, UI-LNK-8
+- **depends:** UI-PAL-1, UI-PAL-9, UI-PAL-10, UI-LNK-8, UI-ENT-4, UI-ENT-5, UI-STP-2, UI-STP-8, UI-STP-9, UI-STR-16, UI-STP-1, UI-PAL-2
 
-Each file `*.json` in the palette directory that is not valid JSON, breaks a rule of UI-PAL-1 to UI-PAL-9, has an `extends` whose spelling is not that of UI-PAL-10, or has a pointer naming a missing file prints `MALFORMED <path>: <reason>` (the reason wording is free) and fails the check.
-A declaration naming a malformed element is judged against nothing and reported only through that MALFORMED line, never also as UNKNOWN or STALE.
+Each problem of the code `malformed` or `level-mismatch` that the entity discovery returns (UI-ENT-4, UI-ENT-5) prints `MALFORMED <path>: <reason>` (the reason wording is free), with `<path>` the passport path, and fails the check. These are a passport that is not valid JSON, that breaks the rules of its level (UI-STP-2, UI-STP-8; for a base element or a block also UI-PAL-1 to UI-PAL-9), has an `extends` whose spelling is not that of UI-STP-9 or UI-PAL-10, or has a pointer naming a missing file, and a passport whose `level` differs from the level of its path (UI-STR-16).
+A declaration naming a malformed element whose `id` is intact is judged against nothing and reported only through that MALFORMED line, never also as UNKNOWN or STALE. A passport whose `id` is unreadable (not valid JSON, missing or not of the form of UI-PAL-2) names no element, because the file name does not carry the ID (UI-STP-1): a declaration of that ID is also reported UNKNOWN.
 
 ### UI-LNK-23 — A near-miss declaration is a comment line with `implements` and a DS-like operand that is not a valid declaration
 - **kind:** req
@@ -167,12 +167,12 @@ It applies on every branch, the default branch included: a design merge request 
 A declared canonical integer above the element's `version` prints `NEWER <component>: <ID>@<declared> declared, current version is <current>` and fails the check (exit 1). It is a typo or a declaration ahead of the palette, not a debt, so it is never softened to a debt line, on any branch.
 Every such declaration is reported, none is skipped after the first, and the line is ordered with the others by UI-LNK-8.
 
-### UI-LNK-30 — An `extends` naming a missing or malformed element, or forming a cycle, is a failing finding
+### UI-LNK-30 — An `extends` naming a missing or malformed entity, an entity of another level, or forming a cycle, is a failing finding
 - **kind:** req
-- **depends:** UI-PAL-10, UI-LNK-2, UI-LNK-8, UI-LNK-9
+- **depends:** UI-PAL-10, UI-LNK-2, UI-LNK-8, UI-LNK-9, UI-ENT-4, UI-ENT-5, UI-STR-15
 
-An element whose `extends` names an ID with no element in the palette, or whose base spec is itself malformed (UI-LNK-9) so that its contract cannot be resolved, fails the check with one finding line that names both IDs, the extending one and the base. The malformed base reports its own MALFORMED line as before.
-A cycle of `extends` (an element reaching itself through its bases) fails the check with one finding line that names the chain. Both lines are printed with the other findings, sorted as UI-LNK-8 says.
+An entity whose `extends` names an entity that does not exist (an ID with no element, a folder name with no screen), or whose base passport is itself malformed (UI-LNK-9) so that its contract cannot be resolved, or whose base is of another level (UI-STR-15), fails the check with one finding line that names both: the extending entity and the base, by ID for a base element and a block and by folder name for a screen. The malformed base reports its own MALFORMED line as before.
+A cycle of `extends` (an entity reaching itself through its bases) fails the check with one finding line that names the chain. Both lines are printed with the other findings, sorted as UI-LNK-8 says.
 
 ### UI-LNK-31 — A base pinned at another version than the base's current one is a debt, a failure, or malformed
 - **kind:** req

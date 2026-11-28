@@ -28,7 +28,7 @@ Where the paths a job reads depend on the consumer's layout (style sources, toke
 - **kind:** req
 - **depends:** CI-FP-1
 
-The jobs that read docs or requirement IDs and cost seconds (`docs-facts-check`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate` and the `docs-linked-*` jobs) carry no input filter: wherever their other rules put them, a merge request pipeline included, they run whatever files the merge request changes.
+The jobs that read docs or requirement IDs and cost seconds (`docs-facts-check`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `requirements-change-gate` and the `docs-linked-*` jobs) carry no input filter: wherever their other rules put them, a merge request pipeline included, they run whatever files the merge request changes.
 
 ### CI-FP-6 — A job left out of a merge request pipeline by its filter is not a failure of the merge gate
 - **kind:** req

@@ -4,7 +4,7 @@
 // where this file and it differ, the contract wins.
 //
 // Why: Chromium does not load a CSS mask image from file://, so a mockup or a sample opened from there loses
-// every icon that production delivers as a file. A copy `<name>.inline.css` of each style-layer stylesheet
+// every icon that production delivers as a file. A copy `<name>.inline.css` of each stylesheet of the style layer and of every entity
 // holds every icon `url()` as a `data:image/svg+xml,` URL, so the page shows its icons with no server.
 // Production links the originals (UI-WEB-60); nothing here checks that.
 //
@@ -17,7 +17,8 @@
 // (ci/ui-web-icons.yml), the choice of which stylesheet a page links.
 //
 //   node ui-web-icons.cjs [--root <dir>] build | check
-//   build  writes <name>.inline.css beside every *.css under <style> and removes the orphan copies (a copy whose
+//   build  writes <name>.inline.css beside every *.css under <style> and in the design/ subfolder of every entity
+//          (ui-entities.cjs; a directory of the old layout is exit 2, UI-WEB-119) and removes the orphan copies (a copy whose
 //          source is gone); writes and removes nothing when any icon url() is
 //          an error; `ui-web-icons: wrote <N> files[, removed <M> orphans]` on success
 //   check  builds again in memory; one line naming each copy that differs, is absent or is an orphan, exit 1;
@@ -29,6 +30,7 @@
 const fs = require('fs');
 const path = require('path');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { ConfigError, loadConfig, listFiles } = require('./ui-web-config.cjs');
 
 const SUFFIX = '.inline.css';
@@ -66,7 +68,10 @@ const shown = (s) => Buffer.from(s, 'latin1').toString('utf8');
 
 // Returns {text, errors} for one stylesheet: `text` the copy (latin1 string of its bytes), `errors` the lines
 // `<stylesheet>: <url>: <reason>` (without the tool prefix).
-function inline(root, styleDir, rel, source) {
+// `iconRoot` is the absolute directory the icon files of this stylesheet must lie in (UI-WEB-54): the style directory for a
+// stylesheet of the style layer, the `design/` subfolder of the entity for the stylesheet of an entity; `rootName` names it
+// in the reason of an error.
+function inline(root, iconRoot, rel, source, rootName = 'the style directory') {
   const errors = [];
   const dir = path.dirname(path.join(root, ...rel.split('/')));
   const text = source.replace(TOKEN_RE, (whole, open, dq, sq, bare, close) => {
@@ -80,13 +85,13 @@ function inline(root, styleDir, rel, source) {
     if (/[?#]/.test(arg)) return fail('an icon url() with a query or a fragment cannot be inlined');
     // The path bytes are the file name as written in a UTF-8 stylesheet.
     const file = path.resolve(dir, shown(arg));
-    if (!inside(styleDir, file)) return fail('the icon file lies outside the style directory');
+    if (!inside(iconRoot, file)) return fail(`the icon file lies outside ${rootName}`);
     let content;
     try {
-      // The real paths decide containment: a symlink inside the style directory must not carry the bytes of a
+      // The real paths decide containment: a symlink inside the icon root must not carry the bytes of a
       // file outside it into a committed copy. A failure here (missing file, dangling link) is "does not exist".
       const real = fs.realpathSync(file);
-      if (!inside(fs.realpathSync(styleDir), real)) return fail('the icon file lies outside the style directory');
+      if (!inside(fs.realpathSync(iconRoot), real)) return fail(`the icon file lies outside ${rootName}`);
       if (!fs.statSync(real).isFile()) return fail('the icon file does not exist');
       content = fs.readFileSync(real);
     } catch (_) {
@@ -108,16 +113,25 @@ function prepare(root) {
   const copies = [];
   const orphans = [];
   const errors = [];
-  for (const rel of listFiles(root, cfg.style, '.css')) {
-    if (rel.endsWith(SUFFIX)) {
-      const source = `${rel.slice(0, -SUFFIX.length)}.css`;
-      if (!fs.existsSync(path.join(root, ...source.split('/')))) orphans.push(rel);
-      continue;
+  // The stylesheets of the style layer, then those of every entity (UI-WEB-55); a directory of the old layout under the
+  // root ends the run with the error of the discovery (UI-WEB-119).
+  const sheets = [{ dir: cfg.style, iconRoot: styleDir, rootName: 'the style directory' }];
+  for (const e of discover(root).entries) {
+    const dir = `${e.path}/design`;
+    sheets.push({ dir, iconRoot: path.join(root, ...dir.split('/')), rootName: `the design/ subfolder ${JSON.stringify(dir)}` });
+  }
+  for (const { dir, iconRoot, rootName } of sheets) {
+    for (const rel of listFiles(root, dir, '.css')) {
+      if (rel.endsWith(SUFFIX)) {
+        const source = `${rel.slice(0, -SUFFIX.length)}.css`;
+        if (!fs.existsSync(path.join(root, ...source.split('/')))) orphans.push(rel);
+        continue;
+      }
+      const source = fs.readFileSync(path.join(root, ...rel.split('/'))).toString('latin1');
+      const r = inline(root, iconRoot, rel, source, rootName);
+      errors.push(...r.errors);
+      copies.push({ rel: `${rel.slice(0, -'.css'.length)}${SUFFIX}`, bytes: Buffer.from(r.text, 'latin1') });
     }
-    const source = fs.readFileSync(path.join(root, ...rel.split('/'))).toString('latin1');
-    const r = inline(root, styleDir, rel, source);
-    errors.push(...r.errors);
-    copies.push({ rel: `${rel.slice(0, -'.css'.length)}${SUFFIX}`, bytes: Buffer.from(r.text, 'latin1') });
   }
   if (errors.length > 0) throw new FailError(errors.join('\n'));
   return { copies, orphans };

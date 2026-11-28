@@ -27,7 +27,7 @@
 // `runScan` takes its browser driver as a parameter for the tests of the layer, and the command line never
 // passes one.
 //
-// The profile of a layer: { name, screenshotsName, ConfigError, loadConfig(root) -> {baselines, viewport, screens},
+// The profile of a layer: { name, screenshotsName, ConfigError, loadConfig(root) -> {viewport, screens},
 // rootAttr, storyAttrs: {ds, state}, appUrlVar, appUrl() } — `name` is the script's name (the prefix of every line it
 // prints), `screenshotsName` the name of the layer's screenshot script (whose `skipped` line an empty run starts with),
 // `rootAttr` the attribute that tags the root element of a story (`data-ds` for the web, `data-testid` for React
@@ -43,7 +43,6 @@ const { pathToFileURL } = require('url');
 const core = require('./ui-screenshots-core.cjs');
 const { statesOf, parseRoutes, routeFindings, RoutesError } = require('./ui-screens.cjs');
 const { UsageError, cmp } = require('./ui-linkage.cjs');
-const { isInside } = require('./ui-files.cjs');
 const png = require('./ui-png.cjs');
 const browserLib = require('./ui-browser.cjs');
 const fixtures = require('./ui-a11y-fixtures.cjs');
@@ -576,9 +575,8 @@ function artifactFile(outDir, parts) {
 async function runScan(p, o, createDriverFn) {
   const cfg = p.loadConfig(o.root);
   const outDir = path.resolve(o.out);
-  if (isInside(path.join(o.root, ...cfg.baselines.split('/')), outDir)) {
-    throw new UsageError(`--out ${JSON.stringify(o.out)} is inside the baselines directory ${cfg.baselines}; the check never writes a baseline`);
-  }
+  // UI-RNA-12, UI-SCB-2: the gate writes to --out too, so it refuses the baselines folder of any entity as compare does.
+  core.assertOutOutsideBaselines(o.root, o.out);
   const ids = readIds(p, path.resolve(o.elements));
   const findings = [];
   // UI-WA-41: the route check needs the config and the printed routes only, so it is settled before any browser starts.

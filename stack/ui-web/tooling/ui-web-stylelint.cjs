@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ui-web-stylelint.cjs — runs stylelint over the CSS the Designer's rules apply to (facts UI-WEB-13):
 // every `*.css` under the `style` directory of `.claude/ui-web.json` and under every `components`
-// directory and the `screenStyles` directory of `.claude/ui-linkage.json`. It picks the files and starts stylelint, whose rules are all in
+// directory and in the `design/` subfolder of every entity (ui-entities.cjs; a directory of the old layout is exit 2, UI-WEB-119). It picks the files and starts stylelint, whose rules are all in
 // the shipped config, stylelint.config.cjs; then it runs the class-ownership check of
 // ui-web-class-ownership.cjs (facts UI-WEB-74..82), which stylelint's built-in rules cannot express.
 //
@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { loadConfig: loadLinkageConfig, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
 const ownership = require('./ui-web-class-ownership.cjs');
 
@@ -30,8 +31,10 @@ const PROJECT_CONFIGS = [
 ];
 
 function globs(root) {
-  // The screen stylesheets are linted for layout properties only (the shipped config) and may lie outside the style layer.
-  const dirs = [loadConfig(root).style, ...loadLinkageConfig(root).components, loadLinkageConfig(root).screenStyles];
+  // The stylesheets of every entity are linted (UI-WEB-13), those of blocks, screens and layouts for layout properties only
+  // (the shipped config, UI-WEB-117); they lie outside the style layer.
+  const entityDirs = discover(root).entries.map((e) => `${e.path}/design`);
+  const dirs = [loadConfig(root).style, ...loadLinkageConfig(root).components, ...entityDirs];
   return [...new Set(dirs)].map((d) => (d === '.' ? '**/*.css' : `${d}/**/*.css`));
 }
 

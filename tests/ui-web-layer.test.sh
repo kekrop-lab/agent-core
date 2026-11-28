@@ -46,7 +46,7 @@ FAIL [$1]: $2"; }
 assert_eq() { [ "$3" = "$2" ] || fail "$1" "expected [$2], got [$3]"; }
 exists() { [ -e "$1" ] && echo yes || echo no; }
 
-FILES="README.md index.md style.md a11y.md layer.json templates/storybook-preview.ts ci/ui-web-tokens.yml ci/ui-web-stylelint.yml ci/ui-web-format.yml ci/ui-web-icons.yml ci/ui-web-screenshots.yml ci/ui-web-a11y.yml ci/ui-web-image.yml images/agent-core-ui-web/Dockerfile tooling/ui-web-a11y.cjs tooling/ui-web-a11y-job.sh tooling/ui-web-config.cjs tooling/ui-web-tokens.cjs tooling/ui-web-icons.cjs tooling/stylelint.config.cjs tooling/ui-web-stylelint.cjs tooling/ui-web-shot.cjs tooling/ui-web-screenshots.cjs tooling/ui-web-screenshots-job.sh tooling/ui-web-renderer.cjs"
+FILES="README.md index.md style.md a11y.md layer.json templates/storybook-preview.ts ci/ui-web-tokens.yml ci/ui-web-stylelint.yml ci/ui-web-format.yml ci/ui-web-icons.yml ci/ui-web-screenshots.yml ci/ui-web-a11y.yml ci/ui-web-image.yml ci/ui-web-board.yml images/agent-core-ui-web/Dockerfile tooling/ui-web-a11y.cjs tooling/ui-web-a11y-job.sh tooling/ui-web-config.cjs tooling/ui-web-tokens.cjs tooling/ui-web-icons.cjs tooling/stylelint.config.cjs tooling/ui-web-stylelint.cjs tooling/ui-web-shot.cjs tooling/ui-web-screenshots.cjs tooling/ui-web-screenshots-job.sh tooling/ui-web-renderer.cjs"
 
 # ---- A: the source tree ----------------------------------------------------------------
 for f in $FILES; do
@@ -88,10 +88,10 @@ done
 assert_eq "UI-WEB-2 the layers line records the effective set" "1" "$(grep -c '^# layers:.*stack/ui-web' "$T/.claude/instructions.yml" || true)"
 assert_eq "UI-WEB-2 the layers line records stack/ui too" "1" "$(grep -c '^# layers:.*stack/ui\b' "$T/.claude/instructions.yml" || true)"
 assert_eq "UI-WEB-16 the TypeScript template is stamped with a // header" "1" "$(head -n 1 "$T/.claude/stack/ui-web/templates/storybook-preview.ts" | grep -c '^// ' || true)"
-for j in ui-web-tokens ui-web-stylelint ui-web-icons ui-web-format ui-web-screenshots ui-web-screenshots-release ui-web-a11y ui-web-a11y-release ui-web-image-build ui-linkage-check ui-locale-check; do
+for j in ui-web-tokens ui-web-stylelint ui-web-icons ui-web-format ui-web-screenshots ui-web-screenshots-release ui-web-a11y ui-web-a11y-release ui-web-board ui-web-image-build ui-linkage-check ui-locale-check; do
   assert_eq "UI-WEB-23 UI-WEB-24 the job $j is in .gitlab-ci.yml" "1" "$(job_count "$T" "$j")"
 done
-for h in .ui-web-tokens-project .ui-web-stylelint-project .ui-web-icons-project .ui-web-format-project .ui-web-screenshots-project .ui-web-screenshots-release-project .ui-web-a11y-project .ui-web-a11y-release-project .ui-web-image-build-project; do
+for h in .ui-web-tokens-project .ui-web-stylelint-project .ui-web-icons-project .ui-web-format-project .ui-web-screenshots-project .ui-web-screenshots-release-project .ui-web-a11y-project .ui-web-a11y-release-project .ui-web-image-build-project .ui-web-board-project; do
   assert_eq "UI-WEB-23 the hook $h is seeded once" "1" "$(grep -c "^$h:" "$T/.gitlab-ci.yml" || true)"
 done
 BLOCK="$(awk 'index($0, "agent-core managed block") { c++ } c == 1 { print } index($0, "agent-core managed block") && c == 2 { exit }' "$T/.gitlab-ci.yml")"
@@ -102,9 +102,9 @@ JOB_OUT="$(cd "$T" && node .claude/stack/ui/tooling/ui-locale.cjs check 2>&1)" &
 assert_eq "UI-WEB-24 the vendored locale check is green on a consumer with no locale files (exit)" "0" "$JOB_RC"
 assert_eq "UI-WEB-24 the vendored locale check prints the OK line" "ui-locale: OK (0 locales, 0 keys)" "$JOB_OUT"
 SEL_OUT="$(cd "$T" && node .claude/stack/ui-web/tooling/ui-web-stylelint.cjs globs 2>&1)" && SEL_RC=0 || SEL_RC=$?
+# a consumer with no screen entity has no screen stylesheet directory (stack/ui entity discovery), so no screen glob follows
 assert_eq "UI-WEB-13 the vendored runner resolves its sibling and stack/ui from the vendored paths" "design/style/**/*.css
-src/**/*.css
-design/style/screens/**/*.css" "$SEL_OUT"
+src/**/*.css" "$SEL_OUT"
 
 # ---- B2: an upgrade removes what stack/ui-web shipped before the engine moved to stack/ui (UI-LAY-5) --------------
 # A consumer synced at the earlier tag has ui-web-png.cjs and ui-web-browser.cjs in its manifest. The previous manifest is

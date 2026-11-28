@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // ui-linkage.cjs — the linkage check and the linkage map of the shared `stack/ui` layer.
 //
-// Owns: reading the palette (one JSON element spec per file, stack/ui/palette.md), finding the
-// `implements DS-<NAME>@<version>` declarations in component sources, the verdicts DEBT / NEWER / STALE /
-// UNKNOWN / UNIMPLEMENTED / MALFORMED / NEAR-MISS, and the linkage map (element -> components, component -> composed
-// components). The specification of record is stack/ui/palette.md; where this file and that contract
-// differ, the contract wins.
+// Owns: the palette as the linkage sees it (the base elements and blocks that the entity discovery of
+// ui-entities.cjs finds), finding the `implements DS-<NAME>@<version>` declarations in component sources, the
+// verdicts DEBT / NEWER / STALE / UNKNOWN / UNIMPLEMENTED / MALFORMED / NEAR-MISS, and the linkage map
+// (element -> components, component -> composed components). The specification of record is the UI-LNK and
+// UI-PAL facts; where this file and that contract differ, the contract wins.
 //
-// Deliberately NOT here: any parsing of a style file or of component logic, any platform knowledge
-// (the style file kind is the platform layer's business), any CI wiring (ci/ui-linkage.yml), and any
+// Deliberately NOT here: finding or parsing a passport (ui-entities.cjs is the one place that knows where the
+// entities lie and what a passport is), any parsing of a style file or of component logic, any platform
+// knowledge (the style file kind is the platform layer's business), any CI wiring (ci/ui-linkage.yml), and any
 // notion of "affected components" — the map is the input of ui-affected.cjs, which computes
 // the transitive closure itself.
 //
@@ -16,25 +17,25 @@
 // history, no network). Run from the project root:
 //   node ui-linkage.cjs [--root <dir>] check | map
 // `--root` overrides the working directory as the project root (used by tests).
-// Exit: 0 success; 1 the command found failures (each printed as one line); 2 usage error.
+// Exit: 0 success; 1 the command found failures (each printed as one line); 2 usage error (a directory of the
+// old layout under the root included, UI-ENT-6).
 // A DEBT line (a declaration of an older version) is printed but is not a failure.
 //
 // Project config (all keys optional), `.claude/ui-linkage.json`:
-//   palette               directory of the element specs               (default "design/palette")
 //   components            directories scanned for component sources    (default ["src"])
 //   requireAllImplemented report an element no component declares      (default false)
 //   tsconfig              TypeScript config read for import aliases     (default "tsconfig.json", may be absent)
-//   screenStyles          directory of the screen stylesheets          (default "design/style/screens")
+// No key says where the palette or the screen stylesheets lie: the entities are found by their `design/`
+// subfolders (UI-LNK-1). The keys `palette` and `screenStyles` of the old layout are refused.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const entities = require('./ui-entities.cjs');
 
+const { UsageError, cmp, normalizeRel, isDirectory, isFile } = entities;
 const CONFIG_REL = '.claude/ui-linkage.json';
-const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
-const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const SOURCE_EXTS = ['.ts', '.tsx', '.js', '.jsx'];
 const NOT_COMPONENT_RE = /\.(?:spec|test|stories)\./;
 // A declaration is read only on a comment line, so the class keyword `implements` in code never
@@ -63,50 +64,17 @@ function versionToken(raw) {
 const CANONICAL_VERSION_RE = /^(?:0|[1-9][0-9]*)$/;
 const COMMENT_LINE_RE = /^\s*(?:\/\/|\/\*|\*)/;
 
-class UsageError extends Error {}
-
-// Byte order, not UTF-16 code-unit order, so two trees always print the same bytes.
-function cmp(a, b) {
-  // Fast path: two code units that are not surrogates order the same as their UTF-8 bytes, so the first
-  // difference decides without allocating (the sort of a large composes list calls this millions of times).
-  const n = Math.min(a.length, b.length);
-  for (let i = 0; i < n; i++) {
-    const x = a.charCodeAt(i);
-    const y = b.charCodeAt(i);
-    if (x !== y) {
-      if ((x < 0xD800 || x > 0xDFFF) && (y < 0xD800 || y > 0xDFFF)) return x - y;
-      return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-    }
-  }
-  return a.length - b.length;
-}
-
-function isDirectory(p) {
-  try { return fs.statSync(p).isDirectory(); } catch (_) { return false; }
-}
-
-function isFile(p) {
-  try { return fs.statSync(p).isFile(); } catch (_) { return false; }
-}
 
 // ---------------------------------------------------------------------------
-// Pointers and config
+// Config
 // ---------------------------------------------------------------------------
 
-// A repo-root-relative path with "/" separators that stays inside the repository. Returns the
-// normalized path or a reason string via {error}.
-function normalizeRel(value) {
-  if (typeof value !== 'string' || value.trim() === '') return { error: 'must be a non-empty string path' };
-  if (value.includes('\\')) return { error: 'must use "/" separators' };
-  const n = path.posix.normalize(value).replace(/\/+$/, '') || '.';
-  if (n.startsWith('/') || /^[A-Za-z]:/.test(n) || n === '..' || n.startsWith('../')) {
-    return { error: 'must be a repo-root-relative path inside the repository' };
-  }
-  return { path: n };
-}
+// The keys of the old layout (UI-LNK-1): the entities are found by their `design/` subfolders now, so no key
+// says where the palette or the screen stylesheets lie, and a project that still has one is not migrated.
+const OLD_LAYOUT_KEYS = ['palette', 'screenStyles'];
 
 function loadConfig(root) {
-  const cfg = { palette: 'design/palette', components: ['src'], requireAllImplemented: false, tsconfig: null, screenStyles: 'design/style/screens', screenStylesSet: false };
+  const cfg = { components: ['src'], requireAllImplemented: false, tsconfig: null };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
@@ -119,11 +87,7 @@ function loadConfig(root) {
     throw new UsageError(`config: ${CONFIG_REL} must be a JSON object`);
   }
   for (const key of Object.keys(raw)) {
-    if (key === 'palette') {
-      const r = normalizeRel(raw.palette);
-      if (r.error) throw new UsageError(`config: key "palette" ${r.error}, got ${JSON.stringify(raw.palette)}`);
-      cfg.palette = r.path;
-    } else if (key === 'components') {
+    if (key === 'components') {
       if (!Array.isArray(raw.components)) throw new UsageError('config: key "components" must be an array of directory paths');
       cfg.components = raw.components.map((d) => {
         const r = normalizeRel(d);
@@ -139,323 +103,79 @@ function loadConfig(root) {
       const r = normalizeRel(raw.tsconfig);
       if (r.error) throw new UsageError(`config: key "tsconfig" ${r.error}, got ${JSON.stringify(raw.tsconfig)}`);
       cfg.tsconfig = r.path;
-    } else if (key === 'screenStyles') {
-      // A directory that is the repository itself would make every path a screen stylesheet.
-      const r = normalizeRel(raw.screenStyles);
-      if (r.error || r.path === '.') {
-        throw new UsageError(`config: key "screenStyles" ${r.error || 'must be a directory below the repository root'}, got ${JSON.stringify(raw.screenStyles)}`);
-      }
-      cfg.screenStyles = r.path;
-      cfg.screenStylesSet = true;
+    } else if (OLD_LAYOUT_KEYS.includes(key)) {
+      throw new UsageError(`config: key "${key}" in ${CONFIG_REL} belongs to the old layout and is not read any more; remove it and migrate as described in ${entities.MIGRATION}`);
     } else {
-      throw new UsageError(`config: unknown key "${key}" in ${CONFIG_REL} (known: palette, components, requireAllImplemented, tsconfig, screenStyles)`);
+      throw new UsageError(`config: unknown key "${key}" in ${CONFIG_REL} (known: components, requireAllImplemented, tsconfig)`);
     }
   }
   return cfg;
 }
 
 // ---------------------------------------------------------------------------
-// Palette
+// Palette: the base elements and the blocks of the entity discovery
 // ---------------------------------------------------------------------------
 
-// The raw JSON token of a TOP-LEVEL key. `version` must be written without a fraction or exponent,
-// and 1.0 parses to the same number as 1, so the check has to look at the source text. The text is
-// already known to be valid JSON here, which keeps this scan simple.
-function topLevelRawToken(text, key) {
-  let depth = 0;
-  let i = 0;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '"') {
-      let j = i + 1;
-      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      if (depth === 1 && text.slice(i + 1, j) === key) {
-        let k = j + 1;
-        while (/\s/.test(text[k])) k++;
-        if (text[k] === ':') {
-          k++;
-          while (/\s/.test(text[k])) k++;
-          let e = k;
-          while (e < text.length && !/[\s,}\]]/.test(text[e])) e++;
-          return text.slice(k, e);
-        }
-      }
-      i = j + 1;
-      continue;
-    }
-    if (c === '{' || c === '[') depth++;
-    else if (c === '}' || c === ']') depth--;
-    i++;
-  }
-  return null;
-}
-
-function checkPointer(root, rootReal, value) {
-  const r = normalizeRel(value);
-  if (r.error) return { reason: `pointer ${JSON.stringify(value)} ${r.error}` };
-  const abs = path.join(root, ...r.path.split('/'));
-  if (!isFile(abs)) return { reason: `pointer ${JSON.stringify(value)} names no existing file` };
-  // A symlink may stay lexically inside the repository and still lead out of it.
-  const real = fs.realpathSync(abs);
-  if (real !== rootReal && !real.startsWith(rootReal + path.sep)) {
-    return { reason: `pointer ${JSON.stringify(value)} leads outside the repository` };
-  }
-  return { path: r.path };
-}
-
-function isNonEmptyString(v) {
-  return typeof v === 'string' && v.trim() !== '';
-}
-
-// Validates one parsed spec; returns {element} or {reason}. One reason per file is enough: the
-// author fixes it and reruns.
-function validateSpec(root, rootReal, baseName, text, relPath) {
-  let spec;
-  try { spec = JSON.parse(text); } catch (e) { return { reason: `not valid JSON: ${e.message}` }; }
-  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { reason: 'the spec must be a JSON object' };
-
-  for (const k of ['id', 'version', 'sizes', 'variants', 'states', 'events', 'textSlots', 'styles']) {
-    if (!(k in spec)) return { reason: `missing required key "${k}"` };
-  }
-  if (typeof spec.id !== 'string' || !ID_RE.test(spec.id)) {
-    return { reason: `"id" must match DS-[A-Z0-9]+(-[A-Z0-9]+)*, got ${JSON.stringify(spec.id)}` };
-  }
-  if (spec.id !== baseName) return { reason: `"id" ${spec.id} must equal the file base name ${baseName}` };
-
-  const token = topLevelRawToken(text, 'version');
-  if (!Number.isSafeInteger(spec.version) || spec.version < 1 || !/^[0-9]+$/.test(token || '')) {
-    return { reason: `"version" must be an integer of 1 or more written without a fraction or exponent, got ${token}` };
-  }
-
-  // `extends` (UI-PAL-10) is the one optional key: `DS-<BASE>@<version>` with the version spelled as a
-  // canonical integer, the spelling a declaration is judged by (UI-LNK-16). Whether the base exists is
-  // not a property of this file alone, so it is judged after the whole palette is read (resolveExtends).
-  let ext = null;
-  if ('extends' in spec) {
-    const m = typeof spec.extends === 'string' ? EXTENDS_RE.exec(spec.extends) : null;
-    if (m === null) return { reason: `"extends" must be a string DS-<BASE>@<version>, got ${JSON.stringify(spec.extends)}` };
-    if (!CANONICAL_VERSION_RE.test(m[2])) {
-      return { reason: `"extends" version ${JSON.stringify(m[2])} must be a plain integer without a sign, fraction or leading zero` };
-    }
-    ext = { base: m[1], pin: m[2] };
-  }
-
-  const nameList = (key) => {
-    const v = spec[key];
-    if (!Array.isArray(v)) return `"${key}" must be an array`;
-    const seen = new Set();
-    for (const n of v) {
-      if (typeof n !== 'string' || !NAME_RE.test(n)) return `"${key}" entry ${JSON.stringify(n)} must match [a-z0-9]+(-[a-z0-9]+)*`;
-      if (seen.has(n)) return `"${key}" entry "${n}" is duplicated`;
-      seen.add(n);
-    }
-    return null;
-  };
-  for (const key of ['sizes', 'variants']) {
-    const err = nameList(key);
-    if (err) return { reason: err };
-  }
-
-  // objects with a unique `name` and the listed string fields (required) / optional string fields
-  const objectList = (key, required, optional, nonEmptyArray) => {
-    const v = spec[key];
-    if (!Array.isArray(v)) return `"${key}" must be an array`;
-    if (nonEmptyArray && v.length === 0) return `"${key}" must not be empty`;
-    const seen = new Set();
-    for (const o of v) {
-      if (o === null || typeof o !== 'object' || Array.isArray(o)) return `"${key}" entry ${JSON.stringify(o)} must be an object`;
-      if (typeof o.name !== 'string' || !NAME_RE.test(o.name)) return `"${key}" entry name ${JSON.stringify(o.name)} must match [a-z0-9]+(-[a-z0-9]+)*`;
-      if (seen.has(o.name)) return `"${key}" entry name "${o.name}" is duplicated`;
-      seen.add(o.name);
-      for (const f of required) {
-        if (f === 'sample') {
-          if (typeof o.sample !== 'string') return `"${key}" entry "${o.name}" needs a "sample" pointer`;
-          const p = checkPointer(root, rootReal, o.sample);
-          if (p.reason) return `"${key}" entry "${o.name}": ${p.reason}`;
-        } else if (!isNonEmptyString(o[f])) {
-          return `"${key}" entry "${o.name}" needs a non-empty string "${f}"`;
-        }
-      }
-      for (const f of optional) {
-        if (f in o && !isNonEmptyString(o[f])) return `"${key}" entry "${o.name}": "${f}" must be a non-empty string when present`;
-      }
-    }
-    return null;
-  };
-  // With `extends` the own states may be empty: the resolved states must be non-empty, and a base whose
-  // own list is non-empty (or itself extends one) guarantees that.
-  let err = objectList('states', ['sample'], [], ext === null);
-  if (err) return { reason: err };
-  err = objectList('events', ['meaning'], ['payload'], false);
-  if (err) return { reason: err };
-  err = objectList('textSlots', ['purpose'], [], false);
-  if (err) return { reason: err };
-
-  if (!Array.isArray(spec.styles) || spec.styles.length === 0) return { reason: '"styles" must be a non-empty array of pointers' };
-  const styles = [];
-  for (const s of spec.styles) {
-    const p = checkPointer(root, rootReal, s);
-    if (p.reason) return { reason: `"styles" ${p.reason}` };
-    styles.push(p.path);
-  }
-  // `states` (name + validated sample pointer, spec order) is read by the platform layers' screenshot
-  // checks, so they take the states from this one reader instead of parsing the spec a second time.
-  const states = spec.states.map((s) => ({ name: s.name, sample: checkPointer(root, rootReal, s.sample).path }));
-  // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
-  const events = spec.events.map((e) => (e.payload === undefined ? { meaning: e.meaning, name: e.name } : { meaning: e.meaning, name: e.name, payload: e.payload }));
-  const textSlots = spec.textSlots.map((t) => ({ name: t.name, purpose: t.purpose }));
+// The element as the linkage and the tools built on it read it: the entry of the discovery with the contract
+// resolved as far as its `extends` chain goes. An element whose `extends` cannot be followed (a missing or
+// malformed base, another level, a cycle) is still an element, with its own entries, so a reader never throws
+// on it while `check` fails the run with the finding of that link.
+function toElement(entry) {
+  const own = entry.own;
+  const resolved = entry.states !== null;
+  const ext = entry.extendsRef;
   return {
-    element: {
-      id: spec.id, version: spec.version, path: relPath, extends: ext,
-      // the own entries; loadPalette replaces them by the resolved ones (UI-PAL-11)
-      sizes: [...spec.sizes], variants: [...spec.variants], styles: styles.sort(cmp), states, events, textSlots,
-    },
+    id: entry.id, level: entry.level, version: entry.version, path: entry.passport, dir: entry.path, name: entry.name,
+    extends: ext,
+    sizes: resolved ? entry.sizes : own.sizes, variants: resolved ? entry.variants : own.variants,
+    styles: resolved ? entry.styles : own.styles,
+    states: resolved ? entry.states : own.states.map((s) => ({ name: s.name, sample: s.sample })),
+    events: resolved ? entry.events : own.events,
+    textSlots: resolved ? entry.textSlots : own.textSlots,
+    ownStates: resolved ? entry.ownStates : own.states.map((s) => ({ name: s.name, sample: s.sample })),
+    derived: resolved ? entry.derived : [],
+    builtFrom: own.builtFrom,
   };
 }
 
-// Returns {elements: Map id -> element, malformed: [{path, reason}], badIds: Set}. An absent palette
-// directory is an empty palette. `badIds` holds every ID a malformed spec stands for (its file base
-// name, and its own `id` when that is a string) so a declaration naming it gets no second verdict.
-function loadPalette(root, rootReal, cfg) {
-  const elements = new Map();
+// Returns {elements: Map id -> element, malformed: [{path, reason}], badIds: Set, extendsFindings, extendsDebts,
+// entries}. An element is a base element or a block whose passport is valid. `badIds` holds every ID a
+// malformed passport stands for, so a declaration naming it gets no second verdict. The problems of the
+// discovery map to the lines of UI-LNK-9 and UI-LNK-30; the pinned versions of `extends` to UI-LNK-31.
+function loadPalette(root) {
+  const { entries, problems } = entities.discover(root);
   const malformed = [];
-  const badIds = new Set();
-  const dir = path.join(root, ...cfg.palette.split('/'));
-  if (!fs.existsSync(dir)) return { elements, malformed, badIds, extendsFindings: [], extendsDebts: [] };
-  if (!isDirectory(dir)) throw new UsageError(`config: palette ${JSON.stringify(cfg.palette)} is not a directory`);
-  const names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')).sort(cmp);
-  const good = [];
-  for (const name of names) {
-    const abs = path.join(dir, name);
-    if (!isFile(abs)) continue;
-    const rel = path.posix.join(cfg.palette, name);
-    const base = name.slice(0, -'.json'.length);
-    const text = fs.readFileSync(abs, 'utf8').replace(/^﻿/, '');
-    const r = validateSpec(root, rootReal, base, text, rel);
-    if (r.reason) {
-      malformed.push({ path: rel, reason: r.reason });
-      badIds.add(base);
-      try {
-        const j = JSON.parse(text);
-        if (j && typeof j.id === 'string') badIds.add(j.id);
-      } catch (_) { /* already reported as not valid JSON */ }
-    } else {
-      good.push(r.element);
-    }
-  }
-  for (const el of good) elements.set(el.id, el);
-  for (const id of elements.keys()) badIds.delete(id);
-  const { findings, debts } = resolveExtends(elements);
-  return { elements, malformed, badIds, extendsFindings: findings, extendsDebts: debts };
-}
-
-// An own entry with the name of an inherited one replaces it in place, a new one is appended (UI-PAL-11).
-function mergeByName(acc, entries, mark) {
-  for (const e of entries) {
-    const i = acc.findIndex((a) => a.name === e.name);
-    const entry = mark ? { ...e, own: true } : e;
-    if (i >= 0) acc[i] = entry; else acc.push(entry);
-  }
-}
-
-// The resolved contract of a spec that is in no palette (a draft, UI-EST-35) whose base is a palette
-// element: the base is already resolved, so the draft only lays its own entries over it. Read-only: the
-// palette is never changed. Returns {element} with states, events and textSlots resolved, or {reason}.
-function resolveDraft(palette, el) {
-  // `ownStates` as for a palette element (UI-PAL-12): the states the draft itself gives a sample for
-  if (el.extends === null) return { element: { ...el, ownStates: el.states } };
-  const base = palette.elements.get(el.extends.base);
-  if (!base) return { reason: `"extends" names ${el.extends.base}, which is no usable palette element` };
-  const states = [...base.states];
-  const events = [...base.events];
-  const textSlots = [...base.textSlots];
-  mergeByName(states, el.states, false);
-  mergeByName(events, el.events, false);
-  mergeByName(textSlots, el.textSlots, false);
-  return { element: { ...el, ownStates: el.states, states, events, textSlots } };
-}
-
-// Inheritance (UI-PAL-10, UI-PAL-11, UI-LNK-30, UI-LNK-31). Replaces every element's own entries by its
-// resolved contract in place, so every reader of the palette sees the resolved one, and returns the
-// findings of the `extends` links. A link that cannot be followed (the base is no usable element, or the
-// chain is a cycle) is a finding and contributes nothing: the element is resolved as far as its chain
-// goes, so a reader never throws on it while `check` fails the run. Own `styles` are already sorted.
-function resolveExtends(elements) {
   const findings = [];
   const debts = [];
-  const own = new Map();
-  for (const [id, el] of elements) {
-    own.set(id, { sizes: el.sizes, variants: el.variants, states: el.states, events: el.events, textSlots: el.textSlots, styles: el.styles });
+  for (const p of problems) {
+    if (p.code === 'malformed' || p.code === 'level-mismatch') malformed.push({ path: p.path, reason: p.reason });
+    else if (p.code === 'extends-cycle') findings.push(`CYCLE ${p.chain}: extends forms a cycle`);
+    else if (p.code === 'cross-level-extends') findings.push(`CROSS-LEVEL ${p.path}: ${p.reason}`);
+    else findings.push(`UNKNOWN-BASE ${p.path}: ${p.reason}`);
   }
-  const cycles = new Set();
-  const chains = new Map();
-  for (const [id, el] of elements) {
-    const chain = [];
-    const pos = new Map();
-    let cur = id;
-    for (;;) {
-      if (pos.has(cur)) {
-        // rotated to start at its smallest ID, so the one cycle is one line however many members reach it
-        const members = chain.slice(pos.get(cur));
-        const k = members.indexOf([...members].sort(cmp)[0]);
-        const rot = [...members.slice(k), ...members.slice(0, k)];
-        cycles.add([...rot, rot[0]].join(' -> '));
-        break;
-      }
-      pos.set(cur, chain.length);
-      chain.push(cur);
-      const ext = elements.get(cur).extends;
-      if (ext === null || !elements.has(ext.base)) break;
-      cur = ext.base;
-    }
-    chains.set(id, chain);
-    const ext = el.extends;
-    if (ext === null) continue;
-    const base = elements.get(ext.base);
-    if (!base) {
-      // a base that does not exist and a base that is malformed give one line: the contract is unresolvable
-      findings.push(`UNKNOWN-BASE ${el.path}: ${id} extends ${ext.base}@${ext.pin}, which names no usable palette element`);
-    } else if (String(base.version) !== ext.pin) {
-      const tail = `${el.path}: ${id} extends ${ext.base}@${ext.pin}, current version is ${base.version}`;
-      // BigInt: a canonical token may exceed the safe integer range and must still order correctly
-      if (BigInt(ext.pin) < BigInt(base.version)) debts.push(`DEBT ${tail}`);
-      else findings.push(`NEWER ${tail}`);
+  const bad = new Set(malformed.map((m) => m.path));
+  const badIds = new Set();
+  const elements = new Map();
+  for (const e of entries) {
+    if (bad.has(e.passport)) {
+      if (e.id !== null) badIds.add(e.id);
+    } else if (e.level === 'base' || e.level === 'block') {
+      elements.set(e.id, toElement(e));
     }
   }
-  for (const c of cycles) findings.push(`CYCLE ${c}: extends forms a cycle`);
-
-  const derived = new Map();
-  for (const [id, el] of elements) {
-    if (el.extends !== null && elements.has(el.extends.base)) {
-      if (!derived.has(el.extends.base)) derived.set(el.extends.base, []);
-      derived.get(el.extends.base).push(id);
-    }
+  for (const id of elements.keys()) badIds.delete(id);
+  // A pinned version below the base's current one is a debt of the extending element, above it a failure
+  // (UI-LNK-31); a base of another level or no base at all is already a finding above.
+  for (const el of elements.values()) {
+    if (el.extends === null) continue;
+    const base = elements.get(el.extends.base);
+    if (!base || base.level !== el.level || String(base.version) === el.extends.pin) continue;
+    const tail = `${el.path}: ${el.id} extends ${el.extends.base}@${el.extends.pin}, current version is ${base.version}`;
+    // BigInt: a canonical token may exceed the safe integer range and must still order correctly
+    if (BigInt(el.extends.pin) < BigInt(base.version)) debts.push(`DEBT ${tail}`);
+    else findings.push(`NEWER ${tail}`);
   }
-  const byName = mergeByName;
-  for (const [id, el] of elements) {
-    const r = { sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [] };
-    // root-most element first, the element itself last
-    for (const link of [...chains.get(id)].reverse()) {
-      const o = own.get(link);
-      const mine = link === id;
-      for (const k of ['sizes', 'variants']) for (const n of o[k]) if (!r[k].includes(n)) r[k].push(n);
-      byName(r.states, o.states, mine);
-      byName(r.events, o.events, false);
-      byName(r.textSlots, o.textSlots, false);
-      for (const s of o.styles) if (!r.styles.includes(s)) r.styles.push(s);
-    }
-    // `ownStates`: the resolved states the element itself gives a sample for. The state enumeration of the
-    // accessibility and screenshot checks reads it, so a derived element is never checked through a base's sample (UI-PAL-12).
-    el.ownStates = r.states.filter((s) => s.own).map((s) => ({ name: s.name, sample: s.sample }));
-    el.states = r.states.map((s) => ({ name: s.name, sample: s.sample }));
-    el.sizes = r.sizes;
-    el.variants = r.variants;
-    el.events = r.events;
-    el.textSlots = r.textSlots;
-    el.styles = r.styles;
-    el.derived = (derived.get(id) || []).sort(cmp);
-  }
-  return { findings, debts };
+  return { elements, malformed, badIds, extendsFindings: findings, extendsDebts: debts, entries };
 }
 
 // ---------------------------------------------------------------------------
@@ -911,7 +631,7 @@ function loadComponents(root, cfg, resolve, nearMisses = [], graph = null) {
 function loadConfigAndPalette(root) {
   if (!isDirectory(root)) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
   const cfg = loadConfig(root);
-  return { cfg, palette: loadPalette(root, fs.realpathSync(root), cfg) };
+  return { cfg, palette: loadPalette(root) };
 }
 
 function load(root) {
@@ -970,8 +690,9 @@ function cmdCheck(root) {
   return 0;
 }
 
-// Returns {malformed: [lines]} when a spec is malformed, else {cfg, map}. Shared with ui-affected.cjs
-// so the selection script reads exactly the map `map` prints, and the roots from the same config.
+// Returns {malformed: [lines]} when a passport is malformed, else {cfg, map, tsconfig, graph, entries}, with
+// `entries` the entities of the discovery. Shared with ui-affected.cjs so the selection script reads exactly
+// the map `map` prints, the roots from the same config and the same entities.
 function buildMap(root) {
   const { cfg, palette, components, tsconfig, graph } = load(root);
   if (palette.malformed.length > 0) return { malformed: malformedLines(palette) };
@@ -1003,7 +724,7 @@ function buildMap(root) {
     for (const id of [...impl.keys()].sort(cmp)) implementsObj[id] = impl.get(id);
     comps[file] = { composes: comp.composes, implements: implementsObj };
   }
-  return { cfg, tsconfig, graph, map: { components: comps, elements, version: 1 } };
+  return { cfg, tsconfig, graph, entries: palette.entries, map: { components: comps, elements, version: 1 } };
 }
 
 function cmdMap(root) {
@@ -1054,17 +775,18 @@ function main() {
   }
 }
 
-// Run as a script; required by ui-estimate.cjs, which reuses the palette reader instead of parsing the
-// element specs a second time (one palette format, one reader), and by ui-affected.cjs for buildMap.
+// Run as a script; required by ui-estimate.cjs, which reuses the palette reader instead of reading the
+// passports a second time (one palette format, one reader), and by ui-affected.cjs for buildMap.
 if (require.main === module) main();
 
-// The palette of a project: {elements: Map id -> {id, version, styles}, malformed: [{path, reason}],
-// badIds}. Throws UsageError for a bad root or a bad linkage config.
+// The palette of a project: {elements: Map id -> element (id, level, version, path, states, events, textSlots,
+// styles, ownStates, derived, ...), malformed: [{path, reason}], badIds, entries}. Throws UsageError for a bad
+// root, a bad linkage config or a directory of the old layout (UI-ENT-6).
 function readPalette(root) {
   return loadConfigAndPalette(root).palette;
 }
 
 module.exports = {
-  readPalette, malformedLines, cmp, UsageError, validateSpec, resolveDraft,
+  readPalette, malformedLines, cmp, UsageError, resolveDraft: entities.resolveDraft,
   buildMap, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
 };

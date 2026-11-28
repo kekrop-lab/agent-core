@@ -13,8 +13,8 @@
 #      with the command of UI_RN_STORYBOOK_BUILD, and runs `compare`.
 # Both publish the output directory (ui-react-native-screenshots/) as an artifact whether the job passes or fails: it holds
 # the proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
-# or STALE-BASELINE is cleared by the Designer copying the proposed baselines into the baselines directory;
-# nothing pushes them.
+# or STALE-BASELINE is cleared by the Designer copying a proposed baseline <ID>/<state>.png into the entity folder as
+# design/baselines/<state>.png; nothing pushes them.
 #
 # - ui-react-native-screenshots: a merge-request pipeline that changes one of the inputs listed below (
 #   the CI-FP facts, UI-RN-25); covers the elements of the components ui-affected.cjs selects plus the elements whose own
@@ -32,14 +32,14 @@
 # .yarnrc, .yarnrc.yml, .browserslistrc, .babelrc*, babel.config.*, metro.config.*, .postcssrc*, postcss.config.*,
 # tsconfig*.json, app.json, app.config.*, .nvmrc, .node-version, .env*, which Storybook and Metro read at build time),
 # every .storybook/ and .rnstorybook/ directory; not overridable) plus the layout-dependent paths below. A consumer
-# whose directories differ from the defaults, or who set `style`, `tokens` or `baselines` in
-# .claude/ui-react-native.json or `palette` in .claude/ui-linkage.json, sets the matching variable in the
+# whose directories differ from the defaults, or who set `style` or `tokens` in
+# .claude/ui-react-native.json, sets the matching variable in the
 # `.ui-react-native-screenshots-project` hook (the release job has no input filter, so its hook needs none). A variable holds ONE glob, so
 # several directories are written with braces: "{design/style,brand/style}/**/*".
 #   UI_RN_STYLE_INPUT      the style layer             default design/style/**/*
 #   UI_RN_TOKENS_INPUT     the token sources           default design/tokens/**/*
-#   UI_RN_BASELINES_INPUT  the screenshot baselines    default design/screenshots/**/*
-#   UI_RN_PALETTE_INPUT    the element specs           default design/palette/**/*
+#   UI_RN_DESIGN_INPUT     the design/ subfolders      default src/**/design/**/*
+#                          (passport, stylesheet, samples and baselines of every entity)
 #   UI_RN_SOURCE_INPUT     what the Storybook build reads: the source, the stories, the assets and the mockups of
 #                          the application, by file kind from the repository root; default is every file of the
 #                          kinds ts tsx js jsx mjs cjs mts cts vue svelte astro css scss sass less html htm svg
@@ -77,8 +77,7 @@
     UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
     UI_RN_STYLE_INPUT: "design/style/**/*"
     UI_RN_TOKENS_INPUT: "design/tokens/**/*"
-    UI_RN_BASELINES_INPUT: "design/screenshots/**/*"
-    UI_RN_PALETTE_INPUT: "design/palette/**/*"
+    UI_RN_DESIGN_INPUT: "src/**/design/**/*"
     UI_RN_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
     # Dependency download store inside the project directory, where GitLab can cache it (UI-WEB-93): each package
     # manager is pointed at its own subdirectory, and only the one the lockfile selects is filled.
@@ -154,8 +153,7 @@ ui-react-native-screenshots:
           - '**/.env*'
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_TOKENS_INPUT'
-          - '$UI_RN_BASELINES_INPUT'
-          - '$UI_RN_PALETTE_INPUT'
+          - '$UI_RN_DESIGN_INPUT'
           - '$UI_RN_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

@@ -35,7 +35,7 @@
 #   VEN-STK-13 - check fails a test-file name in a fact, code spans included
 #   VEN-STK-14 - the fact-content failures have no ignore list, config switch or soft mode
 #   VEN-STK-15 - a file name is test-shaped when its stem matches one of four clauses
-#   UI-DSG-36 - with stack/ui selected, docs-facts check fails a repo-file asset inside the design, the palette or the screen stylesheet directory
+#   UI-DSG-36 - with stack/ui selected, docs-facts check fails a repo-file asset inside the design directory or the design subfolder of an entity
 # ---------------------------------------------------------------------------
 # Execution-evidence marker (Task #333): see tests/lib/mark-ran.sh.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -1958,12 +1958,19 @@ run accept I-F-1
 assert_rc "accept still works beside fact-content hits" 0
 
 # ---------------------------------------------------------------- UI-DSG-36: design-directory assets with stack/ui
-# With stack/ui in the `# layers:` line, a repo-file asset in the design or palette directory fails check,
-# naming the fact ID, the path and the fix; without stack/ui, or outside both directories, nothing is judged.
+# With stack/ui in the `# layers:` line, a repo-file asset in the design directory or in the design subfolder of an
+# entity folder fails check, naming the fact ID, the path and the fix; without stack/ui, or outside both places,
+# nothing is judged.
 uibase() { # layers-line asset-entry: the standard corpus, R-A-1 carrying the asset, then init
   base
-  mkdir -p "$D/design/palette" "$D/mock/pal" "$D/docs/assets" "$D/designer"
-  for f in design/m.png design/palette/e.json Design/case.png mock/m.png mock/pal/e.json docs/assets/m.png designer/m.png; do
+  mkdir -p "$D/design" "$D/mock" "$D/docs/assets" "$D/designer"
+  for f in design/m.png design/palette/e.json Design/case.png mock/m.png docs/assets/m.png designer/m.png \
+    src/ui/base/inputs/text-field/design/text-field.json src/ui/base/inputs/text-field/design/samples/default.html \
+    src/ui/base/inputs/text-field/text-field.ts src/ui/blocks/forms/login/design/login.css \
+    src/features/shop/blocks/row/design/row.json src/features/shop/screens/home/design/home.css \
+    src/app/layouts/main/design/main.css src/ui/base/inputs/design/group.json src/ui/inputs/text-field/design/x.json \
+    src/features/shop/pages/list/design/list.css src/features/shop/screens/home/sub/design/deep.css \
+    src/ui/base/inputs/text-field/design2/near.css UI/base/x/design/y.json; do
     mkdir -p "$D/$(dirname "$f")"; printf 'X%s' "$f" > "$D/$f"
   done
   if [ -n "$1" ]; then printf '# layers: %s\nfiles:\n' "$1" > "$D/.claude/instructions.yml"; fi
@@ -1980,15 +1987,11 @@ assert_contains "ui asset: names file and line" "docs/a.md:3:"
 write_a "assets: docs/assets/m.png"; run init
 expect_green "ui asset: removed from the fact (green)"
 
-uibase "$UI_LAYERS" "design/palette/e.json"
-expect_red "ui asset in the default palette directory" "fact R-A-1: asset design/palette/e.json"
-assert_contains "ui palette asset: names the fix" "fix: remove design/palette/e.json from the assets of R-A-1"
-
 uibase "$UI_LAYERS" "Design/case.png"
 expect_red "ui asset: directory compare is case-insensitive" "asset Design/case.png"
 
 uibase "$UI_LAYERS" "docs/assets/m.png, designer/m.png, $URL1"
-expect_green "ui asset: outside both directories, a sibling with the same prefix and a link are not judged"
+expect_green "ui asset: outside both places, a sibling with the same prefix and a link are not judged"
 
 uibase "$UI_LAYERS" "mock/m.png"
 expect_green "ui asset: a directory that is not configured is not judged"
@@ -1997,23 +2000,32 @@ expect_red "ui asset in a configured designDir" "fact R-A-1: asset mock/m.png"
 printf '{ "designDir": "mock/" }\n' > "$D/.claude/ui-design.json"
 expect_red "ui asset: designDir with a trailing slash" "asset mock/m.png"
 
-uibase "$UI_LAYERS" "mock/pal/e.json"
-printf '{ "palette": "mock/pal" }\n' > "$D/.claude/ui-linkage.json"
-expect_red "ui asset in a configured palette directory" "fact R-A-1: asset mock/pal/e.json"
-# the palette key of ui-linkage.json is the only one read; its other keys are not judged here
-printf '{ "palette": "mock/pal", "components": ["src"] }\n' > "$D/.claude/ui-linkage.json"
-expect_red "ui asset: other ui-linkage keys do not matter" "asset mock/pal/e.json"
+# the design subfolder of an entity folder, recognised by the path alone in each of the five shapes of UI-ENT-2
+for _asset in src/ui/base/inputs/text-field/design/text-field.json src/ui/base/inputs/text-field/design/samples/default.html \
+  src/ui/blocks/forms/login/design/login.css src/features/shop/blocks/row/design/row.json \
+  src/features/shop/screens/home/design/home.css src/app/layouts/main/design/main.css; do
+  uibase "$UI_LAYERS" "$_asset"
+  expect_red "ui asset in the design subfolder of an entity: $_asset" "fact R-A-1: asset $_asset"
+  assert_contains "ui asset in an entity design subfolder: names the fix ($_asset)" "fix: remove $_asset from the assets of R-A-1"
+done
+uibase "$UI_LAYERS" "SRC/UI/BASE/INPUTS/TEXT-FIELD/DESIGN/X.json"
+mkdir -p "$D/SRC/UI/BASE/INPUTS/TEXT-FIELD/DESIGN"; printf 'X' > "$D/SRC/UI/BASE/INPUTS/TEXT-FIELD/DESIGN/X.json"; run init
+expect_red "ui asset: the entity design subfolder is compared case-insensitively" "asset SRC/UI/BASE/INPUTS/TEXT-FIELD/DESIGN/X.json"
+# not an entity design subfolder: the code of an entity, a group folder, a folder of no shape, the old pages folder,
+# a screen one level too deep, a design-like sibling, a path outside src
+for _asset in src/ui/base/inputs/text-field/text-field.ts src/ui/base/inputs/design/group.json src/ui/inputs/text-field/design/x.json \
+  src/features/shop/pages/list/design/list.css src/features/shop/screens/home/sub/design/deep.css \
+  src/ui/base/inputs/text-field/design2/near.css UI/base/x/design/y.json; do
+  uibase "$UI_LAYERS" "$_asset"
+  expect_green "ui asset outside every entity design subfolder is not judged: $_asset"
+done
 
-# the screen stylesheet directory: default (inside design here), and a configured one outside designDir
-uibase "$UI_LAYERS" "design/style/screens/home.css"
-expect_red "ui asset in the default screenStyles directory" "fact R-A-1: asset design/style/screens/home.css"
-uibase "$UI_LAYERS" "ui/screens/home.css"
-mkdir -p "$D/ui/screens"; printf 'X' > "$D/ui/screens/home.css"; write_a "assets: ui/screens/home.css"; run init
-expect_green "ui asset: a directory that is not configured as screenStyles is not judged"
-printf '{ "screenStyles": "ui/screens" }\n' > "$D/.claude/ui-linkage.json"
-expect_red "ui asset in a configured screenStyles directory outside designDir" "fact R-A-1: asset ui/screens/home.css"
-printf '{ "screenStyles": 7 }\n' > "$D/.claude/ui-linkage.json"
-expect_red "ui config: screenStyles of the wrong type" ".claude/ui-linkage.json: \"screenStyles\""
+# the directories of the old layout and the keys of ui-linkage.json are no off-limits place any more (UI-DSG-36)
+uibase "$UI_LAYERS" "mock/m.png"
+printf '{ "palette": "mock", "screenStyles": "mock" }\n' > "$D/.claude/ui-linkage.json"
+expect_green "ui asset: no key of ui-linkage.json names an off-limits directory"
+printf '{ nope\n' > "$D/.claude/ui-linkage.json"
+expect_green "ui asset: an unreadable ui-linkage.json is not read here"
 
 # config refused by the Designer write boundary: check fails naming the file and the key
 uibase "$UI_LAYERS" "docs/assets/m.png"
@@ -2025,8 +2037,6 @@ expect_red "ui config: unknown key" ".claude/ui-design.json: unknown key \"bogus
 printf '{ not json' > "$D/.claude/ui-design.json"
 expect_red "ui config: unreadable file" ".claude/ui-design.json: unreadable"
 rm "$D/.claude/ui-design.json"
-printf '{ "palette": 7 }\n' > "$D/.claude/ui-linkage.json"
-expect_red "ui config: palette of the wrong type" ".claude/ui-linkage.json: \"palette\""
 
 # no stack/ui: the same assets produce no finding, with the manifest absent, without the layer, or with a lookalike layer
 uibase "" "design/m.png, design/palette/e.json"

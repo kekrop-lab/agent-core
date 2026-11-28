@@ -1,6 +1,7 @@
 # ui-web-stylelint — this layer's blocking CI check that no raw design value (a colour, a sized length,
 # time or angle, a bare number in four properties, an undefined var()) sits in the style layer or in a
-# component's CSS (facts UI-WEB-8..13, UI-WEB-23), and that no element stylesheet names a class another element owns
+# component's CSS or in the `design/` subfolder of an entity (facts UI-WEB-8..13, UI-WEB-23), that a block, screen or layout
+# stylesheet holds layout properties only (UI-WEB-117), and that no element stylesheet names a class another element owns
 # (the class-ownership check, facts UI-WEB-74..82, run by the same script after stylelint, so no job of its own).
 # Runs the shipped stylelint config
 # (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
@@ -14,18 +15,18 @@
 # The input list is the machinery that decides the verdict (this fragment, the layer under .claude/stack/ui-web/
 # and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the stylelint config files
 # of the project, .stylelintignore (it decides which files are linted), .npmrc (it steers the install of stylelint) and
-# the package.json whose `stylelint` key may hold a config; not overridable) plus the two
-# layout-dependent paths below. A consumer whose directories differ from the defaults, or who set `style` in
-# .claude/ui-web.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
-# `.ui-web-stylelint-project` hook. A variable holds ONE glob, so several directories are written with braces.
+# the package.json whose `stylelint` key may hold a config; not overridable) plus the three
+# layout-dependent paths below (UI-WEB-107, UI-WEB-118). A consumer whose directories differ from the defaults, or who set
+# `style` in .claude/ui-web.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
+# `.ui-web-stylelint-project` hook; so does a project whose source folder is not `src`. A variable holds ONE glob, so
+# several directories are written with braces.
 #   UI_WEB_STYLE_INPUT       the style layer            default design/style/**/*
 #   UI_WEB_COMPONENTS_INPUT  the component stylesheets  default src/**/*.css
-#   UI_WEB_PALETTE_INPUT     the element specs          default design/palette/**/*
-#   UI_WEB_SAMPLES_INPUT     the state samples          default design/samples/**/*
-#   UI_WEB_SCREENS_INPUT     the screen stylesheets     default design/style/screens/**/*
-# The class-ownership check reads the element specs, their samples and their stylesheets, so a change to a spec or a
-# sample starts the job (UI-WEB-79); the screen stylesheets are linted too (layout properties only), and a project whose
-# `screenStyles` in .claude/ui-linkage.json lies outside the style layer sets UI_WEB_SCREENS_INPUT; a changed element stylesheet is already in the style or components list.
+#   UI_WEB_ENTITIES_INPUT    the design/ subfolders of the entities (passports, stylesheets, samples, baselines)
+#                                                       default src/**/design/**/*
+# The class-ownership check reads the passports, the samples and the stylesheets of the entities, so a change to the
+# design/ subfolder of one entity starts the job (UI-WEB-79); the stylesheets of blocks, screens and layouts are linted
+# too, for layout properties only (UI-WEB-117).
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #
@@ -40,9 +41,7 @@
     UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
     UI_WEB_STYLE_INPUT: "design/style/**/*"
     UI_WEB_COMPONENTS_INPUT: "src/**/*.css"
-    UI_WEB_PALETTE_INPUT: "design/palette/**/*"
-    UI_WEB_SAMPLES_INPUT: "design/samples/**/*"
-    UI_WEB_SCREENS_INPUT: "design/style/screens/**/*"
+    UI_WEB_ENTITIES_INPUT: "src/**/design/**/*"
 
 ui-web-stylelint:
   extends: [.ui-web-stylelint-defaults, .ui-web-stylelint-project]
@@ -67,9 +66,7 @@ ui-web-stylelint:
           - 'package.json'
           - '$UI_WEB_STYLE_INPUT'
           - '$UI_WEB_COMPONENTS_INPUT'
-          - '$UI_WEB_PALETTE_INPUT'
-          - '$UI_WEB_SAMPLES_INPUT'
-          - '$UI_WEB_SCREENS_INPUT'
+          - '$UI_WEB_ENTITIES_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

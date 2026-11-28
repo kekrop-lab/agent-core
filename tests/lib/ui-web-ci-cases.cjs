@@ -58,7 +58,7 @@ const SD = table['Style Dictionary'];
 }
 
 // ---- UI-WEB-23: the fragments ---------------------------------------------------------------------------
-eq('UI-WEB-23 UI-FMT-4 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-format.yml ui-web-icons.yml ui-web-image.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-WEB-23 UI-FMT-4 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-board.yml ui-web-format.yml ui-web-icons.yml ui-web-image.yml ui-web-screenshots.yml ui-web-stylelint.yml ui-web-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-web-tokens');
   eq('UI-WEB-23 the tokens fragment defines the job and its defaults', '.ui-web-tokens-defaults ui-web-tokens', Object.keys(tokens).sort().join(' '));
@@ -230,7 +230,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
     return out.sort().join(' ');
   })());
   // the Designer commits the proposed baseline, the next run is clean
-  fx.copyDir(path.join(root, 'ui-web-screenshots', 'DS-CARD'), path.join(root, 'design/screenshots/DS-CARD'));
+  fx.copyDir(path.join(root, 'ui-web-screenshots', 'DS-CARD'), path.join(root, 'src/ui/base/controls/card/design/baselines'));
   fs.rmSync(path.join(root, 'ui-web-screenshots'), { recursive: true });
   fx.commitAll(root, 'baseline');
   const again = job(root, 'mr');
@@ -416,17 +416,17 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   const style = read('style.md');
   const ownership = style.slice(style.indexOf('<!-- id: ownership -->'), style.indexOf('<!-- id: rules -->'));
   check('UI-WEB-69 the ownership section is found', ownership.length > 100 && ownership.includes('## 1. Who owns what'));
-  check('UI-WEB-69 each element has a stylesheet of its own, written only by the Designer and named by the styles pointer', /each element has a stylesheet of its own, written only by the Designer and named by the `styles` pointer of the element spec/.test(ownership));
+  check('UI-WEB-69 each element has a stylesheet of its own, written only by the Designer and named by the styles pointer', /each element has a stylesheet of its own, written only by the Designer, lying in the `design\/` subfolder of its folder and named by the `styles` pointer of the element spec/.test(ownership));
   check('UI-WEB-69 a stylesheet belongs to exactly one element', /A stylesheet belongs to exactly one element/.test(ownership));
   check('UI-WEB-70 an element stylesheet styles only the markup under its own root and never reaches into another element', /styles only the markup under the root of that element/.test(ownership) && /never reaches into the markup of another element/.test(ownership));
   check('UI-WEB-71 the component links exactly the stylesheets its spec names through styleUrl or styleUrls, the style scoping the platform layer prescribes, no CSS of its own', /links exactly the stylesheet or stylesheets its spec names, through `styleUrl` or `styleUrls` with the style scoping the platform layer prescribes \(Angular: `ViewEncapsulation\.None`/.test(ownership) && /and writes no CSS of its own/.test(ownership));
   check('UI-WEB-70 the root may sit on the host element and projected content is styled under the root', /content projected into it such as `\.panel-body p`/.test(ownership) && /host: \{ 'data-ds': '<ID>', class \}/.test(ownership));
   check('UI-WEB-72 a mockup and a sample link the .inline.css copies of the element stylesheets, generated from the files the components link', /A mockup and a sample link the `\.inline\.css` copies of the element stylesheets, generated from the same files the components link/.test(ownership) && !/the element stylesheets, the same files the components link, or their/.test(ownership));
   check('UI-WEB-73 the global stylesheets are only the tokens, the fonts and a small base; tokens stay under the tokens key, fonts and base under globalBase, no second list', /global stylesheets are only the tokens \(`tokens\.css`\), the self-hosted fonts and a small base/.test(ownership) && /The tokens stay under the existing `tokens` key \(`tokens\.css`\)/.test(ownership) && /the self-hosted fonts and the small base are named under `globalBase` of `\.claude\/ui-affected\.json`/.test(ownership) && /no second list of global stylesheets exists/.test(ownership) && /`globalBase` never lists a stylesheet of a palette element/.test(ownership));
-  // UI-WEB-73 reuses the declaration of UI-WEB-37 and adds no key: the config of the layer accepts exactly the seven documented keys.
+  // UI-WEB-73 reuses the declaration of UI-WEB-37 and adds no key: the config of the layer accepts exactly the six documented keys (UI-WEB-3).
   {
     const cfgMod = require(path.join(LAYER, 'tooling', 'ui-web-config.cjs'));
-    eq('UI-WEB-73 UI-WEB-3 the web config holds exactly the seven documented keys (no key for a list of global stylesheets)', 'baselines channelTolerance pixelTolerance screens style tokens viewport', Object.keys(cfgMod.loadConfig(tmp('ui-web-config-keys'))).sort().join(' '));
+    eq('UI-WEB-73 UI-WEB-3 the web config holds exactly the six documented keys (no key for a list of global stylesheets, none for the baselines)', 'channelTolerance pixelTolerance screens style tokens viewport', Object.keys(cfgMod.loadConfig(tmp('ui-web-config-keys'))).sort().join(' '));
     const withKey = tmp('ui-web-config-extra');
     put(withKey, '.claude/ui-web.json', '{"globalStylesheets": ["design/style/base.css"]}');
     let refused = '';

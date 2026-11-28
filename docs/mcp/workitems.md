@@ -189,15 +189,15 @@ A catch-up Task names the palette elements it brings up to date in this field. I
 
 ### MCP-WI-30 — Every write of the UI-elements field validates its IDs against the default branch's palette when `stack/ui` is selected
 - **kind:** req
-- **depends:** MCP-WI-29, MCP-WI-31, UI-LNK-1, UI-PAL-1
+- **depends:** MCP-WI-29, MCP-WI-31, UI-ENT-1, UI-ENT-3, UI-PAL-1
 
-A `work_item_create` or `work_item_update` that writes the field refuses an ID that names no palette element, naming that ID. An element exists when the file `<palette>/<ID>.json` is present at the default branch, the palette directory being the `palette` key of `.claude/ui-linkage.json` read at the default branch (default `design/palette`, UI-LNK-1). The check runs at any status. A write that leaves the field untouched is not validated. With `stack/ui` not selected nothing is validated and nothing is looked up. A config or file read that fails other than with a 404 fails closed, refusing the write naming the failed read.
+A `work_item_create` or `work_item_update` that writes the field refuses an ID that names no palette element, naming that ID. An element exists when the default branch's tree holds the passport (UI-PAL-1) of a base element or a block whose `id` is that ID, the passports being found in the tree as the entity discovery finds them (UI-ENT-1, UI-ENT-3). The check runs at any status. A write that leaves the field untouched is not validated. With `stack/ui` not selected nothing is validated and nothing is looked up. A config or file read that fails other than with a 404 fails closed, refusing the write naming the failed read.
 
 ### MCP-WI-31 — `stack/ui` is selected when the default branch's `# layers:` line names it, and the debt lines are read from the default branch on the server
 - **kind:** req
-- **depends:** MCP-WI-29, MCP-WI-35, VEN-ROLE-14, UI-LNK-1, UI-LNK-27
+- **depends:** MCP-WI-29, MCP-WI-35, VEN-ROLE-14, UI-LNK-1, UI-LNK-27, UI-ENT-1, UI-STR-17
 
-The layer is selected when the `# layers:` line of `.claude/instructions.yml` at the project's default branch lists `stack/ui` (the selection rule of VEN-ROLE-14); a missing file means not selected. The debt lines are the `DEBT` lines (UI-LNK-27) that the linkage check yields for the default branch as it is on the server, never for the local working copy, with the palette, the component directories and the other keys taken from `.claude/ui-linkage.json` as the check itself reads them (UI-LNK-1). The server re-derives the lines over the GitLab API, and where its reading differs from the check's is stated in MCP-WI-35. Only the `DEBT` lines matter here: any other finding of the check is no reason to refuse a close. A read of the config, the palette or the component sources that fails other than with a 404 fails closed.
+The layer is selected when the `# layers:` line of `.claude/instructions.yml` at the project's default branch lists `stack/ui` (the selection rule of VEN-ROLE-14); a missing file means not selected. The debt lines are the `DEBT` lines (UI-LNK-27) that the linkage check yields for the default branch as it is on the server, never for the local working copy, with the entities found as the discovery finds them (UI-ENT-1) and the component directories and the other keys taken from `.claude/ui-linkage.json` as the check itself reads them (UI-LNK-1). The server re-derives the lines over the GitLab API, and where its reading differs from the check's is stated in MCP-WI-35. Only the `DEBT` lines matter here: any other finding of the check is no reason to refuse a close. A read of the config, the palette or the component sources that fails other than with a 404 fails closed.
 
 ### MCP-WI-32 — With `stack/ui`, `item_close` on a `kind::design` Task refuses while a debt element has no open Task naming it
 - **kind:** req
@@ -222,6 +222,13 @@ A project whose default branch does not select `stack/ui` (MCP-WI-31) closes eve
 - **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27
 
 The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at three points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
+
+### MCP-WI-41 — A default branch that holds a directory of the old UI layout fails closed, naming the directory and the migration section
+- **kind:** req
+- **depends:** MCP-WI-30, MCP-WI-31, UI-STR-17, UI-ENT-6
+
+With `stack/ui` selected (MCP-WI-31), a default branch whose tree holds a directory of the old layout that UI-ENT-6 lists is never read as a palette with no element: the write of the UI-elements field (MCP-WI-30) and the close of a Task (MCP-WI-31) are refused, and the refusal names every directory found and the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17).
+With `stack/ui` not selected nothing is looked up, so nothing is refused.
 
 ### MCP-WI-40 — A derived element's pinned-base debt is a debt line of the server's reading, in the check's own form
 - **kind:** req

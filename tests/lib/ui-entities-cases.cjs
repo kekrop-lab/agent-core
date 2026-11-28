@@ -1,0 +1,374 @@
+// tests/lib/ui-entities-cases.cjs — the cases of tests/ui-entities.test.sh (facts UI-ENT-1..6, UI-STR-15, UI-STR-16,
+// UI-STR-17, UI-STP-2): the shared entity discovery of stack/ui/tooling/ui-entities.cjs. Node core only. Every
+// fixture is a project in the per-entity layout built in a scratch directory; the old-layout cases build the
+// directories of UI-STR-17 and expect the error that names the migration section, never a result with no entity.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+
+const repo = path.resolve(__dirname, '..', '..');
+const TOOLING = path.join(repo, 'stack', 'ui', 'tooling');
+const MODULE = path.join(TOOLING, 'ui-entities.cjs');
+const LINKAGE = path.join(TOOLING, 'ui-linkage.cjs');
+const ent = require(MODULE);
+
+const MIGRATION = 'Migrating from the old layout';
+
+// ---- fixture helpers ---------------------------------------------------------------------------------------------
+const lower = (id) => id.toLowerCase();
+const BASE = (id) => `src/ui/base/controls/${lower(id)}`;
+const BLOCK = (id) => `src/ui/blocks/forms/${lower(id)}`;
+const FBLOCK = (id) => `src/features/shop/blocks/${lower(id)}`;
+const SCREEN = (name) => `src/features/shop/screens/${name}`;
+const LAYOUT = (name) => `src/app/layouts/${name}`;
+
+// Writes the passport of an entity folder with its stylesheet and one sample, returns the passport path.
+// `over` replaces or (with undefined) drops keys of the passport.
+function palette(root, dir, name, level, id, version, over) {
+  put(root, `${dir}/design/${name}.css`, '/* s */');
+  put(root, `${dir}/design/samples/default.html`, '<p></p>');
+  const doc = {
+    level, id, version, sizes: ['regular'], variants: [],
+    states: [{ name: 'default', sample: `${dir}/design/samples/default.html` }],
+    events: [{ name: 'change', meaning: 'the user changed it' }],
+    textSlots: [{ name: 'label', purpose: 'the caption' }],
+    styles: [`${dir}/design/${name}.css`],
+  };
+  if (level === 'block') doc.builtFrom = ['DS-X'];
+  for (const [k, v] of Object.entries(over || {})) { if (v === undefined) delete doc[k]; else doc[k] = v; }
+  put(root, `${dir}/design/${name}.json`, JSON.stringify(doc, null, 2));
+  return `${dir}/design/${name}.json`;
+}
+const base = (root, id, version, over) => palette(root, BASE(id), lower(id), 'base', id, version, over);
+const block = (root, id, version, over) => palette(root, BLOCK(id), lower(id), 'block', id, version, over);
+const fblock = (root, id, version, over) => palette(root, FBLOCK(id), lower(id), 'block', id, version, over);
+
+function screen(root, name, over) {
+  const dir = SCREEN(name);
+  put(root, `${dir}/design/samples/default.html`, '<p></p>');
+  const doc = { level: 'screen', route: `/${name}`, layout: 'main', builtFrom: ['DS-X'], states: [{ name: 'default', sample: `${dir}/design/samples/default.html` }] };
+  for (const [k, v] of Object.entries(over || {})) { if (v === undefined) delete doc[k]; else doc[k] = v; }
+  put(root, `${dir}/design/${name}.json`, JSON.stringify(doc, null, 2));
+  return `${dir}/design/${name}.json`;
+}
+function layout(root, name, over) {
+  const dir = LAYOUT(name);
+  put(root, `${dir}/design/samples/default.html`, '<p></p>');
+  const doc = { level: 'layout', slots: [{ name: 'content', blocks: [] }], states: [{ name: 'default', sample: `${dir}/design/samples/default.html` }] };
+  for (const [k, v] of Object.entries(over || {})) { if (v === undefined) delete doc[k]; else doc[k] = v; }
+  put(root, `${dir}/design/${name}.json`, JSON.stringify(doc, null, 2));
+  return `${dir}/design/${name}.json`;
+}
+
+const byPath = (r) => new Map(r.entries.map((e) => [e.path, e]));
+const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
+
+// ---- UI-ENT-2: the five shapes of a path, applied to a path alone -------------------------------------------------
+{
+  const shapes = [
+    ['src/ui/base/inputs/text-field', 'base', 'inputs'],
+    ['src/ui/blocks/forms/login-form', 'block', 'forms'],
+    ['src/features/orders/blocks/order-row', 'block', null],
+    ['src/features/orders/screens/order-list', 'screen', null],
+    ['src/app/layouts/main', 'layout', null],
+  ];
+  for (const [p, level, group] of shapes) {
+    const r = ent.levelOfPath(p);
+    eq(`UI-ENT-2 ${p}: level`, level, r.level);
+    eq(`UI-ENT-2 ${p}: group`, group, r.group);
+  }
+  const none = [
+    'src/ui/base/inputs', 'src/ui/base/inputs/text-field/sub', 'src/ui/base/text-field', 'src/ui/inputs/text-field',
+    'src/ui/screens/x/y', 'src/features/orders/pages/list', 'src/features/orders/components/row', 'src/features/orders/blocks',
+    'src/features/orders/screens', 'src/features/orders/screens/a/b', 'src/app/layouts', 'src/app/layouts/main/sub', 'src/app/screens/home',
+    'ui/base/inputs/text-field', 'lib/ui/base/inputs/text-field', 'design', 'src', '',
+  ];
+  for (const p of none) {
+    const r = ent.levelOfPath(p);
+    check(`UI-ENT-2 [${p}] matches none of the five shapes: no level and no group`, r.level === null && r.group === null, JSON.stringify(r));
+  }
+}
+
+// ---- UI-ENT-1, UI-ENT-3: finding the entities, and what an entry holds -------------------------------------------------
+{
+  const root = tmp('ui-entities-find');
+  base(root, 'DS-TEXT', 1);
+  base(root, 'DS-BUTTON', 2);
+  block(root, 'DS-FORM', 3);
+  fblock(root, 'DS-ROW', 1);
+  screen(root, 'order-list');
+  layout(root, 'main');
+  // not entities: the global design folder of the root, a vendored copy, a folder whose passport has another name,
+  // and a design folder with no passport at all
+  put(root, 'design/design.json', '{ not read }');
+  put(root, 'design/tokens/t.css', 'x');
+  put(root, 'node_modules/pkg/src/ui/base/controls/ds-vendored/design/ds-vendored.json', '{ not read }');
+  put(root, 'src/ui/base/controls/ds-stray/design/other.json', '{ not read }');
+  put(root, 'src/ui/base/controls/ds-empty/design/samples/x.html', '<p></p>');
+  put(root, '.claude/ui-linkage.json', '{ "components": ["src"] }');
+  const r = ent.discover(root);
+  eq('UI-ENT-1 UI-ENT-3 the entities are those that hold their own passport, sorted by path in byte order',
+    JSON.stringify([
+      'src/app/layouts/main', 'src/features/shop/blocks/ds-row', 'src/features/shop/screens/order-list',
+      'src/ui/base/controls/ds-button', 'src/ui/base/controls/ds-text', 'src/ui/blocks/forms/ds-form',
+    ]),
+    JSON.stringify(r.entries.map((e) => e.path)));
+  eq('UI-ENT-1 no problem in a clean project', '[]', JSON.stringify(r.problems));
+  const m = byPath(r);
+  const text = m.get(BASE('DS-TEXT'));
+  eq('UI-ENT-3 an entry holds name, level, group, path, passport and data (the passport as written)',
+    JSON.stringify({ name: 'ds-text', level: 'base', group: 'controls', path: BASE('DS-TEXT'), passport: `${BASE('DS-TEXT')}/design/ds-text.json`, id: 'DS-TEXT', version: 1 }),
+    JSON.stringify({ name: text.name, level: text.level, group: text.group, path: text.path, passport: text.passport, id: text.id, version: text.version }));
+  eq('UI-ENT-3 data is the parsed passport', 'DS-TEXT', text.data.id);
+  eq('UI-ENT-3 a base element has the resolved states, events, textSlots and styles', JSON.stringify({
+    states: [{ name: 'default', sample: `${BASE('DS-TEXT')}/design/samples/default.html` }],
+    events: [{ meaning: 'the user changed it', name: 'change' }], textSlots: [{ name: 'label', purpose: 'the caption' }],
+    styles: [`${BASE('DS-TEXT')}/design/ds-text.css`],
+  }), JSON.stringify({ states: text.states, events: text.events, textSlots: text.textSlots, styles: text.styles }));
+  eq('UI-ENT-3 an entity that extends nothing has extends null', null, text.extends);
+  eq('UI-ENT-2 UI-ENT-3 a block of the palette has its domain as group', 'forms', m.get(BLOCK('DS-FORM')).group);
+  eq('UI-ENT-3 a block has an id', 'DS-FORM', m.get(BLOCK('DS-FORM')).id);
+  eq('UI-ENT-2 a block of a feature has no group', null, m.get(FBLOCK('DS-ROW')).group);
+  const scr = m.get(SCREEN('order-list'));
+  eq('UI-ENT-3 a screen has its level, no group and no id', JSON.stringify(['screen', null, null]), JSON.stringify([scr.level, scr.group, scr.id]));
+  eq('UI-ENT-3 a screen has the resolved states and no events', JSON.stringify([[{ name: 'default', sample: `${SCREEN('order-list')}/design/samples/default.html` }], false]),
+    JSON.stringify([scr.states, 'events' in scr && scr.events !== undefined]));
+  const lay = m.get(LAYOUT('main'));
+  eq('UI-ENT-3 a layout has its level, no group, no id and its states', JSON.stringify(['layout', null, null, 1]), JSON.stringify([lay.level, lay.group, lay.id, lay.states.length]));
+  check('UI-ENT-1 the module is required and never run: running it prints nothing and exits 0', (() => { const x = run(MODULE, []); return x.status === 0 && x.stdout === '' && x.stderr === ''; })());
+  check('UI-ENT-1 Node core only', [...fs.readFileSync(MODULE, 'utf8').matchAll(/require\('([^']+)'\)/g)].every((x) => ['fs', 'path'].includes(x[1])));
+  // no configuration key lists where the entities lie: a linkage config with unrelated keys changes nothing, and
+  // the same entities are found from a second project root
+  const again = ent.discover(root);
+  eq('UI-ENT-1 equal trees give equal entries', JSON.stringify(r.entries), JSON.stringify(again.entries));
+}
+
+// ---- UI-ENT-3: extends is the path of the extended entity, the contract is resolved ---------------------------------------
+{
+  const root = tmp('ui-entities-extends');
+  base(root, 'DS-INPUT', 1, { sizes: ['compact', 'regular'] });
+  base(root, 'DS-FIELD', 1, { extends: 'DS-INPUT@1', states: [], events: [{ name: 'blur', meaning: 'it lost focus' }], sizes: ['large'], styles: [`${BASE('DS-FIELD')}/design/ds-field.css`] });
+  screen(root, 'home');
+  screen(root, 'home-dark', { extends: 'home', states: [{ name: 'dark', sample: `${SCREEN('home-dark')}/design/samples/default.html` }] });
+  const r = ent.discover(root);
+  eq('UI-ENT-3 no problem', '[]', JSON.stringify(r.problems));
+  const m = byPath(r);
+  const field = m.get(BASE('DS-FIELD'));
+  eq('UI-ENT-3 extends is the path of the extended entity', BASE('DS-INPUT'), field.extends);
+  eq('UI-ENT-3 the resolved states of a derived element are its base\'s when its own are empty', JSON.stringify(['default']), JSON.stringify(field.states.map((s) => s.name)));
+  eq('UI-ENT-3 the resolved events are the base\'s first, then the own', JSON.stringify(['change', 'blur']), JSON.stringify(field.events.map((e) => e.name)));
+  eq('UI-ENT-3 sizes are the union, base first', JSON.stringify(['compact', 'regular', 'large']), JSON.stringify(field.sizes));
+  eq('UI-ENT-3 the base lists its direct extension', JSON.stringify(['DS-FIELD']), JSON.stringify(m.get(BASE('DS-INPUT')).derived));
+  const dark = m.get(SCREEN('home-dark'));
+  eq('UI-ENT-3 UI-STP-9 a screen that extends another takes the states of the extended screen first, then its own', JSON.stringify(['default', 'dark']), JSON.stringify(dark.states.map((s) => s.name)));
+  eq('UI-ENT-3 a screen extends the path of the other screen', SCREEN('home'), dark.extends);
+}
+
+// ---- UI-ENT-4, UI-ENT-5: the problem codes -----------------------------------------------------------------------------------
+{
+  const root = tmp('ui-entities-problems');
+  base(root, 'DS-OK', 1);
+  // malformed: not JSON, a missing key, a bad extends spelling, a pointer to a missing file
+  put(root, `${BASE('DS-JSON')}/design/ds-json.json`, '{ nope');
+  base(root, 'DS-NOKEY', 1, { styles: undefined });
+  base(root, 'DS-SPELL', 1, { extends: 'ds-ok@1' });
+  base(root, 'DS-POINTER', 1, { styles: ['src/nowhere.css'] });
+  // two passports with one ID
+  base(root, 'DS-TWIN1', 1, { id: 'DS-TWIN' });
+  base(root, 'DS-TWIN2', 1, { id: 'DS-TWIN' });
+  // level-mismatch: missing, unknown, not the level of the path; and a folder of no shape
+  base(root, 'DS-NOLEVEL', 1, { level: undefined });
+  base(root, 'DS-UNKNOWNLEVEL', 1, { level: 'widget' });
+  base(root, 'DS-WRONGLEVEL', 1, { level: 'block', builtFrom: ['DS-X'] });
+  base(root, 'DS-SCREENLEVEL', 1, { level: 'screen' });
+  base(root, 'DS-LAYOUTLEVEL', 1, { level: 'layout' });
+  put(root, 'src/elsewhere/thing/design/thing.json', JSON.stringify({ level: 'base' }));
+  // extends-missing: names nothing, names a malformed entity
+  base(root, 'DS-GHOST', 1, { extends: 'DS-NOPE@1' });
+  base(root, 'DS-OFBAD', 1, { extends: 'DS-NOKEY@1' });
+  // cross-level-extends
+  block(root, 'DS-CROSSBLOCK', 1, { extends: 'DS-OK@1' });
+  base(root, 'DS-CROSSBASE', 1, { extends: 'DS-CROSSBLOCK@1' });
+  screen(root, 'cross-screen', { extends: 'ds-ok' });
+  screen(root, 'plain-screen');
+  // a cycle with a tail
+  base(root, 'DS-LOOPA', 1, { extends: 'DS-LOOPB@1' });
+  base(root, 'DS-LOOPB', 1, { extends: 'DS-LOOPA@1' });
+  base(root, 'DS-TAIL', 1, { extends: 'DS-LOOPA@1' });
+  // a layout has no extends
+  layout(root, 'main', { extends: 'main' });
+  const r = ent.discover(root);
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  eq('UI-ENT-4 a passport that is not JSON is malformed', 'malformed', code(pp(BASE('DS-JSON'), 'ds-json')));
+  eq('UI-ENT-4 UI-STP-8 a missing required key is malformed', 'malformed', code(pp(BASE('DS-NOKEY'), 'ds-nokey')));
+  eq('UI-ENT-4 an extends not spelled as UI-STP-9 says is malformed', 'malformed', code(pp(BASE('DS-SPELL'), 'ds-spell')));
+  eq('UI-ENT-4 UI-PAL-9 a pointer naming a missing file is malformed', 'malformed', code(pp(BASE('DS-POINTER'), 'ds-pointer')));
+  eq('UI-ENT-4 UI-PAL-1 two passports with one ID are both malformed', 'malformed|malformed', [code(pp(BASE('DS-TWIN1'), 'ds-twin1')), code(pp(BASE('DS-TWIN2'), 'ds-twin2'))].join('|'));
+  eq('UI-ENT-5 UI-STP-2 a missing level is a level mismatch', 'level-mismatch', code(pp(BASE('DS-NOLEVEL'), 'ds-nolevel')));
+  eq('UI-ENT-5 UI-STP-2 a level outside the four is a level mismatch', 'level-mismatch', code(pp(BASE('DS-UNKNOWNLEVEL'), 'ds-unknownlevel')));
+  eq('UI-ENT-5 UI-STR-16 a level that is not the level of the path is a level mismatch', 'level-mismatch', code(pp(BASE('DS-WRONGLEVEL'), 'ds-wronglevel')));
+  for (const n of ['DS-WRONGLEVEL', 'DS-SCREENLEVEL', 'DS-LAYOUTLEVEL']) {
+    eq(`UI-ENT-5 UI-LNK-9 [${n}] a passport on a base path that states another level is a level mismatch`, 'level-mismatch', code(pp(BASE(n), n.toLowerCase())));
+    eq(`UI-ENT-3 UI-LNK-9 [${n}] its intact id is kept, so a declaration of it is not also unknown`, n, byPath(r).get(BASE(n)).id);
+  }
+  eq('UI-ENT-5 an entity folder whose path gives no level is a mismatch too', 'level-mismatch', code('src/elsewhere/thing/design/thing.json'));
+  eq('UI-ENT-4 an extends naming no entity is extends-missing', 'extends-missing', code(pp(BASE('DS-GHOST'), 'ds-ghost')));
+  eq('UI-ENT-4 an extends naming a malformed entity is extends-missing', 'extends-missing', code(pp(BASE('DS-OFBAD'), 'ds-ofbad')));
+  eq('UI-ENT-5 UI-STR-15 a block that extends a base element is cross-level-extends', 'cross-level-extends', code(pp(BLOCK('DS-CROSSBLOCK'), 'ds-crossblock')));
+  eq('UI-ENT-5 UI-STR-15 a base element that extends a block is cross-level-extends', 'cross-level-extends', code(pp(BASE('DS-CROSSBASE'), 'ds-crossbase')));
+  eq('UI-ENT-5 UI-STR-15 a screen that extends another level\'s entity by folder name is cross-level-extends', 'cross-level-extends', code(pp(SCREEN('cross-screen'), 'cross-screen')));
+  eq('UI-ENT-5 UI-STR-15 a layout that has an extends is malformed', 'malformed', code(pp(LAYOUT('main'), 'main')));
+  const cross = r.problems.find((x) => x.code === 'cross-level-extends' && x.path.includes('ds-crossblock'));
+  check('UI-ENT-5 the problem names both entities', cross && cross.reason.includes('DS-CROSSBLOCK') && cross.reason.includes('DS-OK'), JSON.stringify(cross));
+  const cycles = r.problems.filter((x) => x.code === 'extends-cycle');
+  eq('UI-ENT-4 one problem is returned for a cycle, naming its chain', 1, cycles.length);
+  check('UI-ENT-4 the cycle names its chain from its smallest member', cycles[0] && cycles[0].chain === 'DS-LOOPA -> DS-LOOPB -> DS-LOOPA', JSON.stringify(cycles[0]));
+  eq('UI-ENT-4 an entity that reaches the cycle has a contract that cannot be resolved: extends-missing', 'extends-missing', code(pp(BASE('DS-TAIL'), 'ds-tail')));
+  // the problems are in byte order of path, then code, each with code, path and reason
+  const keys = r.problems.map((x) => `${x.path}\0${x.code}`);
+  eq('UI-ENT-4 the problems are in byte order of path, then code', JSON.stringify([...keys].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))), JSON.stringify(keys));
+  check('UI-ENT-4 each problem is {code, path, reason}', r.problems.every((x) => typeof x.code === 'string' && typeof x.path === 'string' && typeof x.reason === 'string' && x.reason !== ''));
+  // UI-ENT-3: an entity with a problem is returned with extends and the resolved keys null, and never stops the reading of the others
+  const m = byPath(r);
+  for (const dir of [BASE('DS-GHOST'), BLOCK('DS-CROSSBLOCK'), BASE('DS-LOOPA'), BASE('DS-TAIL'), BASE('DS-NOKEY')]) {
+    const e = m.get(dir);
+    eq(`UI-ENT-3 [${dir}] an entity with a problem has extends and the resolved keys null`, JSON.stringify([null, null]), JSON.stringify([e.extends, e.states]));
+  }
+  check('UI-ENT-3 the other entities are read in spite of the problems', m.get(BASE('DS-OK')).states.length === 1 && m.get(SCREEN('plain-screen')).states.length === 1);
+  eq('UI-ENT-3 every entity folder with a passport is an entry, a problem or not', 23, r.entries.length);
+}
+
+// ---- UI-STR-15: extends stays within one level ----------------------------------------------------------------------------------------
+{
+  const root = tmp('ui-entities-levels');
+  base(root, 'DS-B1', 1);
+  base(root, 'DS-B2', 1, { extends: 'DS-B1@1' });
+  block(root, 'DS-K1', 1);
+  block(root, 'DS-K2', 1, { extends: 'DS-K1@1' });
+  screen(root, 's1');
+  screen(root, 's2', { extends: 's1' });
+  const r = ent.discover(root);
+  eq('UI-STR-15 base to base, block to block and screen to screen are accepted', '[]', JSON.stringify(r.problems));
+  const m = byPath(r);
+  eq('UI-STR-15 base to base resolves', BASE('DS-B1'), m.get(BASE('DS-B2')).extends);
+  eq('UI-STR-15 block to block resolves', BLOCK('DS-K1'), m.get(BLOCK('DS-K2')).extends);
+  eq('UI-STR-15 screen to screen resolves', SCREEN('s1'), m.get(SCREEN('s2')).extends);
+  // across levels: every pair of levels the passports can name
+  const cross = tmp('ui-entities-cross');
+  base(cross, 'DS-B1', 1);
+  block(cross, 'DS-K1', 1);
+  block(cross, 'DS-K2', 1, { extends: 'DS-B1@1' });
+  base(cross, 'DS-B2', 1, { extends: 'DS-K1@1' });
+  screen(cross, 's1');
+  screen(cross, 'ds-b1');
+  screen(cross, 's2', { extends: 'ds-k1' });
+  const x = ent.discover(cross);
+  eq('UI-STR-15 an extension across levels is an error, never accepted', JSON.stringify([
+    `cross-level-extends ${BASE('DS-B2')}/design/ds-b2.json`, `cross-level-extends ${BLOCK('DS-K2')}/design/ds-k2.json`, `cross-level-extends ${SCREEN('s2')}/design/s2.json`,
+  ].sort()), JSON.stringify(codes(x).filter((c) => c.startsWith('cross-level')).sort()));
+  // a screen cannot extend a layout and a layout has no extends
+  const lay = tmp('ui-entities-layout');
+  layout(lay, 'main');
+  screen(lay, 'home', { extends: 'main' });
+  eq('UI-STR-15 a screen that extends a layout is across levels', 'cross-level-extends', ent.discover(lay).problems.find((p) => p.path.includes('/home/')).code);
+}
+
+// ---- UI-STR-16, UI-STP-2: the level is stated twice and the two must agree --------------------------------------------------------------------
+{
+  for (const [label, dir, level, expect] of [
+    ['a base passport in a base path', BASE('DS-A'), 'base', ''],
+    ['a block passport in a block path', BLOCK('DS-A'), 'block', ''],
+    ['a block passport in a feature block path', FBLOCK('DS-A'), 'block', ''],
+    ['a screen passport in a screen path', SCREEN('a'), 'screen', ''],
+    ['a layout passport in a layout path', LAYOUT('a'), 'layout', ''],
+    ['a block passport in a base path', BASE('DS-A'), 'block', 'level-mismatch'],
+    ['a screen passport in a base path', BASE('DS-A'), 'screen', 'level-mismatch'],
+    ['a base passport in a block path', BLOCK('DS-A'), 'base', 'level-mismatch'],
+    ['a layout passport in a screen path', SCREEN('a'), 'layout', 'level-mismatch'],
+    ['a screen passport in a layout path', LAYOUT('a'), 'screen', 'level-mismatch'],
+    ['a passport of no known level', BASE('DS-A'), 'molecule', 'level-mismatch'],
+  ]) {
+    const root = tmp('ui-entities-level');
+    const name = path.posix.basename(dir);
+    const doc = {
+      base: { level, id: 'DS-A', version: 1, sizes: [], variants: [], states: [{ name: 'default', sample: `${dir}/design/s.html` }], events: [], textSlots: [], styles: [`${dir}/design/a.css`] },
+      block: { level, id: 'DS-A', version: 1, builtFrom: ['DS-X'], sizes: [], variants: [], states: [{ name: 'default', sample: `${dir}/design/s.html` }], events: [], textSlots: [], styles: [`${dir}/design/a.css`] },
+      screen: { level, route: '/a', layout: 'main', builtFrom: ['DS-X'], states: [{ name: 'default', sample: `${dir}/design/s.html` }] },
+      layout: { level, slots: [{ name: 'content', blocks: [] }], states: [{ name: 'default', sample: `${dir}/design/s.html` }] },
+    }[['base', 'block', 'screen', 'layout'].includes(level) ? level : 'base'];
+    put(root, `${dir}/design/s.html`, '<p></p>');
+    put(root, `${dir}/design/a.css`, 'x');
+    put(root, `${dir}/design/${name}.json`, JSON.stringify(doc));
+    const r = ent.discover(root);
+    eq(`UI-STR-16 UI-STP-2 ${label}: the problem code`, expect, r.problems.map((p) => p.code).join(','));
+  }
+  // found by the design subfolder with the passport, wherever the tree holds it, and by nothing else
+  const root = tmp('ui-entities-found');
+  base(root, 'DS-A', 1);
+  put(root, 'src/ui/base/controls/ds-noprint/ds-noprint.component.ts', 'export class A {}');
+  put(root, 'src/ui/base/controls/ds-noprint/design/samples/default.html', '<p></p>');
+  eq('UI-STR-16 a folder with code and a design folder but no passport is no entity', JSON.stringify([BASE('DS-A')]), JSON.stringify(ent.discover(root).entries.map((e) => e.path)));
+}
+
+// ---- UI-ENT-6, UI-STR-17: a directory of the old layout is an error that names the migration section ---------------------------
+{
+  const oldDirs = [
+    'design/palette', 'design/samples', 'design/style/screens',
+    'src/features/shop/pages', 'src/features/shop/components', 'src/ui/inputs',
+  ];
+  for (const dir of oldDirs) {
+    const root = tmp('ui-entities-old');
+    base(root, 'DS-A', 1);
+    fs.mkdirSync(path.join(root, ...dir.split('/')), { recursive: true }); // the directory only, whatever it holds: here nothing
+    let err = null;
+    let result = null;
+    try { result = ent.discover(root); } catch (e) { err = e; }
+    check(`UI-ENT-6 [${dir}] the module raises an error and returns nothing`, err !== null && result === null, String(err));
+    check(`UI-ENT-6 UI-STR-17 [${dir}] the message names the directory and the migration section`, err !== null && err.message.includes(dir) && err.message.includes(MIGRATION) && err.message.includes('stack/ui/README.md'), err && err.message);
+    check(`UI-ENT-6 [${dir}] the error is a usage error of the tool that calls the module`, err instanceof ent.UsageError && err instanceof ent.OldLayoutError, String(err));
+    eq(`UI-ENT-6 [${dir}] the error lists the directory found`, JSON.stringify([dir]), JSON.stringify(err && err.dirs));
+  }
+  // every directory found is named, sorted
+  const root = tmp('ui-entities-old-all');
+  base(root, 'DS-A', 1);
+  for (const dir of oldDirs) put(root, `${dir}/x.txt`, 'x');
+  let err = null;
+  try { ent.discover(root); } catch (e) { err = e; }
+  eq('UI-ENT-6 every directory found is named, relative to the root, in byte order', JSON.stringify([...oldDirs].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))), JSON.stringify(err && err.dirs));
+  check('UI-ENT-6 the message names every directory', err !== null && oldDirs.every((d) => err.message.includes(d)), err && err.message);
+  eq('UI-ENT-6 findOldLayout returns the same list without raising', JSON.stringify(err && err.dirs), JSON.stringify(ent.findOldLayout(root)));
+  // the places of the new layout that look alike are no old directory
+  const fine = tmp('ui-entities-not-old');
+  base(fine, 'DS-A', 1);
+  put(fine, `${BASE('DS-A')}/design/samples/default.html`, '<p></p>');
+  put(fine, 'src/ui/blocks/forms/x/x.ts', 'x');
+  put(fine, 'src/ui/index.ts', 'export {};');
+  put(fine, 'design/palette', 'a file, not a directory');
+  put(fine, 'src/features/shop/screens/home/design/samples/default.html', '<p></p>');
+  put(fine, 'src/features/shop/blocks/x/x.ts', 'x');
+  eq('UI-ENT-6 design/samples inside an entity, src/ui/base and blocks, a file named palette and a screens folder are no old directory', '[]', JSON.stringify(ent.findOldLayout(fine)));
+  check('UI-ENT-6 and discovery runs on such a tree', ent.discover(fine).entries.length === 1);
+
+  // a tool that calls the module ends with that message and its usage-error exit code, never with a result (UI-STR-17)
+  const proj = tmp('ui-entities-old-tool');
+  base(proj, 'DS-A', 1);
+  put(proj, 'src/a.ts', '// implements DS-A@1');
+  put(proj, 'design/palette/DS-A.json', '{}');
+  const check1 = run(LINKAGE, ['--root', proj, 'check']);
+  eq('UI-ENT-6 UI-STR-17 ui-linkage check on an old layout: exit 2', 2, check1.status);
+  eq('UI-ENT-6 ui-linkage check prints nothing on standard output, never an OK line with no entity', '', check1.stdout);
+  check('UI-ENT-6 UI-STR-17 ui-linkage check names the directory and the migration section on standard error', check1.stderr.includes('design/palette') && check1.stderr.includes(MIGRATION), check1.stderr);
+  const map1 = run(LINKAGE, ['--root', proj, 'map']);
+  eq('UI-ENT-6 ui-linkage map on an old layout: exit 2', 2, map1.status);
+  eq('UI-ENT-6 ui-linkage map prints no JSON document', '', map1.stdout);
+  // the same project without the old directory is checked
+  fs.rmSync(path.join(proj, 'design'), { recursive: true, force: true });
+  const ok = run(LINKAGE, ['--root', proj, 'check']);
+  eq('UI-STR-17 the migrated project is checked', 'ui-linkage: OK (1 elements, 1 components)\n', ok.stdout);
+}
+
+finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error)');

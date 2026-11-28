@@ -29,11 +29,11 @@ It is self-contained (`sh`, coreutils, `awk`, `git`; no network, no `yq`, no `py
 
 A consumer runs `sh .claude/tooling/instructions-drift.sh`, wired by the managed block. agent-core itself runs `sh tooling/instructions-drift.sh` from source, its own `.claude/` being vendored from an older pinned tag.
 
-### VEN-SYNC-6 — The seven node-only layer jobs run on the base image and install nothing
+### VEN-SYNC-6 — The nine node-only layer jobs run on the base image and install nothing
 - **kind:** info
 - **depends:** TOOL-IMG-2, TOOL-IMG-6, TOOL-IMG-14
 
-The seven node-only layer jobs (`docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `ui-linkage-check`, `ui-locale-check`, `requirements-change-gate`) have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6), the same in each layer fragment (checked mechanically), and run no `apk add`: Node and `git` are in the base image (TOOL-IMG-2).
+The nine node-only layer jobs (`docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `ui-web-board`, `requirements-change-gate`) have `image: $AGENT_CORE_BASE_IMAGE` (TOOL-IMG-6), the same in each layer fragment (checked mechanically), and run no `apk add`: Node and `git` are in the base image (TOOL-IMG-2).
 Each of them `needs:` the base-image build job (TOOL-IMG-14). A consumer that wants another image sets the variable once, for every job that uses it.
 
 ### VEN-SYNC-17 — The two bootstrap-generated CI jobs run on the base image of the consumer's own registry, which a consumer can replace through one variable

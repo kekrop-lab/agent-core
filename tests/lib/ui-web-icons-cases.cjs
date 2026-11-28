@@ -276,6 +276,94 @@ const copies = (root) => {
   eq('UI-WEB-57 UI-WEB-64 on an error build removes nothing: the orphan stays', true, exists(root, 'design/style/b.inline.css'));
 }
 
+// ---- UI-WEB-54, UI-WEB-55, UI-WEB-57, UI-WEB-64: the stylesheets of the entities -----------------------------------------
+// An entity folder (UI-ENT-2): a base element with a passport, its stylesheet and a sample in its design/ subfolder; a layout
+// stylesheet is in a second entity. The icon root of such a stylesheet is the design/ subfolder of its entity.
+const ENTITY = 'src/ui/base/kit/chip';
+const SHELL = 'src/app/layouts/shell';
+function entities(extra) {
+  const files = {
+    [`${ENTITY}/design/chip.json`]: JSON.stringify({ level: 'base', id: 'DS-CHIP', version: 1, sizes: [], variants: [], states: [{ name: 'default', sample: `${ENTITY}/design/samples/default.html` }], events: [], textSlots: [], styles: [`${ENTITY}/design/chip.css`] }),
+    [`${ENTITY}/design/samples/default.html`]: '<p></p>',
+    [`${ENTITY}/design/chip.css`]: `${ELEMENT_OPEN}  .icon { mask-image: url("icons/x.svg"); }\n}\n`,
+    [`${ENTITY}/design/icons/x.svg`]: SVG,
+    [`${SHELL}/design/shell.json`]: JSON.stringify({ level: 'layout', slots: [{ name: 'main', blocks: [] }], states: [{ name: 'default', sample: `${SHELL}/design/samples/default.html` }] }),
+    [`${SHELL}/design/samples/default.html`]: '<p></p>',
+    [`${SHELL}/design/shell.css`]: '.shell { display: grid; }\n',
+  };
+  return tree(Object.assign(files, extra || {}));
+}
+{
+  const root = entities();
+  const r = tool(root, ['build']);
+  eq('UI-WEB-55 build with entity stylesheets exits 0', 0, r.status);
+  eq('UI-WEB-55 the build line counts the stylesheets of the style layer and of the entities', 'ui-web-icons: wrote 5 files\n', r.stdout);
+  eq('UI-WEB-55 a copy is written beside the stylesheet of every entity too', `design/style/a.inline.css design/style/b.inline.css design/style/nested/c.inline.css ${SHELL}/design/shell.inline.css ${ENTITY}/design/chip.inline.css`, copies(root).join(' '));
+  const chip = read(root, `${ENTITY}/design/chip.inline.css`).toString('utf8');
+  check('UI-WEB-54 UI-WEB-56 an icon of the design/ subfolder of the entity is inlined as a data: URL', chip.includes(`url("data:image/svg+xml,${SVG_ENCODED}")`), chip);
+  check('UI-WEB-55 the copy of an entity stylesheet keeps the @scope block intact', chip.startsWith(ELEMENT_OPEN), chip);
+  eq('UI-WEB-55 a stylesheet without an icon is copied byte for byte', read(root, `${SHELL}/design/shell.css`).toString(), read(root, `${SHELL}/design/shell.inline.css`).toString());
+  eq('UI-WEB-58 check is green after the build with entity stylesheets', 'ui-web-icons: OK (5 files)\n', tool(root, ['check']).stdout);
+  // check names a stale or absent copy of an entity stylesheet
+  fs.rmSync(path.join(root, `${ENTITY}/design/chip.inline.css`));
+  const absent = tool(root, ['check']);
+  eq('UI-WEB-58 check reports the absent copy of an entity stylesheet: exit 1', 1, absent.status);
+  eq('UI-WEB-58 the line names the copy of the entity', `ui-web-icons: ${ENTITY}/design/chip.inline.css is absent; run build and commit it\n`, absent.stderr);
+  tool(root, ['build']);
+  put(root, `${ENTITY}/design/icons/x.svg`, `${SVG}<!-- changed -->\n`);
+  const stale = tool(root, ['check']);
+  eq('UI-WEB-58 a changed icon file makes the copy of the entity stylesheet stale: exit 1', 1, stale.status);
+  eq('UI-WEB-58 the stale line names the copy of the entity', `ui-web-icons: ${ENTITY}/design/chip.inline.css differs from a fresh build; run build and commit it\n`, stale.stderr);
+}
+{
+  // UI-WEB-57: the icon root of an entity stylesheet is its design/ subfolder, so an icon of the style layer, of another
+  // entity or beside the entity folder is outside it, whatever lies there
+  const root = entities({
+    [`${ENTITY}/design/chip.css`]: `${ELEMENT_OPEN}  .a { mask-image: url("../../../../../../design/style/icons/x.svg"); }\n  .b { mask-image: url("../../../../../app/layouts/shell/design/y.svg"); }\n  .c { mask-image: url("../chip.svg"); }\n  .d { mask-image: url("icons/none.svg"); }\n}\n`,
+    [`${SHELL}/design/y.svg`]: SVG,
+    [`${ENTITY}/chip.svg`]: SVG,
+  });
+  const r = tool(root, ['build']);
+  eq('UI-WEB-57 an icon outside the icon root of an entity stylesheet, or a missing one, is an error: exit 1', 1, r.status);
+  const lines = r.stderr.trim().split('\n');
+  const named = `the design/ subfolder "${ENTITY}/design"`;
+  eq('UI-WEB-57 the icon of the style layer is outside the design/ subfolder of the entity', `ui-web-icons: ${ENTITY}/design/chip.css: ../../../../../../design/style/icons/x.svg: the icon file lies outside ${named}`, lines[0]);
+  eq('UI-WEB-57 the icon of another entity is outside it too', `ui-web-icons: ${ENTITY}/design/chip.css: ../../../../../app/layouts/shell/design/y.svg: the icon file lies outside ${named}`, lines[1]);
+  eq('UI-WEB-57 an icon beside the entity folder, above design/, is outside it', `ui-web-icons: ${ENTITY}/design/chip.css: ../chip.svg: the icon file lies outside ${named}`, lines[2]);
+  eq('UI-WEB-57 a missing icon of an entity stylesheet names the stylesheet and the url', `ui-web-icons: ${ENTITY}/design/chip.css: icons/none.svg: the icon file does not exist`, lines[3]);
+  eq('UI-WEB-57 every error of the run has its line and nothing else is printed', 4, lines.length);
+  eq('UI-WEB-57 build writes no copy at all after an error in an entity stylesheet', 0, copies(root).length);
+  // the same icon lies inside the style layer for a stylesheet of the style layer
+  const ok = entities({ 'design/style/own.css': '.o { mask-image: url("icons/x.svg"); }\n' });
+  eq('UI-WEB-54 a stylesheet of the style layer keeps the style directory as its icon root', 0, tool(ok, ['build']).status);
+}
+{
+  // UI-WEB-64: an orphan copy in the design/ subfolder of an entity is stale like one of the style layer
+  const root = entities();
+  tool(root, ['build']);
+  fs.rmSync(path.join(root, `${SHELL}/design/shell.css`));
+  const c = tool(root, ['check']);
+  eq('UI-WEB-64 UI-WEB-58 check reports the orphan copy of an entity stylesheet: exit 1', 1, c.status);
+  eq('UI-WEB-64 the orphan line names the copy', `ui-web-icons: ${SHELL}/design/shell.inline.css is an orphan: its source stylesheet no longer exists; run build and commit the removal\n`, c.stderr);
+  const b = tool(root, ['build']);
+  eq('UI-WEB-64 build removes the orphan copy of an entity stylesheet', 'ui-web-icons: wrote 4 files, removed 1 orphans\n', b.stdout);
+  eq('UI-WEB-64 the orphan is gone from the entity folder', false, exists(root, `${SHELL}/design/shell.inline.css`));
+}
+{
+  // UI-WEB-119 UI-ENT-6: a directory of the old layout under the root is exit 2 with the message of the discovery, for both commands
+  for (const old of ['design/palette', 'design/samples', 'design/style/screens', 'src/features/shop/pages', 'src/features/shop/components', 'src/ui/kit']) {
+    const root = entities();
+    fs.mkdirSync(path.join(root, ...old.split('/')), { recursive: true });
+    for (const command of ['build', 'check']) {
+      const r = tool(root, [command]);
+      eq(`UI-WEB-119 ${command}: the old-layout directory ${old} ends the run with exit 2`, 2, r.status);
+      eq(`UI-WEB-119 ${command}: ${old} prints nothing on stdout`, '', r.stdout);
+      check(`UI-WEB-119 ${command}: the message is the one of the discovery and names ${old}`, r.stderr.includes('the old UI layout is not supported') && r.stderr.includes(old) && r.stderr.includes('Migrating from the old layout'), r.stderr);
+    }
+    eq(`UI-WEB-119 build writes no copy when ${old} exists`, 0, copies(root).length);
+  }
+}
+
 // ---- UI-WEB-57: usage errors--------------------------------------------------------------------------------
 {
   const root = tree();

@@ -16,7 +16,7 @@
 # Usage: sh tests/ui-format-prettier.test.sh   (bash works too)
 # Exit: 0 and a single OK (or SKIP) line; a failure lists every failed case, exits non-zero.
 # ---------------------------------------------------------------------------
-# Docs facts checked here: UI-FMT-1, UI-FMT-2, UI-FMT-4, UI-FMT-5, UI-FMT-7
+# Docs facts checked here: UI-FMT-1, UI-FMT-2, UI-FMT-4, UI-FMT-5, UI-FMT-7, UI-FMT-10
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
 set -eu

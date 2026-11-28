@@ -28,17 +28,16 @@ The banner name of the role `designer` is `Designer`, so the role stamps exactly
 
 ### UI-DSG-5 — The write-boundary hook reads its paths from `.claude/ui-design.json`
 - **kind:** req
-- **depends:** UI-LNK-1, UI-DSG-2, UI-DSG-40
+- **depends:** UI-DSG-2, UI-STR-8
 
 The file has two optional keys: `styleLayer`, an array of repo-relative paths (a file, or a directory that covers everything below it) naming the style layer, default none; and `designDir`, one repo-relative directory, default `design`.
-The palette directory of `.claude/ui-linkage.json` is allowed too, so the palette stays writable when it lies outside `designDir`. So is its `screenStyles` directory (UI-DSG-40), even when no `styleLayer` entry covers it. An absent file means the defaults.
-An unreadable file, an unknown key, a value of the wrong type, or a configured path that equals the repo root (`.`), is absolute or escapes the repo, makes the hook refuse every write, with a message naming the file and the key: a boundary that opens on a configuration error is no boundary.
+The `design/` subfolder of every entity folder is allowed too (UI-STR-8), so the passports, the entity stylesheets, the samples and the baselines stay writable wherever the entity folders lie, even when no `styleLayer` entry or `designDir` covers them. An absent file means the defaults. An unreadable file, an unknown key, a value of the wrong type, or a configured path that equals the repo root (`.`), is absolute or escapes the repo, makes the hook refuse every write, with a message naming the file and the key: a boundary that opens on a configuration error is no boundary.
 
-### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory, the palette directory or the screen stylesheet directory
+### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory or the `design/` subfolder of an entity folder
 - **kind:** req
-- **depends:** UI-DSG-5, UI-DSG-35
+- **depends:** UI-DSG-5, UI-DSG-35, UI-STR-8, UI-STR-11, UI-ENT-2
 
-For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory). A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
+For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory) or inside the `design/` subfolder of an entity folder (UI-STR-8). An entity folder is recognised by the path alone, by the shapes of UI-ENT-2, and needs no passport yet, so the first file of a new entity (UI-STR-11) is writable. A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
 The project root is the one defined by UI-DSG-35.
 A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
 
@@ -81,7 +80,7 @@ A Task whose design work needs a new or changed fact is not a design Task: the f
 - **depends:** UI-DSG-11, UI-DSG-36
 
 A chore may change a fact file or an asset file of a fact only in a Tech-Writer commit. The mockup, the screenshots and the estimate are therefore not listed in the `assets` of any fact, so that the Designer commits them in its own commits.
-With `stack/ui` selected, `docs-facts check` enforces this for the design, the palette and the screen stylesheet directory (UI-DSG-36).
+With `stack/ui` selected, `docs-facts check` enforces this for the design directory and the `design/` subfolders of the entities (UI-DSG-36).
 
 ### UI-DSG-13 — The design-first flow starts from requirements recorded as facts and ends at approval
 - **kind:** info
@@ -126,16 +125,16 @@ A change that defines or alters the states, events or text slots of an element, 
 
 ### UI-DSG-17 — Screen layout belongs to the Designer and is delivered in the mockup and as the screen stylesheet
 - **kind:** info
-- **depends:** UI-LAY-2, UI-DSG-1, UI-DSG-40
+- **depends:** UI-LAY-2, UI-DSG-1, UI-DSG-40, UI-STP-10
 
-How the elements of a screen are arranged is drawn by the Designer in the mockup and delivered by the Designer as the screen stylesheet under `screenStyles` (UI-DSG-40). The Coder implements the layout from the mockup and the screen stylesheet and writes no style of its own; a layout the mockup does not show is a question to the Architect, not a Coder decision.
+How the elements of a screen are arranged is drawn by the Designer in the mockup and delivered by the Designer as the stylesheet of the screen, in the `design/` subfolder of the screen folder (UI-STP-10). The Coder implements the layout from the mockup and the screen stylesheet and writes no style of its own; a layout the mockup does not show is a question to the Architect, not a Coder decision.
 
 ### UI-DSG-38 — A screen is the state logic and the layout of what a route opens, and has no text or control of its own
 - **kind:** info
-- **depends:** UI-DSG-17, UI-DSG-39, UI-IFC-1
+- **depends:** UI-DSG-17, UI-DSG-39, UI-IFC-1, UI-STR-5
 
 A screen is what a route opens. It owns the state logic (what to show when) and layout-only markup, built from the allowed containers of its platform layer; this fact names the principle and the platform layers state the lists of allowed containers.
-A screen has no text of its own, not even a plain paragraph, and no heading, paragraph, button, input or icon of its own: every such thing is a palette element, and text reaches it through its text slots.
+A screen is built only from blocks (UI-STR-5). It has no text of its own, not even a plain paragraph, and no heading, paragraph, button, input or icon of its own: every such thing comes from a block, and text reaches it through the text slots of the elements the block is built from.
 The Coder's text of these rules is the topic file `stack/ui/screens.md`, which `stack/ui/index.md` routes to the Coder in a row for the role `coder`, read when implementing a screen. It is a file of its own, not a section of `interface.md` (UI-IFC-1). The Designer reads the rules in `design.md`.
 
 ### UI-DSG-39 — A palette element is screen-agnostic
@@ -144,19 +143,26 @@ The Coder's text of these rules is the topic file `stack/ui/screens.md`, which `
 
 No screen is named in the ID or the spec of a palette element, and the element could stand on another screen. The Coder reads this rule in `stack/ui/screens.md` (UI-DSG-38), the Designer in `design.md`.
 
-### UI-DSG-40 — The screen stylesheets live in the `screenStyles` directory, owned by the Designer, with layout properties and token values only
+### UI-DSG-40 — The stylesheet of a block, a screen or a layout is owned by the Designer and has layout properties and token values only
 - **kind:** req
-- **depends:** UI-LNK-1, UI-DSG-5, UI-DSG-17, UI-DSG-38
+- **depends:** UI-DSG-5, UI-DSG-17, UI-DSG-38, UI-STR-4, UI-STP-10
 
-`screenStyles` is an optional key of `.claude/ui-linkage.json` (UI-LNK-1): a string, a repo-relative directory, default `design/style/screens`. It holds the screen stylesheets, one per screen. A screen stylesheet has layout properties only and token values only; the check of this is enforced per platform by the platform layers.
-The Designer owns this directory: the write boundary of the Designer includes it even when no `styleLayer` entry covers it (UI-DSG-5). A value of the wrong type is a usage error, exit 2 naming the key, like every key of that file.
-Refused the same way (exit 2 naming the key) are an empty string, a value with a backslash, an absolute path, a path that after normalisation leaves the repository (starts with `..`) and a path that is the repository root itself (`.`), because every path would then be a screen stylesheet.
+A block, a screen and a layout have no look of their own (UI-STR-4): the stylesheet of each lies in the `design/` subfolder of its entity folder (UI-STP-10) and has layout properties only and token values only. The check of this is enforced per platform by the platform layers. The stylesheet of a base element paints and is not limited this way.
+The Designer owns these stylesheets: the write boundary of the Designer includes every `design/` subfolder (UI-DSG-5).
 
 ### UI-DSG-41 — A design review checks that no new or renamed element is bound to one screen
 - **kind:** req
 - **depends:** UI-DSG-24, UI-DSG-39
 
 The checklist (UI-DSG-24) has the item: a new or renamed element whose ID or spec names a screen, or whose only purpose is one screen's layout or state, is a failed item.
+
+### UI-DSG-47 — A new or renamed element whose ID or spec names a screen gets one of two outcomes at design review: a block named by meaning, or a base element renamed by its look
+- **kind:** req
+- **depends:** UI-DSG-41, UI-STR-2, UI-STR-4
+
+The element UI-DSG-41 fails is resolved by what it does:
+1. It composes other palette entities: it is a block (UI-STR-4) of its feature or domain, named by its meaning without the screen. `ItemPagePanel` becomes the block `ItemPanel`.
+2. It only paints and composes nothing: it is a base element (UI-STR-2) renamed by its look. `LoginScreenHeader` becomes `Heading` with the variant `large`.
 
 ### UI-DSG-42 — Before adding a palette element the Designer names the closest existing elements and says why none of them fits
 - **kind:** req
@@ -175,9 +181,9 @@ When the Coder adds a new component instead, it records in the description of th
 
 ### UI-DSG-44 — Styling common to the whole application goes in the tokens and the global base stylesheets, and styling shared by several elements goes in a base element
 - **kind:** req
-- **depends:** UI-PAL-10, UI-PAL-11, UI-WEB-73
+- **depends:** UI-PAL-10, UI-PAL-11, UI-WEB-73, UI-STR-15, UI-STR-4
 
-What is common to the whole application belongs in the design tokens and the global base stylesheets (UI-WEB-73). What several elements share is a base element, which the others extend with `extends` (UI-PAL-10) and so inherit its styles (UI-PAL-11); a rule copied into the stylesheets of several elements is not the way.
+What is common to the whole application belongs in the design tokens and the global base stylesheets (UI-WEB-73). What several elements share is a base element, which another base element extends with `extends` (UI-PAL-10, within one level, UI-STR-15) and so inherits its styles (UI-PAL-11), or which several blocks use as a part (UI-STR-4); a rule copied into the stylesheets of several elements is not the way.
 
 ### UI-DSG-18 — The mockup covers a state matrix, is interactive and uses tokens only
 - **kind:** info
@@ -263,7 +269,7 @@ No core file is edited for them, so a project without the layer reads none of th
 - **depends:** VEN-ROLE-17, UI-DSG-6, UI-DSG-9, UI-DSG-23, UI-DSG-40
 
 `stack/ui/index.md` carries one on-demand row for the role `reviewer`, triggered by a merge request of a `kind::design` Task. It routes the Reviewer to the section `review-diff` of the layer's design document, which holds the design checklist stated by the facts that follow; the checklist extends this row and adds no parallel one.
-The checklist keeps the first check of the row: every path the diff touches lies inside the Designer's allowed write set, that is the style layer, the design directory, the palette directory and the screen stylesheet directory (`screenStyles`, UI-DSG-40) of the project configuration. It is the backstop for the shell writes the hook does not judge.
+The checklist keeps the first check of the row: every path the diff touches lies inside the Designer's allowed write set, that is the style layer and the design directory of the project configuration and the `design/` subfolder of every entity folder (UI-DSG-6). It is the backstop for the shell writes the hook does not judge.
 The row and the section are installed with the layer and absent without it. No core file is edited for them.
 
 ### UI-DSG-25 — The checklist checks the state matrix, the operability and the tokens of the mockup
@@ -314,10 +320,16 @@ The Reviewer checks that every new palette element in the diff has the record UI
 
 The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and `.claude/ui-design.json` is read from that same root: a target in another checkout (the main checkout, for a Designer dispatched into a worktree) is outside the boundary and denied.
 
-### UI-DSG-36 — With `stack/ui` selected, `docs-facts check` fails a repo-file asset inside the design, the palette or the screen stylesheet directory
+### UI-DSG-36 — With `stack/ui` selected, `docs-facts check` fails a repo-file asset inside the design directory or the `design/` subfolder of an entity
 - **kind:** req
-- **depends:** UI-DSG-5, UI-DSG-6, UI-DSG-12, UI-DSG-40, UI-LNK-1, VEN-ROLE-14
+- **depends:** UI-DSG-5, UI-DSG-6, UI-DSG-12, UI-STR-8, UI-ENT-2, VEN-ROLE-14
 
 `stack/ui` is selected when the `# layers:` line of `.claude/instructions.yml` lists `stack/ui`; a missing file or line means not selected, and then the rule is off and `check` behaves as before.
-The three directories are `designDir` of `.claude/ui-design.json` (default `design`), `palette` of `.claude/ui-linkage.json` (default `design/palette`) and `screenStyles` of the same file (default `design/style/screens`, UI-DSG-40); an absent file means the default, and a config that UI-DSG-5 refuses makes `check` fail with a message naming the file and the key.
-A repo-file asset of any fact (a URL is not judged) whose path equals one of the three directories or lies below it, compared on `/`-separated paths and case-insensitively, is an error. It names the fact ID, the asset path and the fix: remove that asset from the fact.
+The off-limits places are the design directory, `designDir` of `.claude/ui-design.json` (default `design`), and the `design/` subfolder of every entity folder (UI-STR-8), recognised by the path alone as UI-DSG-6 recognises it (the shapes of UI-ENT-2). An absent file means the default, and a config that UI-DSG-5 refuses makes `check` fail with a message naming the file and the key.
+A repo-file asset of any fact (a URL is not judged) whose path equals one of these places or lies below it, compared on `/`-separated paths and case-insensitively, is an error. It names the fact ID, the asset path and the fix: remove that asset from the fact.
+
+### UI-DSG-46 — The write-boundary hook reads no key of `.claude/ui-linkage.json`, because no directory of the palette or of the screen stylesheets is configured
+- **kind:** req
+- **depends:** UI-DSG-5, UI-DSG-6, UI-STR-8, UI-LNK-1
+
+The allowed set of UI-DSG-6 comes from `.claude/ui-design.json` (UI-DSG-5) and from the `design/` subfolders of the entity folders (UI-STR-8) alone. A `.claude/ui-linkage.json` that is absent, unreadable or invalid, or that still holds the keys `palette` and `screenStyles` of the former layout (UI-LNK-1), changes nothing in the decision of the hook.

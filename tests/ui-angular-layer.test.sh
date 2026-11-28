@@ -129,11 +129,11 @@ for a in $ANCHORS; do
   body="$(section_body "$a")"
   assert_eq "UI-ANG-3 the anchor [$a] sits above its own heading" "1" "$(printf '%s\n' "$body" | sed -n '1,2p' | grep -c '^## ' || true)"
 done
-assert_has "UI-ANG-7 B1 the palette lives only in src/ui/<group>/<element>/" "$(section_body palette)" 'Palette components live only in `src/ui/<group>/<element>/`.'
+assert_has "UI-ANG-7 B1 the palette lives only in src/ui/base/ and src/ui/blocks/" "$(section_body palette)" 'Palette components live only in `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks)'
 assert_has "UI-ANG-7 B1 nothing else lives in src/ui/" "$(section_body palette)" 'Nothing else lives in `src/ui/`, with one exception'
 assert_has "UI-ANG-7 B1 the one exception is the helpers of a group" "$(section_body palette)" 'with one exception: the helpers of a group.'
-assert_has "UI-ANG-7 B1 the helpers live in src/ui/<group>/_support/ and nowhere else" "$(section_body palette)" 'They live in one dedicated subfolder, `src/ui/<group>/_support/`, and nowhere else in `src/ui/`. It holds no palette element.'
-assert_has "UI-ANG-7 B1 the helpers are non-element code of that group alone" "$(section_body palette)" 'are the non-element code of that group alone'
+assert_has "UI-ANG-7 B1 the helpers live in _support/ of a group or a domain and nowhere else" "$(section_body palette)" 'They live in one dedicated subfolder, `_support/`, of the group or domain folder, and nowhere else in `src/ui/`. It holds no palette element.'
+assert_has "UI-ANG-7 B1 the helpers are non-element code of that group alone" "$(section_body palette)" 'are the non-element code of that group or domain alone'
 assert_has "UI-ANG-51 B1 the angular-structure job reports a non-element folder under the rule palette" "$(section_body palette)" 'The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.'
 assert_has "UI-ANG-8 B2 a folder per unit" "$(section_body unit-folder)" 'Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`'
 assert_has "UI-ANG-8 B2 a story file is required for a palette element only" "$(section_body unit-folder)" 'A palette element also has `<name>.stories.ts`, required for a palette element only;'
@@ -145,13 +145,13 @@ assert_has "UI-WEB-15 the ui-web README setup step names the stories of a palett
 assert_has "UI-RN-15 the ui-react-native README setup step names the stories of a palette element" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-react-native/README.md")" 'Write the stories of a palette element in `<stem>.stories.tsx` beside it'
 assert_has "UI-RN-15 the ui-react-native style.md requires stories for a palette element only" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-react-native/style.md")" 'Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.tsx`'
 assert_has "UI-ANG-9 B3 at most 5 files per palette folder" "$(section_body palette-size)" 'At most 5 files per palette folder. More means splitting into subfolders.'
-assert_has "UI-ANG-9 B3 the _support/ subfolder is outside the 5-file count" "$(section_body palette-size)" 'The helper subfolder `src/ui/<group>/_support/` (see `palette`) is outside this count.'
+assert_has "UI-ANG-9 B3 the _support/ subfolder is outside the 5-file count" "$(section_body palette-size)" 'The helper subfolder `_support/` of a group or a domain (see `palette`) is outside this count.'
 assert_has "UI-ANG-9 B3 the angular-structure job reports a folder over the count" "$(section_body palette-size)" 'The `angular-structure` job reports a folder over the count.'
 assert_eq "UI-ANG-9 B3 the text no longer says there is no mechanical check" "0" "$(section_body palette-size | grep -c 'no mechanical check' || true)"
 assert_has "UI-ANG-9 B3 a wish for the rest of the code" "$(section_body palette-size)" 'a wish, not a rule'
-assert_has "UI-ANG-10 B4 a feature and its only entry" "$(section_body feature)" '`src/features/<feature>/{pages,components,routing}/` plus `index.ts`, its only entry from outside.'
-assert_has "UI-ANG-10 B4 a page has its own folder and test" "$(section_body feature)" 'A page also has its own folder with its own test.'
-assert_has "UI-ANG-10 B4 a feature with no pages holds only the folders it needs" "$(section_body feature)" 'A feature holds only the folders it needs: a feature with no pages, such as a service, a pipe or a signal bridge, has no `pages/` and no `routing/`, and `index.ts` stays.'
+assert_has "UI-ANG-10 B4 a feature and its only entry" "$(section_body feature)" '`src/features/<feature>/{screens,blocks,routing}/` plus `index.ts`, its only entry from outside'
+assert_has "UI-ANG-10 B4 a screen and a block have their own folder and test" "$(section_body feature)" 'each have their own folder with their own test'
+assert_has "UI-ANG-10 B4 a feature with no screens holds only the folders it needs" "$(section_body feature)" 'A feature holds only the folders it needs: a feature with no screens, such as a service, a pipe or a signal bridge, has no `screens/` and no `routing/`, and `index.ts` stays.'
 assert_has "UI-ANG-11 B5 a grab-bag shared package stays forbidden" "$(section_body no-shared-feature)" 'A grab-bag package (`shared`, `common`, `utils`, or any feature that mixes unrelated things) stays forbidden.'
 assert_has "UI-ANG-11 B5 a named capability feature is allowed" "$(section_body no-shared-feature)" 'allowed when it is one concrete capability, in its own package named after that capability (`src/features/<capability>/`'
 assert_has "UI-ANG-11 B5 a capability feature is reached only through its index.ts" "$(section_body no-shared-feature)" 'other features reach it only through its `index.ts`.'
@@ -171,8 +171,8 @@ assert_eq "UI-ANG-16 the invariants file holds exactly the ten anchors" "10" "$(
 for a in $INV_ANCHORS; do
   assert_eq "UI-ANG-16 the anchor [$a] sits above its own heading" "1" "$(section_body "$a" | sed -n '1,2p' | grep -c '^## ' || true)"
 done
-assert_has "UI-ANG-18 B10.1 the four layers" "$(section_body layers)" 'Four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette, presentational components only), `features` (the pages and smart components of features), `app` (the shell: routing, layout, i18n, wiring).'
-assert_has "UI-ANG-18 B10.1 imports only go down" "$(section_body layers)" 'Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `core`, `features` nor `app`; `core` imports none of them and no `@angular/*`.'
+assert_has "UI-ANG-18 B10.1 the four layers" "$(section_body layers)" 'Four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette: base elements in `src/ui/base/` and the blocks that need nothing from a feature in `src/ui/blocks/`), `features` (the screens and the blocks of features), `app` (the shell: routing, layouts, i18n, wiring).'
+assert_has "UI-ANG-18 B10.1 imports only go down" "$(section_body layers)" 'Imports only go down: `features` imports `ui` and `core`; `core` imports none of them and no `@angular/*`; `ui` never imports `features` or `app`. Within `ui`, a block (`src/ui/blocks/`) may import `core`, its store signals and commands only, never adapters, HTTP, routes or permission logic (UI-STR-7), and a base element (`src/ui/base/`) imports no `core`.'
 assert_has "UI-ANG-18 B10.1 palette groups import each other without cycles" "$(section_body layers)" 'Palette groups may import each other, without cycles.'
 assert_has "UI-ANG-19 B10.2 features among themselves only through index.ts" "$(section_body feature-entry)" 'Features among themselves go only through `index.ts`, without cycles.'
 assert_has "UI-ANG-19 B10.3 only app wires adapters" "$(section_body adapter-wiring)" 'Only `app` wires adapters: only the shell decides whether the real API or a mock backs a store.'
@@ -185,9 +185,9 @@ assert_has "UI-ANG-22 B10.6 the error is chosen by a machine-readable code" "$(s
 assert_has "UI-ANG-23 B10.7 hiding is not denying" "$(section_body hide-not-deny)" "Data a user must not see is never sent to that user's client; the front never relies on hiding it in the UI."
 assert_has "UI-ANG-24 B10.8 heavy islands" "$(section_body heavy-islands)" 'Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin Angular wrapper, so they do not depend on the framework.'
 assert_has "UI-ANG-25 B10.9 styles and behaviour" "$(section_body styles-and-behaviour)" "Styles are the Designer's, behaviour the Coder's."
-assert_has "UI-ANG-25 B10.9 a feature component carries no styles, a page links its screen stylesheet" "$(section_body styles-and-behaviour)" 'A feature component carries no styles, with one exception: a page'
-assert_has "UI-ANG-25 the page links exactly one stylesheet under screenStyles" "$(section_body styles-and-behaviour)" 'links exactly one stylesheet, its screen stylesheet under the `screenStyles` directory'
-assert_has "UI-ANG-25 the components of a feature are part of its screen" "$(section_body styles-and-behaviour)" 'The components of a feature under `components/` are part of its screen and follow the same template rule as its pages.'
+assert_has "UI-ANG-25 B10.9 a feature component carries no styles, a page links its screen stylesheet" "$(section_body styles-and-behaviour)" 'A feature component carries no styles, with one exception: a screen'
+assert_has "UI-ANG-25 the screen links exactly one stylesheet, its own in design/" "$(section_body styles-and-behaviour)" 'links exactly one stylesheet, its own, in the `design/` subfolder of its folder'
+assert_has "UI-ANG-25 the components of a feature are part of its screen" "$(section_body styles-and-behaviour)" 'The blocks of a feature under `blocks/` follow the same template rule as its screens.'
 for item in '`div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container` and `ng-template`' '`router-outlet`' '(`@if`, `@for`, `@switch`, `@defer`, `@let`)' '`title`, `placeholder`, `alt`, `aria-label` and `label` on a container'; do
   assert_has "UI-ANG-61 UI-ANG-62 the section states $item" "$(section_body styles-and-behaviour)" "$item"
 done
@@ -213,7 +213,7 @@ for r in coder reviewer; do
   assert_eq "UI-ANG-50 the $r has exactly one row naming the job angular-structure" "1" "$(printf '%s\n' "$INDEX" | grep -c "^| $r | structure.md | on-demand: .*angular-structure" || true)"
   ROW3="$(row $r 3)"
   assert_has "UI-ANG-50 the third $r row names the job being red" "$ROW3" "when the CI job \`angular-structure\` is red"
-  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'page-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'screen-template:invariants.md#styles-and-behaviour' 'palette-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
+  for pair in 'unit-folder:structure.md#unit-folder' 'unit-test:structure.md#unit-folder' 'screen-test:structure.md#unit-folder' 'palette-size:structure.md#palette-size' 'palette:structure.md#palette,' 'feature-index:structure.md#feature' 'feature-layout:structure.md#feature' 'description:structure.md#description' 'feature-styles:invariants.md#styles-and-behaviour' 'screen-template:invariants.md#styles-and-behaviour' 'palette-styles:invariants.md#styles-and-behaviour' 'disable-ban:invariants.md#linter'; do
     assert_has "UI-ANG-50 the third $r row maps the rule ${pair%%:*}" "$ROW3" "\`${pair%%:*}\`"
     assert_has "UI-ANG-50 the third $r row names ${pair#*:}" "$ROW3" "${pair#*:}"
   done

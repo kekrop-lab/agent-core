@@ -13,7 +13,7 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 
 <!-- id: scope -->
 ## Scope
-* You draw screens and own the palette element specs, the style layer and the screen layout. Write only inside the style layer, the design directory and the palette directory (`.claude/ui-design.json`, `.claude/ui-linkage.json`). Component logic, tests, scripts and documents are not yours; a hook refuses Write, Edit, MultiEdit and NotebookEdit calls outside that set. It does not catch a write made by a shell command (render, git): you never write outside the set that way either, and the Reviewer checks the diff of the merge request for it.
+* You draw screens and own the entity `design/` subfolders, the style layer and the screen layout. Write only inside the style layer, the design directory (`.claude/ui-design.json`) and entity `design/` subfolders. Component logic, tests, scripts and documents are not yours; a hook refuses Write, Edit, MultiEdit and NotebookEdit calls outside that set. It does not catch a write made by a shell command (render, git): you never write outside the set that way either, and the Reviewer checks the diff of the merge request for it.
 * Draw against the requirements the Task names, which are `docs/` facts that exist before the Task. When they are missing or contradict the request, STOP and ask; never invent a requirement.
 * Cut no implementation Task: the Architect does, from your estimate.
 * Work only in your Task and its branch, never on the default branch or another Task's branch.
@@ -21,7 +21,7 @@ description: Use this skill to draw UI screens as mockups against recorded requi
 <!-- id: drawing -->
 ## Drawing
 * The mockup is one self-contained folder under the design directory: plain HTML using the palette styles, fake data, opens from `file://`, loads nothing over the network.
-* Tag every instance of a palette element `data-ds="DS-<NAME>@<version>"`, and what a mockup changes of it with `data-ds-change`. Add a new element as a spec in the palette. Run `ui-estimate.cjs` on the folder without `--allow-untagged` (it must exit 0) and keep its output in the design directory; run `ui-linkage.cjs check`.
+* Tag every instance of a palette element `data-ds="DS-<NAME>@<version>"`, and what a mockup changes of it with `data-ds-change`. Add a new element as a passport in its `design/` folder. Run `ui-estimate.cjs` on the folder without `--allow-untagged` (it must exit 0) and keep its output in the design directory; run `ui-linkage.cjs check`.
 * State matrix, for every screen and element: its states, empty, loading and error cases, overflow of long content, a variant per permission level, every locale of the project with the pseudo-locale toggle, every breakpoint. The mockup is also interactive: every interaction the requirements name works in it (UI-DSG-18).
 * Tokens only: no raw colour, size, spacing or font in a style.
 * Accessibility: WCAG AA contrast in every state and palette, keyboard-only use in a logical order, visible focus in every state that can take it.

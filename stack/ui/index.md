@@ -4,6 +4,7 @@
 | role | file | when |
 |---|---|---|
 | coder | palette.md | on-demand: when creating or changing a UI component, or when `ui-linkage-check` is red; palette.md#declaration for the `implements` comment, palette.md#check for the findings |
+| coder | palette.md | on-demand: when `ui-structure-check` is red; palette.md#structure for the model, `ui-structure.cjs check` prints each finding as `<entity path>: [ui-structure/<rule>] <message>` |
 | coder | locale.md | on-demand: when `ui-locale-check` is red, or when adding a locale file or a translated string; locale.md#config for the keys, locale.md#findings for the lines |
 | coder | interface.md | on-demand: when implementing a screen or the interaction behaviour of a component; interface.md#a1-stability is binding, A2 to A8 are orientation |
 | coder | screens.md | on-demand: when implementing a screen; screens.md#screens for what a screen holds and what it never holds |

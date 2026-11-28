@@ -245,7 +245,7 @@ check('UI-DSG-24 it is on-demand and triggered by the merge request of a kind::d
 const designDoc = read(LAYER, 'design.md');
 const para = designDoc.split('<!-- id: review-diff -->')[1] || '';
 check('UI-DSG-24 the paragraph states every diff path lies inside the allowed write set', /every path the merge request touches lies inside the Designer's allowed write set/.test(para), para);
-check('UI-DSG-24 it names the style layer, the design directory, the palette directory and the screen stylesheet directory', ['style layer', 'design directory', 'palette directory', 'screen stylesheet directory'].every((w) => para.includes(w)), para);
+check('UI-DSG-24 it names the style layer, the design directory and the design/ subfolder of every entity folder', ['style layer', 'design directory', '`design/` subfolder of every entity folder'].every((w) => para.includes(w)), para);
 check('UI-DSG-24 it names the shell writes the hook does not judge', /shell command/.test(para), para);
 // The row lives in the layer's index only: no other layer's index carries it.
 const otherIndexes = fs.readdirSync(path.join(repoRoot, 'stack')).filter((d) => d !== 'ui' && fs.existsSync(path.join(repoRoot, 'stack', d, 'index.md')));

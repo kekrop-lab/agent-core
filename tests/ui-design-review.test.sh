@@ -29,6 +29,7 @@
 #   UI-DSG-43 — before adding a palette component the Coder checks for an existing one; a derived element's component may inherit its base's
 #   UI-DSG-44 — common styling goes in the tokens and global base stylesheets, shared styling in a base element
 #   UI-DSG-45 — the checklist checks that every new element names the closest existing elements and the reason none fits
+#   UI-DSG-47 — the screen-named finding of the checklist stays a failed item and points to the two outcomes that resolve it
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -101,7 +102,7 @@ const items = section.split('\n').filter((l) => /^\d+\. /.test(l));
 const first = items[0] || '';
 check('UI-DSG-24 the write-set item is the first item', /^1\. \*\*Write set\.\*\*/.test(first), first);
 check('UI-DSG-24 it keeps the diff-inside-the-allowed-write-set check', /every path the merge request touches lies inside the Designer's allowed write set/.test(first), first);
-check('UI-DSG-24 it names the style layer, the design directory, the palette directory and the screen stylesheet directory', ['style layer', 'design directory', 'palette directory', 'screen stylesheet directory'].every((w) => first.includes(w)), first);
+check('UI-DSG-24 it names the style layer, the design directory and the design/ subfolder of every entity folder', ['style layer', 'design directory', '`design/` subfolder of every entity folder'].every((w) => first.includes(w)), first);
 check('UI-DSG-24 it names the shell writes the hook does not judge', /shell command/.test(first), first);
 const need = [
   ['UI-DSG-25', 'state matrix: states', /state matrix/i, /empty, loading and error/],
@@ -120,6 +121,7 @@ const need = [
   ['UI-DSG-27', 'baselines only in the design Task, from the CI artifact', /baseline/i, /design Task/, /job artifact/, /Designer's machine/],
   ['UI-DSG-28', 'a failed item is an ordinary inline finding', /failed item is an ordinary inline finding/],
   ['UI-DSG-41', 'no new or renamed element bound to one screen', /Screen-agnostic elements/, /ID or spec names a screen/, /only purpose is one screen's layout or state, is a failed item/],
+  ['UI-DSG-47', 'the screen-named finding stays failed and is resolved by the two outcomes', /is a failed item \(`screens\.md#screens`\); the finding is resolved by one of the two outcomes of UI-DSG-47\./],
 ];
 for (const [id, label, ...res] of need) {
   check(`${id} the checklist covers ${label}`, res.every((re) => re.test(section)), res.filter((re) => !re.test(section)).map(String));
@@ -191,4 +193,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-design-review.test.sh"
   exit 1
 fi
-echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29, UI-DSG-41, UI-DSG-42, UI-DSG-43, UI-DSG-44, UI-DSG-45)"
+echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29, UI-DSG-41, UI-DSG-42, UI-DSG-43, UI-DSG-44, UI-DSG-45, UI-DSG-47)"

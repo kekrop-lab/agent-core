@@ -45,40 +45,42 @@ function change(root, rel, text) {
 }
 {
   const root = repoProject();
-  change(root, 'design/style/lone.styles.ts', 'export const x = { color: 1 };\n');
+  change(root, 'src/ui/base/controls/lone/design/lone.styles.ts', 'export const x = { color: 1 };\n');
   eq('UI-RN-21 a changed *.styles.ts file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
   // UI-WEB-100: a derived element is selected by a change to any of its resolved styles, but by a change to its own
   // samples only; the base's sample is never a file of the derived element.
   const root = fx.project({ layer: false });
-  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
-  put(root, 'design/style/derived.styles.ts', 'export const x = { color: 1 };\n');
-  put(root, 'design/samples/derived-default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
-  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
-    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
-    states: [{ name: 'default', sample: 'design/samples/derived-default.sample.tsx' }], events: [], textSlots: [], styles: ['design/style/derived.styles.ts'],
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  put(root, 'src/ui/base/controls/derived/design/derived.styles.ts', 'export const x = { color: 1 };\n');
+  put(root, 'src/ui/base/controls/derived/design/samples/default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
+  put(root, 'src/ui/base/controls/derived/design/derived.json', JSON.stringify({
+    level: 'base', id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'src/ui/base/controls/derived/design/samples/default.sample.tsx' }], events: [], textSlots: [], styles: ['src/ui/base/controls/derived/design/derived.styles.ts'],
   }));
   fx.git(root, 'init', '-q', '-b', 'main');
   fx.commitAll(root, 'base');
   fx.git(root, 'checkout', '-q', '-b', 'feature');
-  change(root, 'design/style/btn.styles.ts', 'export const x = { color: 1 };\n');
+  change(root, 'src/ui/base/controls/btn/design/btn.styles.ts', 'export const x = { color: 1 };\n');
   eq('UI-WEB-100 UI-RN-21 a changed style of the base selects the derived element too', 'DS-BTN\nDS-CARD\nDS-DERIVED', out(shots(root, ['select', '--target', 'main'])));
   const sampleRoot = fx.project({ layer: false });
-  put(sampleRoot, 'design/style/derived.styles.ts', 'export const x = { color: 1 };\n');
-  put(sampleRoot, 'design/samples/derived-default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
-  put(sampleRoot, 'design/palette/DS-DERIVED.json', fs.readFileSync(path.join(root, 'design/palette/DS-DERIVED.json'), 'utf8'));
+  put(sampleRoot, 'src/ui/base/controls/derived/design/derived.styles.ts', 'export const x = { color: 1 };\n');
+  put(sampleRoot, 'src/ui/base/controls/derived/design/samples/default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
+  put(sampleRoot, 'src/ui/base/controls/derived/design/derived.json', fs.readFileSync(path.join(root, 'src/ui/base/controls/derived/design/derived.json'), 'utf8'));
   fx.git(sampleRoot, 'init', '-q', '-b', 'main');
   fx.commitAll(sampleRoot, 'base');
   fx.git(sampleRoot, 'checkout', '-q', '-b', 'feature');
-  change(sampleRoot, 'design/samples/btn-hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="9,9,9" />;\n');
-  eq('UI-WEB-100 UI-RN-21 a changed sample of the base does not select the derived element', 'DS-BTN', out(shots(sampleRoot, ['select', '--target', 'main'])));
-  change(sampleRoot, 'design/samples/derived-default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n'.replace('7,7,7', '8,8,8'));
-  eq('UI-WEB-100 UI-RN-21 a changed own sample selects the derived element', 'DS-BTN\nDS-DERIVED', out(shots(sampleRoot, ['select', '--target', 'main'])));
+  change(sampleRoot, 'src/ui/base/controls/btn/design/samples/hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="9,9,9" />;\n');
+  // UI-AFF-14: a changed file in the design subfolder of the base also seeds the base's components, so DS-CARD, which
+  // composes them, is selected; the derived element is still not selected by it (UI-PAL-12).
+  eq('UI-WEB-100 UI-RN-21 a changed sample of the base does not select the derived element', 'DS-BTN\nDS-CARD', out(shots(sampleRoot, ['select', '--target', 'main'])));
+  change(sampleRoot, 'src/ui/base/controls/derived/design/samples/default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n'.replace('7,7,7', '8,8,8'));
+  eq('UI-WEB-100 UI-RN-21 a changed own sample selects the derived element', 'DS-BTN\nDS-CARD\nDS-DERIVED', out(shots(sampleRoot, ['select', '--target', 'main'])));
 }
 {
   const root = repoProject();
-  change(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View testID="DS-LONE@1" data-fake="9,9,9" />;\n');
+  change(root, 'src/ui/base/controls/lone/design/samples/default.sample.tsx', 'export default () => <View testID="DS-LONE@1" data-fake="9,9,9" />;\n');
   eq('UI-RN-21 a changed *.sample.tsx file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
@@ -87,36 +89,52 @@ function change(root, rel, text) {
   eq('UI-RN-21 a changed React Native config selects every element', ALL, out(shots(root, ['select', '--target', 'main'])));
 }
 {
+  // UI-SCB-3: a file added, edited or deleted anywhere in the design/ subfolder of a base element or a block selects that
+  // element; one in a screen or a layout selects none; one in no entity folder selects nothing by this rule.
+  const LONE = 'src/ui/base/controls/lone/design';
+  const SCREEN = 'src/features/shop/screens/home/design';
   const withBaselines = () => {
     const root = fx.project({ layer: false });
-    put(root, 'design/screenshots/DS-LONE/default.png', 'old');
+    put(root, `${LONE}/baselines/default.png`, 'old');
+    put(root, `${SCREEN}/baselines/default.png`, 'old');
     fx.git(root, 'init', '-q', '-b', 'main');
     fx.commitAll(root, 'base');
     fx.git(root, 'checkout', '-q', '-b', 'feature');
     return root;
   };
   const edited = withBaselines();
-  change(edited, 'design/screenshots/DS-LONE/default.png', 'new');
-  eq('UI-RN-21 an edited baseline selects its element though nothing else changed', 'DS-LONE', out(shots(edited, ['select', '--target', 'main'])));
+  change(edited, `${LONE}/baselines/default.png`, 'new');
+  eq('UI-SCB-3 UI-RN-21 an edited baseline selects its element though nothing else changed', 'DS-LONE', out(shots(edited, ['select', '--target', 'main'])));
   const added = withBaselines();
-  change(added, 'design/screenshots/DS-BTN/hover.png', 'x');
-  eq('UI-RN-21 an added baseline selects its element', 'DS-BTN', out(shots(added, ['select', '--target', 'main'])));
+  change(added, `${LONE}/baselines/hover.png`, 'x');
+  eq('UI-SCB-3 UI-RN-21 an added baseline selects its element', 'DS-LONE', out(shots(added, ['select', '--target', 'main'])));
   const deleted = withBaselines();
-  fs.rmSync(path.join(deleted, 'design/screenshots/DS-LONE/default.png'));
+  fs.rmSync(path.join(deleted, `${LONE}/baselines/default.png`));
   fx.commitAll(deleted, 'delete');
-  eq('UI-RN-21 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
-  // Only `<baselines>/<ID>/<state>.png` counts (the shared rule of ui-screenshots-core.cjs): a file one level deeper
-  // names an element but is not a baseline, so changing it selects nothing.
-  const deeper = withBaselines();
-  change(deeper, 'design/screenshots/archive/DS-LONE/default.png', 'x');
-  eq('UI-RN-21 a file deeper than <ID>/<state>.png under the baselines directory selects nothing', SKIPPED, out(shots(deeper, ['select', '--target', 'main'])));
-  const deeperStill = withBaselines();
-  change(deeperStill, 'design/screenshots/DS-LONE/hover.png/frame.png', 'x');
-  eq('UI-RN-21 a path of three segments below the baselines directory ending in .png selects nothing', SKIPPED, out(shots(deeperStill, ['select', '--target', 'main'])));
+  eq('UI-SCB-3 UI-RN-21 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
+  // Whatever the file is and however deep it lies in the design subfolder, the element is selected.
+  for (const rel of [`${LONE}/notes.txt`, `${LONE}/samples/notes.md`, `${LONE}/baselines/archive/old.png`]) {
+    const any = withBaselines();
+    change(any, rel, 'x');
+    eq(`UI-SCB-3 a changed file ${rel.slice(LONE.length + 1)} in the design subfolder selects the element`, 'DS-LONE', out(shots(any, ['select', '--target', 'main'])));
+  }
+  // A baseline of a base element that a component composes still selects the element itself.
+  const composed = withBaselines();
+  change(composed, 'src/ui/base/controls/btn/design/baselines/hover.png', 'x');
+  check('UI-SCB-3 a baseline of DS-BTN selects DS-BTN', out(shots(composed, ['select', '--target', 'main'])).split('\n').includes('DS-BTN'), out(shots(composed, ['select', '--target', 'main'])));
+  const screen = withBaselines();
+  change(screen, `${SCREEN}/baselines/default.png`, 'new');
+  eq('UI-SCB-3 UI-AFF-27 a changed baseline in the design subfolder of a screen selects no element', SKIPPED, out(shots(screen, ['select', '--target', 'main'])));
+  change(screen, `${SCREEN}/home.styles.ts`, 'export const root = { flex: 2 };\n');
+  eq('UI-SCB-3 UI-AFF-27 a changed stylesheet of a screen selects no element either', SKIPPED, out(shots(screen, ['select', '--target', 'main'])));
+  const old = withBaselines();
+  change(old, 'design/screenshots/DS-LONE/default.png', 'x');
+  eq('UI-SCB-3 a file of the old baselines directory selects nothing: the layout is not read (UI-SCB-1)', SKIPPED, out(shots(old, ['select', '--target', 'main'])));
   const moved = withBaselines();
   put(moved, '.claude/ui-react-native.json', { baselines: 'shots' });
   fx.commitAll(moved, 'config');
-  eq('UI-RN-21 the baselines directory of the config decides which files count (the config change itself is a full run)', ALL, out(shots(moved, ['select', '--target', 'main'])));
+  const refused = shots(moved, ['select', '--target', 'main']);
+  eq('UI-RN-66 the key baselines of the old layout is a usage error of select', 2, refused.status);
 }
 for (const [label, rel, text] of [
   ['a token change', 'design/tokens/t.json', '{"a":{"$value":"2","$type":"number"}}'],
@@ -201,18 +219,18 @@ function listing(dir) {
   return files.sort().join(' ');
 }
 const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].subarray(0, 3)).join(',');
-const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'design/screenshots');
+const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'));
 
 {
   const root = compareProject();
   const first = compare(root, [], { UI_WEB_FAKE_LOG: path.join(root, 'fake.log') });
   eq('UI-RN-20 no baseline: every state is a MISSING-BASELINE line, in byte order', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default', out(first));
   eq('UI-RN-20 findings exit 1', 1, first.status);
-  eq('UI-RN-18 the proposed baselines are written to --out as <ID>/<state>.png', 'DS-BTN/default.png DS-BTN/hover.png DS-CARD/default.png DS-LONE/default.png stories/src/btn/btn.tsx/DS-BTN/default.png stories/src/btn/btn.tsx/DS-BTN/hover.png stories/src/card/card.tsx/DS-CARD/default.png', listing(path.join(root, 'result')));
+  eq('UI-RN-18 UI-SCB-2 the proposed baselines are written to --out as <ID>/<state>.png (a screen has none)', 'DS-BTN/default.png DS-BTN/hover.png DS-CARD/default.png DS-LONE/default.png stories/src/btn/btn.tsx/DS-BTN/default.png stories/src/btn/btn.tsx/DS-BTN/hover.png stories/src/card/card.tsx/DS-CARD/default.png', listing(path.join(root, 'result')));
   eq('UI-RN-18 a proposed baseline is the rendering of its sample', '255,0,0', pixel(path.join(root, 'result/DS-BTN/default.png')));
-  eq('UI-RN-18 the baselines directory is untouched by the run', '', listing(path.join(root, 'design/screenshots')));
+  eq('UI-RN-18 UI-SCB-2 no design/baselines folder of an entity is written by the run', '', listing(path.join(root, 'src')).split(' ').filter((f) => f.includes('/design/baselines/')).join(' '));
   check('UI-RN-19 the renderer got the viewport of the React Native config', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').startsWith('viewport 640x480\n'), fs.readFileSync(path.join(root, 'fake.log'), 'utf8'));
-  check('UI-RN-19 the sample is found by its testID: the renderer was asked for each sample file', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').includes('sample btn-default.sample.tsx DS-BTN'));
+  check('UI-RN-19 the sample is found by its testID: the renderer was asked for each sample file', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').includes('sample default.sample.tsx DS-BTN'));
 
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
@@ -224,11 +242,11 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   // UI-WEB-99: a derived element is enumerated through its resolved states, each rendered from its OWN sample; an
   // inherited state it gives no sample for is a MISSING-SAMPLE finding from the React Native compare too.
   const root = compareProject();
-  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
-  put(root, 'design/samples/derived-default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
-  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
-    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
-    states: [{ name: 'default', sample: 'design/samples/derived-default.sample.tsx' }], events: [], textSlots: [], styles: btn.styles,
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  put(root, 'src/ui/base/controls/derived/design/samples/default.sample.tsx', 'export default () => <View testID="DS-DERIVED" data-fake="7,7,7" />;\n');
+  put(root, 'src/ui/base/controls/derived/design/derived.json', JSON.stringify({
+    level: 'base', id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'src/ui/base/controls/derived/design/samples/default.sample.tsx' }], events: [], textSlots: [], styles: btn.styles,
   }));
   const elements = path.join(root, 'derived.txt');
   fs.writeFileSync(elements, 'DS-DERIVED\n');
@@ -243,10 +261,10 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   compare(root);
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/samples/btn-hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="201,0,0" />;\n');
+  put(root, 'src/ui/base/controls/btn/design/samples/hover.sample.tsx', 'export default () => <View testID="DS-BTN@1" data-fake="201,0,0" />;\n');
   eq('UI-RN-20 a sample that differs from its baseline is STALE-BASELINE', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(compare(root)));
   eq('UI-RN-18 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
-  eq('UI-RN-18 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'design/screenshots/DS-BTN/hover.png')));
+  eq('UI-RN-18 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'src/ui/base/controls/btn/design/baselines/hover.png')));
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
   eq('UI-RN-20 the component that no longer equals the new baseline is a MISMATCH', 'MISMATCH src/btn/btn.tsx DS-BTN hover', out(compare(root)));
@@ -263,27 +281,49 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   fx.storybook(root, { 'btn--hover': null, 'card--default': { color: null } });
   eq('UI-RN-19 a story page without the tagged element is NO-ROOT naming the story file, sorted with the missing story', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover\nNO-ROOT src/card/card.stories.tsx DS-CARD default', out(compare(root)));
   fx.storybook(root, {});
-  put(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View data-fake="1,1,1" />;\n');
-  eq('UI-RN-19 a sample page without the tagged element is NO-ROOT naming the sample file', 'NO-ROOT design/samples/lone-default.sample.tsx DS-LONE default', out(compare(root)));
-  put(root, 'design/samples/lone-default.sample.tsx', 'export default () => <View testID="DS-LONER" data-fake="1,1,1" />;\n');
-  eq('UI-RN-19 an ID that only starts with the element ID is another element', 'NO-ROOT design/samples/lone-default.sample.tsx DS-LONE default', out(compare(root)));
+  put(root, 'src/ui/base/controls/lone/design/samples/default.sample.tsx', 'export default () => <View data-fake="1,1,1" />;\n');
+  eq('UI-RN-19 a sample page without the tagged element is NO-ROOT naming the sample file', 'NO-ROOT src/ui/base/controls/lone/design/samples/default.sample.tsx DS-LONE default', out(compare(root)));
+  put(root, 'src/ui/base/controls/lone/design/samples/default.sample.tsx', 'export default () => <View testID="DS-LONER" data-fake="1,1,1" />;\n');
+  eq('UI-RN-19 an ID that only starts with the element ID is another element', 'NO-ROOT src/ui/base/controls/lone/design/samples/default.sample.tsx DS-LONE default', out(compare(root)));
 }
 
-// UI-RN-18: no option writes into the baselines directory, and --out inside it is refused
+// UI-SCB-2, UI-RN-67: no option writes a baseline, and --out inside the design/baselines folder of any entity is refused
 {
   const root = compareProject();
-  for (const dir of ['design/screenshots', 'design/screenshots/DS-BTN']) {
+  const BTN = 'src/ui/base/controls/btn/design/baselines';
+  const SCREEN = 'src/features/shop/screens/home/design/baselines';
+  const written = () => listing(path.join(root, 'src')).split(' ').filter((f) => f.includes('/design/baselines/')).join(' ');
+  for (const dir of [BTN, `${BTN}/default.png`, `${BTN}/new`, SCREEN, 'src/ui/base/controls/lone/design/baselines/deep/er']) {
     const r = shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, dir), '--renderer', FAKE]);
-    eq(`UI-RN-18 --out inside the baselines directory (${dir}) exits 2`, 2, r.status);
-    check(`UI-RN-18 the refusal names the baselines directory (${dir})`, r.stderr.includes('inside the baselines directory'), r.stderr);
+    eq(`UI-SCB-2 UI-RN-67 --out inside the baselines folder of an entity (${dir}) exits 2`, 2, r.status);
+    check(`UI-SCB-2 the refusal is one message that names the folder (${dir})`, r.stderr.trim().split('\n').length === 1 && /inside the baselines folder src\/[a-z/-]+\/design\/baselines of an entity/.test(r.stderr), r.stderr);
   }
-  eq('UI-RN-18 the refused run wrote nothing', '', listing(path.join(root, 'design/screenshots')));
+  eq('UI-SCB-2 the refused runs wrote nothing', '', written());
+  // The refusal is by the baselines folder of an entity: a sibling of it, the design subfolder itself and a folder named
+  // baselines elsewhere run (MISSING-BASELINE findings, exit 1).
+  for (const dir of ['src/ui/base/controls/btn/design/out', 'src/ui/base/controls/btn/design', 'build/baselines', 'design/baselines']) {
+    eq(`UI-SCB-2 an --out that is no baselines folder of an entity (${dir}) is allowed`, 1, shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, dir), '--renderer', FAKE]).status);
+  }
   const moved = compareProject();
   put(moved, '.claude/ui-react-native.json', { baselines: 'shots', viewport: '640x480' });
-  eq('UI-RN-18 the baselines directory comes from the React Native config', 2, shots(moved, ['compare', '--elements', allElements(moved), '--out', path.join(moved, 'shots'), '--renderer', FAKE]).status);
+  eq('UI-RN-66 the key baselines of the old layout is a usage error of compare', 2, shots(moved, ['compare', '--elements', allElements(moved), '--out', path.join(moved, 'shots'), '--renderer', FAKE]).status);
   const script = fs.readFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-screenshots-core.cjs'), 'utf8');
-  check('UI-RN-18 the engine has no option that names a baseline to write', !/--baseline|--update|--accept|--approve/.test(script));
+  check('UI-SCB-2 the engine has no option that names a baseline to write', !/--baseline|--update|--accept|--approve/.test(script));
   eq('UI-RN-18 compare without --out is a usage error', 2, shots(root, ['compare', '--elements', allElements(root)]).status);
+}
+
+// UI-SCB-1: the baseline of a state is design/baselines/<state>.png of the entity folder, and no other place is read
+{
+  const root = compareProject();
+  put(root, 'design/screenshots/DS-BTN/default.png', 'x');
+  put(root, 'src/ui/base/controls/btn/design/baselines/hover.png', 'not-a-png');
+  put(root, 'src/ui/base/controls/btn/design/baselines/other-name.png', 'a file that is no state of the passport is judged by nothing');
+  eq('UI-SCB-1 a baseline is read from the design/baselines folder of the entity only: the old directory gives none, a baseline that is no PNG is a stale one, a file of no state is not an error',
+    'MISMATCH src/btn/btn.tsx DS-BTN hover\nMISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default\nSTALE-BASELINE DS-BTN hover', out(compare(root)));
+  const lonePng = fs.readFileSync(path.join(root, 'result/DS-LONE/default.png'));
+  put(root, 'src/ui/base/controls/lone/design/baselines/default.png', lonePng);
+  check('UI-SCB-1 the baseline of an element is found in the folder of its own entity: DS-LONE has one now, DS-CARD still has none',
+    !out(compare(root)).includes('MISSING-BASELINE DS-LONE') && out(compare(root)).includes('MISSING-BASELINE DS-CARD default'), out(compare(root)));
 }
 
 // UI-RN-34: --renderer is the only seam, and no environment variable selects a renderer
@@ -307,20 +347,20 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   eq('UI-RN-19 the samples command succeeds', 0, r.status);
   eq('UI-RN-19 it reports the number of samples', 'ui-rn-samples: wrote .ui-rn-samples/samples.stories.tsx (4 samples)', r.stdout.trim());
   const text = fs.readFileSync(path.join(root, '.ui-rn-samples/samples.stories.tsx'), 'utf8');
-  check('UI-RN-16 each sample is imported by a path relative to the generated directory and rendered without props', text.includes('import Sample0 from "../design/samples/btn-default.sample";') && text.includes('render: () => <Sample0 />'));
-  check('UI-RN-19 each story is named after the sample\'s repository path, which the renderer looks up', text.includes('name: "design/samples/btn-default.sample.tsx"') && text.includes('name: "design/samples/lone-default.sample.tsx"'));
+  check('UI-RN-16 each sample is imported by a path relative to the generated directory and rendered without props', text.includes('import Sample0 from "../src/ui/base/controls/btn/design/samples/default.sample";') && text.includes('render: () => <Sample0 />'));
+  check('UI-RN-19 each story is named after the sample\'s repository path, which the renderer looks up', text.includes('name: "src/ui/base/controls/btn/design/samples/default.sample.tsx"') && text.includes('name: "src/ui/base/controls/lone/design/samples/default.sample.tsx"'));
   eq('UI-RN-19 the output is the same every run', text, (() => { run(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-samples.cjs'), ['--root', root]); return fs.readFileSync(path.join(root, '.ui-rn-samples/samples.stories.tsx'), 'utf8'); })());
-  put(root, 'design/palette/DS-BAD.json', '{ nope');
+  put(root, 'src/ui/base/controls/bad/design/bad.json', '{ nope');
   eq('UI-RN-19 a malformed palette is not turned into stories', 2, run(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-samples.cjs'), ['--root', root]).status);
 }
 {
   const { sampleStoryId } = require(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-renderer.cjs'));
   const root = tmp('ui-rn-index');
   put(root, 'sb/index.json', { v: 5, entries: {
-    'ui-rn-samples--sample0': { type: 'story', id: 'ui-rn-samples--sample0', name: 'design/samples/btn-default.sample.tsx', importPath: './.ui-rn-samples/samples.stories.tsx' },
-    'other--x': { type: 'story', id: 'other--x', name: 'design/samples/btn-default.sample.tsx', importPath: './src/x.stories.tsx' },
+    'ui-rn-samples--sample0': { type: 'story', id: 'ui-rn-samples--sample0', name: 'src/ui/base/controls/btn/design/samples/default.sample.tsx', importPath: './.ui-rn-samples/samples.stories.tsx' },
+    'other--x': { type: 'story', id: 'other--x', name: 'src/ui/base/controls/btn/design/samples/default.sample.tsx', importPath: './src/x.stories.tsx' },
   } });
-  eq('UI-RN-19 the renderer finds a sample story by name inside the generated file only', 'ui-rn-samples--sample0', sampleStoryId(path.join(root, 'sb'), 'design/samples/btn-default.sample.tsx'));
+  eq('UI-RN-19 the renderer finds a sample story by name inside the generated file only', 'ui-rn-samples--sample0', sampleStoryId(path.join(root, 'sb'), 'src/ui/base/controls/btn/design/samples/default.sample.tsx'));
   eq('UI-RN-19 a sample with no generated story is not found', null, sampleStoryId(path.join(root, 'sb'), 'design/samples/none.sample.tsx'));
 }
 
@@ -334,7 +374,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
     fs.writeFileSync(path.join(root, 'lone.txt'), 'DS-LONE\n');
     return shots(root, ['compare', '--elements', path.join(root, 'lone.txt'), '--out', path.join(root, 'result'), '--renderer', SPOT]);
   };
-  const sample = (root, attrs) => put(root, 'design/samples/lone-default.sample.tsx', `export default () => <View testID="DS-LONE@1" ${attrs} />;\n`);
+  const sample = (root, attrs) => put(root, 'src/ui/base/controls/lone/design/samples/default.sample.tsx', `export default () => <View testID="DS-LONE@1" ${attrs} />;\n`);
   const adopted = (config) => {
     const root = compareProject();
     sample(root, 'data-fake="10,20,30"');
@@ -377,7 +417,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   // UI-RN-19, UI-RN-20: the story image is compared under the same tolerance (MISMATCH has no delta suffix)
   const SPOT = path.join(__dirname, 'spot-renderer.cjs');
   const look = (root, storyHover) => {
-    for (const s of ['default', 'hover']) put(root, `design/samples/btn-${s}.sample.tsx`, `export default () => <View testID="DS-BTN@1" data-fake="10,20,30" />;\n`);
+    for (const s of ['default', 'hover']) put(root, `src/ui/base/controls/btn/design/samples/${s}.sample.tsx`, `export default () => <View testID="DS-BTN@1" data-fake="10,20,30" />;\n`);
     put(root, 'storybook-static/btn--default.story.json', { ds: 'DS-BTN', state: 'default', color: '10,20,30' });
     put(root, 'storybook-static/btn--other.story.json', { ds: null, state: null, color: '10,20,30' });
     put(root, 'storybook-static/btn--hover.story.json', Object.assign({ ds: 'DS-BTN', state: 'hover', color: '10,20,30' }, storyHover));
@@ -412,7 +452,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   compare(root);
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 4 }));
+  put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 4 }));
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
   fx.storybook(root, { 'btn--default': { color: '9,9,9' } });
   const mr = compare(root);
@@ -437,7 +477,7 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'), 'desi
   compare(root);
   adoptBaselines(root);
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+  put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 2 }));
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
   const mr = compare(root);
   const mrLines = out(mr).split('\n');

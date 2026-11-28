@@ -17,7 +17,10 @@
 // 2 usage error. Under-selection is the one failure that must never happen, so every doubt resolves
 // to a wider selection.
 //
-// A changed path under the `screenStyles` directory of .claude/ui-linkage.json is a screen stylesheet (UI-AFF-27).
+// A changed path inside the `design/` subfolder of an entity (found by ui-entities.cjs, UI-ENT-1) is seeded by
+// its level: a base element or a block seeds the components declaring it, a screen or a layout seeds none
+// (UI-AFF-14, UI-AFF-27). Every run but --full reads the entities, so a directory of the old layout is a usage
+// error (UI-ENT-6, UI-AFF-7).
 //
 // Project config (all keys optional arrays of repo-root-relative paths), `.claude/ui-affected.json`:
 //   globalBase  a change forces a full run      tokens  a change forces a full run
@@ -29,6 +32,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const linkage = require('./ui-linkage.cjs');
+const entities = require('./ui-entities.cjs');
 
 const { UsageError, cmp, normalizeRel } = linkage;
 const CONFIG_REL = '.claude/ui-affected.json';
@@ -185,27 +189,31 @@ function componentsWithDerived(map, id) {
   return out;
 }
 
-// UI-AFF-27: a screen stylesheet directory under (or equal to) a global base entry would read every screen
-// stylesheet as global base, so the pair is a config error naming both.
-// The pair is judged only when the key is set or the default directory exists, so a project that never
-// uses screens keeps a broad globalBase entry such as "design" working.
-function checkScreenStyles(root, cfg, lcfg) {
-  if (!lcfg.screenStylesSet && !fs.existsSync(path.join(root, ...lcfg.screenStyles.split('/')))) return;
-  const hit = matchEntry(cfg.globalBase, lcfg.screenStyles);
-  if (hit !== null) {
-    throw new UsageError(`config: "screenStyles" (${JSON.stringify(lcfg.screenStyles)}) of .claude/ui-linkage.json lies under the "globalBase" entry ${JSON.stringify(hit)} of ${CONFIG_REL}; a screen stylesheet must never be read as global base`);
+// The `design/` subfolder of every entity that has one: {dir, level, id}. A screen or a layout is found by its
+// passport too, so a problem of another entity never hides it (UI-ENT-3).
+function designDirs(entries) {
+  return entries.map((e) => ({ dir: `${e.path}/design`, level: e.level, id: e.id }));
+}
+
+// UI-AFF-27: the `design/` subfolder of a screen or a layout under (or equal to) a global base entry would
+// read the design files of that screen as global base, so the pair is a config error naming both.
+function checkScreenDesign(cfg, dirs) {
+  for (const d of dirs) {
+    if (d.level !== 'screen' && d.level !== 'layout') continue;
+    const hit = matchEntry(cfg.globalBase, d.dir);
+    if (hit !== null) {
+      throw new UsageError(`config: the design subfolder ${JSON.stringify(d.dir)} of a ${d.level} lies under the "globalBase" entry ${JSON.stringify(hit)} of ${CONFIG_REL}; the design files of a screen or a layout must never be read as global base`);
+    }
   }
 }
 
 // `getGraph()` returns the import-graph queries of the one scan of this run (UI-AFF-28, UI-AFF-29);
 // it is called only when a path needs it, and the scan happens once.
-function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph) {
-  const palette = lcfg.palette;
-  const uiRoots = [...new Set([palette, ...lcfg.components, ...cfg.roots])];
+function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph, entries) {
+  const dirs = designDirs(entries);
+  const uiRoots = [...new Set([...entries.map((e) => e.path), ...lcfg.components, ...cfg.roots])];
   const seeds = new Set();
   const reasons = new Set();
-  const specToId = new Map();
-  for (const id of Object.keys(map.elements)) specToId.set(`${palette}/${id}.json`, id);
 
   for (const original of paths) {
     // UI-AFF-23: a generated style copy is judged as its source stylesheet, before every rule below.
@@ -230,14 +238,22 @@ function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph) {
         for (const c of componentsWithDerived(map, id)) seeds.add(c);
       }
     }
-    if (specToId.has(p)) {
-      classified = true;
-      for (const c of componentsWithDerived(map, specToId.get(p))) seeds.add(c);
+    // UI-AFF-14, UI-AFF-27: a path inside the `design/` subfolder of an entity. A base element or a block seeds
+    // the components of that element (its passport, samples and baselines included); a screen or a layout
+    // seeds no component and is never a full run, because the accessibility jobs already check every listed
+    // screen. Reached only after steps 1 and 2, so a `tokens` entry still forces a full run and an `ignore`
+    // entry still hides the path.
+    for (const d of dirs) {
+      if (p !== d.dir && !p.startsWith(`${d.dir}/`)) continue;
+      if (d.level === 'screen' || d.level === 'layout') {
+        classified = true;
+      } else if (d.id !== null && Object.prototype.hasOwnProperty.call(map.elements, d.id)) {
+        classified = true;
+        for (const c of componentsWithDerived(map, d.id)) seeds.add(c);
+      }
+      // An element the map does not know (a map file older than the tree) is no seed and no classification, so
+      // the path falls through to the UI-root rules and widens to a full run: the map cannot say what to select.
     }
-    // UI-AFF-27: a screen stylesheet seeds no component and is never a full run, because the accessibility
-    // jobs already check every listed screen. Reached only after steps 1 and 2, so a `tokens` entry still
-    // forces a full run and an `ignore` entry still hides the path.
-    if (p === lcfg.screenStyles || p.startsWith(lcfg.screenStyles + '/')) classified = true;
     if (classified) continue;
 
     if (TEST_FILE_RE.test(path.posix.basename(p))) continue;
@@ -310,10 +326,13 @@ function run(o) {
   let lcfg;
   let tsconfig;
   let graph = null;
+  let entries;
   if (o.map !== null) {
     map = loadMapFile(o.map);
     lcfg = linkage.loadConfig(o.root);
     tsconfig = linkage.loadTsconfig(o.root, lcfg);
+    // The map comes from the file, the entities from the tree: the design subfolders classify the paths.
+    entries = entities.discover(o.root).entries;
   } else {
     const built = linkage.buildMap(o.root);
     if (built.malformed) throw new FailError(built.malformed.join('\n'));
@@ -321,8 +340,9 @@ function run(o) {
     lcfg = built.cfg;
     tsconfig = built.tsconfig;
     graph = built.graph;
+    entries = built.entries;
   }
-  checkScreenStyles(o.root, cfg, lcfg);
+  checkScreenDesign(cfg, designDirs(entries));
   // With --map the map file is not a scan of the tree, so the import graph is scanned from the working
   // tree on first need; with the built map it is the same scan the map came from.
   const getGraph = () => {
@@ -332,7 +352,7 @@ function run(o) {
     }
     return graph;
   };
-  return select(changedPaths(o.root, o.target), map, cfg, lcfg, tsconfig.files, o.root, getGraph);
+  return select(changedPaths(o.root, o.target), map, cfg, lcfg, tsconfig.files, o.root, getGraph, entries);
 }
 
 function main() {

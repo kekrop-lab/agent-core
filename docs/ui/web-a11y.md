@@ -52,9 +52,9 @@ The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --element
 
 ### UI-WA-8 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
 - **kind:** req
-- **depends:** UI-WA-7, UI-WEB-3, UI-WEB-30
+- **depends:** UI-WA-7, UI-WEB-3, UI-WEB-30, UI-SCB-2
 
-`scan` and `self-test` exit 0 when clean, and 1 when there is at least one finding, when the browser cannot start, when a story fails to render, or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. They exit 2 on a usage error or a bad config (UI-WEB-3), including an `--out` inside the `baselines` directory.
+`scan` and `self-test` exit 0 when clean, and 1 when there is at least one finding, when the browser cannot start, when a story fails to render, or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. They exit 2 on a usage error or a bad config (UI-WEB-3), including an `--out` inside the `design/baselines` folder of an entity (UI-SCB-2).
 The job passes the exit status through, so a status other than 0 turns it red. Neither command has an option or reads a variable that skips a check or substitutes a stub browser.
 
 ### UI-WA-9 — The keyboard walk presses Tab from the start of the page and judges each element focus lands on

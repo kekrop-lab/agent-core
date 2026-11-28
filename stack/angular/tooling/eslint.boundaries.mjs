@@ -9,8 +9,9 @@
 //
 // The function takes the directories of the four layers (relative to the repository root, each defaulting to
 // `src/<layer>`) and returns flat-config entries; none of its rules may be set to off by the project.
-// A palette group is a direct subfolder of `ui`, a feature a direct subfolder of `features`, the adapters are
-// `core/adapters`.
+// `ui` holds the fixed folders `base` and `blocks`: a palette group is a direct subfolder of `ui/base` or of `ui/blocks`,
+// a feature a direct subfolder of `features`, the adapters are `core/adapters`. A base element imports no `core`; a block
+// may import the `core` store (UI-ANG-18, UI-ANG-72); nothing under `ui` imports `features` or `app`.
 //
 // Every policy is a "disallow" on top of the default "allow", and its message starts with `[angular-boundaries/<rule>]`:
 // that bracketed rule name is what a test or a reader asserts on. Cycles between features and between palette groups
@@ -37,17 +38,21 @@ export default function angularBoundaries(paths = {}) {
     dir[layer] = value.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
   }
 
-  // Element types. `core-adapters` is listed before `core` because the first matching descriptor wins. A file sitting
+  // Element types. `core-adapters` is listed before `core`, and `ui-base` and `ui-blocks` before `ui`, because the first
+  // matching descriptor wins; `ui` itself is what lies in `ui` outside the two fixed folders. A file sitting
   // directly in `features` (a barrel) is matched by `feature-root` so that it does not escape every rule.
   const elements = [
     { type: 'core-adapters', pattern: `${dir.core}/adapters/**`, partialMatch: false },
     { type: 'core', pattern: `${dir.core}/**`, partialMatch: false },
+    { type: 'ui-base', pattern: `${dir.ui}/base/**`, partialMatch: false },
+    { type: 'ui-blocks', pattern: `${dir.ui}/blocks/**`, partialMatch: false },
     { type: 'ui', pattern: `${dir.ui}/**`, partialMatch: false },
     { type: 'feature', pattern: `${dir.features}/*`, partialMatch: false, capture: ['feature'] },
     { type: 'feature-root', pattern: `${dir.features}/**`, partialMatch: false },
     { type: 'app', pattern: `${dir.app}/**`, partialMatch: false },
   ];
   const features = ['feature', 'feature-root'];
+  const uiTypes = ['ui-base', 'ui-blocks', 'ui'];
 
   const policies = [
     {
@@ -58,13 +63,20 @@ export default function angularBoundaries(paths = {}) {
     {
       message: '[angular-boundaries/layer-direction] imports only go down: core imports no ui, features or app.',
       from: { element: { type: ['core', 'core-adapters'] } },
-      disallow: { to: { element: { type: ['ui', ...features, 'app'] } } },
+      disallow: { to: { element: { type: [...uiTypes, ...features, 'app'] } } },
     },
     {
-      message: '[angular-boundaries/layer-direction] imports only go down: ui imports no core, features or app.',
-      from: { element: { type: 'ui' } },
-      // core/adapters is left to adapter-wiring: a violation would otherwise match two policies.
-      disallow: { to: { element: { type: ['core', ...features, 'app'] } } },
+      message: '[angular-boundaries/layer-direction] imports only go down: ui imports no features or app.',
+      from: { element: { type: uiTypes } },
+      disallow: { to: { element: { type: [...features, 'app'] } } },
+    },
+    {
+      message: '[angular-boundaries/layer-direction] imports only go down: only a block of ui/blocks imports core, a base element and any other file of ui do not.',
+      // `ui` is the fallback type: a file at the root of ui, or in no fixed folder, is no block (UI-ANG-28).
+      from: { element: { type: ['ui-base', 'ui'] } },
+      // core/adapters is left to adapter-wiring: a violation would otherwise match two policies. Only a block (ui/blocks)
+      // may import the core store, so it has no policy of its own here.
+      disallow: { to: { element: { type: 'core' } } },
     },
     {
       message: '[angular-boundaries/layer-direction] imports only go down: features import ui and core, never app.',
@@ -95,7 +107,7 @@ export default function angularBoundaries(paths = {}) {
     },
     {
       message: '[angular-boundaries/adapter-wiring] only app wires adapters: nothing else imports from core/adapters.',
-      from: { element: { type: ['core', 'ui', ...features] } },
+      from: { element: { type: ['core', ...uiTypes, ...features] } },
       disallow: { to: { element: { type: 'core-adapters' } } },
     },
   ];

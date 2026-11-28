@@ -60,10 +60,10 @@ async function main() {
   put(root, 'design/style/a.css', '* { margin: 0; }\nbody { background: #fff; }\n.icon { width: 40px; height: 40px; background: #f00; mask-image: url("icons/half.svg"); mask-size: 100% 100%; mask-repeat: no-repeat; }\n');
   const built = run(ICONS, ['--root', root, 'build']);
   eq('UI-WEB-55 the copy is built (exit)', 0, built.status);
-  put(root, 'design/samples/s.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="../style/a.inline.css"><div class="icon" data-ds="DS-ICON@1"></div>\n');
+  put(root, 'mockups/s.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="../design/style/a.inline.css"><div class="icon" data-ds="DS-ICON@1"></div>\n');
 
   const out = path.join(root, 'out');
-  const shot = run(SHOT, ['--root', root, path.join(root, 'design/samples/s.html'), '--out', out], { cwd: REPO });
+  const shot = run(SHOT, ['--root', root, path.join(root, 'mockups/s.html'), '--out', out], { cwd: REPO });
   eq('UI-WEB-21 the sample is rendered from file:// (exit)', 0, shot.status);
   check('UI-WEB-21 the render wrote the PNG', fs.existsSync(path.join(out, 's.png')), shot.stderr);
   if (fs.existsSync(path.join(out, 's.png'))) {

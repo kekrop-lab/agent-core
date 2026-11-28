@@ -5,8 +5,8 @@ Ten invariants for an Angular web frontend. Each is one section with a stable an
 <!-- id: layers -->
 ## Layers
 
-Four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette, presentational components only), `features` (the pages and smart components of features), `app` (the shell: routing, layout, i18n, wiring).
-Imports only go down: `features` imports `ui` and `core`; `ui` imports neither `core`, `features` nor `app`; `core` imports none of them and no `@angular/*`. Palette groups may import each other, without cycles.
+Four layers: `core` (the model, stores, commands and adapters, no Angular), `ui` (the palette: base elements in `src/ui/base/` and the blocks that need nothing from a feature in `src/ui/blocks/`), `features` (the screens and the blocks of features), `app` (the shell: routing, layouts, i18n, wiring).
+Imports only go down: `features` imports `ui` and `core`; `core` imports none of them and no `@angular/*`; `ui` never imports `features` or `app`. Within `ui`, a block (`src/ui/blocks/`) may import `core`, its store signals and commands only, never adapters, HTTP, routes or permission logic (UI-STR-7), and a base element (`src/ui/base/`) imports no `core`. Palette groups may import each other, without cycles.
 
 <!-- id: feature-entry -->
 ## Features among themselves
@@ -21,7 +21,7 @@ Only `app` wires adapters: only the shell decides whether the real API or a mock
 <!-- id: data-flow -->
 ## Data flow
 
-Server state lives in `core` stores keyed by entity id and reaches views as signals. Data goes down through inputs, events go up through outputs and commands into `core`. Where the server pushes updates itself, the stores accept them too, not only responses to their own requests.
+Server state lives in `core` stores keyed by entity id and reaches views as signals. Data goes down through inputs, events go up through outputs and commands into `core`. A base element has inputs and outputs only; a block may bind to an entity by id and read it from the store as a signal, and no block calls HTTP (UI-STR-7). Where the server pushes updates itself, the stores accept them too, not only responses to their own requests.
 
 <!-- id: own-model -->
 ## The front owns its model
@@ -48,9 +48,9 @@ Heavy islands (canvas/WebGL, voice and the like) are `core` code behind a thin A
 
 Styles are the Designer's, behaviour the Coder's. A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls`, writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (`stack/ui-web/style.md`), checked by `ui-web-stylelint`, not Angular.
 
-A feature component carries no styles, with one exception: a page (a unit under `<src>/features/<feature>/pages/`) links exactly one stylesheet, its screen stylesheet under the `screenStyles` directory of `.claude/ui-linkage.json` (default `design/style/screens`), through `styleUrl` or `styleUrls`, with `encapsulation: ViewEncapsulation.None` like a palette component. Every other feature component links none, and no feature component has inline `styles` or a `<style>` element.
+A feature component carries no styles, with one exception: a screen (a unit under `<src>/features/<feature>/screens/`) links exactly one stylesheet, its own, in the `design/` subfolder of its folder (UI-STP-10), through `styleUrl` or `styleUrls`, with `encapsulation: ViewEncapsulation.None` like a palette component. The stylesheet of a block, a screen and a layout has layout properties and token values only, and only the stylesheet of a base element paints (UI-DSG-40). Every other feature component links none, and no feature component has inline `styles` or a `<style>` element.
 
-A screen is layout plus its states, and any text goes through a palette element. The components of a feature under `components/` are part of its screen and follow the same template rule as its pages. The template of a feature component holds only:
+A screen is layout plus its states, built only from blocks (UI-STR-5), and any text goes through a palette element. The blocks of a feature under `blocks/` follow the same template rule as its screens. The template of a feature component holds only:
 * the containers `div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container` and `ng-template`;
 * palette components, components of the same feature and entry components of other features, and `router-outlet`;
 * Angular control flow (`@if`, `@for`, `@switch`, `@defer`, `@let`).

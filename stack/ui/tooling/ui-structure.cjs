@@ -1,0 +1,232 @@
+#!/usr/bin/env node
+// ui-structure.cjs — the structure checks of the shared `stack/ui` layer (the UI-SCK facts).
+//
+// Owns: the verdicts about how the UI entities are put together: a base element uses no palette entity, a block uses
+// only base elements and blocks, a screen and a layout use only blocks and layout containers, a screen embeds no
+// screen, the "built from" of a passport equals what its template uses, code has a `design/` subfolder (the merge
+// gate), and at the release checkpoint a designed entity with no code that an implemented screen reaches fails.
+//
+// Deliberately NOT here: reading a template (ui-composition.cjs is the one reader), finding an entity
+// (ui-entities.cjs), the paint-versus-layout rule of a stylesheet and the folder rules (the platform layers' lints),
+// and any CI wiring (ci/ui-structure.yml). It reads no config file and writes nothing.
+//
+// Node core only (no third-party dependency), no build step. Run from the project root:
+//   node ui-structure.cjs check [--root <dir>] [--release]
+// Output: one stdout line per finding, `<entity path>: [ui-structure/<rule>] <message>`, sorted, then with --release
+// the lines `designed, not implemented: <entity path>`, then the last line `ui-structure: OK` or
+// `ui-structure: <n> findings`.
+// Exit: 0 no finding; 1 at least one finding; 2 usage error (an unknown command or option, a --root that is not a
+// directory, a directory of the old layout under the root, UI-ENT-6: the message on stderr, nothing on stdout).
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const entities = require('./ui-entities.cjs');
+const composition = require('./ui-composition.cjs');
+
+const { UsageError, cmp, isFile } = entities;
+
+// ---------------------------------------------------------------------------
+// Code (UI-SCK-13)
+// ---------------------------------------------------------------------------
+
+const CODE_EXT_RE = /\.(?:ts|tsx|js|jsx|html)$/;
+const NOT_CODE_RE = /\.(?:spec|test|stories)\.|\.d\.ts$/;
+
+// True when the entity folder holds a source file outside its `design/` subfolder that is no test, story or
+// declaration file, at any depth.
+function hasCode(root, folder) {
+  const visit = (rel) => {
+    let list;
+    try { list = fs.readdirSync(path.join(root, ...rel.split('/')), { withFileTypes: true }); } catch (_) { return false; }
+    for (const e of list) {
+      if (e.isDirectory()) {
+        if (e.name === 'node_modules' || (rel === folder && e.name === 'design')) continue;
+        if (visit(`${rel}/${e.name}`)) return true;
+      } else if (e.isFile() && CODE_EXT_RE.test(e.name) && !NOT_CODE_RE.test(e.name)) return true;
+    }
+    return false;
+  };
+  return visit(folder);
+}
+
+// The folders below the root whose path is one of the five entity shapes (found by the path alone), without
+// `node_modules` and `.git`.
+function shapedFolders(root) {
+  const found = [];
+  const visit = (rel) => {
+    let list;
+    try { list = fs.readdirSync(path.join(root, ...(rel === '' ? [] : rel.split('/'))), { withFileTypes: true }); } catch (_) { return; }
+    for (const e of list) {
+      if (!e.isDirectory() || e.name === 'node_modules' || e.name === '.git') continue;
+      const child = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (entities.levelOfPath(child).level !== null) found.push(child);
+      visit(child);
+    }
+  };
+  visit('');
+  return found.sort(cmp);
+}
+
+// ---------------------------------------------------------------------------
+// The checks
+// ---------------------------------------------------------------------------
+
+const at = (u) => `at ${u.file}:${u.line}`;
+const ids = (list) => [...list].sort(cmp).join(', ');
+
+// Returns {findings: [{path, rule, message}], designed: [path]}.
+function runChecks(root, options) {
+  const { entities: all, problems } = composition.compose(root);
+  const findings = [];
+  const add = (p, rule, message) => findings.push({ path: p, rule, message });
+
+  // An entity with a problem is judged by the rule `entity` alone: its template set or passport set is not known.
+  const broken = new Set();
+  for (const p of problems) {
+    const entityPath = path.posix.dirname(path.posix.dirname(p.path));
+    broken.add(entityPath);
+    add(entityPath, 'entity', `${p.code}: ${p.reason}`);
+  }
+  const judged = all.filter((x) => !broken.has(x.entity.path));
+  const ents = judged.map((x) => x.entity);
+  const coded = new Map(ents.map((e) => [e.path, hasCode(root, e.path)]));
+
+  for (const { entity: e, composition: c } of judged) {
+    for (const u of c.unreadable) add(e.path, 'template', `cannot be read: ${u.reason} ${at(u)}`);
+
+    if (e.level === 'base') {
+      // UI-SCK-9: the internal markup of a base element is free, only a use of a palette entity is not
+      for (const u of c.uses) {
+        if (u.level === 'base' || u.level === 'block') add(e.path, 'base-palette', `uses the palette entity ${u.id !== null ? u.id : u.path} (${u.path}) ${at(u)}`);
+      }
+    } else if (e.level === 'screen' || e.level === 'layout') {
+      // UI-SCK-10, UI-SCK-11: a screen's use of a screen is `nested-screen`'s, a layout's slot is allowed
+      for (const u of c.uses) {
+        const wrong = u.level === 'base' || u.level === 'layout' || (e.level === 'layout' && u.level === 'screen');
+        if (wrong) add(e.path, 'composition', `uses the ${u.level} ${u.path}, not a block, ${at(u)}`);
+        if (e.level === 'screen' && u.level === 'screen') add(e.path, 'nested-screen', `embeds the screen ${u.path} ${at(u)}`);
+      }
+      for (const f of c.foreign) add(e.path, 'composition', `element ${f.name} is neither a block nor a layout container, ${at(f)}`);
+      if (e.level === 'screen') for (const s of c.slots) add(e.path, 'nested-screen', `has a slot, a screen embeds no screen, ${at(s)}`);
+    } else if (e.level === 'block') {
+      // UI-SCK-19: the layout markup of a block is free, so a foreign element is not reported
+      for (const u of c.uses) {
+        if (u.level === 'screen' || u.level === 'layout') add(e.path, 'composition', `uses the ${u.level} ${u.path}, not a base element or a block, ${at(u)}`);
+      }
+    }
+
+    // UI-SCK-12: the passport set against the template set. An entity with no code has no template to match: it is
+    // designed, not implemented, and is the release checkpoint's to judge, not this rule's.
+    if ((e.level === 'block' || e.level === 'screen' || e.level === 'layout') && c.unreadable.length === 0 && coded.get(e.path)) {
+      const used = new Set(c.uses.filter((u) => u.id !== null).map((u) => u.id));
+      // the passport's slots of a layout are in `entity.data`, the record's `slots` are template places (UI-SCK-20)
+      const listed = new Set(e.level === 'layout' ? e.data.slots.flatMap((s) => s.blocks) : e.builtFrom);
+      const missing = [...used].filter((x) => !listed.has(x));
+      const extra = [...listed].filter((x) => !used.has(x));
+      if (missing.length > 0 || extra.length > 0) {
+        const parts = [];
+        if (missing.length > 0) parts.push(`missing ${ids(missing)}`);
+        if (extra.length > 0) parts.push(`extra ${ids(extra)}`);
+        add(e.path, 'built-from', `builtFrom differs from the template: ${parts.join('; ')}`);
+      }
+    }
+  }
+
+  // UI-SCK-13: the merge gate, on every run
+  for (const folder of shapedFolders(root)) {
+    const name = path.posix.basename(folder);
+    if (isFile(path.join(root, ...folder.split('/'), 'design', `${name}.json`))) continue;
+    if (hasCode(root, folder)) add(folder, 'design-first', `has code and no design/${name}.json`);
+  }
+
+  // UI-SCK-14: the release checkpoint
+  const designed = [];
+  if (options.release) {
+    const byId = new Map();
+    const layouts = new Map();
+    for (const e of ents) {
+      if (e.id !== null && e.id !== undefined) byId.set(e.id, e);
+      if (e.level === 'layout') layouts.set(e.name, e);
+    }
+    const refs = (e) => {
+      if (e.level === 'screen') return [...(layouts.has(e.layout) ? [layouts.get(e.layout)] : []), ...e.builtFrom.map((i) => byId.get(i)).filter(Boolean)];
+      if (e.level === 'block') return e.builtFrom.map((i) => byId.get(i)).filter(Boolean);
+      if (e.level === 'layout') return e.data.slots.flatMap((s) => s.blocks).map((i) => byId.get(i)).filter(Boolean);
+      return [];
+    };
+    const reachedFrom = new Map(); // entity path -> the first screen with code, in byte order, that reaches it
+    for (const screen of ents) {
+      if (screen.level !== 'screen' || !coded.get(screen.path)) continue;
+      const seen = new Set([screen.path]);
+      const todo = [screen];
+      while (todo.length > 0) {
+        for (const r of refs(todo.pop())) {
+          if (seen.has(r.path)) continue;
+          seen.add(r.path);
+          if (!reachedFrom.has(r.path)) reachedFrom.set(r.path, screen.path);
+          todo.push(r);
+        }
+      }
+    }
+    for (const e of ents) {
+      if (coded.get(e.path)) continue;
+      if ((e.level === 'base' || e.level === 'block' || e.level === 'layout') && reachedFrom.has(e.path)) {
+        add(e.path, 'release-design', `has no code but is reached from the screen ${reachedFrom.get(e.path)}`);
+      } else designed.push(e.path);
+    }
+    designed.sort(cmp);
+  }
+
+  findings.sort((a, b) => cmp(a.path, b.path) || cmp(a.rule, b.rule) || cmp(a.message, b.message));
+  return { findings, designed };
+}
+
+// ---------------------------------------------------------------------------
+// Command line
+// ---------------------------------------------------------------------------
+
+function parseArgs(argv) {
+  let command = null;
+  let root = process.cwd();
+  let release = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--root') {
+      if (i + 1 >= argv.length) throw new UsageError('--root needs a directory');
+      root = argv[++i];
+    } else if (a === '--release') release = true;
+    else if (a.startsWith('-')) throw new UsageError(`unknown option ${a} (known: --root <dir>, --release)`);
+    else if (command === null) {
+      if (a !== 'check') throw new UsageError(`unknown command ${a} (known: check)`);
+      command = a;
+    } else throw new UsageError(`unexpected argument ${a}`);
+  }
+  if (command === null) throw new UsageError('missing command (known: check)');
+  if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
+  return { root: path.resolve(root), release };
+}
+
+function main() {
+  try {
+    const { root, release } = parseArgs(process.argv.slice(2));
+    const { findings, designed } = runChecks(root, { release });
+    const lines = [...new Set(findings.map((f) => `${f.path}: [ui-structure/${f.rule}] ${f.message}`))];
+    const out = [...lines, ...designed.map((p) => `designed, not implemented: ${p}`)];
+    out.push(lines.length === 0 ? 'ui-structure: OK' : `ui-structure: ${lines.length} findings`);
+    process.stdout.write(`${out.join('\n')}\n`);
+    process.exitCode = lines.length === 0 ? 0 : 1;
+  } catch (e) {
+    if (e instanceof UsageError) {
+      process.stderr.write(`ui-structure: ${e.message}\n`);
+      process.exitCode = 2;
+    } else {
+      throw e;
+    }
+  }
+}
+
+if (require.main === module) main();
+
+module.exports = { runChecks, hasCode };

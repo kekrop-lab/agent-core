@@ -4,12 +4,13 @@
 // eslint.boundaries.mjs, which registers it as `angular-boundaries/no-cycle` with the directories of `ui` and
 // `features`.
 //
-// A node is a direct subfolder of the features directory (a feature) or of the ui directory (a palette group). An
-// edge is any import (static, re-export, side-effect, `require()`, dynamic or `import('x').T`, type-only or not) from
+// A node is a direct subfolder of the features directory (a feature) or a palette group: a direct subfolder of
+// `ui/base` or of `ui/blocks` (named `base/<group>` or `blocks/<domain>`, so a base group and a domain of the same name
+// are two nodes). An edge is any import (static, re-export, side-effect, `require()`, dynamic or `import('x').T`, type-only or not) from
 // a file of one node that reaches a file of another node. A deep path counts as an edge too, so a cycle is reported
 // even while the deep import is itself refused. An import of a node by its own member is no edge, and a one-way
-// import between two nodes is no cycle. A file sitting directly in the features or ui directory (a barrel) is no
-// node, so the walk goes through it: a cycle that runs through a barrel is found.
+// import between two nodes is no cycle. A file sitting directly in the features directory, or in the ui directory
+// outside every group (a barrel), is no node, so the walk goes through it: a cycle that runs through a barrel is found.
 //
 // Specifiers are resolved as the linkage of stack/ui resolves them (UI-LNK-17, UI-LNK-19, UI-LNK-22, UI-LNK-20): a
 // relative specifier by path, any other through the `baseUrl` and `paths` of the tsconfig (`tsconfig.json`
@@ -82,20 +83,26 @@ function* sourceFiles(dir) {
 
 const posix = (p) => p.split(path.sep).join('/');
 
+// The node of the parts of a path below the root: 'barrel' when it is no member of a node.
+function nodeOfParts(grouped, parts) {
+  if (!grouped) return parts.length === 1 ? 'barrel' : parts[0];
+  return parts.length >= 3 && (parts[0] === 'base' || parts[0] === 'blocks') ? `${parts[0]}/${parts[1]}` : 'barrel';
+}
+
 // One walker per (working directory, node root): it knows the nodes, resolves specifiers and lists the
 // nodes a file reaches. `rootRel` is the node root relative to the working directory, with forward slashes.
-function walkerOf(cwd, rootRel) {
-  const key = `${cwd}\n${rootRel}`;
+function walkerOf(cwd, rootRel, grouped) {
+  const key = `${cwd}\n${rootRel}\n${grouped}`;
   const cached = caches.get(key);
   if (cached !== undefined && Date.now() - cached.at < CACHE_MS) return cached.walker;
   const resolve = makeResolver(cwd, loadTsconfig(cwd, { tsconfig: null }));
   const rootAbs = path.join(cwd, ...rootRel.split('/'));
 
-  // The node of a root-relative file: its name, 'barrel' for a file next to the nodes, null outside the root.
+  // The node of a root-relative file: its name, 'barrel' for a file next to the nodes, null outside the root. In the
+  // grouped root (ui) a node is `base/<group>` or `blocks/<domain>`; any other file below the root is a barrel.
   const nodeOf = (fileRel) => {
     if (!fileRel.startsWith(`${rootRel}/`)) return null;
-    const parts = fileRel.slice(rootRel.length + 1).split('/');
-    return parts.length === 1 ? 'barrel' : parts[0];
+    return nodeOfParts(grouped, fileRel.slice(rootRel.length + 1).split('/'));
   };
 
   // The nodes other than `own` that `fileRel` (with source `text`) reaches, directly or through barrels.
@@ -121,14 +128,26 @@ function walkerOf(cwd, rootRel) {
   };
 
   const graph = new Map();
-  for (const entry of readdirSync(rootAbs, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const edges = new Set();
-    for (const file of sourceFiles(path.join(rootAbs, entry.name))) {
-      const rel = posix(path.relative(cwd, file));
-      for (const target of edgesOf(rel, readFileSync(file, 'utf8'), entry.name)) edges.add(target);
+  // The folders that hold the nodes: the root itself, or `base` and `blocks` below it (either may be absent).
+  const holders = grouped ? ['base', 'blocks'].map((d) => [d, path.join(rootAbs, d)]) : [['', rootAbs]];
+  for (const [prefix, holderAbs] of holders) {
+    let entries;
+    try {
+      entries = readdirSync(holderAbs, { withFileTypes: true });
+    } catch (error) {
+      if (grouped && error.code === 'ENOENT') continue;
+      throw error;
     }
-    graph.set(entry.name, edges);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const name = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+      const edges = new Set();
+      for (const file of sourceFiles(path.join(holderAbs, entry.name))) {
+        const rel = posix(path.relative(cwd, file));
+        for (const target of edgesOf(rel, readFileSync(file, 'utf8'), name)) edges.add(target);
+      }
+      graph.set(name, edges);
+    }
   }
   const walker = { graph, nodeOf, edgesOf };
   caches.set(key, { at: Date.now(), walker });
@@ -157,8 +176,8 @@ function pathBetween(graph, from, goal) {
 }
 
 const KINDS = [
-  { option: 'features', messageId: 'featureCycle' },
-  { option: 'ui', messageId: 'paletteCycle' },
+  { option: 'features', messageId: 'featureCycle', grouped: false },
+  { option: 'ui', messageId: 'paletteCycle', grouped: true },
 ];
 
 export default {
@@ -180,15 +199,16 @@ export default {
     const cwd = path.resolve(context.cwd);
     const fileRel = posix(path.relative(cwd, path.resolve(context.filename)));
     const options = context.options[0] ?? {};
-    for (const { option, messageId } of KINDS) {
+    for (const { option, messageId, grouped } of KINDS) {
       if (options[option] === undefined) continue;
       const rootRel = options[option].replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
       // Only a file inside a node folder is checked; a barrel next to the nodes is not a member of any.
-      if (!fileRel.startsWith(`${rootRel}/`) || fileRel.slice(rootRel.length + 1).split('/').length < 2) continue;
-      const own = fileRel.slice(rootRel.length + 1).split('/')[0];
+      if (!fileRel.startsWith(`${rootRel}/`)) continue;
+      const own = nodeOfParts(grouped, fileRel.slice(rootRel.length + 1).split('/'));
+      if (own === 'barrel') continue;
       return {
         Program(node) {
-          const walker = walkerOf(cwd, rootRel);
+          const walker = walkerOf(cwd, rootRel, grouped);
           // The file under lint may differ from disk (an editor buffer): its own edges come from its text.
           for (const target of [...walker.edgesOf(fileRel, context.sourceCode.text, own)].sort()) {
             const back = pathBetween(walker.graph, target, own);

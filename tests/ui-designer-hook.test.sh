@@ -4,10 +4,12 @@
 # for where it is wired. Node-level: the hook is run as a subprocess with a PreToolUse payload on stdin
 # against scratch project roots; no bootstrap run, no network.
 #
-#   A  the paths: allowed inside the style layer, the design directory (default and configured) and the
-#      palette directory (default and from .claude/ui-linkage.json); refused for a component logic path,
-#      a `..` escape, a symlink out, a sibling that only shares a prefix; case-insensitive; the refusal
-#      names the path and the allowed set and says component logic belongs to the Coder
+#   A  the paths: allowed inside the style layer, the design directory (default and configured) and the design
+#      subfolder of an entity folder, recognised by the path alone in each of the five shapes with nothing on disk;
+#      refused for a component logic path, a `..` escape, a symlink out, a sibling that only shares a prefix, a
+#      path of no shape; case-insensitive; the refusal names the path and the allowed set and says component
+#      logic belongs to the Coder; no key of .claude/ui-linkage.json is read (an absent, unreadable or invalid
+#      file, or one with the old palette and screenStyles keys, changes nothing)
 #   A2 a linked git worktree: the root is the worktree top found from the payload cwd, not CLAUDE_PROJECT_DIR
 #   B  the configuration: an unreadable file, an unknown key or a value of the wrong type refuses every
 #      write, naming the file and the key
@@ -22,11 +24,13 @@
 # Usage: bash tests/ui-designer-hook.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case, exits non-zero.
 #
-# Docs facts checked here (docs/ui/designer.md):
-#   UI-DSG-5 — the hook reads `styleLayer`/`designDir` from .claude/ui-design.json and the palette directory
-#              from .claude/ui-linkage.json; an invalid configuration refuses every write
-#   UI-DSG-40 — the screen stylesheet directory (`screenStyles`) is writable with no style layer entry covering it
-#   UI-DSG-6 — a write is allowed only inside the style layer, the design directory or the palette directory
+# Docs facts checked here (docs/ui/designer.md, docs/ui/entities.md):
+#   UI-DSG-5 — the hook reads `styleLayer`/`designDir` from .claude/ui-design.json; the design subfolder of
+#              every entity folder is allowed too; an invalid configuration refuses every write
+#   UI-DSG-6 — a write is allowed only inside the style layer, the design directory or the design subfolder
+#              of an entity folder, recognised by the path alone
+#   UI-DSG-46 — the hook reads no key of .claude/ui-linkage.json
+#   UI-ENT-2 — the five shapes of an entity folder path
 #   UI-DSG-7 — every other write is refused with a message naming the path and the allowed set; a tool or
 #              payload outside the file-writing set is not judged
 #   UI-DSG-8 — the hook is the single block-style frontmatter entry of the Designer agent and binds that
@@ -73,8 +77,8 @@ function root(files) {
 }
 
 // Runs the hook; returns { allowed, reason } (allowed: exit 0 and no deny output).
-function run(projectDir, payload, raw) {
-  const res = spawnSync(process.execPath, [HOOK], {
+function run(projectDir, payload, raw, hook) {
+  const res = spawnSync(process.execPath, [hook || HOOK], {
     input: raw !== undefined ? raw : JSON.stringify(payload),
     encoding: 'utf8',
     env: Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: projectDir }),
@@ -96,7 +100,6 @@ function denies(label, res, ...fragments) {
 {
   const r = root({});
   allows('UI-DSG-6 default design directory', write(r, path.join(r, 'design', 'login', 'index.html')));
-  allows('UI-DSG-6 default palette directory', write(r, path.join(r, 'design', 'palette', 'DS-FIELD-TEXT.json')));
   allows('UI-DSG-6 a relative path resolves against the project root', write(r, 'design/login/a.css'));
   allows('UI-DSG-6 a directory whose name starts with two dots is inside, not an escape', write(r, 'design/..shots/a.png'));
   allows('UI-DSG-6 the path is case-insensitive', write(r, path.join(r, 'DESIGN', 'Login', 'A.html')));
@@ -108,42 +111,85 @@ function denies(label, res, ...fragments) {
   denies('UI-DSG-7 a project file such as a document', write(r, path.join(r, 'README.md')), 'README.md');
   // The refusal lists the whole allowed set.
   const d = write(r, path.join(r, 'src', 'x.ts'));
-  denies('UI-DSG-7 the refusal names the allowed set', d, 'design, design/palette');
+  denies('UI-DSG-7 the refusal names the allowed set', d, 'design, <entity folder>/design');
+}
+{
+  // UI-DSG-6, UI-ENT-2: the design subfolder of an entity folder is writable, recognised by the path alone, in each of
+  // the five shapes and with nothing on disk yet (the first file of a new entity has no passport).
+  const r = root({});
+  const entityFolders = [
+    ['a base element', 'src/ui/base/inputs/text-field'],
+    ['a block of the palette', 'src/ui/blocks/forms/login-form'],
+    ['a block of a feature', 'src/features/orders/blocks/order-row'],
+    ['a screen', 'src/features/orders/screens/order-list'],
+    ['a layout', 'src/app/layouts/main'],
+  ];
+  for (const [what, folder] of entityFolders) {
+    allows(`UI-DSG-6 UI-ENT-2 the passport of ${what}, not yet on disk`, write(r, `${folder}/design/${path.posix.basename(folder)}.json`));
+    allows(`UI-DSG-6 UI-ENT-2 a sample of ${what}`, write(r, path.join(r, ...folder.split('/'), 'design', 'samples', 'default.html')));
+    allows(`UI-DSG-6 UI-ENT-2 a baseline of ${what}`, write(r, `${folder}/design/baselines/default.png`));
+    // UI-DSG-40: the stylesheet of an entity is the Designer's, in each of the five shapes, with no styleLayer entry covering it
+    allows(`UI-DSG-40 UI-DSG-5 the stylesheet of ${what}`, write(r, `${folder}/design/${path.posix.basename(folder)}.css`));
+    denies(`UI-DSG-6 the code of ${what} next to its design subfolder stays the Coder's`, write(r, `${folder}/${path.posix.basename(folder)}.ts`), 'Coder');
+    denies(`UI-DSG-6 a folder that only shares the prefix of the design subfolder of ${what}`, write(r, `${folder}/design2/a.css`), 'Coder');
+  }
+  allows('UI-DSG-6 the entity path is matched case-insensitively', write(r, 'SRC/UI/BASE/INPUTS/TEXT-FIELD/DESIGN/TEXT-FIELD.JSON'));
+  denies('UI-DSG-6 UI-ENT-2 a group folder is not an entity folder: design directly in a group', write(r, 'src/ui/base/inputs/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a folder under src/ui that is neither base nor blocks matches no shape', write(r, 'src/ui/inputs/text-field/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 the old pages folder of a feature matches no shape', write(r, 'src/features/orders/pages/list/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a screen one level too deep matches no shape', write(r, 'src/features/orders/screens/list/sub/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a layout one level too deep matches no shape', write(r, 'src/app/layouts/main/sub/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a screen path under src/ui matches no shape', write(r, 'src/ui/screens/list/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a path not under src matches no shape', write(r, 'ui/base/inputs/text-field/design/a.css'), 'Coder');
+  denies('UI-DSG-6 the design subfolder itself is no file to write', write(r, 'src/ui/base/inputs/text-field/design'), 'Coder');
+  denies('UI-DSG-6 a ".." segment out of an entity design subfolder', write(r, 'src/ui/base/inputs/text-field/design/../text-field.ts'), 'Coder');
 }
 {
   const r = root({ '.claude/ui-design.json': JSON.stringify({ styleLayer: ['styles', 'src/theme.css'], designDir: 'mockups' }) });
   allows('UI-DSG-5 a style layer directory', write(r, path.join(r, 'styles', 'base', 'reset.css')));
   allows('UI-DSG-5 a style layer file', write(r, path.join(r, 'src', 'theme.css')));
   allows('UI-DSG-5 the configured design directory', write(r, path.join(r, 'mockups', 'login', 'index.html')));
+  allows('UI-DSG-5 UI-DSG-6 the design subfolder of an entity stays writable although no styleLayer entry or designDir covers it', write(r, 'src/ui/base/inputs/text-field/design/text-field.css'));
   denies('UI-DSG-5 the default design directory is replaced by the configured one', write(r, path.join(r, 'design', 'x.html')), 'mockups');
   denies('UI-DSG-6 a file next to the style layer file with the same prefix', write(r, path.join(r, 'src', 'theme.css.ts')));
-  denies('UI-DSG-6 a component beside the style layer file', write(r, path.join(r, 'src', 'field.ts')), 'styles, src/theme.css, mockups, design/palette');
+  denies('UI-DSG-6 a component beside the style layer file', write(r, path.join(r, 'src', 'field.ts')), 'styles, src/theme.css, mockups, <entity folder>/design');
   allows('UI-DSG-6 a path with a "." segment inside the style layer', run(r, { tool_name: 'Edit', tool_input: { file_path: path.join(r, 'styles', '.', 'a.css') } }));
 }
 {
-  const r = root({
-    '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/palette', components: ['src'], requireAllImplemented: true }),
-    '.claude/ui-design.json': JSON.stringify({}),
-  });
-  allows('UI-DSG-5 the palette directory comes from ui-linkage.json', write(r, path.join(r, 'ds', 'palette', 'DS-A.json')));
-  denies('UI-DSG-5 a component path stays refused with the palette configured', write(r, path.join(r, 'src', 'DS-A.ts')), 'ds/palette');
+  // The entity shapes come from ui-entities.cjs, required inside the judged call: a hook installed without that module
+  // denies the write (the boundary fails closed, UI-DSG-6) instead of ending in an unhandled error that lets it through.
+  const lone = path.join(work, 'hook-alone');
+  fs.mkdirSync(lone, { recursive: true });
+  fs.copyFileSync(HOOK, path.join(lone, 'designer-write-boundary.cjs'));
+  const alone = path.join(lone, 'designer-write-boundary.cjs');
+  const r = root({});
+  denies('UI-DSG-6 without ui-entities.cjs a write to an entity design subfolder is denied, not let through',
+    run(r, { tool_name: 'Write', tool_input: { file_path: 'src/ui/base/inputs/text-field/design/a.css' } }, undefined, alone), 'cannot be read', 'Every write is refused');
+  denies('UI-DSG-6 without ui-entities.cjs a component path is denied too', run(r, { tool_name: 'Write', tool_input: { file_path: 'src/field.ts' } }, undefined, alone), 'cannot be read');
+  allows('UI-DSG-6 without ui-entities.cjs the design directory of the config still decides without the module',
+    run(r, { tool_name: 'Write', tool_input: { file_path: 'design/a.css' } }, undefined, alone));
 }
 {
-  // UI-DSG-40: the screen stylesheet directory is writable with no styleLayer entry covering it, by default
-  // (inside the design directory), when the design directory is moved, and when screenStyles is configured.
-  const r = root({ '.claude/ui-design.json': JSON.stringify({ designDir: 'mockups' }) });
-  allows('UI-DSG-40 UI-DSG-5 the default screenStyles directory is writable although designDir moved and no styleLayer covers it', write(r, 'design/style/screens/home.css'));
-  denies('UI-DSG-6 a sibling of the default screenStyles directory stays refused', write(r, 'design/style/screens-extra/x.css'), 'design/style/screens');
-  const r2 = root({ '.claude/ui-linkage.json': JSON.stringify({ screenStyles: 'ui/layout' }) });
-  allows('UI-DSG-40 a configured screenStyles directory is writable', write(r2, 'ui/layout/home.css'));
-  denies('UI-DSG-40 the default screenStyles directory is replaced by the configured one', write(r2, 'src/home.css'), 'ui/layout');
-  denies('UI-DSG-6 the refusal names the screen stylesheet directory', write(r2, 'src/x.ts'), 'screen stylesheet directory');
-}
-{
-  // A palette outside the design directory stays writable; the design directory is still the default.
-  const r = root({ '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/palette' }) });
-  allows('UI-DSG-5 a palette outside the design directory is writable', write(r, 'ds/palette/DS-A.json'));
-  allows('UI-DSG-5 the design directory stays the default', write(r, 'design/a.html'));
+  // UI-DSG-46: no key of .claude/ui-linkage.json is read. The palette and the screen stylesheet directory of the
+  // old layout are no allowed place, and an absent, unreadable or invalid file, or one that still holds the old keys,
+  // changes nothing in the decision.
+  const configs = [
+    ['absent', {}],
+    ['not JSON', { '.claude/ui-linkage.json': '{ nope' }],
+    ['not an object', { '.claude/ui-linkage.json': '"x"' }],
+    ['the old palette key', { '.claude/ui-linkage.json': JSON.stringify({ palette: 'ds/palette', components: ['src'], requireAllImplemented: true }) }],
+    ['the old screenStyles key', { '.claude/ui-linkage.json': JSON.stringify({ screenStyles: 'ui/layout' }) }],
+    ['old keys of the wrong type', { '.claude/ui-linkage.json': JSON.stringify({ palette: 1, screenStyles: '.' }) }],
+    ['old keys naming the repository root', { '.claude/ui-linkage.json': JSON.stringify({ palette: '.', screenStyles: '../s' }) }],
+  ];
+  for (const [label, files] of configs) {
+    const r = root(files);
+    allows(`UI-DSG-46 [${label}] the design directory is allowed`, write(r, 'design/login/a.css'));
+    allows(`UI-DSG-46 [${label}] the design subfolder of an entity is allowed`, write(r, 'src/ui/base/inputs/text-field/design/text-field.json'));
+    denies(`UI-DSG-46 [${label}] a component path is refused with the same text`, write(r, 'src/field.ts'), 'design, <entity folder>/design', 'Coder');
+    denies(`UI-DSG-46 [${label}] the palette directory of the old layout is no allowed place`, write(r, 'ds/palette/DS-A.json'), 'Coder');
+    denies(`UI-DSG-46 [${label}] the screen stylesheet directory of the old layout is no allowed place`, write(r, 'ui/layout/home.css'), 'Coder');
+  }
 }
 {
   // A symlink inside the design directory that points at component code must not carry a write out.
@@ -153,6 +199,16 @@ function denies(label, res, ...fragments) {
   if (linked) {
     denies('UI-DSG-6 a symlink out of the design directory is followed', write(r, path.join(r, 'design', 'link', 'new.ts')), 'Coder');
     allows('UI-DSG-6 a real file in the design directory beside the link', write(r, path.join(r, 'design', 'keep.html')));
+  }
+}
+{
+  // The same for an entity design subfolder: a link inside it that leaves it is followed, so the write is judged where it lands.
+  const r = root({ 'src/ui/base/inputs/text-field/design/keep.html': 'x', 'src/ui/base/inputs/text-field/code/a.ts': 'x' });
+  let linked = true;
+  try { fs.symlinkSync(path.join(r, 'src', 'ui', 'base', 'inputs', 'text-field', 'code'), path.join(r, 'src', 'ui', 'base', 'inputs', 'text-field', 'design', 'link'), 'dir'); } catch (e) { linked = false; if (process.platform !== 'win32') fail('symlink setup', e.message); }
+  if (linked) {
+    denies('UI-DSG-6 a symlink out of an entity design subfolder is followed', write(r, 'src/ui/base/inputs/text-field/design/link/new.ts'), 'Coder');
+    allows('UI-DSG-6 a real file in the entity design subfolder beside the link', write(r, 'src/ui/base/inputs/text-field/design/keep.html'));
   }
 }
 if (process.platform === 'win32') {
@@ -200,14 +256,7 @@ const badConfigs = [
   ['designDir is ".."', { '.claude/ui-design.json': '{"designDir": ".."}' }, 'designDir'],
   ['designDir is the repository root', { '.claude/ui-design.json': '{"designDir": "."}' }, 'designDir'],
   ['styleLayer element is the repository root', { '.claude/ui-design.json': '{"styleLayer": ["./"]}' }, 'styleLayer'],
-  ['palette is the repository root', { '.claude/ui-linkage.json': '{"palette": "."}' }, 'palette'],
-  ['ui-linkage.json not JSON', { '.claude/ui-linkage.json': '{ nope' }, 'ui-linkage.json'],
-  ['ui-linkage.json not an object', { '.claude/ui-linkage.json': '"x"' }, 'ui-linkage.json'],
-  ['palette not a string', { '.claude/ui-linkage.json': '{"palette": 1}' }, 'palette'],
-  ['UI-DSG-40 screenStyles not a string', { '.claude/ui-linkage.json': '{"screenStyles": 1}' }, 'screenStyles'],
-  ['UI-DSG-40 screenStyles is the repository root', { '.claude/ui-linkage.json': '{"screenStyles": "."}' }, 'screenStyles'],
-  ['UI-DSG-40 screenStyles leaves the repository', { '.claude/ui-linkage.json': '{"screenStyles": "../s"}' }, 'screenStyles'],
-  ['palette leaves the repository', { '.claude/ui-linkage.json': '{"palette": "../p"}' }, 'palette'],
+  // the linkage config is no part of the boundary any more (UI-DSG-46): its rows moved to the allow cases of section A
 ];
 for (const [label, files, fragment] of badConfigs) {
   const r = root(files);
@@ -320,4 +369,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-designer-hook.test.sh"
   exit 1
 fi
-echo "OK: ui-designer-hook.test.sh -- $OUT (UI-DSG-5, UI-DSG-6, UI-DSG-7, UI-DSG-8, UI-DSG-9, UI-DSG-35)"
+echo "OK: ui-designer-hook.test.sh -- $OUT (UI-DSG-5, UI-DSG-6, UI-DSG-7, UI-DSG-8, UI-DSG-9, UI-DSG-35, UI-DSG-40, UI-DSG-46, UI-ENT-2)"

@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.39.3 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core -->
 # Project Parameters — this project's coordinates and values
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by

@@ -50,12 +50,12 @@ const SOURCES = {
   const dflt = consumer(SOURCES);
   eq('UI-WEB-3 an absent config means the defaults: tokens in design/tokens, css in design/style (exit)', 0, tokens(dflt, ['build']).status);
   check('UI-WEB-3 the default style directory holds tokens.css', fs.existsSync(path.join(dflt, 'design/style/tokens.css')));
-  const custom = consumer(Object.assign({ '.claude/ui-web.json': { tokens: 'src/tok', style: 'assets/css', baselines: 'shots', viewport: '640x480' } }, { 'src/tok/a.json': { a: { b: { $value: '1' } } } }));
+  const custom = consumer(Object.assign({ '.claude/ui-web.json': { tokens: 'src/tok', style: 'assets/css', viewport: '640x480' } }, { 'src/tok/a.json': { a: { b: { $value: '1' } } } }));
   eq('UI-WEB-3 the tokens and style keys move the directories (exit)', 0, tokens(custom, ['build']).status);
   check('UI-WEB-3 the tokens and style keys move the directories', fs.existsSync(path.join(custom, 'assets/css/tokens.css')) && !fs.existsSync(path.join(custom, 'design/style/tokens.css')));
   const bad = [
     ['unknown key', { nope: 1 }, 'nope'], ['style number', { style: 1 }, 'style'], ['style outside', { style: '../x' }, 'style'],
-    ['tokens absolute', { tokens: '/abs' }, 'tokens'], ['baselines backslash', { baselines: 'a\\b' }, 'baselines'],
+    ['tokens absolute', { tokens: '/abs' }, 'tokens'], ['baselines of the old layout', { baselines: 'design/screenshots' }, 'baselines'],
     ['viewport number', { viewport: 800 }, 'viewport'], ['viewport shape', { viewport: '800' }, 'viewport'], ['viewport zero', { viewport: '0x600' }, 'viewport'],
     ['viewport fraction', { viewport: '800.5x600' }, 'viewport'], ['viewport spaces', { viewport: '800 x 600' }, 'viewport'],
   ];
@@ -64,6 +64,15 @@ const SOURCES = {
     eq(`UI-WEB-3 ${label} exits 2`, 2, r.status);
     check(`UI-WEB-3 ${label} names the key`, r.stderr.includes(`"${key}"`), r.stderr);
     eq(`UI-WEB-3 ${label} prints one line`, 1, r.stderr.trim().split('\n').length);
+  }
+  // UI-WEB-122: the key of the old layout is an unknown key whose message names the migration section, whatever its value
+  // (a valid directory, a backslash path or a number), and the key is refused by every web script that reads the config.
+  for (const value of ['design/screenshots', 'a\\b', 5]) {
+    const r = tokens(consumer({ '.claude/ui-web.json': { baselines: value } }), ['check']);
+    eq(`UI-WEB-122 the key baselines (${JSON.stringify(value)}) exits 2`, 2, r.status);
+    check(`UI-WEB-122 the message names the key ${JSON.stringify(value)}`, r.stderr.includes('unknown key "baselines"'), r.stderr);
+    check(`UI-WEB-122 the message names the migration section (${JSON.stringify(value)})`, r.stderr.includes('Migrating from the old layout') && r.stderr.includes('stack/ui/README.md'), r.stderr);
+    eq(`UI-WEB-122 the message is one line (${JSON.stringify(value)})`, 1, r.stderr.trim().split('\n').length);
   }
   eq('UI-WEB-3 an unreadable config exits 2', 2, tokens(consumer({ '.claude/ui-web.json': '{ nope' }), ['check']).status);
   eq('UI-WEB-3 a config that is not an object exits 2', 2, tokens(consumer({ '.claude/ui-web.json': '[]' }), ['check']).status);

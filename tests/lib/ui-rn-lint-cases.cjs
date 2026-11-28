@@ -108,6 +108,11 @@ function projectWithParser(options) {
   if (o.linkage) put(root, '.claude/ui-linkage.json', o.linkage);
   return root;
 }
+// The style files of the three kinds in a list of directories, as the config and the runner print them.
+const KINDS = ['styles.ts', 'styles.ios.ts', 'styles.android.ts'];
+const globsOf = (dirs) => dirs.flatMap((d) => KINDS.map((k) => `${d}/**/*.${k}`));
+// The `design/` subfolder of every entity of the fixture (UI-ENT-1), in the order of the entity paths.
+const ENTITY_DESIGNS = ['src/features/shop/screens/home/design', 'src/ui/base/controls/btn/design', 'src/ui/base/controls/card/design', 'src/ui/base/controls/lone/design'];
 function loadShipped(root) {
   const r = run('-e', [`const c = require(${JSON.stringify(path.join(root, '.claude/stack/ui-react-native/tooling/eslint.config.cjs'))}); console.log(JSON.stringify(c.map((e) => ({ files: e.files, rules: e.rules, plugins: Object.keys(e.plugins), parser: typeof e.languageOptions.parser.parse }))));`], { cwd: root });
   return r.status === 0 ? JSON.parse(r.stdout) : r;
@@ -117,16 +122,16 @@ function loadShipped(root) {
   const config = loadShipped(root);
   check('UI-RN-10 the shipped config loads from the vendored path (the parser is found in the project)', Array.isArray(config), config && config.stderr);
   const entry = config[0];
-  eq('UI-RN-5 UI-RN-10 the config covers the three kinds of style file under the style directory and the component directories', 'design/style/**/*.styles.ts design/style/**/*.styles.ios.ts design/style/**/*.styles.android.ts src/**/*.styles.ts src/**/*.styles.ios.ts src/**/*.styles.android.ts', entry.files.join(' '));
+  eq('UI-RN-5 UI-RN-10 the config covers the three kinds of style file under the style directory, the component directories and the design subfolder of every entity', globsOf(['design/style', 'src', ...ENTITY_DESIGNS]).join(' '), entry.files.join(' '));
   eq('UI-RN-10 the plugin is registered as ui-rn', 'ui-rn', entry.plugins.join(' '));
   eq('UI-RN-10 both rules are errors', 'error error', `${entry.rules['ui-rn/style-imports'][0]} ${entry.rules['ui-rn/style-values'][0]}`);
   eq('UI-RN-10 the token file is <style>/tokens.ts under the root', path.join(root, 'design', 'style', 'tokens.ts'), entry.rules['ui-rn/style-imports'][1].tokensFile);
   eq('UI-RN-10 the TypeScript parser is the one in use', 'function', entry.parser);
   const moved = loadShipped(projectWithParser({ config: { style: 'app/style' }, linkage: { components: ['app/ui', 'app/screens'] } }));
-  eq('UI-RN-10 the directories come from the React Native config and the linkage config', 'app/style/**/*.styles.ts app/style/**/*.styles.ios.ts app/style/**/*.styles.android.ts app/ui/**/*.styles.ts app/ui/**/*.styles.ios.ts app/ui/**/*.styles.android.ts app/screens/**/*.styles.ts app/screens/**/*.styles.ios.ts app/screens/**/*.styles.android.ts', moved[0].files.join(' '));
+  eq('UI-RN-10 the directories come from the React Native config and the linkage config, and the design subfolders of the entities are covered whichever component directories are listed', globsOf(['app/style', 'app/ui', 'app/screens', ...ENTITY_DESIGNS]).join(' '), moved[0].files.join(' '));
   eq('UI-RN-10 the token file follows the style directory', path.join('app', 'style', 'tokens.ts'), path.relative(path.join(root, '..'), moved[0].rules['ui-rn/style-imports'][1].tokensFile).split(path.sep).slice(1).join(path.sep));
   const globs = run(path.join(TOOLING, 'ui-rn-lint.cjs'), ['--root', root, 'globs']);
-  eq('UI-RN-10 UI-RN-56 UI-RN-59 the runner prints the same globs, then the screen globs and the screen stylesheet globs', [...entry.files, 'src/screens/**/*.tsx', 'src/screens/**/*.jsx', 'design/style/screens/**/*.styles.ts', 'design/style/screens/**/*.styles.ios.ts', 'design/style/screens/**/*.styles.android.ts'].join('\n'), globs.stdout.trim());
+  eq('UI-RN-10 UI-RN-56 the runner prints the same globs, then the screen globs of the folder of each screen entity', [...entry.files, 'src/features/shop/screens/home/**/*.tsx', 'src/features/shop/screens/home/**/*.jsx'].join('\n'), globs.stdout.trim());
 }
 
 // ---- the runner, with a stand-in for ESLint ------------------------------------------------------------------
@@ -147,7 +152,7 @@ function runner(root, exitCode) {
   eq('UI-RN-10 the runner passes a clean ESLint run (exit)', 0, clean.status);
   eq('UI-RN-10 the runner starts ESLint once, in the project root', 1, clean.calls.length);
   eq('UI-RN-10 with no ESLint config of the project it uses the shipped one', path.join(TOOLING, 'eslint.config.cjs'), clean.calls[0].args[clean.calls[0].args.indexOf('--config') + 1]);
-  check('UI-RN-5 it passes the globs of the three kinds of style file, and a missing directory is no error', clean.calls[0].args.includes('--no-error-on-unmatched-pattern') && clean.calls[0].args.includes('design/style/**/*.styles.ios.ts') && clean.calls[0].args.includes('src/**/*.styles.android.ts'), clean.calls[0].args.join(' '));
+  check('UI-RN-5 it passes the globs of the three kinds of style file, and a missing directory is no error', clean.calls[0].args.includes('--no-error-on-unmatched-pattern') && clean.calls[0].args.includes('design/style/**/*.styles.ios.ts') && clean.calls[0].args.includes('src/**/*.styles.android.ts') && clean.calls[0].args.includes('src/ui/base/controls/btn/design/**/*.styles.ts'), clean.calls[0].args.join(' '));
   eq('UI-RN-10 ESLint finding problems (exit 1) fails the job (exit 1)', 1, runner(root, 1).status);
   const crashed = runner(root, 2);
   eq('UI-RN-13 ESLint failing to run (exit 2) never passes: exit 1', 1, crashed.status);
@@ -179,6 +184,9 @@ if (REAL) {
   fs.symlinkSync(path.join(DEPS, 'node_modules'), path.join(root, 'node_modules'), 'junction');
   put(root, 'design/style/tokens.ts', 'export const space2 = 8 as const;\nexport const colorBrandPrimary = "#0055ff" as const;\n');
   for (const f of fs.readdirSync(path.join(root, 'design/style'))) if (f.endsWith('.styles.ts') && f !== 'tokens.ts') fs.rmSync(path.join(root, 'design/style', f));
+  // The element stylesheets of the fixture lie in their entity folders, under the default components directory `src`, and
+  // import a `./tokens` that is not there: they are the fixture's, not the cases', so they go too.
+  for (const [, lower] of fx.ELEMENTS) fs.rmSync(path.join(root, 'src/ui/base/controls', lower, 'design', `${lower}.styles.ts`), { force: true });
   const lint = () => run(path.join(root, '.claude/stack/ui-react-native/tooling/ui-rn-lint.cjs'), ['--root', root], { cwd: root });
   put(root, 'design/style/ok.styles.ts', "import { space2, colorBrandPrimary } from './tokens';\nexport const root = { padding: space2 * 2, color: colorBrandPrimary, flex: 1, margin: 0, flexDirection: 'row' };\n");
   const ok = lint();
@@ -199,6 +207,14 @@ if (REAL) {
   }
   put(root, 'src/comp/comp.styles.ts', "import { space2 } from '../../design/style/tokens';\nexport const a = { padding: 8 };\n");
   eq('UI-RN-10 real ESLint: a style file in a components directory is covered', 1, lint().status);
+  fs.rmSync(path.join(root, 'src/comp/comp.styles.ts'));
+  // The design subfolder of an entity is covered whichever directories the linkage config lists as components (UI-RN-10).
+  put(root, '.claude/ui-linkage.json', { components: ['elsewhere'] });
+  eq('UI-RN-10 real ESLint: with no component directory over src the clean tree still passes', 0, lint().status);
+  put(root, 'src/ui/base/controls/lone/design/lone.styles.ts', "import { View } from 'react-native';\nexport const a = {};\n");
+  const entityLint = lint();
+  eq('UI-RN-10 real ESLint: the style file of an entity in its design subfolder is judged though no component directory lists it', 1, entityLint.status);
+  check('UI-RN-10 real ESLint: it is reported with its file and line', /lone\.styles\.ts[\s\S]*1:1[\s\S]*import/.test(entityLint.stdout), entityLint.stdout + entityLint.stderr);
 }
 
-finish(`the import rule rejects every form of loading a module but the token file, the value rule rejects raw colours, fonts, weights and sizes at any depth and what it cannot judge while accepting tokens, keywords, zero, proportions and token arithmetic, a parse error is reported with the line, the shipped config covers the default, ios and android style files in the style and component directories, and the runner never turns a failed or crashed ESLint into a pass${REAL ? ' (also through the real ESLint)' : ''}`);
+finish(`the import rule rejects every form of loading a module but the token file, the value rule rejects raw colours, fonts, weights and sizes at any depth and what it cannot judge while accepting tokens, keywords, zero, proportions and token arithmetic, a parse error is reported with the line, the shipped config covers the default, ios and android style files in the style and component directories and in the design subfolder of every entity, and the runner never turns a failed or crashed ESLint into a pass${REAL ? ' (also through the real ESLint)' : ''}`);

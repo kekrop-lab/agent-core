@@ -1,8 +1,8 @@
-### UI-PAL-1 — A palette element is one JSON spec file named after its ID inside the palette directory
+### UI-PAL-1 — A palette element is a base element or a block, described by the passport in the `design/` subfolder of its folder
 - **kind:** req
-- **depends:** UI-LNK-1
+- **depends:** UI-STP-1, UI-STP-3
 
-The palette directory is set by the `palette` key of the linkage config (UI-LNK-1). Each element is exactly one file `<palette>/<ID>.json`; the file's base name must equal the spec's `id`, and no two specs carry the same `id`.
+Each palette element is exactly one passport `design/<folder-name>.json` in the folder of its entity (UI-STP-1); the spec's `id` is the element's ID (UI-STP-3), and no two specs carry the same `id`. The palette is found by walking the source tree for these passports, not by a configured directory.
 The format is stack-neutral: a spec names no framework, style language or file kind. JSON is chosen so that every script that reads a palette parses the same bytes without a dialect.
 
 ### UI-PAL-2 — An element ID is `DS-` plus uppercase segments and is stable for the element's whole life
@@ -19,11 +19,11 @@ A purely visual change that only touches the element's styles does not change th
 
 ### UI-PAL-4 — A spec has eight required keys, `extends` is the one optional key, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-STP-2, UI-STP-5
 
-The required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed.
+The eight required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed. Besides them the passport of a base element or a block carries `level` (UI-STP-2), and that of a block `builtFrom` (UI-STP-5).
 The optional key is `extends` (UI-PAL-10). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
-A key outside these nine is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
+A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
 - **kind:** req
@@ -53,16 +53,17 @@ Example: `{"name": "change", "meaning": "the user changed the text", "payload": 
 
 ### UI-PAL-9 — Pointers to styles and samples are repo-relative paths to files that exist
 - **kind:** req
-- **depends:** UI-PAL-4, UI-PAL-6
+- **depends:** UI-PAL-4, UI-PAL-6, UI-STP-10, UI-STP-11
 
 `styles` is a non-empty array of pointers to the files that carry the element's styles; a `sample` of UI-PAL-6 is a pointer to a sample file. A pointer is a repo-root-relative path with `/` separators that stays inside the repository and names an existing file.
+The own pointers of a spec name files in the `design/` subfolder of the element's own folder: the stylesheet and the samples (UI-STP-10, UI-STP-11).
 The spec says nothing about the kind of file behind a pointer (CSS, a `*.styles.ts` object, HTML): that is the platform layer's business.
 
-### UI-PAL-10 — An element may extend one base element with `extends`, to a chain of any depth
+### UI-PAL-10 — An element may extend one element of its own level with `extends`, to a chain of any depth
 - **kind:** req
-- **depends:** UI-PAL-2, UI-PAL-3, UI-PAL-4, UI-PAL-11, UI-LNK-16
+- **depends:** UI-PAL-2, UI-PAL-3, UI-PAL-4, UI-PAL-11, UI-LNK-16, UI-STR-15
 
-`extends` is a string `DS-<BASE>@<version>`: the ID of the base element (UI-PAL-2), `@`, and the base version the element was written against, spelled by the version rules of UI-LNK-16. An element extends at most one base; the base may itself extend another, to any depth.
+`extends` is a string `DS-<BASE>@<version>`: the ID of the extended element (UI-PAL-2), `@`, and the version of it the element was written against, spelled by the version rules of UI-LNK-16. A base element extends only a base element and a block only a block (UI-STR-15). An element extends at most one other; that one may itself extend another, to any depth.
 The spec has no syntax to remove an inherited entry: an element adds entries and replaces inherited ones by name (UI-PAL-11).
 
 ### UI-PAL-11 — The resolved contract of an element is its base's resolved contract, then its own entries

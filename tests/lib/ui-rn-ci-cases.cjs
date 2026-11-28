@@ -58,7 +58,7 @@ check('UI-RN-35 the install commands of the README repeat the table', readme.inc
 }
 
 // ---- UI-RN-28: the fragments -------------------------------------------------------------------------------
-eq('UI-RN-28 UI-FMT-5 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-format.yml ui-rn-image.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
+eq('UI-RN-28 UI-FMT-5 the fragments sit under ci/', 'ui-rn-a11y.yml ui-rn-board.yml ui-rn-format.yml ui-rn-image.yml ui-rn-lint.yml ui-rn-screenshots.yml ui-rn-tokens.yml', fs.readdirSync(path.join(LAYER, 'ci')).sort().join(' '));
 {
   const tokens = fragment('ui-rn-tokens');
   eq('UI-RN-28 the tokens fragment defines the job and its defaults', '.ui-react-native-tokens-defaults ui-react-native-tokens', Object.keys(tokens).sort().join(' '));
@@ -159,9 +159,9 @@ function releaseRules(label, job) {
   const jobs = {};
   for (const f of fs.readdirSync(path.join(LAYER, 'ci'))) Object.assign(jobs, fragment(f.replace(/\.yml$/, '')));
   const names = Object.keys(jobs).filter((n) => !n.startsWith('.')).sort();
-  eq('UI-RN-28 UI-RNA-6 the layer defines exactly seven jobs on its image and the job that builds the image', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-format ui-react-native-image-build ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
+  eq('UI-RN-28 UI-RNA-6 the layer defines exactly eight jobs on its image and the job that builds the image', 'ui-react-native-a11y ui-react-native-a11y-release ui-react-native-board ui-react-native-format ui-react-native-image-build ui-react-native-lint ui-react-native-screenshots ui-react-native-screenshots-release ui-react-native-tokens', names.join(' '));
   eq('UI-RN-26 only the two release jobs run on the release checkpoint', 'ui-react-native-a11y-release ui-react-native-screenshots-release', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /CI_COMMIT_TAG/.test(r.if))).join(' '));
-  eq('UI-RN-25 only the screenshot, the accessibility, the tokens, the lint and the format job run on a merge request', 'ui-react-native-a11y ui-react-native-format ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
+  eq('UI-RN-25 only the screenshot, the accessibility, the board, the tokens, the lint and the format job run on a merge request', 'ui-react-native-a11y ui-react-native-board ui-react-native-format ui-react-native-lint ui-react-native-screenshots ui-react-native-tokens', names.filter((n) => jobs[n].rules && jobs[n].rules.some((r) => /merge_request/.test(r.if))).sort().join(' '));
   check('UI-RN-28 every job of the layer extends its own .<job>-project hook last', names.every((n) => jobs[n].extends[jobs[n].extends.length - 1] === `.${n}-project`));
   check('UI-RN-28 every job namespaced ui-react-native- (VEN-SEAM-9, the layer basename)', names.every((n) => n.startsWith('ui-react-native-')));
 }
@@ -241,7 +241,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else files.push(p); } };
   walk(path.join(root, 'ui-rn-screenshots'), '');
   eq('UI-RN-25 the artifact directory holds the element list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt stories/src/card/card.tsx/DS-CARD/default.png', files.sort().join(' '));
-  fx.adopt(root, path.join(root, 'ui-rn-screenshots'), 'design/screenshots');
+  fx.adopt(root, path.join(root, 'ui-rn-screenshots'));
   fs.rmSync(path.join(root, 'ui-rn-screenshots'), { recursive: true });
   fx.commitAll(root, 'baseline');
   const again = job(root, 'mr');

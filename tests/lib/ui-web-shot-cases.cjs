@@ -1,5 +1,5 @@
 // tests/lib/ui-web-shot-cases.cjs — the cases of tests/ui-web-shot.test.sh (facts UI-WEB-17, UI-WEB-20,
-// UI-WEB-21, UI-WEB-27, UI-WEB-28): the render command for the Designer's check and the browser driving of
+// UI-WEB-21, UI-WEB-27, UI-WEB-28, UI-WEB-119, UI-WEB-122): the render command for the Designer's check and the browser driving of
 // the screenshot check. No browser: the scripts run in a consumer-shaped tree whose node_modules holds the
 // stand-in of tests/lib/fake-playwright.cjs, which records every request made of a browser and runs the
 // in-page code against a stub of the document. Node core only.
@@ -33,7 +33,7 @@ function calls(root) {
   return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 }
 function shot(root, args, e) { return run(path.join(root, SHOT), ['--root', root].concat(args), { env: env(root, e), cwd: root }); }
-const sample = (root) => path.join(root, 'design/samples/btn-default.html');
+const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/samples/default.html');
 
 // ---- UI-WEB-21: usage ------------------------------------------------------------------------------------
 {
@@ -50,17 +50,41 @@ const sample = (root) => path.join(root, 'design/samples/btn-default.html');
   eq('UI-WEB-21 no browser was started for any usage error', 0, calls(root).length);
 }
 
-// ---- UI-WEB-21: nothing inside the baselines directory --------------------------------------------------------
+// ---- UI-WEB-21, UI-SCB-2: nothing inside the `design/baselines` folder of any entity ------------------------------
 {
   const root = tree(true);
-  for (const target of ['design/screenshots', 'design/screenshots/DS-BTN']) {
+  // The folder of an entity of any level is refused, whether or not it exists yet, nested folders included.
+  put(root, 'src/features/home/screens/main/design/main.json', { level: 'screen' });
+  const refused = [
+    'src/ui/base/controls/btn/design/baselines', 'src/ui/base/controls/btn/design/baselines/default',
+    'src/ui/base/controls/card/design/baselines', 'src/features/home/screens/main/design/baselines',
+  ];
+  for (const target of refused) {
     const r = shot(root, [sample(root), '--out', path.join(root, target)]);
-    eq(`UI-WEB-21 --out ${target} (inside the baselines) exits 2`, 2, r.status);
+    eq(`UI-WEB-21 UI-SCB-2 --out ${target} (inside the baselines of an entity) exits 2`, 2, r.status);
+    check(`UI-WEB-21 UI-SCB-2 the message names the baselines folder of the entity (${target})`, r.stderr.includes('baselines folder') && r.stderr.includes('design/baselines'), r.stderr);
     eq(`UI-WEB-21 nothing is written to ${target}`, false, fs.existsSync(path.join(root, target)));
   }
   eq('UI-WEB-21 the browser is not started for it', 0, calls(root).length);
+  // Beside the baselines folder, and in the design folder itself, is allowed: only the baselines folder is protected.
+  eq('UI-WEB-21 an --out in the design/ folder beside baselines is written', 0, shot(root, [sample(root), '--out', path.join(root, 'src/ui/base/controls/btn/design/proposal')]).status);
+  eq('UI-WEB-21 an --out that only starts like the baselines folder is written', 0, shot(root, [sample(root), '--out', path.join(root, 'src/ui/base/controls/btn/design/baselines-new')]).status);
+  eq('UI-WEB-21 the browser was started for the two allowed runs', 2, calls(root).filter((c) => c.call === 'launch').length);
+  // UI-WEB-122 UI-SCB-1: no key of the web config says where the baselines lie.
   put(root, '.claude/ui-web.json', { baselines: 'shots', viewport: '640x480' });
-  eq('UI-WEB-21 the baselines directory comes from the web config', 2, shot(root, [sample(root), '--out', path.join(root, 'shots')]).status);
+  const old = shot(root, [sample(root), '--out', path.join(root, 'shots')]);
+  eq('UI-WEB-122 the key baselines of the old layout ends the render command with exit 2', 2, old.status);
+  check('UI-WEB-122 the message names the key and the migration section', old.stderr.includes('unknown key "baselines"') && old.stderr.includes('Migrating from the old layout'), old.stderr);
+  eq('UI-WEB-122 nothing is written to the folder the key named', false, fs.existsSync(path.join(root, 'shots')));
+}
+// UI-WEB-119 UI-ENT-6: a directory of the old layout under the root is a usage error of the render command too.
+{
+  const root = tree(true);
+  fs.mkdirSync(path.join(root, 'design/palette'), { recursive: true });
+  const r = shot(root, [sample(root), '--out', 'o']);
+  eq('UI-WEB-119 a directory of the old layout ends the render command with exit 2', 2, r.status);
+  check('UI-WEB-119 the message is the one of the discovery', r.stderr.includes('the old UI layout is not supported') && r.stderr.includes('design/palette'), r.stderr);
+  eq('UI-WEB-119 the browser is not started for it', 0, calls(root).length);
 }
 
 // ---- UI-WEB-21: the browser cannot start -----------------------------------------------------------------------
@@ -82,14 +106,14 @@ const sample = (root) => path.join(root, 'design/samples/btn-default.html');
   const out = path.join(root, 'shots');
   const r = shot(root, [sample(root), '--out', out]);
   eq('UI-WEB-21 a render exits 0', 0, r.status);
-  check('UI-WEB-21 the PNG is written as <dir>/<name>.png', fs.existsSync(path.join(out, 'btn-default.png')));
+  check('UI-WEB-21 the PNG is written as <dir>/<name>.png', fs.existsSync(path.join(out, 'default.png')));
   const c = calls(root);
   const ctx = c.find((x) => x.call === 'newContext').opts;
   eq('UI-WEB-21 the window has the viewport of the web config', '640x480', `${ctx.viewport.width}x${ctx.viewport.height}`);
   eq('UI-WEB-28 the device scale factor is 1', 1, ctx.deviceScaleFactor);
   eq('UI-WEB-28 the browser is headless', true, c.find((x) => x.call === 'launch').opts.headless);
   const go = c.find((x) => x.call === 'goto');
-  check('UI-WEB-21 the file is opened from file://', go.url.startsWith('file:///') && go.url.endsWith('btn-default.html'), go.url);
+  check('UI-WEB-21 the file is opened from file://', go.url.startsWith('file:///') && go.url.endsWith('default.html'), go.url);
   const shotCall = c.find((x) => x.call === 'page.screenshot').opts;
   eq('UI-WEB-21 the screenshot is of the full page', true, shotCall.fullPage);
   eq('UI-WEB-28 animations are disabled in the screenshot', 'disabled', shotCall.animations);
@@ -152,7 +176,7 @@ const sample = (root) => path.join(root, 'design/samples/btn-default.html');
   check('UI-WEB-27 a story that fails to render stops the run (message)', bad.stderr.includes('failed to render'), bad.stderr);
   fs.writeFileSync(dom, '[]');
   const none = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_DOM: dom, FAKE_PW_PARAMS: params }), cwd: root });
-  eq('UI-WEB-27 a page without the tagged element is NO-ROOT', 'NO-ROOT design/samples/btn-default.html DS-BTN default\nNO-ROOT design/samples/btn-hover.html DS-BTN hover', none.stdout.trim());
+  eq('UI-WEB-27 a page without the tagged element is NO-ROOT', 'NO-ROOT src/ui/base/controls/btn/design/samples/default.html DS-BTN default\nNO-ROOT src/ui/base/controls/btn/design/samples/hover.html DS-BTN hover', none.stdout.trim());
   const launch = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_MODE: 'launch-fails' }), cwd: root });
   eq('UI-WEB-21 compare with a browser that cannot start exits 1', 1, launch.status);
   check('UI-WEB-21 compare names the install command', launch.stderr.includes('npx playwright install chromium'), launch.stderr);
@@ -181,5 +205,5 @@ function get(url, p) {
   check('UI-WEB-27 the server never leaves the served directory (sibling prefix)', (await get(server.url, `/%2e%2e/${path.basename(dir)}-secret.txt`))[0] >= 403);
   check('UI-WEB-27 the server listens on the local interface only', server.url.startsWith('http://127.0.0.1:'));
   await server.close();
-  finish('the render command refuses an --out inside the baselines directory, names the install command when the browser cannot start, renders the full page at the configured viewport with device scale 1, animations off, the caret hidden and the network refused, switches the pseudo-locale on only for --pseudo, and the screenshot check captures the first tagged element of samples and of stories served from a local server');
+  finish('the render command refuses an --out inside the design/baselines folder of any entity and a baselines key or an old-layout directory, names the install command when the browser cannot start, renders the full page at the configured viewport with device scale 1, animations off, the caret hidden and the network refused, switches the pseudo-locale on only for --pseudo, and the screenshot check captures the first tagged element of samples and of stories served from a local server');
 })();

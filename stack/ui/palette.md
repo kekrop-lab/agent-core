@@ -1,11 +1,20 @@
 # UI Layer — Palette Format and Linkage Check
 
-The contract of the shared `stack/ui` layer: the format of a palette element spec and the check that keeps components in step with it. It holds nothing that depends on a UI platform; a platform layer on top of it names the kind of file behind a style pointer.
+The contract of the shared `stack/ui` layer: the structure model, the format of a palette element spec and the check that keeps components in step with it. It holds nothing that depends on a UI platform; a platform layer on top of it names the kind of file behind a style pointer.
+
+<!-- id: structure -->
+## 0. The structure model
+
+Every UI entity is at one of four levels: base element, block, screen, layout (UI-STR-1). A base element paints and contains no palette element (UI-STR-2, UI-STR-3); a block lays out base elements and other blocks (UI-STR-4); a screen is built only from blocks (UI-STR-5, `screens.md#screens`); a layout contains screens (UI-STR-6). The palette is the base elements and the blocks, the entities with a `DS-` ID (UI-STP-3). Binding to a store is UI-STR-7. An entity is one folder with a Designer-owned `design/` subfolder, groups are folders, the files common to the whole application stay global (UI-STR-8 to UI-STR-10). Where the folders lie per framework is UI-STL-1 to UI-STL-4; what `design/` holds is UI-STP-10 and UI-STP-11.
+
+* **Design first.** The `design/` subfolder comes before the code: the merge gate and the release checkpoint judge it by UI-STR-11 and UI-STR-12.
+* **Naming.** A state or a variant is named by its look, not by its sample data (UI-STR-13, UI-STR-14).
+* **Level of a passport** is stated by its key `level` and by its path, and a tool compares them (UI-STR-16, UI-STP-2).
 
 <!-- id: ownership -->
 ## 1. Who owns what
 
-* The Designer owns the element specs and the style files they point at. The Coder owns component behaviour.
+* The Designer owns the `design/` subfolder of every entity (the passports, the entity stylesheets, the samples and the baselines) and the global design files; the Coder owns component behaviour and everything outside `design/` (UI-STR-8, UI-LAY-2).
 * A spec never describes component logic. A component writes no styles of its own: it uses the Designer's.
 * A component names the element version it implements. The linkage check (`.claude/stack/ui/tooling/ui-linkage.cjs`) fails when a declared version is not the element's current one.
 
@@ -16,28 +25,29 @@ The contract of the shared `stack/ui` layer: the format of a palette element spe
 
 | key | type | default | meaning |
 |---|---|---|---|
-| `palette` | string | `design/palette` | directory of the element specs |
 | `components` | array of strings | `["src"]` | directories scanned for component sources |
 | `requireAllImplemented` | boolean | `false` | report an element no component declares |
 | `tsconfig` | string | `tsconfig.json` | TypeScript config read for import aliases (`baseUrl`, `paths`, relative `extends`); the default may be absent, a set path must exist |
-| `screenStyles` | string | `design/style/screens` | directory of the screen stylesheets, one per screen: layout properties and token values only, owned by the Designer (`design.md#mockup`) |
+
+No key says where the palette or the screen stylesheets lie: the entities are found by their `design/` subfolders (UI-STR-16), and a screen stylesheet lies in the `design/` subfolder of its screen (UI-STP-10, `design.md#mockup`). The keys `palette` and `screenStyles` of the previous layout are refused with a message that names the migration section of the README.
 
 Paths are repo-root-relative with `/` separators and stay inside the repository. An unreadable file, an unknown key or a value of the wrong type makes the script exit 2 with a message naming the key. A `tsconfig` that is set but missing, or any tsconfig file that is read and cannot be parsed (comments and trailing commas are allowed), exits 2 naming the file.
 
 <!-- id: element-spec -->
 ## 3. Element spec
 
-One file `<palette>/<ID>.json` per element; the base name equals the spec's `id`. JSON, no comments. The format names no framework, style language or file kind.
+One passport per element, `design/<folder-name>.json` in the folder of its entity (UI-STP-1); the file name is the folder name and `id` is a key inside it (UI-STP-3). JSON, no comments. The format names no framework, style language or file kind. The keys of a base element and of a block are UI-STP-4 and UI-STP-5; those of a screen and a layout are UI-STP-6 and UI-STP-7 (`screens.md#screens`). The example is the passport of a base element.
 
 ```json
 {
+  "level": "base",
   "id": "DS-FIELD-TEXT",
   "version": 3,
   "sizes": ["compact", "regular"],
   "variants": ["outlined", "filled"],
   "states": [
-    { "name": "default", "sample": "design/samples/field-text-default.html" },
-    { "name": "error", "sample": "design/samples/field-text-error.html" }
+    { "name": "default", "sample": "src/ui/base/inputs/field-text/design/samples/default.html" },
+    { "name": "error", "sample": "src/ui/base/inputs/field-text/design/samples/error.html" }
   ],
   "events": [
     { "name": "change", "meaning": "the user changed the text", "payload": "value" }
@@ -45,20 +55,22 @@ One file `<palette>/<ID>.json` per element; the base name equals the spec's `id`
   "textSlots": [
     { "name": "label", "purpose": "the visible caption of the field" }
   ],
-  "styles": ["design/styles/field-text.css"]
+  "styles": ["src/ui/base/inputs/field-text/design/field-text.css"]
 }
 ```
 
+* `level`: `base`, `block`, `screen` or `layout`, required, and equal to the level the path of the folder gives (UI-STP-2, UI-STR-16).
+* `builtFrom` (a block only): the IDs, without versions, of the base elements and blocks the block is built from (UI-STP-5).
 * `id`: `DS-` plus uppercase segments, matching `DS-[A-Z0-9]+(-[A-Z0-9]+)*`. Never renamed, never reused for another element: a renamed element is a new element and the old ID is removed.
 * `version`: an integer of 1 or more, written without a fraction or exponent. Increase it whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning. A purely visual change to the styles leaves it as is.
 * `sizes`, `variants`: arrays of unique lowercase names matching `[a-z0-9]+(-[a-z0-9]+)*`; empty for an element with a single look.
-* `states`: a non-empty array of `{name, sample}`; `name` as above and unique; `sample` is a pointer to a sample showing the element in exactly that state. With `extends` the own array may be empty, because the resolved states must be non-empty.
+* `states`: a non-empty array of `{name, sample}`; `name` as above and unique, and a name by look, never by sample data (UI-STR-13); `sample` is a pointer to a sample showing the element in exactly that state, `design/samples/<state>.<ext>` of its own folder (UI-STP-11). With `extends` the own array may be empty, because the resolved states must be non-empty.
 * `events`: an array of `{name, meaning, payload}`; `name` as above and unique; `meaning` a non-empty sentence about what the user did or intends; `payload` optional, the value handed to the listener. Name an event by meaning, never by a platform event.
 * `textSlots`: an array of `{name, purpose}`; `name` as above and unique; `purpose` a non-empty sentence. Text reaches the element only through its slots; a spec holds no literal user-facing string and no translation key.
-* `styles`: a non-empty array of pointers to the files that carry the element's styles.
+* `styles`: a non-empty array of pointers to the files that carry the element's styles, in its own `design/` subfolder (UI-STP-10). The stylesheet of a base element paints; that of a block has layout properties and token values only (UI-STR-4, UI-DSG-40).
 * A pointer is a repo-root-relative path with `/` separators that stays inside the repository and names an existing file.
-* `extends` (optional): a string `DS-<BASE>@<version>`, one base element and the base version the element was written against, spelled as a plain integer (the spelling rule of a declaration, section 4). Any other spelling is a MALFORMED spec.
-* The other eight keys are required. Any key outside these nine is ignored by the check, so another reader of the palette can add one.
+* `extends` (optional): a string `DS-<BASE>@<version>`, one base element and the base version the element was written against, spelled as a plain integer (the spelling rule of a declaration, section 4). Any other spelling is a MALFORMED spec. It names an element of the same level only: base to base, block to block (UI-STR-15, UI-STP-9).
+* The other keys of the level are required. Any key a level does not define is ignored by the check, so another reader of the palette can add one (UI-STP-8).
 
 <!-- id: extends -->
 ### Inheritance
@@ -99,13 +111,14 @@ A component declares the element version it implements with the text `implements
 | `DEBT <spec path>: <ID> extends <BASE>@<pinned>, current version is <current>` | the pinned base version is a plain integer below the base's version; not a failure |
 | `NEWER <spec path>: <ID> extends <BASE>@<pinned>, current version is <current>` | the pinned base version is above the base's version |
 | `UNKNOWN-BASE <spec path>: <ID> extends <BASE>@<pinned>, which names no usable palette element` | the base is no palette element, or its spec is malformed |
+| `CROSS-LEVEL <spec path>: <ID> extends <BASE>@<pinned>, an entity of the level <level>, ...` | the base is an entity of another level; `extends` stays within one level |
 | `CYCLE <ID> -> <ID> -> ... -> <ID>: extends forms a cycle` | the chain of `extends` reaches an element again; printed once per cycle, starting at its smallest ID |
 | `UNIMPLEMENTED <ID>: no component declares it` | only with `requireAllImplemented`; no component declares the element at any version |
-| `MALFORMED <path>: <reason>` | a `*.json` in the palette directory is not valid JSON, breaks this format or points at a missing file |
+| `MALFORMED <path>: <reason>` | a passport is not valid JSON, breaks this format, points at a missing file or states a `level` that differs from its path |
 | `NEAR-MISS <path>:<line>: <text>` | a comment line has `implements` (any letter case) followed by a `ds-` operand but no valid declaration, e.g. `implements DS-A @3`, `implements ds-a@3`, `implements DS-A` |
 
 * A declaration naming a malformed element gets no STALE or UNKNOWN line; the MALFORMED line is its only report.
-* A tree with no finding prints `ui-linkage: OK (<E> elements, <C> components)` as its last line and exits 0; DEBT lines, if any, come first, sorted with the rest. Any finding means exit 1 and no OK line. An absent palette directory is an empty palette.
+* A tree with no finding prints `ui-linkage: OK (<E> elements, <C> components)` as its last line and exits 0; DEBT lines, if any, come first, sorted with the rest. Any finding means exit 1 and no OK line. A tree with no entity is an empty palette; a directory of the previous layout is never that case, it is a usage error that names the migration section of the README.
 * Exit codes: 0 success (DEBT lines do not count as findings); 1 findings; 2 usage error (unknown command or option, bad config).
 * The CI job `ui-linkage-check` (`.claude/stack/ui/ci/ui-linkage.yml`) runs `check` on every pipeline and is blocking.
 
@@ -149,6 +162,7 @@ A component declares the element version it implements with the text `implements
 <!-- id: reuse -->
 ## 7. Reuse before adding
 
-* **Designer.** Before adding an element to the palette, name the closest existing elements and say why a new variant, size or state of one of them, or an element extending one of them (`extends`, section 3), does not fit. The `SIMILAR` lines of `ui-estimate.cjs` are the starting list, not the whole search. Record the reason in the merge request description or in the spec of the new element.
+* **Designer.** Before adding an element to the palette, check that it is no duplicate of an existing block or state (UI-STR-4, UI-STR-13), then name the closest existing elements and say why a new variant, size or state of one of them, or an element extending one of them (`extends`, section 3), does not fit. The `SIMILAR` lines of `ui-estimate.cjs` are the starting list, not the whole search. Record the reason in the merge request description or in the spec of the new element.
 * **Coder.** Before adding a component for a palette element, check whether an existing component does the job: a variant of it, or a component that extends it. A component of a derived element may inherit the component of its base element, for example `FieldNumber extends InputBase<number>`. When a new component is added instead, say in the merge request description why no existing one fits.
+* **Icons.** A base element that shows an icon takes its name as an input and draws the glyph itself; it never contains the palette Icon element (UI-STR-3).
 * **Shared styling.** What is common to the whole application goes in the design tokens and the global base stylesheets (`stack/ui-web/style.md#ownership`). What several elements share is a base element that the others extend, so they inherit its styles; a rule copied into the stylesheets of several elements is not the way.

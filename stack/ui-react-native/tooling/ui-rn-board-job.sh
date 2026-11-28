@@ -1,0 +1,27 @@
+#!/bin/sh
+# ui-rn-board-job.sh — the body of the CI job ui-react-native-board (ci/ui-rn-board.yml; facts UI-BRD-18, UI-BRD-21), so that a
+# run can be reproduced by hand from the repository root:
+#   1. the dependency install of the screenshot job, with the refusals of its script (two lockfiles or none is exit 2; the
+#      whole command of $UI_RN_INSTALL replaces them);
+#   2. the check of the consumer's own Storybook and react-native-web (exit 2 naming the package before the build);
+#   3. ui-rn-samples.cjs, which writes the stories of the samples, and `ui-board.cjs stories`, which writes the stories of the
+#      screens inside their layouts;
+#   4. the Storybook build, $UI_RN_STORYBOOK_BUILD (default below), into storybook-static;
+#   5. `ui-board.cjs build --storybook storybook-static`, which writes the board into ui-board/ (the job's artifact).
+# Exit: the first step that fails decides; 0 the board is written, 2 a refusal of the install, of the check or of the board.
+#
+# POSIX sh only (BusyBox-safe). The install and the check are the shared steps of the screenshot script, so they cannot drift
+# apart: UI_RN_JOB_LABEL is the prefix of their refusals.
+set -eu
+
+SHOTS_JOB=.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh
+SAMPLES=.claude/stack/ui-react-native/tooling/ui-rn-samples.cjs
+BOARD=.claude/stack/ui/tooling/ui-board.cjs
+BUILD="${UI_RN_STORYBOOK_BUILD:-npx storybook build -o storybook-static}"
+
+UI_RN_JOB_LABEL=ui-rn-board sh "$SHOTS_JOB" install
+UI_RN_JOB_LABEL=ui-rn-board sh "$SHOTS_JOB" require
+node "$SAMPLES"
+node "$BOARD" stories
+eval "$BUILD"
+node "$BOARD" build --storybook storybook-static

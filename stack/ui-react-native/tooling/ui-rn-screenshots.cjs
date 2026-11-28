@@ -10,7 +10,8 @@
 //   node ui-rn-screenshots.cjs compare --elements <file> --out <dir> [--storybook <dir>]
 //                                      [--renderer <module>] [--root <dir>]
 //
-// The baselines compared are `<baselines>/<ID>/<state>.png`, the react-native-web set.
+// The baseline of a state is `design/baselines/<state>.png` in the folder of the element's entity (UI-SCB-1), the
+// react-native-web set; `compare` refuses an --out inside the `design/baselines` folder of any entity (UI-RN-67).
 // --renderer exists for the tests of the layer only (UI-RN-34): no environment variable selects a renderer and
 // the CI jobs never pass the flag.
 

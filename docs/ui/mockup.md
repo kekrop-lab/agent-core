@@ -50,6 +50,6 @@ A `data-ds-change` records what the Designer intends; the palette specs and thei
 - **kind:** info
 - **depends:** UI-MCK-2, UI-MCK-3, UI-WEB-4, UI-WEB-21, UI-WEB-29, UI-WEB-55, UI-WEB-60
 
-Each stylesheet of the style layer a mockup or a sample uses is linked as its copy `<name>.inline.css` (UI-WEB-55), so the icons show when the page opens from `file://` with no server, and UI-MCK-2 holds. The copies are files the published pages reference, so the artifact publishes them with the rest (UI-MCK-3).
+Each stylesheet of the style layer or of an entity a mockup or a sample uses is linked as its copy `<name>.inline.css` (UI-WEB-55), so the icons show when the page opens from `file://` with no server, and UI-MCK-2 holds. The copies are files the published pages reference, so the artifact publishes them with the rest (UI-MCK-3).
 The `styles` pointer of an element spec keeps naming the original stylesheet (UI-WEB-4), and the screenshot run (UI-WEB-21, UI-WEB-29) renders the samples as they link, icons included. Only the production application links the originals (UI-WEB-60).
 No script checks this fact; the Reviewer judges it.

@@ -8,12 +8,19 @@ It carries an override that gives `*.html` files under the source tree the `angu
 
 ### UI-FMT-2 — A `.prettierignore` template lists what Prettier never formats, and the consumer's root config is one line that re-exports the shared config
 - **kind:** req
-- **depends:** UI-FMT-1, UI-FMT-4, UI-FMT-5, UI-WEB-55, UI-RN-7
+- **depends:** UI-FMT-1, UI-FMT-4, UI-FMT-5, UI-FMT-10, UI-WEB-55, UI-RN-7
 
 The layers ship a `.prettierignore` template that excludes the generated `*.inline.css` copies (UI-WEB-55), the generated `tokens.ts` (UI-RN-7), the screenshot baselines, the lockfiles, `.claude/` and the directory of the design mockups.
-The design directory is excluded as a whole except its style layer `design/style/`, which stays formatted because the format jobs check it (UI-FMT-4, UI-FMT-5). The template also excludes `node_modules/`, `dist/` and `coverage/`.
-The design directory is named `design` in the template; a consumer whose design directory has another name edits those two lines of its copy.
+The design directory at the repository root is excluded as a whole except its style layer `design/style/`, which stays formatted because the format jobs check it (UI-FMT-4, UI-FMT-5). The `design/` subfolder of an entity is treated as UI-FMT-10 says. The template also excludes `node_modules/`, `dist/` and `coverage/`.
+The design directory is named `design` in the template; a consumer whose design directory has another name edits the lines that name it in its copy.
 The consumer's Prettier config at its repository root is one line that re-exports the shared config of UI-FMT-1, and the README of each layer shows that line.
+
+### UI-FMT-10 — In the `design/` subfolder of an entity only the stylesheet is formatted, and the passport, the samples and the baselines are not
+- **kind:** req
+- **depends:** UI-FMT-4, UI-FMT-5, UI-STP-10, UI-STL-5, UI-STL-6, UI-WEB-55
+
+The `.prettierignore` template excludes the content of every `design/` subfolder (UI-STP-10) of the source tree except the stylesheet of the entity: `<name>.css` in a web project and `<name>.styles.ts`, `<name>.styles.ios.ts` and `<name>.styles.android.ts` in a React Native project (UI-STL-5, UI-STL-6). The format jobs check those stylesheets with the rest of the source (UI-FMT-4, UI-FMT-5).
+The passport, the `samples/` folder and the `baselines/` folder stay excluded: data, drawings and images, not source. A generated `*.inline.css` copy (UI-WEB-55) stays excluded wherever it lies, also beside a stylesheet of a `design/` subfolder.
 
 ### UI-FMT-3 — Prettier is recorded in the version table of each layer's README and installed in the layer image, and a consumer lists the same version in its `package.json`
 - **kind:** req

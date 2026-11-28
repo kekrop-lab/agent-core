@@ -19,7 +19,7 @@
 # their own module objects (both are looked up at call time).
 #
 # Cases:
-#   A. THE #164 SEQUENCE (consumer dnd-helper-back, 2026-09-29/30): a coder
+#   A. THE #164 SEQUENCE (a consumer project, 2026-09-29/30): a coder
 #      window is closed BEFORE the coder's own handoff_signal lands (so the
 #      signal's label event falls OUTSIDE the window's [started, ended] span);
 #      a later round's handoff_signal and then the Architect's close-time

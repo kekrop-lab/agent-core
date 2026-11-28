@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Oracle for the structure checker of `stack/angular` (agent-core Task #1009; facts UI-ANG-42 to UI-ANG-51; the
-# edited facts UI-ANG-9, UI-ANG-26, UI-ANG-33, UI-ANG-36; the screen stylesheet of a page and the template rule of Task #1142,
-# facts UI-ANG-25, UI-ANG-61 to UI-ANG-64).
+# edited facts UI-ANG-9, UI-ANG-26, UI-ANG-33, UI-ANG-36; the screen stylesheet and the template rule of Task #1142,
+# facts UI-ANG-25, UI-ANG-61 to UI-ANG-64; the per-entity layout of Task #1176, facts UI-ANG-57, UI-ANG-68, UI-ANG-73 to UI-ANG-76).
 #
 #   A — one clean tree exits 0 and prints the OK line alone; it holds the borderline cases of every rule that must NOT
 #       be reported (5 files in a palette folder, a `_support/` subfolder over the count, a node_modules folder,
@@ -47,39 +47,39 @@ mkdir -p "$BASE"
 (
   cd "$BASE"
   # a palette element with exactly 5 files (the limit itself is no finding)
-  put src/ui/inputs/button/button.ts <<'EOF'
+  put src/ui/base/inputs/button/button.ts <<'EOF'
 /**
  * A button. Input: label. Output: pressed.
  */
 @Component({ selector: 'ds-button', template: '<button>//{{ label }}</button>' })
 export class Button {}
 EOF
-  put src/ui/inputs/button/button.spec.ts <<'EOF'
+  put src/ui/base/inputs/button/button.spec.ts <<'EOF'
 describe('button', () => {});
 EOF
-  put src/ui/inputs/button/button.stories.ts <<'EOF'
+  put src/ui/base/inputs/button/button.stories.ts <<'EOF'
 export default {};
 EOF
-  put src/ui/inputs/button/button.html <<'EOF'
+  put src/ui/base/inputs/button/button.html <<'EOF'
 <!-- eslint-disable-line no-console -->
 <button></button>
 EOF
-  put src/ui/inputs/button/button.scss <<'EOF'
+  put src/ui/base/inputs/button/button.scss <<'EOF'
 button { color: var(--ds-color); }
 EOF
   # the helper subfolder is outside the count, whatever it holds and however deep
-  mkdir -p src/ui/inputs/_support/deep
-  for i in 1 2 3 4 5 6 7; do : > "src/ui/inputs/_support/s$i.txt"; : > "src/ui/inputs/_support/deep/d$i.txt"; done
+  mkdir -p src/ui/base/inputs/_support/deep
+  for i in 1 2 3 4 5 6 7; do : > "src/ui/base/inputs/_support/s$i.txt"; : > "src/ui/base/inputs/_support/deep/d$i.txt"; done
   # a second group with a component (a palette folder needs one), and a directive and a pipe: a folder and a test
   # each, no story, no description
-  put src/ui/layout/gap/gap.ts <<'EOF'
+  put src/ui/base/layout/gap/gap.ts <<'EOF'
 /**
  * A gap. Input: size.
  */
 @Component({ selector: 'ds-gap', template: '' })
 export class Gap {}
 EOF
-  put src/ui/layout/gap/gap.spec.ts <<'EOF'
+  put src/ui/base/layout/gap/gap.spec.ts <<'EOF'
 describe('gap', () => {});
 EOF
   put src/core/format/format.ts <<'EOF'
@@ -116,26 +116,26 @@ EOF
 @Component({ selector: 'bad', styles: [] })
 export class Bad {}
 EOF
-  # a feature with pages, components and routing
+  # a feature with screens, blocks and routing
   put src/features/orders/index.ts <<'EOF'
-export * from './pages/list/list';
+export * from './screens/list/list';
 EOF
-  put src/features/orders/pages/list/list.ts <<'EOF'
+  put src/features/orders/screens/list/list.ts <<'EOF'
 /**
  * The order list page.
  */
 @Component({ selector: 'app-list', templateUrl: './list.html' })
 export class List {}
 EOF
-  put src/features/orders/pages/list/list.spec.ts <<'EOF'
+  put src/features/orders/screens/list/list.spec.ts <<'EOF'
 describe('list', () => {});
 EOF
-  put src/features/orders/pages/list/list.html <<'EOF'
+  put src/features/orders/screens/list/list.html <<'EOF'
 <!-- a <style> inside a comment is no style -->
 <div [style.color]="c" style="color: red"></div>
 EOF
   # a regular expression holding `/*` ahead of a described component must not swallow the description
-  put src/features/orders/components/row/row.ts <<'EOF'
+  put src/features/orders/blocks/row/row.ts <<'EOF'
 export const trim = (u: string) => u.replace(/\/*/, '');
 /**
  * An order row.
@@ -147,7 +147,7 @@ export class Row {}
 class Hidden {}
 EOF
   # a spec may carry a host component with styles: a spec is no unit
-  put src/features/orders/components/row/row.spec.ts <<'EOF'
+  put src/features/orders/blocks/row/row.spec.ts <<'EOF'
 @Component({ selector: 'host', styles: ['x{}'], template: '<style></style>' })
 class Host {}
 describe('row', () => {});
@@ -155,12 +155,33 @@ EOF
   put src/features/orders/routing/routes.ts <<'EOF'
 export const routes = [];
 EOF
-  # a feature with no pages and no routing: only index.ts stays
+  # a feature with no screens and no routing: only index.ts stays
   put src/features/session/index.ts <<'EOF'
 export * from './session';
 EOF
   put src/features/session/session.ts <<'EOF'
 export class Session {}
+EOF
+  # a block of the palette (ui/blocks/<domain>/<name>) and a layout (app/layouts/<name>): a folder and a test each
+  put src/ui/blocks/forms/field/field.ts <<'EOF'
+/**
+ * A field. Input: label.
+ */
+@Component({ selector: 'ds-field', template: '' })
+export class Field {}
+EOF
+  put src/ui/blocks/forms/field/field.spec.ts <<'EOF'
+describe('field', () => {});
+EOF
+  put src/app/layouts/shell/shell.ts <<'EOF'
+/**
+ * The application shell.
+ */
+@Component({ selector: 'app-shell', template: '<router-outlet />' })
+export class Shell {}
+EOF
+  put src/app/layouts/shell/shell.spec.ts <<'EOF'
+describe('shell', () => {});
 EOF
 )
 
@@ -202,39 +223,39 @@ assert_eq "UI-ANG-42 an argument with a trailing slash exits 0" "0" "$RC"
 
 # ---- B: one fixture per rule --------------------------------------------------------------------------------------
 new_case
-put src/ui/inputs/button/other.ts <<'EOF'
+put src/ui/base/inputs/button/other.ts <<'EOF'
 @Directive({ selector: '[other]' })
 export class Other {}
 EOF
-put src/ui/inputs/button/other.spec.ts <<'EOF'
+put src/ui/base/inputs/button/other.spec.ts <<'EOF'
 describe('other', () => {});
 EOF
-rm src/ui/inputs/button/button.scss src/ui/inputs/button/button.html
-expect_one "UI-ANG-44 unit-folder: two units in one folder" "src/ui/inputs/button" unit-folder "holds 2 components, directives or pipes, one per folder"
+rm src/ui/base/inputs/button/button.scss src/ui/base/inputs/button/button.html
+expect_one "UI-ANG-44 unit-folder: two units in one folder" "src/ui/base/inputs/button" unit-folder "holds 2 components, directives or pipes, one per folder"
 
 new_case
-rm src/ui/inputs/button/button.spec.ts
-expect_one "UI-ANG-44 unit-test: a palette unit without its spec" "src/ui/inputs/button/button.ts" unit-test "no button.spec.ts beside it"
+rm src/ui/base/inputs/button/button.spec.ts
+expect_one "UI-ANG-44 unit-test: a palette unit without its spec" "src/ui/base/inputs/button/button.ts" unit-test "no button.spec.ts beside it"
 
 new_case
 rm src/core/format/format.spec.ts
 expect_one "UI-ANG-44 unit-test: a pipe without its spec" "src/core/format/format.ts" unit-test "no format.spec.ts beside it"
 
 new_case
-rm src/features/orders/components/row/row.spec.ts
-expect_one "UI-ANG-44 unit-test: a feature component without its spec" "src/features/orders/components/row/row.ts" unit-test "no row.spec.ts beside it"
+rm src/features/orders/blocks/row/row.spec.ts
+expect_one "UI-ANG-44 unit-test: a feature component without its spec" "src/features/orders/blocks/row/row.ts" unit-test "no row.spec.ts beside it"
 
 new_case
-rm src/features/orders/pages/list/list.spec.ts
-expect_one "UI-ANG-44 page-test: a page without its spec" "src/features/orders/pages/list/list.ts" page-test "no list.spec.ts beside it"
+rm src/features/orders/screens/list/list.spec.ts
+expect_one "UI-ANG-44 screen-test: a page without its spec" "src/features/orders/screens/list/list.ts" screen-test "no list.spec.ts beside it"
 
 new_case
-: > src/ui/inputs/button/extra.txt
-expect_one "UI-ANG-45 palette-size: 6 files in a palette folder" "src/ui/inputs/button" palette-size "6 files, at most 5"
+: > src/ui/base/inputs/button/extra.txt
+expect_one "UI-ANG-45 palette-size: 6 files in a palette folder" "src/ui/base/inputs/button" palette-size "6 files, at most 5"
 
 new_case
-for i in 1 2 3 4 5 6; do : > "src/ui/inputs/g$i.txt"; done
-expect_one "UI-ANG-45 palette-size: the group folder counts too, the folders below it do not" "src/ui/inputs" palette-size "6 files, at most 5"
+for i in 1 2 3 4 5 6; do : > "src/ui/base/inputs/g$i.txt"; done
+expect_one "UI-ANG-45 palette-size: the group folder counts too, the folders below it do not" "src/ui/base/inputs" palette-size "6 files, at most 5"
 
 new_case
 rm src/features/session/index.ts
@@ -242,34 +263,68 @@ expect_one "UI-ANG-45 feature-index: a feature without index.ts" "src/features/s
 
 new_case
 mkdir -p src/features/orders/helpers/box
-cp src/features/orders/components/row/row.ts src/features/orders/helpers/box/box.ts
-cp src/features/orders/components/row/row.spec.ts src/features/orders/helpers/box/box.spec.ts
-expect_one "UI-ANG-45 feature-layout: a component outside pages/ and components/" "src/features/orders/helpers/box/box.ts" feature-layout "component outside pages/ and components/"
+cp src/features/orders/blocks/row/row.ts src/features/orders/helpers/box/box.ts
+cp src/features/orders/blocks/row/row.spec.ts src/features/orders/helpers/box/box.spec.ts
+expect_one "UI-ANG-74 feature-layout: a component outside screens/ and blocks/" "src/features/orders/helpers/box/box.ts" feature-layout "component outside screens/ and blocks/"
 
 new_case
-cp src/features/orders/components/row/row.ts src/features/orders/box.ts
-cp src/features/orders/components/row/row.spec.ts src/features/orders/box.spec.ts
-expect_one "UI-ANG-45 feature-layout: a component directly in the feature folder" "src/features/orders/box.ts" feature-layout "component outside pages/ and components/"
+cp src/features/orders/blocks/row/row.ts src/features/orders/box.ts
+cp src/features/orders/blocks/row/row.spec.ts src/features/orders/box.spec.ts
+expect_one "UI-ANG-74 feature-layout: a component directly in the feature folder" "src/features/orders/box.ts" feature-layout "component outside screens/ and blocks/"
 
 new_case
-mv src/features/orders/pages/list/list.ts src/features/orders/pages/list.ts
-mv src/features/orders/pages/list/list.spec.ts src/features/orders/pages/list.spec.ts
-rm -rf src/features/orders/pages/list
-expect_one "UI-ANG-45 feature-layout: a component directly in pages/" "src/features/orders/pages/list.ts" feature-layout "component directly in pages/, not in its own folder"
+mv src/features/orders/screens/list/list.ts src/features/orders/screens/list.ts
+mv src/features/orders/screens/list/list.spec.ts src/features/orders/screens/list.spec.ts
+rm -rf src/features/orders/screens/list
+expect_one "UI-ANG-74 feature-layout: a component directly in screens/" "src/features/orders/screens/list.ts" feature-layout "component directly in screens/, not in its own folder"
+
+new_case
+mv src/features/orders/blocks/row/row.ts src/features/orders/blocks/row.ts
+mv src/features/orders/blocks/row/row.spec.ts src/features/orders/blocks/row.spec.ts
+rm -rf src/features/orders/blocks/row
+expect_one "UI-ANG-74 feature-layout: a component directly in blocks/" "src/features/orders/blocks/row.ts" feature-layout "component directly in blocks/, not in its own folder"
+
+new_case
+mv src/app/layouts/shell/shell.ts src/app/layouts/shell.ts
+mv src/app/layouts/shell/shell.spec.ts src/app/layouts/shell.spec.ts
+rm -rf src/app/layouts/shell
+expect_one "UI-ANG-74 feature-layout: a layout directly in layouts/, not in its own folder" "src/app/layouts/shell.ts" feature-layout "component directly in layouts/, not in its own folder"
+
+new_case
+cp src/app/layouts/shell/shell.ts src/app/layouts/box.ts
+cp src/app/layouts/shell/shell.spec.ts src/app/layouts/box.spec.ts
+mkdir -p src/app/layouts/box
+mv src/app/layouts/box.ts src/app/layouts/box.spec.ts src/app/layouts/box/
+run
+assert_eq "UI-ANG-74 feature-layout: a layout in its own folder under layouts/ is clean" "angular-structure: OK" "$OUT"
+
+new_case
+rm src/app/layouts/shell/shell.spec.ts
+expect_one "UI-ANG-44 unit-test: a layout without its spec is judged like any unit outside the screens" "src/app/layouts/shell/shell.ts" unit-test "no shell.spec.ts beside it"
+
+new_case
+put src/features/orders/screens/list/extra.ts <<'EOF'
+@Directive({ selector: '[extra]' })
+export class Extra {}
+EOF
+put src/features/orders/screens/list/extra.spec.ts <<'EOF'
+describe('extra', () => {});
+EOF
+expect_one "UI-ANG-44 unit-folder: two units in the folder of a screen" "src/features/orders/screens/list" unit-folder "holds 2 components, directives or pipes, one per folder"
 
 # palette (UI-ANG-51)
 PALETTE_MSG="folder holds no palette element; non-element helpers belong in _support/"
 new_case
-put src/ui/kit/some-helper/some-helper.ts <<'EOF'
+put src/ui/base/kit/some-helper/some-helper.ts <<'EOF'
 export const helper = 1;
 EOF
-expect_one "UI-ANG-51 palette: a helper folder outside _support/" "src/ui/kit/some-helper" palette "$PALETTE_MSG"
+expect_one "UI-ANG-51 palette: a helper folder outside _support/" "src/ui/base/kit/some-helper" palette "$PALETTE_MSG"
 
 new_case
-put src/ui/kit/_support/some-helper/some-helper.ts <<'EOF'
+put src/ui/base/kit/_support/some-helper/some-helper.ts <<'EOF'
 export const helper = 1;
 EOF
-put src/ui/kit/_support/some-helper.ts <<'EOF'
+put src/ui/base/kit/_support/some-helper.ts <<'EOF'
 export const helper = 1;
 EOF
 run
@@ -277,52 +332,103 @@ assert_eq "UI-ANG-51 palette: the same helper folder under _support/ exits 0" "0
 assert_eq "UI-ANG-51 palette: the same helper folder under _support/ is clean" "angular-structure: OK" "$OUT"
 
 new_case
-put src/ui/kit/chip/chip.ts <<'EOF'
+put src/ui/base/kit/chip/chip.ts <<'EOF'
 /**
  * A chip.
  */
 @Component({ selector: 'ds-chip', template: '' })
 export class Chip {}
 EOF
-put src/ui/kit/chip/chip.spec.ts <<'EOF'
+put src/ui/base/kit/chip/chip.spec.ts <<'EOF'
 describe('chip', () => {});
 EOF
-put src/ui/kit/chip/parts/part.ts <<'EOF'
+put src/ui/base/kit/chip/parts/part.ts <<'EOF'
 export const part = 1;
 EOF
 run
 assert_eq "UI-ANG-51 palette: an element folder with a component file, and a folder nested below it, exit 0" "0" "$RC"
 assert_eq "UI-ANG-51 palette: an element folder is clean" "angular-structure: OK" "$OUT"
 
-new_case
-put src/ui/_support/foo/foo.ts <<'EOF'
+for fixed in base blocks; do
+  new_case
+  put "src/ui/$fixed/_support/foo/foo.ts" <<'EOF'
 export const foo = 1;
 EOF
+  run
+  assert_eq "UI-ANG-51 palette: a _support directly in ui/$fixed/ is no group, nothing below it is reported" "angular-structure: OK" "$OUT"
+done
+
+new_case
+put src/ui/blocks/forms/some-helper/some-helper.ts <<'EOF'
+export const helper = 1;
+EOF
+expect_one "UI-ANG-51 palette: a helper folder in a domain of ui/blocks/ is reported like one of ui/base/" "src/ui/blocks/forms/some-helper" palette "$PALETTE_MSG"
+
+# UI-ANG-75: a component outside its element folder: directly in a group, in ui/base/, in ui/blocks/ or in ui/
+OUTSIDE_MSG="component outside its element folder <group>/<name>/"
+for where in src/ui/base/kit src/ui/blocks/forms src/ui/base src/ui/blocks src/ui; do
+  new_case
+  put "$where/loose.ts" <<'EOF'
+/**
+ * A loose component.
+ */
+@Component({ selector: 'ds-loose', template: '' })
+export class Loose {}
+EOF
+  put "$where/loose.spec.ts" <<'EOF'
+describe('loose', () => {});
+EOF
+  expect_one "UI-ANG-75 palette: a component directly in $where/" "$where/loose.ts" palette "$OUTSIDE_MSG"
+done
+new_case
+put src/ui/base/kit/_support/loose.ts <<'EOF'
+/**
+ * A helper component.
+ */
+@Component({ selector: 'ds-loose', template: '' })
+export class Loose {}
+EOF
+put src/ui/base/kit/_support/loose.spec.ts <<'EOF'
+describe('loose', () => {});
+EOF
 run
-assert_eq "UI-ANG-51 palette: a _support directly in ui/ is no group, nothing below it is reported" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-75 palette: a component below _support/ is never reported" "angular-structure: OK" "$OUT"
+new_case
+put src/ui/base/kit/loose.spec.ts <<'EOF'
+@Component({ selector: 'host', template: '' })
+class Host {}
+describe('loose', () => {});
+EOF
+put src/ui/base/kit/loose.stories.ts <<'EOF'
+@Component({ selector: 'story-host', template: '' })
+class Host {}
+export default {};
+EOF
+run
+assert_eq "UI-ANG-75 palette: a spec or a story with the decorator text directly in a group is no component" "angular-structure: OK" "$OUT"
 
 # several groups, mixed folders: only the helper folders are reported, sorted by path, counted in the summary; a file
 # lying directly in a group and a spec holding a host component do not make a folder an element
 new_case
-put src/ui/kit/some-helper/some-helper.ts <<'EOF'
+put src/ui/base/kit/some-helper/some-helper.ts <<'EOF'
 export const helper = 1;
 EOF
-put src/ui/kit/_support/x/x.ts <<'EOF'
+put src/ui/base/kit/_support/x/x.ts <<'EOF'
 export const x = 1;
 EOF
-put src/ui/inputs/id-gen/id-gen.ts <<'EOF'
+put src/ui/base/inputs/id-gen/id-gen.ts <<'EOF'
 export const id = 1;
 EOF
-put src/ui/layout/host-only/host-only.spec.ts <<'EOF'
+put src/ui/base/layout/host-only/host-only.spec.ts <<'EOF'
 @Component({ selector: 'host', template: '' })
 class Host {}
 EOF
-: > src/ui/layout/loose.txt
+: > src/ui/base/layout/loose.txt
 run
 assert_eq "UI-ANG-51 palette: several groups exit 1" "1" "$RC"
-assert_eq "UI-ANG-51 UI-ANG-43 palette: the helper folders of every group, sorted, and counted" "src/ui/inputs/id-gen: [angular-structure/palette] $PALETTE_MSG
-src/ui/kit/some-helper: [angular-structure/palette] $PALETTE_MSG
-src/ui/layout/host-only: [angular-structure/palette] $PALETTE_MSG
+assert_eq "UI-ANG-51 UI-ANG-43 palette: the helper folders of every group, sorted, and counted" "src/ui/base/inputs/id-gen: [angular-structure/palette] $PALETTE_MSG
+src/ui/base/kit/some-helper: [angular-structure/palette] $PALETTE_MSG
+src/ui/base/layout/host-only: [angular-structure/palette] $PALETTE_MSG
 angular-structure: 3 findings" "$OUT"
 
 row_ts() { # row_ts <text before the decorator> [<extra metadata line>]: the row component with that prefix
@@ -330,7 +436,7 @@ row_ts() { # row_ts <text before the decorator> [<extra metadata line>]: the row
     printf '%s\n' "$1"
     printf '%s\n' "@Component({ selector: 'app-row', template: '',"
     printf '%s\n' "${2:- host: {} }) export class Row {}"
-  } > src/features/orders/components/row/row.ts
+  } > src/features/orders/blocks/row/row.ts
 }
 for variant in 'none|' 'a line comment|// An order row.' 'a one-star block|/* An order row. */' 'an empty doc block|/** */' 'the empty block /**/|/**/' 'a doc block of tags only|/** @input x */' 'a doc block of stars only|/**
  *
@@ -339,142 +445,184 @@ for variant in 'none|' 'a line comment|// An order row.' 'a one-star block|/* An
   row_ts "${variant#*|}"
   # the decorator stands on the line after the prefix
   PREFIX_LINES="$(printf '%s\n' "${variant#*|}" | wc -l)"
-  expect_one "UI-ANG-46 description: ${variant%%|*}" "src/features/orders/components/row/row.ts:$((PREFIX_LINES + 1))" description "public component has no description comment"
+  expect_one "UI-ANG-46 description: ${variant%%|*}" "src/features/orders/blocks/row/row.ts:$((PREFIX_LINES + 1))" description "public component has no description comment"
 done
 new_case
 {
   printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '' })" "export default class Row {}"
-} > src/features/orders/components/row/row.ts
+} > src/features/orders/blocks/row/row.ts
 run
 assert_eq "UI-ANG-46 description: a described default export is clean" "angular-structure: OK" "$OUT"
 new_case
 {
   printf '%s\n' "@Component({ selector: 'app-row', template: '' })" "export abstract class Row {}"
-} > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-46 description: an abstract exported component needs one" "src/features/orders/components/row/row.ts:1" description "public component has no description comment"
+} > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-46 description: an abstract exported component needs one" "src/features/orders/blocks/row/row.ts:1" description "public component has no description comment"
 new_case
 {
   printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '' })" "export class Row {}" "" "@Component({ selector: 'app-two', template: '' })" "export class Two {}"
-} > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-46 description: only the class without a description is reported, at its decorator line" "src/features/orders/components/row/row.ts:5" description "public component has no description comment"
+} > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-46 description: only the class without a description is reported, at its decorator line" "src/features/orders/blocks/row/row.ts:5" description "public component has no description comment"
 
 new_case
-: > src/features/orders/components/row/row.scss
-expect_one "UI-ANG-47 feature-styles: a style file" "src/features/orders/components/row/row.scss" feature-styles "style file in a feature"
+: > src/features/orders/blocks/row/row.scss
+expect_one "UI-ANG-47 feature-styles: a style file" "src/features/orders/blocks/row/row.scss" feature-styles "style file in a feature"
 
 new_case
-printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styles: ['a { color: red }'] })" "export class Row {}" > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-47 feature-styles: a styles property" "src/features/orders/components/row/row.ts:3" feature-styles "styles in the component metadata"
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styles: ['a { color: red }'] })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-47 feature-styles: a styles property" "src/features/orders/blocks/row/row.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styleUrl: './row.css' })" "export class Row {}" > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-47 feature-styles: a styleUrl property" "src/features/orders/components/row/row.ts:3" feature-styles "styles in the component metadata"
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styleUrl: './row.css' })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-47 feature-styles: a styleUrl property" "src/features/orders/blocks/row/row.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  'styleUrls': ['./row.css'] })" "export class Row {}" > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-47 feature-styles: a quoted styleUrls property" "src/features/orders/components/row/row.ts:3" feature-styles "styles in the component metadata"
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  'styleUrls': ['./row.css'] })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-47 feature-styles: a quoted styleUrls property" "src/features/orders/blocks/row/row.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/pages/list/list.html
-expect_one "UI-ANG-47 feature-styles: a <style> element in an HTML template" "src/features/orders/pages/list/list.html:2" feature-styles "<style> element in a template"
+printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/screens/list/list.html
+expect_one "UI-ANG-47 feature-styles: a <style> element in an HTML template" "src/features/orders/screens/list/list.html:2" feature-styles "<style> element in a template"
 
 new_case
-printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row',"  "  template: '<style>a{}</style>' })" "export class Row {}" > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-47 feature-styles: a <style> element in an inline template" "src/features/orders/components/row/row.ts:3" feature-styles "<style> element in a template"
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row',"  "  template: '<style>a{}</style>' })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-47 feature-styles: a <style> element in an inline template" "src/features/orders/blocks/row/row.ts:3" feature-styles "<style> element in a template"
 
 new_case
-printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', styles: ['a{}'], template: '<style></style>' })" "export class Button {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', styles: ['a{}'], template: '<style></style>' })" "export class Button {}" > src/ui/base/inputs/button/button.ts
 run
 assert_eq "UI-ANG-47 feature-styles: a palette component is not a feature component" "angular-structure: OK" "$OUT"
 
-# feature-styles: a page may link one screen stylesheet (UI-ANG-25, UI-ANG-47, UI-ANG-63). From a page folder
-# `src/features/orders/pages/list/` the repository root is five folders up.
-SCREEN="../../../../../design/style/screens/home.css"
-page_with() { # page_with <metadata properties>: the list page with one more `@Component` property block
-  printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  $1 })" "export class List {}" > src/features/orders/pages/list/list.ts
+# feature-styles: a screen may link its own stylesheet `design/<screen>.css` (UI-ANG-25, UI-ANG-47, UI-ANG-63): the
+# folder of the screen is `src/features/orders/screens/list/`, the stylesheet `design/list.css` in it.
+SCREEN="./design/list.css"
+screen_with() { # screen_with <metadata properties>: the list screen with one more `@Component` property block
+  printf '%s\n' "/** The order list screen. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  $1 })" "export class List {}" > src/features/orders/screens/list/list.ts
 }
 
 new_case
-page_with "styleUrl: '$SCREEN'"
+screen_with "styleUrl: '$SCREEN'"
 run
-assert_eq "UI-ANG-63 a page that links one stylesheet under screenStyles gives no finding (styleUrl)" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-63 a screen that links its own stylesheet gives no finding (styleUrl)" "angular-structure: OK" "$OUT"
 
 new_case
-page_with "styleUrls: ['$SCREEN']"
+screen_with "styleUrls: ['$SCREEN']"
 run
-assert_eq "UI-ANG-63 a page that links one stylesheet under screenStyles gives no finding (styleUrls)" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-63 a screen that links its own stylesheet gives no finding (styleUrls)" "angular-structure: OK" "$OUT"
 
 new_case
-page_with "styleUrl: '../../../../../design/style/screens/deep/home.css'"
+screen_with "styleUrl: 'design/list.css'"
 run
-assert_eq "UI-ANG-63 a stylesheet below the screens directory counts" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-63 the link is compared as a normalized path, so design/list.css is the same file as ./design/list.css" "angular-structure: OK" "$OUT"
 
 new_case
-page_with "styleUrl: './list.css'"
-expect_one "UI-ANG-63 a page that links a stylesheet beside it is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: '../../../../../design/style/screens/home.css'"
+expect_one "UI-ANG-63 the old shared screens directory is not the stylesheet of a screen" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-page_with "styleUrl: '../../../../../design/style/other/home.css'"
-expect_one "UI-ANG-63 a page that links a stylesheet outside screenStyles is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: './design/other.css'"
+expect_one "UI-ANG-63 a stylesheet of the design/ folder with another name is a finding" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-page_with "styleUrl: '../../../../../design/style/screens-extra/home.css'"
-expect_one "UI-ANG-63 a directory that only starts with the screens directory name is not under it" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: './list.css'"
+expect_one "UI-ANG-63 a screen that links a stylesheet beside it is a finding" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-page_with "styleUrls: ['$SCREEN', '../../../../../design/style/screens/two.css']"
-expect_one "UI-ANG-63 a page that links two stylesheets is a finding" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: '../detail/design/detail.css'"
+expect_one "UI-ANG-63 the stylesheet of another screen is a finding" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  styleUrl: '$SCREEN'," "  styleUrls: ['$SCREEN'] })" "export class List {}" > src/features/orders/pages/list/list.ts
+screen_with "styleUrls: ['$SCREEN', './design/two.css']"
+expect_one "UI-ANG-63 a screen that links two stylesheets is a finding" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
+
+new_case
+printf '%s\n' "/** The order list screen. */" "@Component({ selector: 'app-list', templateUrl: './list.html'," "  styleUrl: '$SCREEN'," "  styleUrls: ['$SCREEN'] })" "export class List {}" > src/features/orders/screens/list/list.ts
 run
-assert_eq "UI-ANG-63 styleUrl and styleUrls together link two stylesheets: a finding on each property" "src/features/orders/pages/list/list.ts:3: [angular-structure/feature-styles] styles in the component metadata
-src/features/orders/pages/list/list.ts:4: [angular-structure/feature-styles] styles in the component metadata
+assert_eq "UI-ANG-63 styleUrl and styleUrls together link two stylesheets: a finding on each property" "src/features/orders/screens/list/list.ts:3: [angular-structure/feature-styles] styles in the component metadata
+src/features/orders/screens/list/list.ts:4: [angular-structure/feature-styles] styles in the component metadata
 angular-structure: 2 findings" "$OUT"
 
 new_case
-page_with "styleUrl: '$SCREEN', styles: ['a{}']"
-expect_one "UI-ANG-63 a page with inline styles is a finding, its screen stylesheet is not" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: '$SCREEN', styles: ['a{}']"
+expect_one "UI-ANG-63 a screen with inline styles is a finding, its own stylesheet is not" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
 new_case
-printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/pages/list/list.html
-page_with "styleUrl: '$SCREEN'"
-expect_one "UI-ANG-63 a page with a <style> element is a finding, its screen stylesheet is not" "src/features/orders/pages/list/list.html:2" feature-styles "<style> element in a template"
+printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/screens/list/list.html
+screen_with "styleUrl: '$SCREEN'"
+expect_one "UI-ANG-63 a screen with a <style> element is a finding, its own stylesheet is not" "src/features/orders/screens/list/list.html:2" feature-styles "<style> element in a template"
 
 new_case
-page_with "styleUrl: someConstant"
-expect_one "UI-ANG-63 a styleUrl that is no string literal is not the exception" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+screen_with "styleUrl: someConstant"
+expect_one "UI-ANG-63 a styleUrl that is no string literal is not the exception" "src/features/orders/screens/list/list.ts:3" feature-styles "styles in the component metadata"
 
+new_case
+mkdir -p src/features/orders/screens/list/nested
+printf '%s\n' "/** A nested part. */" "@Component({ selector: 'app-nested', template: '', styleUrl: '../design/list.css' })" "export class Nested {}" > src/features/orders/screens/list/nested/nested.ts
+printf '%s\n' "export {};" > src/features/orders/screens/list/nested/nested.spec.ts
+expect_one "UI-ANG-63 a component below the folder of a screen is not the screen, its link is a finding" "src/features/orders/screens/list/nested/nested.ts:2" feature-styles "styles in the component metadata"
+
+# UI-ANG-57 UI-ANG-63 UI-ANG-68: no config file is read, so a leftover key or a broken file of the linkage config ends nothing
 new_case
 mkdir -p .claude
-printf '%s\n' '{"screenStyles": "app/screens"}' > .claude/ui-linkage.json
-page_with "styleUrl: '../../../../../app/screens/home.css'"
+printf '%s\n' '{"screenStyles": 5, "palette": ""}' > .claude/ui-linkage.json
+screen_with "styleUrl: '$SCREEN'"
 run
-assert_eq "UI-ANG-63 the screenStyles key of the linkage config moves the directory" "angular-structure: OK" "$OUT"
-page_with "styleUrl: '$SCREEN'"
-expect_one "UI-ANG-63 the default directory is no longer the screens directory once the key moves it" "src/features/orders/pages/list/list.ts:3" feature-styles "styles in the component metadata"
+assert_eq "UI-ANG-57 UI-ANG-68 a leftover palette or screenStyles key is not this script's business: exit 0" "0" "$RC"
+assert_eq "UI-ANG-57 UI-ANG-68 the run with a leftover key prints the OK line" "angular-structure: OK" "$OUT"
+printf '%s\n' '{ "palette": ' > .claude/ui-linkage.json
+run
+assert_eq "UI-ANG-57 a linkage config that is no JSON is not read: exit 0" "0" "$RC"
 
+# UI-ANG-76: nothing in a design/ folder is read by feature-styles
 new_case
-mkdir -p .claude
-printf '%s\n' '{"screenStyles": 5}' > .claude/ui-linkage.json
-RC=0
-OUT="$(node "$CHECKER" src 2> "$WORK_DIR/stderr")" || RC=$?
-assert_eq "UI-ANG-63 UI-ANG-68 a screenStyles key that is not a string is a config error: exit 2" "2" "$RC"
-assert_eq "UI-ANG-63 a config error prints nothing on stdout" "" "$OUT"
-case "$(cat "$WORK_DIR/stderr")" in *'key "screenStyles" must be a non-empty string'*) ;; *) fail "UI-ANG-63 the message names the key" "$(cat "$WORK_DIR/stderr")" ;; esac
+mkdir -p src/features/orders/screens/list/design src/features/orders/blocks/row/design
+: > src/features/orders/screens/list/design/list.css
+: > src/features/orders/blocks/row/design/row.scss
+printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > src/features/orders/screens/list/design/default.html
+run
+assert_eq "UI-ANG-76 a stylesheet and a <style> sample in a design/ folder of a feature are never reported" "angular-structure: OK" "$OUT"
+new_case
+mkdir -p src/features/orders/screens/list/design
+: > src/features/orders/screens/list/design/list.css
+: > src/features/orders/screens/list/extra.css
+expect_one "UI-ANG-76 UI-ANG-47 a style file beside the code is reported while the one in design/ is not" "src/features/orders/screens/list/extra.css" feature-styles "style file in a feature"
 
+# UI-ANG-45 UI-STR-8: the design/ subfolder of an element is outside the count of palette-size, whatever it holds
 new_case
-mkdir -p .claude
-printf '%s\n' '{"screenStyles": "../outside"}' > .claude/ui-linkage.json
-RC=0
-OUT="$(node "$CHECKER" src 2> "$WORK_DIR/stderr")" || RC=$?
-assert_eq "UI-ANG-68 a screenStyles value that leaves the repository is a config error: exit 2" "2" "$RC"
-assert_eq "UI-ANG-68 that config error prints nothing on stdout" "" "$OUT"
-case "$(cat "$WORK_DIR/stderr")" in *'key "screenStyles" must be a directory below the repository root'*) ;; *) fail "UI-ANG-68 the message names the key" "$(cat "$WORK_DIR/stderr")" ;; esac
+mkdir -p src/ui/base/inputs/button/design/deep
+for i in 1 2 3 4 5 6 7; do : > "src/ui/base/inputs/button/design/d$i.txt"; : > "src/ui/base/inputs/button/design/deep/e$i.txt"; done
+run
+assert_eq "UI-ANG-45 palette-size: a design/ subfolder over the count, at any depth, is not counted" "angular-structure: OK" "$OUT"
+
+# UI-ANG-73 UI-ANG-47: a block of a feature that declares an element is judged by palette-styles, not by feature-styles
+new_case
+mkdir -p src/features/orders/blocks/row/design
+printf '%s\n' "/**" " * An order row." " * implements DS-ROW@1" " */" "@Component({ selector: 'app-row', template: '', styleUrl: './design/row.css'," "  encapsulation: ViewEncapsulation.None })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+: > src/features/orders/blocks/row/design/row.css
+: > src/features/orders/blocks/row/design/default.html
+printf '%s\n' '{ "id": "DS-ROW", "level": "block", "version": 1, "builtFrom": ["DS-BUTTON"], "sizes": [], "variants": [], "states": [{ "name": "default", "sample": "src/features/orders/blocks/row/design/default.html" }], "events": [], "textSlots": [], "styles": ["src/features/orders/blocks/row/design/row.css"] }' > src/features/orders/blocks/row/design/row.json
+run
+assert_eq "UI-ANG-73 a block of a feature linking the stylesheets of its element with ViewEncapsulation.None gives no finding" "angular-structure: OK" "$OUT"
+printf '%s\n' "/**" " * An order row." " * implements DS-ROW@1" " */" "@Component({ selector: 'app-row', template: '', styleUrl: './row.css'," "  encapsulation: ViewEncapsulation.None })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-73 a block of a feature linking another stylesheet is a palette-styles finding, not a feature-styles one" "src/features/orders/blocks/row/row.ts:5" palette-styles "linked styles differ from the spec: missing src/features/orders/blocks/row/design/row.css; extra src/features/orders/blocks/row/row.css"
+printf '%s\n' "/**" " * An order row." " * implements DS-ROW@1" " */" "@Component({ selector: 'app-row', templateUrl: './row.html', styleUrl: './design/row.css'," "  encapsulation: ViewEncapsulation.None })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+printf '%s\n' "<div></div>" "<style>a{}</style>" > src/features/orders/blocks/row/row.html
+expect_one "UI-ANG-73 a <style> element in the template file of such a block is reported once, by palette-styles" "src/features/orders/blocks/row/row.html:2" palette-styles "<style> element in a template"
+
+# UI-ANG-68: a directory of the old layout under the current directory is a usage error, with the message of the discovery
+for old in design/palette design/samples design/style/screens src/features/orders/pages src/features/orders/components src/ui/inputs; do
+  new_case
+  mkdir -p "$old"
+  run
+  assert_eq "UI-ANG-68 the old-layout directory $old ends the run with exit 2" "2" "$RC"
+  assert_eq "UI-ANG-68 the old-layout directory $old prints no finding on stdout" "" "$OUT"
+  case "$ERR" in *"the old UI layout is not supported"*"Migrating from the old layout"*) ;; *) fail "UI-ANG-68 the old-layout directory $old" "stderr does not carry the message of the discovery: $ERR" ;; esac
+  case "$ERR" in *"$old"*) ;; *) fail "UI-ANG-68 the old-layout directory $old" "stderr does not name it: $ERR" ;; esac
+done
 
 # screen-template (UI-ANG-61, UI-ANG-62): the template of every feature component.
-LIST_HTML=src/features/orders/pages/list/list.html
-ROW_TS=src/features/orders/components/row/row.ts
+LIST_HTML=src/features/orders/screens/list/list.html
+ROW_TS=src/features/orders/blocks/row/row.ts
 TAG_MSG() { printf 'element <%s> is not allowed in a feature template' "$1"; }
 
 new_case
@@ -521,56 +669,56 @@ run
 assert_eq "UI-ANG-61 the page of the oracle (palette component, same-feature component, @if) gives no finding" "angular-structure: OK" "$OUT"
 
 new_case
-printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', template: \`" "  <main><ds-gap /><app-row /></main>" "  @if (x) { <div></div> }" "\` })" "export class List {}" > src/features/orders/pages/list/list.ts
+printf '%s\n' "/** The order list page. */" "@Component({ selector: 'app-list', template: \`" "  <main><ds-gap /><app-row /></main>" "  @if (x) { <div></div> }" "\` })" "export class List {}" > src/features/orders/screens/list/list.ts
 run
 assert_eq "UI-ANG-61 an inline template is read too, and a clean one gives no finding" "angular-structure: OK" "$OUT"
 
 new_case
 printf '%s\n' "<div></div>" "<p>Hello</p>" > $LIST_HTML
-expect_one "UI-ANG-62 a <p> with its text is one finding with the file and the line" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
+expect_one "UI-ANG-62 a <p> with its text is one finding with the file and the line" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
 
 for tag in h1 h2 h6 span button input img svg a label form table video; do
   new_case
   printf '%s\n' "<div></div>" "<$tag></$tag>" > $LIST_HTML
-  expect_one "UI-ANG-62 a <$tag> is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG "$tag")"
+  expect_one "UI-ANG-62 a <$tag> is a finding" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG "$tag")"
 done
 
 new_case
 printf '%s\n' "<div></div>" "<h1></h1>" > $LIST_HTML
-expect_one "UI-ANG-62 an empty <h1> is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG h1)"
+expect_one "UI-ANG-62 an empty <h1> is a finding" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG h1)"
 
 new_case
 printf '%s\n' "<div>" "  Hello world" "</div>" > $LIST_HTML
-expect_one "UI-ANG-62 a bare text node is a finding on its own line" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello world" in a feature template'
+expect_one "UI-ANG-62 a bare text node is a finding on its own line" "src/features/orders/screens/list/list.html:2" screen-template 'text "Hello world" in a feature template'
 
 new_case
 printf '%s\n' "<main>" "  <div></div> Hello" "</main>" > $LIST_HTML
-expect_one "UI-ANG-62 a text node after a tag is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello" in a feature template'
+expect_one "UI-ANG-62 a text node after a tag is a finding" "src/features/orders/screens/list/list.html:2" screen-template 'text "Hello" in a feature template'
 
 new_case
 printf '%s\n' "<div>" "  {{ title }}" "</div>" > $LIST_HTML
-expect_one "UI-ANG-62 an interpolation in a text position is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'interpolation {{ title }} in a text position'
+expect_one "UI-ANG-62 an interpolation in a text position is a finding" "src/features/orders/screens/list/list.html:2" screen-template 'interpolation {{ title }} in a text position'
 
 new_case
 printf '%s\n' "<div>" "  Hello {{ title }}" "</div>" > $LIST_HTML
-expect_one "UI-ANG-62 UI-ANG-67 a text node and an interpolation on one line are one finding naming both" "src/features/orders/pages/list/list.html:2" screen-template 'text "Hello" in a feature template | interpolation {{ title }} in a text position'
+expect_one "UI-ANG-62 UI-ANG-67 a text node and an interpolation on one line are one finding naming both" "src/features/orders/screens/list/list.html:2" screen-template 'text "Hello" in a feature template | interpolation {{ title }} in a text position'
 
 new_case
 printf '%s\n' "@if (x) {" "  Loading" "}" > $LIST_HTML
-expect_one "UI-ANG-62 a text node inside a block is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'text "Loading" in a feature template'
+expect_one "UI-ANG-62 a text node inside a block is a finding" "src/features/orders/screens/list/list.html:2" screen-template 'text "Loading" in a feature template'
 
 new_case
 printf '%s\n' "@if (x) {" "  <div></div>" "} @else {" "  Empty" "}" > $LIST_HTML
-expect_one "UI-ANG-62 a text node in an @else block is a finding" "src/features/orders/pages/list/list.html:4" screen-template 'text "Empty" in a feature template'
+expect_one "UI-ANG-62 a text node in an @else block is a finding" "src/features/orders/screens/list/list.html:4" screen-template 'text "Empty" in a feature template'
 
 new_case
 printf '%s\n' "<div></div>" "<div title=\"x\"></div>" > $LIST_HTML
-expect_one "UI-ANG-62 a title on a container is a finding" "src/features/orders/pages/list/list.html:2" screen-template 'attribute title on <div> holds visible text'
+expect_one "UI-ANG-62 a title on a container is a finding" "src/features/orders/screens/list/list.html:2" screen-template 'attribute title on <div> holds visible text'
 
 for attr in placeholder alt aria-label label '[title]' '[attr.aria-label]'; do
   new_case
   printf '%s\n' "<div></div>" "<section $attr=\"x\"></section>" > $LIST_HTML
-  expect_one "UI-ANG-62 UI-ANG-67 $attr on a container is a finding" "src/features/orders/pages/list/list.html:2" screen-template "attribute $attr on <section> holds visible text"
+  expect_one "UI-ANG-62 UI-ANG-67 $attr on a container is a finding" "src/features/orders/screens/list/list.html:2" screen-template "attribute $attr on <section> holds visible text"
 done
 
 new_case
@@ -580,47 +728,47 @@ assert_eq "UI-ANG-62 the visible-text attributes on a component are its inputs a
 
 new_case
 printf '%s\n' "<div></div>" "<app-unknown></app-unknown>" > $LIST_HTML
-expect_one "UI-ANG-61 a component that is no palette or feature component is a finding" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG app-unknown)"
+expect_one "UI-ANG-61 a component that is no palette or feature component is a finding" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG app-unknown)"
 
 new_case
 printf '%s\n' "<div></div>" "<DS-GAP></DS-GAP>" > $LIST_HTML
-expect_one "UI-ANG-61 UI-ANG-66 a selector is case-sensitive" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG DS-GAP)"
+expect_one "UI-ANG-61 UI-ANG-66 a selector is case-sensitive" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG DS-GAP)"
 
 new_case
-printf '%s\n' "/** A button. */" "@Component({ selector: 'button[ds-button]', template: '' })" "export class Button {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "/** A button. */" "@Component({ selector: 'button[ds-button]', template: '' })" "export class Button {}" > src/ui/base/inputs/button/button.ts
 printf '%s\n' "<div></div>" "<button ds-button></button>" > $LIST_HTML
-expect_one "UI-ANG-61 UI-ANG-66 a component with an attribute selector does not make its host tag allowed" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG button)"
+expect_one "UI-ANG-61 UI-ANG-66 a component with an attribute selector does not make its host tag allowed" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG button)"
 
 new_case
-printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button, ds-legacy-button', template: '' })" "export class Button {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button, ds-legacy-button', template: '' })" "export class Button {}" > src/ui/base/inputs/button/button.ts
 printf '%s\n' "<ds-button></ds-button><ds-legacy-button></ds-legacy-button>" > $LIST_HTML
 run
 assert_eq "UI-ANG-61 UI-ANG-66 every selector of a list counts as a tag" "angular-structure: OK" "$OUT"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: ''," "  styleUrl: '$SCREEN' })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-63 a feature component that is not a page linking a screen stylesheet is a finding" "src/features/orders/components/row/row.ts:3" feature-styles "styles in the component metadata"
+expect_one "UI-ANG-63 a feature component that is not a page linking a screen stylesheet is a finding" "src/features/orders/blocks/row/row.ts:3" feature-styles "styles in the component metadata"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<div></div><p>Hello</p>' })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-62 a <p> in the inline template of a feature component (components/) is a finding" "src/features/orders/components/row/row.ts:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
+expect_one "UI-ANG-62 a <p> in the inline template of a feature component (blocks/) is a finding" "src/features/orders/blocks/row/row.ts:2" screen-template "$(TAG_MSG p) | text \"Hello\" in a feature template"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: './row.html' })" "export class Row {}" > $ROW_TS
-printf '%s\n' "<div></div>" "<p>x</p>" > src/features/orders/components/row/row.html
-expect_one "UI-ANG-62 a <p> in the template file of a feature component (components/) is a finding" "src/features/orders/components/row/row.html:2" screen-template "$(TAG_MSG p) | text \"x\" in a feature template"
+printf '%s\n' "<div></div>" "<p>x</p>" > src/features/orders/blocks/row/row.html
+expect_one "UI-ANG-62 a <p> in the template file of a feature component (blocks/) is a finding" "src/features/orders/blocks/row/row.html:2" screen-template "$(TAG_MSG p) | text \"x\" in a feature template"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: \`" "  <div></div>" "  <h1>" "  </h1>" "\` })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-62 the line of a finding in an inline template is the line in the file" "src/features/orders/components/row/row.ts:4" screen-template "$(TAG_MSG h1)"
+expect_one "UI-ANG-62 the line of a finding in an inline template is the line in the file" "src/features/orders/blocks/row/row.ts:4" screen-template "$(TAG_MSG h1)"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<div></div>\\n<p></p>' })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-62 an escape in an inline template is no text" "src/features/orders/components/row/row.ts:2" screen-template "$(TAG_MSG p)"
+expect_one "UI-ANG-62 an escape in an inline template is no text" "src/features/orders/blocks/row/row.ts:2" screen-template "$(TAG_MSG p)"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: TEMPLATE_URL })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-67 a templateUrl that is no string literal cannot be read: a finding" "src/features/orders/components/row/row.ts:2" screen-template "templateUrl is not a string literal, so it cannot be read"
+expect_one "UI-ANG-67 a templateUrl that is no string literal cannot be read: a finding" "src/features/orders/blocks/row/row.ts:2" screen-template "templateUrl is not a string literal, so it cannot be read"
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', templateUrl: './absent.html' })" "export class Row {}" > $ROW_TS
@@ -634,12 +782,12 @@ assert_eq "UI-ANG-66 container tag names match case-insensitively" "angular-stru
 
 new_case
 printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: TEMPLATE })" "export class Row {}" > $ROW_TS
-expect_one "UI-ANG-61 UI-ANG-67 an inline template that is no string literal cannot be read: a finding" "src/features/orders/components/row/row.ts:2" screen-template "template is not a string literal, so it cannot be read"
+expect_one "UI-ANG-61 UI-ANG-67 an inline template that is no string literal cannot be read: a finding" "src/features/orders/blocks/row/row.ts:2" screen-template "template is not a string literal, so it cannot be read"
 
 new_case
-mkdir -p src/ui/layout/card
-printf '%s\n' "/** A card. */" "@Component({ selector: 'ds-card', template: '<p>Hello</p>' })" "export class Card {}" > src/ui/layout/card/card.ts
-printf '%s\n' "export {};" > src/ui/layout/card/card.spec.ts
+mkdir -p src/ui/base/layout/card
+printf '%s\n' "/** A card. */" "@Component({ selector: 'ds-card', template: '<p>Hello</p>' })" "export class Card {}" > src/ui/base/layout/card/card.ts
+printf '%s\n' "export {};" > src/ui/base/layout/card/card.spec.ts
 run
 assert_eq "UI-ANG-61 a palette component template is not a feature template: no finding" "angular-structure: OK" "$OUT"
 
@@ -652,29 +800,53 @@ assert_eq "UI-ANG-64 literal text outside a template is no finding of the checke
 new_case
 printf '%s\n' "<div></div>" "<p>Hello</p>" "<h1></h1>" "<div title=\"x\"></div>" > $LIST_HTML
 run
-assert_eq "UI-ANG-43 screen-template findings are sorted by line, one line each, and counted" "src/features/orders/pages/list/list.html:2: [angular-structure/screen-template] $(TAG_MSG p) | text \"Hello\" in a feature template
-src/features/orders/pages/list/list.html:3: [angular-structure/screen-template] $(TAG_MSG h1)
-src/features/orders/pages/list/list.html:4: [angular-structure/screen-template] attribute title on <div> holds visible text
+assert_eq "UI-ANG-43 screen-template findings are sorted by line, one line each, and counted" "src/features/orders/screens/list/list.html:2: [angular-structure/screen-template] $(TAG_MSG p) | text \"Hello\" in a feature template
+src/features/orders/screens/list/list.html:3: [angular-structure/screen-template] $(TAG_MSG h1)
+src/features/orders/screens/list/list.html:4: [angular-structure/screen-template] attribute title on <div> holds visible text
 angular-structure: 3 findings" "$OUT"
 
 new_case
 printf '%s\n' "<div></div>" "<style>div { color: red }</style>" > $LIST_HTML
-expect_one "UI-ANG-47 UI-ANG-67 a <style> element is the finding of feature-styles alone, screen-template does not report it twice" "src/features/orders/pages/list/list.html:2" feature-styles "<style> element in a template"
+expect_one "UI-ANG-47 UI-ANG-67 a <style> element is the finding of feature-styles alone, screen-template does not report it twice" "src/features/orders/screens/list/list.html:2" feature-styles "<style> element in a template"
 
 new_case
 printf '%s\n' "<div></div>" "<script>var a = 'x'; <p>Hello</p></script>" > $LIST_HTML
-expect_one "UI-ANG-62 the content of a <script> element is not read as text" "src/features/orders/pages/list/list.html:2" screen-template "$(TAG_MSG script)"
+expect_one "UI-ANG-62 the content of a <script> element is not read as text" "src/features/orders/screens/list/list.html:2" screen-template "$(TAG_MSG script)"
 
 
-# palette-styles (UI-ANG-54 to UI-ANG-56): a palette component declares an element in a comment, and the specs and the
-# stylesheets live at the repository root, which is the current directory of the run.
-BTN="../../../../design/styles/button.css"
-GAP="../../../../design/styles/gap.css"
+# palette-styles (UI-ANG-54 to UI-ANG-56, UI-ANG-69 to UI-ANG-71): a palette component declares an element in a comment,
+# and the entities (the passport and the stylesheets in the `design/` subfolder of the element) are found by
+# ui-entities.cjs from the repository root, which is the current directory of the run.
+BTN_DIR=src/ui/base/inputs/button
+GAP_DIR=src/ui/base/layout/gap
+LOC="$BTN_DIR/button.ts"
+# the stylesheets as the component links them, and as the entities name them (repo-root-relative)
+BTN="./design/button.css"
+GAP="../../layout/gap/design/gap.css"
+EXP_BTN="$BTN_DIR/design/button.css"
+EXP_GAP="$GAP_DIR/design/gap.css"
+# mk_entity <folder> <ID> <extends: empty or DS-X@1>: the passport of a base element in <folder>/design, with its
+# stylesheet <name>.css and its sample; `styles` names the stylesheet
+mk_entity() {
+  local dir="$1" id="$2" ext="$3" name extends=""
+  name="$(basename "$dir")"
+  mkdir -p "$dir/design"
+  : > "$dir/design/$name.css"
+  : > "$dir/design/default.html"
+  [ -n "$ext" ] && extends="\"extends\": \"$ext\", "
+  printf '%s\n' "{ \"id\": \"$id\", \"level\": \"base\", \"version\": 1, ${extends}\"sizes\": [], \"variants\": [], \"states\": [{ \"name\": \"default\", \"sample\": \"$dir/design/default.html\" }], \"events\": [], \"textSlots\": [], \"styles\": [\"$dir/design/$name.css\"] }" > "$dir/design/$name.json"
+}
+# mk_unit <folder> <name>: a described component and its spec, so the folder is a palette element folder
+mk_unit() {
+  mkdir -p "$1"
+  printf '%s\n' "/** A $2. */" "@Component({ selector: 'ds-$2', template: '' })" "export class X$2 {}" > "$1/$2.ts"
+  printf '%s\n' "export {};" > "$1/$2.spec.ts"
+}
 # pal_button <declaration text> <metadata>: the button component, the declaration on line 3, the metadata on line 6
 pal_button() {
-  printf '%s\n' "/**" " * A button." " * $1" " */" "@Component({ selector: 'ds-button', template: ''," "  $2 })" "export class Button {}" > src/ui/inputs/button/button.ts
+  printf '%s\n' "/**" " * A button." " * $1" " */" "@Component({ selector: 'ds-button', template: ''," "  $2 })" "export class Button {}" > "$LOC"
 }
-# pal_case <metadata of the button component>: a fresh copy with two elements, their specs and their stylesheets.
+# pal_case <metadata of the button component>: a fresh copy with two elements, their entities and their stylesheets.
 # The metadata gets `encapsulation: ViewEncapsulation.None` appended unless it names an `encapsulation` itself
 # (UI-ANG-52), so a case about another rule is not also a case about a missing encapsulation; pal_case_raw adds nothing.
 pal_case() {
@@ -685,12 +857,18 @@ pal_case() {
 }
 pal_case_raw() {
   new_case
-  mkdir -p design/palette design/styles
-  printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-  printf '%s\n' '{ "id": "DS-GAP", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
-  : > design/styles/button.css
-  : > design/styles/gap.css
+  mk_entity "$BTN_DIR" DS-BUTTON ""
+  mk_entity "$GAP_DIR" DS-GAP ""
   pal_button "implements DS-BUTTON@1" "$1"
+}
+# the element of a block entity, for the cross-level case and for a block that declares its element
+mk_block_entity() { # mk_block_entity <folder> <ID>
+  local dir="$1" name
+  name="$(basename "$1")"
+  mkdir -p "$dir/design"
+  : > "$dir/design/$name.css"
+  : > "$dir/design/default.html"
+  printf '%s\n' "{ \"id\": \"$2\", \"level\": \"block\", \"version\": 1, \"builtFrom\": [\"DS-BUTTON\"], \"sizes\": [], \"variants\": [], \"states\": [{ \"name\": \"default\", \"sample\": \"$dir/design/default.html\" }], \"events\": [], \"textSlots\": [], \"styles\": [\"$dir/design/$name.css\"] }" > "$dir/design/$name.json"
 }
 
 pal_case "styleUrl: '$BTN'"
@@ -701,32 +879,32 @@ run
 assert_eq "UI-ANG-54 palette-styles: the same stylesheet through styleUrls passes" "angular-structure: OK" "$OUT"
 pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
 run
-assert_eq "UI-ANG-55 palette-styles: an explicit ViewEncapsulation.None with the spec's stylesheet is not reported" "angular-structure: OK" "$OUT"
+assert_eq "UI-ANG-55 palette-styles: an explicit ViewEncapsulation.None with the stylesheet of the entity is not reported" "angular-structure: OK" "$OUT"
 
 pal_case "styleUrls: []"
-expect_one "UI-ANG-54 palette-styles: a missing stylesheet, at the styleUrls property" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+expect_one "UI-ANG-54 palette-styles: a missing stylesheet, at the styleUrls property" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN"
 pal_case "selector: 'x'"
-expect_one "UI-ANG-54 palette-styles: no styleUrl at all, at the @Component line" "src/ui/inputs/button/button.ts:5" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+expect_one "UI-ANG-54 palette-styles: no styleUrl at all, at the @Component line" "$LOC:5" palette-styles "linked styles differ from the spec: missing $EXP_BTN"
 pal_case "styleUrl: '$BTN', styleUrls: ['./extra.css']"
-expect_one "UI-ANG-54 palette-styles: an extra stylesheet, resolved repo-relative from the component folder" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra src/ui/inputs/button/extra.css"
+expect_one "UI-ANG-54 palette-styles: an extra stylesheet, resolved repo-relative from the component folder" "$LOC:6" palette-styles "linked styles differ from the spec: extra $BTN_DIR/extra.css"
 pal_case "styleUrl: './button.scss'"
-expect_one "UI-ANG-54 palette-styles: another stylesheet is both missing and extra, each list named" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra src/ui/inputs/button/button.scss"
+expect_one "UI-ANG-54 palette-styles: another stylesheet is both missing and extra, each list named" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN; extra $BTN_DIR/button.scss"
 pal_case "styleUrls: ['./z.css', './a.css']"
-expect_one "UI-ANG-54 palette-styles: the extra files are sorted" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra src/ui/inputs/button/a.css, src/ui/inputs/button/z.css"
+expect_one "UI-ANG-54 palette-styles: the extra files are sorted" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN; extra $BTN_DIR/a.css, $BTN_DIR/z.css"
 
 pal_case "styleUrl: '$BTN', styles: ['a { color: red }']"
-expect_one "UI-ANG-55 palette-styles: an inline styles property" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata"
+expect_one "UI-ANG-55 palette-styles: an inline styles property" "$LOC:6" palette-styles "inline styles in the component metadata"
 pal_case "styleUrl: '$BTN', template: '<style>a{}</style>'"
-expect_one "UI-ANG-55 palette-styles: a <style> element in an inline template" "src/ui/inputs/button/button.ts:6" palette-styles "<style> element in a template"
+expect_one "UI-ANG-55 palette-styles: a <style> element in an inline template" "$LOC:6" palette-styles "<style> element in a template"
 pal_case "styleUrl: '$BTN', templateUrl: './button.html'"
-printf '%s\n' "<!-- <style> in a comment is none -->" "<style>a{}</style>" > src/ui/inputs/button/button.html
-expect_one "UI-ANG-55 palette-styles: a <style> element in the template file, outside a comment" "src/ui/inputs/button/button.html:2" palette-styles "<style> element in a template"
+printf '%s\n' "<!-- <style> in a comment is none -->" "<style>a{}</style>" > "$BTN_DIR/button.html"
+expect_one "UI-ANG-55 palette-styles: a <style> element in the template file, outside a comment" "$BTN_DIR/button.html:2" palette-styles "<style> element in a template"
 pal_case_raw "styleUrl: '$BTN'"
-expect_one "UI-ANG-55 palette-styles: no encapsulation, at the @Component line" "src/ui/inputs/button/button.ts:5" palette-styles "encapsulation is not ViewEncapsulation.None"
+expect_one "UI-ANG-55 palette-styles: no encapsulation, at the @Component line" "$LOC:5" palette-styles "encapsulation is not ViewEncapsulation.None"
 pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated"
-expect_one "UI-ANG-55 palette-styles: encapsulation Emulated, at the encapsulation line" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.None"
+expect_one "UI-ANG-55 palette-styles: encapsulation Emulated, at the encapsulation line" "$LOC:6" palette-styles "encapsulation is not ViewEncapsulation.None"
 pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.ShadowDom"
-expect_one "UI-ANG-55 palette-styles: encapsulation ShadowDom, at the encapsulation line" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.None"
+expect_one "UI-ANG-55 palette-styles: encapsulation ShadowDom, at the encapsulation line" "$LOC:6" palette-styles "encapsulation is not ViewEncapsulation.None"
 
 # a component declaring several elements links the union of their stylesheets
 pal_case "styleUrls: ['$BTN', '$GAP']"
@@ -734,242 +912,210 @@ pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN',
 run
 assert_eq "UI-ANG-54 palette-styles: two declared elements, the union linked, passes" "angular-structure: OK" "$OUT"
 pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrls: ['$BTN'], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-54 palette-styles: two declared elements, one stylesheet of the union missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/gap.css"
+expect_one "UI-ANG-54 palette-styles: two declared elements, one stylesheet of the union missing" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_GAP"
 
-# error paths: a finding with the component file, and no comparison
+# UI-ANG-57: a block is an entity too, found by its ID wherever its folder lies
+new_case
+mk_block_entity src/ui/blocks/forms/field DS-FIELD
+printf '%s\n' "/**" " * A field." " * implements DS-FIELD@1" " */" "@Component({ selector: 'ds-field', template: '', styleUrl: './design/field.css'," "  encapsulation: ViewEncapsulation.None })" "export class Field {}" > src/ui/blocks/forms/field/field.ts
+run
+assert_eq "UI-ANG-57 palette-styles: a block of ui/blocks found by its ID, its stylesheet linked, passes" "angular-structure: OK" "$OUT"
+printf '%s\n' "/**" " * A field." " * implements DS-FIELD@1" " */" "@Component({ selector: 'ds-field', template: '', styleUrl: './field.css'," "  encapsulation: ViewEncapsulation.None })" "export class Field {}" > src/ui/blocks/forms/field/field.ts
+expect_one "UI-ANG-57 UI-ANG-54 palette-styles: the stylesheet of a block is the one of its own design/ folder" "src/ui/blocks/forms/field/field.ts:5" palette-styles "linked styles differ from the spec: missing src/ui/blocks/forms/field/design/field.css; extra src/ui/blocks/forms/field/field.css"
+
+# error paths: a finding with the component file, and no comparison (styleUrls: [] would differ)
 pal_case "styleUrls: []"
-rm design/palette/DS-BUTTON.json
-expect_one "UI-ANG-56 palette-styles: an unreadable spec, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+rm -r "$BTN_DIR/design"
+expect_one "UI-ANG-56 palette-styles: no entity carries the ID, the comparison not made" "$LOC" palette-styles "no entity with id DS-BUTTON"
 pal_case "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-56 palette-styles: a spec that is no JSON" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-56 palette-styles: a passport that is no JSON carries no ID, so no entity has it" "$LOC" palette-styles "no entity with id DS-BUTTON"
 pal_case "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/button.css", "design/styles/gone.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-56 palette-styles: a pointer to a missing file, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css"
+printf '%s\n' '{ "id": "DS-OTHER", "level": "base", "version": 1 }' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-56 palette-styles: the passport of the element carries another ID: no entity has the declared one" "$LOC" palette-styles "no entity with id DS-BUTTON"
+pal_case "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "level": "base", "version": 1, "sizes": [], "variants": [], "states": [{ "name": "default", "sample": "src/ui/base/inputs/button/design/default.html" }], "events": [], "textSlots": [] }' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a passport that is malformed, the module's code and reason named" "$LOC" palette-styles 'entity of DS-BUTTON has a problem: malformed: missing required key "styles"'
+pal_case "styleUrls: []"
+printf '%s\n' '{ "id": "DS-BUTTON", "level": "base", "version": 1, "sizes": [], "variants": [], "states": [{ "name": "default", "sample": "src/ui/base/inputs/button/design/default.html" }], "events": [], "textSlots": [], "styles": ["src/ui/base/inputs/button/design/gone.css"] }' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a styles pointer to a missing file is a malformed passport" "$LOC" palette-styles 'entity of DS-BUTTON has a problem: malformed: "styles" pointer "src/ui/base/inputs/button/design/gone.css" names no existing file'
+pal_case "styleUrls: []"
+sed -i 's/"level": "base"/"level": "block"/' "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a level that differs from the one of the path is a level-mismatch" "$LOC" palette-styles 'entity of DS-BUTTON has a problem: level-mismatch: "level" "block" differs from the level "base" that the path gives'
 pal_case "styleUrl: STYLE"
-expect_one "UI-ANG-56 palette-styles: a styleUrl that is an identifier" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+expect_one "UI-ANG-56 palette-styles: a styleUrl that is an identifier" "$LOC:6" palette-styles "styleUrl is not a string literal"
 pal_case "styleUrl: '$BTN' + '?v=1'"
-expect_one "UI-ANG-56 palette-styles: a styleUrl that is a concatenation" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+expect_one "UI-ANG-56 palette-styles: a styleUrl that is a concatenation" "$LOC:6" palette-styles "styleUrl is not a string literal"
 pal_case "styleUrls: ['$BTN', STYLE]"
-expect_one "UI-ANG-56 palette-styles: an entry of styleUrls that is no literal" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+expect_one "UI-ANG-56 palette-styles: an entry of styleUrls that is no literal" "$LOC:6" palette-styles "styleUrl is not a string literal"
 pal_case "styleUrls: STYLES"
-expect_one "UI-ANG-56 palette-styles: styleUrls that is no array" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl is not a string literal"
+expect_one "UI-ANG-56 palette-styles: styleUrls that is no array" "$LOC:6" palette-styles "styleUrl is not a string literal"
 pal_case "styleUrl: '$BTN'"
-rm design/palette/DS-GAP.json
+rm -r "$GAP_DIR/design"
 pal_button "implements DS-BUTTON@1 and implements DS-GAP@2" "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-56 palette-styles: the unreadable spec of one of two elements is named" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-GAP cannot be read: design/palette/DS-GAP.json"
+expect_one "UI-ANG-56 palette-styles: the missing entity of one of two elements is named" "$LOC" palette-styles "no entity with id DS-GAP"
 
-# UI-ANG-69 UI-ANG-54: the expected set is the union of the resolved styles of the extends chain, the base first
-CHILD="../../../../design/styles/child.css"
-LEAF="../../../../design/styles/leaf.css"
-# pal_child <metadata>: the component declares DS-CHILD only; DS-CHILD (child.css) extends DS-BUTTON (button.css)
+# UI-ANG-69 UI-ANG-54: the expected set is the union of the resolved styles of the extends chain, the base first.
+# DS-CHILD (child.css) extends DS-BUTTON (button.css); the element folder of the child holds a component of its own.
+CHILD_DIR=src/ui/base/inputs/child
+CHILD="../child/design/child.css"
+EXP_CHILD="$CHILD_DIR/design/child.css"
+LEAF_DIR=src/ui/base/inputs/leaf
+LEAF="../leaf/design/leaf.css"
+# pal_child <metadata>: the component declares DS-CHILD only
 pal_child() {
   pal_case "$1"
-  mkdir -p design/styles
-  : > design/styles/child.css
-  printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON@1", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+  mk_unit "$CHILD_DIR" child
+  mk_entity "$CHILD_DIR" DS-CHILD "DS-BUTTON@1"
   pal_button "implements DS-CHILD@1" "$1, encapsulation: ViewEncapsulation.None"
 }
 pal_child "styleUrls: ['$BTN', '$CHILD']"
 run
 assert_eq "UI-ANG-69 palette-styles: a derived element declared alone, its own and its base's stylesheets linked, passes" "angular-structure: OK" "$OUT"
 pal_child "styleUrls: ['$BTN', '$CHILD', 'extra.css']"
-expect_one "UI-ANG-69 palette-styles: a stylesheet outside the resolved set is extra" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra src/ui/inputs/button/extra.css"
+expect_one "UI-ANG-69 palette-styles: a stylesheet outside the resolved set is extra" "$LOC:6" palette-styles "linked styles differ from the spec: extra $BTN_DIR/extra.css"
 pal_child "styleUrls: ['$CHILD']"
-expect_one "UI-ANG-69 palette-styles: the stylesheet of the base is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css"
+expect_one "UI-ANG-69 palette-styles: the stylesheet of the base is missing" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN"
 pal_child "styleUrls: ['$BTN']"
-expect_one "UI-ANG-69 palette-styles: the own stylesheet of the derived element is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/child.css"
+expect_one "UI-ANG-69 palette-styles: the own stylesheet of the derived element is missing" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_CHILD"
 pal_child "styleUrls: ['$BTN', '$CHILD']"
 pal_button "implements DS-CHILD@1 and implements DS-BUTTON@1" "styleUrls: ['$BTN', '$CHILD'], encapsulation: ViewEncapsulation.None"
 run
 assert_eq "UI-ANG-69 palette-styles: declaring both the derived element and its base is a union and passes" "angular-structure: OK" "$OUT"
 # the pinned base version is not compared here
-printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON@99", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
+mk_entity "$CHILD_DIR" DS-CHILD "DS-BUTTON@99"
 run
 assert_eq "UI-ANG-69 palette-styles: the pinned base version of extends is not compared" "angular-structure: OK" "$OUT"
 
 # a three-level chain: DS-LEAF extends DS-CHILD extends DS-BUTTON
 pal_child "styleUrls: ['$BTN', '$CHILD', '$LEAF']"
-: > design/styles/leaf.css
-printf '%s\n' '{ "id": "DS-LEAF", "extends": "DS-CHILD@1", "styles": ["design/styles/leaf.css"] }' > design/palette/DS-LEAF.json
+mk_unit "$LEAF_DIR" leaf
+mk_entity "$LEAF_DIR" DS-LEAF "DS-CHILD@1"
 pal_button "implements DS-LEAF@1" "styleUrls: ['$BTN', '$CHILD', '$LEAF'], encapsulation: ViewEncapsulation.None"
 run
 assert_eq "UI-ANG-69 palette-styles: a three-level chain resolves all three stylesheets" "angular-structure: OK" "$OUT"
 pal_button "implements DS-LEAF@1" "styleUrls: ['$BTN', '$LEAF'], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-69 palette-styles: the middle level of a three-level chain is missing" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/child.css"
+expect_one "UI-ANG-69 palette-styles: the middle level of a three-level chain is missing" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_CHILD"
 
 # UI-ANG-70: a broken chain is a finding with the component file and no set comparison (styleUrls: [] would differ)
+CHILD_MISSING='entity of DS-CHILD has a problem: extends-missing: DS-CHILD extends DS-BUTTON@1, which names no usable palette element'
 pal_child "styleUrls: []"
-rm design/palette/DS-BUTTON.json
-expect_one "UI-ANG-70 palette-styles: a base spec absent from the palette, named, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+rm -r "$BTN_DIR/design"
+expect_one "UI-ANG-70 palette-styles: a base absent from the palette is an extends-missing of the declared element, the comparison not made" "$LOC" palette-styles "$CHILD_MISSING"
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-70 palette-styles: a base spec that is no JSON" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+printf '%s\n' '{ "id": "DS-BUTTON", "styles": ' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a base whose passport is no JSON is an extends-missing as well" "$LOC" palette-styles "$CHILD_MISSING"
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON" }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-70 palette-styles: a base spec without a styles array" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+printf '%s\n' '{ "id": "DS-BUTTON", "level": "base", "version": 1, "sizes": [], "variants": [], "states": [{ "name": "default", "sample": "src/ui/base/inputs/button/design/default.html" }], "events": [], "textSlots": [] }' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a base with a malformed passport is reported with the problem of the base and the one of the declared element, each its own message" "$LOC" palette-styles "$CHILD_MISSING | entity of DS-CHILD has a problem: malformed: missing required key \"styles\""
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-BUTTON", "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
-expect_one "UI-ANG-70 palette-styles: an extends without @version makes the spec of its element unreadable" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-CHILD cannot be read: design/palette/DS-CHILD.json"
+mk_entity "$CHILD_DIR" DS-CHILD ""
+sed -i 's/"version": 1, /"version": 1, "extends": "DS-BUTTON", /' "$CHILD_DIR/design/child.json"
+expect_one "UI-ANG-70 UI-STP-9 palette-styles: an extends without @version is a malformed passport of the declared element" "$LOC" palette-styles 'entity of DS-CHILD has a problem: malformed: "extends" must be a string DS-<BASE>@<version>, got "DS-BUTTON"'
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-CHILD", "extends": 5, "styles": ["design/styles/child.css"] }' > design/palette/DS-CHILD.json
-expect_one "UI-ANG-70 palette-styles: an extends that is no string makes the spec of its element unreadable" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-CHILD cannot be read: design/palette/DS-CHILD.json"
+sed -i 's/"extends": "DS-BUTTON@1"/"extends": 5/' "$CHILD_DIR/design/child.json"
+expect_one "UI-ANG-70 UI-STP-9 palette-styles: an extends that is no string is a malformed passport" "$LOC" palette-styles 'entity of DS-CHILD has a problem: malformed: "extends" must be a string DS-<BASE>@<version>, got 5'
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "ds-gap@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-70 palette-styles: a malformed extends in a base names that base" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+sed -i 's/"extends": "DS-BUTTON@1"/"extends": "DS-FIELD@1"/' "$CHILD_DIR/design/child.json"
+mk_block_entity src/ui/blocks/forms/field DS-FIELD
+expect_one "UI-ANG-70 UI-STR-15 palette-styles: an extends across levels (a base extending a block)" "$LOC" palette-styles 'entity of DS-CHILD has a problem: cross-level-extends: DS-CHILD extends DS-FIELD@1, an entity of the level block, but extends stays within the level base'
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-71 palette-styles: a two-element cycle, the path in walk order from the declared element" "src/ui/inputs/button/button.ts" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
-pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-BUTTON@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-71 palette-styles: a chain that ends in a self-extending base is a cycle" "src/ui/inputs/button/button.ts" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-BUTTON"
+printf '%s\n' '{ "id": "DS-BUTTON", "level": "base", "version": 1, "extends": "ds-gap@1", "sizes": [], "variants": [], "states": [{ "name": "default", "sample": "src/ui/base/inputs/button/design/default.html" }], "events": [], "textSlots": [], "styles": ["src/ui/base/inputs/button/design/button.css"] }' > "$BTN_DIR/design/button.json"
+expect_one "UI-ANG-70 palette-styles: a malformed extends in a base is reported with the problem of the base and the one of the declared element" "$LOC" palette-styles "$CHILD_MISSING | entity of DS-CHILD has a problem: malformed: \"extends\" must be a string DS-<BASE>@<version>, got \"ds-gap@1\""
 
-# UI-ANG-56: a pointer of a base spec naming no file; UI-ANG-58: the order is 56, then 70
+# UI-ANG-71: an extends cycle
+set_extends() { # set_extends <folder> <extends value>: the passport of the entity in <folder> with another extends
+  local name
+  name="$(basename "$1")"
+  sed -i "s/\"version\": 1, \(\"extends\": \"[^\"]*\", \)\{0,1\}/\"version\": 1, \"extends\": \"$2\", /" "$1/design/$name.json"
+}
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/gone.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-56 palette-styles: a styles pointer of a base spec names no file, the comparison not made" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css"
+set_extends "$BTN_DIR" "DS-CHILD@1"
+CYCLE='extends forms a cycle: DS-BUTTON -> DS-CHILD -> DS-BUTTON'
+expect_one "UI-ANG-71 palette-styles: a two-element cycle, one problem naming the chain, reported for the declared element" "$LOC" palette-styles "entity of DS-CHILD has a problem: extends-cycle: $CYCLE"
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-CHILD", "extends": "DS-NOPE@1", "styles": ["design/styles/gone.css"] }' > design/palette/DS-CHILD.json
-expect_one "UI-ANG-58 palette-styles: a pointer problem of UI-ANG-56 comes before a base problem of UI-ANG-70, not in the order of discovery" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css | spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json"
-# UI-ANG-70 UI-ANG-71 UI-ANG-58: each declared element walks its own chain; the order is 56, 70 (unreadable, then malformed), 71
-LOC="src/ui/inputs/button/button.ts"
+set_extends "$BTN_DIR" "DS-BUTTON@1"
+expect_one "UI-ANG-71 palette-styles: a chain that ends in a self-extending base: the declared element cannot be resolved, the cycle is named" "$LOC" palette-styles "entity of DS-CHILD has a problem: extends-missing: DS-CHILD extends DS-BUTTON@1, whose contract cannot be resolved | entity of DS-CHILD has a problem: extends-cycle: extends forms a cycle: DS-BUTTON -> DS-BUTTON"
 pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-BUTTON@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-BUTTON@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
-pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-71 palette-styles: two declared elements reaching one cyclic base get one finding each" "$LOC" palette-styles "extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-BUTTON | extends chain of DS-GAP forms a cycle: DS-GAP -> DS-BUTTON -> DS-BUTTON"
-pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
+set_extends "$BTN_DIR" "DS-CHILD@1"
 pal_button "implements DS-BUTTON@1 and implements DS-CHILD@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-71 palette-styles: a cycle declared from both of its elements gets a finding for each lead" "$LOC" palette-styles "extends chain of DS-BUTTON forms a cycle: DS-BUTTON -> DS-CHILD -> DS-BUTTON | extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
-pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "DS-CHILD@1", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-NOPE@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
-pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-58 palette-styles: an unreadable base of UI-ANG-70 comes before a cycle of UI-ANG-71, not in the order of discovery" "$LOC" palette-styles "spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json | extends chain of DS-CHILD forms a cycle: DS-CHILD -> DS-BUTTON -> DS-CHILD"
-pal_child "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "bad", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-printf '%s\n' '{ "id": "DS-GAP", "extends": "DS-NOPE@1", "styles": ["design/styles/gap.css"] }' > design/palette/DS-GAP.json
-pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-70 palette-styles: an absent base comes before a base with a malformed extends, as in the list of the fact" "$LOC" palette-styles "spec of DS-NOPE cannot be read: design/palette/DS-NOPE.json | spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
-pal_case "styleUrls: []"
-printf '%s\n' '{ "id": "DS-BUTTON", "extends": "bad", "styles": ["design/styles/button.css"] }' > design/palette/DS-BUTTON.json
-printf '%s\n' '{ "id": "DS-GAP", "styles": ["design/styles/gone.css"] }' > design/palette/DS-GAP.json
-pal_button "implements DS-BUTTON@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
-expect_one "UI-ANG-58 palette-styles: a malformed extends of a declared element is UI-ANG-70, after the pointer problem of UI-ANG-56" "$LOC" palette-styles "styles pointer names no file: design/styles/gone.css | spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+expect_one "UI-ANG-71 palette-styles: a cycle declared from both of its elements gets a finding for each" "$LOC" palette-styles "entity of DS-BUTTON has a problem: extends-cycle: $CYCLE | entity of DS-CHILD has a problem: extends-cycle: $CYCLE"
 
-# the spec directory is the palette key of the linkage config
-pal_case "styleUrl: '$BTN'"
-mv design/palette design/ds
-mkdir -p .claude
-printf '%s\n' '{ "palette": "design/ds" }' > .claude/ui-linkage.json
-run
-assert_eq "UI-ANG-54 palette-styles: the specs are read from the palette directory of .claude/ui-linkage.json" "angular-structure: OK" "$OUT"
-rm .claude/ui-linkage.json
-expect_one "UI-ANG-56 palette-styles: without the config the default palette directory is read" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: design/palette/DS-BUTTON.json"
+# UI-ANG-58: the order of the messages at one place is that of the facts (54, 55, 56, 70, 71, 59), not the order of discovery
+pal_child "styleUrls: []"
+set_extends "$GAP_DIR" "DS-NOPE@1"
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+rm -r "$BTN_DIR/design"
+expect_one "UI-ANG-58 palette-styles: the problems of two declared elements, in the order of the ID list: each is its own message" "$LOC" palette-styles "$CHILD_MISSING | entity of DS-GAP has a problem: extends-missing: DS-GAP extends DS-NOPE@1, which names no usable palette element"
+pal_child "styleUrls: []"
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+rm -r "$GAP_DIR/design"
+rm -r "$BTN_DIR/design"
+expect_one "UI-ANG-58 UI-ANG-56 palette-styles: a missing entity of UI-ANG-56 comes before a base problem of UI-ANG-70, not in the order of discovery" "$LOC" palette-styles "no entity with id DS-GAP | $CHILD_MISSING"
+pal_child "styleUrls: []"
+set_extends "$BTN_DIR" "DS-CHILD@1"
+mk_entity "$GAP_DIR" DS-GAP "DS-NOPE@1"
+pal_button "implements DS-CHILD@1 and implements DS-GAP@1" "styleUrls: [], encapsulation: ViewEncapsulation.None"
+expect_one "UI-ANG-58 UI-ANG-71 palette-styles: a problem of UI-ANG-70 comes before a cycle of UI-ANG-71, not in the order of discovery" "$LOC" palette-styles "entity of DS-GAP has a problem: extends-missing: DS-GAP extends DS-NOPE@1, which names no usable palette element | entity of DS-CHILD has a problem: extends-cycle: $CYCLE"
 
 # a declaration in code, not in a comment, declares nothing: the component is no palette component
 pal_case "styles: ['a{}']"
-printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', template: '', styles: ['a{}'] })" "export class Button implements DS-BUTTON@1 {}" > src/ui/inputs/button/button.ts
+printf '%s\n' "/** A button. */" "@Component({ selector: 'ds-button', template: '', styles: ['a{}'] })" "export class Button implements DS-BUTTON@1 {}" > "$LOC"
 run
 assert_eq "UI-ANG-54 palette-styles: a component with no declaration in a comment is not a palette component" "angular-structure: OK" "$OUT"
 
 # UI-ANG-43 UI-ANG-58: one place and rule is one line; the problems of palette-styles at one place are joined with ` | `
 new_case
-printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<style>a{}</style>', styles: ['a{}'] })" "export class Row {}" > src/features/orders/components/row/row.ts
-expect_one "UI-ANG-43 feature-styles: a styles property and a <style> element on one line are one finding" "src/features/orders/components/row/row.ts:2" feature-styles "styles in the component metadata"
+printf '%s\n' "/** An order row. */" "@Component({ selector: 'app-row', template: '<style>a{}</style>', styles: ['a{}'] })" "export class Row {}" > src/features/orders/blocks/row/row.ts
+expect_one "UI-ANG-43 feature-styles: a styles property and a <style> element on one line are one finding" "src/features/orders/blocks/row/row.ts:2" feature-styles "styles in the component metadata"
 pal_case "styleUrl: '$BTN', encapsulation: ViewEncapsulation.Emulated, styles: ['a{}'], template: '<style></style>'"
-expect_one "UI-ANG-58 palette-styles: several problems on one line are one finding, in the order of the facts" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
+expect_one "UI-ANG-58 palette-styles: several problems on one line are one finding, in the order of the facts" "$LOC:6" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
 pal_case_raw "styleUrl: '$BTN', styles: ['a{}'], template: '<style></style>'"
-printf '%s\n' "/**" " * A button." " * implements DS-BUTTON@1" " */" "@Component({ selector: 'ds-button', template: '<style></style>', styleUrl: '$BTN', styles: ['a{}'] })" "export class Button {}" > src/ui/inputs/button/button.ts
-expect_one "UI-ANG-58 palette-styles: inline styles and a missing encapsulation at one line are one merged line" "src/ui/inputs/button/button.ts:5" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
+printf '%s\n' "/**" " * A button." " * implements DS-BUTTON@1" " */" "@Component({ selector: 'ds-button', template: '<style></style>', styleUrl: '$BTN', styles: ['a{}'] })" "export class Button {}" > "$LOC"
+expect_one "UI-ANG-58 palette-styles: inline styles and a missing encapsulation at one line are one merged line" "$LOC:5" palette-styles "inline styles in the component metadata | <style> element in a template | encapsulation is not ViewEncapsulation.None"
 pal_case "styleUrl: '$BTN'"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles/gone.css", "design/styles/also-gone.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-58 palette-styles: two problems at a path with no line are one finding" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles/gone.css | styles pointer names no file: design/styles/also-gone.css"
+pal_button "implements DS-BUTTON@1 and implements DS-GAP@1 and implements DS-NOPE@1" "styleUrl: '$BTN', encapsulation: ViewEncapsulation.None"
+rm -r "$BTN_DIR/design" "$GAP_DIR/design"
+expect_one "UI-ANG-58 palette-styles: two problems at a path with no line are one finding" "$LOC" palette-styles "no entity with id DS-BUTTON | no entity with id DS-GAP | no entity with id DS-NOPE"
 pal_case "styleUrl: STYLE, styles: ['a{}'], encapsulation: ENC"
-expect_one "UI-ANG-58 palette-styles: the order is that of UI-ANG-54, 55, 56, 59, not that of the lines" "src/ui/inputs/button/button.ts:6" palette-styles "inline styles in the component metadata | styleUrl is not a string literal | encapsulation is not ViewEncapsulation.<name>"
+expect_one "UI-ANG-58 palette-styles: the order is that of UI-ANG-54, 55, 56, 59, not that of the lines" "$LOC:6" palette-styles "inline styles in the component metadata | styleUrl is not a string literal | encapsulation is not ViewEncapsulation.<name>"
 pal_case "styleUrls: [], styles: ['a{}']"
-expect_one "UI-ANG-58 palette-styles: a set difference comes first at its line" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css | inline styles in the component metadata"
+expect_one "UI-ANG-58 palette-styles: a set difference comes first at its line" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN | inline styles in the component metadata"
 pal_case "styleUrl: '$BTN',
   styles: ['a{}']"
-expect_one "UI-ANG-58 palette-styles: problems at two lines stay two lines" "src/ui/inputs/button/button.ts:7" palette-styles "inline styles in the component metadata"
+expect_one "UI-ANG-58 palette-styles: problems at two lines stay two lines" "$LOC:7" palette-styles "inline styles in the component metadata"
 
-# UI-ANG-60: a pointer and a styleUrl are compared as normalized repo-root-relative paths
-pal_case "styleUrl: '$BTN'"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["./design/styles/../styles/button.css/"] }' > design/palette/DS-BUTTON.json
+# UI-ANG-60: a styleUrl is compared as a normalized repo-root-relative path, the resolved styles are one already
+pal_case "styleUrl: './../../../../../$BTN_DIR/./design/button.css'"
 run
-assert_eq "UI-ANG-60 palette-styles: a ./ pointer with .. and a trailing slash is the same file as the linked one" "angular-structure: OK" "$OUT"
-pal_case "styleUrl: './../../../../design/styles/./button.css'"
-run
-assert_eq "UI-ANG-60 palette-styles: a styleUrl with ./ segments is normalized" "angular-structure: OK" "$OUT"
-pal_case "styleUrl: '$BTN'"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["../outside.css"] }' > design/palette/DS-BUTTON.json
-: > ../outside.css
-expect_one "UI-ANG-60 UI-ANG-56 palette-styles: a pointer leaving the repository is not read and names no file" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: ../outside.css"
-pal_case "styleUrl: '$BTN'"
-printf '%s\n' '{ "id": "DS-BUTTON", "styles": ["design/styles\\button.css"] }' > design/palette/DS-BUTTON.json
-expect_one "UI-ANG-60 palette-styles: a pointer with a backslash names no file" "src/ui/inputs/button/button.ts" palette-styles "styles pointer names no file: design/styles\\button.css"
+assert_eq "UI-ANG-60 palette-styles: a styleUrl with ./ and .. segments is normalized to the same file" "angular-structure: OK" "$OUT"
+pal_case "styleUrl: '$BTN_DIR/design/button.css'"
+expect_one "UI-ANG-60 palette-styles: a repo-relative path is resolved from the component folder, so it is another file" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN; extra $BTN_DIR/$BTN_DIR/design/button.css"
 
 # UI-ANG-59: metadata that cannot be read statically
 pal_case "...base, styleUrl: '$BTN'"
-expect_one "UI-ANG-59 palette-styles: a spread in the metadata" "src/ui/inputs/button/button.ts:6" palette-styles "metadata has a spread, not statically readable"
+expect_one "UI-ANG-59 palette-styles: a spread in the metadata" "$LOC:6" palette-styles "metadata has a spread, not statically readable"
 pal_case "styleUrl: '$BTN', encapsulation: VE.None"
-expect_one "UI-ANG-59 palette-styles: an aliased encapsulation" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
+expect_one "UI-ANG-59 palette-styles: an aliased encapsulation" "$LOC:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
 pal_case "styleUrl: '$BTN', encapsulation"
-expect_one "UI-ANG-59 palette-styles: a shorthand encapsulation" "src/ui/inputs/button/button.ts:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
+expect_one "UI-ANG-59 palette-styles: a shorthand encapsulation" "$LOC:6" palette-styles "encapsulation is not ViewEncapsulation.<name>"
 pal_case "styleUrl: '$BTN', templateUrl: TEMPLATE"
-expect_one "UI-ANG-59 palette-styles: a templateUrl that is no literal" "src/ui/inputs/button/button.ts:6" palette-styles "templateUrl is not a string literal"
+expect_one "UI-ANG-59 palette-styles: a templateUrl that is no literal" "$LOC:6" palette-styles "templateUrl is not a string literal"
 pal_case "styleUrl: '$BTN', note: '...' + 'x'"
 run
 assert_eq "UI-ANG-59 palette-styles: dots in a string are no spread" "angular-structure: OK" "$OUT"
 
 # UI-ANG-56: a backslash in a literal has its own message
 pal_case "styleUrl: '..\\\\button.css'"
-expect_one "UI-ANG-56 palette-styles: a backslash in a styleUrl literal" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl uses \\ and must use /: ..\\\\button.css"
+expect_one "UI-ANG-56 palette-styles: a backslash in a styleUrl literal" "$LOC:6" palette-styles "styleUrl uses \\ and must use /: ..\\\\button.css"
 pal_case "styleUrls: ['$BTN', '.\\\\gap.css']"
-expect_one "UI-ANG-56 palette-styles: a backslash in an entry of styleUrls" "src/ui/inputs/button/button.ts:6" palette-styles "styleUrl uses \\ and must use /: .\\\\gap.css"
-
-# UI-ANG-57: the config is a fallback only when absent; a bad one is a config error with exit 2
-config_case() { # config_case <label> <config text>
-  pal_case "styleUrl: '$BTN'"
-  mkdir -p .claude
-  printf '%s' "$2" > .claude/ui-linkage.json
-  run
-  assert_eq "UI-ANG-57 $1 exits 2" "2" "$RC"
-  assert_eq "UI-ANG-57 $1 prints nothing on stdout" "" "$OUT"
-  case "$ERR" in *".claude/ui-linkage.json"*) ;; *) fail "UI-ANG-57 $1" "stderr does not name the file: $ERR" ;; esac
-}
-config_case "a config that is no JSON" '{ "palette": '
-config_case "a config that is no object" '[]'
-config_case "a palette key that is a number" '{ "palette": 5 }'
-config_case "an empty palette key" '{ "palette": "" }'
-pal_case "styleUrl: '$BTN'"
-mkdir -p .claude
-printf '%s\n' '{ "components": ["src"] }' > .claude/ui-linkage.json
-run
-assert_eq "UI-ANG-57 palette-styles: a config without the palette key reads the default directory" "angular-structure: OK" "$OUT"
+expect_one "UI-ANG-56 palette-styles: a backslash in an entry of styleUrls" "$LOC:6" palette-styles "styleUrl uses \\ and must use /: .\\\\gap.css"
 
 # UI-ANG-60: a styleUrl leaving the repository is not read and shows as an extra file
-pal_case "styleUrls: ['$BTN', '../../../../../outside.css']"
-expect_one "UI-ANG-60 palette-styles: a styleUrl outside the repository root is one extra file" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: extra ../outside.css"
-pal_case "styleUrl: '../../../../../outside.css'"
-expect_one "UI-ANG-60 palette-styles: a styleUrl outside the root in place of the stylesheet is missing and extra" "src/ui/inputs/button/button.ts:6" palette-styles "linked styles differ from the spec: missing design/styles/button.css; extra ../outside.css"
-
-# UI-ANG-57: a config that exists but cannot be read is a config error, not the default
-pal_case "styleUrl: '$BTN'"
-mkdir -p .claude/ui-linkage.json
-run
-assert_eq "UI-ANG-57 a config that is a directory exits 2" "2" "$RC"
-assert_eq "UI-ANG-57 a config that is a directory prints nothing on stdout" "" "$OUT"
-case "$ERR" in *".claude/ui-linkage.json"*) ;; *) fail "UI-ANG-57 a config that is a directory" "stderr does not name the file: $ERR" ;; esac
-
-# UI-ANG-57 UI-ANG-56: a palette directory outside the repository is not read; its specs are unreadable
-pal_case "styleUrl: '$BTN'"
-mkdir -p ../ds
-cp design/palette/DS-BUTTON.json ../ds/DS-BUTTON.json
-mkdir -p .claude
-printf '%s\n' '{ "palette": "../ds" }' > .claude/ui-linkage.json
-expect_one "UI-ANG-57 palette-styles: a palette outside the repository is not read" "src/ui/inputs/button/button.ts" palette-styles "spec of DS-BUTTON cannot be read: ../ds/DS-BUTTON.json"
+pal_case "styleUrls: ['$BTN', '../../../../../../outside.css']"
+expect_one "UI-ANG-60 palette-styles: a styleUrl outside the repository root is one extra file" "$LOC:6" palette-styles "linked styles differ from the spec: extra ../outside.css"
+pal_case "styleUrl: '../../../../../../outside.css'"
+expect_one "UI-ANG-60 palette-styles: a styleUrl outside the root in place of the stylesheet is missing and extra" "$LOC:6" palette-styles "linked styles differ from the spec: missing $EXP_BTN; extra ../outside.css"
 
 # disable-ban: line 2 of src/core/bad.ts unless noted
 BAN="@eslint-community/eslint-comments/no-restricted-disable"
@@ -1012,16 +1158,16 @@ assert_eq "UI-ANG-48 UI-ANG-36 disable-ban: a blanket disable, an unrelated one,
 
 # ---- C: order, count and usage errors ---------------------------------------------------------------------------
 new_case
-rm src/ui/inputs/button/button.spec.ts src/features/orders/components/row/row.spec.ts
+rm src/ui/base/inputs/button/button.spec.ts src/features/orders/blocks/row/row.spec.ts
 printf '%s\n' "export {};" "// eslint-disable-line boundaries/dependencies" > src/core/bad.ts
-printf '%s\n' "@Component({ selector: 'app-row', template: ''," "  styleUrl: './row.css' })" "export class Row {}" > src/features/orders/components/row/row.ts
+printf '%s\n' "@Component({ selector: 'app-row', template: ''," "  styleUrl: './row.css' })" "export class Row {}" > src/features/orders/blocks/row/row.ts
 run
 assert_eq "UI-ANG-43 several findings exit 1" "1" "$RC"
 assert_eq "UI-ANG-43 findings are sorted by path, then line, then rule, and counted" "src/core/bad.ts:2: [angular-structure/disable-ban] inline disable names boundaries/dependencies
-src/features/orders/components/row/row.ts: [angular-structure/unit-test] no row.spec.ts beside it" "$(printf '%s\n' "$OUT" | sed -n '1,2p')"
-assert_eq "UI-ANG-43 the sort puts a line after the same path without one" "src/features/orders/components/row/row.ts:1: [angular-structure/description] public component has no description comment
-src/features/orders/components/row/row.ts:2: [angular-structure/feature-styles] styles in the component metadata" "$(printf '%s\n' "$OUT" | sed -n '3,4p')"
-assert_eq "UI-ANG-43 the fifth finding is the palette unit, the last line the count" "src/ui/inputs/button/button.ts: [angular-structure/unit-test] no button.spec.ts beside it
+src/features/orders/blocks/row/row.ts: [angular-structure/unit-test] no row.spec.ts beside it" "$(printf '%s\n' "$OUT" | sed -n '1,2p')"
+assert_eq "UI-ANG-43 the sort puts a line after the same path without one" "src/features/orders/blocks/row/row.ts:1: [angular-structure/description] public component has no description comment
+src/features/orders/blocks/row/row.ts:2: [angular-structure/feature-styles] styles in the component metadata" "$(printf '%s\n' "$OUT" | sed -n '3,4p')"
+assert_eq "UI-ANG-43 the fifth finding is the palette unit, the last line the count" "src/ui/base/inputs/button/button.ts: [angular-structure/unit-test] no button.spec.ts beside it
 angular-structure: 5 findings" "$(printf '%s\n' "$OUT" | sed -n '5,6p')"
 
 usage_case() { # usage_case <label> <args...>

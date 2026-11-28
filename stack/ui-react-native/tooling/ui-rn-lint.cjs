@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // ui-rn-lint.cjs — runs ESLint over the files the rules of the layer apply to (facts UI-RN-10, UI-RN-28, UI-RN-56):
 // every `*.styles.ts`, `*.styles.ios.ts` and `*.styles.android.ts` under the `style` directory of
-// `.claude/ui-react-native.json`, under every `components` directory and under `screenStyles` of
-// `.claude/ui-linkage.json`, and every `.tsx`/`.jsx` file under `screenDirs` of `.claude/ui-react-native.json`.
+// `.claude/ui-react-native.json`, under every `components` directory of `.claude/ui-linkage.json` and in the
+// `design/` subfolder of every entity, and every `.tsx`/`.jsx` file in the folder of a screen or layout entity.
 // It only picks the files and starts ESLint; every rule is in the shipped config, eslint.config.cjs.
 //
 //   node ui-rn-lint.cjs [--root <dir>] [run | globs]
@@ -18,12 +18,12 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
-const { ConfigError, styleGlobs, screenGlobs, screenStyleGlobs } = require('./ui-rn-config.cjs');
+const { ConfigError, styleGlobs, screenGlobs } = require('./ui-rn-config.cjs');
 
-// Every file the rules apply to: the style files (UI-RN-10), the screen components (UI-RN-56) and the screen
-// stylesheets (UI-RN-59), once each.
+// Every file the rules apply to: the style files, which include the stylesheets that hold layout only (UI-RN-10,
+// UI-RN-59), and the screen components (UI-RN-56), once each.
 function lintGlobs(root) {
-  return [...new Set([...styleGlobs(root), ...screenGlobs(root).files, ...screenStyleGlobs(root)])];
+  return [...new Set([...styleGlobs(root), ...screenGlobs(root).files])];
 }
 
 const PROJECT_CONFIGS = ['eslint.config.js', 'eslint.config.cjs', 'eslint.config.mjs', 'eslint.config.ts', 'eslint.config.mts', 'eslint.config.cts'];
@@ -53,7 +53,7 @@ function run(root) {
   }
   const args = [bin];
   if (!hasProjectConfig(root)) args.push('--config', path.join(__dirname, 'eslint.config.cjs'));
-  // A style, component, screen or screen stylesheet directory that does not exist yet is not an error.
+  // A style or component directory that does not exist yet is not an error.
   args.push('--no-error-on-unmatched-pattern', ...lintGlobs(root));
   const r = cp.spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit' });
   if (r.error) {

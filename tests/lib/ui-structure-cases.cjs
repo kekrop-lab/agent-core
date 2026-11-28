@@ -1,0 +1,316 @@
+// tests/lib/ui-structure-cases.cjs — the cases of tests/ui-structure.test.sh (facts UI-SCK-7 to UI-SCK-16 and
+// UI-SCK-19): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
+// fragment stack/ui/ci/ui-structure.yml. Every check has a fixture that passes and a fixture that fails with the exact
+// finding lines, for both the Angular and the React Native adapter (tests/lib/ui-structure-fixture.cjs); the release
+// checkpoint has both outcomes of the rule that a screen with code decides the roots. Node core only.
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const fx = require('./ui-structure-fixture.cjs');
+const yaml = require('./mini-yaml.cjs');
+const rules = require('./ci-rules-eval.cjs');
+
+const repo = path.resolve(__dirname, '..', '..');
+const SCRIPT = path.join(repo, 'stack', 'ui', 'tooling', 'ui-structure.cjs');
+const { ENT } = fx;
+
+const OK = 'ui-structure: OK\n';
+const L = (p, rule, msg) => `${p}: [ui-structure/${rule}] ${msg}`;
+const out = (...lines) => `${lines.join('\n')}\n`;
+const verdict = (n) => `ui-structure: ${n} findings`;
+const exec = (root, ...args) => run(SCRIPT, ['check', '--root', root, ...args]);
+
+// A project of the platform with the changes `over`, and what `check` says of it.
+function project(platform, over, ...args) {
+  const root = tmp(`sck-${platform}`);
+  fx.build(root, platform, over);
+  return { root, res: exec(root, ...args) };
+}
+// The expectation of one case: the exact standard output and the exit code.
+function expectRun(label, res, status, stdout) {
+  eq(`${label}: exit code`, status, res.status);
+  eq(`${label}: output`, stdout, res.stdout);
+}
+
+for (const platform of ['angular', 'rn']) {
+  const P = (s) => `${platform}: ${s}`;
+  const foreignName = platform === 'angular' ? 'p' : 'Text';
+  const here = (root, key, needle) => fx.where(root, fx.fileOf(platform, key), needle);
+
+  // ---- the default project passes every check, with and without --release --------------------------------------------------------------
+  {
+    const { res } = project(platform, {});
+    expectRun(P('UI-SCK-7 a clean project'), res, 0, OK);
+    const rel = project(platform, {}, '--release');
+    expectRun(P('UI-SCK-7 a clean project with --release'), rel.res, 0, OK);
+  }
+
+  // ---- UI-SCK-9: base-palette -------------------------------------------------------------------------------------------------------------------
+  {
+    const { root, res } = project(platform, { button: { tpl: ['use:icon', 'foreign'] } });
+    expectRun(P('UI-SCK-9 a base element that uses a base element'), res, 1,
+      out(L(ENT.button.dir, 'base-palette', `uses the palette entity DS-ICON (${ENT.icon.dir}) at ${here(root, 'button', fx.useText(platform, 'icon'))}`), verdict(1)));
+    const blk = project(platform, { button: { tpl: ['use:field'] } });
+    expectRun(P('UI-SCK-9 a base element that uses a block'), blk.res, 1,
+      out(L(ENT.button.dir, 'base-palette', `uses the palette entity DS-FIELD (${ENT.field.dir}) at ${here(blk.root, 'button', fx.useText(platform, 'field'))}`), verdict(1)));
+    // internal markup is free, and a screen or a layout is no palette entity
+    const ok = project(platform, { button: { tpl: ['foreign', 'foreign', 'container'] } });
+    expectRun(P('UI-SCK-9 a base element with internal markup passes'), ok.res, 0, OK);
+    const scr = project(platform, { button: { tpl: ['use:home'] } });
+    expectRun(P('UI-SCK-9 a use of a screen is no use of a palette entity'), scr.res, 0, OK);
+  }
+
+  // ---- UI-SCK-10: composition of a screen and a layout ----------------------------------------------------------------------------------------
+  {
+    const a = project(platform, { home: { tpl: ['use:form', 'use:button'], passport: { builtFrom: ['DS-LOGIN-FORM', 'DS-BUTTON'] } } });
+    expectRun(P('UI-SCK-10 a screen that uses a base element'), a.res, 1,
+      out(L(ENT.home.dir, 'composition', `uses the base ${ENT.button.dir}, not a block, at ${here(a.root, 'home', fx.useText(platform, 'button'))}`), verdict(1)));
+    const b = project(platform, { home: { tpl: ['use:form', 'foreign'] } });
+    expectRun(P('UI-SCK-10 a screen with an element that is no block and no container'), b.res, 1,
+      out(L(ENT.home.dir, 'composition', `element ${foreignName} is neither a block nor a layout container, at ${here(b.root, 'home', platform === 'angular' ? '<p>' : '<Text')}`), verdict(1)));
+    const c = project(platform, { main: { tpl: ['use:form', 'use:home', 'slot'] } });
+    expectRun(P('UI-SCK-10 a layout that uses a screen'), c.res, 1,
+      out(L(ENT.main.dir, 'composition', `uses the screen ${ENT.home.dir}, not a block, at ${here(c.root, 'main', fx.useText(platform, 'home'))}`), verdict(1)));
+    const d = project(platform, { home: { tpl: ['use:form', 'use:main'] } });
+    expectRun(P('UI-SCK-10 a screen that uses a layout'), d.res, 1,
+      out(L(ENT.home.dir, 'composition', `uses the layout ${ENT.main.dir}, not a block, at ${here(d.root, 'home', fx.useText(platform, 'main'))}`), verdict(1)));
+    const e = project(platform, { main: { tpl: ['use:form', 'foreign', 'slot'] } });
+    expectRun(P('UI-SCK-10 a layout with an element that is no block and no container'), e.res, 1,
+      out(L(ENT.main.dir, 'composition', `element ${foreignName} is neither a block nor a layout container, at ${here(e.root, 'main', platform === 'angular' ? '<p>' : '<Text')}`), verdict(1)));
+    // blocks, layout containers and the slot of a layout are allowed
+    const ok = project(platform, { home: { tpl: ['container', 'use:form', 'container'] }, main: { tpl: ['container', 'use:form', 'slot'] } });
+    expectRun(P('UI-SCK-10 blocks and layout containers pass, and a slot of a layout'), ok.res, 0, OK);
+  }
+
+  // ---- UI-SCK-11: nested-screen ---------------------------------------------------------------------------------------------------------------------
+  {
+    const a = project(platform, { home: { tpl: ['use:form', 'use:other'] } });
+    expectRun(P('UI-SCK-11 a screen that embeds a screen is `nested-screen` and no composition finding'), a.res, 1,
+      out(L(ENT.home.dir, 'nested-screen', `embeds the screen ${ENT.other.dir} at ${here(a.root, 'home', fx.useText(platform, 'other'))}`), verdict(1)));
+    if (platform === 'angular') {
+      const s = project(platform, { home: { tpl: ['use:form', 'slot'] } });
+      expectRun(P('UI-SCK-11 a router-outlet in a screen is a slot a screen does not have'), s.res, 1,
+        out(L(ENT.home.dir, 'nested-screen', `has a slot, a screen embeds no screen, at ${here(s.root, 'home', '<router-outlet>')}`), verdict(1)));
+    } else {
+      const s = project(platform, { home: { tpl: ['use:form', 'slot'] } });
+      expectRun(P('UI-SCK-11 in React Native the place of a screen is an expression, not a slot'), s.res, 0, OK);
+    }
+  }
+
+  // ---- UI-SCK-12: built-from -------------------------------------------------------------------------------------------------------------------------
+  {
+    const a = project(platform, { form: { passport: { builtFrom: ['DS-BUTTON'] } } });
+    expectRun(P('UI-SCK-12 a block whose passport lacks what the template uses'), a.res, 1,
+      out(L(ENT.form.dir, 'built-from', 'builtFrom differs from the template: missing DS-FIELD'), verdict(1)));
+    const b = project(platform, { form: { passport: { builtFrom: ['DS-BUTTON', 'DS-FIELD', 'DS-ICON'] } } });
+    expectRun(P('UI-SCK-12 a block whose passport lists what the template does not use'), b.res, 1,
+      out(L(ENT.form.dir, 'built-from', 'builtFrom differs from the template: extra DS-ICON'), verdict(1)));
+    const c = project(platform, { form: { passport: { builtFrom: ['DS-ICON'] } } });
+    expectRun(P('UI-SCK-12 both lists, each sorted'), c.res, 1,
+      out(L(ENT.form.dir, 'built-from', 'builtFrom differs from the template: missing DS-BUTTON, DS-FIELD; extra DS-ICON'), verdict(1)));
+    const d = project(platform, { home: { passport: { builtFrom: ['DS-LOGIN-FORM', 'DS-FIELD'] } } });
+    expectRun(P('UI-SCK-12 a screen whose passport lists a block its template does not use'), d.res, 1,
+      out(L(ENT.home.dir, 'built-from', 'builtFrom differs from the template: extra DS-FIELD'), verdict(1)));
+    const e = project(platform, { main: { passport: { slots: [{ name: 'header', blocks: [] }, { name: 'content', blocks: [] }] } } });
+    expectRun(P('UI-SCK-12 a layout is judged by the union of the blocks of its slots'), e.res, 1,
+      out(L(ENT.main.dir, 'built-from', 'builtFrom differs from the template: missing DS-LOGIN-FORM'), verdict(1)));
+    // the union of the slots, a base element not judged, an entity with no code not judged
+    const ok = project(platform, { main: { passport: { slots: [{ name: 'header', blocks: ['DS-LOGIN-FORM'] }, { name: 'content', blocks: ['DS-LOGIN-FORM'] }] } }, button: { passport: {} } });
+    expectRun(P('UI-SCK-12 a layout whose slots hold the used blocks passes, so does a base element'), ok.res, 0, OK);
+    const nc = project(platform, { icon: { code: false }, form: { code: false, passport: { builtFrom: ['DS-ICON'] } }, home: { code: false }, main: { tpl: ['slot'], passport: { slots: [{ name: 'content', blocks: [] }] } } });
+    expectRun(P('UI-SCK-12 an entity with no code has no template and is not judged'), nc.res, 0, OK);
+    // an entity whose template cannot be read is not judged either: only the template finding
+    const bad = platform === 'angular'
+      ? { files: { 'home.component.ts': "import { Component } from '@angular/core';\n@Component({ selector: 'app-home', template: TEMPLATE })\nexport class X {}\n" } }
+      : { files: { 'Home.tsx': 'export const X = 1;\n/* never closed\n' } };
+    const u = project(platform, { home: Object.assign({ passport: { builtFrom: ['DS-LOGIN-FORM', 'DS-ICON'] } }, bad) });
+    const file = fx.fileOf(platform, 'home');
+    expectRun(P('UI-SCK-12 an entity with an unreadable template is judged by `template` alone'), u.res, 1,
+      out(L(ENT.home.dir, 'template', `cannot be read: ${platform === 'angular' ? 'template is not a string literal' : 'unterminated comment'} at ${file}:2`), verdict(1)));
+  }
+
+  // ---- UI-SCK-13: design-first ----------------------------------------------------------------------------------------------------------------------
+  {
+    const a = project(platform, { icon: { noPassport: true } });
+    expectRun(P('UI-SCK-13 a folder with code and no passport'), a.res, 1,
+      out(L(ENT.icon.dir, 'design-first', 'has code and no design/icon.json'), verdict(1)));
+    // the same without --release: the merge gate runs on every run; and with it
+    const r = exec(a.root, '--release');
+    expectRun(P('UI-SCK-13 the merge gate also runs with --release'), r, 1, out(L(ENT.icon.dir, 'design-first', 'has code and no design/icon.json'), verdict(1)));
+    // no code: a folder of nothing, of a test, a story, a declaration, a design/ file; or a path of no shape
+    const root = tmp(`sck13-${platform}`);
+    fx.build(root, platform);
+    put(root, 'src/ui/base/controls/empty/.gitkeep', '');
+    put(root, 'src/ui/base/controls/tested/tested.spec.ts', 'export {};\n');
+    put(root, 'src/ui/base/controls/tested/tested.test.tsx', 'export {};\n');
+    put(root, 'src/ui/base/controls/tested/tested.stories.ts', 'export {};\n');
+    put(root, 'src/ui/base/controls/tested/types.d.ts', 'export {};\n');
+    put(root, 'src/ui/base/controls/tested/readme.md', '# x\n');
+    put(root, 'src/ui/base/controls/designed/design/samples/x.html', '<p></p>\n');
+    put(root, 'src/lib/thing/thing.ts', 'export {};\n');
+    put(root, 'src/features/core/other/x/x.ts', 'export {};\n');
+    put(root, 'node_modules/pkg/src/ui/base/controls/dep/dep.ts', 'export {};\n');
+    expectRun(P('UI-SCK-13 a folder with no code, a path of no shape and node_modules are not reported'), exec(root), 0, OK);
+    // code at any depth, of each kind
+    for (const [file, label] of [['inner/deep/x.ts', 'ts'], ['x.tsx', 'tsx'], ['x.js', 'js'], ['x.jsx', 'jsx'], ['x.html', 'html']]) {
+      const deep = tmp(`sck13-deep-${platform}`);
+      fx.build(deep, platform);
+      put(deep, `src/ui/base/controls/draft/${file}`, 'x\n');
+      expectRun(P(`UI-SCK-13 a .${label} file at any depth is code`), exec(deep), 1, out(L('src/ui/base/controls/draft', 'design-first', 'has code and no design/draft.json'), verdict(1)));
+    }
+  }
+
+  // ---- UI-SCK-14: the release checkpoint ----------------------------------------------------------------------------------------------------------
+  {
+    // a screen with code reaches a layout, a block and a base element that have a design/ folder and no code
+    const over = { main: { code: false }, form: { code: false, passport: { builtFrom: ['DS-BUTTON', 'DS-ICON'] } }, icon: { code: false }, home: { tpl: ['container'] } };
+    const a = project(platform, over, '--release');
+    expectRun(P('UI-SCK-14 a screen with code reaching entities with no code fails the release'), a.res, 1,
+      out(
+        L(ENT.main.dir, 'release-design', `has no code but is reached from the screen ${ENT.home.dir}`),
+        L(ENT.home.dir, 'built-from', 'builtFrom differs from the template: extra DS-LOGIN-FORM'),
+        L(ENT.icon.dir, 'release-design', `has no code but is reached from the screen ${ENT.home.dir}`),
+        L(ENT.form.dir, 'release-design', `has no code but is reached from the screen ${ENT.home.dir}`),
+        verdict(4),
+      ));
+    expectRun(P('UI-SCK-14 without --release the checkpoint does not run and lists nothing'), exec(a.root), 1,
+      out(L(ENT.home.dir, 'built-from', 'builtFrom differs from the template: extra DS-LOGIN-FORM'), verdict(1)));
+
+    // a screen with no code is no root: it and its parts with no code are listed, and the release passes
+    const over2 = { home: { code: false }, other: {}, form: { code: false }, icon: { code: false }, main: { tpl: ['slot'], passport: { slots: [{ name: 'content', blocks: [] }] } } };
+    const b = project(platform, over2, '--release');
+    expectRun(P('UI-SCK-14 a screen with no code and its parts with no code are listed, not failed'), b.res, 0,
+      out(`designed, not implemented: ${ENT.home.dir}`, `designed, not implemented: ${ENT.icon.dir}`, `designed, not implemented: ${ENT.form.dir}`, OK.trimEnd()));
+    expectRun(P('UI-SCK-14 the same project without --release prints no such line'), exec(b.root), 0, OK);
+
+    // a reference that names no entity reaches nothing
+    const c = project(platform, { other: { code: false, passport: { layout: 'nowhere', builtFrom: ['DS-GHOST'] } } }, '--release');
+    expectRun(P('UI-SCK-14 a reference that names no entity reaches nothing'), c.res, 0, out(`designed, not implemented: ${ENT.other.dir}`, OK.trimEnd()));
+
+    // the first screen with code in byte order is named
+    const d = project(platform, { main: { code: false } }, '--release');
+    expectRun(P('UI-SCK-14 the screen named is the first with code in byte order'), d.res, 1,
+      out(L(ENT.main.dir, 'release-design', `has no code but is reached from the screen ${ENT.home.dir}`), verdict(1)));
+  }
+
+  // ---- UI-SCK-15: template and entity ------------------------------------------------------------------------------------------------------------
+  {
+    const bad = platform === 'angular'
+      ? { files: { 'field.component.ts': "import { Component } from '@angular/core';\n\n@Component({\n  selector: 'ds-field',\n  templateUrl: URL,\n})\nexport class X {}\n" } }
+      : { files: { 'Field.tsx': "export const X = 1;\n\nconst s = 'never closed;\n" } };
+    const a = project(platform, { field: bad });
+    const reason = platform === 'angular' ? 'templateUrl is not a string literal at src/ui/blocks/forms/field/field.component.ts:5' : 'unterminated string at src/ui/blocks/forms/field/Field.tsx:3';
+    expectRun(P('UI-SCK-15 a template that cannot be read is a finding, never a silent pass'), a.res, 1,
+      out(L(ENT.field.dir, 'template', `cannot be read: ${reason}`), verdict(1)));
+    // a problem of the discovery is `entity`, and the entity is judged by no other rule
+    const b = project(platform, { icon: { passport: { level: 'block' }, tpl: ['use:button'] } });
+    expectRun(P('UI-SCK-15 a problem of the discovery is an `entity` finding and the entity is judged by no other rule'), b.res, 1,
+      out(L(ENT.icon.dir, 'entity', 'level-mismatch: "level" "block" differs from the level "base" that the path gives'), verdict(1)));
+  }
+
+  // ---- UI-SCK-19: a block built from base elements and blocks only -------------------------------------------------------------------------
+  {
+    const a = project(platform, { field: { tpl: ['use:button', 'use:home'] } });
+    expectRun(P('UI-SCK-19 a block that uses a screen'), a.res, 1,
+      out(L(ENT.field.dir, 'composition', `uses the screen ${ENT.home.dir}, not a base element or a block, at ${here(a.root, 'field', fx.useText(platform, 'home'))}`), verdict(1)));
+    const b = project(platform, { field: { tpl: ['use:button', 'use:main'] } });
+    expectRun(P('UI-SCK-19 a block that uses a layout'), b.res, 1,
+      out(L(ENT.field.dir, 'composition', `uses the layout ${ENT.main.dir}, not a base element or a block, at ${here(b.root, 'field', fx.useText(platform, 'main'))}`), verdict(1)));
+    const ok = project(platform, { field: { tpl: ['use:button', 'foreign', 'container'] }, form: { tpl: ['use:field', 'use:button', 'foreign'] } });
+    expectRun(P('UI-SCK-19 a block with base elements, blocks and markup of its own passes'), ok.res, 0, OK);
+  }
+
+  // ---- UI-SCK-8: the printed lines -----------------------------------------------------------------------------------------------------------------
+  {
+    // two findings in two entities are sorted by path; one place reported by two identical entries is printed once
+    const files = platform === 'angular'
+      ? { files: { 'home.component.ts': "import { Component } from '@angular/core';\n@Component({ selector: 'app-home', template: `<ds-login-form></ds-login-form><p></p><p></p>` })\nexport class X {}\n" } }
+      : { files: { 'Home.tsx': "import { View, Text } from 'react-native';\nimport { LoginForm } from '../../../../ui/blocks/forms/login-form/LoginForm';\nexport const X = () => <View><LoginForm /><Text /><Text /></View>;\n" } };
+    const { root, res } = project(platform, { home: files, button: { tpl: ['use:icon'] } });
+    const f = fx.fileOf(platform, 'home');
+    expectRun(P('UI-SCK-8 sorted by path, an identical line once, the count of the lines'), res, 1,
+      out(
+        L(ENT.home.dir, 'composition', `element ${foreignName} is neither a block nor a layout container, at ${here(root, 'home', platform === 'angular' ? '<p>' : '<Text')}`),
+        L(ENT.button.dir, 'base-palette', `uses the palette entity DS-ICON (${ENT.icon.dir}) at ${here(root, 'button', fx.useText(platform, 'icon'))}`),
+        verdict(2),
+      ));
+  }
+}
+
+// ---- UI-SCK-7: the command line ---------------------------------------------------------------------------------------------------------------------
+{
+  const root = tmp('sck7');
+  fx.build(root, 'angular');
+  const snapshot = () => JSON.stringify(fs.readdirSync(root, { recursive: true }).sort());
+  const before = snapshot();
+  const ok = run(SCRIPT, ['check'], { cwd: root });
+  expectRun('UI-SCK-7 --root defaults to the current directory', ok, 0, OK);
+  put(root, '.claude/ui-linkage.json', '{{{ not json');
+  put(root, '.claude/ui-structure.json', '{{{ not json');
+  expectRun('UI-SCK-7 no config file is read', exec(root), 0, OK);
+  fs.rmSync(path.join(root, '.claude'), { recursive: true });
+  eq('UI-SCK-7 the script writes nothing', before, snapshot());
+
+  for (const [label, args] of [
+    ['an unknown command', ['bogus']],
+    ['no command', []],
+    ['an unknown option', ['check', '--nope']],
+    ['a second command', ['check', 'check']],
+    ['--root without a directory', ['check', '--root']],
+    ['a --root that is not a directory', ['check', '--root', path.join(root, 'tsconfig-absent')]],
+  ]) {
+    const r = run(SCRIPT, args, { cwd: root });
+    eq(`UI-SCK-7 ${label}: exit code 2`, 2, r.status);
+    eq(`UI-SCK-7 ${label}: nothing on standard output`, '', r.stdout);
+    check(`UI-SCK-7 ${label}: the message is on standard error`, /^ui-structure: /.test(r.stderr), r.stderr);
+  }
+  put(root, 'src/features/core/pages/old.ts', 'export {};\n');
+  const old = exec(root);
+  eq('UI-SCK-7 a directory of the old layout: exit code 2', 2, old.status);
+  eq('UI-SCK-7 a directory of the old layout: nothing on standard output', '', old.stdout);
+  check('UI-SCK-7 a directory of the old layout: the message names the directory and the migration section', old.stderr.includes('src/features/core/pages') && old.stderr.includes('Migrating from the old layout'), old.stderr);
+}
+
+// ---- UI-SCK-16: the CI job -------------------------------------------------------------------------------------------------------------------------
+{
+  const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'ci', 'ui-structure.yml'), 'utf8');
+  const doc = yaml.parse(text);
+  eq('UI-SCK-16 the fragment defines exactly the job ui-structure-check', 'ui-structure-check', Object.keys(doc).join(' '));
+  const job = doc['ui-structure-check'];
+  eq('UI-SCK-16 the job is in the verify stage', 'verify', job.stage);
+  eq('UI-SCK-16 the job runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', job.image);
+  eq('UI-SCK-16 the job is interruptible', true, job.interruptible);
+  eq('UI-SCK-16 the job runs the script from the repository root', 'node .claude/stack/ui/tooling/ui-structure.cjs check $UI_STRUCTURE_ARGS', [].concat(job.script).join('\n'));
+  const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  check('UI-SCK-16 the job is blocking, installs nothing and has no input filter', !/allow_failure|apk add|^\s*changes:/m.test(code), code);
+  const resolved = rules.resolveJob(doc, 'ui-structure-check');
+  const decide = (vars) => rules.evaluate(resolved, { vars });
+  const args = (vars) => {
+    const r = decide(vars);
+    return { rule: r.rule, flag: r.rule === null ? null : ((resolved.rules[r.rule].variables || {}).UI_STRUCTURE_ARGS || '') };
+  };
+  const rel = 'chore/release-v1.2.3';
+  const cases = [
+    ['a push to a release branch', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_BRANCH: rel }, 0, '--release'],
+    ['a merge request pipeline from a release branch', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: rel }, 1, '--release'],
+    ['a version tag pipeline', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_TAG: 'v1.2.3' }, 2, '--release'],
+    ['a merge request pipeline from a task branch', { CI_PIPELINE_SOURCE: 'merge_request_event', CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: 'task/1178-x' }, 3, ''],
+    ['a push to the default branch', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_BRANCH: 'master' }, 3, ''],
+    ['a push to a task branch', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_BRANCH: 'task/1178-x' }, 3, ''],
+    ['a tag that is no version', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_TAG: 'nightly' }, 3, ''],
+    ['a branch that only looks like a release branch', { CI_PIPELINE_SOURCE: 'push', CI_COMMIT_BRANCH: 'chore/release-v1.2' }, 3, ''],
+    ['a scheduled pipeline', { CI_PIPELINE_SOURCE: 'schedule', CI_COMMIT_BRANCH: 'master' }, 3, ''],
+  ];
+  for (const [label, vars, rule, flag] of cases) {
+    const got = args(vars);
+    eq(`UI-SCK-16 ${label}: the rule that decides`, rule, got.rule);
+    eq(`UI-SCK-16 ${label}: the checks run ${flag === '' ? 'without' : 'with'} --release`, flag, got.flag);
+  }
+  eq('UI-SCK-16 the last rule has no condition', 'undefined', String(resolved.rules[resolved.rules.length - 1].if));
+  eq('UI-SCK-16 the layer manifest declares no local check for the job', false, JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).localChecks.some((c) => /ui-structure/.test(c.name + c.command)));
+}
+
+finish('every structure check of the Angular and the React Native adapter has a passing and a failing fixture; the release checkpoint, the command line and the CI job hold');

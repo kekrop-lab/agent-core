@@ -1,0 +1,65 @@
+# ui-web-board — this layer's CI job that builds the board of the UI entities for a web project and exposes it on the merge
+# request (the UI-BRD facts, UI-BRD-17 and UI-BRD-20). It runs the script of the shared layer, `ui-board.cjs build`, from the
+# repository root: one static tree of files (`index.html`, one page per entity, the copied design files) in `ui-board/`, which
+# the job publishes as an artifact with `expose_as`, so GitLab lists the board among the job artifacts of the merge request.
+# Which view the instance gives an HTML artifact is the instance's own and is not checked here. Publishing the board of the
+# default branch is the consumer's own: its job takes this artifact with `needs: [ui-web-board]`; the layer ships nothing for it.
+#
+# The job belongs to the web layer: a project that selects the React Native layer and not this one never receives it, and no
+# rule looks at the files of the tree to tell the platforms apart (the React Native board is `ui-react-native-board`, which
+# builds the Storybook first; `build` refuses a React Native state with no `--storybook`). A merge request pipeline holds the
+# job only when the merge request changes a path of the input list below (the CI-FP facts); a push to the default branch holds
+# it with no filter, so a list that omits a path the job reads is caught there right after the merge (CI-FP-7). The job is
+# blocking and has no report-only mode.
+#
+# The input list is the machinery that decides the board (this fragment, the shared layer under .claude/stack/ui/,
+# .gitlab-ci.yml and every tsconfig*.json, through which the composition parser resolves the imports of a template and its
+# `extends` chain; not overridable) plus the layout-dependent paths below. The job installs nothing, so it has no package
+# manifest or lock file. A consumer whose directories differ from the defaults sets the matching variable in the
+# `.ui-web-board-project` hook. A variable holds ONE glob, so several directories are written with braces:
+# "{src,projects}/**/*".
+#   UI_WEB_BOARD_DESIGN_INPUT   the design/ subfolders of the entities: passports, stylesheets and samples
+#                                                              default src/**/design/**/*
+#   UI_WEB_BOARD_GLOBAL_INPUT   the design folder under the root, which the samples read
+#                                                              default design/**/*
+#   UI_WEB_BOARD_SOURCE_INPUT   the code the templates are read from  default src/**/*
+# `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the hook), and
+# an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE). Extends order: defaults first,
+# hook last, so a value set in the hook wins.
+#
+# Nothing but Node is needed (no git history, no network, no browser, no tool to install): the base image of the variable
+# AGENT_CORE_BASE_IMAGE, like ui-structure-check. `interruptible: true` because the job only reads and writes the board.
+.ui-web-board-defaults:
+  variables:
+    UI_WEB_BOARD_DESIGN_INPUT: "src/**/design/**/*"
+    UI_WEB_BOARD_GLOBAL_INPUT: "design/**/*"
+    UI_WEB_BOARD_SOURCE_INPUT: "src/**/*"
+
+ui-web-board:
+  extends: [.ui-web-board-defaults, .ui-web-board-project]
+  stage: verify
+  needs: [agent-core-base-image-build]
+  interruptible: true
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-web/ci/ui-web-board.yml'
+          - '.claude/stack/ui/**/*'
+          - '**/tsconfig*.json'
+          - '$UI_WEB_BOARD_DESIGN_INPUT'
+          - '$UI_WEB_BOARD_GLOBAL_INPUT'
+          - '$UI_WEB_BOARD_SOURCE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - node .claude/stack/ui/tooling/ui-board.cjs build
+  artifacts:
+    expose_as: 'ui board'
+    paths:
+      - ui-board/
+    expire_in: "14 days"

@@ -107,6 +107,11 @@ bash tests/layer-role-mcp-wiring.test.sh
 bash tests/layer-role-guards.test.sh
 sh tests/ui-linkage-check.test.sh
 sh tests/ui-linkage-map.test.sh
+sh tests/ui-entities.test.sh
+sh tests/ui-structure-composition.test.sh
+sh tests/ui-structure.test.sh
+sh tests/ui-board.test.sh
+sh tests/ui-board-ci.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
 sh tests/ui-estimate.test.sh

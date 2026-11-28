@@ -8,9 +8,9 @@ A state story writes `ds` and `state` as string literals in one parameters objec
 
 ### UI-RN-16 — A sample is a `*.sample.tsx` file that renders one element in one state, and the element carries its ID as `testID`
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-9, UI-RN-4, UI-RN-19
+- **depends:** UI-PAL-6, UI-PAL-9, UI-RN-4, UI-RN-19, UI-STL-6
 
-The `sample` pointer of a state (UI-PAL-6) names a `*.sample.tsx` file whose default export is a component without props that renders the element in exactly that state from the Designer's style objects. A sample imports `react-native`, style files and tokens, and no component of the Coder.
+The `sample` pointer of a state (UI-PAL-6) names the file `design/samples/<state>.sample.tsx` of the element's folder (UI-STL-6), a `*.sample.tsx` file whose default export is a component without props that renders the element in exactly that state from the Designer's style objects. A sample imports `react-native`, style files and tokens, and no component of the Coder.
 The root element of the element carries `testID="<ID>"` in a sample and in a component alike; this is the tag that the capture of UI-RN-19 finds.
 
 ### UI-RN-17 — The Storybook templates alias `react-native` to react-native-web and load the pseudo-locale and the determinism module
@@ -20,12 +20,18 @@ The root element of the element carries `testID="<ID>"` in a sample and in a com
 The layer ships `.claude/stack/ui-react-native/templates/storybook-main.ts` and `storybook-preview.ts`, which a consumer's Storybook imports. The main template resolves `react-native` to `react-native-web`; the preview template loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, so a story is viewed in the pseudo-locale through its button. It also imports `.claude/stack/ui/tooling/ui-determinism.js`, the determinism module of UI-WEB-89.
 Nothing else styles a story, except that module under automation: the components bring the style objects of the Designer. The screenshots of the CI jobs are always taken with the pseudo-locale off.
 
-### UI-RN-18 — A baseline is the approved react-native-web rendering of one state sample, stored as `<ID>/<state>.png`
+### UI-RN-18 — A baseline is the approved react-native-web rendering of one state sample, stored as UI-SCB-1 says
 - **kind:** req
-- **depends:** UI-RN-3, UI-RN-16, UI-WEB-25, UI-WEB-26
+- **depends:** UI-RN-3, UI-RN-16, UI-RN-19, UI-SCB-1
 
-The baselines lie in the `baselines` directory in the layout and under the ownership of UI-WEB-25: only the Designer's samples define a baseline, and a component is compared with it.
-`node .claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs` has no option that writes into the `baselines` directory, and its `compare` command refuses an `--out` inside it (exit 2); it writes the proposed baselines, the story images and the difference images to `--out`, as UI-WEB-26 says. A baseline from a local machine is never valid.
+The baseline of a state of a base element or a block is `design/baselines/<state>.png` of its entity folder (UI-SCB-1), the PNG rendering by react-native-web of the `*.sample.tsx` file that the state names (UI-RN-16). Only the Designer's samples define a baseline, and a component is compared with it.
+A screen and a layout have no ID, so the capture of UI-RN-19 finds none and this layer's screenshot job compares no baseline of theirs.
+
+### UI-RN-67 — `ui-rn-screenshots.cjs` follows the baseline rules of the shared engine, and a baseline from a local machine is never valid
+- **kind:** req
+- **depends:** UI-RN-18, UI-SCB-2
+
+`node .claude/stack/ui-react-native/tooling/ui-rn-screenshots.cjs` writes no baseline and its `compare` refuses an `--out` inside the `design/baselines` folder of any entity, exit 2, as UI-SCB-2 says. A pixel-exact image of one machine differs from another's in fonts and rendering, so only the baselines proposed by the CI image are valid.
 
 ### UI-RN-19 — The captured region is the first element tagged with the element ID, rendered deterministically and compared within a bounded tolerance
 - **kind:** req
@@ -43,10 +49,10 @@ The findings and their order are those of UI-WEB-30 with the same names (`MISSIN
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
-- **depends:** UI-AFF-4, UI-AFF-18, UI-AFF-19, UI-RN-3, UI-RN-18, UI-WEB-31, UI-WEB-39
+- **depends:** UI-AFF-4, UI-AFF-18, UI-AFF-19, UI-RN-3, UI-RN-18, UI-SCB-3, UI-WEB-31, UI-WEB-39
 
-The script's `select` command, given `--target <ref>` or `--full`, prints the elements of the run one ID per line in byte order, by the same rules as UI-WEB-31 with the element's `*.styles.ts` and `*.sample.tsx` files as its own files.
-A changed `.claude/ui-react-native.json` and a changed baseline file select elements as UI-WEB-39 says for the web configuration and baselines.
+The script's `select` command, given `--target <ref>` or `--full`, prints the elements of the run one ID per line in byte order, by the same rules as UI-WEB-31 with the files of UI-SCB-3 as its own files.
+A changed `.claude/ui-react-native.json` selects elements as UI-WEB-39 says for the web configuration. A changed file in an entity's `design/` subfolder selects as UI-SCB-3 says.
 
 ### UI-RN-22 — A run with no element ends at once, before Storybook is built and before a browser starts
 - **kind:** req
@@ -118,16 +124,24 @@ Every job of the layer, the screenshot jobs included, follows the fragment rules
 
 ### UI-RN-55 — The four heavy jobs of the layer run on a merge request pipeline only when the merge request changes one of their inputs
 - **kind:** req
-- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6
+- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6, UI-RN-65
 
-`ui-react-native-a11y`, `ui-react-native-tokens`, `ui-react-native-lint` and `ui-react-native-screenshots` each declare an input list in their fragment under `.claude/stack/ui-react-native/ci/`, as CI-FP-1 and CI-FP-2 say, and a merge request that changes none of its paths gets a pipeline without the job. The layout-dependent part is set as CI-FP-4 says, in the variables `UI_RN_STYLE_INPUT`, `UI_RN_TOKENS_INPUT`, `UI_RN_BASELINES_INPUT`, `UI_RN_PALETTE_INPUT`, `UI_RN_SOURCE_INPUT` and `UI_RN_COMPONENTS_INPUT`, set in the `.<job>-project` hook of the job that reads them.
+`ui-react-native-a11y`, `ui-react-native-tokens`, `ui-react-native-lint` and `ui-react-native-screenshots` each declare an input list in their fragment under `.claude/stack/ui-react-native/ci/`, as CI-FP-1 and CI-FP-2 say, and a merge request that changes none of its paths gets a pipeline without the job. The layout-dependent part is set as CI-FP-4 says, in the variables `UI_RN_STYLE_INPUT`, `UI_RN_TOKENS_INPUT`, `UI_RN_DESIGN_INPUT`, `UI_RN_SOURCE_INPUT` and `UI_RN_COMPONENTS_INPUT`, with the defaults of UI-RN-65, set in the `.<job>-project` hook of the job that reads them.
 Each of the four also runs with no filter on a push to the default branch (CI-FP-3), `ui-react-native-a11y` and `ui-react-native-screenshots` included: they run in the mode `push` (full selection, no `--release`), so the debt lines are tolerated as on a merge request. Tokens and lint run unfiltered on every other pipeline too. The release jobs carry no filter, and none of the four is a barrier job (CI-FP-6).
 
-### UI-RN-60 — The input list of `ui-react-native-lint` includes the `screenDirs` directories and the `screenStyles` directory
+### UI-RN-60 — The input list of `ui-react-native-lint` includes the folders of the screen and layout entities and the `design/` subfolders of all entities
 - **kind:** req
-- **depends:** UI-RN-55, UI-RN-56, UI-RN-58, UI-RN-59, CI-FP-4
+- **depends:** UI-RN-55, UI-RN-56, UI-RN-58, UI-RN-59, UI-RN-65, CI-FP-4
 
-The job `ui-react-native-lint` also runs the rules `ui-rn/screen-markup` and `ui-rn/screen-style-props` (UI-RN-58, UI-RN-59), so its input list (UI-RN-55) holds the directories of `screenDirs` and the `screenStyles` directory of `.claude/ui-linkage.json`. Each is a layout-dependent part set in a variable of the `.ui-react-native-lint-project` hook by the convention of UI-RN-55 and CI-FP-4: `UI_RN_SCREENS_INPUT` (default `src/screens/**/*`) for `screenDirs` and `UI_RN_SCREENSTYLES_INPUT` (default `design/style/screens/**/*`) for `screenStyles`, so a merge request that changes only a screen component or a screen stylesheet gets the job.
+The job `ui-react-native-lint` also runs the rules `ui-rn/screen-markup` and `ui-rn/screen-style-props` (UI-RN-58, UI-RN-59), so its input list (UI-RN-55) holds the screen components (UI-RN-56) and the stylesheets of the blocks, screens and layouts. Each is a layout-dependent part set in a variable of the `.ui-react-native-lint-project` hook by the convention of UI-RN-55 and CI-FP-4, with the defaults of UI-RN-65: `UI_RN_SCREENS_INPUT` for the screen and layout folders and `UI_RN_DESIGN_INPUT` for the `design/` subfolders, so a merge request that changes only a screen component or a block, screen or layout stylesheet gets the job.
+
+### UI-RN-65 — The default of each input variable names the per-entity paths
+- **kind:** req
+- **depends:** UI-STL-4, UI-STP-10, CI-FP-4
+
+`UI_RN_STYLE_INPUT` is `design/style/**/*` and `UI_RN_TOKENS_INPUT` is `design/tokens/**/*`; `UI_RN_DESIGN_INPUT` is `src/**/design/**/*`, the `design/` subfolder of every entity with its passport, stylesheet, samples and baselines; `UI_RN_SCREENS_INPUT` is `src/{features/*/screens,app/layouts}/**/*`; `UI_RN_COMPONENTS_INPUT` is `src/**/*.styles*.ts`; `UI_RN_FORMAT_INPUT` is `src/**/*`; `UI_RN_SOURCE_INPUT` is every file of the kinds that the Storybook build reads, from the repository root.
+The jobs read them as follows: tokens `UI_RN_TOKENS_INPUT` and `UI_RN_STYLE_INPUT`; lint `UI_RN_STYLE_INPUT`, `UI_RN_COMPONENTS_INPUT`, `UI_RN_SCREENS_INPUT` and `UI_RN_DESIGN_INPUT`; screenshots and accessibility `UI_RN_STYLE_INPUT`, `UI_RN_TOKENS_INPUT`, `UI_RN_DESIGN_INPUT` and `UI_RN_SOURCE_INPUT`; format `UI_RN_STYLE_INPUT` and `UI_RN_FORMAT_INPUT`.
+No variable names a baselines directory, a palette directory or a screen stylesheet directory: those are inside `UI_RN_DESIGN_INPUT`.
 
 ### UI-RN-34 — `--renderer <module>` replaces the browser for the layer's own tests, and nothing else can
 - **kind:** req

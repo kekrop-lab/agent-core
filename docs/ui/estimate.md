@@ -3,15 +3,15 @@
 - **depends:** UI-LAY-3, UI-MCK-1, UI-EST-2, UI-EST-3, UI-EST-5, UI-EST-9, UI-EST-10, UI-EST-11, UI-EST-33, UI-EST-34, UI-EST-35
 
 The layer ships the script at `.claude/stack/ui/tooling/ui-estimate.cjs`, run as `node .claude/stack/ui/tooling/ui-estimate.cjs <mockup> [--json] [--allow-untagged] [--root <dir>]`. `<mockup>` is the mockup folder, resolved against `--root` (default: the current directory). Without `--json` the output is the text form of UI-EST-10, with it the JSON form of UI-EST-11.
-Like the linkage script it is a Node-core-only `.cjs` that reads only the working tree. Exit 0: the report was printed, with no untagged element or with `--allow-untagged` (UI-EST-9). Exit 1: findings (UI-EST-2, UI-EST-3, UI-EST-5, and by default an untagged element, UI-EST-9). Exit 2: usage error (an unknown option, a missing or extra `<mockup>`, a `<mockup>` that is not a directory, or a bad linkage config); the usage line names `--allow-untagged`.
+Like the linkage script it is a Node-core-only `.cjs` that reads only the working tree. Exit 0: the report was printed, with no untagged element or with `--allow-untagged` (UI-EST-9). Exit 1: findings (UI-EST-2, UI-EST-3, UI-EST-5, and by default an untagged element, UI-EST-9). Exit 2: usage error (an unknown option, a missing or extra `<mockup>`, a `<mockup>` that is not a directory, a bad linkage config, or a directory of the old layout under `--root`, UI-EST-2); the usage line names `--allow-untagged`.
 
-### UI-EST-2 — The palette is read in the element spec format, from the linkage config's palette directory
+### UI-EST-2 — The palette is the base elements and the blocks that the entity discovery finds under `--root`
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-11, UI-LNK-1, UI-LNK-8, UI-LNK-9, UI-EST-1
+- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-11, UI-LNK-1, UI-LNK-8, UI-LNK-9, UI-EST-1, UI-ENT-1, UI-ENT-6
 
-The palette directory is the `palette` key of the linkage config (UI-LNK-1) under `--root`; the estimate defines no palette format or config key of its own. An absent palette directory is an empty palette, so every tagged ID is new.
+The palette is the set of the base elements and the blocks that the entity discovery (UI-ENT-1) finds under `--root`, each read in the form of its passport (UI-PAL-1); the estimate defines no palette format or config key of its own. A root with no base element and no block is an empty palette, so every tagged ID is new. A directory of the old layout under `--root` is the error of UI-ENT-6, never an empty palette: exit 2, no report.
 The estimate reads the resolved contract of an element (UI-PAL-11), and a tagged instance of a derived element is judged against it.
-A spec that is malformed in the sense of UI-LNK-9 prints its `MALFORMED <path>: <reason>` line, in the order of UI-LNK-8, the estimate prints no report, and the exit code is 1.
+A passport that is malformed in the sense of UI-LNK-9 prints its `MALFORMED <path>: <reason>` line, in the order of UI-LNK-8, the estimate prints no report, and the exit code is 1.
 
 ### UI-EST-3 — Every `*.html` file under the mockup folder is read, in path order
 - **kind:** req
@@ -37,22 +37,22 @@ Every such line is printed, sorted as in UI-LNK-8, no report follows, and the ex
 
 ### UI-EST-6 — An ID the palette has, tagged without any change, is reused
 - **kind:** req
-- **depends:** UI-MCK-6, UI-EST-5
+- **depends:** UI-MCK-6, UI-EST-5, UI-EST-39
 
-The group `reused` holds each palette ID that at least one tagged element names and no tagged element extends. Its entry carries the element's current version and the number of tagged elements naming it.
+The group `reused` holds each palette ID that at least one tagged element names and no tagged element extends. Its entry carries the element's level (UI-EST-39), its current version and the number of tagged elements naming it.
 
 ### UI-EST-7 — An ID the palette has, tagged with at least one change, is extended
 - **kind:** req
-- **depends:** UI-MCK-6, UI-EST-5
+- **depends:** UI-MCK-6, UI-EST-5, UI-EST-39
 
-The group `extended` holds each palette ID that at least one tagged element extends (UI-MCK-6). Its entry carries the element's current version, the number of all tagged elements naming it, extended or not, and the list of changes: every change of every extending element, without duplicates.
+The group `extended` holds each palette ID that at least one tagged element extends (UI-MCK-6). Its entry carries the element's level (UI-EST-39), its current version, the number of all tagged elements naming it, extended or not, and the list of changes: every change of every extending element, without duplicates.
 An ID is in exactly one group, so an ID with one extending occurrence and nine plain ones is extended, never also reused.
 
 ### UI-EST-8 — An ID the palette lacks is new or draft
 - **kind:** req
-- **depends:** UI-MCK-5, UI-EST-2, UI-EST-5
+- **depends:** UI-MCK-5, UI-EST-2, UI-EST-5, UI-EST-39
 
-The group `new` holds each tagged ID with no element in the palette. Its entry carries the ID and the number of tagged elements naming it, and no version. The estimate does not check that the Designer ever adds the element to the palette.
+The group `new` holds each tagged ID with no element in the palette. Its entry carries the ID, the level of its draft spec (UI-EST-39) and the number of tagged elements naming it, and no version. The estimate does not check that the Designer ever adds the element to the palette.
 
 ### UI-EST-9 — An interactive or structural element outside every tagged element is untagged
 - **kind:** req
@@ -63,23 +63,23 @@ An element of `svg` or `math` content is never a candidate, an `a` included (UI-
 
 ### UI-EST-10 — The text form is one summary line followed by one line per entry
 - **kind:** req
-- **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9
+- **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9, UI-EST-33, UI-EST-39, UI-EST-40
 
-With `--allow-untagged` (without it an untagged element is a finding and no report is printed, UI-EST-9), the first line is `ui-estimate: <R> reused, <E> extended, <N> new, <U> untagged`. Then come the entries of the groups in that order: `REUSED <ID>@<version> x<count>`, `EXTENDED <ID>@<version> x<count>: <change> | <change>`, `NEW <ID> x<count>` and `UNTAGGED <file>:<line> <element>`.
-Entries within a group are sorted by ID in byte order (untagged ones by file in byte order, then line ascending); changes are sorted in byte order. The element is the lowercase tag name.
+With `--allow-untagged` (without it an untagged element is a finding and no report is printed, UI-EST-9), the first line is `ui-estimate: <R> reused, <E> extended, <N> new, <U> untagged, <S> screens`. Then come the entries of the groups in that order: `REUSED <level> <ID>@<version> x<count>`, `EXTENDED <level> <ID>@<version> x<count>: <change> | <change>`, `NEW <level> <ID> x<count>` and `UNTAGGED <file>:<line> <element>`; `<level>` is the level of UI-EST-39, written `unknown` when it is `null`. The `SCREEN` lines of UI-EST-40 come last, after the similar-elements lines of UI-EST-33.
+Entries within a group are sorted by level (UI-EST-39), then by ID in byte order (untagged ones by file in byte order, then line ascending); changes are sorted in byte order. The element is the lowercase tag name.
 
-### UI-EST-11 — The JSON form is one document with six fixed top-level keys
+### UI-EST-11 — The JSON form is one document with seven fixed top-level keys
 - **kind:** req
-- **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9, UI-EST-1
+- **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-9, UI-EST-1, UI-EST-40
 
-With `--allow-untagged` (UI-EST-9), `--json` prints an object with `version` (the integer 1), `mockup` (the folder path relative to the root, `/` separators), and the four arrays `reused`, `extended`, `new` and `untagged`. An empty group is an empty array, never absent.
+With `--allow-untagged` (UI-EST-9), `--json` prints an object with `version` (the integer 1), `mockup` (the folder path relative to the root, `/` separators), the four arrays `reused`, `extended`, `new` and `untagged`, and the array `screens` (UI-EST-40). An empty group is an empty array, never absent.
 The document is indented by 2 spaces, has object keys in byte order and ends with a single trailing newline, so equal inputs give identical bytes. Nothing but the document is printed.
 
 ### UI-EST-12 — Each JSON entry has a fixed shape per group
 - **kind:** req
-- **depends:** UI-EST-11, UI-EST-10, UI-EST-37, UI-EST-38
+- **depends:** UI-EST-11, UI-EST-10, UI-EST-37, UI-EST-38, UI-EST-39, UI-EST-40
 
-`reused`: `{"id", "version", "count"}`. `extended`: `{"id", "version", "count", "changes"}` with `changes` an array of strings. `new`: `{"count", "id", "similar", "similarReason"}` (UI-EST-37, UI-EST-38). `untagged`: `{"file", "line", "element"}` with `file` relative to the root.
+`reused`: `{"id", "level", "version", "count"}`. `extended`: `{"id", "level", "version", "count", "changes"}` with `changes` an array of strings. `new`: `{"count", "id", "level", "similar", "similarReason"}` (UI-EST-37, UI-EST-38). `untagged`: `{"file", "line", "element"}` with `file` relative to the root. `screens`: UI-EST-40. `level` is UI-EST-39.
 `version` and `count` and `line` are JSON integers. Arrays are sorted as in UI-EST-10.
 
 ### UI-EST-13 — The estimate judges nothing about the quality of the mockup
@@ -214,10 +214,10 @@ The score of two elements is the size of the intersection of their feature sets 
 
 ### UI-EST-35 — A new element is scored from a draft spec in the mockup folder
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-PAL-11, UI-EST-3, UI-EST-8, UI-EST-13, UI-EST-32
+- **depends:** UI-PAL-1, UI-PAL-4, UI-PAL-9, UI-PAL-11, UI-EST-3, UI-EST-8, UI-EST-13, UI-EST-32, UI-EST-39
 
 A new element (UI-EST-8) is in no palette, so it has no spec of its own. Its feature set (UI-EST-32) comes from a draft spec, the file `<mockup>/<ID>.json` in the mockup folder, written in the palette element spec format (UI-PAL-4). The estimate validates the draft with the same spec rules as a palette spec, and a draft with `extends` is resolved against the palette like any spec (UI-PAL-11): the base must be an element of the palette, or the draft is invalid. A mismatch between the version the draft pins and the current version of its base is tolerated, because the output is only a hint.
-A draft is read only for the similar-elements output; the file is not an HTML file, so UI-EST-3 does not read it, and the estimate writes to neither the draft nor the palette (UI-EST-13).
+A draft is read for the similar-elements output and for the level of UI-EST-39 only; the file is not an HTML file, so UI-EST-3 does not read it, and the estimate writes to neither the draft nor the palette (UI-EST-13).
 
 ### UI-EST-36 — A role is an explicit role value written in a state sample of the element
 - **kind:** req
@@ -250,6 +250,20 @@ When the draft spec of a new element (UI-EST-35) is missing or invalid under the
 
 ### UI-EST-34 — The similar-elements lines never change the verdict of the estimate
 - **kind:** req
-- **depends:** UI-EST-1, UI-EST-5, UI-EST-9, UI-EST-32, UI-EST-33, UI-EST-37
+- **depends:** UI-EST-1, UI-EST-5, UI-EST-9, UI-EST-32, UI-EST-33, UI-EST-37, UI-EST-39
 
-The similar-elements output (UI-EST-33, UI-EST-37) changes neither the exit code nor any other verdict or line of the estimate (UI-EST-1, UI-EST-5, UI-EST-9); it is a hint for the reviewer of a design merge request, never a gate. A sample that cannot be read is skipped for the `role:` part of the feature set only, and the existing handling of a sample error stays as it is.
+The similar-elements output (UI-EST-33, UI-EST-37) changes neither the exit code nor any other verdict or line of the estimate (UI-EST-1, UI-EST-5, UI-EST-9), with one exception: the `<level>` word of a `NEW` line and the `level` of a `new` entry come from the same draft spec (UI-EST-39). The similar-elements output is a hint for the reviewer of a design merge request, never a gate. A sample that cannot be read is skipped for the `role:` part of the feature set only, and the existing handling of a sample error stays as it is.
+
+### UI-EST-39 — Each reused, extended and new entry carries a level, `base` or `block`, and the entries sort by level before ID
+- **kind:** req
+- **depends:** UI-EST-6, UI-EST-7, UI-EST-8, UI-EST-35, UI-EST-2, UI-EST-10, UI-EST-12, UI-ENT-3, UI-STP-2
+
+The level of a `reused` or `extended` entry is the `level` of the passport of its palette element (UI-ENT-3, UI-STP-2), `base` or `block`. The level of a `new` entry is the `level` of its draft spec (UI-EST-35) when that is `base` or `block`, and `null` when the draft is missing or invalid or its `level` is another value; a new element is a palette element, so `screen` and `layout` are never its level.
+The order of the levels is `base`, `block`, then `null`. Within a group the entries sort by that order, then by ID in byte order, in the text form (UI-EST-10) and in the JSON form (UI-EST-12). The level never changes which group an ID is in (UI-EST-6 to UI-EST-8).
+
+### UI-EST-40 — The `screens` array lists each mockup HTML file with the IDs of the blocks it tags
+- **kind:** req
+- **depends:** UI-EST-3, UI-EST-4, UI-EST-10, UI-EST-11, UI-EST-39
+
+A screen of the mockup is an HTML file read by UI-EST-3. The `screens` array has one entry for each of those files, `{"file", "blocks"}`, with `file` relative to the mockup folder with `/` separators and `blocks` the sorted, unique IDs of the tagged elements (UI-EST-4) in the file whose level is `block` (UI-EST-39). A file that tags no block has an empty `blocks`; an ID whose level is `base` or `null` is never listed.
+The entries are sorted by `file` in byte order. In the text form each is one line `SCREEN <file>: <ID> <ID>`, or `SCREEN <file>: none` for an empty `blocks`, and the lines come last (UI-EST-10). The array is a report entry only: it changes no exit code and no verdict.

@@ -1,5 +1,5 @@
 // tests/lib/ui-format-prettier-cases.cjs — the cases of tests/ui-format-prettier.test.sh (facts UI-FMT-1, UI-FMT-2, UI-FMT-4,
-// UI-FMT-5, UI-FMT-7): REAL Prettier, the shared config of stack/ui, the ignore template and the script line of the two format
+// UI-FMT-5, UI-FMT-7, UI-FMT-10): REAL Prettier, the shared config of stack/ui, the ignore template and the script line of the two format
 // jobs, in a fixture project. Node core only; Prettier itself is the one thing taken from the machine.
 
 'use strict';
@@ -99,6 +99,31 @@ const SOURCE_HTML = '@if (x) { <app-a/> }\n@for (i of items; track i.id) { <li>{
   const bad = sh('prettier --check --ignore-unknown "**/*"', root);
   eq('UI-FMT-2 a mis-formatted file of the style layer is checked and named', 1, bad.status);
   check('UI-FMT-2 it is the only file named', /\[warn\] design\/style\/bad\.css\n/.test(bad.out) && (bad.out.match(/\[warn\] \S+\.\w+\n/g) || []).length === 1, bad.out);
+}
+
+// ---- UI-FMT-10: in the design subfolder of an entity only the stylesheet is formatted ------------------------------------------------
+{
+  const root = project();
+  const BAD_CSS = 'a{color:red}\n';
+  const BAD_TS = 'export const a = {flex:1}\n';
+  const D = 'src/ui/base/controls/btn/design';
+  const SCREEN = 'src/features/shop/screens/home/design';
+  put(root, `${D}/btn.css`, BAD_CSS);
+  put(root, `${D}/btn.styles.ts`, BAD_TS);
+  put(root, `${D}/btn.styles.ios.ts`, BAD_TS);
+  put(root, `${D}/btn.styles.android.ts`, BAD_TS);
+  put(root, `${SCREEN}/home.css`, BAD_CSS);
+  // not formatted, whatever they hold: the passport, the samples, the baselines, the generated copy beside a stylesheet
+  put(root, `${D}/btn.json`, '{"a":1}\n');
+  put(root, `${D}/btn.inline.css`, BAD_CSS);
+  put(root, `${D}/samples/default.sample.tsx`, BAD_TS);
+  put(root, `${D}/samples/default.html`, '<div>\n<p>x</p></div>\n');
+  put(root, `${D}/baselines/default.png`, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  put(root, `${SCREEN}/home.json`, '{"a":1}\n');
+  put(root, 'src/ui/base/controls/btn/btn.ts', BAD_TS);
+  const r = sh('prettier --check --ignore-unknown "**/*"', root);
+  const named = (r.out.match(/^\[warn\] (\S+\.\w+)$/gm) || []).map((l) => l.slice(7)).sort().join(' ');
+  eq('UI-FMT-10 UI-FMT-2 the stylesheets of the design subfolders are checked and named, the passport, the samples, the baselines and the inline copy are not, and a source file beside the design subfolder is', [`${D}/btn.css`, `${D}/btn.styles.android.ts`, `${D}/btn.styles.ios.ts`, `${D}/btn.styles.ts`, 'src/ui/base/controls/btn/btn.ts', `${SCREEN}/home.css`].sort().join(' '), named);
 }
 
 // ---- UI-FMT-4, UI-FMT-5, UI-FMT-7: the script line of each format job, run with the defaults of its fragment ---------------------

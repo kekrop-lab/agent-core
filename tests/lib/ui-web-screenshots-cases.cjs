@@ -167,50 +167,52 @@ function change(root, rel, text) {
 }
 {
   const root = repoProject();
-  change(root, 'design/palette/DS-LONE.json', JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-LONE.json'), 'utf8')), { sizes: ['compact'] })));
+  change(root, 'src/ui/base/controls/lone/design/lone.json', JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/lone/design/lone.json'), 'utf8')), { sizes: ['compact'] })));
   eq('UI-WEB-31 a changed spec file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
   const root = repoProject();
-  change(root, 'design/style/lone.css', '.lone { color: x }\n');
+  change(root, 'src/ui/base/controls/lone/design/lone.css', '.lone { color: x }\n');
   eq('UI-WEB-31 a changed styles file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
   const root = repoProject();
-  change(root, 'design/samples/lone-default.html', '<div data-ds="DS-LONE" data-fake="9,9,9">x</div>\n');
+  change(root, 'src/ui/base/controls/lone/design/samples/default.html', '<div data-ds="DS-LONE" data-fake="9,9,9">x</div>\n');
   eq('UI-WEB-31 a changed sample file selects its element though no component declares it', 'DS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
   // UI-WEB-100: a derived element is selected by a change to any of its resolved styles, but by a change to its own
   // samples only; the base's sample is never a file of the derived element.
   const root = fx.project({ layer: false });
-  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
-  put(root, 'design/style/derived.css', '.derived { color: x }\n');
-  put(root, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
-  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
-    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
-    states: [{ name: 'default', sample: 'design/samples/derived-default.html' }], events: [], textSlots: [], styles: ['design/style/derived.css'],
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  put(root, 'src/ui/base/controls/derived/design/derived.css', '.derived { color: x }\n');
+  put(root, 'src/ui/base/controls/derived/design/samples/default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(root, 'src/ui/base/controls/derived/design/derived.json', JSON.stringify({
+    level: 'base', id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'src/ui/base/controls/derived/design/samples/default.html' }], events: [], textSlots: [], styles: ['src/ui/base/controls/derived/design/derived.css'],
   }));
   fx.git(root, 'init', '-q', '-b', 'main');
   fx.commitAll(root, 'base');
   fx.git(root, 'checkout', '-q', '-b', 'feature');
-  change(root, 'design/style/btn.css', '.derived { color: x }\n');
+  change(root, 'src/ui/base/controls/btn/design/btn.css', '.derived { color: x }\n');
   eq('UI-WEB-100 UI-RN-21 a changed style of the base selects the derived element too', 'DS-BTN\nDS-CARD\nDS-DERIVED', out(shots(root, ['select', '--target', 'main'])));
   const sampleRoot = fx.project({ layer: false });
-  put(sampleRoot, 'design/style/derived.css', '.derived { color: x }\n');
-  put(sampleRoot, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
-  put(sampleRoot, 'design/palette/DS-DERIVED.json', fs.readFileSync(path.join(root, 'design/palette/DS-DERIVED.json'), 'utf8'));
+  put(sampleRoot, 'src/ui/base/controls/derived/design/derived.css', '.derived { color: x }\n');
+  put(sampleRoot, 'src/ui/base/controls/derived/design/samples/default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(sampleRoot, 'src/ui/base/controls/derived/design/derived.json', fs.readFileSync(path.join(root, 'src/ui/base/controls/derived/design/derived.json'), 'utf8'));
   fx.git(sampleRoot, 'init', '-q', '-b', 'main');
   fx.commitAll(sampleRoot, 'base');
   fx.git(sampleRoot, 'checkout', '-q', '-b', 'feature');
-  change(sampleRoot, 'design/samples/btn-hover.html', '<div data-ds="DS-BTN" data-fake="9,9,9">x</div>\n');
-  eq('UI-WEB-100 UI-RN-21 a changed sample of the base does not select the derived element', 'DS-BTN', out(shots(sampleRoot, ['select', '--target', 'main'])));
-  change(sampleRoot, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n'.replace('7,7,7', '8,8,8'));
-  eq('UI-WEB-100 UI-RN-21 a changed own sample selects the derived element', 'DS-BTN\nDS-DERIVED', out(shots(sampleRoot, ['select', '--target', 'main'])));
+  change(sampleRoot, 'src/ui/base/controls/btn/design/samples/hover.html', '<div data-ds="DS-BTN" data-fake="9,9,9">x</div>\n');
+  // UI-AFF-14: a changed file in the design subfolder of the base also seeds the base's components, so DS-CARD, which
+  // composes them, is selected; the derived element is still not selected by it (UI-PAL-12).
+  eq('UI-WEB-100 UI-RN-21 a changed sample of the base does not select the derived element', 'DS-BTN\nDS-CARD', out(shots(sampleRoot, ['select', '--target', 'main'])));
+  change(sampleRoot, 'src/ui/base/controls/derived/design/samples/default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n'.replace('7,7,7', '8,8,8'));
+  eq('UI-WEB-100 UI-RN-21 a changed own sample selects the derived element', 'DS-BTN\nDS-CARD\nDS-DERIVED', out(shots(sampleRoot, ['select', '--target', 'main'])));
 }
 {
   const root = repoProject();
-  change(root, 'design/style/btn.css', '.btn { color: x }\n');
+  change(root, 'src/ui/base/controls/btn/design/btn.css', '.btn { color: x }\n');
   eq('UI-WEB-31 a restyled element selects its components and itself', 'DS-BTN\nDS-CARD', out(shots(root, ['select', '--target', 'main'])));
 }
 {
@@ -219,35 +221,29 @@ function change(root, rel, text) {
   eq('UI-WEB-39 a changed web config selects every element', 'DS-BTN\nDS-CARD\nDS-LONE', out(shots(root, ['select', '--target', 'main'])));
 }
 {
+  // UI-SCB-3: a file added, edited or deleted in the design subfolder of an element selects it, whatever the platform
+  const LONE = 'src/ui/base/controls/lone/design';
   const withBaselines = () => {
     const root = fx.project({ layer: false });
-    put(root, 'design/screenshots/DS-LONE/default.png', 'old');
-    put(root, 'design/screenshots/DS-GONE/default.png', 'orphan');
+    put(root, `${LONE}/baselines/default.png`, 'old');
     fx.git(root, 'init', '-q', '-b', 'main');
     fx.commitAll(root, 'base');
     fx.git(root, 'checkout', '-q', '-b', 'feature');
     return root;
   };
   const edited = withBaselines();
-  change(edited, 'design/screenshots/DS-LONE/default.png', 'new');
-  eq('UI-WEB-39 an edited baseline selects its element though nothing else changed', 'DS-LONE', out(shots(edited, ['select', '--target', 'main'])));
+  change(edited, `${LONE}/baselines/default.png`, 'new');
+  eq('UI-SCB-3 UI-WEB-39 an edited baseline selects its element though nothing else changed', 'DS-LONE', out(shots(edited, ['select', '--target', 'main'])));
   const added = withBaselines();
-  change(added, 'design/screenshots/DS-BTN/hover.png', 'x');
-  eq('UI-WEB-39 an added baseline selects its element', 'DS-BTN', out(shots(added, ['select', '--target', 'main'])));
+  change(added, `${LONE}/baselines/hover.png`, 'x');
+  eq('UI-SCB-3 UI-WEB-39 an added baseline selects its element', 'DS-LONE', out(shots(added, ['select', '--target', 'main'])));
   const deleted = withBaselines();
-  fs.rmSync(path.join(deleted, 'design/screenshots/DS-LONE/default.png'));
+  fs.rmSync(path.join(deleted, `${LONE}/baselines/default.png`));
   fx.commitAll(deleted, 'delete');
-  eq('UI-WEB-39 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
-  const orphan = withBaselines();
-  change(orphan, 'design/screenshots/DS-GONE/default.png', 'changed');
-  eq('UI-WEB-39 a baseline of an element the palette does not have selects nothing (UI-WEB-25)', SKIPPED, out(shots(orphan, ['select', '--target', 'main'])));
+  eq('UI-SCB-3 UI-WEB-39 a deleted baseline selects its element', 'DS-LONE', out(shots(deleted, ['select', '--target', 'main'])));
   const other = withBaselines();
-  change(other, 'design/screenshots/DS-LONE/notes.txt', 'x');
-  eq('UI-WEB-39 only PNG files of the baseline layout count', SKIPPED, out(shots(other, ['select', '--target', 'main'])));
-  const moved = withBaselines();
-  put(moved, '.claude/ui-web.json', { baselines: 'shots' });
-  fx.commitAll(moved, 'config');
-  eq('UI-WEB-39 the baselines directory of the config decides which files count (the config change itself is a full run)', 'DS-BTN\nDS-CARD\nDS-LONE', out(shots(moved, ['select', '--target', 'main'])));
+  change(other, `${LONE}/notes.txt`, 'x');
+  eq('UI-SCB-3 a file of any kind in the design subfolder selects the element', 'DS-LONE', out(shots(other, ['select', '--target', 'main'])));
 }
 for (const [label, rel, text] of [
   ['a token change', 'design/tokens/t.json', '{"a":{"$value":"2"}}'],
@@ -283,10 +279,10 @@ for (const [label, rel, text] of [
   eq('UI-WEB-31 a missing command is a usage error', 2, run(SCRIPT, ['--root', root]).status);
   eq('UI-WEB-31 an unknown option is a usage error', 2, shots(root, ['select', '--fast']).status);
   eq('UI-WEB-31 a missing root is a usage error', 2, run(SCRIPT, ['--root', path.join(root, 'nope'), 'select', '--full']).status);
-  put(root, 'design/palette/DS-BAD.json', '{ nope');
+  put(root, 'src/ui/base/controls/bad/design/bad.json', '{ nope');
   const malformed = shots(root, ['select', '--full']);
   eq('UI-WEB-31 a malformed spec stops the run (exit)', 1, malformed.status);
-  check('UI-WEB-31 a malformed spec stops the run (line)', malformed.stderr.includes('MALFORMED design/palette/DS-BAD.json'), malformed.stderr);
+  check('UI-WEB-31 a malformed spec stops the run (line)', malformed.stderr.includes('MALFORMED src/ui/base/controls/bad/design/bad.json'), malformed.stderr);
 }
 // Reuse, not a second parser: the selection comes from ui-affected.cjs and the palette from ui-linkage.cjs.
 {
@@ -360,7 +356,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   eq('UI-WEB-30 findings exit 1', 1, first.status);
   eq('UI-WEB-26 the proposed baselines are written to --out as <ID>/<state>.png, and the stories compared are not (no baseline to judge)', 'DS-BTN/default.png DS-BTN/hover.png DS-CARD/default.png DS-LONE/default.png stories/src/btn/btn.tsx/DS-BTN/default.png stories/src/btn/btn.tsx/DS-BTN/hover.png stories/src/card/card.tsx/DS-CARD/default.png', listing(path.join(root, 'result')));
   eq('UI-WEB-26 a proposed baseline is the rendering of its sample', '255,0,0', pixel(path.join(root, 'result/DS-BTN/default.png')));
-  eq('UI-WEB-26 the baselines directory is untouched by the run', '', listing(path.join(root, 'design/screenshots')));
+  eq('UI-WEB-26 UI-SCB-2 no design/baselines folder of an entity is written by the run', '', listing(path.join(root, 'src')).split(' ').filter((f) => f.includes('/design/baselines/')).join(' '));
   check('UI-WEB-28 the renderer got the configured viewport', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').startsWith('viewport 640x480\n'), fs.readFileSync(path.join(root, 'fake.log'), 'utf8'));
   check('UI-WEB-26 the renderer is closed', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').trimEnd().endsWith('close'));
 
@@ -386,12 +382,12 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   compare(root);
   fx.adopt(root, path.join(root, 'result'));
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/samples/btn-hover.html', '<div data-ds="DS-BTN" data-fake="201,0,0">hover</div>\n');
+  put(root, 'src/ui/base/controls/btn/design/samples/hover.html', '<div data-ds="DS-BTN" data-fake="201,0,0">hover</div>\n');
   const r = compare(root);
   eq('UI-WEB-30 a sample that differs from its baseline is STALE-BASELINE, with the largest channel difference and the count of differing pixels', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(r));
   eq('UI-WEB-26 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
   eq('UI-WEB-26 the proposed baseline carries the new rendering', '201,0,0', pixel(path.join(root, 'result/DS-BTN/hover.png')));
-  eq('UI-WEB-38 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'design/screenshots/DS-BTN/hover.png')));
+  eq('UI-WEB-38 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'src/ui/base/controls/btn/design/baselines/hover.png')));
   fx.adopt(root, path.join(root, 'result'));
   fs.rmSync(path.join(root, 'result'), { recursive: true });
   eq('UI-WEB-38 the new baseline clears the sample, and the component that no longer equals it is a MISMATCH', 'MISMATCH src/btn/btn.tsx DS-BTN hover', out(compare(root)));
@@ -430,20 +426,20 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   fx.storybook(root, { 'card--default': { color: null } });
   eq('UI-WEB-27 a story page without the tagged element is NO-ROOT naming the story file', 'NO-ROOT src/card/card.stories.tsx DS-CARD default', out(compare(root)));
   fx.storybook(root, {});
-  put(root, 'design/samples/lone-default.html', '<div data-fake="1,1,1">no tag</div>\n');
-  eq('UI-WEB-27 a sample page without the tagged element is NO-ROOT naming the sample file, and compares nothing', 'NO-ROOT design/samples/lone-default.html DS-LONE default', out(compare(root)));
-  put(root, 'design/samples/lone-default.html', '<div data-ds="DS-LONER" data-fake="1,1,1">other element</div>\n');
-  eq('UI-WEB-27 an ID that only starts with the element ID is another element', 'NO-ROOT design/samples/lone-default.html DS-LONE default', out(compare(root)));
+  put(root, 'src/ui/base/controls/lone/design/samples/default.html', '<div data-fake="1,1,1">no tag</div>\n');
+  eq('UI-WEB-27 a sample page without the tagged element is NO-ROOT naming the sample file, and compares nothing', 'NO-ROOT src/ui/base/controls/lone/design/samples/default.html DS-LONE default', out(compare(root)));
+  put(root, 'src/ui/base/controls/lone/design/samples/default.html', '<div data-ds="DS-LONER" data-fake="1,1,1">other element</div>\n');
+  eq('UI-WEB-27 an ID that only starts with the element ID is another element', 'NO-ROOT src/ui/base/controls/lone/design/samples/default.html DS-LONE default', out(compare(root)));
 }
 {
   // UI-PAL-12: a derived element is enumerated through its resolved states, each rendered from its OWN sample; an
   // inherited state it gives no sample for is a MISSING-SAMPLE finding, never skipped and never rendered from the base.
   const root = compareProject();
-  const btn = JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8'));
-  put(root, 'design/samples/derived-default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
-  put(root, 'design/palette/DS-DERIVED.json', JSON.stringify({
-    id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
-    states: [{ name: 'default', sample: 'design/samples/derived-default.html' }], events: [], textSlots: [], styles: btn.styles,
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  put(root, 'src/ui/base/controls/derived/design/samples/default.html', '<div data-ds="DS-DERIVED" data-fake="7,7,7">d</div>\n');
+  put(root, 'src/ui/base/controls/derived/design/derived.json', JSON.stringify({
+    level: 'base', id: 'DS-DERIVED', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: 'src/ui/base/controls/derived/design/samples/default.html' }], events: [], textSlots: [], styles: btn.styles,
   }));
   const elements = path.join(root, 'derived.txt');
   fs.writeFileSync(elements, 'DS-DERIVED\n');
@@ -466,18 +462,16 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   eq('UI-WEB-30 one of two stories differing is one MISMATCH', 'MISMATCH src/btn/btn.tsx DS-BTN default', out(compare(dup)));
 }
 {
-  // the baselines directory is never written, and --out cannot be inside it
+  // the baselines folder of an entity is never written, and --out cannot be inside it (UI-SCB-2)
   const root = compareProject();
-  const baselines = path.join(root, 'design/screenshots');
-  for (const target of [baselines, path.join(baselines, 'DS-BTN'), path.join(baselines, 'new')]) {
+  const baselines = path.join(root, 'src/ui/base/controls/btn/design/baselines');
+  for (const target of [baselines, path.join(baselines, 'default.png'), path.join(baselines, 'new')]) {
     const r = shots(root, ['compare', '--elements', allElements(root), '--out', target, '--renderer', FAKE]);
-    eq(`UI-WEB-26 --out ${path.relative(root, target).replace(/\\/g, '/')} (inside the baselines) exits 2`, 2, r.status);
-    check('UI-WEB-26 the message names the baselines directory', r.stderr.includes('baselines directory'), r.stderr);
+    eq(`UI-WEB-26 UI-SCB-2 --out ${path.relative(root, target).replace(/\\/g, '/')} (inside the baselines) exits 2`, 2, r.status);
+    check('UI-WEB-26 UI-SCB-2 the message names the baselines folder', r.stderr.includes('baselines folder'), r.stderr);
     eq('UI-WEB-26 nothing was written there', false, fs.existsSync(target));
   }
-  put(root, '.claude/ui-web.json', { baselines: 'shots/base', viewport: '640x480' });
-  eq('UI-WEB-26 the baselines directory comes from the web config', 2, shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'shots/base'), '--renderer', FAKE]).status);
-  eq('UI-WEB-26 an --out beside the baselines directory is allowed', 1, shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'shots/out'), '--renderer', FAKE]).status);
+  eq('UI-WEB-26 an --out beside the baselines folder is allowed', 1, shots(root, ['compare', '--elements', allElements(root), '--out', path.join(root, 'shots/out'), '--renderer', FAKE]).status);
   const src = fs.readFileSync(SCRIPT, 'utf8');
   check('UI-WEB-26 the script has no option that writes a baseline', !/--(?:update|accept|write-baselines?|approve|baseline)\b/.test(src));
   eq('UI-WEB-30 compare without --elements is a usage error', 2, shots(root, ['compare', '--out', path.join(root, 'o')]).status);
@@ -509,7 +503,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
 {
   // UI-WEB-28, UI-WEB-30, UI-WEB-3: the bounded tolerance through the script, on an image where one pixel is far under 0.1%
   const SPOT = path.join(__dirname, 'spot-renderer.cjs');
-  const sample = (root, attrs) => put(root, 'design/samples/lone-default.html', `<div data-ds="DS-LONE@1" ${attrs}>x</div>\n`);
+  const sample = (root, attrs) => put(root, 'src/ui/base/controls/lone/design/samples/default.html', `<div data-ds="DS-LONE@1" ${attrs}>x</div>\n`);
   const lone = (root, config) => {
     if (config !== undefined) put(root, '.claude/ui-web.json', Object.assign({ viewport: '640x480' }, config));
     fs.writeFileSync(path.join(root, 'lone.txt'), 'DS-LONE\n');
@@ -557,7 +551,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   // UI-WEB-28, UI-WEB-30: the story image is compared under the same tolerance (MISMATCH has no delta suffix)
   const SPOT = path.join(__dirname, 'spot-renderer.cjs');
   const look = (root, storyHover) => {
-    for (const s of ['default', 'hover']) put(root, `design/samples/btn-${s}.html`, `<div data-ds="DS-BTN@1" data-fake="10,20,30">${s}</div>\n`);
+    for (const s of ['default', 'hover']) put(root, `src/ui/base/controls/btn/design/samples/${s}.html`, `<div data-ds="DS-BTN@1" data-fake="10,20,30">${s}</div>\n`);
     put(root, 'storybook-static/btn--default.story.json', { ds: 'DS-BTN', state: 'default', color: '10,20,30' });
     put(root, 'storybook-static/btn--other.story.json', { ds: null, state: null, color: '10,20,30' });
     put(root, 'storybook-static/btn--hover.story.json', Object.assign({ ds: 'DS-BTN', state: 'hover', color: '10,20,30' }, storyHover));
@@ -591,7 +585,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   compare(root);
   fx.adopt(root, path.join(root, 'result'));
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 4 }));
+  put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 4 }));
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@2\nexport const Btn = 1;\n');
   fx.storybook(root, { 'btn--default': { color: '9,9,9' } });
   const mr = compare(root);
@@ -616,7 +610,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   compare(root);
   fx.adopt(root, path.join(root, 'result'));
   fs.rmSync(path.join(root, 'result'), { recursive: true });
-  put(root, 'design/palette/DS-BTN.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'design/palette/DS-BTN.json'), 'utf8')), { version: 2 }));
+  put(root, 'src/ui/base/controls/btn/design/btn.json', Object.assign({}, JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8')), { version: 2 }));
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 1;\n');
   const mr = compare(root);
   const mrLines = out(mr).split('\n');

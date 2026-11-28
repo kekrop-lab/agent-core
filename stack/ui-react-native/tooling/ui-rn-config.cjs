@@ -1,10 +1,10 @@
 // ui-rn-config.cjs — the React Native layer's project config reader, shared by the other ui-rn scripts
-// (fact UI-RN-3). Not a command: it is required, never run.
+// (facts UI-RN-3, UI-RN-66). Not a command: it is required, never run.
 //
 // Config file `.claude/ui-react-native.json`, all keys optional:
-//   style      directory of the style layer (*.styles.ts the Designer owns)   default "design/style"
+//   style      directory of the global style files: the generated tokens.ts and any style
+//              file common to the whole application                            default "design/style"
 //   tokens     directory of the design token sources (*.json)                 default "design/tokens"
-//   baselines  directory of the screenshot baselines                          default "design/screenshots"
 //   viewport   "<width>x<height>" in whole points, every screenshot           default "390x844"
 //   channelTolerance  integer 0..255, the most a channel may differ in a react-native-web screenshot
 //              comparison                                                      default 8
@@ -14,23 +14,28 @@
 //              accessibility gate checks besides the element states (UI-RNA-15):
 //              [{id, path, steps?}]; id is a lower-case slug, unique; path starts
 //              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}   default []
-//   screenDirs directories that hold the screen components (UI-RN-56): a .tsx/.jsx file under one
-//              of them, other than *.stories.*, *.test.*, *.spec.*, is a screen        default ["src/screens"]
-// Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of the wrong
-// type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
+// No key says where the entities, their style files, samples, baselines or screen components lie: all of them are
+// found through the entities (ui-entities.cjs, UI-RN-66). The keys `baselines` and `screenDirs` of the old layout are
+// refused with a message that names the migration section. Paths are repo-root-relative with "/" separators. Any
+// other key, an unreadable file or a value of the wrong type or shape is a ConfigError, which the scripts print as a
+// usage error (exit 2).
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const { normalizeRel, loadConfig: linkageConfig } = require('../../ui/tooling/ui-linkage.cjs');
+const { discover, MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 const { parseScreens } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 
 const CONFIG_REL = '.claude/ui-react-native.json';
-const PATH_KEYS = ['style', 'tokens', 'baselines'];
+const PATH_KEYS = ['style', 'tokens'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
-const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', 'screenDirs', ...TOLERANCE_KEYS];
+const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS];
+// The keys of the old layout (UI-RN-66): the entities say where these things lie now, so a project that still has
+// one is not migrated.
+const OLD_LAYOUT_KEYS = ['baselines', 'screenDirs'];
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
 class ConfigError extends Error {}
@@ -43,8 +48,8 @@ function parseViewport(value, what) {
 
 function loadConfig(root) {
   const cfg = {
-    style: 'design/style', tokens: 'design/tokens', baselines: 'design/screenshots',
-    viewport: { width: 390, height: 844 }, screens: [], screenDirs: ['src/screens'], channelTolerance: 8, pixelTolerance: 0.001,
+    style: 'design/style', tokens: 'design/tokens',
+    viewport: { width: 390, height: 844 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001,
   };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
@@ -68,15 +73,10 @@ function loadConfig(root) {
       const complaint = toleranceKeyError(key, raw[key]);
       if (complaint !== null) throw new ConfigError(complaint);
       cfg[key] = raw[key];
-    } else if (key === 'screenDirs') {
-      if (!Array.isArray(raw.screenDirs)) throw new ConfigError('config: key "screenDirs" must be an array of directory paths');
-      cfg.screenDirs = [...new Set(raw.screenDirs.map((d) => {
-        const r = normalizeRel(d);
-        if (r.error) throw new ConfigError(`config: key "screenDirs" entry ${JSON.stringify(d)} ${r.error}`);
-        return r.path;
-      }))];
     } else if (key === 'screens') {
       cfg.screens = parseScreens(raw.screens, ConfigError, root);
+    } else if (OLD_LAYOUT_KEYS.includes(key)) {
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${KNOWN_KEYS.join(', ')})`);
     }
@@ -85,28 +85,40 @@ function loadConfig(root) {
 }
 
 const STYLE_SUFFIXES = ['styles.ts', 'styles.ios.ts', 'styles.android.ts'];
+const styleGlobsIn = (dirs) => dirs.flatMap((d) => STYLE_SUFFIXES.map((s) => (d === '.' ? `**/*.${s}` : `${d}/**/*.${s}`)));
 
 // The globs of the style files the lint covers (UI-RN-10): the three kinds of style file under the `style`
-// directory and under every `components` directory of the linkage config, relative to the root.
+// directory, under every `components` directory of the linkage config and in the `design/` subfolder of every entity
+// that ui-entities.cjs finds, whichever directories `components` lists, relative to the root.
 function styleGlobs(root) {
-  const dirs = [loadConfig(root).style, ...linkageConfig(root).components];
-  return [...new Set(dirs)].flatMap((d) => STYLE_SUFFIXES.map((s) => (d === '.' ? `**/*.${s}` : `${d}/**/*.${s}`)));
+  const entityDirs = discover(root).entries.map((e) => `${e.path}/design`);
+  return [...new Set(styleGlobsIn([loadConfig(root).style, ...linkageConfig(root).components, ...entityDirs]))];
 }
 
-// The globs of the screen components (UI-RN-56): the .tsx and .jsx files under each of `screenDirs`, relative to the
-// root, and the globs of the files that are not screens even there.
+// The folders of the screen and layout entities (UI-RN-56), sorted as discover returns them. No such entity gives none.
+function screenFolders(root) {
+  return discover(root).entries.filter((e) => e.level === 'screen' || e.level === 'layout').map((e) => e.path);
+}
+
+// The globs of the screen components (UI-RN-56): the .tsx and .jsx files at any depth of the folder of a screen or
+// layout entity, relative to the root, and the globs of the files that are not screens even there: stories, tests,
+// specs and the `design/` subfolder of the entity.
 const SCREEN_EXTENSIONS = ['tsx', 'jsx'];
 const NOT_SCREEN_GLOBS = ['**/*.stories.*', '**/*.test.*', '**/*.spec.*'];
 function screenGlobs(root) {
-  const { screenDirs } = loadConfig(root);
-  return { files: screenDirs.flatMap((d) => SCREEN_EXTENSIONS.map((x) => (d === '.' ? `**/*.${x}` : `${d}/**/*.${x}`))), ignores: NOT_SCREEN_GLOBS };
+  const folders = screenFolders(root);
+  return {
+    files: folders.flatMap((d) => SCREEN_EXTENSIONS.map((x) => `${d}/**/*.${x}`)),
+    ignores: [...NOT_SCREEN_GLOBS, ...folders.map((d) => `${d}/design/**`)],
+  };
 }
 
-// The globs of the screen stylesheets (UI-RN-59): the three kinds of style file under the `screenStyles` directory of
-// the linkage config.
-function screenStyleGlobs(root) {
-  const d = linkageConfig(root).screenStyles;
-  return STYLE_SUFFIXES.map((s) => `${d}/**/*.${s}`);
+// The globs of the stylesheets that hold layout only (UI-RN-59): the three kinds of style file in the `design/`
+// subfolder of every block, screen and layout entity that ui-entities.cjs finds. The style file of a base element
+// paints and is not among them (UI-RN-63). No such entity gives no glob.
+function layoutStyleGlobs(root) {
+  const dirs = discover(root).entries.filter((e) => e.level === 'block' || e.level === 'screen' || e.level === 'layout').map((e) => `${e.path}/design`);
+  return styleGlobsIn(dirs);
 }
 
-module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, styleGlobs, screenGlobs, screenStyleGlobs };
+module.exports = { CONFIG_REL, ConfigError, loadConfig, parseViewport, styleGlobs, screenFolders, screenGlobs, layoutStyleGlobs };

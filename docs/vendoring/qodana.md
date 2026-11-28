@@ -12,7 +12,7 @@ On `jetbrains/qodana-jvm-community:2026.2`, a `baseline:` key in `qodana.yaml` f
 ### VEN-QOD-3 — The exit-code triage of the Qodana document reports one consumer's recorded observation
 - **kind:** info
 
-The three `invocations[].exitCode` cases (`0`, `255`, anything else) in `stack/java/qodana.md` come from runs of the consumer project `kekrop-lab/dnd-helper/back/core` on `jetbrains/qodana-jvm-community:2026.2`, measured there directly. The document reports that observation as is; it is not a re-measurement made for this repository.
+The three `invocations[].exitCode` cases (`0`, `255`, anything else) in `stack/java/qodana.md` come from runs of a consumer Java project on `jetbrains/qodana-jvm-community:2026.2`, measured there directly. The document reports that observation as is; it is not a re-measurement made for this repository.
 
 ### VEN-QOD-4 — `stack/java/tooling/qodana-local.sh` runs the Qodana gate locally with the same `qodana scan` invocation as the `java-qodana` CI job
 - **kind:** req

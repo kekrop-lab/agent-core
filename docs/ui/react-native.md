@@ -12,18 +12,25 @@ Everything stack-neutral (the palette format, the linkage, the affected-componen
 `stack/ui-react-native/layer.json` has the top-level key `requires` with the single entry `stack/ui`. Selecting `stack/ui-react-native` therefore selects `stack/ui`, announced on one line, and a selection that keeps `stack/ui-react-native` and drops `stack/ui` is refused.
 The layer ships no role, so its manifest has no `roles` key.
 
-### UI-RN-3 — The config is `.claude/ui-react-native.json` with eight optional keys
+### UI-RN-3 — The config is `.claude/ui-react-native.json` with six optional keys
 - **kind:** req
-- **depends:** UI-RN-1, UI-RNA-15, UI-WEB-3, UI-RN-56
+- **depends:** UI-RN-1, UI-RNA-15, UI-WEB-3, UI-STR-9
 
-`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `baselines` is the directory of the screenshot baselines (default `design/screenshots`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `screenDirs` is the list of directories that hold the screen components (default `["src/screens"]`), described in UI-RN-56; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3.
+`style` is the directory of the global style files (default `design/style`): the generated `tokens.ts` lies there, and so does any style file common to the whole application (UI-STR-9); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3.
 Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type, shape or range is a usage error: exit 2 with one message naming the key.
+
+### UI-RN-66 — No key of the config says where the entities, the style files of an entity, the baselines or the screen components lie, and the keys that did are refused
+- **kind:** req
+- **depends:** UI-RN-3, UI-ENT-1, UI-STR-17
+
+The style files, the samples and the baselines of an entity lie in its `design/` subfolder and the screen components in the folder of its screen or layout entity, all found through the entities (UI-ENT-1), so `.claude/ui-react-native.json` has no key for them.
+The keys `baselines` and `screenDirs` of the old layout are unknown keys (UI-RN-3), and their message also names the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17).
 
 ### UI-RN-4 — The style layer is `*.styles.ts` files of plain style objects that the Designer owns
 - **kind:** info
-- **depends:** UI-LAY-2, UI-PAL-9, UI-RN-3, UI-RN-10, UI-RN-14
+- **depends:** UI-LAY-2, UI-PAL-9, UI-RN-3, UI-RN-10, UI-RN-14, UI-STL-6
 
-The `styles` pointers of an element spec (UI-PAL-9) name `*.styles.ts` files inside the `style` directory. Each file exports style objects as plain object literals: it imports tokens only and holds no logic.
+The `styles` pointers of an element spec (UI-PAL-9) name the `<name>.styles.ts` file of the element in the `design/` subfolder of its folder (UI-STL-6). Each file exports style objects as plain object literals: it imports tokens only and holds no logic.
 The Designer writes these files; the Coder writes the component, which imports the objects and passes them as `style` and carries no style values of its own. The lint of UI-RN-10 applies to the style files; that a component keeps to this is a review judgement (UI-RN-14).
 
 ### UI-RN-5 — A style file may have a platform variant, and the default file always exists
@@ -63,9 +70,9 @@ Nobody edits `tokens.ts` by hand: a change is made in the sources and rebuilt.
 
 ### UI-RN-10 — A shipped ESLint config limits the imports of every style file to the token file
 - **kind:** req
-- **depends:** UI-RN-3, UI-RN-5, UI-RN-7, UI-LNK-1
+- **depends:** UI-RN-3, UI-RN-5, UI-RN-7, UI-LNK-1, UI-ENT-1
 
-The layer ships `.claude/stack/ui-react-native/tooling/eslint.config.cjs`; a consumer includes it from its own ESLint config and sets no rule of this layer to off. The check covers every `*.styles.ts`, `*.styles.ios.ts` and `*.styles.android.ts` under `style` and under every `components` directory of the linkage config.
+The layer ships `.claude/stack/ui-react-native/tooling/eslint.config.cjs`; a consumer includes it from its own ESLint config and sets no rule of this layer to off. The check covers every `*.styles.ts`, `*.styles.ios.ts` and `*.styles.android.ts` under `style`, under every `components` directory of the linkage config and in the `design/` subfolder of every entity (UI-ENT-1), whichever directories `components` lists.
 A file of that set may import only `<style>/tokens.ts`, by a relative specifier with or without extension. Every other `import`, `import type`, `export ... from`, dynamic `import()` and `require()` is a lint failure naming file and line, so a style file reaches no library, no component and no other style file.
 
 ### UI-RN-11 — A raw value in a style object is a nonzero number literal or a colour, font-family or font-weight literal
@@ -95,32 +102,32 @@ The failure names file and line; nothing in the file passes by being unreadable 
 
 A style written in a component file (an inline `style` object, `StyleSheet.create`) is outside the lint. That a component carries no style value beyond the Designer's objects is therefore a review judgement and not a check.
 
-### UI-RN-56 — `screenDirs` names the directories of the screen components, and a screen component is a `.tsx` or `.jsx` file under one of them
+### UI-RN-56 — A screen component is a `.tsx` or `.jsx` file in the folder of a screen entity or a layout entity, outside its `design/` subfolder
 - **kind:** req
-- **depends:** UI-RN-3, UI-DSG-38
+- **depends:** UI-RN-3, UI-DSG-38, UI-ENT-1, UI-ENT-6, UI-STL-4
 
-`screenDirs` is an array of repo-relative directories, default `["src/screens"]`. A screen component is a `.tsx` or `.jsx` file under one of them, except a file named `*.stories.*`, `*.test.*` or `*.spec.*`.
-A directory of the list that does not exist is not an error: there is nothing to check in it. `screenDirs: []` is valid and adds no screen rule. A value of the wrong type or shape is a usage error like that of every other key of the file (UI-RN-3): exit 2 with one message naming the key.
+The entities are found by `ui-entities.cjs` (UI-ENT-1), and no key of the config lists them (UI-RN-3). A screen component is a `.tsx` or `.jsx` file at any depth of the folder of an entity whose level is `screen` or `layout` (UI-STL-4), except a file in the `design/` subfolder of that entity and a file named `*.stories.*`, `*.test.*` or `*.spec.*`.
+A project with no screen entity and no layout entity has no screen component and gets no screen rule: that is not an error. A root that holds a directory of the old layout fails as UI-ENT-6 says, and the lint reports no result in its place.
 
 ### UI-RN-57 — `ui-rn/screen-markup` allows in a screen component the six containers, the fragment, the palette components and other screens
 - **kind:** req
 - **depends:** UI-RN-10, UI-RN-56, UI-LNK-1
 
-The shipped ESLint config (UI-RN-10) registers the rule `ui-rn/screen-markup` for every screen component (UI-RN-56). The JSX elements it allows are `View`, `ScrollView`, `SafeAreaView`, `KeyboardAvoidingView`, `FlatList` and `SectionList`, the fragment (`React.Fragment` or `<>`), a component imported from a `components` directory of `.claude/ui-linkage.json` (a palette component), and a component imported from another file under `screenDirs`.
+The shipped ESLint config (UI-RN-10) registers the rule `ui-rn/screen-markup` for every screen component (UI-RN-56). The JSX elements it allows are `View`, `ScrollView`, `SafeAreaView`, `KeyboardAvoidingView`, `FlatList` and `SectionList`, the fragment (`React.Fragment` or `<>`), a component imported from a `components` directory of `.claude/ui-linkage.json` (a palette component), and a component imported from a file in the folder of a screen entity or a layout entity (UI-RN-56). Which entity may compose which is not judged by this rule.
 The prop `accessibilityRole` is allowed on a container. A text-carrying prop on a palette component is one of its inputs and is allowed there.
 ### UI-RN-61 — `ui-rn/screen-markup` finds a palette component or another screen by resolving the import, and accepts a container by its package
 - **kind:** req
 - **depends:** UI-RN-57, UI-RN-58
 
-A palette component or another screen is found by resolving its import through the `paths` and `baseUrl` of the tsconfig, with the resolver of the linkage reader. An import that resolves to nothing, or to a file outside the `components` directories and `screenDirs`, is a finding (UI-RN-58).
+A palette component or another screen is found by resolving its import through the `paths` and `baseUrl` of the tsconfig, with the resolver of the linkage reader. An import that resolves to nothing, or to a file outside the `components` directories and the folders of the screen and layout entities, is a finding (UI-RN-58).
 A container is accepted when it is imported from `react-native` or from `react-native-safe-area-context`, or when it is not imported and has a container name. A container name imported from any other package is a finding (UI-RN-58). The fragment is `<>`, `React.Fragment`, or `Fragment` imported from `react`.
 
 ### UI-RN-58 — `ui-rn/screen-markup` reports any other element, text in the markup and a text-carrying prop on a container
 - **kind:** req
-- **depends:** UI-RN-57
+- **depends:** UI-RN-56, UI-RN-57
 
 The rule reports, naming the element or prop and the line: any JSX element that is not allowed by UI-RN-57, among them `Text`, `TextInput`, `Pressable`, `TouchableOpacity`, `Button`, `Image`, any other `react-native` primitive and a local component that does not resolve to a palette component or another screen; a JSX text node that is not only whitespace; a string literal or a template literal as a JSX child; and, on an allowed container, one of the props `accessibilityLabel`, `accessibilityHint`, `placeholder`, `title` and `label`.
-A file outside `screenDirs` gets no `ui-rn/screen-markup` finding.
+A file that is not a screen component (UI-RN-56) gets no `ui-rn/screen-markup` finding.
 ### UI-RN-62 — `ui-rn/screen-markup` reports a member element, and judges text by the element it stands in
 - **kind:** req
 - **depends:** UI-RN-58
@@ -128,23 +135,23 @@ A file outside `screenDirs` gets no `ui-rn/screen-markup` finding.
 A member element such as `Animated.View` or `RN.Text` is a finding.
 Text inside a forbidden element belongs to that element and gives no finding of its own, so `<Text>Hi</Text>` is one finding. Every string literal child is a finding, `{' '}` included; a JSX text node of whitespace only is allowed.
 
-### UI-RN-59 — `ui-rn/screen-style-props` limits a screen stylesheet to layout properties and reports any other key by name
+### UI-RN-59 — `ui-rn/screen-style-props` limits the stylesheet of a block, a screen or a layout to layout properties and reports any other key by name
 - **kind:** req
-- **depends:** UI-RN-10, UI-RN-11, UI-RN-12, UI-DSG-40
+- **depends:** UI-RN-10, UI-RN-11, UI-RN-12, UI-DSG-40, UI-STL-6
 
-The shipped ESLint config registers the rule `ui-rn/screen-style-props` for the style files (`*.styles.ts`, `*.styles.ios.ts`, `*.styles.android.ts`) under the `screenStyles` directory of `.claude/ui-linkage.json` (UI-DSG-40). The allowed keys are `display` (the value `flex` or `none`), `flex`, `flexBasis`, `flexDirection`, `flexGrow`, `flexShrink`, `flexWrap`, `justifyContent`, `alignItems`, `alignSelf`, `alignContent`, `gap`, `rowGap`, `columnGap`, every `padding*` and `margin*`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `aspectRatio`, `overflow` and `direction`.
+The shipped ESLint config registers the rule `ui-rn/screen-style-props` for the style files (`*.styles.ts`, `*.styles.ios.ts`, `*.styles.android.ts`) in the `design/` subfolder of the folder of a block, a screen or a layout (UI-DSG-40, UI-STL-6). The allowed keys are `display` (the value `flex` or `none`), `flex`, `flexBasis`, `flexDirection`, `flexGrow`, `flexShrink`, `flexWrap`, `justifyContent`, `alignItems`, `alignSelf`, `alignContent`, `gap`, `rowGap`, `columnGap`, every `padding*` and `margin*`, `width`, `height`, `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `aspectRatio`, `overflow` and `direction`.
 Any other key, such as a colour, border, shadow, font, `opacity`, `transform`, `position: 'absolute'` or `zIndex`, is a finding that names the key. The values stay judged by UI-RN-11 and UI-RN-12 (token-only).
 
 ### UI-RN-64 — `ui-rn/screen-style-props` judges every object literal of a screen stylesheet wherever it stands, and reports the inside of a flagged key once
 - **kind:** req
 - **depends:** UI-RN-59
 
-Every object literal in a screen stylesheet is judged for layout keys, wherever it stands: as the argument of `Object.freeze(...)`, which is transparent, or of `StyleSheet.create(...)` or any other bare call; as an element of an array; in a branch of a conditional or a logical expression; in the return of an arrow function or a function; or as a named style object that is the value of a key outside the allowed list.
+Every object literal in the stylesheet of a block, a screen or a layout is judged for layout keys, wherever it stands: as the argument of `Object.freeze(...)`, which is transparent, or of `StyleSheet.create(...)` or any other bare call; as an element of an array; in a branch of a conditional or a logical expression; in the return of an arrow function or a function; or as a named style object that is the value of a key outside the allowed list.
 A finding on a key is the only finding of that key: the inside of a flagged key, such as the object of `transform: [{ translateX }]`, is not judged again and gives no second finding.
 
-### UI-RN-63 — `ui-rn/screen-style-props` restricts `display` and `position` and judges only files under `screenStyles` for layout
+### UI-RN-63 — `ui-rn/screen-style-props` restricts `display` and `position` and judges only the files of a block, a screen and a layout for layout
 - **kind:** req
 - **depends:** UI-RN-59, UI-RN-64, UI-RN-10, UI-RN-11, UI-RN-12
 
 `shadowOffset` and `textShadowOffset` are findings despite their object value. `display` takes only `'flex'` or `'none'`, and `position: 'relative'` is a finding.
-The import rule (UI-RN-10) and the value rules (UI-RN-11, UI-RN-12) also apply to a screen stylesheet that lies outside the `style` directory. A style file outside `screenStyles` is not judged for layout.
+The import rule (UI-RN-10) and the value rules (UI-RN-11, UI-RN-12) also apply to the stylesheet of a block, a screen or a layout that lies outside the `style` directory. The style file of a base element, and any style file outside the `design/` subfolders of those entities, is not judged for layout.

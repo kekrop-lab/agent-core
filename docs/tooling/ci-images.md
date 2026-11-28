@@ -11,7 +11,7 @@ Outside this rule are the jobs whose image the consumer chooses and that install
 - **kind:** req
 - **depends:** TOOL-IMG-1
 
-`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `angular-structure` and `java-verified-tree-probe`.
+`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `ui-web-board`, `angular-structure` and `java-verified-tree-probe`.
 The set follows what each job's script uses: Node for the layer scripts and for `sync-instructions`, `git` for the jobs that read history or run `git ls-files`, `curl` for the verified-tree probe and `sync-instructions`, and `coreutils` for the GNU `sha256sum -c --strict` of `instructions-drift`.
 A layer whose jobs need a tool beyond these has an image of its own and does not extend this one.
 
@@ -28,7 +28,7 @@ A test keeps every version in its Dockerfile equal to the table.
 - **depends:** TOOL-IMG-1, UI-RN-35, UI-FMT-3, UI-FMT-5
 
 The image is built on the official Playwright image of the Playwright version recorded in UI-RN-35, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, ESLint, `@typescript-eslint/parser`, TypeScript, Prettier (UI-FMT-3), pnpm and Yarn, each at the exact version of the README table of UI-RN-35. It holds no Storybook and no react-native-web: both are dependencies of the consumer's project, installed from its lockfile.
-It is the image of `ui-react-native-tokens`, `ui-react-native-lint`, `ui-react-native-screenshots`, `ui-react-native-screenshots-release`, `ui-react-native-a11y`, `ui-react-native-a11y-release` and `ui-react-native-format` (UI-FMT-5).
+It is the image of `ui-react-native-tokens`, `ui-react-native-lint`, `ui-react-native-screenshots`, `ui-react-native-screenshots-release`, `ui-react-native-a11y`, `ui-react-native-a11y-release`, `ui-react-native-format` (UI-FMT-5) and `ui-react-native-board`.
 A test keeps every version in its Dockerfile equal to the table.
 
 ### TOOL-IMG-5 — The shipped images are `agent-core-base`, `agent-core-ui-web` and `agent-core-ui-react-native`, `agent-core-ci` runs this repository's jobs, and own-job images exist beside them, each built from one Dockerfile
