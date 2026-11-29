@@ -288,7 +288,7 @@ mal styles-absolute "$(V_styles='["/etc/hostname"]' body)" "UI-PAL-9" named
 mal styles-backslash "$(V_styles='["src\\ui\\base\\controls\\ds-a\\design\\ds-a.css"]' body)" "UI-PAL-9" named
 mal sample-missing-file "$(V_states="[{\"name\":\"default\",\"sample\":\"$PA/design/samples/none.html\"}]" body)" "UI-PAL-9" named
 
-# a block passport needs `builtFrom` (UI-STP-5); a base passport has none to need (UI-STP-8: an unlisted key is ignored)
+# a block passport needs `builtFrom`, which may be empty (UI-STP-5, UI-STR-18); a base passport has none to need (UI-STP-8: an unlisted key is ignored)
 R="$(new_root d-block)"
 block_spec "$R" DS-FORM 1 '["DS-A"]'
 spec "$R" DS-A 1
@@ -300,7 +300,12 @@ assert_eq "UI-STP-5 a block passport without builtFrom is malformed: exit" "1" "
 assert_has "UI-STP-5 the MALFORMED line names the block passport and the key" "$OUT" "MALFORMED $(bpass DS-FORM): missing required key \"builtFrom\""
 put "$R" "$(bpass DS-FORM)" "$(sed 's/"level": "block"/"level": "block", "builtFrom": []/' "$R/$(bpass DS-FORM)")"
 run "$R" check
-assert_has "UI-STP-5 an empty builtFrom is malformed" "$OUT" "MALFORMED $(bpass DS-FORM): \"builtFrom\" must not be empty"
+assert_eq "UI-STP-5 UI-STR-18 an empty builtFrom is a valid layout block: exit" "0" "$RC"
+assert_eq "UI-STP-5 UI-STR-18 an empty builtFrom is no finding" "ui-linkage: OK (2 elements, 0 components)" "$OUT"
+# the list stays a list of unique IDs of other entities (UI-STP-5)
+put "$R" "$(bpass DS-FORM)" "$(sed 's/"builtFrom": \[\]/"builtFrom": ["DS-FORM"]/' "$R/$(bpass DS-FORM)")"
+run "$R" check
+assert_has "UI-STP-5 a builtFrom naming the block's own ID is still malformed" "$OUT" "MALFORMED $(bpass DS-FORM): \"builtFrom\" entry \"DS-FORM\" is the passport's own ID"
 
 # two passports with one ID are both malformed (UI-PAL-1)
 R="$(new_root d-dup)"

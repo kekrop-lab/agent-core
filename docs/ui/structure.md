@@ -21,11 +21,12 @@ The icon is internal markup of the base element (UI-STR-2): the element draws th
 
 ### UI-STR-4 — A block is built from base elements and other blocks and has layout only, no look of its own
 - **kind:** info
-- **depends:** UI-STR-1, UI-STR-2, UI-DSG-40
+- **depends:** UI-STR-1, UI-STR-2, UI-DSG-40, UI-STR-18
 
 A block is built from base elements, from other blocks, or from both. It has no look of its own: its styles are layout properties and token values only (UI-DSG-40).
 A block may consist of a single element: the block then gives that element a meaning and fixed parameters. A media row built from an image, a text, a muted text and an icon is a block, and a media list built from many media rows is a block.
 Two similar blocks in different features are allowed when their data or context differ; two identical blocks are a duplicate.
+A block whose template uses no base element and no block is a layout block (UI-STR-18).
 
 ### UI-STR-5 — A screen is what a route opens, is built only from blocks, and never embeds another screen
 - **kind:** info
@@ -115,3 +116,10 @@ The level of an entity is the `level` key of its passport (UI-STP-2) and also th
 
 The tools and the rules read the per-entity layout alone (UI-STR-8, UI-STR-16) and read no other layout next to it: not `design/palette`, `design/samples` or `design/style/screens` at the design root, and not, in an Angular project, `src/features/<feature>/pages/`, `src/features/<feature>/components/` or a group folder directly under `src/ui/` other than `base/` and `blocks/`.
 A tool that finds one of these directories stops with an error that names the section "Migrating from the old layout" of `stack/ui/README.md`, and never reports a result with no entities in its place. The release names that migration as an adoption step.
+
+### UI-STR-18 — A layout block is a block whose template only arranges the content projected into it and paints nothing, so its `builtFrom` is empty
+- **kind:** info
+- **depends:** UI-STR-2, UI-STR-4, UI-STP-5, UI-SCK-12
+
+A layout block uses no base element and no block: its template only arranges the children a caller projects into it, and it paints nothing. A stack, a cluster and a grid are layout blocks. It has no parts of its own, so its `builtFrom` is empty (UI-STP-5) and the `built-from` check accepts it (UI-SCK-12).
+The arrangement of content inside the slot of a base element is the job of a layout block, because a base element never styles the markup a caller puts into it.

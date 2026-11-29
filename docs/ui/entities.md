@@ -8,10 +8,10 @@ The `design` folder directly under the root is the global design directory (UI-S
 
 ### UI-ENT-2 — The path of an entity folder gives its level and its group, by five shapes
 - **kind:** req
-- **depends:** UI-ENT-1, UI-STR-10, UI-STL-1, UI-STL-2, UI-STL-3, UI-STL-4, UI-DSG-6
+- **depends:** UI-ENT-1, UI-STR-10, UI-STL-1, UI-STL-2, UI-STL-3, UI-STL-4, UI-DSG-6, UI-ANG-7
 
 The path of the entity folder, relative to the root with `/` separators, is read against the shapes of UI-STL-1 to UI-STL-4: `src/ui/base/<group>/<name>` is a base element of the group `<group>`; `src/ui/blocks/<domain>/<name>` is a block of the group `<domain>`; `src/features/<feature>/blocks/<name>` is a block with no group; `src/features/<feature>/screens/<name>` is a screen and `src/app/layouts/<name>` is a layout, both with no group (UI-STR-10).
-The shapes are the same for an Angular and for a React Native project (UI-STL-4). A path that matches none of the five gives no level and no group. The module and the Designer hook (UI-DSG-6) apply these shapes to a path alone, so a folder that holds no passport yet is judged by them too.
+The shapes are the same for an Angular and for a React Native project (UI-STL-4). A path that matches none of the five gives no level and no group. A `_support` folder directly in a group or domain folder (UI-ANG-7), and everything below it, matches no shape and is never an entity. The module and the Designer hook (UI-DSG-6) apply these shapes to a path alone, so a folder that holds no passport yet is judged by them too.
 
 ### UI-ENT-3 — The module returns one entry per entity, with its level, group, path, passport, resolved contract and resolved `extends`
 - **kind:** req

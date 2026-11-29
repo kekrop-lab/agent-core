@@ -74,6 +74,16 @@ file only on reuse — `SKILL.md` stays untouched.
   or named decision there is exactly this check's own finding — open it,
   naming the exact obligation and why no tool available to the role covers it.
 
+## Generic content — no consumer names or consumer-domain nouns (this project's own duty, not vendored)
+* **agent-core content stays generic.** An added or changed line in a fact under `docs/`, prose under `core/` or
+  `stack/`, a code comment, a test fixture, or a design decision recorded on a work item must not carry a consumer
+  project's name or a noun of a consumer's own domain (what a single product is about, as opposed to a UI or
+  engineering pattern). Work that starts from a consumer's Issue tends to carry that consumer's examples along.
+* **Such a line is a review finding**, whatever the Task's kind: open an inline thread on that line. No stop-list
+  lint backs this rule (this repository carries no list of its consumers), so the Reviewer's reading is the guard.
+* **Examples use neutral UI and engineering vocabulary** (row, list, field, toolbar, panel, media, item). Generic UI
+  patterns (card, chip, login form) are fine when they carry no consumer domain meaning.
+
 ## Repository facts
 * The workflow trio (`.claude/workflow.md`, `.claude/workflow_overrides.md`, `.claude/project_params.md`) is the
   Architect's and a human's reference, not a start read. The fact that survives for you:

@@ -90,6 +90,29 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
     const r = ent.levelOfPath(p);
     check(`UI-ENT-2 [${p}] matches none of the five shapes: no level and no group`, r.level === null && r.group === null, JSON.stringify(r));
   }
+  // The `_support` helper folder of a group or a domain, and everything below it, matches no shape.
+  const support = [
+    'src/ui/base/inputs/_support', 'src/ui/blocks/forms/_support',
+    'src/ui/base/inputs/_support/text-helper', 'src/ui/blocks/forms/_support/form-helper',
+    'src/ui/base/inputs/_support/text-helper/sub',
+  ];
+  for (const p of support) {
+    const r = ent.levelOfPath(p);
+    check(`UI-ENT-2 [${p}] a _support folder of a group or domain is never an entity: no level and no group`, r.level === null && r.group === null, JSON.stringify(r));
+  }
+  // `_support` where it is not directly in a group or domain folder keeps the shape it has for another reason.
+  const kept = [
+    ['src/features/orders/blocks/_support', 'block', null],
+    ['src/features/orders/screens/_support', 'screen', null],
+    ['src/app/layouts/_support', 'layout', null],
+    ['src/ui/base/_support/text-field', 'base', '_support'],
+    ['src/ui/base/inputs/support', 'base', 'inputs'],
+  ];
+  for (const [p, level, group] of kept) {
+    const r = ent.levelOfPath(p);
+    eq(`UI-ENT-2 ${p}: level`, level, r.level);
+    eq(`UI-ENT-2 ${p}: group`, group, r.group);
+  }
 }
 
 // ---- UI-ENT-1, UI-ENT-3: finding the entities, and what an entry holds -------------------------------------------------

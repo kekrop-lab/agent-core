@@ -92,8 +92,15 @@ function normalizeRel(value) {
 // ---------------------------------------------------------------------------
 
 // The five shapes of UI-STL-1 to UI-STL-4, the same for an Angular and a React Native project.
+// The one exception (UI-ENT-2, UI-ANG-7): `_support` directly in a group or domain folder holds the non-element
+// code of that group, so it matches no shape. Everything below it is deeper than any shape and matches none
+// either. Only `src/ui/base/<group>` and `src/ui/blocks/<domain>` carry the exception: a `_support` under
+// `src/features/<feature>/blocks` is still a block of that feature.
 function levelOfPath(rel) {
   const s = rel.split('/');
+  if (s.length === 5 && s[0] === 'src' && s[1] === 'ui' && (s[2] === 'base' || s[2] === 'blocks') && s[4] === '_support') {
+    return { level: null, group: null };
+  }
   if (s.length === 5 && s[0] === 'src' && s[1] === 'ui' && s[2] === 'base') return { level: 'base', group: s[3] };
   if (s.length === 5 && s[0] === 'src' && s[1] === 'ui' && s[2] === 'blocks') return { level: 'block', group: s[3] };
   if (s.length === 5 && s[0] === 'src' && s[1] === 'features' && s[3] === 'blocks') return { level: 'block', group: null };
@@ -281,7 +288,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   if (level === 'block') {
     if (!('builtFrom' in spec)) return { reason: 'missing required key "builtFrom"' };
-    const err = idList(spec, 'builtFrom', true, spec.id);
+    const err = idList(spec, 'builtFrom', false, spec.id);
     if (err) return { reason: err };
   }
   // With `extends` the own states may be empty: the resolved states must be non-empty, and a base whose

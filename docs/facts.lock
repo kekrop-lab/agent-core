@@ -8497,7 +8497,7 @@
         "UI-ANG-52": "8a0254b1a90e3d2e",
         "UI-ANG-55": "f2099d874fd40ea7",
         "UI-STL-2": "16b10d386b673dbd",
-        "UI-STP-5": "6d3b19a26daff072"
+        "UI-STP-5": "82fdd4db15dda1b7"
       },
       "fingerprint": "a2ad0ba23ef10bba",
       "kind": "req"
@@ -8754,7 +8754,7 @@
     "UI-BRD-6": {
       "depends": {
         "UI-BRD-5": "5d7ff18bf323e306",
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-ENT-4": "5b6cca4f6f00963a",
         "UI-STP-6": "780d814ad9b57b7d",
         "UI-STR-10": "82a17c3f6056c620"
@@ -8937,7 +8937,7 @@
       "depends": {
         "UI-DSG-23": "af59ebff534c1b2a",
         "UI-DSG-40": "5b7172754b1e8d36",
-        "UI-DSG-6": "9f9c99488d6758b3",
+        "UI-DSG-6": "9cea432e62dcedbe",
         "UI-DSG-9": "7ef4cc54baf8e733",
         "VEN-ROLE-17": "b8e5c92be467a463"
       },
@@ -9072,8 +9072,8 @@
       "depends": {
         "UI-DSG-12": "b26d8d82a49896b9",
         "UI-DSG-5": "3b96966746e519ce",
-        "UI-DSG-6": "9f9c99488d6758b3",
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-DSG-6": "9cea432e62dcedbe",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-STR-8": "c6a18a6d1775d701",
         "VEN-ROLE-14": "9dbe69ab05502d8c"
       },
@@ -9122,7 +9122,7 @@
         "UI-DSG-38": "183dbcf162bce354",
         "UI-DSG-5": "3b96966746e519ce",
         "UI-STP-10": "1aa0426fa105b659",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "5b7172754b1e8d36",
       "kind": "req"
@@ -9161,7 +9161,7 @@
         "UI-PAL-10": "8e2e015564188d46",
         "UI-PAL-11": "e0f82efd4fe51411",
         "UI-STR-15": "39e12756f9d5df67",
-        "UI-STR-4": "67435450e2b1b178",
+        "UI-STR-4": "4be3958a1e399ab3",
         "UI-WEB-73": "e5ebad4341e5e2f7"
       },
       "fingerprint": "3345df6821159800",
@@ -9181,7 +9181,7 @@
     "UI-DSG-46": {
       "depends": {
         "UI-DSG-5": "3b96966746e519ce",
-        "UI-DSG-6": "9f9c99488d6758b3",
+        "UI-DSG-6": "9cea432e62dcedbe",
         "UI-LNK-1": "699019db04ea1780",
         "UI-STR-8": "c6a18a6d1775d701"
       },
@@ -9192,7 +9192,7 @@
       "depends": {
         "UI-DSG-41": "034d1ee4e84cc9eb",
         "UI-STR-2": "be01cf8ea9a39fcc",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "cb337069a8a05918",
       "kind": "req"
@@ -9209,16 +9209,16 @@
       "depends": {
         "UI-DSG-35": "27acc79e74746dae",
         "UI-DSG-5": "3b96966746e519ce",
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-STR-11": "15c183f190d0c0b3",
         "UI-STR-8": "c6a18a6d1775d701"
       },
-      "fingerprint": "9f9c99488d6758b3",
+      "fingerprint": "9cea432e62dcedbe",
       "kind": "req"
     },
     "UI-DSG-7": {
       "depends": {
-        "UI-DSG-6": "9f9c99488d6758b3"
+        "UI-DSG-6": "9cea432e62dcedbe"
       },
       "fingerprint": "f1391fad08d2dbae",
       "kind": "req"
@@ -9226,7 +9226,7 @@
     "UI-DSG-8": {
       "depends": {
         "UI-DSG-2": "695f81a9658cdf82",
-        "UI-DSG-6": "9f9c99488d6758b3",
+        "UI-DSG-6": "9cea432e62dcedbe",
         "VEN-ROLE-19": "114594ed18a6880e",
         "VEN-ROLE-20": "2eec704ea1d3bdc4",
         "VEN-ROLE-21": "7fb92b8775ab83a1",
@@ -9237,7 +9237,7 @@
     },
     "UI-DSG-9": {
       "depends": {
-        "UI-DSG-6": "9f9c99488d6758b3"
+        "UI-DSG-6": "9cea432e62dcedbe"
       },
       "fingerprint": "7ef4cc54baf8e733",
       "kind": "info"
@@ -9255,7 +9255,8 @@
     },
     "UI-ENT-2": {
       "depends": {
-        "UI-DSG-6": "9f9c99488d6758b3",
+        "UI-ANG-7": "e4c2e8d4792ffbf7",
+        "UI-DSG-6": "9cea432e62dcedbe",
         "UI-ENT-1": "817cb993567fae05",
         "UI-STL-1": "ae6323b25c82ead4",
         "UI-STL-2": "16b10d386b673dbd",
@@ -9263,13 +9264,13 @@
         "UI-STL-4": "5e01a0d5828a1a76",
         "UI-STR-10": "82a17c3f6056c620"
       },
-      "fingerprint": "5ed0faea965a482d",
+      "fingerprint": "e28bd4e487be3d15",
       "kind": "req"
     },
     "UI-ENT-3": {
       "depends": {
         "UI-ENT-1": "817cb993567fae05",
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-ENT-4": "5b6cca4f6f00963a",
         "UI-PAL-11": "e0f82efd4fe51411",
         "UI-STP-2": "24f5d9bf09ae0e08",
@@ -9294,7 +9295,7 @@
     },
     "UI-ENT-5": {
       "depends": {
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-ENT-4": "5b6cca4f6f00963a",
         "UI-STP-2": "24f5d9bf09ae0e08",
         "UI-STP-9": "df0f0f0084128cc5",
@@ -10650,7 +10651,7 @@
         "UI-PAL-5": "59fe615ce04649e6",
         "UI-PAL-9": "2fedb55d089cc776",
         "UI-STP-2": "24f5d9bf09ae0e08",
-        "UI-STP-5": "6d3b19a26daff072"
+        "UI-STP-5": "82fdd4db15dda1b7"
       },
       "fingerprint": "081bdb827fca84eb",
       "kind": "req"
@@ -11951,11 +11952,11 @@
     },
     "UI-SCK-12": {
       "depends": {
-        "UI-SCK-13": "8d02392f173f28ac",
+        "UI-SCK-13": "d25559b4a2ea7fb6",
         "UI-SCK-15": "402c7914afef436c",
         "UI-SCK-2": "b551dda231b0f1db",
         "UI-SCK-8": "50151cdc97d9449b",
-        "UI-STP-5": "6d3b19a26daff072",
+        "UI-STP-5": "82fdd4db15dda1b7",
         "UI-STP-6": "780d814ad9b57b7d",
         "UI-STP-7": "6ec641d46dbe3b0e"
       },
@@ -11964,20 +11965,20 @@
     },
     "UI-SCK-13": {
       "depends": {
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-SCK-8": "50151cdc97d9449b",
         "UI-STP-1": "18eeed9ed96a07c3",
         "UI-STR-11": "15c183f190d0c0b3"
       },
-      "fingerprint": "8d02392f173f28ac",
+      "fingerprint": "d25559b4a2ea7fb6",
       "kind": "req"
     },
     "UI-SCK-14": {
       "depends": {
-        "UI-SCK-13": "8d02392f173f28ac",
+        "UI-SCK-13": "d25559b4a2ea7fb6",
         "UI-SCK-7": "0fec36bb740751fe",
         "UI-SCK-8": "50151cdc97d9449b",
-        "UI-STP-5": "6d3b19a26daff072",
+        "UI-STP-5": "82fdd4db15dda1b7",
         "UI-STP-6": "780d814ad9b57b7d",
         "UI-STP-7": "6ec641d46dbe3b0e",
         "UI-STR-12": "87029091c9dbaa94"
@@ -11999,7 +12000,7 @@
         "UI-LAY-3": "b1386c16d4350cc2",
         "UI-LNK-15": "9ba7a78bef4b8c7c",
         "UI-SCK-1": "4ac66c261e9a1981",
-        "UI-SCK-13": "8d02392f173f28ac",
+        "UI-SCK-13": "d25559b4a2ea7fb6",
         "UI-SCK-14": "346e7ca501153468",
         "UI-SCK-19": "16712d2a45182bfb",
         "UI-SCK-7": "0fec36bb740751fe",
@@ -12012,7 +12013,7 @@
       "depends": {
         "UI-DSG-40": "5b7172754b1e8d36",
         "UI-SCK-7": "0fec36bb740751fe",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "8fba45c4d903cadd",
       "kind": "info"
@@ -12034,7 +12035,7 @@
         "UI-SCK-17": "8fba45c4d903cadd",
         "UI-SCK-2": "b551dda231b0f1db",
         "UI-SCK-8": "50151cdc97d9449b",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "16712d2a45182bfb",
       "kind": "req"
@@ -12112,7 +12113,7 @@
         "UI-ENT-6": "1e3d81d3d3e48fd7",
         "UI-LAY-3": "b1386c16d4350cc2",
         "UI-SCK-1": "4ac66c261e9a1981",
-        "UI-SCK-13": "8d02392f173f28ac",
+        "UI-SCK-13": "d25559b4a2ea7fb6",
         "UI-SCK-14": "346e7ca501153468",
         "UI-SCK-19": "16712d2a45182bfb",
         "UI-SCK-8": "50151cdc97d9449b",
@@ -12155,7 +12156,7 @@
       "depends": {
         "UI-ANG-10": "2c793ee4498fb9ee",
         "UI-STL-1": "ae6323b25c82ead4",
-        "UI-STR-4": "67435450e2b1b178",
+        "UI-STR-4": "4be3958a1e399ab3",
         "UI-STR-7": "0efa11ff24118332"
       },
       "fingerprint": "16b10d386b673dbd",
@@ -12270,9 +12271,10 @@
         "UI-DSG-40": "5b7172754b1e8d36",
         "UI-STP-4": "c478fd0fbe6e1edf",
         "UI-STP-9": "df0f0f0084128cc5",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-18": "01c1770e89cc1722",
+        "UI-STR-4": "4be3958a1e399ab3"
       },
-      "fingerprint": "6d3b19a26daff072",
+      "fingerprint": "82fdd4db15dda1b7",
       "kind": "info"
     },
     "UI-STP-6": {
@@ -12280,7 +12282,7 @@
         "UI-PAL-5": "59fe615ce04649e6",
         "UI-PAL-6": "2f0968d0c84487a0",
         "UI-STP-2": "24f5d9bf09ae0e08",
-        "UI-STP-5": "6d3b19a26daff072",
+        "UI-STP-5": "82fdd4db15dda1b7",
         "UI-STP-9": "df0f0f0084128cc5",
         "UI-STR-5": "bebfa3508e3ef669",
         "UI-STR-6": "4f394ea7eadbdc44"
@@ -12302,7 +12304,7 @@
       "depends": {
         "UI-PAL-4": "081bdb827fca84eb",
         "UI-STP-4": "c478fd0fbe6e1edf",
-        "UI-STP-5": "6d3b19a26daff072",
+        "UI-STP-5": "82fdd4db15dda1b7",
         "UI-STP-6": "780d814ad9b57b7d",
         "UI-STP-7": "6ec641d46dbe3b0e"
       },
@@ -12324,7 +12326,7 @@
         "UI-LAY-1": "75320b351c9c40c6",
         "UI-STP-3": "36a8ac9e77b20efe",
         "UI-STR-2": "be01cf8ea9a39fcc",
-        "UI-STR-4": "67435450e2b1b178",
+        "UI-STR-4": "4be3958a1e399ab3",
         "UI-STR-5": "bebfa3508e3ef669",
         "UI-STR-6": "4f394ea7eadbdc44",
         "UI-STR-8": "c6a18a6d1775d701"
@@ -12350,7 +12352,7 @@
     },
     "UI-STR-12": {
       "depends": {
-        "UI-STP-5": "6d3b19a26daff072",
+        "UI-STP-5": "82fdd4db15dda1b7",
         "UI-STP-6": "780d814ad9b57b7d",
         "UI-STP-7": "6ec641d46dbe3b0e",
         "UI-STR-11": "15c183f190d0c0b3"
@@ -12368,7 +12370,7 @@
     "UI-STR-14": {
       "depends": {
         "UI-STR-13": "4750c1408b468ce7",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "41d2541b5f8081b4",
       "kind": "info"
@@ -12401,6 +12403,16 @@
       "fingerprint": "339f48a6988ed3f8",
       "kind": "req"
     },
+    "UI-STR-18": {
+      "depends": {
+        "UI-SCK-12": "6988104a21eb1ea1",
+        "UI-STP-5": "82fdd4db15dda1b7",
+        "UI-STR-2": "be01cf8ea9a39fcc",
+        "UI-STR-4": "4be3958a1e399ab3"
+      },
+      "fingerprint": "01c1770e89cc1722",
+      "kind": "info"
+    },
     "UI-STR-2": {
       "depends": {
         "UI-STR-1": "138d3270b448881b"
@@ -12419,16 +12431,17 @@
       "depends": {
         "UI-DSG-40": "5b7172754b1e8d36",
         "UI-STR-1": "138d3270b448881b",
+        "UI-STR-18": "01c1770e89cc1722",
         "UI-STR-2": "be01cf8ea9a39fcc"
       },
-      "fingerprint": "67435450e2b1b178",
+      "fingerprint": "4be3958a1e399ab3",
       "kind": "info"
     },
     "UI-STR-5": {
       "depends": {
         "UI-DSG-38": "183dbcf162bce354",
         "UI-STR-1": "138d3270b448881b",
-        "UI-STR-4": "67435450e2b1b178",
+        "UI-STR-4": "4be3958a1e399ab3",
         "UI-STR-6": "4f394ea7eadbdc44"
       },
       "fingerprint": "bebfa3508e3ef669",
@@ -12450,7 +12463,7 @@
     "UI-STR-7": {
       "depends": {
         "UI-STR-2": "be01cf8ea9a39fcc",
-        "UI-STR-4": "67435450e2b1b178"
+        "UI-STR-4": "4be3958a1e399ab3"
       },
       "fingerprint": "0efa11ff24118332",
       "kind": "info"
@@ -12458,7 +12471,7 @@
     "UI-STR-8": {
       "depends": {
         "UI-DSG-1": "16ceb2daf9f515e5",
-        "UI-DSG-6": "9f9c99488d6758b3",
+        "UI-DSG-6": "9cea432e62dcedbe",
         "UI-STP-10": "1aa0426fa105b659",
         "UI-STP-11": "4b4ce4383cb8eca3",
         "UI-STR-1": "138d3270b448881b",
@@ -13459,7 +13472,7 @@
     "UI-WEB-118": {
       "depends": {
         "CI-FP-4": "7569d3c4fe59fa31",
-        "UI-ENT-2": "5ed0faea965a482d",
+        "UI-ENT-2": "e28bd4e487be3d15",
         "UI-STP-10": "1aa0426fa105b659",
         "UI-WEB-67": "30333d35aa7f7d59"
       },
@@ -15922,7 +15935,14 @@
         "VEN-SYNC-13": "15abab70c73b3242",
         "VEN-SYNC-14": "fbb4101d76009fe3"
       },
-      "fingerprint": "3db22ae4543ef71b",
+      "fingerprint": "55acf73a09b79bbc",
+      "kind": "req"
+    },
+    "VEN-SYNC-19": {
+      "depends": {
+        "VEN-SYNC-18": "55acf73a09b79bbc"
+      },
+      "fingerprint": "0be188a5d161bd55",
       "kind": "req"
     },
     "VEN-SYNC-2": {
@@ -16445,7 +16465,7 @@
     },
     "tests/docs-facts.test.sh": {
       "UI-DSG-36": "7f485016e0bffb5d",
-      "UI-ENT-2": "5ed0faea965a482d",
+      "UI-ENT-2": "e28bd4e487be3d15",
       "VEN-STK-1": "82d34f6c312e453d",
       "VEN-STK-10": "1b78b150b243593d",
       "VEN-STK-11": "c7bc38158421b707",
@@ -16881,7 +16901,9 @@
       "UI-BRD-7": "2ae766d3d1624011",
       "UI-BRD-8": "eb2be6cd8c79ca4a",
       "UI-BRD-9": "c896b437db302a36",
-      "UI-SCB-2": "64235e0d82eceda3"
+      "UI-SCB-2": "64235e0d82eceda3",
+      "UI-STP-5": "82fdd4db15dda1b7",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/lib/ui-board-ci-cases.cjs": {
       "CI-FP-1": "c9731a6e7590ef77",
@@ -16930,7 +16952,7 @@
     },
     "tests/lib/ui-entities-cases.cjs": {
       "UI-ENT-1": "817cb993567fae05",
-      "UI-ENT-2": "5ed0faea965a482d",
+      "UI-ENT-2": "e28bd4e487be3d15",
       "UI-ENT-3": "9fc6e5df34e67143",
       "UI-ENT-4": "5b6cca4f6f00963a",
       "UI-ENT-5": "f7443fa771511778",
@@ -17207,17 +17229,20 @@
       "UI-RN-9": "9ff09262dc4ba1e1"
     },
     "tests/lib/ui-structure-cases.cjs": {
+      "UI-ENT-2": "e28bd4e487be3d15",
       "UI-SCK-10": "cf15dd6a78975805",
       "UI-SCK-11": "c35dbae2162621cb",
       "UI-SCK-12": "6988104a21eb1ea1",
-      "UI-SCK-13": "8d02392f173f28ac",
+      "UI-SCK-13": "d25559b4a2ea7fb6",
       "UI-SCK-14": "346e7ca501153468",
       "UI-SCK-15": "402c7914afef436c",
       "UI-SCK-16": "ada7af2a44e06cd4",
       "UI-SCK-19": "16712d2a45182bfb",
       "UI-SCK-7": "0fec36bb740751fe",
       "UI-SCK-8": "50151cdc97d9449b",
-      "UI-SCK-9": "6c6996e42d0e9978"
+      "UI-SCK-9": "6c6996e42d0e9978",
+      "UI-STP-5": "82fdd4db15dda1b7",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/lib/ui-structure-composition-cases.cjs": {
       "UI-ANG-61": "2f3261264c47a79a",
@@ -17429,7 +17454,7 @@
       "UI-WEB-83": "0840b91c42a7b860"
     },
     "tests/lib/ui-web-icons-cases.cjs": {
-      "UI-ENT-2": "5ed0faea965a482d",
+      "UI-ENT-2": "e28bd4e487be3d15",
       "UI-ENT-6": "1e3d81d3d3e48fd7",
       "UI-WEB-119": "1d2e37fcbdc89e67",
       "UI-WEB-54": "dd1e82f89121916a",
@@ -17493,7 +17518,7 @@
     },
     "tests/lib/ui-web-stylelint-cases.cjs": {
       "UI-DSG-40": "5b7172754b1e8d36",
-      "UI-ENT-2": "5ed0faea965a482d",
+      "UI-ENT-2": "e28bd4e487be3d15",
       "UI-ENT-6": "1e3d81d3d3e48fd7",
       "UI-WEB-10": "57b89c92a4b236a2",
       "UI-WEB-106": "88b689f2f9f89170",
@@ -18248,7 +18273,9 @@
       "UI-ENT-1": "817cb993567fae05",
       "UI-ENT-3": "9fc6e5df34e67143",
       "UI-PAL-1": "929f121d2f50715e",
-      "UI-STP-1": "18eeed9ed96a07c3"
+      "UI-STP-1": "18eeed9ed96a07c3",
+      "UI-STP-5": "82fdd4db15dda1b7",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/mcp-gitlab-variable-delete.test.sh": {
       "MCP-ADM-1": "63d4e04e54a1e2ed",
@@ -18608,7 +18635,8 @@
       "TOOL-HOOKS-25": "3304fcb687216978"
     },
     "tests/sync-command-identity.test.sh": {
-      "VEN-SYNC-18": "3db22ae4543ef71b"
+      "VEN-SYNC-18": "55acf73a09b79bbc",
+      "VEN-SYNC-19": "0be188a5d161bd55"
     },
     "tests/sync-instructions-layer-argument.test.sh": {
       "TLS-1": "b4a5c04bea3c5bc4",
@@ -18854,17 +18882,17 @@
       "UI-DSG-40": "5b7172754b1e8d36",
       "UI-DSG-46": "d7738b8fa914789e",
       "UI-DSG-5": "3b96966746e519ce",
-      "UI-DSG-6": "9f9c99488d6758b3",
+      "UI-DSG-6": "9cea432e62dcedbe",
       "UI-DSG-7": "f1391fad08d2dbae",
       "UI-DSG-8": "5ed8748f6f83872d",
       "UI-DSG-9": "7ef4cc54baf8e733",
-      "UI-ENT-2": "5ed0faea965a482d"
+      "UI-ENT-2": "e28bd4e487be3d15"
     },
     "tests/ui-designer-install.test.sh": {
       "UI-DSG-10": "ce1b6e630243d694",
       "UI-DSG-2": "695f81a9658cdf82",
       "UI-DSG-24": "30539caf41d27562",
-      "UI-DSG-6": "9f9c99488d6758b3",
+      "UI-DSG-6": "9cea432e62dcedbe",
       "UI-DSG-7": "f1391fad08d2dbae",
       "UI-DSG-8": "5ed8748f6f83872d"
     },
@@ -18948,7 +18976,9 @@
       "UI-EST-9": "5a10cf71f1c577e2",
       "UI-LNK-1": "699019db04ea1780",
       "UI-MCK-5": "ce33ef1ad3bb67c1",
-      "UI-MCK-6": "6c86fa785270b736"
+      "UI-MCK-6": "6c86fa785270b736",
+      "UI-STP-5": "82fdd4db15dda1b7",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/ui-format-prettier.test.sh": {
       "UI-FMT-1": "3b608e9f9f7c47d2",
@@ -19031,10 +19061,11 @@
       "UI-STP-1": "18eeed9ed96a07c3",
       "UI-STP-2": "24f5d9bf09ae0e08",
       "UI-STP-4": "c478fd0fbe6e1edf",
-      "UI-STP-5": "6d3b19a26daff072",
+      "UI-STP-5": "82fdd4db15dda1b7",
       "UI-STP-8": "489fbb7b51784cb8",
       "UI-STR-16": "1a9e12dab01a6bd4",
-      "UI-STR-17": "339f48a6988ed3f8"
+      "UI-STR-17": "339f48a6988ed3f8",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/ui-linkage-map.test.sh": {
       "UI-LNK-10": "d845481a4c61a4ee",
@@ -19050,7 +19081,9 @@
       "UI-LNK-21": "6bf732ffdea62e18",
       "UI-LNK-22": "423dc30a94dad545",
       "UI-LNK-32": "38d6826e876c8116",
-      "UI-LNK-9": "0587126a78d58210"
+      "UI-LNK-9": "0587126a78d58210",
+      "UI-STP-5": "82fdd4db15dda1b7",
+      "UI-STR-18": "01c1770e89cc1722"
     },
     "tests/ui-locale.test.sh": {
       "UI-LOC-1": "2bac23905fe93d23"

@@ -1047,6 +1047,15 @@ case "$(cat "$WORK_DIR/stderr")" in *"design/palette"*"Migrating from the old la
 est "$R" m --json
 assert_eq "UI-EST-2 the same with --json: exit 2" "2" "$RC"
 
+# a layout block with an empty builtFrom is a palette entity like any other (UI-STP-5, UI-STR-18)
+R="$(new_root f-layout-block)"
+block_spec "$R" DS-STACK 2 "[]"
+put "$R" m/index.html '<div data-ds="DS-STACK@2">x</div>'
+est "$R" m
+assert_eq "UI-STP-5 UI-STR-18 a block with an empty builtFrom is reused, no crash and no finding" "ui-estimate: 1 reused, 0 extended, 0 new, 0 untagged, 1 screens
+REUSED block DS-STACK@2 x1
+SCREEN index.html: DS-STACK" "$OUT"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2
   exit 1

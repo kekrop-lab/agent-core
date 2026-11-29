@@ -48,7 +48,7 @@ An entity with an `unreadable` entry (UI-SCK-15) is not judged, since its templa
 - **kind:** req
 - **depends:** UI-SCK-8, UI-ENT-2, UI-STP-1, UI-STR-11
 
-The module walks the tree below the root, skipping `node_modules`, for the folders whose path matches one of the five shapes of UI-ENT-2, found by the path alone. Such a folder is reported when it has code and no passport `design/<name>.json` (UI-STP-1); message `has code and no design/<name>.json`.
+The module walks the tree below the root, skipping `node_modules`, for the folders whose path matches one of the five shapes of UI-ENT-2, found by the path alone; a `_support` folder directly in a group or a domain folder, and everything below it, matches no shape (UI-ENT-2). Such a folder is reported when it has code and no passport `design/<name>.json` (UI-STP-1); message `has code and no design/<name>.json`.
 Code is a file at any depth in the folder, outside `design/`, with the extension `.ts`, `.tsx`, `.js`, `.jsx` or `.html`, that is not `*.spec.*`, `*.test.*`, `*.stories.*` or `*.d.ts`. A folder with no code is not reported, and neither is a folder at a path of no shape.
 This is the merge gate of UI-STR-11 and runs on every run, `--release` or not.
 

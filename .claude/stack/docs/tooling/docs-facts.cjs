@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test
@@ -846,13 +846,14 @@ function loadBaseline(root, cfg) {
   return { path: rel, entries: r.entries, exists: true };
 }
 
-// With stack/ui selected, the design and palette directories hold the files of a design Task, which a fact never
-// lists as assets (stack/ui/design.md#routing): the doc-first gate treats an asset as a fact file, so a Designer's own
-// commit would be refused. Mirrors the Designer write-boundary hook's reading of its two configs, so a config
-// that hook refuses is refused here too. Returns {dirs} (lower-cased, '/'-separated), {error} or null (rule off).
+// With stack/ui selected, the design directory and the `design/` subfolder of every entity hold the files of a design
+// Task, which a fact never lists as assets (stack/ui/design.md#routing): the doc-first gate treats an asset as a fact
+// file, so a Designer's own commit would be refused. Mirrors the Designer write-boundary hook's reading of its config
+// (.claude/ui-design.json), so a config that hook refuses is refused here too; the entity subfolders are recognised
+// by the path alone, by the five shapes of UI-ENT-2, which this module states itself because a docs layer never
+// imports the tooling of stack/ui. Returns {dirs} (lower-cased, '/'-separated), {error} or null (rule off).
 const UI_LAYER = 'stack/ui';
 const UI_DESIGN_CONFIG = '.claude/ui-design.json';
-const UI_LINKAGE_CONFIG = '.claude/ui-linkage.json';
 const UI_DESIGN_KEYS = ['styleLayer', 'designDir'];
 function uiRel(file, key, value) {
   if (typeof value !== 'string' || value.trim() === '') throw new Error(`${file}: "${key}" must be a non-empty string path`);
@@ -888,13 +889,28 @@ function uiDesignDirs(root) {
       design.styleLayer.forEach((p) => uiRel(UI_DESIGN_CONFIG, 'styleLayer', p));
     }
     const designDir = design.designDir === undefined ? 'design' : uiRel(UI_DESIGN_CONFIG, 'designDir', design.designDir);
-    const linkage = uiReadJson(root, UI_LINKAGE_CONFIG);
-    const palette = linkage.palette === undefined ? 'design/palette' : uiRel(UI_LINKAGE_CONFIG, 'palette', linkage.palette);
-    const screens = linkage.screenStyles === undefined ? 'design/style/screens' : uiRel(UI_LINKAGE_CONFIG, 'screenStyles', linkage.screenStyles);
-    return { dirs: [designDir, palette, screens].map((d) => d.toLowerCase()) };
+    return { dirs: [designDir.toLowerCase()] };
   } catch (e) {
     return { error: e.message };
   }
+}
+
+// The five shapes of UI-ENT-2 on the segments of a lower-cased path: src/ui/base/<group>/<name>,
+// src/ui/blocks/<domain>/<name>, src/features/<feature>/blocks/<name>, src/features/<feature>/screens/<name>
+// and src/app/layouts/<name>.
+function uiEntityShape(s) {
+  if (s[0] !== 'src') return false;
+  if (s.length === 5 && s[1] === 'ui') return s[2] === 'base' || s[2] === 'blocks';
+  if (s.length === 5 && s[1] === 'features') return s[3] === 'blocks' || s[3] === 'screens';
+  return s.length === 4 && s[1] === 'app' && s[2] === 'layouts';
+}
+// True when the lower-cased repo path equals the `design/` subfolder of an entity folder or lies below it.
+function uiInEntityDesign(low) {
+  const segs = low.split('/');
+  for (let i = 1; i < segs.length; i++) {
+    if (segs[i] === 'design' && uiEntityShape(segs.slice(0, i))) return true;
+  }
+  return false;
 }
 
 function buildModel(root, cfg) {
@@ -1032,8 +1048,8 @@ function buildModel(root, cfg) {
       assetPaths.add(a.ref);
       if (uiDirs && uiDirs.dirs) {
         const low = a.ref.toLowerCase();
-        if (uiDirs.dirs.some((d) => low === d || low.startsWith(d + '/'))) {
-          addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} lies in the design or palette directory of stack/ui, whose files a fact never lists as assets; fix: remove ${a.ref} from the assets of ${fact.id}`, 'design-asset');
+        if (uiDirs.dirs.some((d) => low === d || low.startsWith(d + '/')) || uiInEntityDesign(low)) {
+          addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} lies in the design directory or in the design subfolder of an entity of stack/ui, whose files a fact never lists as assets; fix: remove ${a.ref} from the assets of ${fact.id}`, 'design-asset');
         }
       }
       const where = (msg) => addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} ${msg}`, 'asset');

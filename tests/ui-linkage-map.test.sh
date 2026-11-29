@@ -598,6 +598,13 @@ runmap "$R" "$WORK_DIR/out-d.json"
 assert_eq "UI-LNK-10 UI-LNK-9 malformed spec: exit" "1" "$RC"
 assert_eq "UI-LNK-10 UI-LNK-9 malformed spec: only the MALFORMED lines, no JSON" "MALFORMED $(epass DS-BAD): missing required key \"id\"" "$(cat "$WORK_DIR/out-d.json")"
 
+# ---- E: a layout block with an empty builtFrom (UI-STP-5, UI-STR-18) --------------------
+R="$(new_root e-layout-block)"
+block_spec "$R" DS-STACK 1 "[]"
+runmap "$R" "$WORK_DIR/out-e.json"
+assert_eq "UI-STP-5 UI-STR-18 map exit on a tree with a block whose builtFrom is empty" "0" "$RC"
+assert_eq "UI-STP-5 UI-STR-18 the block is an element of the map" '["DS-STACK"]' "$(node -e 'process.stdout.write(JSON.stringify(Object.keys(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).elements)))' "$WORK_DIR/out-e.json")"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   echo "$FAIL_COUNT case(s) failed:$FAILURES" >&2
   exit 1

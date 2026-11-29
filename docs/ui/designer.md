@@ -37,7 +37,7 @@ The `design/` subfolder of every entity folder is allowed too (UI-STR-8), so the
 - **kind:** req
 - **depends:** UI-DSG-5, UI-DSG-35, UI-STR-8, UI-STR-11, UI-ENT-2
 
-For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory) or inside the `design/` subfolder of an entity folder (UI-STR-8). An entity folder is recognised by the path alone, by the shapes of UI-ENT-2, and needs no passport yet, so the first file of a new entity (UI-STR-11) is writable. A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
+For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory) or inside the `design/` subfolder of an entity folder (UI-STR-8). An entity folder is recognised by the path alone, by the shapes of UI-ENT-2 (a `_support` folder of a group or a domain, and everything below it, is no entity folder), and needs no passport yet, so the first file of a new entity (UI-STR-11) is writable. A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
 The project root is the one defined by UI-DSG-35.
 A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
 

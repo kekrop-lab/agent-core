@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-create.cjs — `work_item_create` (#252). Nothing gets
  * created half-formed: every required field is required at the INPUT layer

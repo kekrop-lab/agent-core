@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core -->
 # Field Notes — GitLab, Git & Claude Code Mechanics
 
 Portable, cross-stack mechanics for this GitLab + git + Claude Code toolchain — not project facts.
@@ -169,8 +169,8 @@ human at a terminal, an escape-hatch shell script, and the orchestrating session
 * **No manual `git worktree add` fallback is offered for a harness that does not support
   `isolation: "worktree"` — measured, not a preference.** An unnamed manual path left every session
   that reached it free to invent its own directory: four different naming schemes turned up under one
-  `C:\dev` tree (`agent-core-worktrees`, `agent-core-wt`, `dnd-helper-back-wt`,
-  `dnd-helper-back.worktrees`) against the single uniform, harness-managed `.claude/worktrees/<name>/`
+  `C:\dev` tree (`agent-core-worktrees`, `agent-core-wt`, `<project>-wt`,
+  `<project>.worktrees`) against the single uniform, harness-managed `.claude/worktrees/<name>/`
   default. A hand-created worktree also falls outside the harness's own automatic sweep, which clears
   only the worktrees it created itself — so the manual path silently disabled cleanup on top of
   scattering directories. A harness genuinely lacking the parameter is therefore an escalation to the

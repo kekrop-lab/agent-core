@@ -1005,6 +1005,11 @@ const SPEC_BAD_VERSION = spec('DS-BAD', 1).replace('"version": 1', '"version": "
 const FIXTURES = {
   basic: uiRepo(),
   clean: cleanUiRepo(),
+  // UI-STP-5, UI-STR-18: a layout block has an empty builtFrom and is still an element, so its stale declaration is a debt
+  'layout-block': Object.assign(uiRepo(), {
+    [passportOf('DS-STACK', 'block')]: JSON.stringify(Object.assign(JSON.parse(spec('DS-STACK', 2, 'block')), { builtFrom: [] }), null, 2) + '\n',
+    'src/stack/stack.tsx': '// implements DS-STACK@1\nexport const Stack = 1;\n',
+  }),
   'edge-versions': Object.assign(uiRepo(), {
     [passportOf('DS-BUTTON')]: spec('DS-BUTTON', 12),
     'src/a.tsx': [
@@ -1146,6 +1151,7 @@ async function sharedFixtureCases() {
     const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
     assertEq('E-' + name + '-debt-lines-equal-the-script', got, expected);
     if (name === 'basic') assertEq('E-basic-has-two-debt-lines', expected.length, 2);
+    if (name === 'layout-block') assertTrue('UI-STP-5 UI-STR-18 E-layout-block-is-an-element-with-a-debt', expected.some((l) => l.indexOf('DS-STACK') !== -1), JSON.stringify(expected));
     if (name === 'extends') {
       assertTrue('MCP-WI-40 E-extends-debt-line-of-the-derived-element', expected.some((l) => l.indexOf(passportOf('DS-FIELD') + ': DS-FIELD extends DS-BUTTON@2, current version is 3') !== -1), JSON.stringify(expected));
       assertEq('MCP-WI-40 E-extends-only-the-older-pins-are-debts', expected.filter((l) => l.indexOf(' extends ') !== -1).length, 2);

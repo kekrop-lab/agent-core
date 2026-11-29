@@ -111,6 +111,14 @@ for (const platform of ['angular', 'rn']) {
     const c = project(platform, { form: { passport: { builtFrom: ['DS-ICON'] } } });
     expectRun(P('UI-SCK-12 both lists, each sorted'), c.res, 1,
       out(L(ENT.form.dir, 'built-from', 'builtFrom differs from the template: missing DS-BUTTON, DS-FIELD; extra DS-ICON'), verdict(1)));
+    // UI-STP-5, UI-STR-18: an empty builtFrom is valid exactly when the template uses no base element and no block
+    const lay = project(platform, { field: { tpl: ['container', 'slot'], passport: { builtFrom: [] } } });
+    expectRun(P('UI-STR-18 a layout block with an empty builtFrom and no use passes'), lay.res, 0, OK);
+    const layRel = project(platform, { field: { tpl: ['container', 'slot'], passport: { builtFrom: [] } } }, '--release');
+    expectRun(P('UI-STR-18 a layout block passes the release checkpoint too'), layRel.res, 0, OK);
+    const emp = project(platform, { field: { passport: { builtFrom: [] } } });
+    expectRun(P('UI-STP-5 an empty builtFrom on a block whose template uses DS-BUTTON is a built-from mismatch'), emp.res, 1,
+      out(L(ENT.field.dir, 'built-from', 'builtFrom differs from the template: missing DS-BUTTON'), verdict(1)));
     const d = project(platform, { home: { passport: { builtFrom: ['DS-LOGIN-FORM', 'DS-FIELD'] } } });
     expectRun(P('UI-SCK-12 a screen whose passport lists a block its template does not use'), d.res, 1,
       out(L(ENT.home.dir, 'built-from', 'builtFrom differs from the template: extra DS-FIELD'), verdict(1)));
@@ -154,6 +162,19 @@ for (const platform of ['angular', 'rn']) {
     put(root, 'src/features/core/other/x/x.ts', 'export {};\n');
     put(root, 'node_modules/pkg/src/ui/base/controls/dep/dep.ts', 'export {};\n');
     expectRun(P('UI-SCK-13 a folder with no code, a path of no shape and node_modules are not reported'), exec(root), 0, OK);
+    // UI-ENT-2: the _support helper folder of a group or a domain is no entity folder, so its code is not reported
+    const sup = tmp(`sck13-support-${platform}`);
+    fx.build(sup, platform);
+    put(sup, 'src/ui/base/controls/_support/helper/helper.ts', 'export {};\n');
+    put(sup, 'src/ui/blocks/forms/_support/helper/helper.ts', 'export {};\n');
+    put(sup, 'src/ui/blocks/forms/_support/x.ts', 'export {};\n');
+    expectRun(P('UI-SCK-13 UI-ENT-2 the _support folder of a group and of a domain is not reported'), exec(sup), 0, OK);
+    // a _support that is a block of a feature for another reason is an entity folder and is reported
+    const sup2 = tmp(`sck13-support-feature-${platform}`);
+    fx.build(sup2, platform);
+    put(sup2, 'src/features/core/blocks/_support/_support.ts', 'export {};\n');
+    expectRun(P('UI-SCK-13 UI-ENT-2 a _support folder that is a block of a feature keeps its shape and is reported'), exec(sup2), 1,
+      out(L('src/features/core/blocks/_support', 'design-first', 'has code and no design/_support.json'), verdict(1)));
     // code at any depth, of each kind
     for (const [file, label] of [['inner/deep/x.ts', 'ts'], ['x.tsx', 'tsx'], ['x.js', 'js'], ['x.jsx', 'jsx'], ['x.html', 'html']]) {
       const deep = tmp(`sck13-deep-${platform}`);

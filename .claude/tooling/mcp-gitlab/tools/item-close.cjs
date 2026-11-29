@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
 /*
  * tools/item-close.cjs — `item_close` (#270). This exists nowhere until
  * now: #253 explicitly deferred close/reopen out of its own scope, #252

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (#376, widened from `git commit` alone to every commit-creating git verb by
@@ -25,7 +25,7 @@
  * (incl. `--continue`), `pull` (merge or rebase mode), `cherry-pick`,
  * `revert`, `rebase` (incl. `pull --rebase`) and `am`, each incl.
  * `--continue`. Consumer evidence: a dispatched Coder ran `git merge
- * origin/master` without the env and the merge commit (dnd-helper-back
+ * origin/master` without the env and the merge commit (in a consumer project,
  * 6af5185) landed under the machine's human identity, because this hook only
  * looked at `git commit`. Everything below ("WHAT IS CHECKED", the WIDENING
  * leg, the recursion/export handling) applies to every verb in the set

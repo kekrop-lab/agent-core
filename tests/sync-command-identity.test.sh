@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 # Oracle for the commit identity of the local /sync-instructions command
-# (Task #1164): step 2 resolves ONE identity - the inline GIT_AUTHOR_NAME /
-# GIT_AUTHOR_EMAIL pair when both are set and non-empty, else `git config
-# user.name/user.email` - and refuses a half pair, no identity at all, and an
-# exported committer pair that differs from the resolved author.
+# (Tasks #1164, #1186): step 2 resolves ONE identity - the inline
+# GIT_AUTHOR_NAME / GIT_AUTHOR_EMAIL pair when both are set and non-empty, else
+# the identity section 7 of .claude/project_params.md declares (DevOps row in
+# per-role mode, the single row in solo mode, read through identity-table.cjs),
+# else `git config user.name/user.email` - and refuses a half pair, no identity
+# at all, and an exported committer pair that differs from the resolved author.
 #
 # Extracts the REAL step-2 block out of tooling/commands/sync-instructions.md
 # (from its "# --- 2. Commit identity" marker through the line that exports the
@@ -16,7 +18,8 @@
 # awk. CI job: tests-core (.gitlab-ci.yml).
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
-#   VEN-SYNC-18 (the command takes the sync commit identity from the inline GIT_AUTHOR pair, else git config)
+#   VEN-SYNC-18 (the command takes the sync commit identity from the inline GIT_AUTHOR pair, else project_params section 7, else git config)
+#   VEN-SYNC-19 (the command refuses a half inline pair and a mismatching committer pair, and never writes git config)
 # Usage: bash tests/sync-command-identity.test.sh
 # Optional: COMMAND_MD=<path to a sync-instructions.md> to run another copy.
 # Exit: 0 and one OK line; otherwise a FAIL block per failed case, non-zero.
@@ -57,6 +60,63 @@ HOME_DIR="$WORK_DIR/home"
 REPO="$WORK_DIR/repo"
 mkdir -p "$HOME_DIR" "$REPO"
 git init -q "$REPO"
+# The block reads section 7 through the vendored reader at this path, as in a
+# consumer; the source copy of the reader (and its one dependency) is installed.
+mkdir -p "$REPO/.claude/tooling/hooks"
+cp "$REPO_ROOT/tooling/hooks/identity-table.cjs" "$REPO_ROOT/tooling/hooks/native-path.cjs" "$REPO/.claude/tooling/hooks/"
+PARAMS_FILE="$REPO/.claude/project_params.md"
+
+# set_params <per-role|per-role-no-devops|solo|unfilled|none>: writes the scratch section 7.
+set_params() {
+  rm -f "$PARAMS_FILE"
+  case "$1" in
+    none) ;;
+    per-role) cat > "$PARAMS_FILE" <<'P'
+## 7. Agent identities
+
+**Mode:** per-role.
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| Coder | `coder-x` | `coder-x@p.invalid` | `.claude/secrets/gitlab/coder.pat` |
+| DevOps | `devops-x` | `devops-x@p.invalid` | `.claude/secrets/gitlab/devops.pat` |
+| Reviewer | `reviewer-x` | `reviewer-x@p.invalid` | `.claude/secrets/gitlab/reviewer.pat` |
+
+## 8. Next
+P
+      ;;
+    solo) cat > "$PARAMS_FILE" <<'P'
+## 7. Agent identities
+
+**Mode:** solo.
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| Solo | `solo-x` | `solo-x@p.invalid` | `.claude/secrets/gitlab/agent.pat` |
+P
+      ;;
+    per-role-no-devops) cat > "$PARAMS_FILE" <<'P'
+## 7. Agent identities
+
+**Mode:** per-role.
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| Coder | `coder-x` | `coder-x@p.invalid` | `.claude/secrets/gitlab/coder.pat` |
+| DevOps | `<devops-user>` | `<devops-email>` | `.claude/secrets/gitlab/devops.pat` |
+P
+      ;;
+    unfilled) cat > "$PARAMS_FILE" <<'P'
+## 7. Agent identities
+
+| Role | GitLab username | Commit email | PAT file |
+|---|---|---|---|
+| DevOps | `<devops-user>` | `<devops-email>` | `.claude/secrets/gitlab/devops.pat` |
+P
+      ;;
+  esac
+}
+set_params none
 
 # run_case <config-name|-> <config-email|-> [VAR=value ...]
 # Runs the block as the command does (set -euo pipefail), prints the resolved
@@ -90,7 +150,8 @@ assert_eq "config-only identity" "Cfg A|a@cfg.invalid" "$OUT"
 run_case - -
 assert_eq "neither rc" 1 "$RC"
 assert_contains "neither names inline" "1. the inline GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL" "$ERR"
-assert_contains "neither names git config" "2. git config user.name / user.email" "$ERR"
+assert_contains "neither names section 7" "2. the identity section 7 of .claude/project_params.md" "$ERR"
+assert_contains "neither names git config" "3. git config user.name / user.email" "$ERR"
 
 # 3b. git config with only a name (no e-mail) is not an identity
 run_case "Cfg A" -
@@ -134,9 +195,65 @@ run_case "Cfg A" "a@cfg.invalid" GIT_AUTHOR_NAME= GIT_AUTHOR_EMAIL=
 assert_eq "empty-pair rc" 0 "$RC"
 assert_eq "empty-pair identity" "Cfg A|a@cfg.invalid" "$OUT"
 
+# 8. section 7, per-role: the DevOps row wins over git config and other rows
+set_params per-role
+run_case "Cfg A" "a@cfg.invalid"
+assert_eq "per-role rc" 0 "$RC"
+assert_eq "per-role identity" "devops-x|devops-x@p.invalid" "$OUT"
+assert_eq "never writes git config" "Cfg A|a@cfg.invalid" "$(git -C "$REPO" config user.name)|$(git -C "$REPO" config user.email)"
+
+# 8b. the inline pair still wins over section 7
+run_case "Cfg A" "a@cfg.invalid" GIT_AUTHOR_NAME="Role B" GIT_AUTHOR_EMAIL="b@role.invalid"
+assert_eq "inline-over-section7 rc" 0 "$RC"
+assert_eq "inline-over-section7 identity" "Role B|b@role.invalid" "$OUT"
+
+# 8c. a half inline pair is refused, never completed from section 7
+run_case - - GIT_AUTHOR_NAME="Role B"
+assert_eq "half-over-section7 rc" 1 "$RC"
+assert_contains "half-over-section7 names missing" "GIT_AUTHOR_EMAIL is missing" "$ERR"
+
+# 8d. a committer differing from the section-7 author is refused
+run_case - - GIT_COMMITTER_NAME="Other C" GIT_COMMITTER_EMAIL="c@other.invalid"
+assert_eq "committer-vs-section7 rc" 1 "$RC"
+assert_contains "committer-vs-section7 names author" "devops-x <devops-x@p.invalid>" "$ERR"
+
+# 9. section 7, solo: its one row, with no git config at all
+set_params solo
+run_case - -
+assert_eq "solo rc" 0 "$RC"
+assert_eq "solo identity" "solo-x|solo-x@p.invalid" "$OUT"
+
+# 10. section 7 present but unfilled: falls back to git config
+set_params unfilled
+run_case "Cfg A" "a@cfg.invalid"
+assert_eq "unfilled rc" 0 "$RC"
+assert_eq "unfilled falls back to git config" "Cfg A|a@cfg.invalid" "$OUT"
+
+# 10b. unfilled section 7 and no git config: refusal naming all three sources
+run_case - -
+assert_eq "unfilled-no-config rc" 1 "$RC"
+assert_contains "unfilled-no-config names inline" "1. the inline GIT_AUTHOR_NAME" "$ERR"
+assert_contains "unfilled-no-config names section 7" "2. the identity section 7" "$ERR"
+assert_contains "unfilled-no-config names git config" "3. git config" "$ERR"
+
+# 10c. per-role with an unfilled DevOps row and one other filled row: the
+#      single-row rule is solo-only, so git config wins, never the other role
+set_params per-role-no-devops
+run_case "Cfg A" "a@cfg.invalid"
+assert_eq "per-role-no-devops rc" 0 "$RC"
+assert_eq "per-role-no-devops falls back to git config" "Cfg A|a@cfg.invalid" "$OUT"
+run_case - -
+assert_eq "per-role-no-devops-no-config rc" 1 "$RC"
+
+# 11. no project_params.md at all: falls back to git config
+set_params none
+run_case "Cfg A" "a@cfg.invalid"
+assert_eq "no-params rc" 0 "$RC"
+assert_eq "no-params identity" "Cfg A|a@cfg.invalid" "$OUT"
+
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '%s\n' "$FAILURES" >&2
   echo "$FAIL_COUNT assertion(s) failed" >&2
   exit 1
 fi
-echo "OK: sync-instructions command resolves its commit identity per VEN-SYNC-18"
+echo "OK: sync-instructions command resolves its commit identity per VEN-SYNC-18 and VEN-SYNC-19"

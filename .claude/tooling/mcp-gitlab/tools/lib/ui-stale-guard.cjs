@@ -1,24 +1,30 @@
-// VENDORED from agent-core@v2.39.4 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-stale-guard.cjs — the checks over the UI-elements field of a Task that read the `stack/ui` layer at the
- * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35). Async and read-only;
- * required by the tools (work_item_create, work_item_update, item_close) only, never by policy.cjs. The format itself
- * is ui-elements-field.cjs.
+ * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35, MCP-WI-41). Async and
+ * read-only; required by the tools (work_item_create, work_item_update, item_close) only, never by policy.cjs. The
+ * format itself is ui-elements-field.cjs.
  *
  * `stack/ui` is SELECTED when the `# layers:` line of `.claude/instructions.yml` at the default branch lists it
  * (VEN-ROLE-14); a missing file means not selected, and then nothing here reads a palette or a component file
  * (MCP-WI-34). ANY read or parse failure other than a 404 fails CLOSED — "could not tell" is never "not selected" and
  * never "no debt".
  *
+ * THE ENTITIES. The palette is the base elements and the blocks that the entity discovery of
+ * `stack/ui/tooling/ui-entities.cjs` finds (UI-ENT-1): a folder with a `design/<name>.json` passport of that folder.
+ * That module reads a working tree and `stack/ui` is not part of the layers this server is vendored with, so it cannot
+ * be loaded here: this module finds the same passports in ONE recursive listing of the default branch's tree and reads
+ * them over the GitLab API. A default branch whose tree holds a directory of the old layout (UI-ENT-6) is refused,
+ * naming the directory and the migration section (MCP-WI-41), never read as a palette with no element.
+ *
  * THE DEBT LINES (MCP-WI-31, MCP-WI-35). A `DEBT` line is what `stack/ui/tooling/ui-linkage.cjs check` prints for a
- * component that declares an older version of a palette element (UI-LNK-27). That script reads a working tree and
- * `stack/ui` is not part of the layers this server is vendored with, so it cannot be loaded here: this module re-derives
- * the lines from the default branch over the GitLab API — the palette specs (validated as the script validates them,
- * a malformed spec is no element), the component sources under the configured directories, the
+ * component that declares an older version of a palette element (UI-LNK-27). This module re-derives the lines from the
+ * default branch over the GitLab API — the base and block passports (validated as the script validates them, a
+ * malformed passport is no element), the component sources under the configured directories, the
  * `implements DS-<NAME>@<version>` declarations on comment lines. For everything else the reading equals the
  * check's; MCP-WI-35 names the three points where it does not: (1) a symlink (tree mode 120000) is skipped in the
  * component scan, as the script's directory walk skips it, and a symlink POINTER that leaves the repository is not
- * detected over the API (the script calls such a spec malformed, here it is an element); (2) a
+ * detected over the API (the script calls such a passport malformed, here it is an element); (2) a
  * `.claude/ui-linkage.json` that cannot be parsed or validated fails closed, where the script exits 2; (3) the tsconfig
  * and the import graph are not read, because neither decides a DEBT line. tests/mcp-gitlab-ui-stale-close.test.sh runs
  * this reader and the script over the same fixture trees and compares the lines wherever the two are meant to agree.
@@ -77,7 +83,7 @@ function normalizeRel(value) {
 
 /** The linkage config (all keys optional); throws on an unreadable or invalid one, as the script's usage error. */
 function parseConfig(text) {
-  const cfg = { palette: 'design/palette', components: ['src'] };
+  const cfg = { components: ['src'] };
   if (text === null) return cfg;
   let raw;
   try {
@@ -87,11 +93,7 @@ function parseConfig(text) {
   }
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`${CONFIG_REL} must be a JSON object`);
   for (const key of Object.keys(raw)) {
-    if (key === 'palette') {
-      const r = normalizeRel(raw.palette);
-      if (r.error) throw new Error(`${CONFIG_REL} key "palette" ${r.error}`);
-      cfg.palette = r.path;
-    } else if (key === 'components') {
+    if (key === 'components') {
       if (!Array.isArray(raw.components)) throw new Error(`${CONFIG_REL} key "components" must be an array of directory paths`);
       cfg.components = raw.components.map((d) => {
         const r = normalizeRel(d);
@@ -103,10 +105,9 @@ function parseConfig(text) {
     } else if (key === 'tsconfig') {
       const r = normalizeRel(raw.tsconfig);
       if (r.error) throw new Error(`${CONFIG_REL} key "tsconfig" ${r.error}`);
-    } else if (key === 'screenStyles') {
-      // Validated as the script validates it; the guard reads no screen stylesheet.
-      const r = normalizeRel(raw.screenStyles);
-      if (r.error || r.path === '.') throw new Error(`${CONFIG_REL} key "screenStyles" ${r.error || 'must be a directory below the repository root'}`);
+    } else if (key === 'palette' || key === 'screenStyles') {
+      // The keys of the old layout, refused as the script refuses them; no directory is configured any more.
+      throw new Error(`${CONFIG_REL} key "${key}" belongs to the old layout and is not read any more (${MIGRATION})`);
     } else {
       throw new Error(`${CONFIG_REL} has an unknown key "${key}"`);
     }
@@ -146,16 +147,30 @@ function topLevelRawToken(text, key) {
 
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 
-/** Validates one parsed spec like the script's validateSpec; `exists(rel)` is the async file-presence probe. Returns `{element}` or `{reason}`. */
-async function validateSpec(exists, baseName, text, relPath) {
+/** The level and the group-less shape of an entity folder path (UI-ENT-2): base, block, screen, layout or null. */
+function levelOfPath(rel) {
+  const s = rel.split('/');
+  if (s.length === 5 && s[0] === 'src' && s[1] === 'ui' && s[2] === 'base') return 'base';
+  if (s.length === 5 && s[0] === 'src' && s[1] === 'ui' && s[2] === 'blocks') return 'block';
+  if (s.length === 5 && s[0] === 'src' && s[1] === 'features' && s[3] === 'blocks') return 'block';
+  if (s.length === 5 && s[0] === 'src' && s[1] === 'features' && s[3] === 'screens') return 'screen';
+  if (s.length === 4 && s[0] === 'src' && s[1] === 'app' && s[2] === 'layouts') return 'layout';
+  return null;
+}
+
+/**
+ * Validates one base or block passport like the script's parsePassport; `pathLevel` is `base` or `block`, the level the
+ * path of the entity folder gives, and `exists(rel)` is the async file-presence probe. Returns `{element}` or `{reason}`.
+ */
+async function validatePassport(exists, pathLevel, text, relPath) {
   let spec;
   try { spec = JSON.parse(text); } catch (e) { return { reason: `not valid JSON: ${e.message}` }; }
-  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { reason: 'the spec must be a JSON object' };
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) return { reason: 'the passport must be a JSON object' };
+  if (spec.level !== pathLevel) return { reason: `"level" ${JSON.stringify(spec.level)} differs from the level of the path` };
   for (const k of ['id', 'version', 'sizes', 'variants', 'states', 'events', 'textSlots', 'styles']) {
     if (!(k in spec)) return { reason: `missing required key "${k}"` };
   }
   if (typeof spec.id !== 'string' || !ID_RE.test(spec.id)) return { reason: 'bad "id"' };
-  if (spec.id !== baseName) return { reason: `"id" ${spec.id} must equal the file base name ${baseName}` };
   const token = topLevelRawToken(text, 'version');
   if (!Number.isSafeInteger(spec.version) || spec.version < 1 || !/^[0-9]+$/.test(token || '')) return { reason: 'bad "version"' };
 
@@ -182,6 +197,15 @@ async function validateSpec(exists, baseName, text, relPath) {
     const err = nameList(key);
     if (err) return { reason: err };
   }
+  if (pathLevel === 'block') {
+    const v = spec.builtFrom;
+    if (!Array.isArray(v) || v.length === 0) return { reason: '"builtFrom" must be a non-empty array' };
+    const seen = new Set();
+    for (const id of v) {
+      if (typeof id !== 'string' || !ID_RE.test(id) || seen.has(id) || id === spec.id) return { reason: `"builtFrom" entry ${JSON.stringify(id)} is not a unique ID of another entity` };
+      seen.add(id);
+    }
+  }
 
   const pointer = async (value) => {
     const r = normalizeRel(value);
@@ -202,7 +226,7 @@ async function validateSpec(exists, baseName, text, relPath) {
       for (const f of required) {
         if (f === 'sample') {
           if (typeof o.sample !== 'string') return `"${key}" entry "${o.name}" needs a "sample" pointer`;
-          const p = await pointer(o.sample); // eslint-disable-line no-await-in-loop -- few pointers per spec
+          const p = await pointer(o.sample); // eslint-disable-line no-await-in-loop -- few pointers per passport
           if (p.reason) return `"${key}" entry "${o.name}": ${p.reason}`;
         } else if (!isNonEmptyString(o[f])) {
           return `"${key}" entry "${o.name}" needs a non-empty string "${f}"`;
@@ -222,10 +246,10 @@ async function validateSpec(exists, baseName, text, relPath) {
   if (err) return { reason: err };
   if (!Array.isArray(spec.styles) || spec.styles.length === 0) return { reason: '"styles" must be a non-empty array of pointers' };
   for (const s of spec.styles) {
-    const p = await pointer(s); // eslint-disable-line no-await-in-loop -- few pointers per spec
+    const p = await pointer(s); // eslint-disable-line no-await-in-loop -- few pointers per passport
     if (p.reason) return { reason: `"styles" ${p.reason}` };
   }
-  return { element: { id: spec.id, version: spec.version, path: relPath, extends: ext } };
+  return { element: { id: spec.id, level: pathLevel, version: spec.version, path: relPath, extends: ext } };
 }
 
 /** `implements DS-<NAME>@<version>` declarations of one source text: only comment lines count. */
@@ -292,39 +316,94 @@ async function readConfig(client, projectId, ref) {
   return parseConfig(raw.absent ? null : raw.text);
 }
 
+/** The migration pointer every old-layout refusal carries (UI-STR-17). */
+const MIGRATION = 'the section "Migrating from the old layout" of stack/ui/README.md';
+
+/** A default branch that holds a directory of the old layout (MCP-WI-41); `dirs` is what was found, sorted. */
+class OldLayoutError extends Error {
+  constructor(dirs) {
+    super(`the tree holds ${dirs.join(', ')}, a directory of the old UI layout; it is never read as a palette with no element. Migrate as described in ${MIGRATION}`);
+    this.dirs = dirs;
+  }
+}
+
+/** The directories of UI-ENT-6 in one recursive listing: directories only, whatever they hold. */
+function oldLayoutDirs(tree) {
+  const found = [];
+  for (const e of tree) {
+    if (!e || e.type !== 'tree' || typeof e.path !== 'string') continue;
+    if (['design/palette', 'design/samples', 'design/style/screens'].includes(e.path)
+      || /^src\/features\/[^/]+\/(?:pages|components)$/.test(e.path)
+      || (/^src\/ui\/[^/]+$/.test(e.path) && e.path !== 'src/ui/base' && e.path !== 'src/ui/blocks')) found.push(e.path);
+  }
+  return found.sort(cmp);
+}
+
+/**
+ * The entity folders of one recursive listing (UI-ENT-1): `[{dir, level, passport}]` for every folder that holds the
+ * passport `design/<name>.json` of its own name, outside `node_modules`, and not inside the `design/` subfolder of
+ * another entity; `level` is the level of the path (UI-ENT-2), null for no shape. Only a base element or a block is
+ * a palette element, so only those are returned.
+ */
+function paletteFolders(tree) {
+  const passports = new Map(); // folder -> passport path
+  for (const e of tree) {
+    if (!e || e.type !== 'blob' || typeof e.path !== 'string') continue;
+    const m = /^(.+)\/design\/([^/]+)\.json$/.exec(e.path);
+    if (m === null || path.posix.basename(m[1]) !== m[2]) continue;
+    const segs = m[1].split('/');
+    if (segs.includes('node_modules') || segs.includes('.git')) continue;
+    passports.set(m[1], e.path);
+  }
+  const out = [];
+  for (const [dir, passport] of passports) {
+    const segs = dir.split('/');
+    let inside = false;
+    for (let i = 1; i < segs.length && !inside; i += 1) inside = passports.has(segs.slice(0, i).join('/')) && dir.startsWith(`${segs.slice(0, i).join('/')}/design/`);
+    const level = levelOfPath(dir);
+    if (!inside && (level === 'base' || level === 'block')) out.push({ dir, level, passport });
+  }
+  return out.sort((a, b) => cmp(a.dir, b.dir));
+}
+
+/** The whole tree of the default branch, once, with the old layout refused (MCP-WI-41). THROWS on a failed read. */
+async function readTree(client, projectId, ref) {
+  const tree = await listTree(client, projectId, '.', ref, true);
+  const old = oldLayoutDirs(tree);
+  if (old.length > 0) throw new OldLayoutError(old);
+  return tree;
+}
+
 /**
  * The debt lines at `ref` (MCP-WI-31): `[{component, element, declared, current, line}]`, sorted like the script's
- * output. THROWS on any failed read or invalid config.
+ * output. THROWS on any failed read, an invalid config or an old-layout directory (OldLayoutError).
  */
 async function readDebt(client, projectId, ref) {
   const cfg = await readConfig(client, projectId, ref);
+  const tree = await readTree(client, projectId, ref);
 
-  // Palette: the immediate `.json` files of the palette directory; a spec that fails validation is no element.
-  const entries = await listTree(client, projectId, cfg.palette, ref, false);
-  const prefix = cfg.palette === '.' ? '' : `${cfg.palette}/`;
-  const names = entries
-    .filter((e) => e && e.type === 'blob' && typeof e.path === 'string' && e.path.startsWith(prefix)
-      && !e.path.slice(prefix.length).includes('/') && e.path.endsWith('.json'))
-    .map((e) => e.path.slice(prefix.length))
-    .sort(cmp);
+  // Palette: the passports of the base and block folders; a passport that fails validation is no element, and two
+  // passports with one ID are both malformed (UI-PAL-1).
   const presence = new Map();
   const exists = async (rel) => {
     if (!presence.has(rel)) presence.set(rel, gate.readRaw(client, projectId, rel, ref).then((r) => !r.absent));
     return presence.get(rel);
   };
-  const elements = new Map();
-  await mapBatched(names, async (name) => {
-    const raw = await gate.readRaw(client, projectId, prefix + name, ref);
+  const valid = [];
+  await mapBatched(paletteFolders(tree), async (folder) => {
+    const raw = await gate.readRaw(client, projectId, folder.passport, ref);
     if (raw.absent) return;
-    const r = await validateSpec(exists, name.slice(0, -'.json'.length), raw.text.replace(/^﻿/, ''), prefix + name);
-    if (r.element) elements.set(r.element.id, r.element);
+    const r = await validatePassport(exists, folder.level, raw.text.replace(/^﻿/, ''), folder.passport);
+    if (r.element) valid.push(r.element);
   });
+  const perId = new Map();
+  for (const el of valid) perId.set(el.id, (perId.get(el.id) || 0) + 1);
+  const elements = new Map(valid.filter((el) => perId.get(el.id) === 1).map((el) => [el.id, el]));
 
   // Components: source files under the configured directories (no node_modules directory, no spec/test/stories).
   const files = new Set();
   for (const dir of cfg.components) {
-    // eslint-disable-next-line no-await-in-loop -- a handful of configured directories
-    for (const e of await listTree(client, projectId, dir, ref, true)) {
+    for (const e of tree) {
       if (!e || e.type !== 'blob' || typeof e.path !== 'string' || e.mode === '120000') continue;
       const rel = dir === '.' || e.path.startsWith(`${dir}/`) ? (dir === '.' ? e.path : e.path.slice(dir.length + 1)) : null;
       if (rel === null) continue;
@@ -335,10 +414,11 @@ async function readDebt(client, projectId, ref) {
   }
   const lines = new Map();
   // A derived element whose pinned base version is a plain integer below the base's current one is a debt of the
-  // derived element, like an older component declaration; the spec file stands in for the component.
+  // derived element, like an older component declaration; the passport stands in for the component. A base of
+  // another level is a finding of the script, not a debt.
   for (const el of elements.values()) {
     const base = el.extends === null ? undefined : elements.get(el.extends.base);
-    if (!base || String(base.version) === el.extends.pin || !(BigInt(el.extends.pin) < BigInt(base.version))) continue;
+    if (!base || base.level !== el.level || String(base.version) === el.extends.pin || !(BigInt(el.extends.pin) < BigInt(base.version))) continue;
     const line = `DEBT ${el.path}: ${el.id} extends ${el.extends.base}@${el.extends.pin}, current version is ${base.version}`;
     lines.set(line, { component: el.path, element: el.id, declared: el.extends.pin, current: String(base.version), line });
   }
@@ -369,37 +449,57 @@ function groupByElement(debt) {
 
 const describe = (by, ids) => ids.map((id) => `${JSON.stringify(id)} (declared by ${by.get(id).join(', ')})`).join('; ');
 
+/** The refusal of an old-layout default branch (MCP-WI-41), the same text for a write and for a close. */
+function oldLayoutRefusal(what, ref, err) {
+  return uiField.refuse(
+    `${what}: stack/ui is selected and ${ref} holds ${err.dirs.join(', ')}, ${err.dirs.length === 1 ? 'a directory' : 'directories'} of the old UI layout. ` +
+      `That is never read as a palette with no element; migrate as described in ${MIGRATION}`,
+    { oldLayout: err.dirs, ref },
+  );
+}
+
 /**
- * Every write of the UI-elements field (MCP-WI-30): with `stack/ui` selected, an ID with no `<palette>/<ID>.json` at
- * the default branch is refused, naming it. `uiElements` undefined/null = the write leaves the field untouched = not
- * validated, no read made.
+ * The IDs of the base elements and the blocks that the default branch's tree holds (UI-ENT-3): the passport of an
+ * entity folder whose `level` is the level its path gives. Presence only, as a write needs; the full validation is the
+ * debt reader's. THROWS on a failed read or an old-layout directory (OldLayoutError).
+ */
+async function readElementIds(client, projectId, ref) {
+  const tree = await readTree(client, projectId, ref);
+  const ids = new Set();
+  await mapBatched(paletteFolders(tree), async (folder) => {
+    const raw = await gate.readRaw(client, projectId, folder.passport, ref);
+    if (raw.absent) return;
+    let spec;
+    try { spec = JSON.parse(raw.text.replace(/^﻿/, '')); } catch (_) { return; }
+    if (spec !== null && typeof spec === 'object' && spec.level === folder.level && typeof spec.id === 'string') ids.add(spec.id);
+  });
+  return ids;
+}
+
+/**
+ * Every write of the UI-elements field (MCP-WI-30): with `stack/ui` selected, an ID that no base element or block
+ * passport of the default branch carries is refused, naming it. `uiElements` undefined/null = the write leaves the
+ * field untouched = not validated, no read made.
  */
 async function checkWrite(client, projectId, ref, uiElements, what) {
   if (uiElements === undefined || uiElements === null) return { ok: true, rule: RULE, validated: false };
   const shape = uiField.validateUiElementsList(uiElements);
   if (!shape.ok) return shape;
-  let palette;
+  let present;
   try {
     if (!(await isSelected(client, projectId, ref))) return { ok: true, rule: RULE, validated: false, layerSelected: false };
-    palette = (await readConfig(client, projectId, ref)).palette;
+    await readConfig(client, projectId, ref); // an invalid config fails closed, as for the debt reader
+    present = await readElementIds(client, projectId, ref);
   } catch (err) {
+    if (err instanceof OldLayoutError) return oldLayoutRefusal(what, ref, err);
     return failedRead(what, ref, err);
   }
-  const missing = [];
-  try {
-    for (const id of uiElements) {
-      // An ID that is not a well-formed element ID names no file; it is never put into a path.
-      // eslint-disable-next-line no-await-in-loop -- one small file probe per listed ID
-      const present = ID_RE.test(id) && !(await gate.readRaw(client, projectId, `${palette === '.' ? '' : `${palette}/`}${id}.json`, ref)).absent;
-      if (!present) missing.push(id);
-    }
-  } catch (err) {
-    return failedRead(what, ref, err);
-  }
+  // An ID that is not a well-formed element ID names no passport.
+  const missing = uiElements.filter((id) => !(ID_RE.test(id) && present.has(id)));
   if (missing.length > 0) {
     return uiField.refuse(
       `${what}: UI element ID(s) ${missing.map((m) => JSON.stringify(m)).join(', ')} name no palette element at ${ref} ` +
-        `(no ${palette}/<ID>.json there); a UI-elements field names existing palette elements only`,
+        '(no base element or block passport with that ID there); a UI-elements field names existing palette elements only',
       { missing, ref },
     );
   }
@@ -448,6 +548,7 @@ async function checkClose(client, projectId, ref, { iid, labels, uiElements, uiE
     by = groupByElement(await readDebt(client, projectId, ref));
     if (isDesign && by.size > 0) named = await namedByOpenTasks(client, projectId, iid);
   } catch (err) {
+    if (err instanceof OldLayoutError) return oldLayoutRefusal(what, ref, err);
     return failedRead(what, ref, err);
   }
 

@@ -139,6 +139,10 @@ function denies(label, res, ...fragments) {
   denies('UI-DSG-6 UI-ENT-2 the old pages folder of a feature matches no shape', write(r, 'src/features/orders/pages/list/design/a.css'), 'Coder');
   denies('UI-DSG-6 UI-ENT-2 a screen one level too deep matches no shape', write(r, 'src/features/orders/screens/list/sub/design/a.css'), 'Coder');
   denies('UI-DSG-6 UI-ENT-2 a layout one level too deep matches no shape', write(r, 'src/app/layouts/main/sub/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 the _support folder of a group is no entity folder', write(r, 'src/ui/base/inputs/_support/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 the _support folder of a domain is no entity folder', write(r, 'src/ui/blocks/forms/_support/design/a.css'), 'Coder');
+  denies('UI-DSG-6 UI-ENT-2 a folder below the _support folder of a group is no entity folder', write(r, 'src/ui/base/inputs/_support/helper/design/a.css'), 'Coder');
+  allows('UI-DSG-6 UI-ENT-2 a _support folder that is a block of a feature keeps its shape', write(r, 'src/features/orders/blocks/_support/design/a.css'));
   denies('UI-DSG-6 UI-ENT-2 a screen path under src/ui matches no shape', write(r, 'src/ui/screens/list/design/a.css'), 'Coder');
   denies('UI-DSG-6 UI-ENT-2 a path not under src matches no shape', write(r, 'ui/base/inputs/text-field/design/a.css'), 'Coder');
   denies('UI-DSG-6 the design subfolder itself is no file to write', write(r, 'src/ui/base/inputs/text-field/design'), 'Coder');

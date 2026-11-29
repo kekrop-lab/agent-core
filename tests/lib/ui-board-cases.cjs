@@ -280,6 +280,15 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
     fs.writeFileSync(f, JSON.stringify(doc));
   });
   eq('UI-BRD-8 built from follows the template, never the builtFrom of the passport', JSON.stringify([`${P.field} (block)`]), JSON.stringify(listOf(entityPage(drift.out, P.home), 'Built from')));
+  // UI-STP-5, UI-STR-18: a layout block has `builtFrom: []` and its template uses nothing; the board builds and lists none
+  const lay = built('web', [], (root) => {
+    const f = path.join(root, ...`${P.wide}/design/field-wide.json`.split('/'));
+    const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+    doc.builtFrom = [];
+    fs.writeFileSync(f, JSON.stringify(doc));
+  });
+  eq('UI-STP-5 UI-STR-18 the board builds a tree with a block whose builtFrom is empty: exit', 0, lay.r.status);
+  eq('UI-STP-5 UI-STR-18 built from of a layout block is none', JSON.stringify(['none']), JSON.stringify(listOf(entityPage(lay.out, P.wide), 'Built from')));
 }
 
 // UI-BRD-9: the platform follows from the sample
