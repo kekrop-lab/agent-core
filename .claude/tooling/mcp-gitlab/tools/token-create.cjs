@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 /*
  * tools/token-create.cjs — `token_create`. Creates a project or group access
  * or deploy token (a deploy token: name, scopes, optional username, no access

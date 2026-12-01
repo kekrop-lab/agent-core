@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-patch-dispatch.cjs — `report_patch_dispatch`: the second beat
  * of the two-beat scheme (#302 gap 1). Patches ONE

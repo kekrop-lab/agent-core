@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -91,7 +91,7 @@ const { restPaginated } = require('../../gitlab.cjs');
 const policy = require('../../policy.cjs');
 // Pure (no require of its own): the one parser of the Task's Facts field, shared with the admission check.
 const { readMrChangedDiffsDetailed } = require('./mr-support.cjs');
-const { walkRecursiveTreeFiles, diffTreeFiles } = require('./repo-tree.cjs');
+const { walkRecursiveTreeEntries, walkRecursiveTreeFiles, diffTreeFiles } = require('./repo-tree.cjs');
 const { parseFacts } = require('./facts-field.cjs');
 
 const DOCS_FACTS_CONFIG_PATH = '.claude/docs-facts.json';
@@ -601,11 +601,10 @@ function statusesOfText(text) {
 
 /** The .md blobs under the package path at one ref; a missing directory is an empty list. */
 async function listPackageFiles({ client, projectId, reqPath, ref }) {
-  const query = { ref, recursive: 'true' };
-  if (reqPath !== '.') query.path = reqPath;
   let entries;
   try {
-    entries = await restPaginated(client, ctxLib.projectPath(projectId, '/repository/tree'), query);
+    // Keyset walk: the package path may be '.', the whole repository, which the 2000-row offset reader cannot list.
+    entries = await walkRecursiveTreeEntries(client, projectId, ref, reqPath === '.' ? null : reqPath);
   } catch (err) {
     if (err && err.statusCode === 404) return [];
     throw err;

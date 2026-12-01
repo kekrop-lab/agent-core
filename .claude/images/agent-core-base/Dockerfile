@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 # agent-core-base — the image of the jobs `bootstrap.sh` generates and of every layer job that needs no tool
 # beyond Node, bash, git, coreutils and curl (docs/tooling/ci-images.md, TOOL-IMG-2).
 #

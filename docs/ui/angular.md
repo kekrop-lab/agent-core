@@ -48,9 +48,9 @@ The helpers of a group are the non-element code of that group or domain alone (f
 
 ### UI-ANG-8 — Each component, directive and pipe has its own folder, with its test beside it
 - **kind:** req
-- **depends:** UI-ANG-7, UI-WEB-15, UI-STP-10
+- **depends:** UI-ANG-7, UI-WEB-15, UI-WEB-123, UI-STP-10
 
-Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template when it is a separate file. The stylesheet of a base element, a block, a screen or a layout lies in the `design/` subfolder of that folder (UI-STP-10), never beside the code. A palette element (a base element or a block, wherever its folder lies) also has `<name>.stories.ts`, required for a palette element only; a screen, a layout, a directive and a pipe have no story. Tests sit next to the unit.
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template when it is a separate file. The stylesheet of a base element, a block, a screen or a layout lies in the `design/` subfolder of that folder (UI-STP-10), never beside the code. A palette element (a base element or a block, wherever its folder lies) also has `<name>.stories.ts`, required for a palette element only; a directive and a pipe have no story; a screen or a layout needs none, and one that has a story for the UI board marks it by `screen` instead of `ds` (UI-WEB-123). Tests sit next to the unit.
 
 ### UI-ANG-9 — A palette folder holds at most 5 files, and the structure checker reports a folder over the count
 - **kind:** req

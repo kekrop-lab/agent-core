@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 # docs-facts-check — this layer's blocking CI check over the whole governed docs corpus.
 # Runs the vendored checker's `check` command (stack/docs/docs-facts.md, section 7) on every
 # pipeline, merge-request and default branch alike: it fails on a parser violation, a stale or

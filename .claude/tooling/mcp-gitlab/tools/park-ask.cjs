@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 /*
  * tools/park-ask.cjs — `park_ask`: posts the `kekrop-task-park/1` question
  * comment `core/workflow.md`'s "comment channel" section documents (#254).

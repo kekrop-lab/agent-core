@@ -1,8 +1,9 @@
-// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/repo-tree.cjs — the recursive repository-tree walk and the changed-path comparison of two trees
  * (Task #1167), shared by tools/lib/mr-support.cjs's readMrChangedDiffs (an MR over the instance diff limits),
- * tools/lib/doc-first-gate.cjs's per-commit path fallback and scripts/contract-check.cjs's live completeness point, so
+ * tools/lib/doc-first-gate.cjs's per-commit path fallback and requirements-package listing, tools/lib/ui-stale-guard.cjs's
+ * default-branch tree read and scripts/contract-check.cjs's live completeness point, so
  * what is proved live is the code the gates run.
  *
  * Its own file, not part of mr-support.cjs: that file's page walks all delegate to gitlab.cjs's restPaginated (the one
@@ -48,22 +49,21 @@ function nextPageTokenFromLink(linkHeader, where) {
 }
 
 /**
- * Every file entry (blob, or submodule `commit`) of the recursive tree at `sha`, as a Map path -> {id, mode}. Tree
- * (directory) entries are dropped: their ids change whenever anything below them does, so they would only add noise to a
- * changed-path comparison. Uses GitLab's keyset pagination for `GET /repository/tree` (`pagination=keyset`, next page
- * from the `Link: rel="next"` header's `page_token`): the tree API is not subject to the MR diff limits. The walk runs to
- * the end; hitting TREE_MAX_PAGES, a repeated page token or a repeated path (a pagination that restarted or ignored the
- * token) throws rather than returning a list that merely looks complete.
+ * The keyset page loop of `GET /repository/tree?recursive=true` (`pagination=keyset`, next page from the `Link:
+ * rel="next"` header's `page_token`; the tree API is not subject to the MR diff limits). Calls `onRow(row, where)` for
+ * every entry of every page, after the path/type check, and returns at the last page. `subPath` limits the walk to one
+ * directory (null: the whole tree). Hitting TREE_MAX_PAGES or a repeated page token (a pagination that restarted or
+ * ignored the token) throws rather than ending in a list that merely looks complete. A request failure propagates
+ * unchanged, so a caller can tell a 404 (an absent directory) from any other failure.
  */
-async function walkRecursiveTreeFiles(client, projectId, sha) {
-  if (typeof sha !== 'string' || sha === '') throw new Error('walkRecursiveTreeFiles: a non-empty commit sha is required');
+async function walkTreePages(client, projectId, ref, subPath, onRow) {
   const treePath = `/projects/${projectId}/repository/tree`;
-  const where = `GET ${treePath} ref=${sha}`;
-  const files = new Map();
+  const where = `GET ${treePath} ref=${ref}`;
   const seenTokens = new Set();
   let token = null;
   for (let page = 1; page <= TREE_MAX_PAGES; page += 1) {
-    const query = { ref: sha, recursive: 'true', per_page: TREE_PER_PAGE, pagination: 'keyset' };
+    const query = { ref, recursive: 'true', per_page: TREE_PER_PAGE, pagination: 'keyset' };
+    if (subPath !== null) query.path = subPath;
     if (token !== null) query.page_token = token;
     // eslint-disable-next-line no-await-in-loop -- a keyset walk is inherently sequential
     const res = await client.rest({ method: 'GET', path: treePath, query });
@@ -72,17 +72,10 @@ async function walkRecursiveTreeFiles(client, projectId, sha) {
       if (!row || typeof row.path !== 'string' || row.path === '' || typeof row.type !== 'string') {
         throw new Error(`${where} page ${page}: an entry has no path/type: ${JSON.stringify(row)}`);
       }
-      if (row.type === 'tree') continue;
-      if (typeof row.id !== 'string' || row.id === '' || typeof row.mode !== 'string' || row.mode === '') {
-        throw new Error(`${where} page ${page}: entry ${JSON.stringify(row.path)} has no id/mode`);
-      }
-      if (files.has(row.path)) {
-        throw new Error(`${where} page ${page}: path ${JSON.stringify(row.path)} listed twice — the pagination restarted or ignored its token`);
-      }
-      files.set(row.path, { id: row.id, mode: row.mode });
+      onRow(row, `${where} page ${page}`);
     }
     const next = nextPageTokenFromLink(res.headers && res.headers.link, `${where} page ${page}`);
-    if (next === null) return files;
+    if (next === null) return;
     if (seenTokens.has(next)) throw new Error(`${where} page ${page}: page_token ${JSON.stringify(next)} repeated — the walk is looping`);
     seenTokens.add(next);
     token = next;
@@ -91,6 +84,44 @@ async function walkRecursiveTreeFiles(client, projectId, sha) {
     `${where} exhausted its ${TREE_MAX_PAGES}-page safety bound (${TREE_MAX_PAGES * TREE_PER_PAGE} entries) without reaching the end of the tree — ` +
       'refusing to return a partial list',
   );
+}
+
+/**
+ * Every entry (directories included) of the recursive tree at `ref`, optionally under `subPath`, as the rows GitLab
+ * returns, in listing order. A repeated path throws like in walkRecursiveTreeFiles. Where the offset reader of gitlab.cjs
+ * stops at 2000 rows, this reads a repository up to the keyset bound.
+ */
+async function walkRecursiveTreeEntries(client, projectId, ref, subPath = null) {
+  if (typeof ref !== 'string' || ref === '') throw new Error('walkRecursiveTreeEntries: a non-empty ref is required');
+  const rows = [];
+  const seen = new Set();
+  await walkTreePages(client, projectId, ref, subPath, (row, where) => {
+    if (seen.has(row.path)) throw new Error(`${where}: path ${JSON.stringify(row.path)} listed twice — the pagination restarted or ignored its token`);
+    seen.add(row.path);
+    rows.push(row);
+  });
+  return rows;
+}
+
+/**
+ * Every file entry (blob, or submodule `commit`) of the recursive tree at `sha`, as a Map path -> {id, mode}. Tree
+ * (directory) entries are dropped: their ids change whenever anything below them does, so they would only add noise to a
+ * changed-path comparison. The walk runs to the end (see walkTreePages for its failure modes).
+ */
+async function walkRecursiveTreeFiles(client, projectId, sha) {
+  if (typeof sha !== 'string' || sha === '') throw new Error('walkRecursiveTreeFiles: a non-empty commit sha is required');
+  const files = new Map();
+  await walkTreePages(client, projectId, sha, null, (row, where) => {
+    if (row.type === 'tree') return;
+    if (typeof row.id !== 'string' || row.id === '' || typeof row.mode !== 'string' || row.mode === '') {
+      throw new Error(`${where}: entry ${JSON.stringify(row.path)} has no id/mode`);
+    }
+    if (files.has(row.path)) {
+      throw new Error(`${where}: path ${JSON.stringify(row.path)} listed twice — the pagination restarted or ignored its token`);
+    }
+    files.set(row.path, { id: row.id, mode: row.mode });
+  });
+  return files;
 }
 
 /**
@@ -164,6 +195,7 @@ async function readCompareChangedPaths(client, projectId, from, to) {
 }
 
 module.exports = {
+  walkRecursiveTreeEntries,
   walkRecursiveTreeFiles,
   diffTreeFiles,
   readCompareChangedPaths,
