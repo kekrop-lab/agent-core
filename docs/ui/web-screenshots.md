@@ -55,9 +55,9 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>` and `MISSING-SAMPLE <ID> <state>` (UI-WEB-99).
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99) and `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125).
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
 In a run without the flag `--release` two findings are printed as non-failing debt lines (UI-WEB-62).
 
@@ -84,10 +84,31 @@ Any state without a story counts, not only a state added since the declared vers
 
 ### UI-WEB-63 — A `MISSING-STORY` of a component at the current version or at a declaration `DEBT` does not cover, and every `NO-ROOT`, stay failing in every run
 - **kind:** req
-- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-61, UI-RN-20, UI-WA-46, UI-RNA-11
+- **depends:** UI-LNK-27, UI-WEB-30, UI-WEB-61, UI-WEB-125, UI-RN-20, UI-WA-46, UI-RNA-11
 
-A `MISSING-STORY` of a component that declares the current version of the element, or a declaration the `DEBT` condition of UI-LNK-27 does not cover (`STALE`, `NEWER`, a non-integer version), is an ordinary failing `MISSING-STORY` in every run, as is every other finding of UI-WEB-30. `NO-ROOT <file> <ID> <state>` stays failing in every run: a story that exists but renders no tagged element is not catch-up debt.
+A `MISSING-STORY` of a component that declares the current version of the element, or a declaration the `DEBT` condition of UI-LNK-27 does not cover (`STALE`, `NEWER`, a non-integer version), is an ordinary failing `MISSING-STORY` in every run, as is every other finding of UI-WEB-30. `NO-ROOT <file> <ID> <state>` stays failing in every run: a story that exists but renders no tagged element is not catch-up debt. So does `UNDECLARED-STATE` (UI-WEB-125).
 The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the gates, so it covers the screenshot compare of the web leg and of the react-native-web leg (UI-RN-20) and the accessibility scans (UI-WA-46, UI-RNA-11).
+
+### UI-WEB-125 — A story whose `state` names no state declared for its entity is a failing `UNDECLARED-STATE` finding
+- **kind:** req
+- **depends:** UI-ENT-3, UI-PAL-11, UI-WEB-18, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-BRD-29
+
+`compare` prints `UNDECLARED-STATE <file> <entity> <state>` for a story whose `state` is not a state declared for the entity the story names: `<file>` is the story file as in `NO-ROOT`, `<entity>` is the element ID for a story with `ds` (UI-WEB-18) and the entity `path` for a story with `screen` and no `ds` (UI-BRD-29), and `<state>` is the story's `state`.
+The states declared for an element are the resolved states of its current spec (UI-PAL-11), the set `compare` enumerates (UI-WEB-29); for a screen or a layout they are the resolved `states` of its passport (UI-ENT-3). A story that names a `ds` or a `screen` matching no element, screen or layout of the project has no declared state, so its `state` is undeclared.
+The line is a finding of UI-WEB-30, sorted with the others, and fails the run (exit 1) whenever it is reported, with and without `--release`; it is never a debt line (UI-WEB-62).
+
+### UI-WEB-126 — A run without `--release` judges for `UNDECLARED-STATE` only the stories it already opens, the release run judges every story of the build
+- **kind:** req
+- **depends:** UI-BRD-24, UI-WEB-32, UI-WEB-34, UI-WEB-99, UI-WEB-125
+
+A run without the flag `--release` judges for UI-WEB-125 only the stories it already opens: the stories of the components of the run's selected elements, and the stories of screens and layouts that the run opens; it renders no story for this check alone, so the stories of a component of a selected element are judged only when the run rendered them: when every state of the element is skipped (`MISSING-SAMPLE`, UI-WEB-99, or a `NO-ROOT` of its sample) no story of that component is rendered and none is judged. With `--release` (UI-WEB-34) it judges every story entry of the built Storybook, found as UI-BRD-24 finds them, the same split as for `MISSING-STORY`. A run that ends at once (UI-WEB-32) reads no story.
+
+### UI-WEB-127 — The `UNDECLARED-STATE` check judges only a story that has a `state` and a `ds` or a `screen`, and is web-only
+- **kind:** req
+- **depends:** UI-BRD-24, UI-BRD-29, UI-WEB-18, UI-WEB-125, UI-WEB-126
+
+A story with both `ds` and `screen` is an element story and its `screen` is ignored; a story with neither is no state story and is not judged. A story with `ds` or `screen` but no `state` is no state story (UI-WEB-18): it is not judged, prints no line and is compared with no baseline, because it names no state. A story with `screen` is read for this check only and is compared with no baseline (UI-BRD-29).
+The check belongs to the web layer: the react-native screenshot job does not run it and prints no `UNDECLARED-STATE` line.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req

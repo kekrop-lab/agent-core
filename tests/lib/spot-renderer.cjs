@@ -37,7 +37,11 @@ function create({ storybookDir }) {
     },
     story(storyId) {
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
-      return { ds: data.ds, state: data.state, png: data.color === null ? null : image((name) => (name === 'fake' ? data.color : data[name] || null)) };
+      return { ds: data.ds, screen: data.screen || null, state: data.state, png: data.color === null ? null : image((name) => (name === 'fake' ? data.color : data[name] || null)) };
+    },
+    storyParams(storyId) {
+      const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
+      return { ds: data.ds || null, screen: data.screen || null, state: data.state || null };
     },
     close() {},
   };

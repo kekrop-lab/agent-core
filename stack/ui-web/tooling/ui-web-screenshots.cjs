@@ -29,6 +29,8 @@ if (require.main === module) {
     // The bounded comparison, read from the config (on by default).
     tolerance: (cfg) => ({ channelTolerance: cfg.channelTolerance, pixelTolerance: cfg.pixelTolerance }),
     defaultRenderer: () => require('./ui-web-renderer.cjs'),
+    // UI-WEB-125, UI-WEB-126: only the web layer judges the states its stories name.
+    undeclaredState: true,
     RunError: BrowserError,
   });
 }

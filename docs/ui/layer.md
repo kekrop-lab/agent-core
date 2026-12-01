@@ -42,5 +42,5 @@ The index of each of the three layers has a row for the role `qa`, because QA ve
 - **kind:** req
 - **depends:** UI-LAY-1, UI-WEB-2, UI-RN-2, VEN-PFILE-1, VEN-PFILE-6
 
-`stack/ui/layer.json` declares `.claude/ui-linkage.json`, `.claude/ui-affected.json`, `.claude/ui-locale.json`, `.claude/ui-design.json` and `.claude/ui-translator.json`; `stack/ui-web/layer.json` declares `.claude/ui-web.json`; `stack/ui-react-native/layer.json` declares `.claude/ui-react-native.json`. The two platform layers keep `ui-affected.json` with `stack/ui`, which each of them requires.
+`stack/ui/layer.json` declares `.claude/ui-linkage.json`, `.claude/ui-affected.json`, `.claude/ui-locale.json`, `.claude/ui-design.json`, `.claude/ui-translator.json` and `.claude/ui-structure.json`; `stack/ui-web/layer.json` declares `.claude/ui-web.json`; `stack/ui-react-native/layer.json` declares `.claude/ui-react-native.json`. The two platform layers keep `ui-affected.json` with `stack/ui`, which each of them requires.
 A consumer that selects a UI layer commits these files without the drift guard reporting them; one that has not selected the layer that declares a file is still told about it.

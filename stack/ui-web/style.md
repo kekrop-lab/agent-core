@@ -65,6 +65,7 @@ A baseline is `design/baselines/<state>.png` in the folder of the entity of a ba
 | `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` | not a failure, printed only without `--release` (the merge request run): the component declares an older version of the element (the `DEBT` of `ui-linkage`) and has no story for the state; the catch-up work of a later Task. The release run prints it as a failing `MISSING-STORY` |
 | `MISSING-STORY <component> <ID> <state>` | the component declares the element and has no story for the state: add it |
 | `NO-ROOT <file> <ID> <state>` | the sample or story page has no element tagged with the ID |
+| `UNDECLARED-STATE <file> <entity> <state>` | a story's `state` is not declared for its entity (`<entity>` is the element ID for a story with `ds`, the `path` of a screen or a layout for a story with `screen`; a `ds` or `screen` matching nothing in the project is undeclared too): fix the story's `state`, `ds` or `screen`, or declare the state in the passport of the entity. It fails with and without `--release`; the run without `--release` judges only the stories it already rendered, the release run every story of the build |
 
 The i18n checks (missing and unused keys, locale parity, `ui-locale-check`) are those of `stack/ui`; see `.claude/stack/ui/locale.md`.
 

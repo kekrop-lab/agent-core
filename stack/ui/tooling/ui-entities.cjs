@@ -25,7 +25,7 @@
 // states (resolved), and for a base element and a block id, events, textSlots, styles (resolved). Beyond the
 // contract the callers rely on: `version`, `sizes`, `variants`, `ownStates`, `derived` (IDs extending it
 // directly), `extendsRef` (the `extends` as written, split), `own` (the own contract before resolution) and the
-// level-specific keys (`builtFrom`, `route`, `layout`, `slots`).
+// level-specific keys (`builtFrom`, `route`, `layout`, `slots`, and `singleUserBase` of a block that has one).
 
 'use strict';
 
@@ -290,6 +290,10 @@ function validatePalette(root, rootReal, spec, text, level) {
     if (!('builtFrom' in spec)) return { reason: 'missing required key "builtFrom"' };
     const err = idList(spec, 'builtFrom', false, spec.id);
     if (err) return { reason: err };
+    // UI-STP-12: the opt-out of the `base-pair` rule is a reason, so a blank or non-string value is no opt-out at all
+    if ('singleUserBase' in spec && (typeof spec.singleUserBase !== 'string' || spec.singleUserBase.trim() === '')) {
+      return { reason: `"singleUserBase" must be a string with at least one character other than whitespace, got ${JSON.stringify(spec.singleUserBase)}` };
+    }
   }
   // With `extends` the own states may be empty: the resolved states must be non-empty, and a base whose
   // own list is non-empty (or itself extends one) guarantees that.
@@ -316,6 +320,7 @@ function validatePalette(root, rootReal, spec, text, level) {
       textSlots: spec.textSlots.map((t) => ({ name: t.name, purpose: t.purpose })),
       styles: styles.sort(cmp),
       builtFrom: level === 'block' ? [...spec.builtFrom] : null,
+      singleUserBase: level === 'block' && 'singleUserBase' in spec ? spec.singleUserBase : null,
     },
   };
 }
@@ -582,7 +587,7 @@ function discover(root) {
       entry.version = r.own.version;
       entry.derived = [];
     }
-    for (const k of ['route', 'layout', 'builtFrom', 'slots']) if (r.own[k] !== undefined && r.own[k] !== null) entry[k] = r.own[k];
+    for (const k of ['route', 'layout', 'builtFrom', 'slots', 'singleUserBase']) if (r.own[k] !== undefined && r.own[k] !== null) entry[k] = r.own[k];
   }
 
   // two passports that carry one ID are malformed, both (UI-PAL-1)

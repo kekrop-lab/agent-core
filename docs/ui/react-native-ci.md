@@ -42,10 +42,10 @@ Rendering is made deterministic and two images are equal as UI-WEB-28 defines it
 
 ### UI-RN-20 — A run compares each sample with its baseline and each state story with the same baseline, and prints one finding per line
 - **kind:** req
-- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-WEB-99, UI-RN-21
+- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-WEB-99, UI-WEB-125, UI-WEB-126, UI-RN-21
 
 `compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
-The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, and `MISSING-SAMPLE` for a derived element as UI-WEB-99 says), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, and `MISSING-SAMPLE` for a derived element as UI-WEB-99 says; the `UNDECLARED-STATE` of UI-WEB-125 is not a finding of this run, UI-WEB-126), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req

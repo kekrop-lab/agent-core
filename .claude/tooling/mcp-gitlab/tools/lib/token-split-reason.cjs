@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
 /*
  * tools/lib/token-split-reason.cjs — the ONE closed set of machine-readable
  * values `report_finalize` may ever write to a report's own `tokensUnavailable`

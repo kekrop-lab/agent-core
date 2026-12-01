@@ -10,8 +10,8 @@ Each level has one answer to where a look lives: base elements paint, blocks lay
 - **kind:** info
 - **depends:** UI-STR-1
 
-A base element has its own look: it carries the paint styles. It contains no other palette element at all, not even a button, a text or an icon.
-It may have internal markup of its own, for example the label, the input and the hint of a field. What belongs next to such an element is not part of it: the checklist of password rules shown beside a password field is another entity, never a part of the password field.
+A base element has its own look: it carries the paint styles. It contains no other palette element at all, not even the palette Button, Text or Icon element: it never uses another entity of the palette as a part.
+It may have internal markup of its own, for example the label, the input and the hint of a field. That markup includes the affordances of the element's own control, drawn by the element itself and styled from design tokens only: the increment and decrement marks of a number field, the remove mark of a chip, the retry link of an error state. An affordance of the control is part of the element and is never left as an empty slot for a block to fill with another palette element. What belongs next to such an element is not part of it: the checklist of password rules shown beside a password field is another entity, never a part of the password field.
 
 ### UI-STR-3 — A base element that shows an icon takes the icon name as an input and draws the glyph itself
 - **kind:** info

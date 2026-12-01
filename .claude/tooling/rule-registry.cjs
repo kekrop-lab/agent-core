@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal

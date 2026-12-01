@@ -23,6 +23,10 @@
 //          `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` (UI-WEB-61); --release,
 //          which only the release jobs pass, makes both ordinary failing findings (UI-WEB-34). NO-ROOT, and a finding of a
 //          component at the current version or at a declaration DEBT does not cover, stay failing (UI-WEB-63).
+//          With the profile option `undeclaredState` (the web layer only, UI-WEB-126) compare also prints
+//          `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125) for a story whose `state` no state of its entity declares:
+//          without --release it judges the stories of the components of the selected elements, which the run opens anyway;
+//          with --release every story entry of the build, read through the renderer's `storyParams`.
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -34,7 +38,8 @@
 // `RunError` the class of a failure to carry the run out (a browser that cannot start), `tolerance` the bounded
 // comparison of images (ui-png.cjs `compare`): the web layer reads it from its config, the React Native layer
 // fixes both at 0 (exact). A `STALE-BASELINE` line of two images of the same size ends with
-// ` max-delta=<D> pixels=<K>`.
+// ` max-delta=<D> pixels=<K>`. The optional `undeclaredState: true` switches the UNDECLARED-STATE check on (the web layer sets it,
+// the React Native layer does not).
 
 'use strict';
 
@@ -220,6 +225,31 @@ const debtMissingStory = (map, component, id, state, release) => debtLine(DEBT_M
 // A line that is catch-up debt, not a failure (UI-WEB-53, UI-WEB-61).
 const isDebtLine = (l) => l.startsWith(DEBT_MISMATCH) || l.startsWith(DEBT_MISSING_STORY);
 
+// UI-WEB-125: the states each entity declares. An element's are the resolved states of its current spec (the set compare
+// enumerates); a screen's or a layout's are the resolved `states` of its passport, keyed by the entity `path`.
+function declaredStates(root, palette) {
+  const elements = new Map();
+  for (const [id, el] of palette) elements.set(id, new Set(el.states.map((s) => s.name)));
+  const entities = new Map();
+  for (const e of discover(root).entries) {
+    if ((e.level === 'screen' || e.level === 'layout') && Array.isArray(e.states)) entities.set(e.path, new Set(e.states.map((s) => s.name)));
+  }
+  return { elements, entities };
+}
+
+// UI-WEB-125, UI-WEB-126: the finding line for the parameters {ds, screen, state} of one story, or null when the story is
+// judged and declared or is no state story. A story with `ds` is an element story and its `screen` is ignored; a story with
+// no `state` names no state and is not judged.
+function undeclaredLine(declared, file, p) {
+  if (!p || typeof p.state !== 'string' || p.state === '') return null;
+  let entity;
+  let names;
+  if (typeof p.ds === 'string' && p.ds !== '') { entity = p.ds; names = declared.elements.get(entity); }
+  else if (typeof p.screen === 'string' && p.screen !== '') { entity = p.screen; names = declared.entities.get(entity); }
+  else return null;
+  return names !== undefined && names.has(p.state) ? null : `UNDECLARED-STATE ${file} ${entity} ${p.state}`;
+}
+
 async function cmdCompare(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   const outDir = path.resolve(o.out);
@@ -285,6 +315,34 @@ async function cmdCompare(profile, o) {
               findings.push(debtMismatch(map, component, id, state.name, o.release) || `MISMATCH ${component} ${id} ${state.name}`);
               const d = png.diff(baseline, info.png);
               if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
+            }
+          }
+        }
+      }
+    }
+    if (profile.undeclaredState) {
+      const declared = declaredStates(o.root, palette);
+      if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+      if (o.release) {
+        // UI-WEB-126: the release run judges every story of the build.
+        for (const story of storyIndex) {
+          // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
+          const params = storyCache.has(story.id) ? storyCache.get(story.id) : await renderer.storyParams(story.id);
+          const line = undeclaredLine(declared, story.importPath, params);
+          if (line !== null) findings.push(line);
+        }
+      } else {
+        // UI-WEB-126: the other runs judge only the stories of the components of the selected elements that the loop above
+        // already rendered (the cache); a story it did not reach (every state of the element skipped) is not opened for this
+        // check alone, the release run covers it.
+        const seen = new Set();
+        for (const id of wanted) {
+          for (const component of map.elements[id].components) {
+            for (const story of storyFilesOf(component, storyIndex)) {
+              if (seen.has(story.id) || !storyCache.has(story.id)) continue;
+              seen.add(story.id);
+              const line = undeclaredLine(declared, story.importPath, storyCache.get(story.id));
+              if (line !== null) findings.push(line);
             }
           }
         }

@@ -5,8 +5,8 @@
 //
 // A sample is an HTML file; the element is the first tag carrying `data-ds="<ID>"` or `data-ds="<ID>@<n>"`,
 // and its look is the attribute `data-fake="r,g,b"` (a solid 4x4 image of that colour). A story is the file
-// `<storybook dir>/<story id>.story.json` with `{ds, state, color}`: `ds` null makes it a story without
-// state parameters, `color` null a page without the tagged element. When UI_WEB_FAKE_LOG is set the viewport
+// `<storybook dir>/<story id>.story.json` with `{ds, screen?, state, color}`: `ds` null makes it a story without
+// element parameters (`screen` and `state` then make a screen story, UI-WEB-127), `color` null a page without the tagged element. When UI_WEB_FAKE_LOG is set the viewport
 // and every call are appended to that file.
 
 'use strict';
@@ -41,7 +41,13 @@ const build = (attribute) => ({ viewport, storybookDir }) => {
     story(storyId) {
       log(`story ${storyId}`);
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
-      return { ds: data.ds, state: data.state, png: data.color === null ? null : solid(data.color) };
+      return { ds: data.ds, screen: data.screen || null, state: data.state, png: data.color === null ? null : solid(data.color) };
+    },
+    // The three parameters of a story, as the web renderer's storyParams reads them (UI-WEB-123).
+    storyParams(storyId) {
+      log(`params ${storyId}`);
+      const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
+      return { ds: data.ds || null, screen: data.screen || null, state: data.state || null };
     },
     close() { log('close'); },
   };

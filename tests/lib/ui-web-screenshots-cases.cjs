@@ -416,9 +416,9 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   fx.storybook(root, { 'btn--hover': { importPath: './src/card/card.stories.tsx' } });
   eq('UI-WEB-18 a story of another component\'s file is not this component\'s story', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(compare(root)));
   fx.storybook(root, { 'btn--hover': { ds: 'DS-OTHER' } });
-  eq('UI-WEB-18 a story naming another element is no story of this one', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(compare(root)));
+  eq('UI-WEB-18 UI-WEB-125 a story naming another element is no story of this one, and that element is no element of the project', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover\nUNDECLARED-STATE src/btn/btn.stories.tsx DS-OTHER hover', out(compare(root)));
   fx.storybook(root, { 'btn--hover': { state: 'focus' } });
-  eq('UI-WEB-18 a story naming another state is no story of this state', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(compare(root)));
+  eq('UI-WEB-18 UI-WEB-125 a story naming another state is no story of this state, and that state is no state of the element', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover\nUNDECLARED-STATE src/btn/btn.stories.tsx DS-BTN focus', out(compare(root)));
   fx.storybook(root, { 'btn--hover': { ds: null, state: null } });
   eq('UI-WEB-18 a story without both parameters is not a state story and is never compared', 'MISSING-STORY src/btn/btn.tsx DS-BTN hover', out(compare(root)));
   fx.storybook(root, { 'btn--other': { color: '9,9,9' } });
@@ -631,6 +631,116 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   fx.storybook(root, { 'btn--hover': null, 'card--default': { color: null } });
   const noRoot = compare(root);
   eq('UI-WEB-63 NO-ROOT stays failing next to a debt line', true, out(noRoot).includes('NO-ROOT src/card/card.stories.tsx DS-CARD default') && noRoot.status === 1);
+}
+
+// ---- UI-WEB-125, UI-WEB-126: UNDECLARED-STATE -----------------------------------------------------------------------
+{
+  const props = (extra) => Object.assign({ importPath: './src/btn/btn.stories.tsx', ds: 'DS-BTN', state: 'default', color: '255,0,0' }, extra);
+  const SCREEN = 'src/features/profile/screens/home';
+  const LAYOUT = 'src/app/layouts/main';
+  // A project with a screen and a layout declared, so the screen and layout stories have an entity to name.
+  const project = (sb) => {
+    const root = compareProject(sb);
+    put(root, `${SCREEN}/design/samples/default.html`, '<p></p>');
+    put(root, `${SCREEN}/design/samples/empty.html`, '<p></p>');
+    put(root, `${SCREEN}/design/home.json`, { level: 'screen', route: '/home', layout: 'main', builtFrom: ['DS-BTN'], states: [{ name: 'default', sample: `${SCREEN}/design/samples/default.html` }, { name: 'empty', sample: `${SCREEN}/design/samples/empty.html` }] });
+    put(root, `${LAYOUT}/design/samples/default.html`, '<p></p>');
+    put(root, `${LAYOUT}/design/main.json`, { level: 'layout', slots: [{ name: 'content', blocks: [] }], states: [{ name: 'default', sample: `${LAYOUT}/design/samples/default.html` }] });
+    return root;
+  };
+  // Baselines adopted from a run, so a run with no finding of its own is clean.
+  const settle = (root) => { compare(root); fx.adopt(root, path.join(root, 'result')); fs.rmSync(path.join(root, 'result'), { recursive: true }); };
+  const cardOnly = (root, args) => {
+    const file = path.join(root, 'card-only.txt');
+    fs.writeFileSync(file, 'DS-CARD\n');
+    fs.rmSync(path.join(root, 'fake.log'), { force: true });
+    fs.rmSync(path.join(root, 'result'), { recursive: true, force: true });
+    return shots(root, ['compare', '--elements', file, '--out', path.join(root, 'result'), '--renderer', FAKE].concat(args || []), { UI_WEB_FAKE_LOG: path.join(root, 'fake.log') });
+  };
+  const log = (root) => (fs.existsSync(path.join(root, 'fake.log')) ? fs.readFileSync(path.join(root, 'fake.log'), 'utf8') : '');
+  const CLEAN = /^ui-web-screenshots: OK \(\d+ images\)$/;
+  const rerun = (root, args) => { fs.rmSync(path.join(root, 'result'), { recursive: true, force: true }); return compare(root, args); };
+
+  const quiet = project({});
+  settle(quiet);
+  eq('UI-WEB-125 a project whose stories name declared states reports nothing', true, CLEAN.test(out(rerun(quiet))));
+  fx.storybook(quiet, { 'btn--nostate': props({ state: null }), 'btn--noparams': props({ ds: null, state: null }) });
+  eq('UI-WEB-127 a story with no state, or with no ds and no screen, is not judged (merge request run)', true, CLEAN.test(out(rerun(quiet))));
+  eq('UI-WEB-127 a story with no state, or with no ds and no screen, is not judged (release run)', true, CLEAN.test(out(rerun(quiet, ['--release']))));
+
+  // an undeclared story of a selected component: reported in both runs
+  const sel = project({ 'btn--ghost': props({ state: 'ghost' }) });
+  settle(sel);
+  for (const args of [[], ['--release']]) {
+    const label = args.join('') || 'merge request run';
+    const r = rerun(sel, args);
+    eq(`UI-WEB-125 a story naming an undeclared state of its element is one UNDECLARED-STATE line (${label})`, 'UNDECLARED-STATE src/btn/btn.stories.tsx DS-BTN ghost', out(r));
+    eq(`UI-WEB-125 the finding fails the run (${label})`, 1, r.status);
+  }
+  fx.storybook(sel, {});
+  eq('UI-WEB-125 the same project with the story removed reports nothing', true, CLEAN.test(out(rerun(sel))));
+  fx.storybook(sel, { 'btn--ghost': props({ state: 'hover', color: '200,0,0' }) });
+  eq('UI-WEB-125 the same story naming a declared state reports nothing (merge request run)', true, CLEAN.test(out(rerun(sel))));
+  eq('UI-WEB-125 the same story naming a declared state reports nothing (release run)', true, CLEAN.test(out(rerun(sel, ['--release']))));
+
+  // a release run opens no story twice: the stories the compare loop rendered are judged from its result, only the others are read with storyParams
+  fx.storybook(sel, { 'btn--ghost': props({ state: 'ghost' }), 'orphan--default': props({ importPath: './src/orphan/orphan.stories.tsx', ds: 'DS-BTN', state: 'default' }) });
+  fs.rmSync(path.join(sel, 'fake.log'), { force: true });
+  const onceRun = (() => { fs.rmSync(path.join(sel, 'result'), { recursive: true, force: true }); return compare(sel, ['--release'], { UI_WEB_FAKE_LOG: path.join(sel, 'fake.log') }); })();
+  const calls = log(sel).trim().split(/\s*\n\s*/).filter((l) => /^(story|params) /.test(l));
+  const opened = calls.map((l) => l.split(' ')[1]);
+  eq('UI-WEB-126 a release run reports the undeclared story once', 'UNDECLARED-STATE src/btn/btn.stories.tsx DS-BTN ghost', out(onceRun));
+  check('UI-WEB-126 a release run opens no story twice', new Set(opened).size === opened.length, calls.join(' | '));
+  eq('UI-WEB-126 a release run reads with storyParams only the story no selected component owns', 'params orphan--default', calls.filter((l) => l.startsWith('params ')).join(' | '));
+  fx.storybook(sel, {});
+
+  // an undeclared story of a component the run does not select: only the release run judges it
+  const unsel = project({ 'btn--ghost': props({ state: 'ghost' }) });
+  settle(unsel);
+  const mrRun = cardOnly(unsel);
+  eq('UI-WEB-126 a run without --release does not report an undeclared story of an unselected component', true, CLEAN.test(out(mrRun)) && mrRun.status === 0);
+  check('UI-WEB-126 a run without --release renders no story of an unselected component for this check', !log(unsel).includes('btn--') && !log(unsel).includes('params'), log(unsel));
+  const relRun = cardOnly(unsel, ['--release']);
+  eq('UI-WEB-126 the release run reports it', 'UNDECLARED-STATE src/btn/btn.stories.tsx DS-BTN ghost', out(relRun));
+  eq('UI-WEB-126 the release run fails on it', 1, relRun.status);
+
+  // a selected element whose every state is skipped reaches no story step: its component's stories are not opened for this check
+  const skipped = project({ 'card--ghost': props({ importPath: './src/card/card.stories.tsx', ds: 'DS-CARD', state: 'ghost', color: '0,255,0' }) });
+  settle(skipped);
+  put(skipped, `${fx.entityDir('card')}/design/samples/default.html`, '<p>no tagged element</p>\n');
+  const noStep = cardOnly(skipped);
+  eq('UI-WEB-126 an element whose every state is skipped (NO-ROOT of its sample) leaves the stories of its component unjudged without --release', `NO-ROOT ${fx.entityDir('card')}/design/samples/default.html DS-CARD default`, out(noStep));
+  check('UI-WEB-126 no story of that component is opened for the check', !log(skipped).includes('story card--') && !log(skipped).includes('params'), log(skipped));
+  eq('UI-WEB-126 the release run still judges that story', `NO-ROOT ${fx.entityDir('card')}/design/samples/default.html DS-CARD default\nUNDECLARED-STATE src/card/card.stories.tsx DS-CARD ghost`, out(cardOnly(skipped, ['--release'])));
+
+  // a story whose ds is no element of the project has no declared state
+  fx.storybook(unsel, { 'btn--ghost': props({ ds: 'DS-NOPE', state: 'default' }) });
+  eq('UI-WEB-125 a story naming a ds that is no element of the project is undeclared (release run)', 'UNDECLARED-STATE src/btn/btn.stories.tsx DS-NOPE default', out(cardOnly(unsel, ['--release'])));
+
+  // screen and layout stories; an element story ignores its `screen`
+  const scr = project({
+    'home--default': props({ ds: null, screen: SCREEN, state: 'default', color: null }),
+    'home--empty': props({ ds: null, screen: SCREEN, state: 'empty', color: null }),
+    'main--default': props({ ds: null, screen: LAYOUT, state: 'default', color: null }),
+    'both--story': props({ screen: 'src/features/profile/screens/nowhere' }),
+  });
+  settle(scr);
+  eq('UI-BRD-29 UI-WEB-125 stories naming declared states of a screen and of a layout report nothing, and an element story ignores its screen (merge request run)', true, CLEAN.test(out(rerun(scr))));
+  eq('UI-BRD-29 UI-WEB-125 stories naming declared states of a screen and of a layout report nothing, and an element story ignores its screen (release run)', true, CLEAN.test(out(rerun(scr, ['--release']))));
+  fx.storybook(scr, {
+    'home--gone': props({ ds: null, screen: SCREEN, state: 'gone', color: null }),
+    'main--gone': props({ ds: null, screen: LAYOUT, state: 'empty', color: null }),
+    'nowhere--default': props({ ds: null, screen: 'src/features/profile/screens/nowhere', state: 'default', color: null }),
+  });
+  const screenLines = `UNDECLARED-STATE src/btn/btn.stories.tsx ${LAYOUT} empty\nUNDECLARED-STATE src/btn/btn.stories.tsx ${SCREEN} gone\nUNDECLARED-STATE src/btn/btn.stories.tsx src/features/profile/screens/nowhere default`;
+  eq('UI-WEB-125 a screen or layout story naming an undeclared state, or an entity of no screen or layout, is reported with the entity path (release run)', screenLines, out(rerun(scr, ['--release'])));
+  eq('UI-WEB-126 the screen stories of the story file of a selected component are judged without --release', screenLines, out(rerun(scr)));
+  eq('UI-WEB-126 screen stories of the story file of an unselected component are not judged without --release', true, CLEAN.test(out(cardOnly(scr))));
+
+  // the check is the web layer's: the React Native profile does not switch it on
+  const rnSrc = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-screenshots.cjs'), 'utf8');
+  check('UI-WEB-127 the React Native profile does not switch the check on', !rnSrc.includes('undeclaredState'));
+  check('UI-WEB-127 the web profile switches it on', fs.readFileSync(SCRIPT, 'utf8').includes('undeclaredState: true'));
 }
 
 finish('the PNG comparison is bounded (8 levels, 0.1% by default, exact at 0/0, a size difference or an undecodable image always a difference) with the tolerance keys of the config validated, select picks the elements of the affected components and of the changed element files (and skips on an empty set), refuses a config that would screenshot too little, and compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order, writes the proposed baselines, stories and differences to --out only, and never into the baselines directory');

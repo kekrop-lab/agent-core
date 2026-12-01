@@ -122,10 +122,10 @@ The board takes only these values from the browser, no pixel, size or time, so t
 
 ### UI-BRD-29 — A screen or a layout gets a story of its own by naming its entity `path` as the `screen` parameter of the story
 - **kind:** info
-- **depends:** UI-BRD-24, UI-BRD-25, UI-WEB-18, UI-WEB-123
+- **depends:** UI-BRD-24, UI-BRD-25, UI-WEB-18, UI-WEB-123, UI-WEB-125
 
 For a base element or a block the story parameters of UI-WEB-18 are all the board needs, so a consumer does nothing for them. A screen or a layout has no element ID: a consumer that wants one of its states rendered from a story sets in that story's parameters `screen` to the entity's `path` and `state` to the state name, which the preview template copies to the body (UI-WEB-123). `ds` is not used for it.
-A story with `screen` and no `ds` is no element story, so the screenshot and accessibility jobs never see it and compare it with no baseline. Without it the state shows its sample with the line of UI-BRD-25.
+A story with `screen` and no `ds` is no element story, so the accessibility jobs never see it and no job compares it with a baseline; the screenshot job reads it only for the check of UI-WEB-125. Without it the state shows its sample with the line of UI-BRD-25.
 
 ### UI-BRD-34 — Finding stories needs the browser of `UI_WEB_IMAGE`; a browser that cannot start and a story that does not render are exit 2
 - **kind:** req

@@ -4,7 +4,8 @@
     ".claude/ui-affected.json",
     ".claude/ui-locale.json",
     ".claude/ui-design.json",
-    ".claude/ui-translator.json"
+    ".claude/ui-translator.json",
+    ".claude/ui-structure.json"
   ],
   "localChecks": [
     {

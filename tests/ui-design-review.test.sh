@@ -30,6 +30,11 @@
 #   UI-DSG-44 — common styling goes in the tokens and global base stylesheets, shared styling in a base element
 #   UI-DSG-45 — the checklist checks that every new element names the closest existing elements and the reason none fits
 #   UI-DSG-47 — the screen-named finding of the checklist stays a failed item and points to the two outcomes that resolve it
+#   UI-DSG-48 — the samples and stories of a base element use generic content, never the data of one block
+#   UI-DSG-49 — a block does not repeat the states of a base it is built from as its own stories
+#   UI-DSG-50 — the visible text of base element samples and stories carries no domain word of the product
+#   UI-DSG-51 — the checklist checks the samples and stories of base elements as UI-DSG-48 to UI-DSG-50 state them
+#   UI-STR-2 — a base element draws the affordances of its own control with its own markup (wording pinned in structure.md, palette.md, README.md)
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -174,6 +179,34 @@ const skill = read(LAYER, 'roles', 'designer', 'SKILL.md');
 check('UI-DSG-16 the Designer skill sends a states, events or text slots change of any element to facts first', /new or changed states, events, text slots or screen behaviour need facts first: STOP and ask/.test(skill), 'skill');
 check('UI-DSG-16 the Designer skill and the finished agent file carry the same drawing rule', read(LAYER, 'roles', 'designer', 'agent.md').includes('new or changed states, events, text slots or screen behaviour need facts first: STOP and ask.'), 'agent');
 
+// ---- F: base samples and stories (UI-DSG-48..51) ----
+const baseItem = items.find((i) => /^15\. /.test(i)) || '';
+check('UI-DSG-51 the base samples and stories item is item 15, after the duplicates item', /^15\. \*\*Base samples and stories\.\*\*/.test(baseItem) && /^14\. \*\*Duplicates\./.test(items[13] || ''), items.slice(12));
+for (const [id, re] of [
+  ['UI-DSG-48', /shows generic realistic content, never the data of one block that uses it \(UI-DSG-48\)/],
+  ['UI-DSG-50', /visible text carries no domain word of the product \(UI-DSG-50\)/],
+  ['UI-DSG-49', /story of a block in the diff is not a state of a base the block is built from \(UI-DSG-49\)/],
+  ['UI-DSG-51', /Held by review alone \(UI-DSG-51\)/],
+]) {
+  check(`${id} the base samples item says ${re}`, re.test(baseItem), baseItem);
+}
+const idxRows = rows.filter((r) => r[1] === 'design.md');
+const revRow = idxRows.find((r) => r[0] === 'reviewer') || [];
+check('UI-DSG-51 the reviewer row also routes a code merge request that touches base samples or stories', /code merge request that touches the samples or stories of a base element/.test(revRow[2] || '') && /design\.md#review-diff/.test(revRow[2] || ''), revRow);
+const desRow = idxRows.find((r) => r[0] === 'designer' && /UI-DSG-48 to UI-DSG-50/.test(r[2])) || [];
+check('UI-DSG-48 the designer row routes base element samples to the design.md rules', /samples of a base element/.test(desRow[2] || '') && /design\.md#review-diff/.test(desRow[2] || ''), idxRows);
+check('UI-DSG-48 palette.md points a base element to UI-DSG-48 to UI-DSG-50', /UI-DSG-48 to UI-DSG-50/.test(palette.split('## 1. Who owns what')[0]), 'palette');
+
+check('UI-DSG-51 the preamble routes item 15 alone to any merge request touching base samples or stories and binds items 1 to 14 to kind::design', /Item 15 alone also applies to any other merge request whose diff adds or changes a sample or a story of a base element, or a story of a block/.test(section) && /items 1 to 14 bind a `kind::design` merge request only/.test(section), section.slice(0, 700));
+
+// ---- G: the UI-STR-2 own-affordance wording ----
+const str2 = (read(repoRoot, 'docs', 'ui', 'structure.md').split('### UI-STR-2 ')[1] || '').split('\n### ')[0];
+check('UI-STR-2 the fact carries the own-affordance allowance, from tokens only', /includes the affordances of the element's own control, drawn by the element itself and styled from design tokens only/.test(str2), str2);
+check('UI-STR-2 the fact says an affordance is never left as an empty slot', /never left as an empty slot for a block to fill with another palette element/.test(str2), str2);
+check('UI-STR-2 the fact still forbids another palette element as a part', /contains no other palette element at all/.test(str2), str2);
+check('UI-STR-2 palette.md section 0 carries the own-affordance allowance', /draws the affordances of its own control with its own markup, styled from design tokens only \(UI-STR-2, UI-STR-3\)/.test(palette.split('## 1. Who owns what')[0]), 'palette');
+check('UI-STR-2 README migration step 1 carries the own-affordance allowance', /yet draws the affordances of its own control .* with its own markup, from design tokens only \(UI-STR-2\)/.test(read(LAYER, 'README.md')), 'README');
+
 // ---- D: installed with the layer, absent without it (real bootstrap runs) ----
 const installed = (variant, f) => fs.existsSync(path.join(work, `consumer-${variant}`, '.claude', 'stack', 'ui', f));
 for (const f of ['index.md', 'design.md']) {
@@ -193,4 +226,4 @@ if [ "$RC" -ne 0 ]; then
   echo "FAIL: ui-design-review.test.sh"
   exit 1
 fi
-echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29, UI-DSG-41, UI-DSG-42, UI-DSG-43, UI-DSG-44, UI-DSG-45, UI-DSG-47)"
+echo "OK: ui-design-review.test.sh -- $OUT (UI-DSG-24, UI-DSG-25, UI-DSG-26, UI-DSG-27, UI-DSG-28, UI-DSG-29, UI-DSG-41, UI-DSG-42, UI-DSG-43, UI-DSG-44, UI-DSG-45, UI-DSG-47, UI-DSG-48, UI-DSG-49, UI-DSG-50, UI-DSG-51)"

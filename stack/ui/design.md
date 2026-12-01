@@ -53,7 +53,7 @@ An unreadable file, an unknown key or a value of the wrong type makes the hook r
 <!-- id: review-diff -->
 ## 5. Reviewing a design merge request (Reviewer)
 
-The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own. Go through every item.
+The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own. Go through every item. Item 15 alone also applies to any other merge request whose diff adds or changes a sample or a story of a base element, or a story of a block, a code merge request included; items 1 to 14 bind a `kind::design` merge request only.
 
 1. **Write set.** The hook does not judge a write made by a shell command, so the diff is the check: every path the merge request touches lies inside the Designer's allowed write set, that is the style layer and the design directory from `.claude/ui-design.json` and the `design/` subfolder of every entity folder (UI-DSG-6, section 4). A path outside that set is a finding, whatever it contains.
 2. **State matrix.** The mockup shows the state matrix complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project. A missing cell is a failed item.
@@ -69,5 +69,6 @@ The checklist below is the whole review of a `kind::design` merge request; it ad
 12. **Screen-agnostic elements.** A new or renamed palette element whose ID or spec names a screen, or whose only purpose is one screen's layout or state, is a failed item (`screens.md#screens`); the finding is resolved by one of the two outcomes of UI-DSG-47.
 13. **Reuse.** Every new palette element in the diff names the closest existing elements and the reason none of them fits (a variant, a size, a state, or an element extending one of them), in the merge request description or the spec (`palette.md#reuse`). A new element without it, or one whose reason the `SIMILAR` lines of the committed estimate plainly contradict, is a failed item.
 14. **Duplicates.** A new block that duplicates an existing one (identical, not merely similar with different data or context, UI-STR-4), and a new state or variant that differs from another of the same entity only in its sample data, or that is named by its data and not its look outside the exception of UI-STR-14 (UI-STR-13), is a failed item.
+15. **Base samples and stories.** A sample or a story of a base element in the diff shows generic realistic content, never the data of one block that uses it (UI-DSG-48), and its visible text carries no domain word of the product (UI-DSG-50); a story of a block in the diff is not a state of a base the block is built from (UI-DSG-49). Held by review alone (UI-DSG-51).
 
 A failed item is an ordinary inline finding of the merge request, reported and cleared like any other review finding.

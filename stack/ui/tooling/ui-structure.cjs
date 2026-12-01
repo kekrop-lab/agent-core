@@ -4,11 +4,14 @@
 // Owns: the verdicts about how the UI entities are put together: a base element uses no palette entity, a block uses
 // only base elements and blocks, a screen and a layout use only blocks and layout containers, a screen embeds no
 // screen, the "built from" of a passport equals what its template uses, code has a `design/` subfolder (the merge
-// gate), and at the release checkpoint a designed entity with no code that an implemented screen reaches fails.
+// gate), a block that is only a base element plus part elements (`base-pair`), a base element whose ID has a
+// listed domain word as a segment (`domain-word`), and at the release checkpoint a
+// designed entity with no code that an implemented screen reaches fails.
 //
 // Deliberately NOT here: reading a template (ui-composition.cjs is the one reader), finding an entity
 // (ui-entities.cjs), the paint-versus-layout rule of a stylesheet and the folder rules (the platform layers' lints),
-// and any CI wiring (ci/ui-structure.yml). It reads no config file and writes nothing.
+// and any CI wiring (ci/ui-structure.yml). It reads the one optional config file `.claude/ui-structure.json`
+// (UI-SCK-22) and writes nothing.
 //
 // Node core only (no third-party dependency), no build step. Run from the project root:
 //   node ui-structure.cjs check [--root <dir>] [--release]
@@ -16,7 +19,8 @@
 // the lines `designed, not implemented: <entity path>`, then the last line `ui-structure: OK` or
 // `ui-structure: <n> findings`.
 // Exit: 0 no finding; 1 at least one finding; 2 usage error (an unknown command or option, a --root that is not a
-// directory, a directory of the old layout under the root, UI-ENT-6: the message on stderr, nothing on stdout).
+// directory, a config file that UI-SCK-22 or UI-SCK-24 rejects, a directory of the old layout under the root,
+// UI-ENT-6: the message on stderr, nothing on stdout).
 
 'use strict';
 
@@ -70,6 +74,48 @@ function shapedFolders(root) {
 }
 
 // ---------------------------------------------------------------------------
+// The config (UI-SCK-22)
+// ---------------------------------------------------------------------------
+
+const CONFIG_FILE = '.claude/ui-structure.json';
+const CONFIG_KEYS = ['partElements', 'domainWords'];
+
+// Returns {partElements: [unique IDs], domainWords: [words, unique ignoring case, first spelling kept]}; an absent file is all defaults, anything the file gets wrong is a UsageError
+// naming the key, so a typo in the file never switches the rule off silently.
+function readConfig(root) {
+  const file = path.join(root, ...CONFIG_FILE.split('/'));
+  const config = { partElements: [], domainWords: [] };
+  if (!isFile(file)) return config;
+  let spec;
+  try { spec = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {
+    throw new UsageError(`${CONFIG_FILE} cannot be read as JSON: ${e.message}`);
+  }
+  if (spec === null || typeof spec !== 'object' || Array.isArray(spec)) throw new UsageError(`${CONFIG_FILE} must be a JSON object`);
+  for (const key of Object.keys(spec)) {
+    if (!CONFIG_KEYS.includes(key)) throw new UsageError(`${CONFIG_FILE}: unknown key ${key} (known: ${CONFIG_KEYS.join(', ')})`);
+  }
+  if ('partElements' in spec) {
+    const list = spec.partElements;
+    if (!Array.isArray(list)) throw new UsageError(`${CONFIG_FILE}: partElements must be an array of palette element IDs`);
+    for (const id of list) {
+      if (typeof id !== 'string' || !entities.ID_RE.test(id)) throw new UsageError(`${CONFIG_FILE}: partElements entry ${JSON.stringify(id)} must match DS-[A-Z0-9]+(-[A-Z0-9]+)*`);
+    }
+    config.partElements = [...new Set(list)];
+  }
+  if ('domainWords' in spec) {
+    const list = spec.domainWords;
+    if (!Array.isArray(list)) throw new UsageError(`${CONFIG_FILE}: domainWords must be an array of words`);
+    const seen = new Set();
+    for (const w of list) {
+      // UI-SCK-25: only an entry that can equal one whole ID segment is valid, so a typo never switches the rule off
+      if (typeof w !== 'string' || !/^[A-Za-z0-9]+$/.test(w)) throw new UsageError(`${CONFIG_FILE}: domainWords: invalid word ${JSON.stringify(w)}`);
+      if (!seen.has(w.toUpperCase())) { seen.add(w.toUpperCase()); config.domainWords.push(w); }
+    }
+  }
+  return config;
+}
+
+// ---------------------------------------------------------------------------
 // The checks
 // ---------------------------------------------------------------------------
 
@@ -78,6 +124,7 @@ const ids = (list) => [...list].sort(cmp).join(', ');
 
 // Returns {findings: [{path, rule, message}], designed: [path]}.
 function runChecks(root, options) {
+  const config = readConfig(root);
   const { entities: all, problems } = composition.compose(root);
   const findings = [];
   const add = (p, rule, message) => findings.push({ path: p, rule, message });
@@ -89,6 +136,10 @@ function runChecks(root, options) {
     broken.add(entityPath);
     add(entityPath, 'entity', `${p.code}: ${p.reason}`);
   }
+  // UI-SCK-24: a part ID that names no base element or block is a typo, and a typo must not switch the rule off
+  const known = new Set(all.map((x) => x.entity).filter((e) => (e.level === 'base' || e.level === 'block') && e.id !== null && e.id !== undefined).map((e) => e.id));
+  const unknown = config.partElements.filter((id) => !known.has(id));
+  if (unknown.length > 0) throw new UsageError(unknown.map((id) => `${CONFIG_FILE}: partElements: unknown palette element ${id}`).join('\n'));
   const judged = all.filter((x) => !broken.has(x.entity.path));
   const ents = judged.map((x) => x.entity);
   const coded = new Map(ents.map((e) => [e.path, hasCode(root, e.path)]));
@@ -130,6 +181,32 @@ function runChecks(root, options) {
         if (missing.length > 0) parts.push(`missing ${ids(missing)}`);
         if (extra.length > 0) parts.push(`extra ${ids(extra)}`);
         add(e.path, 'built-from', `builtFrom differs from the template: ${parts.join('; ')}`);
+      }
+    }
+  }
+
+  // UI-SCK-21, UI-SCK-23: a block of one base element and part elements only, when no one else uses that base element
+  if (config.partElements.length > 0) {
+    const parts = new Set(config.partElements);
+    const baseById = new Map(ents.filter((e) => e.level === 'base' && e.id).map((e) => [e.id, e]));
+    for (const b of ents) {
+      if (b.level !== 'block' || typeof b.singleUserBase === 'string') continue;
+      const rest = b.builtFrom.filter((id) => !parts.has(id));
+      if (rest.length !== 1 || rest.length === b.builtFrom.length || !baseById.has(rest[0])) continue;
+      const base = baseById.get(rest[0]);
+      const used = ents.some((o) => o !== b && (o.level === 'layout' ? o.data.slots.some((s) => s.blocks.includes(base.id)) : (o.level === 'block' || o.level === 'screen') && o.builtFrom.includes(base.id)));
+      if (used) continue;
+      add(b.path, 'base-pair', `is built only from the base element ${base.path} and the part elements ${ids(b.builtFrom.filter((id) => parts.has(id)))}; merge them into one base element that draws its own parts (UI-STR-2)`);
+    }
+  }
+
+  // UI-SCK-26: a base element is named by what it is; a listed domain word as a whole segment of its ID is a finding
+  if (config.domainWords.length > 0) {
+    for (const b of ents) {
+      if (b.level !== 'base' || typeof b.id !== 'string') continue;
+      const segments = new Set(b.id.toUpperCase().split('-'));
+      for (const w of config.domainWords) {
+        if (segments.has(w.toUpperCase())) add(b.path, 'domain-word', `its ID ${b.id} has the domain word ${w}; a base element is named by what it is, not by a product domain (UI-DSG-39)`);
       }
     }
   }

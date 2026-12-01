@@ -23,9 +23,9 @@ An entity that has a problem (UI-ENT-4) is returned with `extends` and the resol
 
 ### UI-ENT-4 — A problem of an entity is returned with a code, the passport path and a reason, and the codes are `malformed`, `level-mismatch`, `cross-level-extends`, `extends-missing` and `extends-cycle`
 - **kind:** req
-- **depends:** UI-ENT-3, UI-ENT-5, UI-STP-8, UI-STP-9, UI-PAL-1, UI-PAL-9, UI-STR-15
+- **depends:** UI-ENT-3, UI-ENT-5, UI-STP-8, UI-STP-9, UI-STP-12, UI-PAL-1, UI-PAL-9, UI-STR-15
 
-The module returns the problems next to the entries, each `{code, path, reason}` with `path` the passport path, in byte order of `path` then `code`. `malformed`: the passport is not valid JSON, a required key of its level is missing or mistyped (UI-STP-8), an `extends` is not spelled as UI-STP-9 says, a pointer names a missing file (UI-PAL-9), or two passports carry the same `id` (UI-PAL-1).
+The module returns the problems next to the entries, each `{code, path, reason}` with `path` the passport path, in byte order of `path` then `code`. `malformed`: the passport is not valid JSON, a required key of its level is missing or mistyped (UI-STP-8), the `singleUserBase` of a block is not a non-empty string (UI-STP-12), an `extends` is not spelled as UI-STP-9 says, a pointer names a missing file (UI-PAL-9), or two passports carry the same `id` (UI-PAL-1).
 `level-mismatch` and `cross-level-extends` are stated by UI-ENT-5. `extends-missing`: the `extends` names no entity, or an entity whose passport is malformed, so that its contract cannot be resolved. `extends-cycle`: an entity reaches itself through its `extends`; one problem is returned for the cycle, naming its chain.
 
 ### UI-ENT-5 — A level that differs from the level of the path, and an `extends` across levels, are problems, never silently accepted

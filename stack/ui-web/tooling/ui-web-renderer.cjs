@@ -4,9 +4,11 @@
 // A renderer is a module exporting `create({viewport, storybookDir})`, which returns (a promise of)
 //   sample(file, id)   the PNG buffer of the first element tagged with the element ID in the HTML file at
 //                      the absolute path `file`, or null when the page has no such element
-//   story(storyId)     {ds, state, png}: the `ds` and `state` parameters of the story (null when it has
+//   story(storyId)     {ds, screen, state, png}: the `ds` and `state` parameters of the story (null when it has
 //                      none), and the PNG buffer of the first element tagged with its `ds` (null when the
-//                      page has none)
+//                      page has none). A story with `screen`, `state` and no `ds` is {ds: null, screen, state, png: null}
+//                      (read for UNDECLARED-STATE only, UI-WEB-126); any other story without both `ds` and `state` has
+//                      `screen` null
 //   storyParams(storyId)  {ds, screen, state}: the three story parameters of the story, each null when it has none;
 //                      no root element is waited for and nothing is captured (the UI board finds the story of a
 //                      state with it, UI-BRD-24)
@@ -70,12 +72,15 @@ async function create({ viewport, storybookDir }) {
         await show(storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-web-ds'),
+          screen: document.body.getAttribute('data-ui-web-screen'),
           state: document.body.getAttribute('data-ui-web-state'),
         }));
-        if (!params.ds || !params.state) return { ds: null, state: null, png: null };
+        // A story with `ds` is an element story and its `screen` is ignored (UI-BRD-24); one with `screen` alone has no root to capture.
+        if (!params.ds && params.screen && params.state) return { ds: null, screen: params.screen, state: params.state, png: null };
+        if (!params.ds || !params.state) return { ds: null, screen: null, state: null, png: null };
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
-        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, state: params.state, png: null };
-        return { ds: params.ds, state: params.state, png: await browserLib.shootRoot(page, params.ds) };
+        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null };
+        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds) };
       },
       async close() {
         if (server !== null) await server.close();

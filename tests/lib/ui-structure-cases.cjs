@@ -1,5 +1,5 @@
 // tests/lib/ui-structure-cases.cjs — the cases of tests/ui-structure.test.sh (facts UI-SCK-7 to UI-SCK-16 and
-// UI-SCK-19): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
+// UI-SCK-19, UI-SCK-21 to UI-SCK-26 and UI-STP-12): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
 // fragment stack/ui/ci/ui-structure.yml. Every check has a fixture that passes and a fixture that fails with the exact
 // finding lines, for both the Angular and the React Native adapter (tests/lib/ui-structure-fixture.cjs); the release
 // checkpoint has both outcomes of the rule that a screen with code decides the roots. Node core only.
@@ -23,10 +23,15 @@ const out = (...lines) => `${lines.join('\n')}\n`;
 const verdict = (n) => `ui-structure: ${n} findings`;
 const exec = (root, ...args) => run(SCRIPT, ['check', '--root', root, ...args]);
 
-// A project of the platform with the changes `over`, and what `check` says of it.
+// A project of the platform with the changes `over`, and what `check` says of it. `config` is the content of
+// .claude/ui-structure.json, when the case has one.
 function project(platform, over, ...args) {
+  return projectWith(platform, over, null, ...args);
+}
+function projectWith(platform, over, config, ...args) {
   const root = tmp(`sck-${platform}`);
   fx.build(root, platform, over);
+  if (config !== null) put(root, '.claude/ui-structure.json', typeof config === 'string' ? config : JSON.stringify(config));
   return { root, res: exec(root, ...args) };
 }
 // The expectation of one case: the exact standard output and the exit code.
@@ -244,6 +249,84 @@ for (const platform of ['angular', 'rn']) {
     expectRun(P('UI-SCK-19 a block with base elements, blocks and markup of its own passes'), ok.res, 0, OK);
   }
 
+  // ---- UI-SCK-21 to UI-SCK-23, UI-STP-12: base-pair -----------------------------------------------------------------------------------------
+  {
+    // FIELD is built from the base element ICON and the part element BUTTON; ICON has no other user
+    const pair = (extra) => Object.assign({ field: { passport: { builtFrom: ['DS-ICON', 'DS-BUTTON'] }, tpl: ['use:icon', 'use:button'] } }, extra);
+    const cfg = { partElements: ['DS-BUTTON'] };
+    const finding = L(ENT.field.dir, 'base-pair', `is built only from the base element ${ENT.icon.dir} and the part elements DS-BUTTON; merge them into one base element that draws its own parts (UI-STR-2)`);
+    expectRun(P('UI-SCK-21 a block of one base element and a part element is reported, naming both'), projectWith(platform, pair(), cfg).res, 1, out(finding, verdict(1)));
+    expectRun(P('UI-SCK-23 the rule fails on every run, with --release too'), projectWith(platform, pair(), cfg, '--release').res, 1, out(finding, verdict(1)));
+    // the part IDs are sorted and comma-separated; a repeated ID counts once
+    const two = projectWith(platform, { field: { passport: { builtFrom: ['DS-ICON', 'DS-LOGIN-FORM', 'DS-BUTTON'] }, tpl: ['use:icon', 'use:form', 'use:button'] } }, { partElements: ['DS-LOGIN-FORM', 'DS-BUTTON', 'DS-BUTTON'] });
+    expectRun(P('UI-SCK-23 several part elements are sorted and comma-separated'), two.res, 1,
+      out(L(ENT.field.dir, 'base-pair', `is built only from the base element ${ENT.icon.dir} and the part elements DS-BUTTON, DS-LOGIN-FORM; merge them into one base element that draws its own parts (UI-STR-2)`), verdict(1)));
+
+    expectRun(P('UI-SCK-22 no config file: the rule finds nothing'), projectWith(platform, pair(), null).res, 0, OK);
+    expectRun(P('UI-SCK-23 an empty part list: the rule finds nothing'), projectWith(platform, pair(), { partElements: [] }).res, 0, OK);
+    expectRun(P('UI-SCK-22 a config without the key is all defaults'), projectWith(platform, pair(), {}).res, 0, OK);
+
+    // the pair removed: the block is built from the base element alone, or from part elements alone
+    expectRun(P('UI-SCK-21 a block built from the base element alone is no pair'), projectWith(platform, { field: { passport: { builtFrom: ['DS-ICON'] }, tpl: ['use:icon'] } }, cfg).res, 0, OK);
+    expectRun(P('UI-SCK-21 a block built from part elements alone is no pair'), projectWith(platform, {}, cfg).res, 0, OK);
+    expectRun(P('UI-SCK-21 a block with a second base element that is no part is no pair'),
+      projectWith(platform, pair(), { partElements: ['DS-LOGIN-FORM'] }).res, 0, OK);
+
+    // a second user of the base element: a block, a screen or a slot of a layout
+    expectRun(P('UI-SCK-21 a base element used by another block is no pair'),
+      projectWith(platform, pair({ form: { passport: { builtFrom: ['DS-FIELD', 'DS-ICON'] }, tpl: ['use:field', 'use:icon'] } }), cfg).res, 0, OK);
+    expectRun(P('UI-SCK-21 a base element listed by a screen is no pair'),
+      projectWith(platform, pair({ home: { passport: { builtFrom: ['DS-LOGIN-FORM', 'DS-ICON'] }, code: false } }), cfg).res, 0, OK);
+    expectRun(P('UI-SCK-21 a base element in a slot of a layout is no pair'),
+      projectWith(platform, pair({ main: { passport: { slots: [{ name: 'header', blocks: ['DS-LOGIN-FORM', 'DS-ICON'] }] }, code: false } }), cfg).res, 0, OK);
+
+    // never reported: a layout block, a block of a block, an unknown ID, an entity with a problem
+    expectRun(P('UI-SCK-23 a layout block with an empty builtFrom is not reported'), projectWith(platform, { field: { passport: { builtFrom: [] }, tpl: ['foreign'] } }, cfg).res, 0, OK);
+    expectRun(P('UI-SCK-23 a block whose one non-part ID is a block is not reported'),
+      projectWith(platform, { form: { passport: { builtFrom: ['DS-FIELD', 'DS-BUTTON'] } } }, cfg).res, 0, OK);
+    // the ghost ID is the template mismatch of `built-from`, and no pair
+    expectRun(P('UI-SCK-23 a block whose one non-part ID names no entity is not reported'),
+      projectWith(platform, { field: { passport: { builtFrom: ['DS-GHOST', 'DS-BUTTON'] } } }, cfg).res, 1,
+      out(L(ENT.field.dir, 'built-from', 'builtFrom differs from the template: extra DS-GHOST'), verdict(1)));
+    const broken = projectWith(platform, pair({ field: { passport: { builtFrom: ['DS-ICON', 'DS-BUTTON'], extends: 'DS-ABSENT@1' }, tpl: ['use:icon', 'use:button'] } }), cfg);
+    check(P('UI-SCK-23 an entity with a problem is judged by the `entity` rule alone'), !broken.res.stdout.includes('base-pair') && broken.res.stdout.includes('[ui-structure/entity]'), broken.res.stdout);
+
+    // UI-STP-12: the opt-out
+    expectRun(P('UI-STP-12 a reason in singleUserBase waives the rule for the block'),
+      projectWith(platform, pair({ field: { passport: { builtFrom: ['DS-ICON', 'DS-BUTTON'], singleUserBase: 'the second user lands next week' }, tpl: ['use:icon', 'use:button'] } }), cfg).res, 0, OK);
+    const bad = (label, value, shown) => {
+      const r = projectWith(platform, pair({ field: { passport: { builtFrom: ['DS-ICON', 'DS-BUTTON'], singleUserBase: value }, tpl: ['use:icon', 'use:button'] } }), cfg);
+      expectRun(P(`UI-STP-12 ${label} is a malformed passport, reported and not waived`), r.res, 1,
+        out(L(ENT.field.dir, 'entity', `malformed: "singleUserBase" must be a string with at least one character other than whitespace, got ${shown}`), verdict(1)));
+    };
+    bad('an empty reason', '', '""');
+    bad('a whitespace reason', ' \t ', JSON.stringify(' \t '));
+    bad('a reason that is no string', true, 'true');
+    // the key on a passport of another level is ignored
+    expectRun(P('UI-STP-12 the key on a base passport is ignored'), projectWith(platform, { icon: { passport: { singleUserBase: '' } } }, cfg).res, 0, OK);
+  }
+
+  // ---- UI-SCK-25, UI-SCK-26: domain-word ---------------------------------------------------------------------------------------------------
+  {
+    const named = (id, extra) => Object.assign({ icon: { passport: { id } } }, extra);
+    const finding = (id, word) => L(ENT.icon.dir, 'domain-word', `its ID ${id} has the domain word ${word}; a base element is named by what it is, not by a product domain (UI-DSG-39)`);
+    const r = projectWith(platform, named('DS-ACME-ICON'), { domainWords: ['ACME'] });
+    expectRun(P('UI-SCK-26 a listed word as a segment is one finding at the base folder'), r.res, 1, out(finding('DS-ACME-ICON', 'ACME'), verdict(1)));
+    expectRun(P('UI-SCK-26 the rule fails on every run, with --release too'), projectWith(platform, named('DS-ACME-ICON'), { domainWords: ['ACME'] }, '--release').res, 1, out(finding('DS-ACME-ICON', 'ACME'), verdict(1)));
+    expectRun(P('UI-SCK-26 an unlisted word is no finding'), projectWith(platform, named('DS-ACME-ICON'), { domainWords: ['WIDGETCO'] }).res, 0, OK);
+    expectRun(P('UI-SCK-26 a word inside a segment is no finding (ROW against DS-ARROW)'), projectWith(platform, named('DS-ARROW'), { domainWords: ['ROW'] }).res, 0, OK);
+    expectRun(P('UI-SCK-26 the match ignores case and the finding shows the word as listed'), projectWith(platform, named('DS-ACME-ICON'), { domainWords: ['acme'] }).res, 1, out(finding('DS-ACME-ICON', 'acme'), verdict(1)));
+    expectRun(P('UI-SCK-25 a word repeated in another case counts once'), projectWith(platform, named('DS-ACME-ICON'), { domainWords: ['ACME', 'Acme'] }).res, 1, out(finding('DS-ACME-ICON', 'ACME'), verdict(1)));
+    expectRun(P('UI-SCK-26 two listed words in one ID are two findings'), projectWith(platform, named('DS-ACME-WIDGETCO'), { domainWords: ['WIDGETCO', 'ACME'] }).res, 1,
+      out(finding('DS-ACME-WIDGETCO', 'ACME'), finding('DS-ACME-WIDGETCO', 'WIDGETCO'), verdict(2)));
+    expectRun(P('UI-SCK-25 an empty list switches the rule off'), projectWith(platform, named('DS-ACME-ICON'), { domainWords: [] }).res, 0, OK);
+    expectRun(P('UI-SCK-25 no config: the rule finds nothing'), projectWith(platform, named('DS-ACME-ICON'), null).res, 0, OK);
+    expectRun(P('UI-SCK-25 a word that no ID carries is valid'), projectWith(platform, {}, { domainWords: ['NOSUCHWORD'] }).res, 0, OK);
+    // a block is named by its use: the word in a block ID is never reported
+    expectRun(P('UI-SCK-26 the same word in a block ID is no finding'),
+      projectWith(platform, {}, { domainWords: ['FIELD'] }).res, 0, OK);
+  }
+
   // ---- UI-SCK-8: the printed lines -----------------------------------------------------------------------------------------------------------------
   {
     // two findings in two entities are sorted by path; one place reported by two identical entries is printed once
@@ -270,8 +353,7 @@ for (const platform of ['angular', 'rn']) {
   const ok = run(SCRIPT, ['check'], { cwd: root });
   expectRun('UI-SCK-7 --root defaults to the current directory', ok, 0, OK);
   put(root, '.claude/ui-linkage.json', '{{{ not json');
-  put(root, '.claude/ui-structure.json', '{{{ not json');
-  expectRun('UI-SCK-7 no config file is read', exec(root), 0, OK);
+  expectRun('UI-SCK-7 a broken config of another tool is not read', exec(root), 0, OK);
   fs.rmSync(path.join(root, '.claude'), { recursive: true });
   eq('UI-SCK-7 the script writes nothing', before, snapshot());
 
@@ -293,6 +375,41 @@ for (const platform of ['angular', 'rn']) {
   eq('UI-SCK-7 a directory of the old layout: exit code 2', 2, old.status);
   eq('UI-SCK-7 a directory of the old layout: nothing on standard output', '', old.stdout);
   check('UI-SCK-7 a directory of the old layout: the message names the directory and the migration section', old.stderr.includes('src/features/core/pages') && old.stderr.includes('Migrating from the old layout'), old.stderr);
+}
+
+// ---- UI-SCK-22, UI-SCK-24: the config errors -----------------------------------------------------------------------------------------------------
+{
+  const root = tmp('sck22');
+  fx.build(root, 'angular');
+  const refuse = (label, text) => {
+    put(root, '.claude/ui-structure.json', text);
+    const r = exec(root);
+    eq(`UI-SCK-22 ${label}: exit code 2`, 2, r.status);
+    eq(`UI-SCK-22 ${label}: nothing on standard output`, '', r.stdout);
+    return r.stderr;
+  };
+  check('UI-SCK-22 a file that is no JSON: the message names the file', refuse('a file that is no JSON', '{{{ not json').startsWith('ui-structure: .claude/ui-structure.json cannot be read as JSON: '));
+  for (const [label, text, tail] of [
+    ['a JSON array', '[]', ' must be a JSON object'],
+    ['a JSON string', '"x"', ' must be a JSON object'],
+    ['null', 'null', ' must be a JSON object'],
+    ['an unknown key', '{"partElement": []}', ': unknown key partElement (known: partElements, domainWords)'],
+    ['a value that is no array', '{"partElements": "DS-BUTTON"}', ': partElements must be an array of palette element IDs'],
+    ['an entry that is no string', '{"partElements": [1]}', ': partElements entry 1 must match DS-[A-Z0-9]+(-[A-Z0-9]+)*'],
+    ['an entry that is no ID', '{"partElements": ["button"]}', ': partElements entry "button" must match DS-[A-Z0-9]+(-[A-Z0-9]+)*'],
+    ['a domainWords value that is no array', '{"domainWords": "ACME"}', ': domainWords must be an array of words'],
+    ['an empty domain word', '{"domainWords": ["ACME", ""]}', ': domainWords: invalid word ""'],
+    ['a domain word with a dash', '{"domainWords": ["A-B"]}', ': domainWords: invalid word "A-B"'],
+    ['a domain word that is a number', '{"domainWords": [7]}', ': domainWords: invalid word 7'],
+    ['an ID that names no element (UI-SCK-24)', '{"partElements": ["DS-BUTTON", "DS-BUTON"]}', ': partElements: unknown palette element DS-BUTON'],
+  ]) {
+    eq(`UI-SCK-22 ${label}: the message`, `ui-structure: .claude/ui-structure.json${tail}\n`, refuse(label, text));
+  }
+  // a part element may be a base element or a block
+  put(root, '.claude/ui-structure.json', '{"partElements": ["DS-BUTTON", "DS-FIELD"]}');
+  expectRun('UI-SCK-24 a base element and a block are both known IDs', exec(root), 0, OK);
+  eq('UI-SCK-24 every unknown ID is named', 'ui-structure: .claude/ui-structure.json: partElements: unknown palette element DS-BUTON\n.claude/ui-structure.json: partElements: unknown palette element DS-FILD\n',
+    refuse('two unknown IDs', '{"partElements": ["DS-BUTON", "DS-FILD"]}'));
 }
 
 // ---- UI-SCK-16: the CI job -------------------------------------------------------------------------------------------------------------------------
@@ -331,6 +448,7 @@ for (const platform of ['angular', 'rn']) {
     eq(`UI-SCK-16 ${label}: the checks run ${flag === '' ? 'without' : 'with'} --release`, flag, got.flag);
   }
   eq('UI-SCK-16 the last rule has no condition', 'undefined', String(resolved.rules[resolved.rules.length - 1].if));
+  check('UI-SCK-16 the layer manifest declares the config file of UI-SCK-22', JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).projectFiles.includes('.claude/ui-structure.json'));
   eq('UI-SCK-16 the layer manifest declares no local check for the job', false, JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).localChecks.some((c) => /ui-structure/.test(c.name + c.command)));
 }
 

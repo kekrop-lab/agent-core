@@ -331,8 +331,8 @@ declared() {
     process.stdout.write(validateProjectFiles(process.argv[3], text).join(" "));
   ' "$LAYER_ROLES" "$REPO_ROOT/$1/layer.json" "$1"
 }
-assert_eq "D1 stack/ui declares its five config files (UI-LAY-6)" \
-  ".claude/ui-linkage.json .claude/ui-affected.json .claude/ui-locale.json .claude/ui-design.json .claude/ui-translator.json" \
+assert_eq "D1 stack/ui declares its six config files (UI-LAY-6)" \
+  ".claude/ui-linkage.json .claude/ui-affected.json .claude/ui-locale.json .claude/ui-design.json .claude/ui-translator.json .claude/ui-structure.json" \
   "$(declared stack/ui)"
 assert_eq "D1 stack/ui-web declares ui-web.json only; ui-affected.json stays with stack/ui" ".claude/ui-web.json" "$(declared stack/ui-web)"
 assert_eq "D1 stack/ui-react-native declares ui-react-native.json only" ".claude/ui-react-native.json" "$(declared stack/ui-react-native)"

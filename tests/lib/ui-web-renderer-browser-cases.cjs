@@ -91,6 +91,11 @@ else { body.className = 'sb-show-errordisplay'; }
     try { await r.story('btn--broken'); } catch (e) { error = e; }
     check('UI-WEB-27 a story that failed to render is a BrowserError naming it, with no wait for a root', error instanceof BrowserError && error.message.includes('btn--broken'), error && error.message);
 
+    // UI-WEB-127: story() carries the screen of a screen story, for the UNDECLARED-STATE check, and no image
+    const scrStory = await r.story('scr--home');
+    eq('UI-WEB-127 story() of a screen story is its screen and state, no ds and no image', 'null src/app/home empty null', `${scrStory.ds} ${scrStory.screen} ${scrStory.state} ${scrStory.png}`);
+    const bothStory = await r.story('scr--both');
+    eq('UI-WEB-127 story() of a story with both ds and screen is an element story and ignores its screen', 'DS-BTN null default', `${bothStory.ds} ${bothStory.screen} ${bothStory.state}`);
     // UI-WEB-123, UI-BRD-24, UI-BRD-34: storyParams reads the three attributes, and waits for no root
     const pr = async (id) => JSON.stringify(await r.storyParams(id));
     eq('UI-WEB-123 UI-BRD-24 storyParams of an element story is its ds and state, and no screen', '{"ds":"DS-BTN","screen":null,"state":"default"}', await pr('btn--now'));

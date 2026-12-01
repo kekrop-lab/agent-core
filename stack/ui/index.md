@@ -14,11 +14,12 @@
 | architect | design.md | on-demand: when routing a `kind::design` Task or cutting implementation Tasks from a closed design Task; design.md#routing, design.md#cutting |
 | designer | design.md | on-demand: at the start of a design Task; design.md#flow for the flow, design.md#mockup for the estimate, pseudo-locale and write-boundary config |
 | designer | interface.md | on-demand: when drawing a mockup; interface.md#a1-stability is binding in design review, interface.md#a2-waiting to interface.md#a8-one-character are orientation |
+| designer | design.md | on-demand: when writing the samples of a base element; design.md#review-diff item 15 states the rules the Reviewer applies (UI-DSG-48 to UI-DSG-50) |
 | designer | palette.md | on-demand: when creating or changing a palette element spec, or when `ui-linkage-check` is red; palette.md#element-spec for the format, palette.md#ownership for who owns what |
 | designer | accessibility.md | on-demand: when drawing a mockup; accessibility.md#wcag-aa is the binding bar, the other anchors are its minimum rules |
 | coder | accessibility.md | on-demand: when implementing or changing a screen or a component; accessibility.md#wcag-aa is the binding bar, the other anchors are its minimum rules |
 | reviewer | accessibility.md | on-demand: when the diff touches the interface of the product; accessibility.md#wcag-aa is the binding bar, check each anchor against the diff |
 | qa | accessibility.md | on-demand: when verifying the behaviour of an interface; accessibility.md#wcag-aa is the binding bar, verify each anchor |
-| reviewer | design.md | on-demand: when reviewing the merge request of a `kind::design` Task; design.md#review-diff |
+| reviewer | design.md | on-demand: when reviewing the merge request of a `kind::design` Task, or a code merge request that touches the samples or stories of a base element; design.md#review-diff |
 | reviewer | interface.md | on-demand: when the diff implements a screen or the interaction behaviour of a component; interface.md#a1-stability is binding in a code merge request too, A2 to A8 are orientation and raise no finding |
 | qa | interface.md | on-demand: when verifying the behaviour of an interface; interface.md#a1-stability is binding, measure it in every state and locale, A2 to A8 are orientation and raise no finding |

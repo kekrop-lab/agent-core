@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.42.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (#376, widened from `git commit` alone to every commit-creating git verb by

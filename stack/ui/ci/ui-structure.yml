@@ -1,6 +1,7 @@
 # ui-structure-check — this layer's blocking CI check of how the UI entities are put together: a base element that
 # uses a palette entity, a block that uses a screen or a layout, a screen or a layout that uses anything but a block
-# and a layout container, a screen that embeds a screen, a passport whose "built from" differs from its template, an
+# and a layout container, a screen that embeds a screen, a passport whose "built from" differs from its template, a
+# base element whose ID has a domain word the project lists, an
 # entity folder that holds code and has no passport, and a template that cannot be read all turn the pipeline red
 # (the UI-SCK facts). The one job serves Angular and React Native alike: the adapter follows from the files of each
 # entity.
