@@ -289,10 +289,32 @@ const SCOPED_ELEMENT = [
   const c = configModule.build(other);
   eq('UI-WEB-13 the style directory of the config decides which file is ignored', true, c.ignoreFiles[0].endsWith('/assets/css/tokens.css'));
   const re = c.rules['declaration-property-value-disallowed-list']['/.*/'][1];
-  eq('UI-WEB-8 only names defined under that style directory are known (known)', false, re.test('var(--only-here)'));
-  eq('UI-WEB-8 only names defined under that style directory are known (unknown)', true, re.test('var(--elsewhere)'));
+  eq('UI-WEB-8 a name defined under the style directory of the config is known', false, re.test('var(--only-here)'));
+  eq('UI-WEB-8 a name defined in a file outside the style directory and outside every entity is unknown', true, re.test('var(--elsewhere)'));
   const empty = configModule.build(tmp('ui-web-stylelint-empty'));
   eq('UI-WEB-8 with no definition at all every var() is unknown', true, empty.rules['declaration-property-value-disallowed-list']['/.*/'][1].test('var(--a)'));
+}
+
+// UI-WEB-8: a custom property declared in the design/ stylesheet of any entity is defined for every stylesheet (global
+// visibility, no registry file in the style layer).
+{
+  const two = tmp('ui-web-stylelint-entity-props');
+  putEntity(two, 'src/ui/base/kit/alpha', 'base');
+  putEntity(two, 'src/ui/base/kit/beta', 'base');
+  put(two, 'design/style/tokens.css', ':root { --space-2: 8px; }\n');
+  put(two, 'src/ui/base/kit/alpha/design/alpha.css', '.x { --a-gap: var(--space-2); }\n');
+  put(two, 'src/ui/base/kit/beta/design/beta.css', '.x { margin: var(--a-gap); }\n');
+  const c = configModule.build(two);
+  const unknown = c.rules['declaration-property-value-disallowed-list']['/.*/'][1];
+  eq('UI-WEB-8 a custom property declared in the design stylesheet of entity A is defined for the stylesheet of entity B', false, unknown.test('var(--a-gap)'));
+  eq('UI-WEB-8 the declaration of the hook itself, over a token, is no finding', false, c.rules['declaration-property-value-disallowed-list']['/.*/'].some((re) => re.test('var(--space-2)')));
+  eq('UI-WEB-8 a name declared nowhere is still unknown', true, unknown.test('var(--undeclared-anywhere)'));
+  eq('UI-WEB-8 a name declared nowhere is unknown with a fallback too', true, unknown.test('var(--undeclared-anywhere, var(--space-2))'));
+  eq('UI-WEB-8 a name that only shares the prefix of a declared hook is unknown', true, unknown.test('var(--a-gap-wide)'));
+  put(two, 'src/ui/base/kit/alpha/design/nested/more.css', '.x { --deep-hook: var(--space-2); }\n');
+  eq('UI-WEB-8 a hook declared in a nested folder of the design subfolder is defined', false, configModule.build(two).rules['declaration-property-value-disallowed-list']['/.*/'][1].test('var(--deep-hook)'));
+  // A raw value hidden in a hook stays a finding wherever it is declared (UI-WEB-12).
+  eq('UI-WEB-12 a raw value in an entity hook is still rejected', true, c.rules['declaration-property-value-disallowed-list']['/.*/'][0].test('4px'));
 }
 
 // The runner picks the files (UI-WEB-13): the style directory and every components directory.

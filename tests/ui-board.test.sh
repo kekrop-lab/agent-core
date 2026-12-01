@@ -1,12 +1,12 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the board generator of stack/ui (stack/ui/tooling/ui-board.cjs; agent-core Task #1179; facts UI-BRD-1 to UI-BRD-3
-# and UI-BRD-5 to UI-BRD-16 in docs/ui/board.md). The cases live in tests/lib/ui-board-cases.cjs and run the script on a fixture
+# Oracle for the board generator of stack/ui (stack/ui/tooling/ui-board.cjs; agent-core Tasks #1179, #1198; facts UI-BRD-1 to UI-BRD-3
+# and UI-BRD-5 to UI-BRD-16, UI-BRD-32, UI-BRD-33 in docs/ui/board.md). The cases live in tests/lib/ui-board-cases.cjs and run the script on a fixture
 # project of ten entities in neutral names (tests/lib/ui-board-fixture.cjs), for the web and for React Native: the tree, the
 # states of an entity, "built from" and "used in", a screen inside its layout (the slot marker rules), the refusals of --out, a
 # broken entity that still exits 0, the React Native states as frames onto the stories of a stand-in Storybook index, the
 # `stories` command, and two builds that are byte-identical. No browser is needed: a state is a frame onto the copied sample.
-# The two CI jobs of the board are tests/ui-board-ci.test.sh.
+# The two CI jobs of the board are tests/ui-board-ci.test.sh; the page script in a real browser is tests/ui-board-browser.test.sh.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
 # (scripts/ci-test-groups/core.list). Needs sh and node on PATH; no network.

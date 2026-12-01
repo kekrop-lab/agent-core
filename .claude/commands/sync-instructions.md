@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag, locally — the working-copy counterpart of the sync-instructions CI button.
 argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions
 
@@ -32,8 +32,9 @@ or fix that script grows reaches both entry points for free (the trampoline cont
   first. Never `glab auth login` / `glab config set token`: that writes the shared, user-global
   `glab` config and silently swaps the identity every other concurrent session's `glab` calls run
   under (`field-notes.md#token-and-identity-discipline`). The commit identity is the inline `GIT_AUTHOR_NAME` /
-  `GIT_AUTHOR_EMAIL` pair when both are exported, otherwise this working copy's `git config user.name` /
-  `user.email`; step 2 refuses when neither yields both, or when an exported committer pair differs from
+  `GIT_AUTHOR_EMAIL` pair when both are exported, otherwise the identity section 7 of
+  `.claude/project_params.md` declares (the DevOps row, or the single row in solo mode), otherwise this
+  working copy's `git config user.name` / `user.email`; step 2 refuses when none yields both, or when an exported committer pair differs from
   the resolved author.
 
 ## What it does
@@ -136,15 +137,19 @@ CI_DEFAULT_BRANCH="${CI_DEFAULT_BRANCH#origin/}"
 
 export CI_SERVER_URL CI_API_V4_URL CI_PROJECT_ID CI_PROJECT_PATH CI_DEFAULT_BRANCH
 
-# --- 2. Commit identity — ONE identity for author and committer. The inline
-#        GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL pair (the role identity a session
-#        exports per command) wins when both are set and non-empty; otherwise
-#        `git config user.name/user.email`, so a working copy with no inline
-#        identity keeps working. sync-instructions.sh passes the result inline
-#        to apply.sh's commit and never writes git config. ------------------
+# --- 2. Commit identity — ONE identity for author and committer, resolved in
+#        this order: (1) the inline GIT_AUTHOR_NAME/GIT_AUTHOR_EMAIL pair (the
+#        role identity a session exports per command) when both are set and
+#        non-empty; (2) the identity section 7 of .claude/project_params.md
+#        declares, read through the vendored hook library identity-table.cjs
+#        (the DevOps row in per-role mode, the single filled row in solo mode);
+#        (3) only when section 7 yields no filled identity, `git config
+#        user.name/user.email`, so a working copy with no filled section 7 keeps
+#        working. sync-instructions.sh passes the result inline to apply.sh's
+#        commit and never writes git config. ----------------------------------
 if [ -n "${GIT_AUTHOR_NAME:-}" ] || [ -n "${GIT_AUTHOR_EMAIL:-}" ]; then
-  # Half a pair is refused, never completed from git config: that would mix
-  # two identities into one commit.
+  # Half a pair is refused, never completed from another source: that would
+  # mix two identities into one commit.
   [ -n "${GIT_AUTHOR_NAME:-}" ] || {
     echo "ERROR: GIT_AUTHOR_EMAIL is set but GIT_AUTHOR_NAME is missing or empty." >&2
     echo "       Export both GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or neither." >&2
@@ -158,12 +163,32 @@ if [ -n "${GIT_AUTHOR_NAME:-}" ] || [ -n "${GIT_AUTHOR_EMAIL:-}" ]; then
   GITLAB_USER_NAME="$GIT_AUTHOR_NAME"
   GITLAB_USER_EMAIL="$GIT_AUTHOR_EMAIL"
 else
-  GITLAB_USER_NAME="$(git config user.name || true)"
-  GITLAB_USER_EMAIL="$(git config user.email || true)"
+  # Any failure here (no node, no reader, no section 7) yields an empty result
+  # that falls through to git config: section 7 is optional for a consumer.
+  # The reader skips unfilled <...> rows; two lines out: username, e-mail.
+  SECTION7_IDENTITY="$(node -e '
+    const t = require(require("path").resolve(".claude/tooling/hooks/identity-table.cjs"));
+    const p = t.loadIdentityTable(process.cwd());
+    // The single filled row counts in solo mode only: in per-role mode an
+    // unfilled DevOps row must not hand the commit to whichever other role is filled.
+    const txt = require("fs").readFileSync(".claude/project_params.md", "utf8");
+    const head = /^##\s+7\./m.exec(txt);
+    const solo = /\*\*Mode:\*\*\s*`?solo/i.test(head ? txt.slice(head.index).split(/\n##\s+\d/)[0] : "");
+    const d = p.find((e) => e.role === "devops") || (solo && p.length === 1 ? p[0] : null);
+    if (d) process.stdout.write(d.username + "\n" + d.email);
+  ' 2>/dev/null || true)"
+  GITLAB_USER_NAME="${SECTION7_IDENTITY%%$'\n'*}"
+  GITLAB_USER_EMAIL=""
+  case "$SECTION7_IDENTITY" in *$'\n'*) GITLAB_USER_EMAIL="${SECTION7_IDENTITY#*$'\n'}" ;; esac
+  if [ -z "$GITLAB_USER_NAME" ] || [ -z "$GITLAB_USER_EMAIL" ]; then
+    GITLAB_USER_NAME="$(git config user.name || true)"
+    GITLAB_USER_EMAIL="$(git config user.email || true)"
+  fi
   [ -n "$GITLAB_USER_NAME" ] && [ -n "$GITLAB_USER_EMAIL" ] || {
-    echo "ERROR: no commit identity found. Neither source yields both a name and an e-mail:" >&2
+    echo "ERROR: no commit identity found. No source yields both a name and an e-mail:" >&2
     echo "       1. the inline GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL environment variables" >&2
-    echo "       2. git config user.name / user.email in this working copy" >&2
+    echo "       2. the identity section 7 of .claude/project_params.md declares" >&2
+    echo "       3. git config user.name / user.email in this working copy" >&2
     echo "       Export GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL, or:" >&2
     echo "       git config user.name \"Your Name\" && git config user.email you@example.com" >&2
     exit 1

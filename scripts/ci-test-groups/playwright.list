@@ -8,3 +8,4 @@ sh tests/ui-determinism-browser.test.sh
 sh tests/ui-browser-render-determinism.test.sh
 sh tests/ui-browser-late-root.test.sh
 sh tests/ui-format-prettier.test.sh
+sh tests/ui-board-browser.test.sh

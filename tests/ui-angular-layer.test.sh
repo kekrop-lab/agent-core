@@ -136,14 +136,14 @@ assert_has "UI-ANG-7 B1 the helpers live in _support/ of a group or a domain and
 assert_has "UI-ANG-7 B1 the helpers are non-element code of that group alone" "$(section_body palette)" 'are the non-element code of that group or domain alone'
 assert_has "UI-ANG-51 B1 the angular-structure job reports a non-element folder under the rule palette" "$(section_body palette)" 'The `angular-structure` job reports, under the rule `palette`, a folder of a group that holds no component and is not `_support/`.'
 assert_has "UI-ANG-8 B2 a folder per unit" "$(section_body unit-folder)" 'Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`'
-assert_has "UI-ANG-8 B2 a story file is required for a palette element only" "$(section_body unit-folder)" 'A palette element also has `<name>.stories.ts`, required for a palette element only;'
-assert_has "UI-ANG-8 B2 a feature component, a directive and a pipe have no story" "$(section_body unit-folder)" 'a feature component, a directive and a pipe have no story. Tests sit next to the unit.'
+assert_has "UI-ANG-8 B2 a story file is required for a palette element only" "$(section_body unit-folder)" 'A palette element (a base element or a block, wherever its folder lies) also has `<name>.stories.ts`, required for a palette element only;'
+assert_has "UI-ANG-8 B2 a screen, a layout, a directive and a pipe have no story" "$(section_body unit-folder)" 'a screen, a layout, a directive and a pipe have no story. Tests sit next to the unit.'
 STYLE_STORIES="$(tr -d '\r' < "$REPO_ROOT/stack/ui-web/style.md" | awk '$0 == "<!-- id: stories -->" && !d { on = 1; next } on && /^<!-- id: / { on = 0; d = 1 } on { print }')"
-assert_has "UI-WEB-15 style.md#stories requires stories for a palette element only" "$STYLE_STORIES" 'Stories are required for a palette element only; a feature component has none.'
+assert_has "UI-WEB-15 style.md#stories requires stories for a palette element only" "$STYLE_STORIES" 'Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout need none, and one that has a story for the UI board marks it by `screen` instead of `ds`'
 assert_has "UI-WEB-15 style.md#stories names the story file of a palette element" "$STYLE_STORIES" 'The stories of a palette element sit in `<stem>.stories.<ext>` beside'
-assert_has "UI-WEB-15 the ui-web README setup step names the stories of a palette element" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-web/README.md")" 'Write the stories of a palette element in `<stem>.stories.<ext>` beside it, with `parameters: { ds, state }` on each state story; a feature component has none.'
+assert_has "UI-WEB-15 the ui-web README setup step names the stories of a palette element" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-web/README.md")" 'Write the stories of a palette element in `<stem>.stories.<ext>` beside it, with `parameters: { ds, state }` on each state story (a base element or a block wherever its folder lies has stories; a screen and a layout need none, and one that has a story for the UI board marks it with `parameters: { screen, state }`, step 9).'
 assert_has "UI-RN-15 the ui-react-native README setup step names the stories of a palette element" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-react-native/README.md")" 'Write the stories of a palette element in `<stem>.stories.tsx` beside it'
-assert_has "UI-RN-15 the ui-react-native style.md requires stories for a palette element only" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-react-native/style.md")" 'Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.tsx`'
+assert_has "UI-RN-15 the ui-react-native style.md requires stories for a palette element only" "$(tr -d '\r' < "$REPO_ROOT/stack/ui-react-native/style.md")" 'Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx`'
 assert_has "UI-ANG-9 B3 at most 5 files per palette folder" "$(section_body palette-size)" 'At most 5 files per palette folder. More means splitting into subfolders.'
 assert_has "UI-ANG-9 B3 the _support/ subfolder is outside the 5-file count" "$(section_body palette-size)" 'The helper subfolder `_support/` of a group or a domain (see `palette`) is outside this count.'
 assert_has "UI-ANG-9 B3 the angular-structure job reports a folder over the count" "$(section_body palette-size)" 'The `angular-structure` job reports a folder over the count.'
@@ -321,8 +321,8 @@ assert_eq "UI-ANG-38 the target uses the Angular builder, .storybook, storybook-
 PREVIEW="$(tr -d '\r' < "$LAYER/templates/storybook-preview.ts")"
 assert_eq "UI-ANG-39 the preview has no CSS import" "0" "$(printf '%s\n' "$PREVIEW" | grep -c "^import .*css['\"]" || true)"
 assert_has "UI-ANG-39 the preview imports the pseudo-locale of stack/ui" "$PREVIEW" "import '../.claude/stack/ui/tooling/ui-pseudo-locale.js';"
-assert_has "UI-ANG-39 the preview keeps the decorator on ds and state" "$PREVIEW" "body.setAttribute('data-ui-web-ds', ds);"
-assert_has "UI-ANG-39 the preview removes the attributes of a story without both parameters" "$PREVIEW" "body.removeAttribute('data-ui-web-state');"
+assert_has "UI-ANG-39 UI-WEB-123 the preview keeps the decorator on ds, screen and state" "$PREVIEW" "set('data-ui-web-screen', screen);"
+assert_has "UI-ANG-39 UI-WEB-123 the preview removes the attribute of a parameter that is no string" "$PREVIEW" "else body.removeAttribute(name);"
 assert_has "UI-ANG-39 the preview exports the decorators" "$PREVIEW" "export default { decorators };"
 assert_has "UI-ANG-39 UI-WEB-73 the preview comment says the token CSS and the global stylesheets are loaded by the styles option" "$(printf '%s\n' "$PREVIEW" | tr '\n' ' ' | sed 's|// ||g; s|  *| |g')" "so the token CSS and the global stylesheets are loaded by \`styles\` in angular.json"
 ANG_README_FLAT="$(tr -d '\r' < "$LAYER/README.md" | tr '\n' ' ')"

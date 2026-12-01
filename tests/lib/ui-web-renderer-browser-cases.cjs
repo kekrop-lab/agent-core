@@ -62,6 +62,9 @@ if (id === 'btn--now') { params(); box(); body.className = 'sb-show-main'; }
 else if (id === 'btn--late') { params(); body.className = 'sb-show-main'; setTimeout(box, 1500); }
 else if (id === 'btn--late-image') { params(); body.className = 'sb-show-main'; setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.display = 'inline-block'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/slow.png'; d.appendChild(i); body.appendChild(d); }, 1500); }
 else if (id === 'btn--never') { params(); body.className = 'sb-show-main'; }
+else if (id === 'scr--home') { body.setAttribute('data-ui-web-screen', 'src/app/home'); body.setAttribute('data-ui-web-state', 'empty'); body.className = 'sb-show-main'; }
+else if (id === 'scr--both') { params(); body.setAttribute('data-ui-web-screen', 'src/app/home'); body.className = 'sb-show-main'; }
+else if (id === 'plain--story') { body.className = 'sb-show-main'; }
 else { body.className = 'sb-show-errordisplay'; }
 </script></body></html>
 `);
@@ -87,13 +90,26 @@ else { body.className = 'sb-show-errordisplay'; }
     let error = null;
     try { await r.story('btn--broken'); } catch (e) { error = e; }
     check('UI-WEB-27 a story that failed to render is a BrowserError naming it, with no wait for a root', error instanceof BrowserError && error.message.includes('btn--broken'), error && error.message);
+
+    // UI-WEB-123, UI-BRD-24, UI-BRD-34: storyParams reads the three attributes, and waits for no root
+    const pr = async (id) => JSON.stringify(await r.storyParams(id));
+    eq('UI-WEB-123 UI-BRD-24 storyParams of an element story is its ds and state, and no screen', '{"ds":"DS-BTN","screen":null,"state":"default"}', await pr('btn--now'));
+    eq('UI-WEB-123 UI-BRD-24 storyParams of a screen story is its screen and state, and no ds', '{"ds":null,"screen":"src/app/home","state":"empty"}', await pr('scr--home'));
+    eq('UI-WEB-123 UI-BRD-24 storyParams of a story with both reports both', '{"ds":"DS-BTN","screen":"src/app/home","state":"default"}', await pr('scr--both'));
+    eq('UI-WEB-123 storyParams of a story with no parameter is three nulls', '{"ds":null,"screen":null,"state":null}', await pr('plain--story'));
+    const quickStart = Date.now();
+    const noRoot = await pr('btn--never');
+    check('UI-BRD-34 storyParams of a story whose root never appears answers at once with its parameters, no wait of 10 s for the root', noRoot === '{"ds":"DS-BTN","screen":null,"state":"default"}' && Date.now() - quickStart < 5000, `${noRoot} ${Date.now() - quickStart} ms`);
+    let broken = null;
+    try { await r.storyParams('btn--broken'); } catch (e) { broken = e; }
+    check('UI-BRD-34 storyParams of a story that failed to render is a BrowserError naming it', broken instanceof BrowserError && broken.message.includes('btn--broken'), broken && broken.message);
   } finally {
     await r.close();
     slow.closeAllConnections();
     await new Promise((resolve) => slow.close(resolve));
   }
 
-  finish('the real screenshot renderer, with a real Chromium on a synthetic static Storybook, captures a story whose root appears 1.5 s after sb-show-main, reports no image for a story that never renders its root after a wait of about 10 s, and raises a BrowserError for a story that failed to render');
+  finish('the real screenshot renderer, with a real Chromium on a synthetic static Storybook, reads the story parameters ds, screen and state without waiting for a root, captures a story whose root appears 1.5 s after sb-show-main, reports no image for a story that never renders its root after a wait of about 10 s, and raises a BrowserError for a story that failed to render');
 }
 
 main().catch((e) => { process.stderr.write(`${e && e.stack ? e.stack : e}\n`); process.exit(1); });

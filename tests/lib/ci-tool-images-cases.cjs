@@ -63,7 +63,6 @@ const BASE_JOBS = [
   ['ui', 'ui-linkage', ['ui-linkage-check']],
   ['ui', 'ui-locale', ['ui-locale-check']],
   ['ui', 'ui-structure', ['ui-structure-check']],
-  ['ui-web', 'ui-web-board', ['ui-web-board']],
 ];
 const BASE_DEFAULT_RE = /^\$CI_REGISTRY_IMAGE\/agent-core-base:([1-9][0-9]*)$/;
 const baseDefaults = [];
@@ -111,7 +110,7 @@ function layerImages(layer, variable) {
 }
 const web = layerImages('ui-web', 'UI_WEB_IMAGE');
 const rn = layerImages('ui-react-native', 'UI_RN_IMAGE');
-for (const [what, set, variable, count] of [['TOOL-IMG-3 the web layer', web, '$UI_WEB_IMAGE', 6], ['TOOL-IMG-4 the React Native layer', rn, '$UI_RN_IMAGE', 6]]) {
+for (const [what, set, variable, count] of [['TOOL-IMG-3 the web layer', web, '$UI_WEB_IMAGE', 7], ['TOOL-IMG-4 the React Native layer', rn, '$UI_RN_IMAGE', 6]]) {
   check(`${what}: the hidden defaults jobs name an image (${count} fragments)`, set.images.length === count, set.images.length);
   for (const [where, image] of set.images) eq(`${what}: ${where} runs on ${variable}`, variable, image);
   eq(`${what}: every fragment sets the default of the variable`, count, set.defaults.length);
@@ -153,8 +152,8 @@ eq('TOOL-IMG-5 the Dockerfiles of the four images and of the own-job images are 
 check('TOOL-IMG-5 no shipped fragment or generated job names agent-core-ci', !/agent-core-ci/.test(FRAGMENTS.map((f) => f.code).join('') + stripComments(read('bootstrap.sh')).split('\n').filter((l) => /^\s*echo /.test(l)).join('')));
 
 const uniq = (a) => [...new Set(a)];
-eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (eleven fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
-eq('TOOL-IMG-6 the base image variable is set in 13 places: eleven fragment jobs and the two generated jobs', 13, baseDefaults.length);
+eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (ten fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
+eq('TOOL-IMG-6 the base image variable is set in 12 places: ten fragment jobs and the two generated jobs', 12, baseDefaults.length);
 const baseDefault = baseDefaults[0];
 check('TOOL-IMG-6 the base default is the registry reference of agent-core-base with an exact tag', BASE_DEFAULT_RE.test(baseDefault), baseDefault);
 eq('TOOL-IMG-7 the base default tag is the tag of its build job', `${REG}/agent-core-base:${tagOf['agent-core-base']}`, baseDefault);

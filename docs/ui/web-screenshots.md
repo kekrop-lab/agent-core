@@ -196,7 +196,7 @@ When the dependency tree has no `storybook` package, the job stops before the St
 - **kind:** req
 - **depends:** UI-WEB-42, UI-WEB-43, UI-WA-5, UI-RN-48
 
-Every job of the layers `ui-web` and `ui-react-native` that installs the consumer's dependencies by UI-WEB-42 or UI-RN-48 (the screenshot jobs and the accessibility jobs, each with its release job) caches the download store of the package manager the lockfile selects (the npm cache for `package-lock.json`, the pnpm store for `pnpm-lock.yaml`, the Yarn cache for `yarn.lock`), and never `node_modules`. The store directory is inside the project directory, because GitLab caches only paths there. The install command, its frozen flag and the refusals of UI-WEB-42 are unchanged, and `UI_WEB_INSTALL` or `UI_RN_INSTALL` still replaces the whole command (UI-WEB-43); the cache definition does not change with it. A consumer does nothing for this: the cache definition ships in the jobs.
+Every job of the layers `ui-web` and `ui-react-native` that installs the consumer's dependencies by UI-WEB-42 or UI-RN-48 (the screenshot jobs and the accessibility jobs, each with its release job, and `ui-web-board`) caches the download store of the package manager the lockfile selects (the npm cache for `package-lock.json`, the pnpm store for `pnpm-lock.yaml`, the Yarn cache for `yarn.lock`), and never `node_modules`. The store directory is inside the project directory, because GitLab caches only paths there. The install command, its frozen flag and the refusals of UI-WEB-42 are unchanged, and `UI_WEB_INSTALL` or `UI_RN_INSTALL` still replaces the whole command (UI-WEB-43); the cache definition does not change with it. A consumer does nothing for this: the cache definition ships in the jobs.
 
 ### UI-WEB-96 — The dependency cache has one key per lockfile kind, derived from that lockfile, and a project has one live cache
 - **kind:** req
@@ -216,7 +216,7 @@ The choice is made on the ref the pipeline actually runs for, so it holds in a m
 - **kind:** req
 - **depends:** UI-WEB-94, UI-WEB-96, VEN-STK-23
 
-The key of UI-WEB-96 and the policy of UI-WEB-94 can be replaced per job in its hook (`.ui-web-screenshots-project`, `.ui-web-a11y-project`, `.ui-react-native-screenshots-project`, `.ui-react-native-a11y-project` and the four `-release-project` hooks). GitLab does not merge `cache:` lists, so a hook that sets `cache:` replaces the whole list of the job: a consumer that overrides the key or the policy restates all three entries of UI-WEB-96, paths included. As in VEN-STK-23, a consumer replaces the policy by setting `cache: policy:` literally in the hook, and it then applies to every pipeline, the default branch included; a variable of the policy, set in the hook or as a project variable, does not change the default-branch policy, because the job's `rules:variables` takes precedence over a job variable.
+The key of UI-WEB-96 and the policy of UI-WEB-94 can be replaced per job in its hook (`.ui-web-screenshots-project`, `.ui-web-a11y-project`, `.ui-web-board-project`, `.ui-react-native-screenshots-project`, `.ui-react-native-a11y-project` and the four `-release-project` hooks). GitLab does not merge `cache:` lists, so a hook that sets `cache:` replaces the whole list of the job: a consumer that overrides the key or the policy restates all three entries of UI-WEB-96, paths included. As in VEN-STK-23, a consumer replaces the policy by setting `cache: policy:` literally in the hook, and it then applies to every pipeline, the default branch included; a variable of the policy, set in the hook or as a project variable, does not change the default-branch policy, because the job's `rules:variables` takes precedence over a job variable.
 
 ### UI-WEB-97 — The layer recommends a consumer to turn OFF the GitLab setting "Use separate caches for protected branches"
 - **kind:** info
@@ -227,9 +227,9 @@ The recommendation about the GitLab setting "Use separate caches for protected b
 
 ### UI-WEB-49 — Before any work, a screenshot or accessibility job compares the Playwright version of its image with the pinned one
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35
+- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35, UI-WEB-124
 
-The screenshot jobs and the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`) are the only jobs of the layer that run Playwright, and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`. In its `mr` and `full` modes the script runs the preflight first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
+The screenshot jobs, the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`) and `ui-web-board` are the only jobs of the layer that run Playwright and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`. In its `mr` and `full` modes the script runs the preflight first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
 The version of the job is the exact Playwright version of the README table (UI-WEB-22), held by the script; the preflight compares the image with it and installs nothing. The version of the image is read from the tag of the image reference: the value of `CI_JOB_IMAGE`, or of `UI_WEB_IMAGE` (UI-WEB-35) when `CI_JOB_IMAGE` is not set. The tag must be of the form `v<X.Y.Z>`, optionally followed by `-<suffix>`, and the version is `<X.Y.Z>`. A tag whose version part is not exactly `<X.Y.Z>`, such as `v1.2-1.2.3`, is unreadable, never parsed to a shorter version.
 
 ### UI-WEB-52 — Why the image version is read from its tag
@@ -240,14 +240,21 @@ The Playwright version of the job (UI-WEB-49) is the one the browser driver of t
 
 ### UI-WEB-50 — A version mismatch or an unreadable image tag fails the job at once with one line, exit 2
 - **kind:** req
-- **depends:** UI-WEB-49
+- **depends:** UI-WEB-49, UI-WEB-124
 
-On a mismatch the preflight of UI-WEB-49 writes this one line to standard error and exits 2, with nothing fetched, installed or built:
+On a mismatch the preflight of UI-WEB-49 writes this one line to standard error and exits 2, with nothing fetched, installed or built (the prefix is the job label, UI-WEB-124):
 `ui-web-screenshots: Playwright image version <image-version> does not match playwright package version <package-version>; <variable> chose the image <image-reference>`
 When the tag gives no version it exits 2 the same way with this line:
 `ui-web-screenshots: no Playwright version can be read from the tag of the image <image-reference> chosen by <variable>; use a tag of the form v<X.Y.Z> or v<X.Y.Z>-<suffix>`
 The `<variable>` is the one the preflight read the image reference from, `CI_JOB_IMAGE` or `UI_WEB_IMAGE` (UI-WEB-49). Equal versions let the job go on; nothing is printed.
 The first line is the one that replaces an obscure browser-launch failure of a consumer who set `UI_WEB_IMAGE` to another version. The second is a refusal and not a pass: a version that cannot be read is not known to match.
+
+### UI-WEB-124 — `ui-web-board` runs the version preflight as the first line of its script, under its own label
+- **kind:** req
+- **depends:** UI-WEB-49, UI-WEB-50, UI-BRD-30, UI-BRD-34
+
+The first line of the script of `ui-web-board` is `UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight`, the mode of UI-WEB-49 that runs the version check alone, before the install and the Storybook build, because the job starts the browser to find the stories of web states (UI-BRD-34).
+The prefix of the two lines of UI-WEB-50 is the job label: `ui-web-screenshots` for the screenshot jobs and `ui-web-board` for this job, so a mismatch reads `ui-web-board: Playwright image version <image-version> does not match ...` and exits 2 with nothing installed or built.
 
 ### UI-WEB-122 — The key `baselines` of the web config is an unknown key whose message names the migration section
 - **kind:** req

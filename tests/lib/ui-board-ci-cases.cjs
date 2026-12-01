@@ -19,6 +19,8 @@ const fx = require('./ui-board-fixture.cjs');
 const REPO = path.join(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(REPO, ...p), 'utf8');
 const WEB = yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'));
+// the screenshot job as GitLab merges it, which the board of the web layer shares its image, cache and input variables with
+const shotsDefaults = ev.resolveJob(yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml')), 'ui-web-screenshots', {});
 const RN = yaml.parse(read('stack', 'ui-react-native', 'ci', 'ui-rn-board.yml'));
 const SHOTS = yaml.parse(read('stack', 'ui-react-native', 'ci', 'ui-rn-screenshots.yml'));
 const strip = (t) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
@@ -36,22 +38,33 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   eq('UI-BRD-17 the fragment defines the job ui-web-board, its defaults and nothing else', JSON.stringify(['.ui-web-board-defaults', 'ui-web-board']), JSON.stringify(Object.keys(WEB)));
   check('UI-BRD-17 VEN-SEAM-9 every runnable job of the fragment starts with the basename of its layer, the rule of bootstrap.sh', Object.keys(WEB).filter((k) => !k.startsWith('.')).every((k) => k.startsWith('ui-web-')));
   eq('UI-BRD-17 the job is in the verify stage', 'verify', job.stage);
-  eq('UI-BRD-17 VEN-SYNC-6 it runs on the base image, which carries Node and installs nothing', '$AGENT_CORE_BASE_IMAGE', job.image);
-  eq('UI-BRD-17 it runs the script `build` from the repository root and nothing else', JSON.stringify(['node .claude/stack/ui/tooling/ui-board.cjs build']), JSON.stringify(job.script));
+  const defaults = WEB['.ui-web-board-defaults'];
+  eq('UI-BRD-17 UI-WEB-35 it runs on the image of the screenshot jobs, UI_WEB_IMAGE, with the same default', JSON.stringify(['$UI_WEB_IMAGE', shotsDefaults.variables.UI_WEB_IMAGE]), JSON.stringify([defaults.image, defaults.variables.UI_WEB_IMAGE]));
+  eq('UI-WEB-124 UI-WEB-49 the first line of the script is the version preflight under the label of the board', 'UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight', job.script[0]);
+  eq('UI-BRD-17 UI-BRD-30 it installs, builds Storybook with the command the job script resolves, and then runs `build --storybook storybook-static` from the repository root', JSON.stringify([
+    'UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight',
+    'UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install',
+    'UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build',
+    'node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static',
+  ]), JSON.stringify(job.script));
   eq('UI-BRD-17 it is interruptible', true, job.interruptible);
   check('UI-BRD-17 it is blocking: no allow_failure, in the job or in a rule', job.allow_failure === undefined && job.rules.every((r) => r.allow_failure === undefined));
-  check('UI-BRD-17 the job installs nothing', !/\b(?:npm|pnpm|yarn|apk|apt-get|pip)\b/.test(strip(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'))));
+  check('UI-BRD-30 the script names no package manager and no Storybook command itself: the install and the build are the job script\'s', !/\b(?:npm|pnpm|yarn|storybook|apk|apt-get|pip)\b/.test(job.script.join('\n').replace(/\.claude\/stack\/[a-z-]+\/tooling\/[a-z-]+\.[a-z]+|--storybook storybook-static/g, '')));
+  eq('UI-BRD-30 it waits for the build of the web image and for nothing else: no needs on ui-web-screenshots and no artifact of it', JSON.stringify([['ui-web-image-build'], undefined]), JSON.stringify([[].concat(job.needs), job.dependencies]));
+  check('UI-BRD-30 the fragment names the screenshot job only in comments and in the job script it runs', !/ui-web-screenshots\b(?!-job\.sh)/.test(strip(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'))));
   eq('UI-BRD-17 it extends its defaults, then the project hook (VEN-SEAM-10)', JSON.stringify(['.ui-web-board-defaults', '.ui-web-board-project']), JSON.stringify(job.extends));
-  eq('UI-BRD-17 the output directory is the job artifact, exposed on the merge request', JSON.stringify({ expose_as: 'ui board', paths: ['ui-board/'], expire_in: '14 days' }), JSON.stringify(job.artifacts));
-  eq('UI-BRD-17 the artifact is the directory the script writes by default', 'ui-board/', job.artifacts.paths[0]);
+  eq('UI-BRD-17 the output directory is the job artifact, exposed on the merge request', JSON.stringify({ expose_as: 'ui board', paths: ['ui-board/'], expire_in: '14 days' }), JSON.stringify(defaults.artifacts));
+  eq('UI-BRD-17 the artifact is the directory the script writes by default', 'ui-board/', defaults.artifacts.paths[0]);
   check('UI-BRD-17 the script writes no other directory by default', !/--out/.test(job.script.join(' ')));
-  check('UI-BRD-17 the job waits for the build of the base image (TOOL-IMG-14)', [].concat(job.needs).includes('agent-core-base-image-build'));
+  check('UI-BRD-17 TOOL-IMG-14 the job waits for the build of the web image', [].concat(job.needs).includes('ui-web-image-build'));
   check('UI-BRD-17 the job is in the web layer and no rule looks at the files of the tree to tell the platforms apart', !/exists|sample\.tsx/.test(strip(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'))) && !fs.existsSync(path.join(REPO, 'stack', 'ui', 'ci', 'ui-board.yml')) && !fs.existsSync(path.join(REPO, 'stack', 'ui', 'ci', 'ui-web-board.yml')));
 
   const rules = job.rules;
   eq('UI-BRD-17 two rules: the merge request, the push to the default branch', 2, rules.length);
   eq('UI-BRD-17 the first rule is the merge request event, compared with the default branch', JSON.stringify(['$CI_PIPELINE_SOURCE == "merge_request_event"', 'refs/heads/$CI_DEFAULT_BRANCH']), JSON.stringify([rules[0].if, rules[0].changes.compare_to]));
-  eq('UI-BRD-17 UI-BRD-20 CI-FP-3 the push to the default branch carries no filter', JSON.stringify({ if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' }), JSON.stringify(rules[1]));
+  eq('UI-BRD-17 UI-BRD-20 CI-FP-3 UI-WEB-94 the push to the default branch carries no filter, and uploads the dependency cache', JSON.stringify({ if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', variables: { UI_WEB_CACHE_POLICY: 'pull-push' } }), JSON.stringify(rules[1]));
+  eq('UI-BRD-30 UI-WEB-93 UI-WEB-96 the job caches the download store of the manager its lockfile selects, as the screenshot job does, and restores it on a merge request', JSON.stringify([shotsDefaults.cache, 'pull']), JSON.stringify([defaults.cache, defaults.variables.UI_WEB_CACHE_POLICY]));
+  eq('UI-WEB-93 the store directories are those of the screenshot job', JSON.stringify(['npm_config_cache', 'npm_config_store_dir', 'YARN_CACHE_FOLDER'].map((k) => shotsDefaults.variables[k])), JSON.stringify(['npm_config_cache', 'npm_config_store_dir', 'YARN_CACHE_FOLDER'].map((k) => defaults.variables[k])));
 }
 
 // the pipelines of a web tree
@@ -67,16 +80,29 @@ const inWeb = (p, hook) => ev.evaluate(webJob(hook), p).included;
     ['the script of the layer', '.claude/stack/ui/tooling/ui-board.cjs', true],
     ['another file of the layer', '.claude/stack/ui/tooling/ui-composition.cjs', true],
     ['the fragment of the job', '.claude/stack/ui-web/ci/ui-web-board.yml', true],
+    ['the config of the web layer, whose viewport is a width of the page', '.claude/ui-web.json', true],
+    ['the config of the React Native layer, whose viewport is the other width of the page', '.claude/ui-react-native.json', true],
     ['.gitlab-ci.yml', '.gitlab-ci.yml', true],
     ['tsconfig.json at the root', 'tsconfig.json', true],
     ['tsconfig.base.json at the root, a file of the extends chain', 'tsconfig.base.json', true],
     ['a tsconfig of a project folder outside src', 'projects/app/tsconfig.app.json', true],
     ['a document outside every input', 'docs/notes.md', false],
     ['the readme', 'README.md', false],
-    ['a package manifest: the job installs nothing', 'package.json', false],
-    ['a lock file: the job installs nothing', 'package-lock.json', false],
-    ['a json file that is no tsconfig', 'config/settings.json', false],
-    ['another fragment of the web layer', '.claude/stack/ui-web/ci/ui-web-format.yml', false],
+    ['a package manifest: the Storybook build reads it (UI-BRD-31)', 'package.json', true],
+    ['a package manifest of a workspace', 'projects/app/package.json', true],
+    ['the lock file of the install', 'package-lock.json', true],
+    ['the pnpm lock file', 'pnpm-lock.yaml', true],
+    ['a .storybook file (UI-BRD-31)', '.storybook/main.ts', true],
+    ['a .storybook file of a workspace project', 'projects/app/.storybook/preview.ts', true],
+    ['a file that steers the install', '.npmrc', true],
+    ['a file that steers the build', '.env.production', true],
+    ['the layer of the screenshots, another fragment of it', '.claude/stack/ui-web/ci/ui-web-format.yml', true],
+    ['the Storybook build script of the Angular layer', '.claude/stack/angular/tooling/angular-storybook-build.sh', true],
+    ['a style file of the style layer (UI_WEB_STYLE_INPUT)', 'design/style/base.css', true],
+    ['a token source (UI_WEB_TOKENS_INPUT)', 'design/tokens/colors.json', true],
+    ['a component stylesheet outside src, an input of the source variable of the screenshot job (UI_WEB_SOURCE_INPUT)', 'libs/x/button.css', true],
+    ['a json file that is no tsconfig, of the kinds of UI_WEB_SOURCE_INPUT', 'config/settings.json', true],
+    ['a Markdown file, which no source kind names', 'libs/x/notes.md', false],
   ];
   for (const [what, file, expected] of cases) {
     eq(`UI-BRD-20 CI-FP-1 a merge request that changes ${what} ${expected ? 'holds' : 'does not hold'} the job`, expected, inWeb(mr([file])));
@@ -92,11 +118,20 @@ const inWeb = (p, hook) => ev.evaluate(webJob(hook), p).included;
   const V = ['UI_WEB_BOARD_DESIGN_INPUT', 'UI_WEB_BOARD_GLOBAL_INPUT', 'UI_WEB_BOARD_SOURCE_INPUT'];
   eq('UI-BRD-20 CI-FP-4 the three variables and their defaults', JSON.stringify({ UI_WEB_BOARD_DESIGN_INPUT: 'src/**/design/**/*', UI_WEB_BOARD_GLOBAL_INPUT: 'design/**/*', UI_WEB_BOARD_SOURCE_INPUT: 'src/**/*' }),
     JSON.stringify(Object.fromEntries(V.map((k) => [k, job.variables[k]]))));
-  eq('UI-BRD-20 CI-FP-2 the machinery paths and the three variables are the whole list, with no negation', JSON.stringify(['.gitlab-ci.yml', '.claude/stack/ui-web/ci/ui-web-board.yml', '.claude/stack/ui/**/*', '**/tsconfig*.json', '$UI_WEB_BOARD_DESIGN_INPUT', '$UI_WEB_BOARD_GLOBAL_INPUT', '$UI_WEB_BOARD_SOURCE_INPUT']), JSON.stringify(WEB['ui-web-board'].rules[0].changes.paths));
+  // UI-BRD-31: the list adds every machinery path of the screenshot job and its three variables, with the defaults of UI-WEB-118
+  const shotsRaw = yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
+  const shotPaths = shotsRaw['ui-web-screenshots'].rules[0].changes.paths.filter((p) => !p.startsWith('$'));
+  const boardPaths = WEB['ui-web-board'].rules[0].changes.paths;
+  eq('UI-BRD-20 UI-BRD-31 CI-FP-2 the list is the machinery of the screenshot job, the fragment of the board, the two layer configs, the tsconfig files and the six variables, with no negation', JSON.stringify([...shotPaths, '.claude/stack/ui-web/ci/ui-web-board.yml', '.claude/ui-react-native.json', '**/tsconfig*.json', '$UI_WEB_BOARD_DESIGN_INPUT', '$UI_WEB_BOARD_GLOBAL_INPUT', '$UI_WEB_BOARD_SOURCE_INPUT', '$UI_WEB_STYLE_INPUT', '$UI_WEB_TOKENS_INPUT', '$UI_WEB_SOURCE_INPUT'].sort()), JSON.stringify([...boardPaths].sort()));
+  eq('UI-BRD-31 UI-WEB-118 the style, token and source variables have the defaults of the screenshot job', JSON.stringify(['UI_WEB_STYLE_INPUT', 'UI_WEB_TOKENS_INPUT', 'UI_WEB_SOURCE_INPUT'].map((k) => shotsDefaults.variables[k])), JSON.stringify(['UI_WEB_STYLE_INPUT', 'UI_WEB_TOKENS_INPUT', 'UI_WEB_SOURCE_INPUT'].map((k) => job.variables[k])));
+  const styleHook = { variables: { UI_WEB_STYLE_INPUT: 'brand/style/**/*', UI_WEB_TOKENS_INPUT: 'brand/tokens/**/*', UI_WEB_SOURCE_INPUT: 'web/**/*.{ts,html}' } };
+  eq('UI-BRD-31 CI-FP-4 the style, token and source variables of the hook decide, and the hook cannot remove a machinery path', 'true true true false true true', [inWeb(mr(['brand/style/a.txt']), styleHook), inWeb(mr(['brand/tokens/a.txt']), styleHook), inWeb(mr(['web/x/a.ts']), styleHook), inWeb(mr(['libs/y/a.ts']), styleHook), inWeb(mr(['package-lock.json']), styleHook), inWeb(mr(['.storybook/main.ts']), styleHook)].join(' '));
+  // A .txt file is of no kind of UI_WEB_SOURCE_INPUT, so the variables are told apart by it (the list errs wide: a source-kind file anywhere starts the job).
+  eq('UI-BRD-31 the default style and token variables start the job through a file of no source kind', 'true true', [inWeb(mr(['design/style/a.txt'])), inWeb(mr(['design/tokens/a.txt']))].join(' '));
   const hook = { variables: { UI_WEB_BOARD_SOURCE_INPUT: '{web,projects}/**/*', UI_WEB_BOARD_DESIGN_INPUT: '{web,projects}/**/design/**/*', UI_WEB_BOARD_GLOBAL_INPUT: 'brand/**/*' } };
-  eq('UI-BRD-20 CI-FP-4 the source variable of the hook starts the job, the default source directory no longer does', 'true false', [inWeb(mr(['projects/app/a.ts']), hook), inWeb(mr(['src/a.ts']), hook)].join(' '));
-  eq('UI-BRD-20 CI-FP-4 the design and global variables of the hook', 'true false true false', [inWeb(mr(['web/x/design/p.json']), hook), inWeb(mr(['src/x/design/p.json']), hook), inWeb(mr(['brand/t.css']), hook), inWeb(mr(['design/t.css']), hook)].join(' '));
-  eq('UI-BRD-20 CI-FP-2 an override never removes the machinery, tsconfig included', 'true true true', [inWeb(mr(['.claude/stack/ui/tooling/ui-board.cjs']), hook), inWeb(mr(['.gitlab-ci.yml']), hook), inWeb(mr(['tsconfig.base.json']), hook)].join(' '));
+  eq('UI-BRD-20 CI-FP-4 the source variable of the hook starts the job, the default source directory no longer does', 'true false', [inWeb(mr(['projects/app/a.txt']), hook), inWeb(mr(['src/a.txt']), hook)].join(' '));
+  eq('UI-BRD-20 CI-FP-4 the design and global variables of the hook', 'true false true false', [inWeb(mr(['web/x/design/p.txt']), hook), inWeb(mr(['src/x/design/p.txt']), hook), inWeb(mr(['brand/t.txt']), hook), inWeb(mr(['design/t.txt']), hook)].join(' '));
+  eq('UI-BRD-20 CI-FP-2 an override never removes the machinery, tsconfig and the two layer configs included', 'true true true true true', [inWeb(mr(['.claude/stack/ui/tooling/ui-board.cjs']), hook), inWeb(mr(['.gitlab-ci.yml']), hook), inWeb(mr(['tsconfig.base.json']), hook), inWeb(mr(['.claude/ui-web.json']), hook), inWeb(mr(['.claude/ui-react-native.json']), hook)].join(' '));
   eq('UI-BRD-20 CI-FP-3 an override leaves the push to the default branch unfiltered', true, inWeb(push('main', ['docs/a.md']), hook));
   check('UI-BRD-20 CI-FP-1 a heavy job is no guard: ui-web-board is not among the unconditional jobs of CI-FP-5', !/ui-web-board/.test(read('docs', 'ci', 'mr-fast-path.md')));
 }
@@ -122,7 +157,7 @@ const inShots = (p, hook) => ev.evaluate(shots(hook), p).included;
   // UI-BRD-21: the input list is the screenshot job's, with the fragment of the board named
   const shotPaths = SHOTS['ui-react-native-screenshots'].rules[0].changes.paths;
   const boardPaths = job.rules[0].changes.paths;
-  eq('UI-BRD-21 UI-RN-25 UI-RN-65 the list is the one of ui-react-native-screenshots, and names the fragment of the board', JSON.stringify([...shotPaths, '.claude/stack/ui-react-native/ci/ui-rn-board.yml'].sort()), JSON.stringify([...boardPaths].sort()));
+  eq('UI-BRD-21 UI-BRD-33 UI-RN-25 UI-RN-65 the list is the one of ui-react-native-screenshots, and names the fragment of the board and the config of the web layer', JSON.stringify([...shotPaths, '.claude/stack/ui-react-native/ci/ui-rn-board.yml', '.claude/ui-web.json'].sort()), JSON.stringify([...boardPaths].sort()));
   eq('UI-BRD-21 the variables of the list and their defaults are those of the screenshot job', JSON.stringify(['UI_RN_STYLE_INPUT', 'UI_RN_TOKENS_INPUT', 'UI_RN_DESIGN_INPUT', 'UI_RN_SOURCE_INPUT'].map((k) => SHOTS['.ui-react-native-screenshots-defaults'].variables[k])), JSON.stringify(['UI_RN_STYLE_INPUT', 'UI_RN_TOKENS_INPUT', 'UI_RN_DESIGN_INPUT', 'UI_RN_SOURCE_INPUT'].map((k) => RN['.ui-react-native-board-defaults'].variables[k])));
   eq('UI-BRD-21 the merge request rule is compared with the default branch', JSON.stringify(['$CI_PIPELINE_SOURCE == "merge_request_event"', 'refs/heads/$CI_DEFAULT_BRANCH']), JSON.stringify([job.rules[0].if, job.rules[0].changes.compare_to]));
   eq('UI-BRD-21 CI-FP-3 the push to the default branch has no filter, and uploads the dependency cache', JSON.stringify({ if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH', variables: { UI_RN_CACHE_POLICY: 'pull-push' } }), JSON.stringify(job.rules[1]));
@@ -142,6 +177,8 @@ const inShots = (p, hook) => ev.evaluate(shots(hook), p).included;
   eq('UI-BRD-21 CI-FP-4 the hook narrows nothing it does not name: the default source directory no longer starts the job', 'false', String(inRn(mr(['src/a.txt']), hook)));
   eq('UI-BRD-21 CI-FP-4 style and token variables', 'true true false', [inRn(mr(['brand/style/a.ts']), hook), inRn(mr(['brand/tokens/a.json']), hook), inRn(mr(['design/style/a.ts']), hook)].join(' '));
   eq('UI-BRD-21 CI-FP-2 an override never removes the machinery', 'true true', [inRn(mr(['package-lock.json']), hook), inRn(mr(['.claude/stack/ui/tooling/ui-board.cjs']), hook)].join(' '));
+  // The source variable's default also matches a json file anywhere, so only a narrowed variable shows that the config paths are listed by name.
+  eq('UI-BRD-21 UI-BRD-33 CI-FP-2 the two layer configs are machinery: they hold the board even when the source variable is narrowed', 'true true', [inRn(mr(['.claude/ui-web.json']), hook), inRn(mr(['.claude/ui-react-native.json']), hook)].join(' '));
   eq('UI-BRD-21 CI-FP-2 the list errs wide: a docs folder is not excluded by name, a Markdown file is no input of the source variable', 'false', String(inRn(mr(['docs/mockups/home.md']))));
   eq('UI-BRD-21 CI-FP-2 a mockup under docs that is an image kind is an input', true, inRn(mr(['docs/mockups/home.png'])));
 }

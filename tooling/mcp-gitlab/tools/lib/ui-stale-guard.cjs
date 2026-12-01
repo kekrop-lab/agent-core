@@ -33,9 +33,8 @@
 
 const path = require('path');
 
-const ctxLib = require('../../context.cjs');
-const { restPaginated } = require('../../gitlab.cjs');
 const gate = require('./doc-first-gate.cjs');
+const { walkRecursiveTreeEntries } = require('./repo-tree.cjs');
 const uiField = require('./ui-elements-field.cjs');
 const wi = require('../../work-items.cjs');
 
@@ -277,13 +276,13 @@ async function mapBatched(list, fn) {
   return out;
 }
 
-/** The entries of one directory (or, `recursive`, of its whole subtree) at a ref; an absent directory is an empty list. */
-async function listTree(client, projectId, dir, ref, recursive) {
-  const query = { ref };
-  if (recursive) query.recursive = 'true';
-  if (dir !== '.') query.path = dir;
+/**
+ * The whole recursive tree at a ref. Walked with the keyset pagination of repo-tree.cjs, never the offset reader: that one
+ * stops at 2000 rows and would fail every close in a repository of that size. An absent tree reads as empty.
+ */
+async function listTree(client, projectId, ref) {
   try {
-    return await restPaginated(client, ctxLib.projectPath(projectId, '/repository/tree'), query);
+    return await walkRecursiveTreeEntries(client, projectId, ref);
   } catch (err) {
     if (err && err.statusCode === 404) return [];
     throw err;
@@ -367,7 +366,7 @@ function paletteFolders(tree) {
 
 /** The whole tree of the default branch, once, with the old layout refused (MCP-WI-41). THROWS on a failed read. */
 async function readTree(client, projectId, ref) {
-  const tree = await listTree(client, projectId, '.', ref, true);
+  const tree = await listTree(client, projectId, ref);
   const old = oldLayoutDirs(tree);
   if (old.length > 0) throw new OldLayoutError(old);
   return tree;

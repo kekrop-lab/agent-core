@@ -11,16 +11,16 @@ Outside this rule are the jobs whose image the consumer chooses and that install
 - **kind:** req
 - **depends:** TOOL-IMG-1
 
-`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `ui-web-board`, `angular-structure` and `java-verified-tree-probe`.
+`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `angular-structure` and `java-verified-tree-probe`.
 The set follows what each job's script uses: Node for the layer scripts and for `sync-instructions`, `git` for the jobs that read history or run `git ls-files`, `curl` for the verified-tree probe and `sync-instructions`, and `coreutils` for the GNU `sha256sum -c --strict` of `instructions-drift`.
 A layer whose jobs need a tool beyond these has an image of its own and does not extend this one.
 
 ### TOOL-IMG-3 — `agent-core-ui-web` carries the browser and every pinned tool of the web layer and is the image of all its jobs
 - **kind:** req
-- **depends:** TOOL-IMG-1, UI-WEB-22, UI-FMT-3, UI-FMT-4
+- **depends:** TOOL-IMG-1, UI-WEB-22, UI-FMT-3, UI-FMT-4, UI-BRD-30, UI-BRD-34
 
 The image is built on the official Playwright image of the Playwright version recorded in UI-WEB-22, so the browser build of that version is in it. It adds Node, Playwright, `@axe-core/playwright`, axe-core, stylelint, Style Dictionary, Prettier (UI-FMT-3), pnpm and Yarn, each at the exact version of the README table of UI-WEB-22. It holds no Storybook: Storybook is a dependency of the consumer's project, installed from its lockfile.
-It is the image of `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots`, `ui-web-screenshots-release`, `ui-web-a11y`, `ui-web-a11y-release` and `ui-web-format` (UI-FMT-4).
+It is the image of `ui-web-tokens`, `ui-web-stylelint`, `ui-web-icons`, `ui-web-screenshots`, `ui-web-screenshots-release`, `ui-web-a11y`, `ui-web-a11y-release`, `ui-web-format` (UI-FMT-4) and `ui-web-board`, which installs the consumer's dependencies, builds its Storybook and opens its stories in the browser (UI-BRD-30, UI-BRD-34).
 A test keeps every version in its Dockerfile equal to the table.
 
 ### TOOL-IMG-4 — `agent-core-ui-react-native` carries the browser and every pinned tool of the React Native layer and is the image of all its jobs

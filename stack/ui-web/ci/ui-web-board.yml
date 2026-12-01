@@ -1,65 +1,144 @@
 # ui-web-board — this layer's CI job that builds the board of the UI entities for a web project and exposes it on the merge
-# request (the UI-BRD facts, UI-BRD-17 and UI-BRD-20). It runs the script of the shared layer, `ui-board.cjs build`, from the
-# repository root: one static tree of files (`index.html`, one page per entity, the copied design files) in `ui-board/`, which
-# the job publishes as an artifact with `expose_as`, so GitLab lists the board among the job artifacts of the merge request.
-# Which view the instance gives an HTML artifact is the instance's own and is not checked here. Publishing the board of the
+# request (the UI-BRD facts, UI-BRD-17, UI-BRD-20, UI-BRD-30 and UI-BRD-31). The job
+#   0. checks that the Playwright version of the image matches the one of the layer (UI-WEB-49, UI-WEB-124), before anything else;
+#   1. installs the consumer's dependencies like the screenshot jobs do (the tool of its one lockfile, or the whole command of
+#      UI_WEB_INSTALL when set) and nothing else; Storybook is the consumer's own dependency, and a tree without it is exit 2
+#      before the build (UI-WEB-44);
+#   2. builds Storybook with the command the screenshot job resolves (UI-WEB-33), into storybook-static;
+#   3. runs `ui-board.cjs build --storybook storybook-static` from the repository root: one static tree of files (`index.html`,
+#      one page per entity, the copied design files and the copied Storybook) in `ui-board/`. A web state is rendered from its
+#      story, found by opening the stories of the build in the headless browser of the image (UI-BRD-24, UI-BRD-34); a state with
+#      no story shows its sample under the line "mockup, no component yet".
+# The job publishes the board as an artifact with `expose_as`, so GitLab lists the board among the job artifacts of the merge
+# request. Which view the instance gives an HTML artifact is the instance's own and is not checked here. Publishing the board of the
 # default branch is the consumer's own: its job takes this artifact with `needs: [ui-web-board]`; the layer ships nothing for it.
+# The job takes no artifact of ui-web-screenshots and has no `needs` on it (UI-BRD-30): it builds its own Storybook.
 #
 # The job belongs to the web layer: a project that selects the React Native layer and not this one never receives it, and no
 # rule looks at the files of the tree to tell the platforms apart (the React Native board is `ui-react-native-board`, which
-# builds the Storybook first; `build` refuses a React Native state with no `--storybook`). A merge request pipeline holds the
+# builds its own Storybook too; `build` refuses a React Native state with no `--storybook`). A merge request pipeline holds the
 # job only when the merge request changes a path of the input list below (the CI-FP facts); a push to the default branch holds
 # it with no filter, so a list that omits a path the job reads is caught there right after the merge (CI-FP-7). The job is
 # blocking and has no report-only mode.
 #
-# The input list is the machinery that decides the board (this fragment, the shared layer under .claude/stack/ui/,
-# .gitlab-ci.yml and every tsconfig*.json, through which the composition parser resolves the imports of a template and its
-# `extends` chain; not overridable) plus the layout-dependent paths below. The job installs nothing, so it has no package
-# manifest or lock file. A consumer whose directories differ from the defaults sets the matching variable in the
-# `.ui-web-board-project` hook. A variable holds ONE glob, so several directories are written with braces:
-# "{src,projects}/**/*".
+# The input list is the machinery that decides the board plus the layout-dependent paths below. The machinery, not overridable
+# (CI-FP-2): this fragment, the shared layer under .claude/stack/ui/, .gitlab-ci.yml and every tsconfig*.json (through which the
+# composition parser resolves the imports of a template and its `extends` chain), and every machinery path of ui-web-screenshots,
+# because the job builds the same Storybook: the layer under .claude/stack/ui-web/ and, with stack/angular, the Storybook build
+# script under .claude/stack/angular/, the layer config files (.claude/ui-web.json and .claude/ui-react-native.json, whose `viewport` keys set the widths of the width switch of a page), every package.json, the lock files the job installs from, the files
+# that steer the install and the build (.npmrc, .yarnrc, .yarnrc.yml, .browserslistrc, .babelrc*, .postcssrc*, .nvmrc,
+# .node-version, .env*) and every .storybook/ directory. A consumer whose directories differ from the defaults sets the
+# matching variable in the `.ui-web-board-project` hook; one that set a UI_WEB_* variable in `.ui-web-screenshots-project` sets it
+# in this hook too. A variable holds ONE glob, so several directories are written with braces: "{src,projects}/**/*".
 #   UI_WEB_BOARD_DESIGN_INPUT   the design/ subfolders of the entities: passports, stylesheets and samples
 #                                                              default src/**/design/**/*
 #   UI_WEB_BOARD_GLOBAL_INPUT   the design folder under the root, which the samples read
 #                                                              default design/**/*
 #   UI_WEB_BOARD_SOURCE_INPUT   the code the templates are read from  default src/**/*
+#   UI_WEB_STYLE_INPUT, UI_WEB_TOKENS_INPUT, UI_WEB_SOURCE_INPUT   what the Storybook build reads, as for ui-web-screenshots
+#                                                              (UI-WEB-118: design/style/**/*, design/tokens/**/*, and every
+#                                                              file of the source kinds, a Markdown file not among them)
 # `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the defaults job below, then the hook), and
 # an undefined variable matches nothing, so the defaults stay here (measured on GitLab CE). Extends order: defaults first,
 # hook last, so a value set in the hook wins.
 #
-# Nothing but Node is needed (no git history, no network, no browser, no tool to install): the base image of the variable
-# AGENT_CORE_BASE_IMAGE, like ui-structure-check. `interruptible: true` because the job only reads and writes the board.
+# One image for the layer: UI_WEB_IMAGE, the image of the screenshot jobs, which carries the browser the board needs to find the
+# stories (UI-BRD-34). A consumer that changes it in `.ui-web-screenshots-project` sets it in this hook too.
+# Dependency cache (UI-WEB-93..97): the one cache of the ui-web and ui-react-native layers, see ui-web-screenshots.yml. Only a push
+# to the default branch uploads it (`pull-push`); a merge request only restores it (`pull`).
+# `interruptible: true` because the job only reads and writes the board.
 .ui-web-board-defaults:
+  image: $UI_WEB_IMAGE
   variables:
+    UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
     UI_WEB_BOARD_DESIGN_INPUT: "src/**/design/**/*"
     UI_WEB_BOARD_GLOBAL_INPUT: "design/**/*"
     UI_WEB_BOARD_SOURCE_INPUT: "src/**/*"
+    UI_WEB_STYLE_INPUT: "design/style/**/*"
+    UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
+    UI_WEB_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
+    npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
+    npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
+    YARN_CACHE_FOLDER: "$CI_PROJECT_DIR/.ui-deps-cache/yarn"
+    UI_WEB_CACHE_POLICY: "pull"
+  cache:
+    - key:
+        files:
+          - package-lock.json
+        prefix: ui-deps-npm
+      paths:
+        - .ui-deps-cache/npm/
+      policy: $UI_WEB_CACHE_POLICY
+    - key:
+        files:
+          - pnpm-lock.yaml
+        prefix: ui-deps-pnpm
+      paths:
+        - .ui-deps-cache/pnpm/
+      policy: $UI_WEB_CACHE_POLICY
+    - key:
+        files:
+          - yarn.lock
+        prefix: ui-deps-yarn
+      paths:
+        - .ui-deps-cache/yarn/
+      policy: $UI_WEB_CACHE_POLICY
+  artifacts:
+    expose_as: 'ui board'
+    paths:
+      - ui-board/
+    expire_in: "14 days"
 
 ui-web-board:
   extends: [.ui-web-board-defaults, .ui-web-board-project]
   stage: verify
-  needs: [agent-core-base-image-build]
+  needs: [ui-web-image-build]
   interruptible: true
-  image: $AGENT_CORE_BASE_IMAGE
-  variables:
-    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
           - '.gitlab-ci.yml'
           - '.claude/stack/ui-web/ci/ui-web-board.yml'
+          - '.claude/stack/ui-web/**/*'
           - '.claude/stack/ui/**/*'
+          - '.claude/stack/angular/**/*'
+          - '.claude/ui-web.json'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '**/.storybook/**/*'
+          - '**/package.json'
+          - 'package-lock.json'
+          - 'pnpm-lock.yaml'
+          - 'pnpm-workspace.yaml'
+          - 'yarn.lock'
+          - '**/.npmrc'
+          - '.yarnrc'
+          - '.yarnrc.yml'
+          - '**/.browserslistrc'
+          - '**/.babelrc*'
+          - '**/.postcssrc*'
+          - '.nvmrc'
+          - '.node-version'
+          - '**/.env*'
           - '**/tsconfig*.json'
           - '$UI_WEB_BOARD_DESIGN_INPUT'
           - '$UI_WEB_BOARD_GLOBAL_INPUT'
           - '$UI_WEB_BOARD_SOURCE_INPUT'
+          - '$UI_WEB_STYLE_INPUT'
+          - '$UI_WEB_TOKENS_INPUT'
+          - '$UI_WEB_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      variables:
+        UI_WEB_CACHE_POLICY: pull-push
   script:
-    - node .claude/stack/ui/tooling/ui-board.cjs build
-  artifacts:
-    expose_as: 'ui board'
-    paths:
-      - ui-board/
-    expire_in: "14 days"
+    # The version preflight first (UI-WEB-49): the job opens the stories in the browser of the image, so a Playwright package that does not
+    # match the image stops it, under the label of this job, before anything is installed or built.
+    - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight
+    # The install and the Storybook build are the modes `install` and `build` of the screenshot job script, which keep its
+    # refusals (two lockfiles or none, no storybook package) and resolve the build command (UI-WEB-33); the label prefixes them.
+    - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install
+    - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build
+    - node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static

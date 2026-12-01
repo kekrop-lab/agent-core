@@ -14,6 +14,10 @@ import '../.claude/stack/ui/tooling/ui-pseudo-locale.js';
 //    (navigator.webdriver), which is how the screenshot jobs see every story; a person browsing keeps the animations.
 import '../.claude/stack/ui/tooling/ui-determinism.js';
 
+// The height reporter of the UI board, from the layer's own copy: in a story page that the board shows in a frame it posts the
+// page height to the board, which sizes the frame from it. It styles nothing and does nothing in a page that is not framed.
+import '../.claude/stack/ui/tooling/ui-board-reporter.js';
+
 // 3. A story that stands for one state of an element names both in its parameters:
 //      export const Disabled = { parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' } };
 //    The decorator copies the two values to the page, where the screenshot job reads them.

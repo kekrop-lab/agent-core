@@ -101,6 +101,9 @@ watch agent-layers-sync-test stack/java/tooling/*
 # #1147: tests/ui-format-prettier.test.sh runs real Prettier with stack/ui/tooling/prettier.config.cjs and prettierignore.txt, the script line of the two
 # format fragments (the README version rows are read too, but a README change alone is a tests-core matter: tests/ci-select-tests.test.sh A18).
 watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/ui/tooling/prettierignore.txt stack/ui-web/ci/ui-web-format.yml stack/ui-react-native/ci/ui-rn-format.yml
+# #1198: tests/ui-board-browser.test.sh builds a board with stack/ui/tooling/ui-board.cjs (which requires ui-entities.cjs, ui-composition.cjs -> ui-linkage.cjs, and
+# ui-files.cjs) and opens it in a real browser through ui-browser.cjs, so a change to one of them runs this group.
+watch tests-playwright stack/ui/tooling/ui-board.cjs stack/ui/tooling/ui-board-reporter.js stack/ui/tooling/ui-composition.cjs stack/ui/tooling/ui-entities.cjs
 watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
 
 # tests-eslint (#991; one test, CI-only, real eslint and eslint-plugin-boundaries): tests/ui-angular-boundaries.test.sh ->

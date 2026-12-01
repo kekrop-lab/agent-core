@@ -7,7 +7,7 @@
 //   - a colour literal (hex, a colour function, a named colour other than transparent / currentColor);
 //   - a number with a length, time or angle unit unless the number is zero, and a bare number in
 //     font-weight, line-height, z-index and opacity unless it is zero;
-//   - a var() naming a custom property that tokens.css and the style layer files do not define, and a
+//   - a var() naming a custom property that tokens.css, the style layer files and the entity design/ stylesheets do not define, and a
 //     var() fallback that is not itself a var();
 //   - a font-family that is not a token reference or a keyword.
 // A percentage, a `fr` track, a keyword, zero, a string, url(), and calc()/min()/max()/clamp() over tokens
@@ -29,8 +29,10 @@ const LAYOUT_PROPERTIES = new RegExp(
   'i',
 );
 
-// The set of defined custom properties is read from `<style>/tokens.css` and from every `*.css` under
-// `<style>` of the project the command runs in (the current directory), once, when the config loads.
+// The set of defined custom properties is read from `<style>/tokens.css`, from every `*.css` under `<style>` and
+// from every `*.css` under the `design/` subfolder of every entity (UI-WEB-8), of the project the command runs in
+// (the current directory), once, when the config loads. Visibility is global: a hook one entity declares is
+// defined for the stylesheets of all.
 
 'use strict';
 
@@ -74,7 +76,10 @@ function definedCustomProperties(root, style) {
   const names = new Set();
   const declared = /(?:^|[;{}\s])--([A-Za-z0-9_-]+)\s*:/g;
   const registered = /@property\s+--([A-Za-z0-9_-]+)/g;
-  for (const rel of listFiles(root, style, '.css')) {
+  // A block sets the hook of a base element nested in it, so the hooks of an entity are not private (UI-WEB-8).
+  const dirs = [style, ...discover(root).entries.map((e) => `${e.path}/design`)];
+  const files = [...new Set(dirs.flatMap((d) => listFiles(root, d, '.css')))];
+  for (const rel of files) {
     const text = fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     for (const re of [declared, registered]) {
       re.lastIndex = 0;

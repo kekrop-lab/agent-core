@@ -133,6 +133,14 @@ sel "stack/ui/tooling/ui-browser.cjs
 "; runs "A18 ui-browser.cjs runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-determinism.js
 "; runs "A18 ui-determinism.js runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/prettier.config.cjs
+"; runs "A18 the prettier config alone runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/prettierignore.txt
+"; runs "A18 the prettier ignore template alone runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/ui-board.cjs
+"; runs "A18 the board generator runs tests-playwright" "$CU tests-playwright"
+sel "stack/ui/tooling/ui-board-reporter.js
+"; runs "A18 the board reporter runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-png.cjs
 "; runs "A18 ui-png.cjs runs tests-playwright and tests-eslint (the RN config reads it)" "$CU tests-playwright tests-eslint"
 sel "stack/ui/tooling/ui-a11y-core.cjs
@@ -319,6 +327,30 @@ got="$(printf '%s\n' "$OUT" | sed -n 's/^run //p' | tr '\n' ' ' | sed 's/ $//')"
 for g in agent-layers-sync-test tests-alpine tests-core-curl; do
   case " $got " in *" $g "*) ;; *) fail "C9 rename/delete out of a watched path must run $g" "got [$got]: $OUT" ;; esac
 done
+
+# A19: every path the real map names exists. A missing space once fused two paths into one that matches nothing, so a change to
+# either stopped selecting its group with no error. A plain path must exist itself; a pattern with a wildcard must have its directory.
+ROOT="$(CDPATH= cd -- "$(dirname -- "$SELECT")/.." && pwd)"
+MAP="$ROOT/scripts/ci-test-groups/selection.map"
+if [ -f "$MAP" ]; then
+  missing=""
+  while read -r kind rest; do
+    case "$kind" in
+      watch) rest="${rest#* }" ;;  # the first word after `watch` is the group name
+      all|exempt) ;;
+      *) continue ;;
+    esac
+    for pat in $rest; do
+      case "$pat" in
+        *[*?[]*) base="${pat%%[*?[]*}"; base="${base%/*}"; [ "$base" = "$pat" ] || [ -e "$ROOT/$base" ] || missing="$missing $pat" ;;
+        *) [ -e "$ROOT/$pat" ] || missing="$missing $pat" ;;
+      esac
+    done
+  done < "$MAP"
+  [ -z "$missing" ] || fail "A19 every path of selection.map exists" "missing:$missing"
+else
+  fail "A19 selection.map" "not found at $MAP"
+fi
 
 if [ "$FAILS" -eq 0 ]; then
   echo "OK: ci-select-tests.sh - paths map to the groups they affect, and the fail-safe holds: .gitlab-ci.yml, scripts/ci-*, tests/lib/**, bootstrap.sh, an unclaimed path, a new layer and an empty change list run every group, as do FORCE_FULL_TESTS, a tag/release-branch pipeline, a release-branch MR and an uncomputable diff; a broken map is exit 2"

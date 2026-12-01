@@ -6,7 +6,7 @@
 # comment, and a comment-open sequence can switch the parser into its script-data-escaped states, so
 # neither may appear in the file, in any letter case.
 #
-# The set of guarded files is explicit (checked against stack/ui*/tooling/: ui-pseudo-locale.js is the only script for a mockup page;
+# The set of guarded files is explicit (checked against stack/ui*/tooling/: ui-pseudo-locale.js is the script for a mockup page and ui-board-reporter.js is pasted inline into every web state page of the board;
 # ui-determinism.js is imported by a Storybook preview, never pasted inline; every other file is .cjs/.sh). A new
 # browser-side script shipped for a mockup page must be added to BROWSER_SCRIPTS below.
 #
@@ -23,7 +23,7 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 
-BROWSER_SCRIPTS="stack/ui/tooling/ui-pseudo-locale.js"
+BROWSER_SCRIPTS="stack/ui/tooling/ui-pseudo-locale.js stack/ui/tooling/ui-board-reporter.js"
 
 FAIL=0
 for rel in $BROWSER_SCRIPTS; do

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-stale-guard.cjs — the checks over the UI-elements field of a Task that read the `stack/ui` layer at the
  * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35, MCP-WI-41). Async and
@@ -199,7 +199,7 @@ async function validatePassport(exists, pathLevel, text, relPath) {
   }
   if (pathLevel === 'block') {
     const v = spec.builtFrom;
-    if (!Array.isArray(v) || v.length === 0) return { reason: '"builtFrom" must be a non-empty array' };
+    if (!Array.isArray(v)) return { reason: '"builtFrom" must be an array' };
     const seen = new Set();
     for (const id of v) {
       if (typeof id !== 'string' || !ID_RE.test(id) || seen.has(id) || id === spec.id) return { reason: `"builtFrom" entry ${JSON.stringify(id)} is not a unique ID of another entity` };

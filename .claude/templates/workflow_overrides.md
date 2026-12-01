@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core -->
 # Workflow Overrides — this project's deviations from the vendored methodology
 
 **Project-owned. Not vendored, not drift-guarded — edit this file freely.** It ships once, seeded by

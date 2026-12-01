@@ -222,7 +222,20 @@ const server = http.createServer((req, res) => {
       const files = Object.keys(pkgAt(refOf())).filter((f) => dir === null || f === dir || f.startsWith(dir + '/'));
       // The real tree API answers 404 "Tree Not Found" for a directory absent at the ref.
       if (files.length === 0) return json(404, { message: '404 Tree Not Found' });
-      return json(200, files.map((f) => ({ id: 'x', name: f.split('/').pop(), type: 'blob', path: f, mode: '100644' })), { 'X-Next-Page': '' });
+      const rows = files.map((f) => ({ id: 'x', name: f.split('/').pop(), type: 'blob', path: f, mode: '100644' }));
+      // Both paginations of the real API; a request naming neither gets its whole list on one page.
+      const q = Object.fromEntries(urlObj.searchParams);
+      const perPage = Math.min(Number(q.per_page) || 20, 100);
+      if (q.pagination === 'keyset') {
+        const from = q.page_token ? Number(String(q.page_token).slice(2)) : 0;
+        const more = from + perPage < rows.length;
+        return json(200, rows.slice(from, from + perPage), more ? { Link: '<http://stub.invalid' + p + '?pagination=keyset&page_token=tk' + (from + perPage) + '>; rel="next"' } : {});
+      }
+      if (q.page !== undefined && rows.length > perPage) {
+        const page = Number(q.page);
+        return json(200, rows.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': page * perPage < rows.length ? String(page + 1) : '' });
+      }
+      return json(200, rows, { 'X-Next-Page': '' });
     }
     const f = p.match(new RegExp('^' + root + '/repository/files/(.+)/raw$'));
     if (f) {
@@ -434,6 +447,12 @@ async function main() {
     // A file the MR did not touch has one status at both refs (read once).
     r = await legs({ commits: [{ sha: 'c1', email: ANALYST, paths: [PKG_FILE2] }], baseLock, headLock: editedLock, pkgBase: { [PKG_FILE]: approvedBoth, [PKG_FILE2]: reqFile([['R-PAY-1', 'draft']]) }, pkgHead: { [PKG_FILE]: approvedBoth, [PKG_FILE2]: reqFile([['R-PAY-1', 'draft']]) } });
     check('REQ-ANL-18 an approved requirement edited through an asset-less stamp change in an untouched file is still found', isFail(r.byRule[RULE_DRAFT]), JSON.stringify(r.byRule[RULE_DRAFT]));
+    // REQ-ANL-17 / REQ-ANL-18: a package of more than 2000 tree rows (the package path may be the whole repository) is
+    // listed to its end, so a package file behind the 2000th row still counts (red on the 20-page offset reader).
+    const filler = {};
+    for (let i = 0; i < 2100; i += 1) filler[PKG + '/assets/a' + String(i).padStart(4, '0') + '.txt'] = 'x';
+    r = await legs({ commits: commit, baseLock, headLock: editedLock, pkgBase: Object.assign({}, filler, { [PKG_FILE]: approvedBoth }), pkgHead: Object.assign({}, filler, { [PKG_FILE]: approvedBoth }) });
+    check('REQ-ANL-18 a package of over 2000 rows is read to its end', isFail(r.byRule[RULE_DRAFT]) && /R-SHOP-1/.test(r.byRule[RULE_DRAFT].reason), JSON.stringify(r.byRule[RULE_DRAFT]));
     // A requirement that moved between files is followed by ID.
     r = await legs({ commits: commit, baseLock, headLock: editedLock, pkgBase: { [PKG_FILE]: approvedBoth }, pkgHead: { [PKG_FILE2]: approvedBoth, [PKG_FILE]: '' } });
     check('REQ-ANL-18 a requirement moved to another package file is followed by its ID', isFail(r.byRule[RULE_DRAFT]), JSON.stringify(r.byRule[RULE_DRAFT]));

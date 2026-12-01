@@ -23,7 +23,7 @@
 # one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, every package.json, the lock files the job installs
 # from and the files that steer the install and the build: .npmrc, .yarnrc, .yarnrc.yml, .browserslistrc, .babelrc*,
 # babel.config.*, metro.config.*, .postcssrc*, postcss.config.*, tsconfig*.json, app.json, app.config.*, .nvmrc,
-# .node-version, .env*, every .storybook/ and .rnstorybook/ directory; not overridable) with this fragment named besides, plus
+# .node-version, .env*, every .storybook/ and .rnstorybook/ directory; not overridable) with this fragment and .claude/ui-web.json (its `viewport` key sets a width of the width switch) named besides, plus
 # the layout-dependent paths below, the same variables with the same defaults. A consumer who set one of them in
 # `.ui-react-native-screenshots-project` sets it in the hook `.ui-react-native-board-project` too. A variable holds ONE glob,
 # so several directories are written with braces: "{design/style,brand/style}/**/*".
@@ -96,6 +96,7 @@ ui-react-native-board:
           - '.claude/stack/ui-react-native/**/*'
           - '.claude/stack/ui/**/*'
           - '.claude/ui-react-native.json'
+          - '.claude/ui-web.json'
           - '.claude/ui-affected.json'
           - '.claude/ui-linkage.json'
           - '**/.storybook/**/*'

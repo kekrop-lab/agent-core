@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.40.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.41.0 — do not edit here; open a task in agent-core
 /*
  * tooling/milestone-reconcile-outcome.cjs — the four-rule decision
  * (the release plan's milestone-reconciled step, #347) `milestone-reconcile.sh` applies to

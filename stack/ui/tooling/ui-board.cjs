@@ -2,25 +2,31 @@
 // ui-board.cjs — the board generator of the shared `stack/ui` layer (the UI-BRD facts).
 //
 // Owns: one static board of the UI entities, built from the entity folders and their passports: `index.html`, one page
-// per entity with the tree on its left and the entity in all its states on its right, the copied design files the
+// per entity with the tree on its left (sticky, keeps its scroll offset) and on its right the entity with a switcher of its
+// states and, for a screen or a layout, a width switch (UI-BRD-7, UI-BRD-32, UI-BRD-33), the copied design files the
 // samples read, and the composed pages that put a screen into its layout. Also the command `stories`, which writes the
 // Storybook story file that renders a React Native screen inside its layout.
 //
-// Deliberately NOT here: a renderer. A web state is a frame onto the copied HTML sample, a React Native state is a frame
-// onto its story in the Storybook the consumer built (the lookup of ui-rn-renderer.cjs); nothing is drawn into an image
+// Deliberately NOT here: a renderer. A web state is a frame onto its story in the Storybook the consumer built, found by
+// opening the stories in the headless browser of the web layer (ui-web-renderer.cjs, UI-BRD-24), and, with no story, a frame
+// onto the copied HTML sample under the line "mockup, no component yet"; the sample stays a second view of a state with a
+// story. A React Native state is a frame onto its story (the lookup of ui-rn-renderer.cjs). Nothing is drawn into an image
 // and no sample is rewritten, except that the composed page of a web screen replaces the content of the slot element of
 // its layout sample by a frame. Also not here: any verdict. A broken entity gets a page that names the problem and the
 // build still exits 0; whether it fails a pipeline is the structure check's (ui-structure.cjs).
 //
-// Node core only; no network, no browser, no script in a page. Run from the project root:
+// Node core only; no network, and a browser only to find the stories of web states: it starts when --storybook is given and
+// the root has a web state (UI-BRD-34). Every page carries the one page script of the board (PAGE_SCRIPT), the same text on
+// every page: the scroll offset of the tree, the selected state and the selected width live there and never in the HTML.
+// Run from the project root:
 //   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>]
 //   node ui-board.cjs stories [--root <dir>]
 // build output: the problem lines `ui-board: <passport path>: [<code>] <reason>` (UI-ENT-4 order), the lines
 // `ui-board: <layout path>: [slot-marker] ...`, then the last line `ui-board: wrote <n> entities`.
 // stories output: `ui-board: wrote <n> stories`.
 // Exit: 0 written; 2 usage error (an unknown command or option, a --root that is not a directory, an --out the build
-// refuses, a React Native state with no story in --storybook, a directory of the old layout): one message on stderr,
-// nothing written. There is no exit 1.
+// refuses, a React Native state with no story in --storybook, a browser that cannot start, a story that does not render, a
+// directory of the old layout): one message on stderr, nothing written. There is no exit 1.
 
 'use strict';
 
@@ -29,6 +35,8 @@ const path = require('path');
 const entities = require('./ui-entities.cjs');
 const composition = require('./ui-composition.cjs');
 const { isInside } = require('./ui-files.cjs');
+// Loads no Playwright by itself: the browser starts only in launch(), which the board reaches through the web renderer.
+const { BrowserError } = require('./ui-browser.cjs');
 
 const { UsageError, cmp } = entities;
 
@@ -39,7 +47,22 @@ const SAMPLES_DIR = '.ui-board-samples';
 const SAMPLES_FILE = 'composed.stories.tsx';
 // The plain stories of the samples of screens and layouts, which the samples of the screenshot jobs do not hold.
 const PLAIN_FILE = 'samples.stories.tsx';
+// The height a frame has until its page reports its content height (UI-BRD-35).
 const FRAME_HEIGHT = 360;
+// The browser window the stories are opened in to read their parameters. The board reads nothing else from the page, never a size.
+const LOOKUP_VIEWPORT = { width: 1280, height: 720 };
+// The reporter (UI-BRD-35): the one script that a web state page, a composed page and the Storybook preview templates share. Read as text
+// from the file the templates import, so there is a single source; added as one script element at the end of a page.
+const REPORTER_FILE = 'ui-board-reporter.js';
+function reporterElement() {
+  const text = fs.readFileSync(path.join(__dirname, REPORTER_FILE), 'utf8').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  return `<script data-ui-board-reporter>\n${text}\n</script>\n`;
+}
+// The viewport width of each platform when its layer config has none (UI-BRD-33): the defaults of the layers' own readers.
+const VIEWPORTS = [
+  { platform: 'web', label: 'web', file: '.claude/ui-web.json', width: 1280 },
+  { platform: 'rn', label: 'react-native', file: '.claude/ui-react-native.json', width: 390 },
+];
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -289,6 +312,58 @@ function storybookIndex(storybookDir) {
   return index && typeof index.entries === 'object' && index.entries !== null ? Object.values(index.entries) : [];
 }
 
+// The ids of the story entries of the build, in byte order (the first story wins, UI-BRD-24).
+function storyIds(entriesOfIndex) {
+  return entriesOfIndex.filter((e) => e && e.type === 'story' && typeof e.id === 'string').map((e) => e.id).sort(cmp);
+}
+
+// ---------------------------------------------------------------------------
+// Web: the story of a state, found by opening the stories in the headless browser (UI-BRD-24, UI-BRD-34)
+// ---------------------------------------------------------------------------
+
+function webRenderer() {
+  const file = path.join(__dirname, '..', '..', 'ui-web', 'tooling', 'ui-web-renderer.cjs');
+  if (!fs.existsSync(file)) throw new UsageError('a web state with --storybook needs the layer stack/ui-web, which is not vendored next to stack/ui');
+  return require(file);
+}
+
+// The key of a state story: an element story (`ds`) is told from a screen or layout story (`screen`) by its kind. A story with
+// both is an element story, as the screenshot job reads it; its `screen` is ignored.
+const storyKey = (kind, owner, state) => JSON.stringify([kind, owner, state]);
+
+// Opens every story of the build, in byte order of the id, and returns the map key -> id of the first story of each key. A
+// browser that cannot start and a story that does not render are UsageErrors naming the story (exit 2). Nothing is read from
+// the page but the three parameters, so the same build gives the same map.
+async function findWebStories(storybookAbs, ids) {
+  const found = new Map();
+  let renderer;
+  try {
+    renderer = await webRenderer().create({ viewport: LOOKUP_VIEWPORT, storybookDir: storybookAbs });
+  } catch (e) {
+    if (e instanceof BrowserError) throw new UsageError(e.message);
+    throw e;
+  }
+  let current = null;
+  try {
+    for (const id of ids) {
+      current = id;
+      const p = await renderer.storyParams(id);
+      if (!p || typeof p.state !== 'string' || p.state === '') continue;
+      let key = null;
+      if (typeof p.ds === 'string' && p.ds !== '') key = storyKey('element', p.ds, p.state);
+      else if (typeof p.screen === 'string' && p.screen !== '') key = storyKey('screen', p.screen, p.state);
+      if (key !== null && !found.has(key)) found.set(key, id);
+    }
+  } catch (e) {
+    if (e instanceof BrowserError) throw new UsageError(e.message);
+    throw new UsageError(`the story ${current} cannot be read: ${String(e && e.message).split('\n')[0]}`);
+  } finally {
+    // A failed close must not hide the error that ended the loop.
+    await renderer.close().catch(() => {});
+  }
+  return found;
+}
+
 // The story id of the story named `name` in the generated file `file` of .ui-board-samples, or null.
 function boardStoryId(entriesOfIndex, name, file) {
   const hit = entriesOfIndex.find((e) => e && e.type === 'story' && e.name === name && typeof e.importPath === 'string'
@@ -297,12 +372,37 @@ function boardStoryId(entriesOfIndex, name, file) {
 }
 
 // ---------------------------------------------------------------------------
+// The widths of the width switch (UI-BRD-33): the `viewport` key of each layer's config, the layer's default when absent
+// ---------------------------------------------------------------------------
+
+// Only the width of the key is used. An unreadable file or a key of the wrong shape is a usage error, as in the layers' own
+// readers: a board drawn at a width nobody configured would be a silent wrong answer.
+function readWidths(root) {
+  const widths = {};
+  for (const v of VIEWPORTS) {
+    widths[v.platform] = v.width;
+    const file = path.join(root, ...v.file.split('/'));
+    if (!fs.existsSync(file)) continue;
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${v.file} is unreadable: ${e.message}`); }
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError(`${v.file} must be a JSON object`);
+    if (raw.viewport === undefined) continue;
+    const m = typeof raw.viewport === 'string' ? /^([1-9][0-9]*)x([1-9][0-9]*)$/.exec(raw.viewport) : null;
+    if (m === null) throw new UsageError(`${v.file}: key "viewport" must be "<width>x<height>" in whole pixels, got ${JSON.stringify(raw.viewport)}`);
+    widths[v.platform] = Number(m[1]);
+  }
+  return widths;
+}
+
+// ---------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------
 
 const CSS = [
   'body{margin:0;display:flex;font-family:sans-serif;font-size:14px}',
-  'nav{flex:0 0 18em;padding:1em;border-right:1px solid #ccc;overflow:auto;height:100vh;box-sizing:border-box;position:sticky;top:0}',
+  '[hidden]{display:none!important}',
+  // The tree is a column of its own that stays in view while the entity scrolls and scrolls by itself (UI-BRD-6).
+  'nav{flex:0 0 18em;padding:1em;border-right:1px solid #ccc;overflow:auto;height:100vh;box-sizing:border-box;position:sticky;top:0;align-self:flex-start}',
   'nav ul{list-style:none;margin:0;padding-left:1em}',
   'nav>ul{padding-left:0}',
   'nav .group{font-weight:bold}',
@@ -311,9 +411,15 @@ const CSS = [
   'main{flex:1;padding:1em;min-width:0}',
   'dl{display:grid;grid-template-columns:max-content 1fr;gap:.25em 1em}',
   'dd{margin:0}',
-  `iframe{width:100%;height:${FRAME_HEIGHT}px;border:1px solid #ccc}`,
+  // No border: the frame has exactly the width the switch chose (UI-BRD-33), so its outline is a shadow.
+  `iframe{display:block;width:100%;height:${FRAME_HEIGHT}px;border:0;box-shadow:0 0 0 1px #ccc}`,
+  '.switcher{display:flex;flex-wrap:wrap;gap:.5em;margin:0 0 .75em}',
+  '.switcher button{font:inherit;padding:.25em .75em;border:1px solid #888;background:#fff;cursor:pointer}',
+  '.switcher button[aria-pressed="true"]{background:#223;color:#fff}',
+  '.switcher .label{align-self:center;font-weight:bold}',
+  '[data-state-panel]{overflow-x:auto}',
   '.pair{display:flex;gap:1em}',
-  '.pair>div{flex:1;min-width:0}',
+  '.pair>div{flex:0 0 auto}',
   '.note{color:#a00}',
 ].join('\n');
 
@@ -329,6 +435,68 @@ function renderTree(nodes, fromFile, currentPath) {
   });
   return items.length === 0 ? '<ul></ul>' : `<ul>\n${items.join('\n')}\n</ul>`;
 }
+
+// The one page script of the board (UI-BRD-32, UI-BRD-33, UI-BRD-7): the same text on every page, which is why the page holds
+// no client-side state. Plain ES5 with no dependency, so it runs from file://.
+//  - the tree: its scroll offset is kept in sessionStorage and put back when the next page opens; no kept offset leaves the top.
+//  - the state switcher: shows the panel of the pressed state and hides the others; a button never navigates, so the page does
+//    not scroll (the scroll position is put back anyway, since a hidden tall panel can move it).
+//  - the width switch: sets the width of the frames of the shown panel; until a width is chosen the panel's own platform counts.
+//  - the frames: sized to the height their page reports (ui-board-reporter.js), so that none has a scrollbar of its own. A message
+//    is the one channel that crosses the opaque origin of a frame opened from file://; until the first report a frame has FRAME_HEIGHT.
+const PAGE_SCRIPT = `(function () {
+  var KEY = 'ui-board-tree-scroll';
+  function all(root, selector) { return Array.prototype.slice.call(root.querySelectorAll(selector)); }
+  var nav = document.querySelector('nav');
+  if (nav) {
+    try { var kept = window.sessionStorage.getItem(KEY); if (kept !== null) nav.scrollTop = Number(kept); } catch (e) { /* no storage: the tree starts at the top */ }
+    nav.addEventListener('scroll', function () { try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ } });
+  }
+  var buttons = all(document, '[data-state-button]');
+  var panels = all(document, '[data-state-panel]');
+  var widthButtons = all(document, '[data-width-button]');
+  var current = 0;
+  var chosen = null;
+  function frames(panel) { return all(panel, 'iframe'); }
+  function apply() {
+    var panel = panels[current];
+    if (!panel) return;
+    var platform = chosen !== null ? chosen : panel.getAttribute('data-platform');
+    var width = null;
+    widthButtons.forEach(function (b) {
+      var on = b.getAttribute('data-platform') === platform;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (on) width = b.getAttribute('data-width');
+    });
+    frames(panel).forEach(function (frame) {
+      if (width !== null) frame.style.width = width + 'px';
+    });
+  }
+  function show(index) {
+    var x = window.pageXOffset;
+    var y = window.pageYOffset;
+    current = index;
+    buttons.forEach(function (b, i) { b.setAttribute('aria-pressed', i === index ? 'true' : 'false'); });
+    panels.forEach(function (p, i) { p.hidden = i !== index; });
+    apply();
+    window.scrollTo(x, y);
+  }
+  buttons.forEach(function (b, i) { b.addEventListener('click', function () { show(i); }); });
+  widthButtons.forEach(function (b) {
+    b.addEventListener('click', function () { chosen = b.getAttribute('data-platform'); apply(); });
+  });
+  // A state frame is sized from the report of the window inside it (UI-BRD-35); a message from any other window is ignored.
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || data.type !== 'ui-board-height' || typeof data.height !== 'number' || !(data.height > 0) || data.height > 100000) return;
+    all(document, 'main iframe').forEach(function (frame) {
+      if (frame.contentWindow !== event.source) return;
+      frame.style.height = Math.ceil(data.height) + 'px';
+      frame.setAttribute('scrolling', 'no');
+    });
+  });
+  apply();
+})();`;
 
 function page(file, title, tree, currentPath, mainHtml) {
   return [
@@ -347,6 +515,7 @@ function page(file, title, tree, currentPath, mainHtml) {
     '<main>',
     mainHtml,
     '</main>',
+    `<script>\n${PAGE_SCRIPT}\n</script>`,
     '</body>',
     '</html>',
     '',
@@ -360,7 +529,7 @@ const frame = (src, title, style) => `<iframe src="${esc(src)}" title="${esc(tit
 // build
 // ---------------------------------------------------------------------------
 
-function build(root, outArg, storybookArg) {
+async function build(root, outArg, storybookArg) {
   const outAbs = path.resolve(root, outArg === null ? DEFAULT_OUT : outArg);
   const model = buildModel(root);
   const { entries } = model;
@@ -386,16 +555,17 @@ function build(root, outArg, storybookArg) {
   }
 
   const files = listDesignFiles(root, entries, outAbs);
+  const reporter = reporterElement();
   const copied = (sample) => files.has(sample);
 
   // ---- which wrapper each state gets, and the story ids the React Native states need
   const stateKind = (s) => (copied(s.sample) ? kindOf(s.sample) : 'missing');
   let rn = null;
-  let indexEntries = null;
+  // The index of the build is read whenever --storybook is given, so an unreadable one is exit 2 for either platform (UI-BRD-27).
+  const indexEntries = storybookAbs === null ? null : storybookIndex(storybookAbs);
   // The story of a sample: a screen or a layout has a plain story of .ui-board-samples, a base element or a block the story of
   // .ui-rn-samples, which the lookup of the screenshot renderer finds.
   const rnStory = (e, rel) => {
-    if (indexEntries === null) indexEntries = storybookIndex(storybookAbs);
     let id;
     if (e.level === 'screen' || e.level === 'layout') {
       id = boardStoryId(indexEntries, rel, PLAIN_FILE);
@@ -453,35 +623,71 @@ function build(root, outArg, storybookArg) {
         }
       } else {
         const name = `${e.path}#${s.name}`;
-        const id = boardStoryId(indexEntries === null ? (indexEntries = storybookIndex(storybookAbs)) : indexEntries, name, SAMPLES_FILE);
+        const id = boardStoryId(indexEntries, name, SAMPLES_FILE);
         if (id === null) throw new UsageError(`the Storybook ${storybookAbs} has no composed story ${name}; run ui-board.cjs stories and list ${SAMPLES_DIR} in its stories`);
         perState.set(s.name, { mode: 'composed-rn', layout, id });
       }
     }
   }
 
+  // ---- the stories of the web states (UI-BRD-24): the browser starts only for --storybook and a root with a web state (UI-BRD-34)
+  const hasWebState = entries.some((e) => e.states !== null && e.states.some((s) => kindOf(s.sample) === 'web'));
+  const webStories = storybookAbs !== null && hasWebState ? await findWebStories(storybookAbs, storyIds(indexEntries)) : null;
+  // The entity a resolved state comes from: a state inherited through `extends` keeps the sample, and so the story, of the
+  // entity that declares it (UI-BRD-7), unless the entity declares a state of that name itself.
+  const ownerOf = (e, name) => {
+    let cur = e;
+    while (cur.extends !== null && model.byPath.has(cur.extends) && !cur.ownStates.some((o) => o.name === name)) cur = model.byPath.get(cur.extends);
+    return cur;
+  };
+  const webStoryOf = (e, s) => {
+    if (webStories === null || kindOf(s.sample) !== 'web') return null;
+    const owner = ownerOf(e, s.name);
+    const hit = e.level === 'screen' || e.level === 'layout' ? webStories.get(storyKey('screen', owner.path, s.name)) : webStories.get(storyKey('element', owner.id, s.name));
+    return hit === undefined ? null : hit;
+  };
+
+  // The web samples that a state names and that are copied: they get the reporter (UI-BRD-35).
+  const reported = new Set(entries.flatMap((e) => e.states || []).filter((s) => stateKind(s) === 'web').map((s) => s.sample));
+
   // ---- the pages
   const tree = buildTree(model);
+  const widths = readWidths(root);
   const pages = new Map();
   const link = (from, e) => `<a href="${esc(relUrl(from, `entities/${e.path}.html`))}">${esc(e.path)}</a>`;
   const fileLink = (from, rel) => `<a href="${esc(relUrl(from, `files/${rel}`))}">${esc(rel)}</a>`;
-  const webFrame = (from, sample, title) => frame(relUrl(from, `files/${sample}`), title);
-  const rnFrame = (from, id, title) => frame(`${relUrl(from, 'storybook/iframe.html')}?id=${encodeURIComponent(id)}&viewMode=story`, title);
+  const webFrame = (from, sample, title, style) => frame(relUrl(from, `files/${sample}`), title, style);
+  const storyFrame = (from, id, title, style) => frame(`${relUrl(from, 'storybook/iframe.html')}?id=${encodeURIComponent(id)}&viewMode=story`, title, style);
+  // The frames of a screen or a layout open at the width of their own platform (UI-BRD-33); the others take the width of the page.
+  const sizedKind = (e, kind) => (e.level === 'screen' || e.level === 'layout') && (kind === 'web' || kind === 'rn');
+  const widthStyle = (e, kind) => (sizedKind(e, kind) ? `width:${widths[kind]}px` : undefined);
 
-  const preview = (e, s, from) => {
+  // The sample of a state, and for a web screen the sample composed in its layout (UI-BRD-14). `label` ends the titles of the
+  // frames, so that the sample view of a state with a story is told from its story.
+  const sampleView = (e, s, from, label) => {
     const kind = stateKind(s);
     if (kind === 'missing') return `<p class="note">sample missing</p>\n<p>${esc(s.sample)}</p>`;
     if (kind === 'other') return `<p>no preview for this file kind</p>\n<p>${fileLink(from, s.sample)}</p>`;
-    const title = `${e.path} ${s.name}`;
-    const own = kind === 'web' ? webFrame(from, s.sample, title) : rnFrame(from, rnStory(e, s.sample), title);
+    const title = `${e.path} ${s.name}${label}`;
+    const style = widthStyle(e, kind);
+    const own = kind === 'web' ? webFrame(from, s.sample, title, style) : storyFrame(from, rnStory(e, s.sample), title, style);
     if (e.level !== 'screen') return own;
     const p = plan.get(e.path).get(s.name);
     if (p.mode === 'no-layout') return `${own}\n<p class="note">no layout</p>`;
-    if (p.mode === 'composed-rn') return rnFrame(from, p.id, `${title} in ${p.layout.path}`);
+    if (p.mode === 'composed-rn') return storyFrame(from, p.id, `${title} in ${p.layout.path}`, style);
     const composedFile = `composed/${e.path}/${s.name}.html`;
-    if (p.mode === 'composed') return frame(relUrl(from, composedFile), `${title} in ${p.layout.path}`);
-    const lframe = webFrame(from, p.lstate.sample, `${p.layout.path} ${p.lstate.name}`);
+    if (p.mode === 'composed') return frame(relUrl(from, composedFile), `${title} in ${p.layout.path}`, style);
+    const lframe = webFrame(from, p.lstate.sample, `${p.layout.path} ${p.lstate.name}`, style);
     return `<div class="pair"><div><p>${esc(p.layout.path)} (${esc(p.lstate.name)})</p>${lframe}</div><div><p>${esc(e.path)} (${esc(s.name)})</p>${own}</div></div>\n<p class="note">no slot marker</p>`;
+  };
+
+  // A web state with a story is the story, as the application mounts it (a screen inside its layout, UI-BRD-28), and its sample
+  // view comes second (UI-BRD-26). One with no story is its sample under the line of UI-BRD-25, unless the sample is missing too.
+  const preview = (e, s, from) => {
+    const storyId = webStoryOf(e, s);
+    if (storyId !== null) return `${storyFrame(from, storyId, `${e.path} ${s.name}`, widthStyle(e, 'web'))}\n<h4>sample</h4>\n${sampleView(e, s, from, ' sample')}`;
+    const view = sampleView(e, s, from, '');
+    return kindOf(s.sample) === 'web' && stateKind(s) === 'web' ? `<p class="note">mockup, no component yet</p>\n${view}` : view;
   };
 
   const section = (title, items) => `<section>\n<h2>${esc(title)}</h2>\n${items.length === 0 ? '<p>none</p>' : `<ul>\n${items.join('\n')}\n</ul>`}\n</section>`;
@@ -499,7 +705,16 @@ function build(root, outArg, storybookArg) {
       const items = model.problems.filter((p) => p.path === e.passport).map((p) => `<li>[${esc(p.code)}] ${esc(p.reason)}</li>`);
       body = `<section>\n<h2>Problems</h2>\n<ul>\n${items.join('\n')}\n</ul>\n</section>`;
     } else {
-      body = `<section>\n<h2>States</h2>\n${e.states.map((s) => `<section>\n<h3>${esc(s.name)}</h3>\n${preview(e, s, file)}\n</section>`).join('\n')}\n</section>`;
+      // The switcher, the width switch and one panel per state (UI-BRD-7, UI-BRD-33). The HTML holds only the initial selection:
+      // the first state is pressed and shown, and the width switch presses the platform of the first state; the page script owns the rest.
+      // A state shown from a web story is a web state for the width switch, whether or not its sample is copied.
+      const kinds = e.states.map((s) => (webStoryOf(e, s) !== null ? 'web' : stateKind(s)));
+      const switcher = `<div class="switcher" role="group" aria-label="State">\n${e.states.map((s, i) => `<button type="button" data-state-button aria-pressed="${i === 0}">${esc(s.name)}</button>`).join('\n')}\n</div>`;
+      const widthSwitch = e.level === 'screen' || e.level === 'layout'
+        ? `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${VIEWPORTS.map((v) => `<button type="button" data-width-button data-platform="${v.platform}" data-width="${widths[v.platform]}" aria-pressed="${kinds[0] === v.platform}">${esc(v.label)} ${widths[v.platform]}</button>`).join('\n')}\n</div>`
+        : '';
+      const panels = e.states.map((s, i) => `<div data-state-panel${sizedKind(e, kinds[i]) ? ` data-platform="${kinds[i]}"` : ''}${i === 0 ? '' : ' hidden'}>\n${preview(e, s, file)}\n</div>`);
+      body = `<section>\n<h2>States</h2>\n${switcher}${widthSwitch}\n${panels.join('\n')}\n</section>`;
     }
     const comp = model.compositionOf.get(e.path);
     const lines = (list, from) => list.map((u) => `<li>${link(from, model.byPath.get(u.path))} (${esc(u.level)})${u.note ? ` - ${esc(u.note)}` : ''}</li>`);
@@ -523,7 +738,7 @@ function build(root, outArg, storybookArg) {
         ].sort((a, b) => b.pos - a.pos);
         let text = info.text;
         for (const ed of edits) text = text.slice(0, ed.pos) + ed.ins + text.slice(ed.pos + ed.del);
-        pages.set(composedFile, text);
+        pages.set(composedFile, text + reporter);
       }
     }
   }
@@ -546,7 +761,9 @@ function build(root, outArg, storybookArg) {
   for (const [rel, abs] of [...files].sort((a, b) => cmp(a[0], b[0]))) {
     const dest = path.join(outAbs, 'files', ...rel.split('/'));
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, fs.readFileSync(abs));
+    const bytes = fs.readFileSync(abs);
+    // The reporter goes at the end of a web sample a state names and changes no other byte; every other file is a byte copy.
+    fs.writeFileSync(dest, reported.has(rel) ? Buffer.concat([bytes, Buffer.from(reporter)]) : bytes);
   }
   if (storybookAbs !== null) copyTree(storybookAbs, path.join(outAbs, 'storybook'));
 
@@ -608,7 +825,7 @@ function stories(root) {
 // command line
 // ---------------------------------------------------------------------------
 
-function main() {
+async function main() {
   try {
     let root = process.cwd();
     let out = null;
@@ -631,7 +848,7 @@ function main() {
     if (command !== 'build' && command !== 'stories') throw new UsageError(command === null ? 'missing command (known: build, stories)' : `unknown command ${command} (known: build, stories)`);
     if (command === 'stories' && (out !== null || storybook !== null)) throw new UsageError('the command stories takes only --root');
     if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
-    if (command === 'build') build(root, out, storybook);
+    if (command === 'build') await build(root, out, storybook);
     else stories(root);
     process.exitCode = 0;
   } catch (e) {
@@ -644,6 +861,11 @@ function main() {
   }
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().catch((e) => {
+    process.stderr.write(`${e && e.stack ? e.stack : e}\n`);
+    process.exitCode = 1;
+  });
+}
 
 module.exports = { findSlot, kindOf };

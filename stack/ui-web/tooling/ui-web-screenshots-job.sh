@@ -50,9 +50,10 @@ else
 fi
 
 # The Playwright image/package version check is the shared script of stack/ui, the one copy of the tag parsing
-# (UI-WEB-49, UI-WEB-50, UI-RN-54): the image is read from CI_JOB_IMAGE, else UI_WEB_IMAGE.
+# (UI-WEB-49, UI-WEB-50, UI-RN-54): the image is read from CI_JOB_IMAGE, else UI_WEB_IMAGE. The lines carry the job label, so the
+# board job, which runs this mode alone, prints its own name.
 preflight() {
-  sh .claude/stack/ui/tooling/ui-playwright-preflight.sh ui-web-screenshots "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_WEB_IMAGE || exit 2
+  sh .claude/stack/ui/tooling/ui-playwright-preflight.sh "$LABEL" "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_WEB_IMAGE || exit 2
 }
 
 # The project's own dependencies (the Storybook framework builder), with the package manager the lockfile names

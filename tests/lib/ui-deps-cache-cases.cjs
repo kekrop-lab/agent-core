@@ -23,6 +23,8 @@ const LOCKS = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lo
 const FRAGMENTS = [
   ['ui-web/ci/ui-web-screenshots.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-screenshots', false], ['ui-web-screenshots-release', true]]],
   ['ui-web/ci/ui-web-a11y.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-a11y', false], ['ui-web-a11y-release', true]]],
+  // the board installs the consumer's dependencies to build its Storybook, so it is a job of the same cache (UI-WEB-93)
+  ['ui-web/ci/ui-web-board.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-board', false]]],
   ['ui-react-native/ci/ui-rn-screenshots.yml', 'UI_RN_CACHE_POLICY', [['ui-react-native-screenshots', false], ['ui-react-native-screenshots-release', true]]],
   ['ui-react-native/ci/ui-rn-a11y.yml', 'UI_RN_CACHE_POLICY', [['ui-react-native-a11y', false], ['ui-react-native-a11y-release', true]]],
 ];

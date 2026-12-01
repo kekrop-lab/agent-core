@@ -22,7 +22,7 @@ const fx = require('./ui-web-fixture.cjs');
 const SCRIPT = path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y.cjs');
 const { serveStatic } = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 
-const { runBlockedCases } = require('./ui-a11y-settle-blocked.cjs');
+const { runBlockedCases, checkSettleBound, SETTLE_RUN_LIMIT_MS } = require('./ui-a11y-settle-blocked.cjs');
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -108,13 +108,29 @@ setTimeout(function () { fetch('/api/labels').then(function (r) { return r.json(
 
 async function serveSettle(dir) {
   const http = require('http');
+  // The first and last /api/poll request of each polling screen, keyed by the "w" query of its page (the Referer): the span is the
+  // wait the gate applied, measured where the page is, not in the wall time of the whole run.
+  const polls = {};
+  // The time of the first request of every page ("get:/x.html") and of every beacon a blocked page sends before it blocks ("beacon:<id>"),
+  // for the interval from a blocked screen to the next one (tests/lib/ui-a11y-settle-blocked.cjs).
+  const marks = {};
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/api/labels') {
       setTimeout(() => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"save":"Save","name":"Name"}'); }, 1500);
       return;
     }
-    if (url.pathname === '/api/poll') { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('tick'); return; }
+    if (url.pathname === '/api/beacon') {
+      marks[`beacon:${url.searchParams.get('w')}`] = Date.now();
+      res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('ok'); return;
+    }
+    if (url.pathname === '/api/poll') {
+      const w = new URL(req.headers.referer || 'http://127.0.0.1/', 'http://127.0.0.1').searchParams.get('w') || 'unknown';
+      const now = Date.now();
+      polls[w] = polls[w] ? { first: polls[w].first, last: now } : { first: now, last: now };
+      res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('tick'); return;
+    }
+    if (marks[`get:${url.pathname}`] === undefined) marks[`get:${url.pathname}`] = Date.now();
     fs.readFile(path.join(dir, url.pathname), (err, data) => {
       if (err) { res.writeHead(404).end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -123,6 +139,8 @@ async function serveSettle(dir) {
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
+    polls,
+    marks,
     url: `http://127.0.0.1:${server.address().port}`,
     close: () => new Promise((done) => { server.close(() => done()); if (server.closeAllConnections) server.closeAllConnections(); }),
   };
@@ -333,15 +351,15 @@ if (html !== null) setTimeout(function () { document.getElementById('storybook-r
         { id: 'delayed', path: '/delayed.html' },
         { id: 'late', path: '/late.html' },
         { id: 'broken', path: '/broken.html' },
-        { id: 'polled', path: '/polling.html' },
-        { id: 'polled-states', path: '/polling.html', states: [{ name: 'live' }] },
-        { id: 'polled-setup', path: '/polling.html', setup: 'e2e/ready.js' },
+        { id: 'polled', path: '/polling.html?w=polled' },
+        { id: 'polled-states', path: '/polling.html?w=live', states: [{ name: 'live' }] },
+        { id: 'polled-setup', path: '/polling.html?w=setup', setup: 'e2e/ready.js' },
       ],
     });
     const settleServer = await serveSettle(settleDir);
     try {
       const began = Date.now();
-      const se = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-settle')], { UI_WEB_APP_URL: settleServer.url });
+      const se = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-settle')], { UI_WEB_APP_URL: settleServer.url }, SETTLE_RUN_LIMIT_MS);
       const took = Date.now() - began;
       eq('UI-WA-19 UI-WA-47 UI-WA-48 a screen that never settles and a broken label are findings (exit)', 1, se.status);
       eq('UI-WA-19 UI-WA-20 UI-WA-32 UI-WA-47 UI-WA-48 the labels that arrive late are waited for, a screen that never settles with no setup is SCREEN-FAILED settle (also for a named state) and is not scanned, the same page with a setup is scanned, a broken label is AXE', [
@@ -350,9 +368,9 @@ if (html !== null) setTimeout(function () { document.getElementById('storybook-r
         'SCREEN-FAILED - screen polled-states/live settle',
       ].join('\n'), se.stdout.trim().split('\n').map((l) => (l.startsWith('AXE ') ? l.split(' ').slice(0, 5).join(' ') : l)).join('\n'));
       check('UI-WA-19 UI-WA-47 UI-WA-48 a screen that did not settle has no raw axe result, one that settled or has a setup has', !fs.existsSync(path.join(root, 'out-settle/axe/screens/polled.json')) && !fs.existsSync(path.join(root, 'out-settle/axe/screens/polled-states/live.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/delayed.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/late.json')) && fs.existsSync(path.join(root, 'out-settle/axe/screens/polled-setup.json')));
-      check('UI-WA-19 UI-WA-47 the wait is bounded: two screens that never settle cost about 10 s each, not more', took < 50000, String(took));
+      checkSettleBound(check, se, took, settleServer.polls, ['polled', 'live']);
       // UI-WA-47 UI-WA-48: a page whose main thread is blocked for good (tests/lib/ui-a11y-settle-blocked.cjs).
-      await runBlockedCases({ fs, path, check, eq, put, node, root, settleDir, configFile: '.claude/ui-web.json', envName: 'UI_WEB_APP_URL', url: settleServer.url });
+      await runBlockedCases({ fs, path, check, eq, put, node, root, settleDir, configFile: '.claude/ui-web.json', envName: 'UI_WEB_APP_URL', url: settleServer.url, marks: settleServer.marks });
     } finally {
       await settleServer.close();
     }

@@ -78,11 +78,12 @@ The build needs no network and is run by `node .claude/stack/ui-web/tooling/ui-w
 The generated file stays in the repository, because a mockup opens from `file://` with no build step. `ui-web-tokens.cjs check` builds the set again and fails with exit 1 and one line naming the file when the committed bytes differ or the file is absent, and prints `ui-web-tokens: OK (<N> tokens)` otherwise.
 Nobody edits `tokens.css` by hand: a change is made in the sources and rebuilt.
 
-### UI-WEB-8 — A token is used in CSS as `var(--<token name>)`, and a name the style layer does not define is rejected
+### UI-WEB-8 — A token is used in CSS as `var(--<token name>)`, and a name no stylesheet of the design defines is rejected
 - **kind:** req
 - **depends:** UI-WEB-6
 
-The reference form is `var(--color-brand-primary)` for the token `color.brand.primary`. A `var()` naming a custom property that neither `tokens.css` nor a style layer file defines is a lint failure, so a mistyped token name cannot pass as a fallback to the browser's initial value.
+The reference form is `var(--color-brand-primary)` for the token `color.brand.primary`. A `var()` naming a custom property that none of `tokens.css`, the style layer files and the `design/*.css` stylesheets of the entities (the input `UI_WEB_ENTITIES_INPUT`) defines is a lint failure, so a mistyped token name cannot pass as a fallback to the browser's initial value.
+A custom property declared in the `design/` stylesheet of any entity is defined for every stylesheet of the project, as one in the style layer is; no registry file is kept, because a block sets the hook of a base element nested in it.
 A fallback in `var(--name, ...)` is allowed only when it is itself a token reference.
 
 ### UI-WEB-9 — A colour literal is a raw value
@@ -129,19 +130,19 @@ A media-query width is a raw value the lint accepts (UI-WEB-12).
 
 ### UI-WEB-15 — A palette element has its stories in a file named after it, in the framework-neutral story format
 - **kind:** req
-- **depends:** UI-LNK-14
+- **depends:** UI-LNK-14, UI-WEB-123
 
-The coder palette is the Storybook of the components. Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.<ext>` beside the component file `<stem>.<ext>`, written in the component story format, which every Storybook framework reads.
+The coder palette is the Storybook of the components. Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout need none, and one that has a story for the UI board marks it by `screen` (UI-WEB-123). The stories of a palette element sit in `<stem>.stories.<ext>` beside the component file `<stem>.<ext>`, written in the component story format, which every Storybook framework reads.
 Such a file declares no element and is no component: the scan of the linkage skips it (UI-LNK-14).
 
 ### UI-WEB-16 — The Storybook preview loads the token CSS and the global stylesheets, and nothing else styles a story but the determinism rules under automation
 - **kind:** req
-- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60, UI-WEB-73, UI-WEB-71, UI-WEB-89, UI-WEB-91
+- **depends:** UI-WEB-4, UI-WEB-6, UI-WEB-22, UI-ANG-38, UI-ANG-39, UI-WEB-60, UI-WEB-73, UI-WEB-71, UI-WEB-89, UI-WEB-91, UI-WEB-123
 
 The layer ships the preview configuration, `.claude/stack/ui-web/templates/storybook-preview.ts`, which a consumer's Storybook imports. It imports `<style>/tokens.css` first and then the global stylesheets (UI-WEB-73), so a story looks as the Designer's samples do; the components bring their own element stylesheets (UI-WEB-71). It imports the original files and never a generated copy (UI-WEB-60).
 The framework builder (Angular, React, others) and Storybook itself are the consumer's own dependencies, at the version recorded by UI-WEB-22.
 For an Angular workspace the preview file has no CSS import, because the Angular builder does not apply one: `stack/angular` ships its own preview template (UI-ANG-39) and the `styles` option that loads the token CSS and the global stylesheets (UI-ANG-38).
-Only the determinism module (UI-WEB-89) styles a story besides these, and only under automation.
+Only the determinism module (UI-WEB-89) styles a story besides these, and only under automation. The decorator and the height reporter import of the template are UI-WEB-123's.
 
 ### UI-WEB-17 — The pseudo-locale of the mockups is available in Storybook and in the render command
 - **kind:** req

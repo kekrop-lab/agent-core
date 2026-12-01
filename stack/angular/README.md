@@ -29,7 +29,7 @@ Nine conventions, each one section with its own anchor:
 | anchor | what it fixes |
 | `palette` | the palette lives only in `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks); the helpers of a group live in its `_support/` |
 | `palette` | the palette lives only in `src/ui/<group>/<element>/`; the helpers of a group live in `src/ui/<group>/_support/` |
-| `unit-folder` | a folder per component, directive and pipe, with its test beside it; a story file for a palette element only |
+| `unit-folder` | a folder per component, directive and pipe, with its test beside it; a story file for a palette element only (a base element or a block, wherever its folder lies); a screen, a layout, a directive and a pipe have none |
 | `palette-size` | at most 5 files per palette folder; the `_support/` subfolder is outside the count |
 | `feature` | a feature is `src/features/<feature>/{screens,blocks,routing}/` plus `index.ts`; it holds only the folders it needs |
 | `no-shared-feature` | a grab-bag shared package is forbidden; a feature several features need is one named capability reached only through its `index.ts`; the rest goes to the palette, `core` or `src/testing/` |

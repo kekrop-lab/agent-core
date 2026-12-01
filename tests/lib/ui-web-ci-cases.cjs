@@ -15,6 +15,7 @@ const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-web-fixture.cjs');
 const { installCases } = require('./ui-install-cases.cjs');
+const { decoratorOf } = require('./ui-preview-decorator.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-web');
 const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
@@ -367,6 +368,11 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   const other = 'mcr.microsoft.com/playwright:v1.0.0-noble';
   const m = pre({ UI_WEB_IMAGE: other });
   eq('UI-WEB-50 a mismatch exits 2', 2, m.status);
+  const board = pre({ UI_WEB_IMAGE: other, UI_WEB_JOB_LABEL: 'ui-web-board' });
+  eq('UI-WEB-124 UI-WEB-50 the preflight of the board job prints its mismatch line under the label ui-web-board and exits 2', JSON.stringify([2, MISMATCH(other, '1.0.0').replace(/^ui-web-screenshots:/, 'ui-web-board:'), '']), JSON.stringify([board.status, board.stderr.trim(), board.stdout]));
+  const boardBad = pre({ UI_WEB_IMAGE: 'x/playwright:latest', UI_WEB_JOB_LABEL: 'ui-web-board' });
+  eq('UI-WEB-124 UI-WEB-50 the unreadable-tag line of the board job carries its label too', UNREADABLE('x/playwright:latest').replace(/^ui-web-screenshots:/, 'ui-web-board:'), boardBad.stderr.trim());
+  eq('UI-WEB-124 UI-WEB-50 with no label set the line keeps the name of the screenshot job', MISMATCH(other, '1.0.0'), pre({ UI_WEB_IMAGE: other, UI_WEB_JOB_LABEL: '' }).stderr.trim());
   eq('UI-WEB-50 a mismatch writes exactly the one line naming both versions and the image', MISMATCH(other, '1.0.0'), m.stderr.trim());
   eq('UI-WEB-50 a mismatch prints nothing on standard output', '', m.stdout);
   const eqv = pre({});
@@ -451,14 +457,39 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   eq('UI-WEB-17 the layer holds no copy of the pseudo-locale script', false, fs.existsSync(path.join(LAYER, 'tooling', 'ui-pseudo-locale.js')) || fs.existsSync(path.join(LAYER, 'templates', 'ui-pseudo-locale.js')));
   check('UI-WEB-17 the script at that path exists in stack/ui', fs.existsSync(path.join(fx.repo, 'stack/ui/tooling/ui-pseudo-locale.js')));
   check('UI-WEB-17 the preview never switches the pseudo-locale on', !/pseudoLocale\s*\.\s*(?:enable|toggle)/.test(text));
-  check('UI-WEB-18 the decorator copies the parameters ds and state to the page', text.includes("context.parameters") && text.includes("'data-ui-web-ds'") && text.includes("'data-ui-web-state'") && text.includes('setAttribute'));
-  check('UI-WEB-18 a story without both parameters removes the attributes', text.includes("removeAttribute('data-ui-web-ds')") && text.includes("removeAttribute('data-ui-web-state')"));
+  check('UI-WEB-18 UI-WEB-123 the decorator reads the story parameters and writes the three attributes of the body', text.includes('context.parameters') && ["'data-ui-web-ds'", "'data-ui-web-screen'", "'data-ui-web-state'"].every((a) => text.includes(a)) && text.includes('setAttribute') && text.includes('removeAttribute'));
   check('UI-WEB-18 the template exports the decorators', /export const decorators = \[/.test(text) && /export default \{ decorators \}/.test(text));
   const renderer = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-renderer.cjs'), 'utf8');
-  check('UI-WEB-18 the renderer reads the same two attributes', renderer.includes("'data-ui-web-ds'") && renderer.includes("'data-ui-web-state'"));
+  check('UI-WEB-18 UI-WEB-123 the renderer reads the same three attributes', ["'data-ui-web-ds'", "'data-ui-web-screen'", "'data-ui-web-state'"].every((a) => renderer.includes(a)));
+  check('UI-WEB-123 the comment of the template tells a consumer to name the entity path as `screen` for a screen or a layout, and to keep `ds` for an element', /`screen`/.test(text) && /entity path/.test(text) && /no baseline|never compared with a baseline/.test(text));
   check('UI-WEB-17 the screenshot renderer never enables the pseudo-locale', !/pseudoLocale/.test(renderer));
   const sb = fs.readFileSync(path.join(LAYER, 'ci', 'ui-web-screenshots.yml'), 'utf8');
   check('UI-WEB-17 the screenshot jobs say the pseudo-locale is off', /pseudo-locale off/.test(read('style.md')) && !/--pseudo/.test(sb));
+}
+
+// ---- UI-WEB-123, UI-WEB-18, UI-ANG-39: what the decorator of each preview template leaves on the body of the page -----------------
+{
+  const D = 'data-ui-web-ds';
+  const S = 'data-ui-web-screen';
+  const T = 'data-ui-web-state';
+  const cases = [
+    ['an element state story: ds and state', { ds: 'DS-A', state: 'x' }, {}, { [D]: 'DS-A', [T]: 'x' }],
+    ['a screen state story: screen and state, no ds', { screen: 'src/a/b', state: 'x' }, {}, { [S]: 'src/a/b', [T]: 'x' }],
+    ['a story with both ds and screen keeps both (the readers decide: an element story)', { ds: 'DS-A', screen: 'src/a/b', state: 'x' }, {}, { [D]: 'DS-A', [S]: 'src/a/b', [T]: 'x' }],
+    ['ds without state: the ds only', { ds: 'DS-A' }, {}, { [D]: 'DS-A' }],
+    ['screen without state: the screen only', { screen: 'src/a/b' }, {}, { [S]: 'src/a/b' }],
+    ['state with neither ds nor screen shows no attribute', { state: 'x' }, {}, {}],
+    ['a story with no parameter shows no attribute', {}, {}, {}],
+    ['a parameter that is no string is removed, not written', { ds: 3, screen: null, state: 'x' }, {}, {}],
+    ['an empty state is still a string', { ds: 'DS-A', state: '' }, {}, { [D]: 'DS-A', [T]: '' }],
+    ['the next story removes what the previous one left', {}, { [D]: 'DS-A', [S]: 'src/a/b', [T]: 'x' }, {}],
+    ['the next story replaces ds by screen', { screen: 'src/c', state: 'y' }, { [D]: 'DS-A', [T]: 'x' }, { [S]: 'src/c', [T]: 'y' }],
+    ['the next story keeps no state of the previous one when it names none', { ds: 'DS-B' }, { [D]: 'DS-A', [T]: 'x' }, { [D]: 'DS-B' }],
+  ];
+  for (const [who, rel] of [['UI-WEB-123 stack/ui-web', 'stack/ui-web/templates/storybook-preview.ts'], ['UI-WEB-123 UI-ANG-39 stack/angular', 'stack/angular/templates/storybook-preview.ts']]) {
+    const run1 = decoratorOf(fs.readFileSync(path.join(fx.repo, ...rel.split('/')), 'utf8'));
+    for (const [what, params, before, expected] of cases) eq(`${who}: ${what}`, JSON.stringify(expected), JSON.stringify(run1(params, before)));
+  }
 }
 
 finish('the fragments parse and carry the versions of the README table, the screenshot job body ends green before any install on an empty selection and installs, builds and compares the selected set otherwise (also from a shallow clone), the release job runs the full set on the release branch and tag only, and the Storybook preview loads the token CSS first, the pseudo-locale from stack/ui and exposes the story parameters');

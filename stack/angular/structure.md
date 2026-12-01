@@ -11,7 +11,7 @@ The helpers of a group are the non-element code of that group or domain alone (f
 <!-- id: unit-folder -->
 ## A folder per unit
 
-Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element also has `<name>.stories.ts`, required for a palette element only; a feature component, a directive and a pipe have no story. Tests sit next to the unit. The folder of an entity (a base element, a block, a screen or a layout) also holds its `design/` subfolder, the Designer's alone: the Coder writes nothing inside it, and code of an entity with no `design/` subfolder fails the merge gate (UI-STR-8, UI-STR-11).
+Each component, directive or pipe has its own folder: `<name>.ts`, `<name>.spec.ts`, plus the template and styles when they are separate files. A palette element (a base element or a block, wherever its folder lies) also has `<name>.stories.ts`, required for a palette element only; a screen, a layout, a directive and a pipe have no story. Tests sit next to the unit. The folder of an entity (a base element, a block, a screen or a layout) also holds its `design/` subfolder, the Designer's alone: the Coder writes nothing inside it, and code of an entity with no `design/` subfolder fails the merge gate (UI-STR-8, UI-STR-11).
 
 <!-- id: palette-size -->
 ## At most 5 files per palette folder

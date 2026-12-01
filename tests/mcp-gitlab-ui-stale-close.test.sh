@@ -36,6 +36,9 @@
 #      and the migration section, by the write of the field and by the close of a Task, never read as an empty
 #      palette; the places of the new layout that look alike are none; another ref and a project without stack/ui are
 #      not looked at; the script exits 2 on the same tree.
+#   G. a repository of more than 2000 tree entries: the debt read, the close of a design Task, of a Task naming an element
+#      and of a Task with an empty field, the refusals of a debt element and of an old-layout directory that lie behind the
+#      2000th row, and a failed tree read, all through keyset pages (the offset reader's 20-page bound never applies).
 #   E. one fixture set, both readers: the debt lines the server derives equal what stack/ui/tooling/ui-linkage.cjs
 #      check prints for the same tree; the stated differences are pinned: a symlink in the component scan is skipped by
 #      both, a symlink pointer leaving the repository is an element only for the server, and a linkage config the
@@ -54,6 +57,7 @@
 #   MCP-WI-35 (the server's debt reading equals the linkage check's except: a symlink is skipped, an invalid linkage config fails closed, tsconfig and imports are not read)
 #   MCP-WI-40 (a derived element's pinned-base DEBT line is a debt line of the server's reading, as ui-linkage check prints it)
 #   MCP-WI-41 (a default branch that holds a directory of the old UI layout fails closed, naming the directory and the migration section)
+#   MCP-PAGE-1 (a reader returns the whole collection across pages: scenario G reads a tree of over 2000 rows to its end)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
@@ -450,6 +454,24 @@ const server = http.createServer((req, res) => {
       const listed = files ? treeEntries(files, dir, urlObj.searchParams.get('recursive') === 'true') : null;
       if (listed === null) {
         send(404, { message: '404 Tree Not Found' });
+        return;
+      }
+      // Both paginations GitLab speaks: keyset (page_token, next page in the Link header) and offset (page, X-Next-Page).
+      // A request that names neither gets its whole list on one page, as every fixture before the large tree expects.
+      const q = Object.fromEntries(urlObj.searchParams);
+      const perPage = Math.min(Number(q.per_page) || 20, 100);
+      if (q.pagination === 'keyset') {
+        const from = q.page_token ? Number(String(q.page_token).slice(2)) : 0;
+        const headers = {};
+        if (from + perPage < listed.length) {
+          headers.Link = '<http://stub.invalid' + pathname + '?pagination=keyset&per_page=' + perPage + '&page_token=tk' + (from + perPage) + '>; rel="next"';
+        }
+        send(200, listed.slice(from, from + perPage), headers);
+        return;
+      }
+      if (q.page !== undefined && listed.length > perPage) {
+        const page = Number(q.page);
+        send(200, listed.slice((page - 1) * perPage, page * perPage), { 'X-Next-Page': page * perPage < listed.length ? String(page + 1) : '' });
         return;
       }
       send(200, listed, { 'X-Next-Page': '' });
@@ -1334,6 +1356,59 @@ async function oldLayoutCases() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// G. MCP-WI-31 / MCP-WI-41 on a repository of more than 2000 tree entries: the default branch's tree is read to its end
+// with the keyset walk, not cut by the offset reader's 20-page bound (2000 rows)
+// ---------------------------------------------------------------------------
+async function largeTreeCases() {
+  const { client } = ctxLib.getClient();
+  // 2300 blobs in 23 folders: 2323 recursive rows before any fixture file, all of them sorted before `src/`
+  const bulk = {};
+  for (let i = 0; i < 2300; i += 1) bulk['docs/bulk' + String(i % 23).padStart(2, '0') + '/note' + String(i).padStart(4, '0') + '.txt'] = 'x\n';
+  const rowsOf = (files) => treeEntries(files, null, true).length;
+  assertTrue('G-fixture-is-over-the-offset-bound', rowsOf(Object.assign({}, bulk, uiRepo())) > 2000, String(rowsOf(bulk)));
+
+  // the debt read sees the files that lie behind the 2000th row, and reads the tree by keyset pages
+  useRepo(Object.assign({}, bulk, uiRepo()));
+  requestLog.length = 0;
+  const debt = await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH);
+  assertEq('G-debt-lines-behind-the-2000th-row', debt.map((d) => d.line), [
+    'DEBT src/button/button.tsx: DS-BUTTON@2 declared, current version is 3',
+    'DEBT src/old/legacy.ts: DS-BUTTON@1 declared, current version is 3',
+  ]);
+  const reads = treeReads();
+  assertTrue('G-tree-read-in-more-than-one-page', reads.length > 20, String(reads.length));
+  assertTrue('G-every-tree-page-is-a-keyset-page', reads.every((r) => r.query.pagination === 'keyset' && r.query.recursive === 'true'), JSON.stringify(reads[0] && reads[0].query));
+
+  // item_close: a design Task, a Task naming an element and a Task with an empty field, on a clean large repository
+  resetItems();
+  useRepo(Object.assign({}, bulk, cleanUiRepo()));
+  seedTask(900, 'design', undefined);
+  expectClosed('G-close-design-task', await closeTask(900));
+  seedTask(901, 'feature', ['DS-CARD']);
+  expectClosed('G-close-task-naming-an-element', await closeTask(901));
+  seedTask(902, 'feature', []);
+  expectClosed('G-close-task-with-an-empty-field', await closeTask(902));
+
+  // the debt still refuses a Task naming the element, from behind the 2000th row
+  useRepo(Object.assign({}, bulk, uiRepo()));
+  seedTask(903, 'feature', ['DS-BUTTON']);
+  expectRefused('G-close-named-element-still-debt', await closeTask(903), 'named-element-still-debt', ['DS-BUTTON', 'src/button/button.tsx']);
+
+  // MCP-WI-41: an old-layout directory that only the last pages hold is still found
+  useRepo(Object.assign({}, bulk, cleanUiRepo({ 'src/ui/inputs/text-field/text-field.ts': 'export const t = 1;\n' })));
+  seedTask(904, 'design', undefined);
+  expectRefused('G-close-old-layout-behind-the-2000th-row', await closeTask(904), null, ['src/ui/inputs', 'Migrating from the old layout']);
+
+  // a genuine read failure of the tree still refuses (MCP-WI-31)
+  useRepo(Object.assign({}, bulk, cleanUiRepo()));
+  failTreeDirs.add('.');
+  seedTask(905, 'design', undefined);
+  const failed = await closeTask(905);
+  expectRefused('G-close-failed-tree-read', failed, null, ['failedRead']);
+  failTreeDirs.clear();
+}
+
 async function main() {
   formatCases();
 
@@ -1369,6 +1444,7 @@ async function main() {
   await writeCases();
   await closeCases();
   await oldLayoutCases();
+  await largeTreeCases();
   await sharedFixtureCases();
 
   server.close();

@@ -2,7 +2,7 @@
 - **kind:** req
 - **depends:** UI-LNK-4, UI-WEB-15, UI-WEB-18
 
-Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format, by the same rules as UI-WEB-15; the linkage scan skips such a file (UI-LNK-4).
+Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format, by the same rules as UI-WEB-15; the linkage scan skips such a file (UI-LNK-4).
 The story parameters `ds` and `state` mark a state story, and a component implementing an element must have one per state of the element's current spec, by the same rules as UI-WEB-18.
 A state story writes `ds` and `state` as string literals in one parameters object with no brace between them.
 
@@ -15,9 +15,9 @@ The root element of the element carries `testID="<ID>"` in a sample and in a com
 
 ### UI-RN-17 — The Storybook templates alias `react-native` to react-native-web and load the pseudo-locale and the determinism module
 - **kind:** req
-- **depends:** UI-PSL-1, UI-PSL-2, UI-RN-1, UI-WEB-89
+- **depends:** UI-PSL-1, UI-PSL-2, UI-RN-1, UI-WEB-89, UI-BRD-37
 
-The layer ships `.claude/stack/ui-react-native/templates/storybook-main.ts` and `storybook-preview.ts`, which a consumer's Storybook imports. The main template resolves `react-native` to `react-native-web`; the preview template loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, so a story is viewed in the pseudo-locale through its button. It also imports `.claude/stack/ui/tooling/ui-determinism.js`, the determinism module of UI-WEB-89.
+The layer ships `.claude/stack/ui-react-native/templates/storybook-main.ts` and `storybook-preview.ts`, which a consumer's Storybook imports. The main template resolves `react-native` to `react-native-web`; the preview template loads `.claude/stack/ui/tooling/ui-pseudo-locale.js` itself, without a copy, so a story is viewed in the pseudo-locale through its button. It also imports `.claude/stack/ui/tooling/ui-determinism.js`, the determinism module of UI-WEB-89, and the height reporter (UI-BRD-37), which styles nothing.
 Nothing else styles a story, except that module under automation: the components bring the style objects of the Designer. The screenshots of the CI jobs are always taken with the pseudo-locale off.
 
 ### UI-RN-18 — A baseline is the approved react-native-web rendering of one state sample, stored as UI-SCB-1 says
@@ -111,9 +111,9 @@ The `<variable>` is `CI_JOB_IMAGE` or `UI_RN_IMAGE`, whichever UI-RN-52 read the
 
 ### UI-RN-54 — The tag parsing is one copy in `stack/ui`, which the web and the React Native scripts both call
 - **kind:** req
-- **depends:** UI-RN-52, UI-WEB-49
+- **depends:** UI-RN-52, UI-WEB-49, UI-WEB-124
 
-The reading of the tag and the comparison of UI-WEB-49 are one shell file of the shared layer, `.claude/stack/ui/tooling/ui-playwright-preflight.sh`, which takes the message prefix, the version of the job and the names of the image variables in the order they are tried. `ui-web-screenshots-job.sh` calls it with `ui-web-screenshots`, its version, `CI_JOB_IMAGE` and `UI_WEB_IMAGE`; `ui-rn-screenshots-job.sh` calls it with `ui-rn-screenshots`, its version, `CI_JOB_IMAGE` and `UI_RN_IMAGE`. `stack/ui-react-native` requires `stack/ui` and not `stack/ui-web`, so the shared layer is the one place both can read it from. No script holds a second copy of the parsing.
+The reading of the tag and the comparison of UI-WEB-49 are one shell file of the shared layer, `.claude/stack/ui/tooling/ui-playwright-preflight.sh`, which takes the message prefix, the version of the job and the names of the image variables in the order they are tried. `ui-web-screenshots-job.sh` calls it with its job label (`ui-web-screenshots`, or `ui-web-board` for the board job, UI-WEB-124), its version, `CI_JOB_IMAGE` and `UI_WEB_IMAGE`; `ui-rn-screenshots-job.sh` calls it with `ui-rn-screenshots`, its version, `CI_JOB_IMAGE` and `UI_RN_IMAGE`. `stack/ui-react-native` requires `stack/ui` and not `stack/ui-web`, so the shared layer is the one place both can read it from. No script holds a second copy of the parsing.
 
 ### UI-RN-28 — The tokens and lint jobs run on every pipeline that holds them, are blocking, and run on the layer image that carries the recorded tool versions
 - **kind:** req

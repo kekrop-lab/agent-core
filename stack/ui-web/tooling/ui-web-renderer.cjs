@@ -7,14 +7,17 @@
 //   story(storyId)     {ds, state, png}: the `ds` and `state` parameters of the story (null when it has
 //                      none), and the PNG buffer of the first element tagged with its `ds` (null when the
 //                      page has none)
+//   storyParams(storyId)  {ds, screen, state}: the three story parameters of the story, each null when it has none;
+//                      no root element is waited for and nothing is captured (the UI board finds the story of a
+//                      state with it, UI-BRD-24)
 //   close()
 // `ui-web-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison
 // logic is run without a browser. The flag is for the layer's own tests only; no environment variable selects
 // a renderer and the CI jobs never pass the flag.
 //
-// The story parameters reach the page through two attributes of <body>, data-ui-web-ds and
-// data-ui-web-state, which the Storybook preview template (templates/storybook-preview.ts) sets for the
-// story on screen.
+// The story parameters reach the page through three attributes of <body>, data-ui-web-ds, data-ui-web-screen and
+// data-ui-web-state, which the Storybook preview template (templates/storybook-preview.ts) sets for the story on
+// screen (UI-WEB-123). story() reads the first and the last; storyParams() reads all three.
 
 'use strict';
 
@@ -29,19 +32,42 @@ async function create({ viewport, storybookDir }) {
   try {
     const context = await browserLib.newContext(browser, viewport);
     const page = await context.newPage();
+    // Opens the story page and returns once Storybook shows the story; a story that failed to render is a BrowserError.
+    const show = async (storyId) => {
+      if (server === null) server = await browserLib.serveStatic(storybookDir);
+      await page.goto(`${server.url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
+      // Storybook marks the body when the story is shown or when it failed to render.
+      await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
+      if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
+      await browserLib.settle(page, { hideToggle: true });
+    };
     return {
       async sample(file, id) {
         await page.goto(pathToFileURL(file).href);
         await browserLib.settle(page, { hideToggle: true });
         return browserLib.shootRoot(page, id);
       },
+      async storyParams(storyId) {
+        // The same wait as story() for the page to be shown, and no wait for a root: the board only needs which entity and
+        // state the story stands for, and a story whose root is absent is still that story (UI-BRD-34).
+        try {
+          await show(storyId);
+        } catch (e) {
+          if (e instanceof browserLib.BrowserError) throw e;
+          const why = String(e.message).split('\n')[0];
+          // Only the wait for Storybook's marker is a timeout of the renderer's bound; anything else is the page or the browser failing.
+          throw new browserLib.BrowserError(e.name === 'TimeoutError'
+            ? `the story ${storyId} shows neither its content nor an error within ${STORY_TIMEOUT_MS} ms: ${why}`
+            : `the story ${storyId} cannot be shown: ${why}`);
+        }
+        return page.evaluate(() => ({
+          ds: document.body.getAttribute('data-ui-web-ds'),
+          screen: document.body.getAttribute('data-ui-web-screen'),
+          state: document.body.getAttribute('data-ui-web-state'),
+        }));
+      },
       async story(storyId) {
-        if (server === null) server = await browserLib.serveStatic(storybookDir);
-        await page.goto(`${server.url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
-        // Storybook marks the body when the story is shown or when it failed to render.
-        await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
-        if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
-        await browserLib.settle(page, { hideToggle: true });
+        await show(storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-web-ds'),
           state: document.body.getAttribute('data-ui-web-state'),

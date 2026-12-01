@@ -24,7 +24,7 @@ A token constant, a keyword (`row`, `center`, `bold`), `0`, a percentage string,
 <!-- id: stories -->
 ## 3. Stories and samples
 
-Stories are required for a palette element only; a feature component has none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format; a state story names the element and the state in its parameters, `parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' }`, and a component implementing an element needs one per state of the element's current spec. The main configuration is `.claude/stack/ui-react-native/templates/storybook-main.ts` (`react-native` resolves to `react-native-web`) and the preview is `templates/storybook-preview.ts`: copy both to `.storybook/`. A sample is a `*.sample.tsx` whose default export is a component without props that renders one element in one state.
+Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format; a state story names the element and the state in its parameters, `parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' }`, and a component implementing an element needs one per state of the element's current spec. The main configuration is `.claude/stack/ui-react-native/templates/storybook-main.ts` (`react-native` resolves to `react-native-web`) and the preview is `templates/storybook-preview.ts`: copy both to `.storybook/`. A sample is a `*.sample.tsx` whose default export is a component without props that renders one element in one state.
 
 <!-- id: screenshots -->
 ## 4. Screenshots and findings
