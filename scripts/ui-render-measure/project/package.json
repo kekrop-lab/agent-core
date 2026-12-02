@@ -1,0 +1,16 @@
+{
+  "name": "ui-render-measure-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The dependencies of the synthetic Storybook of the render measurement (scripts/ui-render-measure/); a fixture, never a product.",
+  "devDependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@fontsource/roboto-mono": "5.3.0",
+    "@storybook/react-vite": "10.6.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "storybook": "10.6.5",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

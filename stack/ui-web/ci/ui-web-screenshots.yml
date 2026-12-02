@@ -9,6 +9,10 @@
 #      build, UI-WEB-44), builds Storybook with the command the job script resolves, and runs `compare`. The fragment sets
 #      no default for UI_WEB_STORYBOOK_BUILD (UI-WEB-33): the consumer's non-empty value, else the Angular
 #      command when .claude/stack/angular/ exists, else `npx storybook build -o storybook-static`.
+# On a push to the default branch ui-web-screenshots also publishes the Storybook it built (storybook-static/, UI-WEB-128), in the same
+# artifacts, whether the job passes or fails, so that the board job of that pipeline takes it instead of building its own (UI-BRD-50): a
+# comparison that fails must not stop the board. GitLab keeps ONE expiry for the artifacts of a job, so the Storybook build expires with
+# the output directory, after the 14 days below; there is no way to give one entry of a job a shorter life.
 # Both publish the output directory (ui-web-screenshots/) as an artifact whether the job passes or fails: it holds the
 # proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
 # or STALE-BASELINE is cleared by the Designer copying each proposed baseline `<ID>/<state>.png` to `design/baselines/<state>.png`
@@ -110,6 +114,10 @@
     expire_in: "14 days"
     paths:
       - ui-web-screenshots/
+      # The Storybook build the board job of a default-branch pipeline takes (UI-WEB-128), a literal path: no premise about a variable in a
+      # path is taken. The job script leaves the directory in place only on a push to the default branch and removes it in every other mode
+      # when it ends, so a merge request and a release pipeline publish no Storybook build.
+      - storybook-static/
 
 ui-web-screenshots:
   extends: [.ui-web-screenshots-defaults, .ui-web-screenshots-project]

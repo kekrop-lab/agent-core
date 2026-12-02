@@ -147,7 +147,7 @@ eq('UI-WEB-23 UI-FMT-4 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-boa
   eq('UI-WEB-35 TOOL-IMG-6 the default image is the layer image with the table\'s tag, no host literal', WEB_DEFAULT, defaults.variables.UI_WEB_IMAGE);
   check('UI-WEB-35 the default image is not latest', !/latest/.test(defaults.variables.UI_WEB_IMAGE));
   eq('UI-WEB-33 the fragment sets no default for the Storybook build command', false, 'UI_WEB_STORYBOOK_BUILD' in defaults.variables);
-  eq('UI-WEB-33 UI-WEB-34 UI-WEB-68 both jobs publish the output directory whether the job passes or fails', 'always ui-web-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
+  eq('UI-WEB-33 UI-WEB-34 UI-WEB-68 UI-WEB-128 both jobs publish the output directory and, as a literal path, the Storybook build, whether the job passes or fails', 'always ui-web-screenshots/ storybook-static/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
   check('UI-WEB-35 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
   const all = Object.values(doc).map((j) => JSON.stringify(j)).join('');
   check('UI-WEB-19 no job of the layer hosts a preview: no environment, pages job, deploy or release keyword', !/"environment"|"pages"|"release"|"deploy"/.test(all) && !('pages' in doc));
@@ -175,7 +175,10 @@ function jobProject(options) {
   // The jobs never pass --renderer (UI-WEB-41): the browser-free run replaces the fixture's own copy of the
   // default renderer module instead.
   put(root, '.claude/stack/ui-web/tooling/ui-web-renderer.cjs', `module.exports = require(${JSON.stringify(FAKE)});\n`);
-  put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
+  // The stand-in build writes the Storybook the job then compares, as the real one does on every run: a job that is not the push to the default
+  // branch removes the build when it ends (UI-WEB-128), so a build that was only in the checkout would be gone for the next run.
+  fs.cpSync(path.join(root, 'storybook-static'), path.join(root, '.sb-template'), { recursive: true });
+  put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\nmkdir -p storybook-static\ncp -r .sb-template/. storybook-static/\n');
   const origin = tmp('ui-web-origin');
   fx.git(origin, 'init', '-q', '--bare', '-b', 'main');
   // The install step refuses a repository without exactly one lockfile (UI-WEB-42).
@@ -303,6 +306,59 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   check('UI-WEB-44 with storybook in the tree the job builds', withOwn.calls.endsWith('built'), withOwn.calls);
   const build = cp.spawnSync('sh', ['.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh', 'build'], { cwd: root, encoding: 'utf8' });
   eq('UI-WEB-44 the build mode used by the accessibility jobs refuses the same way (exit)', 2, build.status);
+}
+// ---- UI-WEB-128: the Storybook build stays in the checkout, to be published, only on a push to the default branch
+{
+  const has = (root) => fs.existsSync(path.join(root, 'storybook-static', 'index.json'));
+  const push = jobProject();
+  job(push.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  check('UI-WEB-128 a push run that builds and compares ends with the build in place for the artifacts', has(push.root));
+  const mr = jobProject();
+  job(mr.root, 'mr');
+  check('UI-WEB-128 a merge request run removes the build when it ends: it publishes none', !has(mr.root) && !fs.existsSync(path.join(mr.root, 'storybook-static')));
+  const full = jobProject();
+  job(full.root, 'full');
+  check('UI-WEB-128 the release run removes it too', !fs.existsSync(path.join(full.root, 'storybook-static')));
+  const red = jobProject();
+  fs.rmSync(path.join(red.root, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'));
+  const failed = job(red.root, 'full');
+  check('UI-WEB-128 a release run that fails removes it as well, whatever the outcome', failed.status !== 0 && !fs.existsSync(path.join(red.root, 'storybook-static')), String(failed.status));
+  const pushFail = jobProject();
+  fs.rmSync(path.join(pushFail.root, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'));
+  const pf = job(pushFail.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  check('UI-WEB-128 a push run whose comparison fails still leaves the build: the board job takes it either way', pf.status !== 0 && has(pushFail.root), String(pf.status));
+}
+// ---- UI-WEB-129: the marker of a default-branch run that builds no Storybook because nothing needs comparing
+{
+  const { root } = jobProject();
+  fs.rmSync(path.join(root, 'src'), { recursive: true, force: true });
+  fx.commitAll(root, 'no element yet');
+  const marker = path.join(root, 'ui-web-screenshots', 'no-storybook.txt');
+  const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-WEB-129 UI-WEB-32 a push run of a project with no element succeeds, installs nothing and builds no Storybook', JSON.stringify([0, '']), JSON.stringify([r.status, r.calls]));
+  check('UI-WEB-129 it writes no-storybook.txt into its output directory, the first line naming the reason', fs.existsSync(marker) && /^no Storybook was built: no element needs comparing \(the select step printed: ui-web-screenshots: skipped \(no affected element\)\)\n$/.test(fs.readFileSync(marker, 'utf8')), fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : 'absent');
+  const auto = jobProject();
+  fs.rmSync(path.join(auto.root, 'src'), { recursive: true, force: true });
+  fx.commitAll(auto.root, 'no element yet');
+  job(auto.root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  check('UI-WEB-129 the auto mode of a push pipeline writes it too', fs.existsSync(path.join(auto.root, 'ui-web-screenshots', 'no-storybook.txt')));
+  const mr = jobProject();
+  put(mr.root, 'README.md', 'changed\n');
+  fx.commitAll(mr.root, 'docs only');
+  job(mr.root, 'mr');
+  check('UI-WEB-129 a merge request run that selects nothing writes no marker', !fs.existsSync(path.join(mr.root, 'ui-web-screenshots', 'no-storybook.txt')));
+  const full = jobProject();
+  fs.rmSync(path.join(full.root, 'src'), { recursive: true, force: true });
+  fx.commitAll(full.root, 'no element yet');
+  job(full.root, 'full');
+  check('UI-WEB-129 the release run writes no marker', !fs.existsSync(path.join(full.root, 'ui-web-screenshots', 'no-storybook.txt')));
+  const built = jobProject();
+  job(built.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  check('UI-WEB-129 a run that built Storybook writes no marker', !fs.existsSync(path.join(built.root, 'ui-web-screenshots', 'no-storybook.txt')));
+  const noStorybook = jobProject();
+  fs.rmSync(path.join(noStorybook.root, 'node_modules'), { recursive: true });
+  const failed = job(noStorybook.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  check('UI-WEB-129 UI-BRD-57 a run whose Storybook build was expected and failed writes no marker', failed.status === 2 && !fs.existsSync(path.join(noStorybook.root, 'ui-web-screenshots', 'no-storybook.txt')));
 }
 // ---- UI-WEB-67: the push to the default branch runs the whole palette without --release; auto follows the pipeline source
 {

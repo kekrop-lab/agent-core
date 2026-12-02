@@ -16,8 +16,16 @@
 #
 # A merge request pipeline holds the job only when the merge request changes a path of the input list below (the CI-FP facts,
 # UI-BRD-21); a push to the default branch holds it with no filter, so a list that omits a path the job reads is caught there
-# right after the merge (CI-FP-7). The job is blocking and has no report-only mode. It runs no browser: the Storybook is
-# built, never opened.
+# right after the merge (CI-FP-7). It runs no browser: the Storybook is built, never opened.
+#
+# How the job is in a pipeline (UI-BRD-70, UI-BRD-71):
+#   - merge request and push to the default branch: a MANUAL job that never blocks (`when: manual`, `allow_failure: true`), because the
+#     job cannot reuse the Storybook build of a screenshot job (UI-BRD-55) and builds its own; the board exists once somebody plays it. A
+#     project that wants it automatic and blocking again sets the CI/CD variable UI_RN_BOARD_AUTO to "true" (a variable of the project or
+#     of its group; the fragment declares no default for it, so unset is off, and any value but "true" leaves the job manual). The opt-in
+#     rule of each pipeline comes first, the manual one after it, under the same filter (merge request) or none (default branch);
+#   - release: its own job, ui-react-native-board-release, below: automatic, on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag.
+# Every board job passes the creation time of its pipeline as --build-time (UI-BRD-74), through the script.
 #
 # The input list is the one of ui-react-native-screenshots (this layer under .claude/stack/ui-react-native/ and the shared
 # one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, every package.json, the lock files the job installs
@@ -88,6 +96,44 @@ ui-react-native-board:
   needs: [ui-react-native-image-build]
   interruptible: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $UI_RN_BOARD_AUTO == "true"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-react-native/ci/ui-rn-board.yml'
+          - '.claude/stack/ui-react-native/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-web.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '**/.storybook/**/*'
+          - '**/.rnstorybook/**/*'
+          - '**/package.json'
+          - 'package-lock.json'
+          - 'pnpm-lock.yaml'
+          - 'pnpm-workspace.yaml'
+          - 'yarn.lock'
+          - '**/.npmrc'
+          - '.yarnrc'
+          - '.yarnrc.yml'
+          - '**/.browserslistrc'
+          - '**/.babelrc*'
+          - '**/babel.config.*'
+          - '**/metro.config.*'
+          - '**/.postcssrc*'
+          - '**/postcss.config.*'
+          - '**/tsconfig*.json'
+          - '**/app.json'
+          - '**/app.config.*'
+          - '.nvmrc'
+          - '.node-version'
+          - '**/.env*'
+          - '$UI_RN_STYLE_INPUT'
+          - '$UI_RN_TOKENS_INPUT'
+          - '$UI_RN_DESIGN_INPUT'
+          - '$UI_RN_SOURCE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
@@ -126,8 +172,31 @@ ui-react-native-board:
           - '$UI_RN_DESIGN_INPUT'
           - '$UI_RN_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: true
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $UI_RN_BOARD_AUTO == "true"'
       variables:
         UI_RN_CACHE_POLICY: pull-push
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: true
+      variables:
+        UI_RN_CACHE_POLICY: pull-push
+  script:
+    - sh .claude/stack/ui-react-native/tooling/ui-rn-board-job.sh
+
+# ui-react-native-board-release — the board of a release, automatic on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag (UI-BRD-72), like
+# ui-react-native-screenshots-release: no input filter, no `when`, no `allow_failure`, so a failed build fails the job. It runs the script of
+# the job above, which builds its own Storybook. The board is built in the delta mode (UI-BRD-73): `ui-board.cjs build` marks the entities
+# new, changed and removed against the previous release tag, so it runs in a git work tree and deepens the shallow clone of the pipeline from
+# `origin` first (UI-BRD-44); the image holds git. The hook is .ui-react-native-board-release-project, which a consumer fills like
+# .ui-react-native-board-project. The job runs no browser, so it has no version preflight, like the job above.
+ui-react-native-board-release:
+  extends: [.ui-react-native-board-defaults, .ui-react-native-board-release-project]
+  stage: verify
+  needs: [ui-react-native-image-build]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
   script:
     - sh .claude/stack/ui-react-native/tooling/ui-rn-board-job.sh

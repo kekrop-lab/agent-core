@@ -2,12 +2,14 @@
 // taken in headless Chromium from the built Storybook, which renders React Native components through
 // react-native-web (facts UI-RN-17, UI-RN-19). Not a command: it is required.
 //
-// A renderer is a module exporting `create({viewport, storybookDir, root})`, which returns (a promise of)
+// A renderer is a module exporting `create({viewport, storybookDir, root, workers})`, which returns (a promise of)
 //   sample(file, id)   the PNG buffer of the first element tagged with the element ID in the sample at the
 //                      absolute path `file`, or null when the page has no such element
 //   story(storyId)     {ds, state, png}: the `ds` and `state` parameters of the story (null when it has none),
 //                      and the PNG buffer of the first element tagged with its `ds` (null when the page has none)
 //   close()
+// `workers` (optional, default 1) is the most calls the renderer serves at once, each on a page of its own in a browser context of its
+// own, all of the one browser (UI-LAY-8, UI-RN-72); the caller never has more calls in flight than that.
 // `ui-rn-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison logic is
 // run without a browser. The flag is for the layer's own tests only; no environment variable selects a renderer
 // and the CI jobs never pass the flag.
@@ -37,39 +39,43 @@ function sampleStoryId(storybookDir, rel) {
   return hit ? hit.id : null;
 }
 
-async function create({ viewport, storybookDir, root }) {
+async function create({ viewport, storybookDir, root, workers = 1 }) {
   const browser = await browserLib.launch();
-  let server = null;
+  const server = browserLib.lazyServer(storybookDir);
   try {
-    const context = await browserLib.newContext(browser, viewport);
-    const page = await context.newPage();
-    const show = async (storyId) => {
-      if (server === null) server = await browserLib.serveStatic(storybookDir);
-      await page.goto(`${server.url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
+    // UI-LAY-8, UI-RN-72: up to `workers` calls at once, each on a page of its own in a browser context of its own; a call keeps its
+    // page for its whole duration, so a story is opened one at a time on a page. With 1 it is the one page of the serial renderer.
+    const pool = browserLib.pagePool(browser, viewport, workers);
+    await pool.warm();
+    const show = async (page, storyId) => {
+      const { url } = await server.get();
+      await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
       // Storybook marks the body when the story is shown or when it failed to render.
       await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
       if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
       await browserLib.settle(page, { hideToggle: true });
     };
     return {
-      async sample(file, id) {
+      sample(file, id) {
         const rel = path.relative(root, file).split(path.sep).join('/');
         const storyId = sampleStoryId(storybookDir, rel);
-        if (storyId === null) throw new browserLib.BrowserError(`the built Storybook has no story for the sample ${rel}; run ui-rn-samples.cjs before the Storybook build`);
-        await show(storyId);
-        return browserLib.shootRoot(page, id, TESTID);
+        if (storyId === null) return Promise.reject(new browserLib.BrowserError(`the built Storybook has no story for the sample ${rel}; run ui-rn-samples.cjs before the Storybook build`));
+        return pool.use(async (page) => {
+          await show(page, storyId);
+          return browserLib.shootRoot(page, id, TESTID);
+        });
       },
-      async story(storyId) {
-        await show(storyId);
+      story: (storyId) => pool.use(async (page) => {
+        await show(page, storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-rn-ds'),
           state: document.body.getAttribute('data-ui-rn-state'),
         }));
         if (!params.ds || !params.state) return { ds: null, state: null, png: null };
         return { ds: params.ds, state: params.state, png: await browserLib.shootRoot(page, params.ds, TESTID) };
-      },
+      }),
       async close() {
-        if (server !== null) await server.close();
+        await server.close();
         await browser.close();
       },
     };

@@ -111,6 +111,8 @@ sh tests/ui-entities.test.sh
 sh tests/ui-structure-composition.test.sh
 sh tests/ui-structure.test.sh
 sh tests/ui-board.test.sh
+sh tests/ui-board-delta.test.sh
+sh tests/ui-board-incremental.test.sh
 sh tests/ui-board-ci.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
@@ -133,6 +135,7 @@ sh tests/ui-web-screenshots.test.sh
 sh tests/ui-web-ci.test.sh
 sh tests/ui-web-ci-rules.test.sh
 sh tests/rn-java-ci-rules.test.sh
+sh tests/ui-render-workers.test.sh
 sh tests/ui-web-a11y.test.sh
 sh tests/ui-rn-a11y.test.sh
 sh tests/ui-a11y-pid-probe.test.sh

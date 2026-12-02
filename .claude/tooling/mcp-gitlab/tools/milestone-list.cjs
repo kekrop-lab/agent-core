@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.43.0 — do not edit here; open a task in agent-core
 /*
  * tools/milestone-list.cjs — lists project milestones (#257's own Scope
  * line), optionally filtered by state.

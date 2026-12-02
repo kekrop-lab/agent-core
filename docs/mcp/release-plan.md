@@ -10,8 +10,9 @@ A step it cannot verify is `manual`, never guessed `done`; a GitLab failure whil
 
 ### MCP-PLAN-3 — The built-in release steps run in a fixed order, each either checked against the host or manual
 - **kind:** info
+- **depends:** MCP-PLAN-21
 
-1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `executed-tests` (check), 10 `adoption-notes` (manual always), 11 `release-mr-merged` (check), 12 `milestone-reconciled` (check), 13 `release-notes` (manual), 14 `tag-and-release` (check), 15 `publish` (check), 16 `local-sweep` (manual, always last).
+1 `milestone-work-complete` (check), 2 `findings-read` (manual, never blocks), 3 `cut-branch` (check), 4 `docs-actualized` (check where it can, else manual), 5 `merge-gate-settings` (check against `expectedSettings`, else manual), 6 `version-file` (manual), 7 `release-verification` (manual), 8 `expensive-tier` (check), 9 `executed-tests` (check), 10 `adoption-notes` (manual always), 11 `ui-board-reviewed` (manual, present only when the project selects `stack/ui`, MCP-PLAN-21), 12 `release-mr-merged` (check), 13 `milestone-reconciled` (check), 14 `release-notes` (manual), 15 `tag-and-release` (check), 16 `publish` (check), 17 `local-sweep` (manual, always last). Without `stack/ui` the list is the same without step 11 and has 16 steps.
 Steps and instruction texts live in `tooling/mcp-gitlab/tools/lib/release-plan-steps.cjs`, host reads in `release-plan-checks.cjs`.
 
 ### MCP-PLAN-4 — The `expensive-tier` step requires the newest pipeline of the release branch for its head commit to be `success`
@@ -54,6 +55,30 @@ The `done` evidence and the drop evidence state, per side, the pipeline actually
 - `not-applicable` also covers an evidence pipeline whose report is absent, answers 404 or counts 0; the evidence names that side, the selected pipeline and the evidence pipeline.
 - `manual` also covers a probe job whose `verified-tree.env` cannot be read or parsed, and a verified verdict whose `VERIFIED_TREE_EVIDENCE_PIPELINE` is not numeric, with the error as evidence; the step never falls back silently to the short-circuited selected pipeline's count.
 
+### MCP-PLAN-21 — The built-in manual step `ui-board-reviewed` exists only for a project that selects `stack/ui`, and sits between `adoption-notes` and `release-mr-merged`
+- **kind:** req
+- **depends:** MCP-PLAN-2, MCP-PLAN-3
+
+`release_plan` lists `ui-board-reviewed` directly after `adoption-notes` and before `release-mr-merged`, so the owner's go on the release board comes after the release branch pipeline is green (`expensive-tier`) and before the release MR merges. The step is `manual` with no host check: it is never reported `done` by the tool, and the caller passes it in `confirmed` only after the owner's go. A project that does not select `stack/ui` has no such step in the list at all (the step is absent, not `not-applicable`).
+
+### MCP-PLAN-22 — Whether `stack/ui` is selected is read from the `# layers:` line of `.claude/instructions.yml` at the default branch, and an unreadable source is a refusal naming the file
+- **kind:** req
+- **depends:** MCP-PLAN-21, VEN-ROLE-14
+
+`stack/ui` is selected when the `# layers:` line of `.claude/instructions.yml` at the default branch lists it (the selection rule of VEN-ROLE-14, the same read the UI stale-debt guard makes). A file that does not exist (404) means not selected and the step is absent. Any other read failure, a missing or unparsable `# layers:` line included, makes the `release_plan` call refuse with an error naming `.claude/instructions.yml`; the step is never silently left out because the source could not be read.
+
+### MCP-PLAN-23 — The `ui-board-reviewed` instruction sends the owner to the release board artifact of the release branch pipeline and records the owner's go
+- **kind:** req
+- **depends:** MCP-PLAN-21
+
+The instruction text names the release branch `chore/release-v<X.Y.Z>` of the version asked about and tells the caller to open the release board artifact of that branch's pipeline: the job `ui-web-board-release` and/or `ui-react-native-board-release`, whichever the project runs (the names are fixed). It tells the caller to read the delta index of the board first, to put what changed in front of the owner, and to pass the step in `confirmed` only after the owner has given the go, never on the caller's own judgment.
+
+### MCP-PLAN-24 — The `ui-board-reviewed` step can be marked not applicable through `releasePlan.notApplicable` like any other built-in step
+- **kind:** req
+- **depends:** MCP-PLAN-7, MCP-PLAN-21
+
+A `notApplicable` entry keyed `ui-board-reviewed` makes the step `not-applicable` with the declared reason as evidence, and the release is then complete without it. The id is known to the `releasePlan` validation (`notApplicable`, `move`, `after`/`before`) in every project, whether or not the step is present: a project without `stack/ui` that names it gets no startup failure and no effect.
+
 ### MCP-PLAN-13 — An `executed-tests` drop stays `manual` until the user explicitly accepts the reason
 - **kind:** req
 - **depends:** MCP-PLAN-12
@@ -67,9 +92,9 @@ When the current count is below the baseline the step is `manual`, and the evide
 
 ### MCP-PLAN-14 — The `local-sweep` step is the last built-in release step, manual, and follows `publish`
 - **kind:** req
-- **depends:** MCP-PLAN-2, MCP-PLAN-3
+- **depends:** MCP-PLAN-2, MCP-PLAN-3, MCP-PLAN-21
 
-`release_plan` lists `local-sweep` after `publish` as its final built-in step. It is `manual` and has no host check, so it is never reported `done` by the tool; the caller passes it in `confirmed` once the action below was run. Its instruction text names the release branch `chore/release-v<X.Y.Z>` for the version asked about.
+`release_plan` lists `local-sweep` after `publish` as its final built-in step, whether or not the conditional `ui-board-reviewed` step (MCP-PLAN-21) is present. It is `manual` and has no host check, so it is never reported `done` by the tool; the caller passes it in `confirmed` once the action below was run. Its instruction text names the release branch `chore/release-v<X.Y.Z>` for the version asked about.
 
 ### MCP-PLAN-15 — The `local-sweep` action first cleans the release branch's own worktrees and local branch with the task-cleanup script
 - **kind:** req

@@ -26,7 +26,9 @@ async function runBlockedCases(ctx) {
   put(settleDir, 'blocked-now.html', blockedHtml('blocked-now', 0));
   put(root, configFile, { screens: [{ id: 'blocked', path: '/blocked.html' }, { id: 'blocked-now', path: '/blocked-now.html' }, { id: 'broken', path: '/broken.html' }] });
   const began = Date.now();
-  const bl = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-blocked')], { [envName]: url }, SETTLE_RUN_LIMIT_MS);
+  // One worker: the wait is read between consecutive screens (below), which only follows the serial order. The run with the default
+  // count follows these cases.
+  const bl = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-blocked')], { [envName]: url, UI_RENDER_WORKERS: '1' }, SETTLE_RUN_LIMIT_MS);
   const took = Date.now() - began;
   check('UI-WA-47 UI-WA-48 a screen whose main thread is blocked for good, late or from the start, ends within the bound, the run is not left hanging', !bl.timedOut, `killed after ${took} ms`);
   eq('UI-WA-47 UI-WA-48 a screen whose main thread is blocked for good, late or from the start, is SCREEN-FAILED settle and the next screen is checked', [
@@ -44,6 +46,13 @@ async function runBlockedCases(ctx) {
     const span = from === undefined || to === undefined ? null : to - from;
     check(`UI-WA-47 UI-WA-48 the screen ${id}, blocked for good, waits about 10 s (${SETTLE_SPAN_FLOOR_MS} to ${SETTLE_BLOCKED_CEILING_MS} ms from its load to the next screen), not more`, span !== null && span >= SETTLE_SPAN_FLOOR_MS && span <= SETTLE_BLOCKED_CEILING_MS, String(span));
   }
+  // The default count (4 pages): the screens run at once, so no span between them is read, but the run still ends within the limit and
+  // prints the same lines as the serial run, and the same files exist (UI-LAY-9).
+  const beganMany = Date.now();
+  const many = await node(['scan', '--root', root, '--elements', path.join(root, 'skip.txt'), '--out', path.join(root, 'out-blocked-many')], { [envName]: url, UI_RENDER_WORKERS: '' }, SETTLE_RUN_LIMIT_MS);
+  check('UI-WA-47 UI-LAY-9 with the default count the run with the blocked screens ends within the bound, it is not left hanging', !many.timedOut, `killed after ${Date.now() - beganMany} ms`);
+  eq('UI-LAY-9 UI-WA-47 with the default count the blocked screens give the same output and exit code as with one worker', JSON.stringify([bl.status, bl.stdout]), JSON.stringify([many.status, many.stdout]));
+  check('UI-LAY-9 with the default count the raw results written are those of the serial run', fs.existsSync(path.join(root, 'out-blocked-many/axe/screens/broken.json')) && !fs.existsSync(path.join(root, 'out-blocked-many/axe/screens/blocked.json')) && !fs.existsSync(path.join(root, 'out-blocked-many/axe/screens/blocked-now.json')));
 }
 
 // The two polling screens of the settle case never go quiet, so each one's wait ends only at the bound (UI-WA-47). `polls` holds the

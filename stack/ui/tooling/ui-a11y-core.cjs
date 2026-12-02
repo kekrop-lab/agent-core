@@ -18,6 +18,10 @@
 //            non-failing `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` (UI-WA-46,
 //            UI-WEB-61); only the release jobs pass --release, which keeps it a failing MISSING-STORY (UI-WEB-34). NO-ROOT and
 //            the MISSING-STORY of a component at the current version stay failing (UI-WEB-63).
+//            The stories and the screen states of a scan run with up to `UI_RENDER_WORKERS` pages of the one browser (default 4, 1 =
+//            serial; UI-WA-53, UI-LAY-8): a story on the page of one worker, a screen state in a fresh context of its own (UI-WA-27).
+//            The findings, the files and the exit code are those of the serial run (UI-WA-54, UI-LAY-9); a bad value is exit 2
+//            naming the variable, before a browser starts (UI-LAY-11). `self-test` is serial and never reads it.
 // check-routes  reads the routes file and exits 1 with one message when it holds no route or a malformed line
 //            (UI-WA-42); the job runs it before it starts the application.
 // self-test  runs the same checks on a broken and a clean fixture and on sixteen screens and fails unless the findings are
@@ -43,6 +47,7 @@ const { pathToFileURL } = require('url');
 const core = require('./ui-screenshots-core.cjs');
 const { statesOf, parseRoutes, routeFindings, RoutesError } = require('./ui-screens.cjs');
 const { UsageError, cmp } = require('./ui-linkage.cjs');
+const { readWorkerCount, runPool } = require('./ui-workers.cjs');
 const png = require('./ui-png.cjs');
 const browserLib = require('./ui-browser.cjs');
 const fixtures = require('./ui-a11y-fixtures.cjs');
@@ -377,22 +382,40 @@ async function waitSettled(page, requests, deadline) {
 }
 
 // setupTimeoutMs: the bound of a `setup` script, SETUP_TIMEOUT_MS unless a test of the driver narrows it.
-async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS }) {
+// workers: how many story pages the driver keeps (UI-LAY-8). A story is opened and checked on the page of one worker, the number the
+// caller passes as `worker` to openStory and checkStory (0 when it passes none); each worker's page is in a browser context of its
+// own. A screen state opens a fresh context of its own whatever the worker (UI-WA-27); the worker that takes it (the third argument of
+// checkScreen, optional) first closes its story page, so the pages alive never exceed the worker count (UI-LAY-10): the page is made
+// again if the worker opens another story.
+async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, workers = 1 }) {
   const rootMarkAttr = `data-${p.name}-root`;
   const browser = await browserLib.launch();
-  let server = null;
+  const server = browserLib.lazyServer(storybookDir);
   try {
     // Every aborted request is kept with the state it was made for; the label of a story is completed once its
-    // parameters are read.
-    let label = { text: 'startup' };
+    // parameters are read. The label is the worker's own, so a request is never charged to the state of another page.
     let blocked = [];
-    const context = await browserLib.newContext(browser, viewport, {
-      allowOrigin: appOrigin || null,
-      onBlocked: (url) => blocked.push({ url, label }),
-    });
-    const page = await context.newPage();
+    const pages = [];
+    const makeWorker = async () => {
+      const w = { label: { text: 'startup' } };
+      const context = await browserLib.newContext(browser, viewport, {
+        allowOrigin: appOrigin || null,
+        onBlocked: (url) => blocked.push({ url, label: w.label }),
+      });
+      w.context = context;
+      w.page = await context.newPage();
+      return w;
+    };
+    // The page of worker 0 is made now, as the one page of the serial driver was; the others on their first story.
+    pages[0] = await makeWorker();
+    const workerOf = async (worker) => {
+      if (worker >= workers) throw new RangeError(`worker ${worker} is outside the ${workers} the driver was made for`);
+      if (pages[worker] === undefined) pages[worker] = await makeWorker();
+      return pages[worker];
+    };
     // With `wait`, a root that is absent is waited for (UI-WEB-65, browserLib.waitForRoot); null only after that.
-    const checkRoot = async (ds, wait) => {
+    const checkRoot = async (w, ds, wait) => {
+      const { page } = w;
       const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
@@ -404,10 +427,13 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       await nextFrame(pg);
     };
     return {
-      async openStory(storyId) {
-        if (server === null) server = await browserLib.serveStatic(storybookDir);
-        label = { text: `story ${storyId}` };
-        await page.goto(`${server.url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
+      async openStory(storyId, worker = 0) {
+        const w = await workerOf(worker);
+        const { page } = w;
+        const { url } = await server.get();
+        w.label = { text: `story ${storyId}` };
+        const label = w.label;
+        await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
         // Storybook marks the body when the story is shown or when it failed to render.
         await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
         if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
@@ -419,15 +445,22 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         if (params.ds && params.state) label.text = `${params.ds} ${params.state}`;
         return params.ds && params.state ? params : { ds: null, state: null };
       },
-      checkStory: (ds) => checkRoot(ds, true),
+      async checkStory(ds, worker = 0) { return checkRoot(await workerOf(worker), ds, true); },
       async checkUrl(url, ds) {
-        label = { text: `self-test ${ds}` };
-        await page.goto(url);
-        await browserLib.settle(page, { hideToggle: true });
-        return checkRoot(ds);
+        const w = await workerOf(0);
+        w.label = { text: `self-test ${ds}` };
+        await w.page.goto(url);
+        await browserLib.settle(w.page, { hideToggle: true });
+        return checkRoot(w, ds);
       },
-      async checkScreen(baseUrl, screen) {
-        label = { text: `screen ${screen.id}` };
+      async checkScreen(baseUrl, screen, worker) {
+        if (worker !== undefined && pages[worker] !== undefined) {
+          const idle = pages[worker];
+          delete pages[worker];
+          // The page held the last story only; whatever it still requests is of no state of the run.
+          await idle.context.close().catch(() => {});
+        }
+        const label = { text: `screen ${screen.id}` };
         // UI-WA-27: every state gets a browser context of its own, so a cookie, web storage or service worker set by the
         // `setup` or the steps of one state never reaches the next state or screen. The same blocked-request rule applies.
         const stateContext = await browserLib.newContext(browser, viewport, {
@@ -510,7 +543,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         return taken;
       },
       async close() {
-        if (server !== null) await server.close();
+        await server.close();
         await browser.close();
       },
     };
@@ -572,6 +605,7 @@ function artifactFile(outDir, parts) {
 }
 
 // Returns {lines, count}: the sorted finding lines and the number of states (stories and screens) checked.
+// o.workers: the page count of UI-LAY-8 (the command reads it from the environment; a caller that passes none gets the serial run).
 async function runScan(p, o, createDriverFn) {
   const cfg = p.loadConfig(o.root);
   const outDir = path.resolve(o.out);
@@ -599,37 +633,29 @@ async function runScan(p, o, createDriverFn) {
   }
 
   // UI-WA-44: with nothing to open (route coverage on, no element, no screen) no browser is started.
-  const driver = ids.length === 0 && cfg.screens.length === 0 ? null : await createDriverFn({ viewport: cfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, appOrigin });
+  // UI-LAY-11: the count is read where a browser opens, so a run that opens nothing never reads it; still before the browser starts.
+  const opens = ids.length > 0 || cfg.screens.length > 0;
+  const workers = !opens || o.workers !== undefined ? (o.workers === undefined ? 1 : o.workers) : (o.readWorkers ? o.readWorkers() : 1);
+  const driver = !opens ? null : await createDriverFn({ viewport: cfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, appOrigin, workers });
   try {
+    // The work in the serial order: every story of the components of the run's elements, then every state of every listed screen.
+    // Up to `workers` items run at once, each story on the page of one worker and each screen state in a fresh context of its own
+    // (UI-WA-53, UI-WA-27); the results are merged in this order, so the findings, the files and the exit code are those of the serial
+    // run, and a failed run names the first item of the order that failed (UI-LAY-10).
+    const work = [];
+    let wanted = null;
+    let map = null;
+    let palette = null;
+    const covered = new Set();
     if (ids.length > 0) {
-      const { map, palette } = project;
-      const wanted = new Set(ids);
+      ({ map, palette } = project);
+      wanted = new Set(ids);
       // The story files of the components that declare an element of the run, each story opened once.
-      const covered = new Set();
       const components = new Set();
       for (const id of ids) for (const c of (map.elements[id] || { components: [] }).components) components.add(c);
       const index = components.size > 0 ? core.readStoryIndex(path.resolve(o.root, o.storybook)) : [];
       for (const component of [...components].sort(cmp)) {
-        for (const story of core.storyFilesOf(component, index)) {
-          const params = await driver.openStory(story.id);
-          if (!params.ds || !wanted.has(params.ds)) continue;
-          if (!map.elements[params.ds].components.includes(component)) continue;
-          if (!palette.get(params.ds).states.some((s) => s.name === params.state)) continue;
-          covered.add(`${component}\n${params.ds}\n${params.state}`);
-          const result = await driver.checkStory(params.ds);
-          if (result === null) { findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${params.state}`); continue; }
-          count++;
-          findings.push(...resultLines(`${component} ${params.ds} ${params.state}`, result));
-          if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) cutOffs.push(`${params.ds} ${params.state} ${result.keyboard.cutOff}`);
-          core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${params.state}.json`]), JSON.stringify(result.raw, null, 2));
-        }
-      }
-      for (const id of ids) {
-        for (const state of palette.get(id).states) {
-          for (const component of (map.elements[id] || { components: [] }).components) {
-            if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
-          }
-        }
+        for (const story of core.storyFilesOf(component, index)) work.push({ story, component });
       }
     }
     for (const screen of cfg.screens) {
@@ -638,15 +664,48 @@ async function runScan(p, o, createDriverFn) {
       if (screen.setup !== undefined) {
         try { setup = fs.readFileSync(path.join(o.root, ...screen.setup.split('/')), 'utf8'); } catch (e) { throw new UsageError(`screen ${screen.id}: setup ${screen.setup} cannot be read: ${e.message}`); }
       }
-      for (const state of statesOf(screen)) {
-        count++;
-        // UI-WA-32: `id` is what a finding writes for the screen: the bare id, or <id>/<state-name>.
-        const id = state.name === null ? screen.id : `${screen.id}/${state.name}`;
-        const result = await driver.checkScreen(baseUrl, { id, screen: screen.id, state: state.name, path: state.path, steps: state.steps, setup, dialog: state.dialog, allowEmpty: state.allowEmpty === true });
-        if (result.failed !== undefined) { findings.push(`SCREEN-FAILED - screen ${id} ${result.failed}`); continue; }
-        findings.push(...resultLines(`- screen ${id}`, result, { dialog: state.dialog, allowEmpty: state.allowEmpty === true }));
-        if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) cutOffs.push(`screen ${id} ${result.keyboard.cutOff}`);
-        core.write(artifactFile(outDir, state.name === null ? ['screens', `${screen.id}.json`] : ['screens', screen.id, `${state.name}.json`]), JSON.stringify(result.raw, null, 2));
+      for (const state of statesOf(screen)) work.push({ screen, state, setup });
+    }
+    const runStory = async ({ story, component }, worker) => {
+      const out = { findings: [], count: 0, cutOff: null, covered: null };
+      const params = await driver.openStory(story.id, worker);
+      if (!params.ds || !wanted.has(params.ds)) return out;
+      if (!map.elements[params.ds].components.includes(component)) return out;
+      if (!palette.get(params.ds).states.some((s) => s.name === params.state)) return out;
+      out.covered = `${component}\n${params.ds}\n${params.state}`;
+      const result = await driver.checkStory(params.ds, worker);
+      if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${params.state}`); return out; }
+      out.count = 1;
+      out.findings.push(...resultLines(`${component} ${params.ds} ${params.state}`, result));
+      if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `${params.ds} ${params.state} ${result.keyboard.cutOff}`;
+      core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${params.state}.json`]), JSON.stringify(result.raw, null, 2));
+      return out;
+    };
+    const runScreen = async ({ screen, state, setup }, worker) => {
+      const out = { findings: [], count: 1, cutOff: null, covered: null };
+      // UI-WA-32: `id` is what a finding writes for the screen: the bare id, or <id>/<state-name>.
+      const id = state.name === null ? screen.id : `${screen.id}/${state.name}`;
+      const result = await driver.checkScreen(baseUrl, { id, screen: screen.id, state: state.name, path: state.path, steps: state.steps, setup, dialog: state.dialog, allowEmpty: state.allowEmpty === true }, worker);
+      if (result.failed !== undefined) { out.findings.push(`SCREEN-FAILED - screen ${id} ${result.failed}`); return out; }
+      out.findings.push(...resultLines(`- screen ${id}`, result, { dialog: state.dialog, allowEmpty: state.allowEmpty === true }));
+      if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `screen ${id} ${result.keyboard.cutOff}`;
+      core.write(artifactFile(outDir, state.name === null ? ['screens', `${screen.id}.json`] : ['screens', screen.id, `${state.name}.json`]), JSON.stringify(result.raw, null, 2));
+      return out;
+    };
+    const done = await runPool(work.length, workers, (i, worker) => (work[i].story !== undefined ? runStory(work[i], worker) : runScreen(work[i], worker)));
+    for (const r of done) {
+      findings.push(...r.findings);
+      count += r.count;
+      if (r.cutOff !== null) cutOffs.push(r.cutOff);
+      if (r.covered !== null) covered.add(r.covered);
+    }
+    if (ids.length > 0) {
+      for (const id of ids) {
+        for (const state of palette.get(id).states) {
+          for (const component of (map.elements[id] || { components: [] }).components) {
+            if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
+          }
+        }
       }
     }
     // UI-WA-24: the aborted requests are part of the artifact, one line each: <url> <where>.
@@ -676,7 +735,7 @@ function cmdCheckRoutes(o) {
 }
 
 async function cmdScan(p, o) {
-  const out = renderScan(p, await runScan(p, o, (opts) => createDriver(p, opts)));
+  const out = renderScan(p, await runScan(p, Object.assign({}, o, { readWorkers: () => readWorkerCount(process.env, UsageError) }), (opts) => createDriver(p, opts)));
   process.stdout.write(out.text);
   return out.status;
 }
@@ -837,4 +896,4 @@ function bind(p) {
   };
 }
 
-module.exports = { bind, resultLines, signature, settlesWithin, tagDialog, walk, TAGS, MAX_TABS, SETUP_TIMEOUT_MS };
+module.exports = { bind, createDriver, resultLines, signature, settlesWithin, tagDialog, walk, TAGS, MAX_TABS, SETUP_TIMEOUT_MS };

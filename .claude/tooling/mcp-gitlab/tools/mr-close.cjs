@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.43.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-close.cjs — the "mr_close" tool (#415, the single Task of
  * #406). The Architect owns the MR lifecycle, but until this tool existed

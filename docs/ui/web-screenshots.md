@@ -137,6 +137,20 @@ The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolv
 
 The artifact is the directory the job's `compare` run writes to, published on a green job and on a red one alike.
 
+### UI-WEB-128 — On a default-branch pipeline `ui-web-screenshots` also publishes the Storybook it built, with the expiry of its other artifacts
+- **kind:** req
+- **depends:** UI-BRD-50, UI-WEB-33, UI-WEB-68
+
+On a push to the default branch the job's artifacts also hold `storybook-static`, the build of UI-WEB-33, on a green job and on a red one alike; the board job of the same pipeline takes it (UI-BRD-50). The build shares the one expiry of the job's artifacts, the 14 days of the `--out` directory of UI-WEB-68, because GitLab keeps one expiry per job's artifacts. A merge request pipeline and a release pipeline publish no Storybook build: the job removes `storybook-static` when it ends in every mode except that push, whatever the outcome.
+The job builds this Storybook with or without this rule in the same way, so the rule changes no result of `compare`.
+
+### UI-WEB-129 — On a default-branch pipeline a `ui-web-screenshots` that builds no Storybook because there is nothing to compare leaves the marker `no-storybook.txt` in its `--out` directory
+- **kind:** req
+- **depends:** UI-BRD-57, UI-WEB-32, UI-WEB-68, UI-WEB-128
+
+On a push to the default branch, when the job ends without a Storybook build because no element needs comparing (the run with no element of UI-WEB-32, a project that has no element yet), it writes the file `no-storybook.txt` into its `--out` directory (UI-WEB-68), whose first line states that reason, and the job succeeds as it does today. The file is published with the other artifacts.
+A job that built Storybook, or whose Storybook build failed, writes no marker, so the marker never stands for a build that was expected. The board job reads the marker as UI-BRD-57 says.
+
 ### UI-WEB-34 — The job `ui-web-screenshots-release` runs the full set on the release checkpoint pipelines
 - **kind:** req
 - **depends:** UI-AFF-18, UI-WEB-33, UI-WEB-53, UI-WEB-61
@@ -215,29 +229,36 @@ When the dependency tree has no `storybook` package, the job stops before the St
 
 ### UI-WEB-93 — The jobs that install the consumer's dependencies cache the package manager's download store, never `node_modules`
 - **kind:** req
-- **depends:** UI-WEB-42, UI-WEB-43, UI-WA-5, UI-RN-48
+- **depends:** UI-BRD-72, UI-WEB-42, UI-WEB-43, UI-WA-5, UI-RN-48
 
-Every job of the layers `ui-web` and `ui-react-native` that installs the consumer's dependencies by UI-WEB-42 or UI-RN-48 (the screenshot jobs and the accessibility jobs, each with its release job, and `ui-web-board`) caches the download store of the package manager the lockfile selects (the npm cache for `package-lock.json`, the pnpm store for `pnpm-lock.yaml`, the Yarn cache for `yarn.lock`), and never `node_modules`. The store directory is inside the project directory, because GitLab caches only paths there. The install command, its frozen flag and the refusals of UI-WEB-42 are unchanged, and `UI_WEB_INSTALL` or `UI_RN_INSTALL` still replaces the whole command (UI-WEB-43); the cache definition does not change with it. A consumer does nothing for this: the cache definition ships in the jobs.
+Every job of the layers `ui-web` and `ui-react-native` that installs the consumer's dependencies by UI-WEB-42 or UI-RN-48 (the screenshot jobs and the accessibility jobs, each with its release job, `ui-web-board` and `ui-web-board-release`, and `ui-react-native-board` and `ui-react-native-board-release`) caches the download store of the package manager the lockfile selects (the npm cache for `package-lock.json`, the pnpm store for `pnpm-lock.yaml`, the Yarn cache for `yarn.lock`), and never `node_modules`. The store directory is inside the project directory, because GitLab caches only paths there. The install command, its frozen flag and the refusals of UI-WEB-42 are unchanged, and `UI_WEB_INSTALL` or `UI_RN_INSTALL` still replaces the whole command (UI-WEB-43); the cache definition does not change with it. A consumer does nothing for this: the cache definition ships in the jobs.
 
 ### UI-WEB-96 — The dependency cache has one key per lockfile kind, derived from that lockfile, and a project has one live cache
 - **kind:** req
-- **depends:** UI-WEB-93
+- **depends:** UI-WEB-93, UI-WEB-130
 
-Each job defines three cache entries, `ui-deps-npm`, `ui-deps-pnpm` and `ui-deps-yarn`, because GitLab `cache:key:files` takes at most two files, so one key cannot cover the three lockfiles. Each entry is keyed (`cache:key:files`) from its own lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), so a changed lockfile gets a new key, and the key contains neither the job, the branch, the tag nor the merge request.
-Only the entry of the lockfile the project has ever holds anything. A project with one lockfile has exactly one live dependency cache, shared by every pipeline and every one of these jobs, and a new branch no longer starts cold.
+Each job defines three dependency cache entries, `ui-deps-npm`, `ui-deps-pnpm` and `ui-deps-yarn`, because GitLab `cache:key:files` takes at most two files, so one key cannot cover the three lockfiles. Each entry is keyed (`cache:key:files`) from its own lockfile (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), so a changed lockfile gets a new key, and the key contains neither the job, the branch, the tag nor the merge request.
+Only the entry of the lockfile the project has ever holds anything. A project with one lockfile has exactly one live dependency cache, shared by every pipeline and every one of these jobs, and a new branch no longer starts cold. The job that does not take part is named by UI-WEB-130.
+
+### UI-WEB-130 — On a push to the default branch `ui-web-board` neither restores nor uploads the dependency cache, and has a fourth cache entry of its own, the story-map cache
+- **kind:** req
+- **depends:** UI-BRD-50, UI-BRD-51, UI-WEB-94, UI-WEB-96
+
+`ui-web-board` on a push to the default branch installs nothing (UI-BRD-50), so it neither restores nor uploads the three dependency cache entries of UI-WEB-96 and UI-WEB-94.
+`ui-web-board` defines a fourth cache entry besides these three, the story-map cache of UI-BRD-51; it holds no dependency, is keyed by the ref and not by a lockfile, and is no part of the dependency cache of UI-WEB-96.
 
 ### UI-WEB-94 — Only the default branch writes the shared dependency cache; every other pipeline only restores it
 - **kind:** req
-- **depends:** UI-WEB-93, UI-WEB-96, VEN-STK-22
+- **depends:** UI-BRD-50, UI-WEB-93, UI-WEB-96, VEN-STK-22
 
-The cache policy of the jobs of UI-WEB-93 is `pull-push` on a pipeline of the default branch and `pull` on every other pipeline: a branch, a merge request and a tag pipeline (the release jobs included) restore the shared cache and never upload it. The scheme and the mechanism are those of VEN-STK-22: the policy comes from a variable that `rules:variables` sets, since `cache:rules` does not exist.
+The cache policy of the jobs of UI-WEB-93 is `pull-push` on a pipeline of the default branch and `pull` on every other pipeline: a branch, a merge request and a tag pipeline (the release jobs included) restore the shared cache and never upload it; `ui-web-board` on a push to the default branch installs nothing, so it neither restores nor uploads it (UI-BRD-50). The scheme and the mechanism are those of VEN-STK-22: the policy comes from a variable that `rules:variables` sets, since `cache:rules` does not exist.
 The choice is made on the ref the pipeline actually runs for, so it holds in a merge request pipeline too, where the branch variable of the commit is unset.
 
 ### UI-WEB-95 — A consumer overrides the cache key and policy of each job through its `.<job>-project` hook
 - **kind:** req
-- **depends:** UI-WEB-94, UI-WEB-96, VEN-STK-23
+- **depends:** UI-BRD-72, UI-WEB-94, UI-WEB-96, VEN-STK-23
 
-The key of UI-WEB-96 and the policy of UI-WEB-94 can be replaced per job in its hook (`.ui-web-screenshots-project`, `.ui-web-a11y-project`, `.ui-web-board-project`, `.ui-react-native-screenshots-project`, `.ui-react-native-a11y-project` and the four `-release-project` hooks). GitLab does not merge `cache:` lists, so a hook that sets `cache:` replaces the whole list of the job: a consumer that overrides the key or the policy restates all three entries of UI-WEB-96, paths included. As in VEN-STK-23, a consumer replaces the policy by setting `cache: policy:` literally in the hook, and it then applies to every pipeline, the default branch included; a variable of the policy, set in the hook or as a project variable, does not change the default-branch policy, because the job's `rules:variables` takes precedence over a job variable.
+The key of UI-WEB-96 and the policy of UI-WEB-94 can be replaced per job in its hook (`.ui-web-screenshots-project`, `.ui-web-a11y-project`, `.ui-web-board-project`, `.ui-react-native-screenshots-project`, `.ui-react-native-a11y-project`, `.ui-react-native-board-project` and the six `-release-project` hooks, among them the two of the board release jobs of UI-BRD-72). GitLab does not merge `cache:` lists, so a hook that sets `cache:` replaces the whole list of the job: a consumer that overrides the key or the policy restates all three entries of UI-WEB-96, paths included. As in VEN-STK-23, a consumer replaces the policy by setting `cache: policy:` literally in the hook, and it then applies to every pipeline, the default branch included; a variable of the policy, set in the hook or as a project variable, does not change the default-branch policy, because the job's `rules:variables` takes precedence over a job variable.
 
 ### UI-WEB-97 — The layer recommends a consumer to turn OFF the GitLab setting "Use separate caches for protected branches"
 - **kind:** info
@@ -248,9 +269,9 @@ The recommendation about the GitLab setting "Use separate caches for protected b
 
 ### UI-WEB-49 — Before any work, a screenshot or accessibility job compares the Playwright version of its image with the pinned one
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35, UI-WEB-124
+- **depends:** UI-BRD-72, UI-WEB-22, UI-WEB-33, UI-WEB-34, UI-WEB-35, UI-WEB-124
 
-The screenshot jobs, the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`) and `ui-web-board` are the only jobs of the layer that run Playwright and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`. In its `mr` and `full` modes the script runs the preflight first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.
+The screenshot jobs, the accessibility jobs (`ui-web-a11y`, `ui-web-a11y-release`), `ui-web-board` and `ui-web-board-release` are the only jobs of the layer that run Playwright and all run this preflight; the screenshot jobs through `.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh`.
 The version of the job is the exact Playwright version of the README table (UI-WEB-22), held by the script; the preflight compares the image with it and installs nothing. The version of the image is read from the tag of the image reference: the value of `CI_JOB_IMAGE`, or of `UI_WEB_IMAGE` (UI-WEB-35) when `CI_JOB_IMAGE` is not set. The tag must be of the form `v<X.Y.Z>`, optionally followed by `-<suffix>`, and the version is `<X.Y.Z>`. A tag whose version part is not exactly `<X.Y.Z>`, such as `v1.2-1.2.3`, is unreadable, never parsed to a shorter version.
 
 ### UI-WEB-52 — Why the image version is read from its tag
@@ -282,3 +303,22 @@ The prefix of the two lines of UI-WEB-50 is the job label: `ui-web-screenshots` 
 - **depends:** UI-WEB-3, UI-RN-66, UI-SCB-1, UI-STR-17
 
 The key `baselines` of the old layout is an unknown key of `.claude/ui-web.json` (UI-WEB-3): the usage error, exit 2, names the key and also the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17), as UI-RN-66 says for the React Native config. The baselines lie where UI-SCB-1 says, so no key says where.
+
+### UI-WEB-132 — `compare` renders the samples and the stories with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
+- **kind:** req
+- **depends:** UI-WEB-41, UI-WEB-126, UI-WEB-133, UI-RN-72, UI-LAY-8, UI-LAY-9
+
+`compare` of the shared engine (`ui-screenshots-core.cjs`, run by `ui-web-screenshots.cjs` and, for React Native, by `ui-rn-screenshots.cjs`, UI-RN-72) renders every sample of the selected states and every story that matches one, and with `--release` reads the parameters of every story of the build (UI-WEB-126), with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the renderer starts, each page in a browser context of its own. With the value 1 the run is the serial one.
+The renderer module is the seam (UI-WEB-41): the engine never has more than the worker count of calls to it in flight, and a renderer serves concurrent calls each on a page of its own. A story that several states match is still rendered once, and a sample, a story or a parameter lookup that failed is the same finding or the same exit 2 as in the serial run (UI-LAY-9).
+### UI-WEB-133 — The findings, the files and the exit code of `compare` are the same for every `UI_RENDER_WORKERS`
+- **kind:** req
+- **depends:** UI-WEB-26, UI-WEB-28, UI-WEB-30, UI-WEB-132, UI-LAY-9
+
+The comparison, the findings and their sort (UI-WEB-30), the files written (the rendering, the story image and the diff image of each state, in the paths they had) and the exit code are the same for every legal value, so a baseline is judged the same whatever the count; the settle and the bounds of the renderer (UI-WEB-28) apply to each page on its own.
+The tolerance, the baselines and the rule that the script writes no baseline do not change (UI-WEB-26, UI-WEB-28).
+
+### UI-WEB-134 — In its `mr` and `full` modes the screenshot job script runs the version preflight first, and the mode `preflight` runs it alone
+- **kind:** req
+- **depends:** UI-WEB-49
+
+In its `mr` and `full` modes the script runs the preflight of UI-WEB-49 first, before the fetch, `select`, the install and the Storybook build; the mode `preflight` runs it alone.

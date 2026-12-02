@@ -27,6 +27,9 @@
 //          `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125) for a story whose `state` no state of its entity declares:
 //          without --release it judges the stories of the components of the selected elements, which the run opens anyway;
 //          with --release every story entry of the build, read through the renderer's `storyParams`.
+// The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the states of the run are
+// rendered by that many workers, each state serial inside, and the findings, the files and the exit code are those of the serial run
+// (UI-WEB-133, UI-LAY-9). A bad value is exit 2 naming the variable (UI-LAY-11).
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -51,6 +54,7 @@ const affected = require('./ui-affected.cjs');
 const png = require('./ui-png.cjs');
 const { isInside } = require('./ui-files.cjs');
 const { discover } = require('./ui-entities.cjs');
+const { readWorkerCount, runPool } = require('./ui-workers.cjs');
 
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
@@ -251,6 +255,8 @@ function undeclaredLine(declared, file, p) {
 }
 
 async function cmdCompare(profile, o) {
+  // UI-LAY-11: a bad count is exit 2 before any other work, so before a browser starts and with nothing written.
+  const workers = readWorkerCount(process.env, UsageError);
   const layerCfg = profile.loadConfig(o.root);
   const outDir = path.resolve(o.out);
   assertOutOutsideBaselines(o.root, o.out);
@@ -262,75 +268,88 @@ async function cmdCompare(profile, o) {
   const findings = [];
   let images = 0;
   const storyCache = new Map();
+  const storyPending = new Map();
   let storyIndex = null;
   // UI-WEB-41 / UI-RN-34: --renderer is the only seam, for the tests of the layer; a relative path is resolved from the
   // current directory. No environment variable selects a renderer, and the CI jobs never pass the flag.
   const rendererModule = o.renderer === null ? profile.defaultRenderer() : require(path.resolve(process.cwd(), o.renderer));
-  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root });
+  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, workers });
   try {
-    const storyOf = async (storyId) => {
-      if (!storyCache.has(storyId)) storyCache.set(storyId, await renderer.story(storyId));
-      return storyCache.get(storyId);
+    // A story several states match is rendered once: the first state to ask starts it and the others wait for the same result, a
+    // failure included (UI-WEB-132).
+    const storyOf = (storyId) => {
+      if (!storyPending.has(storyId)) {
+        storyPending.set(storyId, (async () => renderer.story(storyId))().then((info) => { storyCache.set(storyId, info); return info; }));
+      }
+      return storyPending.get(storyId);
     };
-    for (const id of wanted) {
-      const el = palette.get(id);
+    // One state: its sample, then the stories of the components that declare its element, in the order the serial run rendered
+    // them. The work of a state is serial inside; the states run up to `workers` at a time (UI-WEB-132, UI-LAY-10). It returns the
+    // findings and the image count of the state; every file it writes has a path of the state alone.
+    const runState = async (id, el, state) => {
+      const found = [];
+      let compared = 0;
       // A derived element is enumerated through its resolved states; the sample of each is its own, never a
       // base's (UI-PAL-12), so an inherited state it does not redefine has nothing to render.
-      const ownNames = new Set(el.ownStates.map((s) => s.name));
-      for (const state of el.states) {
-        if (!ownNames.has(state.name)) { findings.push(`MISSING-SAMPLE ${id} ${state.name}`); continue; }
-        const baselineFile = path.join(o.root, ...baselineRel(el, state.name).split('/'));
-        const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
-        const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
-        if (sample === null) { findings.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); continue; }
-        write(path.join(outDir, id, `${state.name}.png`), sample);
-        if (baseline === null) {
-          findings.push(`MISSING-BASELINE ${id} ${state.name}`);
-        } else {
-          images++;
-          const verdict = png.compare(sample, baseline, tolerance);
-          if (!verdict.equal) {
-            // A difference of size or an undecodable image has no delta to report.
-            const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
-            findings.push(`STALE-BASELINE ${id} ${state.name}${measured}`);
-            const d = png.diff(baseline, sample);
-            if (d !== null) write(path.join(outDir, 'diff', id, `${state.name}.png`), d);
-          }
+      if (!el.ownStates.some((s) => s.name === state.name)) { found.push(`MISSING-SAMPLE ${id} ${state.name}`); return { found, compared }; }
+      const baselineFile = path.join(o.root, ...baselineRel(el, state.name).split('/'));
+      const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
+      const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
+      if (sample === null) { found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); return { found, compared }; }
+      write(path.join(outDir, id, `${state.name}.png`), sample);
+      if (baseline === null) {
+        found.push(`MISSING-BASELINE ${id} ${state.name}`);
+      } else {
+        compared++;
+        const verdict = png.compare(sample, baseline, tolerance);
+        if (!verdict.equal) {
+          // A difference of size or an undecodable image has no delta to report.
+          const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
+          found.push(`STALE-BASELINE ${id} ${state.name}${measured}`);
+          const d = png.diff(baseline, sample);
+          if (d !== null) write(path.join(outDir, 'diff', id, `${state.name}.png`), d);
         }
-        for (const component of map.elements[id].components) {
-          if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
-          const matches = [];
-          for (const story of storyFilesOf(component, storyIndex)) {
-            const info = await storyOf(story.id);
-            if (info.ds === id && info.state === state.name) matches.push({ story, info });
-          }
-          if (matches.length === 0) { findings.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`); continue; }
-          for (const { story, info } of matches) {
-            if (info.png === null) { findings.push(`NO-ROOT ${story.importPath} ${id} ${state.name}`); continue; }
-            write(path.join(outDir, 'stories', ...component.split('/'), id, `${state.name}.png`), info.png);
-            // A state without a baseline compares no story: there is nothing to judge it against.
-            if (baseline === null) continue;
-            images++;
-            if (!png.compare(info.png, baseline, tolerance).equal) {
-              findings.push(debtMismatch(map, component, id, state.name, o.release) || `MISMATCH ${component} ${id} ${state.name}`);
-              const d = png.diff(baseline, info.png);
-              if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
-            }
+      }
+      for (const component of map.elements[id].components) {
+        if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+        const matches = [];
+        for (const story of storyFilesOf(component, storyIndex)) {
+          const info = await storyOf(story.id);
+          if (info.ds === id && info.state === state.name) matches.push({ story, info });
+        }
+        if (matches.length === 0) { found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`); continue; }
+        for (const { story, info } of matches) {
+          if (info.png === null) { found.push(`NO-ROOT ${story.importPath} ${id} ${state.name}`); continue; }
+          write(path.join(outDir, 'stories', ...component.split('/'), id, `${state.name}.png`), info.png);
+          // A state without a baseline compares no story: there is nothing to judge it against.
+          if (baseline === null) continue;
+          compared++;
+          if (!png.compare(info.png, baseline, tolerance).equal) {
+            found.push(debtMismatch(map, component, id, state.name, o.release) || `MISMATCH ${component} ${id} ${state.name}`);
+            const d = png.diff(baseline, info.png);
+            if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
           }
         }
       }
-    }
+      return { found, compared };
+    };
+    // The states in the serial order: the failed run names the first of them that failed (UI-LAY-10), and the findings are
+    // gathered in that order (they are sorted below, so the order only keeps the run readable).
+    const states = [];
+    for (const id of wanted) for (const state of palette.get(id).states) states.push({ id, el: palette.get(id), state });
+    const done = await runPool(states.length, workers, (i) => runState(states[i].id, states[i].el, states[i].state));
+    for (const r of done) { findings.push(...r.found); images += r.compared; }
     if (profile.undeclaredState) {
       const declared = declaredStates(o.root, palette);
       if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
       if (o.release) {
         // UI-WEB-126: the release run judges every story of the build.
-        for (const story of storyIndex) {
-          // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
-          const params = storyCache.has(story.id) ? storyCache.get(story.id) : await renderer.storyParams(story.id);
-          const line = undeclaredLine(declared, story.importPath, params);
+        // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
+        const params = await runPool(storyIndex.length, workers, async (i) => (storyCache.has(storyIndex[i].id) ? storyCache.get(storyIndex[i].id) : renderer.storyParams(storyIndex[i].id)));
+        storyIndex.forEach((story, i) => {
+          const line = undeclaredLine(declared, story.importPath, params[i]);
           if (line !== null) findings.push(line);
-        }
+        });
       } else {
         // UI-WEB-126: the other runs judge only the stories of the components of the selected elements that the loop above
         // already rendered (the cache); a story it did not reach (every state of the element skipped) is not opened for this

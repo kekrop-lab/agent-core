@@ -53,6 +53,7 @@ async function main() {
 body { margin: 0; }
 .box { position: absolute; left: 20px; top: 40px; width: 40px; height: 20px; background: rgb(0, 255, 0); }
 </style></head><body>
+<div id="storybook-root"></div>
 <script>
 var id = new URLSearchParams(location.search).get('id');
 var body = document.body;
@@ -64,8 +65,12 @@ else if (id === 'btn--late-image') { params(); body.className = 'sb-show-main'; 
 else if (id === 'btn--never') { params(); body.className = 'sb-show-main'; }
 else if (id === 'scr--home') { body.setAttribute('data-ui-web-screen', 'src/app/home'); body.setAttribute('data-ui-web-state', 'empty'); body.className = 'sb-show-main'; }
 else if (id === 'scr--both') { params(); body.setAttribute('data-ui-web-screen', 'src/app/home'); body.className = 'sb-show-main'; }
+// Asynchronous render: Storybook shows the marker first, the decorator that sets the parameters runs 400 ms later (UI-BRD-48).
+else if (id === 'race--late-params') { body.className = 'sb-show-main'; setTimeout(function () { params(); document.getElementById('storybook-root').appendChild(document.createElement('div')); }, 400); }
 else if (id === 'plain--story') { body.className = 'sb-show-main'; }
 else { body.className = 'sb-show-errordisplay'; }
+// A story that is shown has content in the story container, as in Storybook; the one that renders asynchronously mounts its own.
+if (body.className === 'sb-show-main' && id !== 'race--late-params') document.getElementById('storybook-root').appendChild(document.createElement('div'));
 </script></body></html>
 `);
 
@@ -105,9 +110,19 @@ else { body.className = 'sb-show-errordisplay'; }
     const quickStart = Date.now();
     const noRoot = await pr('btn--never');
     check('UI-BRD-34 storyParams of a story whose root never appears answers at once with its parameters, no wait of 10 s for the root', noRoot === '{"ds":"DS-BTN","screen":null,"state":"default"}' && Date.now() - quickStart < 5000, `${noRoot} ${Date.now() - quickStart} ms`);
+    // UI-BRD-48: the marker comes before the decorators ran, so the lookup waits for the content of the story container and never reads
+    // the parameters of a story that has not rendered yet (the board would show the state as a mockup although its story exists).
+    eq('UI-BRD-48 UI-BRD-24 storyParams of a story whose parameters appear after sb-show-main is its parameters, not a story with none', '{"ds":"DS-BTN","screen":null,"state":"default"}', await pr('race--late-params'));
     let broken = null;
     try { await r.storyParams('btn--broken'); } catch (e) { broken = e; }
     check('UI-BRD-34 storyParams of a story that failed to render is a BrowserError naming it', broken instanceof BrowserError && broken.message.includes('btn--broken'), broken && broken.message);
+    // The per-story cost of the lookup, for the CI log (UI-BRD-24): the fixture pages carry no font or image, so this is the floor of the
+    // per-story navigation. A warm-up first, so the start of the static server is not counted.
+    const timed = ['btn--now', 'scr--home', 'scr--both', 'plain--story'];
+    await r.storyParams(timed[0]);
+    const lookupStart = Date.now();
+    for (let n = 0; n < 5; n++) for (const id of timed) await r.storyParams(id);
+    process.stdout.write(`TIMING storyParams: ${((Date.now() - lookupStart) / (5 * timed.length)).toFixed(1)} ms per story (${5 * timed.length} lookups)\n`);
   } finally {
     await r.close();
     slow.closeAllConnections();

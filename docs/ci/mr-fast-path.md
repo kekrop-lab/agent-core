@@ -13,10 +13,10 @@ A path the job might read is in the list. No folder is assumed inert by its name
 
 ### CI-FP-3 — A filtered job runs with no input filter on the default-branch push pipeline, and on release-branch and tag pipelines where its rules include them
 - **kind:** req
-- **depends:** CI-FP-1
+- **depends:** CI-FP-1, UI-BRD-70, UI-BRD-71
 
 A job that has the input filter of CI-FP-1 also has a `rules:` entry for a push to the default branch with no filter, so every such job runs there whatever files the commit changed, and a wrong input list is caught there. On a release-branch or tag pipeline it runs with no filter wherever its rules already include that pipeline. Only the merge-request-event entry carries the input filter.
-A job that has no report-only mode keeps none: when it runs it blocks, and the filter only decides whether it is in the pipeline.
+A job that has no report-only mode keeps none: when it runs it blocks, and the filter only decides whether it is in the pipeline. The two board jobs are the exception: on a merge request pipeline the filter offers them as manual jobs that never block (UI-BRD-70), and the push rule of the React Native board makes it a manual job (UI-BRD-71).
 
 ### CI-FP-4 — The layout-dependent part of the input list is a consumer-set override with a documented default
 - **kind:** req

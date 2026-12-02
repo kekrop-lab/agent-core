@@ -2,6 +2,11 @@ stages:
   - verify
   - wire-check
   - publish
+  # The two stages of the manual measurement jobs ui-render-measure* (Task #1210): last, so that a long manual run never holds
+  # a stage of the ordinary pipeline back; two, because a job of the second takes the artifact of the one job of the first
+  # (a `needs:` on a manual job that was not pressed would skip the dependent job for good).
+  - measure-build
+  - measure-run
 
 # The image-build jobs (stage `.pre`) are in .gitlab/image-builds.yml and extend the template of
 # core (core/ci), both included here from the source tree. `.pre` runs before every other stage, so a job in a later stage waits for the build of its image when the same
@@ -531,6 +536,150 @@ tests-playwright:
   script:
     - bash scripts/ci-run-test-group.sh tests-playwright scripts/ci-test-groups/playwright.list
 
+# ui-render-measure* (Task #1210, parent #1206; the numbers are in .claude/project_params.md section 13, the body of every job is
+# scripts/ui-render-measure/job.sh): the MANUAL measurement of rendering on the shared runner - a generated, realistic Storybook
+# of ~170 neutral entities (web fonts, images, CSS background and mask images, a framework-sized preview bundle), the render and
+# capture throughput with 1/2/4/8 pages of one browser, the board job's phases, and the contention of 2 and 3 such jobs started
+# together. Kept so that Task #1212 (parallel rendering) can re-run it. NONE of these jobs has `rules:`; `when: manual` alone means a
+# pipeline lists them as buttons and nothing starts one: they never run on a merge request, default-branch or tag pipeline by
+# themselves, and `allow_failure: true` keeps an unpressed button from blocking the pipeline. Same image as tests-playwright (the
+# layer image, Playwright and Node in it); the only install is the fixture's own `npm ci` from its committed lockfile.
+#   ui-render-measure          the build + solo measurements (press first; its artifact is the built Storybook; stage measure-build)
+#   ui-render-measure-reuse    the board job on a reused build (artifact in) - press it alone; the jobs below are in stage measure-run,
+#                              playable once the build job has finished
+#   ui-render-measure-pair-a/b press together (2 jobs at once), after the build job; each runs N = 1 and N = UI_MEASURE_BEST_N
+#   ui-render-measure-trio-a/b/c  press together (3 jobs at once), after the pair has finished
+# Pressing with the variable UI_MEASURE_BEST_N (default 4) set changes the second N of the contention jobs.
+ui-render-measure:
+  stage: measure-build
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 3h
+  variables:
+    npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
+  cache:
+    key:
+      files:
+        - scripts/ui-render-measure/project/package-lock.json
+      prefix: ui-render-measure
+    paths:
+      - .ui-deps-cache/npm/
+    policy: pull-push
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/
+  script:
+    - sh scripts/ui-render-measure/job.sh build
+
+ui-render-measure-reuse:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 1h
+  dependencies: [ui-render-measure]
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh reuse
+
+ui-render-measure-pair-a:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 2h
+  dependencies: [ui-render-measure]
+  variables:
+    UI_MEASURE_PEERS: "2"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh contend
+
+ui-render-measure-pair-b:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 2h
+  dependencies: [ui-render-measure]
+  variables:
+    UI_MEASURE_PEERS: "2"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh contend
+
+ui-render-measure-trio-a:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 2h
+  dependencies: [ui-render-measure]
+  variables:
+    UI_MEASURE_PEERS: "3"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh contend
+
+ui-render-measure-trio-b:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 2h
+  dependencies: [ui-render-measure]
+  variables:
+    UI_MEASURE_PEERS: "3"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh contend
+
+ui-render-measure-trio-c:
+  stage: measure-run
+  image: $CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3
+  when: manual
+  allow_failure: true
+  timeout: 2h
+  dependencies: [ui-render-measure]
+  variables:
+    UI_MEASURE_PEERS: "3"
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - ui-render-measure-out/results-*.jsonl
+      - ui-render-measure-out/machine-*.txt
+  script:
+    - sh scripts/ui-render-measure/job.sh contend
+
 # tests-eslint (Task #991, facts UI-ANG-5, UI-ANG-26..30; plus tests/ui-rn-screen.test.sh, facts UI-RN-56..63, which runs the real parser and ESLint): the tests that need the REAL eslint and eslint-plugin-boundaries - the
 # boundaries config and the cycle rule of stack/angular over fixture projects (tests/ui-angular-boundaries.test.sh). CI-only: it
 # runs on the own-job image agent-core-own-eslint, which carries the versions of the README table of stack/angular (installed
@@ -1055,7 +1204,7 @@ agent-layers-sync-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.42.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.43.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

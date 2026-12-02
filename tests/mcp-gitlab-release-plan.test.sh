@@ -14,6 +14,12 @@
 #   MCP-PLAN-15 — local-sweep first runs task-cleanup.sh on the release branch
 #   MCP-PLAN-16 — local-sweep then runs task-cleanup.sh --sweep and tells the caller how to decide the rest
 #   MCP-PLAN-17 — local-sweep can be marked not applicable
+# Docs facts checked here (docs/mcp), Task #1209:
+#   MCP-PLAN-3 — the fixed built-in order, with and without the conditional step
+#   MCP-PLAN-21 — ui-board-reviewed exists only with stack/ui selected, between adoption-notes and release-mr-merged
+#   MCP-PLAN-22 — the selection is read from the # layers: line; 404 = not selected; any other failure refuses naming the file
+#   MCP-PLAN-23 — the instruction text names the release board jobs and the owner's go
+#   MCP-PLAN-24 — ui-board-reviewed can be marked not applicable; the id is known in every project
 # ---------------------------------------------------------------------------
 # Oracle for tooling/mcp-gitlab/tools/release-plan.cjs and its two libs,
 # tools/lib/release-plan-steps.cjs (the step list + the "releasePlan" config
@@ -108,6 +114,7 @@ const VERSION = '2.11.0';
 const TAG = 'v2.11.0';
 const BRANCH = 'chore/release-v2.11.0';
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+let failFilesWith500 = false;
 const OLD_SHA = '0000111122223333444455556666777788889999';
 const MERGE_SHA = 'fedcba9876543210fedcba9876543210fedcba98';
 
@@ -227,6 +234,7 @@ const server = http.createServer((req, res) => {
       return r ? json(200, r) : json(404, { message: '404 Not Found' });
     }
     if (req.method === 'GET' && (m = p.match(/^\/api\/v4\/projects\/1\/repository\/files\/([^/]+)\/raw$/))) {
+      if (failFilesWith500) return json(500, { message: '500 Internal Server Error' });
       const key = decodeURIComponent(m[1]) + '@' + q.ref;
       if (Object.prototype.hasOwnProperty.call(world.files, key)) {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -533,9 +541,11 @@ async function main() {
   assertTrue('c6-added-instruction-expanded', (await plan({ releasePlan: variant, explain: ['smoke', 'announce'] })).steps.filter((s) => s.instruction).map((s) => s.instruction).join('|') === 'Run the smoke test on chore/release-v2.11.0.|Announce 2.11.0.', 'placeholders not expanded');
   let p6b = await plan({ releasePlan: {} });
   assertTrue('c6-no-expected-manual-with-live', stateOf(p6b, 'merge-gate-settings') === 'manual' && /"mergeMethod":"merge"/.test(stepOf(p6b, 'merge-gate-settings').evidence), stepOf(p6b, 'merge-gate-settings').evidence);
-  assertEq('c6-all-builtin-without-config', p6b.steps.map((s) => s.id), steps.BUILTIN_STEP_IDS);
+  // MCP-PLAN-3: no instructions.yml on this host, so the conditional step is the one built-in id left out of the list.
+  assertEq('c6-all-builtin-without-config', p6b.steps.map((s) => s.id), steps.BUILTIN_STEP_IDS.filter((id) => id !== 'ui-board-reviewed'));
   // MCP-PLAN-14: the built-in order ends publish, local-sweep; only a project's own move reorders it.
   assertEq('c6-builtin-ends-publish-local-sweep', steps.BUILTIN_STEP_IDS.slice(-2), ['publish', 'local-sweep']);
+  // MCP-PLAN-14: local-sweep stays last whether or not the conditional step is present (case 10 covers the present side).
   let threw = null;
   try { await plan({ confirmed: ['no-such-step'] }); } catch (e) { threw = e.message; }
   assertTrue('c6-unknown-confirmed', threw && /^release_plan names unknown step id\(s\) "no-such-step"/.test(threw), String(threw));
@@ -632,6 +642,74 @@ async function main() {
   }
   assertTrue('c9-all-requests-get', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent');
 
+  // =====================================================================
+  // Case 10: the conditional ui-board-reviewed step (MCP-PLAN-21..24).
+  // =====================================================================
+  const LAYERS_REF = 'master';
+  const putYml = (text) => { world.files['.claude/instructions.yml@' + LAYERS_REF] = text; };
+  world = emptyWorld();
+  world.milestones = [milestone('active')];
+  world.milestoneItems['187'] = [];
+  const idsOf = (pl) => pl.steps.map((x) => x.id);
+  // Selected: present, manual, directly after adoption-notes and before release-mr-merged (21), local-sweep still last (14).
+  putYml('# layers: core,tooling,stack/ui,stack/docs\nfiles:\n  - a\n');
+  let p10 = await plan({ releasePlan: {} });
+  let ids10 = idsOf(p10);
+  assertEq('c10-selected-order', ids10.slice(ids10.indexOf('adoption-notes'), ids10.indexOf('adoption-notes') + 3), ['adoption-notes', 'ui-board-reviewed', 'release-mr-merged']);
+  assertEq('c10-selected-count', ids10.length, 17);
+  assertEq('c10-selected-manual', stateOf(p10, 'ui-board-reviewed'), 'manual');
+  assertEq('c10-selected-last', ids10[ids10.length - 1], 'local-sweep');
+  // Confirming it moves it to done like any manual step.
+  assertEq('c10-confirmed-done', stateOf(await plan({ releasePlan: {}, confirmed: ['ui-board-reviewed'] }), 'ui-board-reviewed'), 'done');
+  // The instruction (23): release branch of the version, both job names, delta index first, owner's go, never on own judgment.
+  const ins = stepOf(await plan({ releasePlan: {}, explain: ['ui-board-reviewed'] }), 'ui-board-reviewed').instruction;
+  assertTrue('c10-instruction-branch', ins.includes('chore/release-v2.11.0') && !/\{branch\}/.test(ins), ins);
+  assertTrue('c10-instruction-jobs', ins.includes('ui-web-board-release') && ins.includes('ui-react-native-board-release'), ins);
+  assertTrue('c10-instruction-delta-index-first', /delta index of the board first/.test(ins), ins);
+  assertTrue('c10-instruction-owner-go', /owner/.test(ins) && /only after the owner has given the go/.test(ins) && /never on your own judgment/.test(ins), ins);
+  // Not selected (22): another layer list, a prefix-only name, and a missing file (404) all leave the step out.
+  putYml('# layers: core,tooling\n');
+  assertEq('c10-not-selected-absent', idsOf(await plan({ releasePlan: {} })).includes('ui-board-reviewed'), false);
+  putYml('# layers: stack/ui-extra,stack/docs\n');
+  assertEq('c10-prefix-layer-not-selected', idsOf(await plan({ releasePlan: {} })).includes('ui-board-reviewed'), false);
+  delete world.files['.claude/instructions.yml@' + LAYERS_REF];
+  p10 = await plan({ releasePlan: {} });
+  assertEq('c10-404-not-selected', [idsOf(p10).includes('ui-board-reviewed'), idsOf(p10).length], [false, 16]);
+  // An unreadable source or a missing/unparsable layers line refuses naming the file (22); never a silently absent step.
+  const refusal = async (over) => { try { await plan(over); } catch (e) { return e.message; } return null; };
+  putYml('files:\n  - a\n');
+  let msg = await refusal({ releasePlan: {} });
+  assertTrue('c10-no-layers-line-refuses', msg !== null && /^release_plan /.test(msg) && msg.includes('.claude/instructions.yml') && /layers/.test(msg), String(msg));
+  failFilesWith500 = true;
+  msg = await refusal({ releasePlan: {} });
+  failFilesWith500 = false;
+  assertTrue('c10-read-failure-refuses', msg !== null && /^release_plan /.test(msg) && msg.includes('.claude/instructions.yml'), String(msg));
+  putYml('files:\n');
+  const hRefused = await tool.handler({ version: VERSION });
+  assertTrue('c10-handler-refusal', hRefused.isError === true && hRefused.content[0].text.includes('.claude/instructions.yml'), JSON.stringify(hRefused));
+  // notApplicable (24): the reason is the evidence and the release completes without the step.
+  putYml('# layers: stack/ui\n');
+  const p10na = await plan({ releasePlan: { notApplicable: { 'ui-board-reviewed': 'the board is reviewed outside the release' } } });
+  assertEq('c10-na-state', stateOf(p10na, 'ui-board-reviewed'), 'not-applicable');
+  assertTrue('c10-na-reason', /the board is reviewed outside the release/.test(stepOf(p10na, 'ui-board-reviewed').evidence), stepOf(p10na, 'ui-board-reviewed').evidence);
+  // The id is known to the config validation in every project (24): notApplicable, move, after, before; no startup failure and no effect without the layer.
+  for (const [name, rp] of [
+    ['na', { notApplicable: { 'ui-board-reviewed': 'x' } }],
+    ['move', { move: [{ id: 'ui-board-reviewed', after: 'publish' }] }],
+    ['move-anchor', { move: [{ id: 'release-notes', before: 'ui-board-reviewed' }] }],
+    ['after', { steps: [{ id: 'extra', title: 't', instruction: 'i', after: 'ui-board-reviewed' }] }],
+    ['before', { steps: [{ id: 'extra', title: 't', instruction: 'i', before: 'ui-board-reviewed' }] }],
+  ]) {
+    assertTrue('c10-valid-' + name, policy.validateProjectConfig(withRp(rp)).ok === true, JSON.stringify(policy.validateProjectConfig(withRp(rp))));
+    putYml('# layers: core\n');
+    const pn = await plan({ releasePlan: rp });
+    assertEq('c10-no-effect-' + name, idsOf(pn).includes('ui-board-reviewed'), false);
+  }
+  putYml('# layers: stack/ui\n');
+  const pm = await plan({ releasePlan: { move: [{ id: 'ui-board-reviewed', after: 'publish' }] } });
+  assertEq('c10-move-applies-when-selected', idsOf(pm).slice(-3), ['publish', 'ui-board-reviewed', 'local-sweep']);
+  assertTrue('c10-all-requests-get', requestLog.every((r) => r.method === 'GET'), 'a non-GET request was sent');
+
   server.close();
   if (failCount > 0) {
     process.stderr.write(failures.join('\n') + '\n');
@@ -641,9 +719,9 @@ async function main() {
   }
   caseGuard.reached();
   process.stdout.write(
-    'OK: all mcp-gitlab-release-plan.test.sh cases passed (every step state and the next action through nine host worlds in ' +
+    'OK: all mcp-gitlab-release-plan.test.sh cases passed (every step state and the next action through ten host worlds in ' +
       'the real GitLab shapes, manual/confirmed rules with no implication between steps, the head-commit filter, project-declared added/removed/reordered steps and checks, ' +
-      'a failing read degrading one step, releasePlan config validation, handler refusals, Architect-only, GET-only)\n',
+      'a failing read degrading one step, the conditional ui-board-reviewed step (present only with stack/ui, refusal on an unreadable layers source, not-applicable), releasePlan config validation, handler refusals, Architect-only, GET-only)\n',
   );
 }
 

@@ -525,3 +525,135 @@ the rules-not-rationale split: PROC-AUTH-1).
     and that has no `kvm`, so the WSL2 kernel does not provide the device (nested virtualization / KVM not enabled
     for the VM). Not fixed here. Consequence for the RN layer: an Android emulator would run without hardware
     acceleration (boot in tens of minutes), as #925 warned.
+
+## 13. Render measurement on the shared runner (Task #1210, parent #1206)
+
+* **What was measured, and how.** The manual jobs `ui-render-measure*` of `.gitlab-ci.yml` (body: `scripts/ui-render-measure/job.sh`,
+  measurement: `scripts/ui-render-measure/measure.cjs`, fixture generator: `scripts/ui-render-measure/generate-fixture.cjs`; Task #1212 re-runs
+  them). Pipeline **16843** (MR !1254, commit `39c03a25`), jobs: `ui-render-measure` **194707** (build and solo measurements),
+  `ui-render-measure-reuse` **194708** (board job on a reused build). Image `agent-core-ui-web:v1.64.1-3` (Node 26.13.0, Playwright 1.64.1),
+  the job saw `nproc` 8, `cpu.max max`, `memory.max max` (no limit of its own), on the shared runner with its other tenants running (load
+  average 3 to 13 at job start). Nothing on the host or in the runner configuration was changed.
+* **Fixture.** 170 entities (110 base, 50 blocks, 1 layout, 9 screens), 474 stories (454 capturable element stories, 20 screen stories with no
+  root), Storybook 10.6.5 with react-vite, 4 web fonts, 16 PNG backgrounds, 24 SVG mask icons; build output 13.4 MB in 509 files, 6.4 MB of it
+  JavaScript. It is a lighter project than a real one: its Storybook builds in 6 s where a real Angular project takes about 2 minutes (figure of
+  the Issue), so every number below that depends on the build size is a floor, and the verdict lines say what changes with the real build time.
+  After the measurement the generator renamed three words to neutral UI vocabulary (the feature folder `orders` to `records`, the screen
+  `checkout` to `review`, the block head `order` to `record`); only names changed, not the number, kinds or shapes of the entities and stories, so
+  the figures below stand without a re-run. Every sweep produced the same image digest (`ad8283560a3b5549`): the parallel loop renders what the layer renderer renders.
+* **Sampler.** Every second, whole container (for the sweeps, the lookups and the contention runs; the `exec` rows of jobs 194707 and 194708
+  were taken with a version of the tool whose sampler could not tick during the command, so only their wall seconds are measured and their CPU,
+  RSS and MemAvailable fields are not; the tool is corrected, the numbers of this section use only the wall seconds of those rows): job CPU from the cgroup (cores = CPU seconds per wall second), VM-wide CPU busy share from
+  `/proc/stat` (it includes the other tenants of the 16-CPU VM, so it is context, not the job's own use), resident memory summed over the
+  container's processes (a shared page counted twice), cgroup `memory.current` (includes page cache), lowest `MemAvailable` of the VM.
+
+### 13.1 Render and capture of all 474 stories with N pages of one browser (job 194707)
+
+`contexts` = one browser context per page (isolation of the layer renderer), `pages` = N pages of one context. Timeouts = stories that
+exceeded `STORY_TIMEOUT_MS` (60 s); none occurred. "Err" = a story that failed for another reason.
+
+| N | mode | wall s | stories/s | CPU avg / peak cores | VM busy avg % | peak RSS MB | peak cgroup MB | min MemAvailable MB | p50 / p95 story ms | timeouts | err |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | layer renderer (reference) | 198.4 | 2.39 | 1.36 / 2.5 | 33 | 1675 | 1463 | 3817 | 362 / 639 | 0 | 0 |
+| 1 | contexts | 266.2 | 1.78 | 1.37 / 2.09 | 51 | 1642 | 1427 | 3668 | 409 / 1148 | 0 | 0 |
+| 2 | contexts | 178.3 | 2.66 | 1.76 / 3.1 | 74 | 1989 | 1874 | 700 | 704 / 1173 | 0 | 0 |
+| 4 | contexts | 104.2 | 4.55 | 2.38 / 4.78 | 63 | 2563 | 1914 | 2647 | 696 / 1565 | 0 | 0 |
+| 8 | contexts | 97.9 | 4.84 | 2.63 / 5.1 | 71 | 3306 | 2184 | 1108 | 1291 / 3002 | 0 | 1 |
+| 2 | pages | 136.9 | 3.46 | 1.85 / 3.46 | 62 | 1994 | 1659 | 903 | 485 / 908 | 0 | 0 |
+| 4 | pages | 106.1 | 4.47 | 2.38 / 4.74 | 68 | 2509 | 1890 | 1237 | 714 / 1531 | 0 | 0 |
+| 8 | pages | 94.3 | 5.02 | 2.69 / 5.57 | 68 | 3045 | 2020 | 971 | 1253 / 2908 | 0 | 1 |
+
+* The N = 1 own loop (266 s) was slower than the reference through the layer renderer (198 s) on identical code paths: the VM was busier during
+  it (51 % against 33 %), so the spread between two N = 1 runs (about 35 %) is the noise of the shared VM, and differences smaller than that
+  between rows are not conclusions.
+* Throughput rises 1.8 to 4.5 stories/s up to N = 4 and then flattens (N = 8 gives +6 % to +12 % over N = 4) while per-story latency doubles
+  (p95 1.5 s to 3.0 s), the peak resident memory grows 0.5 GB (pages) to 0.7 GB (contexts) and the one failed story per N = 8 run appears (a screen story in both runs, not a
+  timeout; N = 4 and below had none). One browser does not use more than 2.4 to 2.7 cores on average whatever N is.
+* No row came near an out-of-memory kill; the lowest `MemAvailable` (700 MB, N = 2) was caused by other tenants of the VM (the VM was swapping
+  3.5 GB before the job), not by the job (its peak cgroup memory was 1.9 GB).
+
+### 13.2 Contention: 1, 2 and 3 such jobs started at once (jobs 194709 to 194713)
+
+Every job renders all 474 stories with N = 1 and then N = 4 pages (contexts) of its own browser; nothing else of this repository ran. The jobs
+synchronise on the wall clock: all peers of a round took the same start time T0 (pair 1796170860, trio 1796171640 epoch seconds), started their
+runs 0.0 to 0.1 s after it, and no run overran its 600 s slot, so the runs overlapped for their whole length. The runner was shared with its other
+tenants as before (VM load average 4 to 7 at start). The solo rows are job 194707 (13.1), repeated for comparison.
+
+| jobs at once | job | N | wall s | stories/s | CPU avg / peak cores | VM busy avg % | peak RSS MB | min MemAvailable MB | p95 / max story ms | timeouts | err |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 (solo) | 194707 | 1 | 266.2 | 1.78 | 1.37 / 2.09 | 51 | 1642 | 3668 | 1148 / 2118 | 0 | 0 |
+| 2 | 194709 | 1 | 220.6 | 2.15 | 1.35 / 2.07 | 57 | 1903 | 1926 | 669 / 798 | 0 | 0 |
+| 2 | 194710 | 1 | 217.9 | 2.18 | 1.33 / 2.24 | 57 | 1710 | 1927 | 654 / 775 | 0 | 0 |
+| 3 | 194711 | 1 | 379.9 | 1.25 | 1.03 / 1.78 | 77 | 1539 | 459 | 1457 / 44933 | 0 | 0 |
+| 3 | 194712 | 1 | 384.1 | 1.23 | 1.00 / 2.02 | 77 | 1608 | 453 | 1484 / 48933 | 0 | 0 |
+| 3 | 194713 | 1 | 422.2 | 1.12 | 1.02 / 2.29 | 76 | 2334 | 461 | 1856 / 51091 | 0 | 0 |
+| 1 (solo) | 194707 | 4 | 104.2 | 4.55 | 2.38 / 4.78 | 63 | 2563 | 2647 | 1565 / 1899 | 0 | 0 |
+| 2 | 194709 | 4 | 109.0 | 4.35 | 2.48 / 4.62 | 71 | 2562 | 2569 | 1471 / 1705 | 0 | 0 |
+| 2 | 194710 | 4 | 109.7 | 4.32 | 2.47 / 4.99 | 71 | 2549 | 2569 | 1498 / 1788 | 0 | 0 |
+| 3 | 194711 | 4 | 288.5 | 1.64 | 1.47 / 2.25 | 92 | 2124 | 446 | 4885 / 19395 | 0 | 1 |
+| 3 | 194712 | 4 | 285.3 | 1.66 | 1.48 / 2.03 | 92 | 2316 | 468 | 5313 / 14220 | 0 | 2 |
+| 3 | 194713 | 4 | 285.7 | 1.66 | 1.47 / 2.14 | 92 | 2015 | 470 | 4794 / 18378 | 0 | 3 |
+
+* **Two jobs at once cost nothing.** At N = 4 each of the two ran at 95 % to 96 % of the solo throughput (4.35 and 4.32 against 4.55 stories/s), no
+  failed story, the same image digest as the solo run; together they render 8.7 stories/s, and both finish in 110 s where one after the other
+  they would take 208 s. At N = 1 the pair was as fast as the solo run (2.2 against 1.8 to 2.4, inside the noise of 13.1).
+* **Three jobs at once are memory bound, not CPU bound.** The VM had 450 to 470 MB of `MemAvailable` left in every trio run (3 x 1.5 to 2.5 GB resident
+  of jobs on top of the ~4.5 GB of `gitlab-ce` in a 9.7 GB VM, swap in use), the VM was 77 % (N = 1) to 92 % (N = 4) busy, and each job slowed down
+  by 40 % to 65 % against the pair: the slowest single story took 45 to 51 s at N = 1 (the bound is 60 s) and 14 to 19 s at N = 4, p95 3x the pair's.
+  At N = 4 every job of the trio lost stories (1, 2 and 3 failed stories, no timeout, so the image digests of two of the three differ from the solo
+  one). The three jobs together did 4.96 stories/s at N = 4 and 3.6 at N = 1; three solo N = 4 runs one after the other take 312 s, the trio took 286 s:
+  the third job gains nothing and costs correctness.
+* A run is never wrong silently here: the failed stories were counted as errors by the loop (`errors`), none was taken for a pass.
+
+### 13.3 Board job phases (fixture, job 194707, job 194708)
+
+Wall seconds. "Board job today" runs `ui-board.cjs build --storybook storybook-static`.
+
+| phase | seconds | note |
+|---|---|---|
+| job start (executor, environment, source at depth 20, cache restore) | 2.4 | log sections of job 194707 / 194708; the image is on the runner already (`if-not-present`), no pull |
+| dependency install, first (`npm ci`, cache state of the first run) | 5.2 | 254 packages |
+| dependency install, warm npm cache | 2.4 | |
+| Storybook build | 5.7 | fixture; about 120 s for the real Angular project (Issue figure) |
+| story lookup, all 474 stories, before #1207 (load event and settle) | 118.5 | 250 ms per story |
+| story lookup, all 474 stories, after #1207 (`storyParams`) | 103.7 | 219 ms per story, 12 % less |
+| story lookup, the 8 stories of 3 changed entities, after #1207 | 1.4 (job 194707), 7.9 (job 194708) | 162 and 924 ms per story; the two jobs ran on a differently loaded VM |
+| page writing (`build` without `--storybook`: model, git delta, all 170 pages) | 0.4 | measured twice, 0.4 and 0.4 |
+| copy of the Storybook into the board | < 0.1 | 13.4 MB |
+| board job today, whole `build --storybook` | 95.4 / 100.6 / 96.8 | jobs 194707 twice, 194708 once; almost all of it is the lookup |
+| git fetch of the previous tag, tag alone at depth 1 | 0.6 | project checkout of 71 commits, 24 to 27 MB `.git` |
+| git fetch of the board (`--tags --unshallow`) | 4.2 / 0.8 | jobs 194707 / 194708 |
+| download of the Storybook artifact (13.4 MB) | 0.5 | job 194708 |
+| upload of a result artifact | 0.6 | |
+
+### 13.4 The 30 s verdict (owner rule: an incremental board on the default branch must finish within 30 s in total)
+
+The floor is the phases a job cannot skip. Incremental = only the stories of the changed entities are looked up (here 3 entities, 8 stories); the
+page writing is counted in full (0.4 s), which is an upper bound.
+
+* **Reuse the screenshots job's build as an artifact: YES.** Measured end to end on the fixture: 10.1 s inside the script (job 194708: tag fetch 0.6 +
+  lookup of the 8 changed stories 7.9 + page writing 0.4 + copy 0.1, the rest is setup) plus 2.4 s job start, 0.5 s artifact download and 0.6 s artifact
+  upload = **about 13.6 s**; on the quieter VM of job 194707 the lookup took 1.4 s, so 7 to 14 s. The 16 s of the budget left over
+  the 13.6 s hold, per story and per entity (the fixture has about 2.7 stories per entity: 8 stories for 3 changed entities): on the runner as
+  loaded as in job 194708 (924 ms per story) about 17 more stories, so about 25 stories in all, about 9 entities; on the quieter VM of job 194707
+  (162 ms per story) about 100 more, so about 108 stories in all, about 40 entities. The YES is measured for the 3-entity change; the bigger changes
+  are the same arithmetic on those two prices. Not measured and not covered: the artifact transfer of a much larger real Storybook (13.4 MB took 0.5 s here, so even 100 MB would
+  add about 4 s), and the wait for the screenshots job itself, which is pipeline time and not job time.
+* **Own Storybook build: YES on the fixture, NO on a real project.** Fixture: 2.4 start + 2.4 warm install + 5.7 build + 0.6 fetch + 1.4 to 7.9 lookup +
+  0.4 pages + 0.6 upload = **13.5 to 20 s**. With the real Angular build the fixed phases alone are 2.4 + install + about 120 s build = well over
+  2 minutes: **NO**, whatever the lookup costs. The rule decides: an own-build board cannot be automatic on the default branch; a reuse-the-build
+  board can, as long as the lookup is limited to the changed entities (today's `build` looks up every story: 95 to 100 s for 474 stories, so the
+  incremental lookup is the change this verdict assumes, not a property of the present board).
+
+### 13.5 Recommended default worker count
+
+* **4 pages (contexts) of one browser, with at most 2 render jobs at once.** Reasons:
+  1. Alone, N = 4 reaches 91 % to 94 % of the best throughput measured (4.55 against 4.84 to 5.02 stories/s) at 2.5 GB resident instead of 3.0 to 3.3 GB,
+     with half the p95 latency of N = 8, no failed story (N = 8 failed one story in each of its two runs); N = 2 gives 58 % of N = 4.
+  2. Two such jobs at once keep 95 % of the solo speed each (13.2) and finish together in 110 s, so the optimistic scenario (one front-end project
+     alone on the runner, a pipeline's screenshots and accessibility jobs together) is fully served by 4.
+  3. Three at once are memory bound (about 2.5 GB resident per job against ~4.5 GB free): at N = 4 stories failed and the total time equalled running
+     them one after the other, and lowering N to 1 did not make it safe (stories up to 51 s). So the answer to a third concurrent render job is not a
+     smaller N but not running it at the same time (order it after another, or let it queue: the pessimistic scenario of the owner, which is known
+     to cost only time).
+  4. CPU is no reason for a larger N: one browser used 2.4 to 2.7 cores on average at N = 4 and N = 8 alike, and N = 8 is slower per story.

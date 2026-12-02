@@ -15,18 +15,28 @@
 // its layout sample by a frame. Also not here: any verdict. A broken entity gets a page that names the problem and the
 // build still exits 0; whether it fails a pipeline is the structure check's (ui-structure.cjs).
 //
-// Node core only; no network, and a browser only to find the stories of web states: it starts when --storybook is given and
-// the root has a web state (UI-BRD-34). Every page carries the one page script of the board (PAGE_SCRIPT), the same text on
-// every page: the scroll offset of the tree, the selected state and the selected width live there and never in the HTML.
+// Also here: the marks `new` / `changed` and the page `delta.html` (UI-BRD-38 to UI-BRD-43), computed from git by
+// ui-board-delta.cjs, and the build time every page shows (UI-BRD-45).
+//
+// Node core only; no network but the one fetch of a shallow clone (UI-BRD-44), and a browser only to find the stories of web states: it
+// starts when --storybook is given and the root has a web state (UI-BRD-34) and opens the stories with up to UI_RENDER_WORKERS
+// pages (default 4, 1 = serial; UI-BRD-60, UI-LAY-8); the board is the same for every count (UI-BRD-61). Every page carries the one page script of the board
+// (PAGE_SCRIPT), the same text on every page: the scroll offset of the tree, the selected state and the selected width live there and
+// never in the HTML.
 // Run from the project root:
-//   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>]
+//   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>] [--build-time YYYY-MM-DDTHH:MM:SSZ] [--story-cache <file>]
 //   node ui-board.cjs stories [--root <dir>]
+// --story-cache (UI-BRD-51 to UI-BRD-54): the file that keeps the entity state of every story with the commit it was looked up at. A build
+// that finds it usable opens only the stories whose story file changed since that commit (and the new ones) in the browser and writes the
+// same output as a build that opens them all; any doubt about the file or about what every story depends on is a full lookup.
 // build output: the problem lines `ui-board: <passport path>: [<code>] <reason>` (UI-ENT-4 order), the lines
 // `ui-board: <layout path>: [slot-marker] ...`, then the last line `ui-board: wrote <n> entities`.
 // stories output: `ui-board: wrote <n> stories`.
 // Exit: 0 written; 2 usage error (an unknown command or option, a --root that is not a directory, an --out the build
-// refuses, a React Native state with no story in --storybook, a browser that cannot start, a story that does not render, a
-// directory of the old layout): one message on stderr, nothing written. There is no exit 1.
+// refuses, a React Native state with no story in --storybook, a UI_RENDER_WORKERS that is no whole number from 1 to 8 (UI-LAY-11), a browser that cannot start, a story that does not render, a
+// directory of the old layout, a failure of git in a git work tree or while the story-map cache is read, a --build-time of another form,
+// a --story-cache inside --out or --storybook): one message on stderr,
+// nothing written. There is no exit 1.
 
 'use strict';
 
@@ -37,6 +47,9 @@ const composition = require('./ui-composition.cjs');
 const { isInside } = require('./ui-files.cjs');
 // Loads no Playwright by itself: the browser starts only in launch(), which the board reaches through the web renderer.
 const { BrowserError } = require('./ui-browser.cjs');
+const { readWorkerCount, runPool } = require('./ui-workers.cjs');
+const deltaMod = require('./ui-board-delta.cjs');
+const storyCache = require('./ui-board-story-cache.cjs');
 
 const { UsageError, cmp } = entities;
 
@@ -58,6 +71,20 @@ function reporterElement() {
   const text = fs.readFileSync(path.join(__dirname, REPORTER_FILE), 'utf8').replace(/\r\n/g, '\n').replace(/\n+$/, '');
   return `<script data-ui-board-reporter>\n${text}\n</script>\n`;
 }
+// UI-BRD-41 and UI-BRD-43: the two lines that stand where the tag, or the marks, would be named.
+const NO_TAG_LINE = 'No previous release tag was found: every entity is new.';
+// The text of the link to the delta page when there is no tag: a text of its own, never the line put into the place of a tag name.
+const NO_TAG_LINK = 'Changes (no previous release tag: every entity is new)';
+const NO_MARKS_LINE = 'No change marks: --root is not in a git work tree.';
+// UI-BRD-45: UTC, whole seconds. A value that has the form but is no real instant (month 13, second 61) is refused as well.
+const BUILD_TIME_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
+function parseBuildTime(value) {
+  const ok = BUILD_TIME_RE.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === `${value.slice(0, -1)}.000Z`;
+  if (!ok) throw new UsageError(`--build-time ${JSON.stringify(value)} is not a UTC time of the form YYYY-MM-DDTHH:MM:SSZ`);
+  return value;
+}
+// The clock is read once per build, so that all pages of a build show one time.
+const clockTime = () => new Date().toISOString().replace(/\.[0-9]{3}Z$/, 'Z');
 // The viewport width of each platform when its layer config has none (UI-BRD-33): the defaults of the layers' own readers.
 const VIEWPORTS = [
   { platform: 'web', label: 'web', file: '.claude/ui-web.json', width: 1280 },
@@ -331,37 +358,82 @@ function webRenderer() {
 // both is an element story, as the screenshot job reads it; its `screen` is ignored.
 const storyKey = (kind, owner, state) => JSON.stringify([kind, owner, state]);
 
-// Opens every story of the build, in byte order of the id, and returns the map key -> id of the first story of each key. A
-// browser that cannot start and a story that does not render are UsageErrors naming the story (exit 2). Nothing is read from
-// the page but the three parameters, so the same build gives the same map.
-async function findWebStories(storybookAbs, ids) {
+// The entity state a story names, from its three parameters (UI-BRD-24): [kind, owner, state], or null for a story that names none.
+function entityOfParams(p) {
+  if (!p || typeof p.state !== 'string' || p.state === '') return null;
+  if (typeof p.ds === 'string' && p.ds !== '') return ['element', p.ds, p.state];
+  if (typeof p.screen === 'string' && p.screen !== '') return ['screen', p.screen, p.state];
+  return null;
+}
+
+// The map key -> id of the first story of each key, from the entity state of every story: the ids in byte order, the first one wins
+// (UI-BRD-24). The same states give the same map whether each was looked up now or kept in the cache (UI-BRD-52), and whatever order the
+// pages of the pool finished in (UI-BRD-61).
+function mapOfStates(states) {
+  const found = new Map();
+  for (const id of [...states.keys()].sort(cmp)) {
+    const e = states.get(id);
+    if (e === null) continue;
+    const key = storyKey(e[0], e[1], e[2]);
+    if (!found.has(key)) found.set(key, id);
+  }
+  return found;
+}
+
+// Opens the given stories of the build with up to `workers` pages of one browser (UI-BRD-60, UI-LAY-8) and returns the Map story id ->
+// entity state: a story is placed by its position in `ids`, so the result does not depend on the order the pages finished in (UI-BRD-61).
+// A browser that cannot start and a story that does not render are UsageErrors naming the story (exit 2), the first in the order of `ids`
+// when several fail (UI-BRD-62, UI-LAY-10). Nothing is read from the page but the three parameters, so the same build gives the same states.
+async function lookupWebStories(storybookAbs, ids, workers) {
   const found = new Map();
   let renderer;
   try {
-    renderer = await webRenderer().create({ viewport: LOOKUP_VIEWPORT, storybookDir: storybookAbs });
+    renderer = await webRenderer().create({ viewport: LOOKUP_VIEWPORT, storybookDir: storybookAbs, workers });
   } catch (e) {
     if (e instanceof BrowserError) throw new UsageError(e.message);
     throw e;
   }
-  let current = null;
   try {
-    for (const id of ids) {
-      current = id;
-      const p = await renderer.storyParams(id);
-      if (!p || typeof p.state !== 'string' || p.state === '') continue;
-      let key = null;
-      if (typeof p.ds === 'string' && p.ds !== '') key = storyKey('element', p.ds, p.state);
-      else if (typeof p.screen === 'string' && p.screen !== '') key = storyKey('screen', p.screen, p.state);
-      if (key !== null && !found.has(key)) found.set(key, id);
-    }
-  } catch (e) {
-    if (e instanceof BrowserError) throw new UsageError(e.message);
-    throw new UsageError(`the story ${current} cannot be read: ${String(e && e.message).split('\n')[0]}`);
+    const params = await runPool(ids.length, workers, async (i) => {
+      try {
+        return await renderer.storyParams(ids[i]);
+      } catch (e) {
+        if (e instanceof BrowserError) throw new UsageError(e.message);
+        throw new UsageError(`the story ${ids[i]} cannot be read: ${String(e && e.message).split('\n')[0]}`);
+      }
+    });
+    ids.forEach((id, i) => found.set(id, entityOfParams(params[i])));
   } finally {
-    // A failed close must not hide the error that ended the loop.
+    // A failed close must not hide the error that ended the lookup.
     await renderer.close().catch(() => {});
   }
   return found;
+}
+
+// The map of the stories of the web states (UI-BRD-24). Without a cache every story is opened. With one (UI-BRD-51..53) that can be
+// trusted only the stories with a changed file in their own import closure (UI-BRD-52, UI-BRD-64), and those the cache does not hold, are opened; the rest
+// keep their cached state, and a cached story the build no longer has is dropped. The cache is written afterwards with the states of
+// every story, so a build that fell back to a full lookup renews it whole. The map is the same either way (UI-BRD-54).
+async function findWebStories(root, storybookAbs, indexEntries, cacheFile, workers) {
+  const stories = indexEntries.filter((e) => e && e.type === 'story' && typeof e.id === 'string');
+  const ids = storyIds(indexEntries);
+  if (cacheFile === null) return mapOfStates(await lookupWebStories(storybookAbs, ids, workers));
+  const head = storyCache.headCommit(root);
+  const fileOf = new Map(stories.map((e) => [e.id, typeof e.importPath === 'string' ? storyCache.importFile(e.importPath) : null]));
+  const prior = storyCache.load(cacheFile, root, head, [...fileOf.values()].filter((p) => p !== null));
+  let states;
+  if (prior.reason !== undefined) {
+    // One line, on stderr (stdout ends with the line of UI-BRD-3): an operator reads why a build that was meant to be quick looked up every story.
+    process.stderr.write(`ui-board: story cache not used, every story is looked up: ${prior.reason}\n`);
+    states = await lookupWebStories(storybookAbs, ids, workers);
+  } else {
+    // The file of a story is where the build's own index puts it; an entry with no importPath cannot be told unchanged, so it is opened.
+    const again = ids.filter((id) => !prior.states.has(id) || fileOf.get(id) === null || prior.again(fileOf.get(id)));
+    const looked = again.length === 0 ? new Map() : await lookupWebStories(storybookAbs, again, workers);
+    states = new Map(ids.map((id) => [id, looked.has(id) ? looked.get(id) : prior.states.get(id)]));
+  }
+  storyCache.save(cacheFile, head, states);
+  return mapOfStates(states);
 }
 
 // The story id of the story named `name` in the generated file `file` of .ui-board-samples, or null.
@@ -421,17 +493,22 @@ const CSS = [
   '.pair{display:flex;gap:1em}',
   '.pair>div{flex:0 0 auto}',
   '.note{color:#a00}',
+  '.delta{color:#060;font-weight:bold}',
+  'nav .delta{font-size:90%}',
+  '.built{color:#666;font-size:90%}',
 ].join('\n');
 
-function renderTree(nodes, fromFile, currentPath) {
+// `marks` maps an entity path to `new` or `changed` (UI-BRD-42); the mark text follows the problem codes of the line.
+function renderTree(nodes, fromFile, currentPath, marks) {
   const items = nodes.map((n) => {
     if (n.entity !== undefined) {
       const current = n.entity.path === currentPath ? ' aria-current="page"' : '';
       const mark = n.codes.length > 0 ? ` <span class="mark">[${esc(n.codes.join(', '))}]</span>` : '';
-      return `<li><a href="${esc(relUrl(fromFile, `entities/${n.entity.path}.html`))}"${current}>${esc(n.label)}</a>${mark}</li>`;
+      const change = marks.has(n.entity.path) ? ` <span class="delta">${esc(marks.get(n.entity.path))}</span>` : '';
+      return `<li><a href="${esc(relUrl(fromFile, `entities/${n.entity.path}.html`))}"${current}>${esc(n.label)}</a>${mark}${change}</li>`;
     }
     const mark = n.mark ? ` <span class="mark">${esc(n.mark)}</span>` : '';
-    return `<li><span class="group">${esc(n.label)}</span>${mark}${renderTree(n.children, fromFile, currentPath)}</li>`;
+    return `<li><span class="group">${esc(n.label)}</span>${mark}${renderTree(n.children, fromFile, currentPath, marks)}</li>`;
   });
   return items.length === 0 ? '<ul></ul>' : `<ul>\n${items.join('\n')}\n</ul>`;
 }
@@ -498,7 +575,8 @@ const PAGE_SCRIPT = `(function () {
   apply();
 })();`;
 
-function page(file, title, tree, currentPath, mainHtml) {
+// `ctx` is {marks, buildTime}: the page shell of every page (UI-BRD-5) shows the build time (UI-BRD-45) and the marks in the tree.
+function page(file, title, tree, currentPath, mainHtml, ctx) {
   return [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -510,10 +588,11 @@ function page(file, title, tree, currentPath, mainHtml) {
     '<body>',
     '<nav>',
     `<p><a href="${esc(relUrl(file, 'index.html'))}">Board</a></p>`,
-    renderTree(tree, file, currentPath),
+    renderTree(tree, file, currentPath, ctx.marks),
     '</nav>',
     '<main>',
     mainHtml,
+    `<p class="built">Built ${esc(ctx.buildTime)}</p>`,
     '</main>',
     `<script>\n${PAGE_SCRIPT}\n</script>`,
     '</body>',
@@ -529,7 +608,7 @@ const frame = (src, title, style) => `<iframe src="${esc(src)}" title="${esc(tit
 // build
 // ---------------------------------------------------------------------------
 
-async function build(root, outArg, storybookArg) {
+async function build(root, outArg, storybookArg, buildTime, cacheArg) {
   const outAbs = path.resolve(root, outArg === null ? DEFAULT_OUT : outArg);
   const model = buildModel(root);
   const { entries } = model;
@@ -553,6 +632,22 @@ async function build(root, outArg, storybookArg) {
     if (!entities.isDirectory(storybookAbs)) throw new UsageError(`--storybook ${storybookAbs} is not a directory`);
     if (isInside(storybookAbs, outAbs) || isInside(outAbs, storybookAbs)) throw new UsageError(`--storybook ${storybookAbs} and --out ${outAbs} lie one inside the other`);
   }
+  // The story-map cache (UI-BRD-51): a file of its own, never inside the directory the build empties or the one it copies into the board.
+  const cacheAbs = cacheArg === null ? null : path.resolve(root, cacheArg);
+  if (cacheAbs !== null) {
+    if (fs.existsSync(cacheAbs) && fs.statSync(cacheAbs).isDirectory()) throw new UsageError(`--story-cache ${cacheAbs} is a directory, not a file`);
+    if (isInside(outAbs, cacheAbs) || (storybookAbs !== null && isInside(storybookAbs, cacheAbs))) throw new UsageError(`--story-cache ${cacheAbs} lies inside --out or --storybook, which the build empties or copies`);
+  }
+
+  // ---- UI-LAY-11: the worker count of the story lookup, read before any other work that could fail later and before a browser starts. Only a
+  // build that opens stories reads it: a React Native root and a build with no --storybook never open a browser (UI-BRD-62).
+  const hasWebState = entries.some((e) => e.states !== null && e.states.some((s) => kindOf(s.sample) === 'web'));
+  const workers = storybookAbs !== null && hasWebState ? readWorkerCount(process.env, UsageError) : null;
+
+  // ---- UI-BRD-38 to UI-BRD-44: the marks come from git before anything is written or any browser starts. `null` is a build with no
+  // marks, which is a root outside a git work tree and nothing else; a failure of git is a UsageError out of compute().
+  const change = deltaMod.inGitWorkTree(root) ? deltaMod.compute(root, entries.map((e) => e.path)) : null;
+  const ctx = { marks: change === null ? new Map() : change.marks, buildTime };
 
   const files = listDesignFiles(root, entries, outAbs);
   const reporter = reporterElement();
@@ -631,8 +726,7 @@ async function build(root, outArg, storybookArg) {
   }
 
   // ---- the stories of the web states (UI-BRD-24): the browser starts only for --storybook and a root with a web state (UI-BRD-34)
-  const hasWebState = entries.some((e) => e.states !== null && e.states.some((s) => kindOf(s.sample) === 'web'));
-  const webStories = storybookAbs !== null && hasWebState ? await findWebStories(storybookAbs, storyIds(indexEntries)) : null;
+  const webStories = workers !== null ? await findWebStories(root, storybookAbs, indexEntries, cacheAbs, workers) : null;
   // The entity a resolved state comes from: a state inherited through `extends` keeps the sample, and so the story, of the
   // entity that declares it (UI-BRD-7), unless the entity declares a state of that name itself.
   const ownerOf = (e, name) => {
@@ -718,8 +812,9 @@ async function build(root, outArg, storybookArg) {
     }
     const comp = model.compositionOf.get(e.path);
     const lines = (list, from) => list.map((u) => `<li>${link(from, model.byPath.get(u.path))} (${esc(u.level)})${u.note ? ` - ${esc(u.note)}` : ''}</li>`);
-    const main = `<h1>${esc(e.name)}</h1>\n${dl}\n${body}\n${section('Built from', lines(comp.uses, file))}\n${section('Used in', lines(model.usedIn.get(e.path), file))}`;
-    pages.set(file, page(file, `${e.path} - UI board`, tree, e.path, main));
+    const markLine = ctx.marks.has(e.path) ? `<p class="delta">${esc(ctx.marks.get(e.path))}</p>\n` : '';
+    const main = `<h1>${esc(e.name)}</h1>\n${markLine}${dl}\n${body}\n${section('Built from', lines(comp.uses, file))}\n${section('Used in', lines(model.usedIn.get(e.path), file))}`;
+    pages.set(file, page(file, `${e.path} - UI board`, tree, e.path, main, ctx));
 
     // the composed pages of a web screen in its layout (UI-BRD-14)
     if (e.level === 'screen' && plan.has(e.path)) {
@@ -744,7 +839,22 @@ async function build(root, outArg, storybookArg) {
   }
 
   const counts = ['base', 'block', 'screen', 'layout'].map((l) => `<li>${l}: ${entries.filter((e) => e.level === l).length}</li>`);
-  pages.set('index.html', page('index.html', 'UI board', tree, null, `<h1>UI board</h1>\n<p>${entries.length} entities</p>\n<ul>\n${counts.join('\n')}\n</ul>`));
+  // The first link of the content of the index is the link to the delta page (UI-BRD-42); with no marks the line of UI-BRD-43 stands there.
+  const deltaLine = change === null ? `<p>${esc(NO_MARKS_LINE)}</p>\n`
+    : `<p><a href="${esc(relUrl('index.html', 'delta.html'))}">${esc(change.tag === null ? NO_TAG_LINK : `Changes since ${change.tag}`)}</a></p>\n`;
+  pages.set('index.html', page('index.html', 'UI board', tree, null, `<h1>UI board</h1>\n${deltaLine}<p>${entries.length} entities</p>\n<ul>\n${counts.join('\n')}\n</ul>`, ctx));
+  if (change !== null) {
+    const compared = change.tag === null ? NO_TAG_LINE : `Compared with ${change.tag}`;
+    const kinds = ['new', 'changed'].map((kind) => ({ kind, paths: entries.filter((e) => ctx.marks.get(e.path) === kind).map((e) => e.path).sort(cmp) }));
+    kinds.push({ kind: 'removed', paths: [...change.removed].sort(cmp) });
+    const lists = kinds.filter((k) => k.paths.length > 0).map((k) => {
+      const items = k.paths.map((p) => `<li>${k.kind === 'removed' ? esc(p) : link('delta.html', model.byPath.get(p))}</li>`);
+      return `<section>\n<h2>${k.kind} (${k.paths.length})</h2>\n<ul>\n${items.join('\n')}\n</ul>\n</section>`;
+    });
+    // With no tag every entity is new, so no list can only mean a root with no entity at all.
+    const none = lists.length === 0 ? [change.tag === null ? '<p>No entities.</p>' : `<p>No changes since ${esc(change.tag)}</p>`] : [];
+    pages.set('delta.html', page('delta.html', 'Changes - UI board', tree, null, [`<p>${esc(compared)}</p>`, ...lists, ...none].join('\n'), ctx));
+  }
 
   // ---- write
   if (fs.existsSync(outAbs)) {
@@ -831,9 +941,11 @@ async function main() {
     let out = null;
     let storybook = null;
     let command = null;
+    let buildTime = null;
+    let storyCache = null;
     const argv = process.argv.slice(2);
     const value = (i, flag) => {
-      if (i + 1 >= argv.length) throw new UsageError(`option ${flag} needs a directory`);
+      if (i + 1 >= argv.length) throw new UsageError(`option ${flag} needs ${flag === '--build-time' ? 'a time' : flag === '--story-cache' ? 'a file' : 'a directory'}`);
       return argv[i + 1];
     };
     for (let i = 0; i < argv.length; i++) {
@@ -841,14 +953,19 @@ async function main() {
       if (a === '--root') { root = path.resolve(value(i, a)); i++; }
       else if (a === '--out') { out = value(i, a); i++; }
       else if (a === '--storybook') { storybook = value(i, a); i++; }
-      else if (a.startsWith('-')) throw new UsageError(`unknown option ${a} (known: --root <dir>, --out <dir>, --storybook <dir>)`);
+      else if (a === '--build-time') { buildTime = value(i, a); i++; }
+      else if (a === '--story-cache') { storyCache = value(i, a); i++; }
+      else if (a.startsWith('-')) throw new UsageError(`unknown option ${a} (known: --root <dir>, --out <dir>, --storybook <dir>, --build-time <time>, --story-cache <file>)`);
       else if (command === null) command = a;
       else throw new UsageError(`unexpected argument ${a}`);
     }
     if (command !== 'build' && command !== 'stories') throw new UsageError(command === null ? 'missing command (known: build, stories)' : `unknown command ${command} (known: build, stories)`);
-    if (command === 'stories' && (out !== null || storybook !== null)) throw new UsageError('the command stories takes only --root');
+    if (command === 'stories' && (out !== null || storybook !== null || buildTime !== null || storyCache !== null)) throw new UsageError('the command stories takes only --root');
     if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
-    if (command === 'build') await build(root, out, storybook);
+    if (command === 'build') {
+      // The clock is read once, here, and only when no time was given (UI-BRD-45).
+      await build(root, out, storybook, buildTime === null ? clockTime() : parseBuildTime(buildTime), storyCache);
+    }
     else stories(root);
     process.exitCode = 0;
   } catch (e) {

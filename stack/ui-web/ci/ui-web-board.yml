@@ -12,14 +12,32 @@
 # The job publishes the board as an artifact with `expose_as`, so GitLab lists the board among the job artifacts of the merge
 # request. Which view the instance gives an HTML artifact is the instance's own and is not checked here. Publishing the board of the
 # default branch is the consumer's own: its job takes this artifact with `needs: [ui-web-board]`; the layer ships nothing for it.
-# The job takes no artifact of ui-web-screenshots and has no `needs` on it (UI-BRD-30): it builds its own Storybook.
+# On a merge request the job takes no artifact of ui-web-screenshots and has no `needs` on it (UI-BRD-30): it builds its own Storybook.
+# On a push to the default branch it is incremental (UI-BRD-50 to UI-BRD-54) and finishes within the 30 s the owner allows it:
+#   - it needs ui-web-screenshots with its artifacts and runs no install and no Storybook build: the build of the pipeline's own commit is
+#     the storybook-static that job published (UI-WEB-128). The rule has `when: always`, so the board still runs when the comparison of
+#     ui-web-screenshots failed: that job publishes the build whether it passes or fails. A build that is missing (its Storybook build
+#     failed, or it ran none) is exit 2 naming it, never a silent build of the board's own;
+#   - it passes --story-cache, a file in the job's CI cache that keeps the story map of the last build of the default branch, so only the
+#     stories whose story file changed since that build are opened in the browser (UI-BRD-51 to UI-BRD-53); the output is the same as a full
+#     lookup writes (UI-BRD-54). The cache entry is keyed by the ref (CI_COMMIT_REF_SLUG) and is `pull-push` only on the default branch, so
+#     a merge request, whose ref is another, never finds it and never writes it.
+# The React Native board job does none of this: its Storybook holds stories the screenshot job does not build (UI-BRD-55).
 #
 # The job belongs to the web layer: a project that selects the React Native layer and not this one never receives it, and no
 # rule looks at the files of the tree to tell the platforms apart (the React Native board is `ui-react-native-board`, which
 # builds its own Storybook too; `build` refuses a React Native state with no `--storybook`). A merge request pipeline holds the
 # job only when the merge request changes a path of the input list below (the CI-FP facts); a push to the default branch holds
-# it with no filter, so a list that omits a path the job reads is caught there right after the merge (CI-FP-7). The job is
-# blocking and has no report-only mode.
+# it with no filter, so a list that omits a path the job reads is caught there right after the merge (CI-FP-7).
+#
+# How the job is in a pipeline (UI-BRD-70, UI-BRD-71, UI-BRD-76):
+#   - merge request: a MANUAL job that never blocks (`when: manual`, `allow_failure: true`), offered under the input filter; the board of a
+#     merge request exists once somebody plays it. A project that wants it automatic and blocking again sets the CI/CD variable
+#     UI_WEB_BOARD_AUTO to "true" (a variable of the project or of its group; the fragment declares no default for it, so unset is off, and
+#     any value but "true" leaves the job manual). The first rule is the opt-in, the second the manual one, under the same filter;
+#   - push to the default branch: automatic, no filter, in the incremental mode below; UI_WEB_BOARD_AUTO has no effect on it.
+# The release pipelines have their own job, ui-web-board-release, below: automatic, on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag.
+# Every board job passes the creation time of its pipeline as --build-time (UI-BRD-74), so the pages of one pipeline show one time.
 #
 # The input list is the machinery that decides the board plus the layout-dependent paths below. The machinery, not overridable
 # (CI-FP-2): this fragment, the shared layer under .claude/stack/ui/, .gitlab-ci.yml and every tsconfig*.json (through which the
@@ -44,8 +62,8 @@
 #
 # One image for the layer: UI_WEB_IMAGE, the image of the screenshot jobs, which carries the browser the board needs to find the
 # stories (UI-BRD-34). A consumer that changes it in `.ui-web-screenshots-project` sets it in this hook too.
-# Dependency cache (UI-WEB-93..97): the one cache of the ui-web and ui-react-native layers, see ui-web-screenshots.yml. Only a push
-# to the default branch uploads it (`pull-push`); a merge request only restores it (`pull`).
+# Dependency cache (UI-WEB-93..97): the one cache of the ui-web and ui-react-native layers, see ui-web-screenshots.yml. A merge request
+# only restores it (`pull`); the default-branch job installs nothing and so neither restores nor uploads it (see the variables below).
 # `interruptible: true` because the job only reads and writes the board.
 .ui-web-board-defaults:
   image: $UI_WEB_IMAGE
@@ -61,28 +79,41 @@
     npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
     YARN_CACHE_FOLDER: "$CI_PROJECT_DIR/.ui-deps-cache/yarn"
     UI_WEB_CACHE_POLICY: "pull"
+    # Set by the rule of the push to the default branch only (UI-BRD-50, UI-BRD-51): "1" takes the Storybook build of ui-web-screenshots
+    # instead of installing and building one, and the argument gives the build the story-map cache.
+    UI_WEB_BOARD_REUSE_BUILD: ""
+    UI_WEB_BOARD_STORY_CACHE_ARG: ""
+    # The default-branch job installs nothing, so it never reads the dependency download stores above: its rule gives their keys a suffix
+    # that no other job writes, which makes the restore a miss that downloads nothing, and leaves their policy `pull`, so nothing is
+    # uploaded either. The story-map entry has a policy of its own, `pull-push` only on the default branch (UI-BRD-51).
+    UI_WEB_BOARD_DEPS_KEY_SUFFIX: ""
+    UI_WEB_BOARD_STORY_CACHE_POLICY: "pull"
   cache:
     - key:
         files:
           - package-lock.json
-        prefix: ui-deps-npm
+        prefix: ui-deps-npm${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/npm/
       policy: $UI_WEB_CACHE_POLICY
     - key:
         files:
           - pnpm-lock.yaml
-        prefix: ui-deps-pnpm
+        prefix: ui-deps-pnpm${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/pnpm/
       policy: $UI_WEB_CACHE_POLICY
     - key:
         files:
           - yarn.lock
-        prefix: ui-deps-yarn
+        prefix: ui-deps-yarn${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/yarn/
       policy: $UI_WEB_CACHE_POLICY
+    - key: ui-board-story-map-$CI_COMMIT_REF_SLUG
+      paths:
+        - .ui-board-cache/
+      policy: $UI_WEB_BOARD_STORY_CACHE_POLICY
   artifacts:
     expose_as: 'ui board'
     paths:
@@ -95,6 +126,41 @@ ui-web-board:
   needs: [ui-web-image-build]
   interruptible: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $UI_WEB_BOARD_AUTO == "true"'
+      changes:
+        paths:
+          - '.gitlab-ci.yml'
+          - '.claude/stack/ui-web/ci/ui-web-board.yml'
+          - '.claude/stack/ui-web/**/*'
+          - '.claude/stack/ui/**/*'
+          - '.claude/stack/angular/**/*'
+          - '.claude/ui-web.json'
+          - '.claude/ui-react-native.json'
+          - '.claude/ui-affected.json'
+          - '.claude/ui-linkage.json'
+          - '**/.storybook/**/*'
+          - '**/package.json'
+          - 'package-lock.json'
+          - 'pnpm-lock.yaml'
+          - 'pnpm-workspace.yaml'
+          - 'yarn.lock'
+          - '**/.npmrc'
+          - '.yarnrc'
+          - '.yarnrc.yml'
+          - '**/.browserslistrc'
+          - '**/.babelrc*'
+          - '**/.postcssrc*'
+          - '.nvmrc'
+          - '.node-version'
+          - '**/.env*'
+          - '**/tsconfig*.json'
+          - '$UI_WEB_BOARD_DESIGN_INPUT'
+          - '$UI_WEB_BOARD_GLOBAL_INPUT'
+          - '$UI_WEB_BOARD_SOURCE_INPUT'
+          - '$UI_WEB_STYLE_INPUT'
+          - '$UI_WEB_TOKENS_INPUT'
+          - '$UI_WEB_SOURCE_INPUT'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
@@ -130,15 +196,48 @@ ui-web-board:
           - '$UI_WEB_TOKENS_INPUT'
           - '$UI_WEB_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: true
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      needs:
+        - ui-web-image-build
+        - job: ui-web-screenshots
+          artifacts: true
+      when: always
       variables:
-        UI_WEB_CACHE_POLICY: pull-push
+        UI_WEB_BOARD_DEPS_KEY_SUFFIX: "-unused-on-reuse"
+        UI_WEB_BOARD_STORY_CACHE_POLICY: pull-push
+        UI_WEB_BOARD_REUSE_BUILD: "1"
+        UI_WEB_BOARD_STORY_CACHE_ARG: "--story-cache .ui-board-cache/story-map.json"
   script:
     # The version preflight first (UI-WEB-49): the job opens the stories in the browser of the image, so a Playwright package that does not
     # match the image stops it, under the label of this job, before anything is installed or built.
     - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight
     # The install and the Storybook build are the modes `install` and `build` of the screenshot job script, which keep its
     # refusals (two lockfiles or none, no storybook package) and resolve the build command (UI-WEB-33); the label prefixes them.
-    - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install
-    - UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build
-    - node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static
+    # On the default branch (UI_WEB_BOARD_REUSE_BUILD) the build is the one the screenshot job published: the mode `reuse` checks it is there.
+    - '[ -z "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh reuse'
+    - '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install'
+    - '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build'
+    # The marker of the screenshot job (no Storybook was built because nothing needs comparing, UI-WEB-129, UI-BRD-57): the reuse step already
+    # printed the reason and exited 0, so no board is built and no artifact written.
+    - '[ -f ui-web-screenshots/no-storybook.txt ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG'
+
+# ui-web-board-release — the board of a release, automatic on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag (UI-BRD-72), like
+# ui-web-screenshots-release (UI-WEB-34): no input filter, no `when`, no `allow_failure`, so a failed build fails the job. It builds its own
+# Storybook as the merge request job does (UI-BRD-30) and takes no artifact of the screenshot job. The board is built in the delta mode
+# (UI-BRD-73): `ui-board.cjs build` marks the entities new, changed and removed against the previous release tag, so it runs in a git
+# work tree and deepens the shallow clone of the pipeline from `origin` first (UI-BRD-44); the image holds git. The hook is
+# .ui-web-board-release-project, which a consumer fills like .ui-web-board-project.
+ui-web-board-release:
+  extends: [.ui-web-board-defaults, .ui-web-board-release-project]
+  stage: verify
+  needs: [ui-web-image-build]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
+  script:
+    - UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight
+    - UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install
+    - UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build
+    - node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT"

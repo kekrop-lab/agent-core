@@ -223,3 +223,18 @@ When the lockfile chose `pnpm` or `yarn`, the job runs that tool and installs no
 
 The image of `UI_RN_IMAGE` carries `playwright@<version>` of UI-RN-35 (TOOL-IMG-4) and neither Storybook nor react-native-web. After the dependency install of UI-RN-48 the job runs no `npm install`, `pnpm add` or `yarn add`, with or without `UI_RN_INSTALL` (UI-RN-49), by the rule of UI-WEB-44; their versions are the ones the consumer's lockfile gives, and the layer pins none for CI.
 When the dependency tree has no `storybook` or no `react-native-web` package, the job stops before the Storybook build with exit 2 and one line on standard error that names the missing package and says to add it to the project's dependencies.
+
+### UI-RN-72 — `ui-rn-screenshots.cjs` renders through the shared engine with up to `UI_RENDER_WORKERS` pages of one browser, each story in a context of its own
+- **kind:** req
+- **depends:** UI-RN-16, UI-RN-17, UI-RN-34, UI-RN-47, UI-RN-67, UI-WEB-132, UI-LAY-8, UI-LAY-9
+
+The `compare` of `ui-rn-screenshots.cjs` is the shared engine of UI-WEB-132, so the worker count of UI-LAY-8 applies to it exactly as UI-WEB-132 states: up to `UI_RENDER_WORKERS` calls to the renderer in flight, the findings, the files and the exit code those of the serial run, and with the value 1 the serial run. A bad value is exit 2 naming the variable (UI-LAY-8).
+The renderer of this layer, `ui-rn-renderer.cjs`, finds the story of a sample by the story name rule (the sample's repository path as the name, UI-RN-17) and shoots the root marked by the `testID` of the element (UI-RN-16); with the count above 1 it serves several samples at once, each on a page of its own, and a sample with no story in the build is the same exit 2 as in the serial run (UI-LAY-9).
+The layer's own tests replace the browser with `--renderer` (UI-RN-34) and prove the count with a renderer that completes out of order; the real react-native-web build stays untested in this repository (UI-RN-47).
+
+### UI-RNA-55 — `ui-rn-a11y.cjs scan` is the shared run of UI-WA-53, so `UI_RENDER_WORKERS` applies to its stories and to each state of its screens
+- **kind:** req
+- **depends:** UI-RNA-32, UI-RNA-35, UI-WA-27, UI-WA-53, UI-LAY-8, UI-LAY-9
+
+`scan` of `ui-rn-a11y.cjs` runs the core of UI-WA-53, so up to `UI_RENDER_WORKERS` pages of one browser (UI-LAY-8) check the stories of the selected elements and the states of the listed screens, with the findings, the files and the exit code of the serial run, and with the value 1 the serial run. A bad value is exit 2 naming the variable (UI-LAY-8).
+Each state of a screen is opened under `UI_RN_APP_URL` in a fresh browser context of its own, closed after the state is scanned (UI-RNA-32, UI-WA-27), whatever the count, and a finding of a named state carries `<screen-id>/<state-name>` (UI-RNA-35). The variable is set in the project hook of each accessibility job beside `UI_RN_APP_START`, `UI_RN_APP_URL` and `UI_RN_APP_TIMEOUT`, and it is the same variable the web layer reads (UI-LAY-8).

@@ -350,3 +350,16 @@ The set of such a run counts as non-empty for the install (UI-WA-5), while the r
 `scan` prints the `MISSING-STORY` of UI-WA-7 as the `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` line of UI-WEB-61 when the run is without the flag `--release` and the component declares the element at an older plain-integer version. The line is not a finding for the exit status, so a run with only such lines prints the OK line of UI-WA-7 and exits 0. The cases that stay failing (UI-WEB-63) are the same as for the screenshot compare.
 With `--release` the line stays a failing `MISSING-STORY`. Only the job `ui-web-a11y-release` passes `--release` and the merge request job `ui-web-a11y` never does (UI-WA-3): the flag is the only way a run learns it is a release run, never an environment variable (UI-WEB-34).
 `--release` is accepted by `scan` only: `self-test` and `check-routes` exit 2 on it, a usage error as for any unknown option.
+
+### UI-WA-53 — `scan` checks the stories and the states of the listed screens with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
+- **kind:** req
+- **depends:** UI-WA-19, UI-WA-27, UI-WA-54, UI-LAY-8, UI-LAY-10, UI-RNA-55
+
+The shared core of the accessibility run (`ui-a11y-core.cjs`, run by `ui-web-a11y.cjs` and, for React Native, by `ui-rn-a11y.cjs`, UI-RNA-55) does the browser work of `scan` with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the driver starts: the opening and the check of each story of the components of the selected elements, and the check of each state of each listed screen (UI-WA-27). With the value 1 the run is the serial one.
+A story is opened and checked on the page of one worker, one story at a time on that page, as the one page of the serial run did. Each state of a screen is still opened in a fresh browser context of its own, closed after the state is scanned (UI-WA-27), so no cookie, web storage or service worker passes between states or screens and the verdict of a state never depends on which state ran beside it or before it.
+### UI-WA-54 — The findings, the files and the exit code of `scan` are the same for every `UI_RENDER_WORKERS`
+- **kind:** req
+- **depends:** UI-WA-7, UI-WA-24, UI-WA-26, UI-WA-32, UI-WA-47, UI-WA-53, UI-LAY-9
+
+The findings are printed as the serial run printed them, unique and sorted by line text in byte order (UI-WA-7), whatever order the pages finished in; the count of states in the OK line is the same. The files of the artifact, the raw result of each state, `blocked-requests.txt` (every aborted request with the state it was made for, sorted) and the cut-off file, have the same names and bytes for every legal value, and the exit code is the same.
+The settle waits, the bound of 10 s of UI-WA-47, the step and setup bounds and the bound of a story are unchanged and apply to each page on its own. The `self-test` runs its fixtures as before and does not use the count.

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.42.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.43.0 — do not edit here; open a task in agent-core
 /*
  * layer-roles — the one reader of the per-layer manifest `stack/<name>/layer.json` and the one place
  * that decides which roles a project has: the core roles plus the roles declared by its selected

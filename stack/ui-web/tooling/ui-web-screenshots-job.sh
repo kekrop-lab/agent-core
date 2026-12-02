@@ -12,6 +12,8 @@
 #                                       push on any other
 #   sh ui-web-screenshots-job.sh install   only the dependency install below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
+#   sh ui-web-screenshots-job.sh reuse     only the check that storybook-static/index.json, the build another job published, is here
+#                                          (the board job of the default branch, UI-BRD-50); exit 2 naming it when it is not
 #
 # mr, full and push run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
 # UI_WEB_IMAGE) must equal PLAYWRIGHT_VERSION; a mismatch or an unreadable tag is exit 2, before anything else.
@@ -132,6 +134,22 @@ case "$mode" in
     eval "$BUILD"
     exit 0
     ;;
+  reuse)
+    # The board job of the default branch takes the Storybook build of the screenshot job as an artifact and builds none of its own
+    # (UI-BRD-50). A build that is not there is a failure that names it: the job never falls back to a Storybook build of its own, which
+    # would hide a missing artifact behind the minutes the reuse exists to save.
+    # The marker of the screenshot job (UI-WEB-129) says no build was expected: one line naming its reason, exit 0, and the board step of the
+    # job is skipped by the same file (ci/ui-web-board.yml). The marker is read before the build, so it never hides a build that is missing.
+    if [ -f ui-web-screenshots/no-storybook.txt ]; then
+      echo "$LABEL: no board built: $(head -n 1 ui-web-screenshots/no-storybook.txt)"
+      exit 0
+    fi
+    if [ ! -f storybook-static/index.json ]; then
+      echo "$LABEL: the Storybook build of ui-web-screenshots is missing (no storybook-static/index.json among the artifacts of that job); its Storybook build failed or it ran none, so this job has nothing to take and builds no Storybook of its own on the default branch" >&2
+      exit 2
+    fi
+    exit 0
+    ;;
   mr)
     preflight
     branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
@@ -163,16 +181,26 @@ case "$mode" in
     compare_args=""
     ;;
   *)
-    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|install|preflight|build" >&2
+    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|install|preflight|build|reuse" >&2
     exit 2
     ;;
 esac
 
+# The artifacts of the job list storybook-static/ (UI-WEB-128), and only the push to the default branch publishes it: every other mode removes the
+# build when the job ends, whatever the outcome, so the listed path matches nothing there.
+if [ "$mode" != push ]; then
+  trap 'rm -rf storybook-static' EXIT
+fi
 mkdir -p "$OUT"
 # shellcheck disable=SC2086  # select_args is two words on purpose
 node "$TOOL" select $select_args > "$OUT/elements.txt"
 cat "$OUT/elements.txt"
 if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
+  # On the default branch the board job of the pipeline takes the Storybook build of this job; with no element to compare there is none,
+  # and the marker tells it that this is expected (UI-WEB-129). Only the push mode writes it: no other pipeline has a board that takes a build.
+  if [ "$mode" = push ]; then
+    printf '%s\n' "no Storybook was built: no element needs comparing (the select step printed: $(head -n 1 "$OUT/elements.txt"))" > "$OUT/no-storybook.txt"
+  fi
   exit 0
 fi
 

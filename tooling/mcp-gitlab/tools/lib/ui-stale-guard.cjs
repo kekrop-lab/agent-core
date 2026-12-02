@@ -305,8 +305,26 @@ function failedRead(what, ref, err) {
 async function isSelected(client, projectId, ref) {
   const raw = await gate.readRaw(client, projectId, INSTRUCTIONS_PATH, ref);
   if (raw.absent) return false;
-  const m = /^#\s*layers:\s*(.*)$/m.exec(raw.text.replace(/\r/g, ''));
-  return m !== null && m[1].split(',').map((s) => s.trim()).includes(UI_LAYER);
+  const layers = parseLayersLine(raw.text);
+  return layers !== null && layers.includes(UI_LAYER);
+}
+
+/** The layer names of the `# layers:` line of an instructions.yml text, or null when the file has no such line. */
+function parseLayersLine(text) {
+  const m = /^#\s*layers:\s*(.*)$/m.exec(String(text).replace(/\r/g, ''));
+  return m === null ? null : m[1].split(',').map((s) => s.trim());
+}
+
+/**
+ * Like isSelected, but STRICT about the line itself (MCP-PLAN-22): a file that exists and carries no `# layers:` line
+ * throws, naming the file, instead of reading as "not selected". A missing file is still false; any read failure throws.
+ */
+async function isSelectedStrict(client, projectId, ref) {
+  const raw = await gate.readRaw(client, projectId, INSTRUCTIONS_PATH, ref);
+  if (raw.absent) return false;
+  const layers = parseLayersLine(raw.text);
+  if (layers === null) throw new Error(`${INSTRUCTIONS_PATH} at ${ref} has no parsable "# layers:" line`);
+  return layers.includes(UI_LAYER);
 }
 
 async function readConfig(client, projectId, ref) {
@@ -575,4 +593,4 @@ async function checkClose(client, projectId, ref, { iid, labels, uiElements, uiE
   return { ok: true, rule: RULE, applies: true, layerSelected: true };
 }
 
-module.exports = { isSelected, readDebt, checkWrite, checkClose, parseConfig, declarationsOf };
+module.exports = { isSelected, isSelectedStrict, readDebt, checkWrite, checkClose, parseConfig, declarationsOf };

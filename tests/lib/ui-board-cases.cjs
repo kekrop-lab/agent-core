@@ -18,17 +18,23 @@ const REPO = path.join(__dirname, '..', '..');
 const SCRIPT = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
 const P = Object.fromEntries(Object.entries(fx.ENT).map(([k, e]) => [k, e.dir]));
 
+// The build time of every build of these cases, so that two builds of one input are byte-identical (UI-BRD-16, UI-BRD-45); a case that
+// tests the time itself passes its own --build-time or goes through boardClock.
+const FIXED_TIME = '2026-12-02T10:20:30Z';
+const withTime = (args) => (args[0] === 'build' && !args.includes('--build-time') ? [...args, '--build-time', FIXED_TIME] : args);
 // Run in the root itself, so that a page that names the directory of the run names the fixture.
-const board = (root, ...args) => run(SCRIPT, ['--root', root, ...args], { cwd: root });
+const board = (root, ...args) => run(SCRIPT, ['--root', root, ...withTime(args)], { cwd: root });
 // The same run with the headless browser replaced by tests/lib/ui-board-browser-stub.cjs, which answers from `table` (its header says
 // how). A web state read from a Storybook needs the browser, and a test of the board must not depend on one.
 const STUB = path.join(__dirname, 'ui-board-browser-stub.cjs');
-const boardStub = (root, table, ...args) => {
+// `env` adds variables to the environment of the run (UI_RENDER_WORKERS, UI-LAY-8).
+const boardStubEnv = (root, table, env, ...args) => {
   const file = path.join(tmp('ui-board-stub'), 'stub.json');
   fs.writeFileSync(file, JSON.stringify(table));
-  const r = cp.spawnSync(process.execPath, ['--require', STUB, SCRIPT, '--root', root, ...args], { encoding: 'utf8', cwd: root, env: Object.assign({}, process.env, { UI_BOARD_STUB: file }) });
+  const r = cp.spawnSync(process.execPath, ['--require', STUB, SCRIPT, '--root', root, ...withTime(args)], { encoding: 'utf8', cwd: root, env: Object.assign({}, process.env, env, { UI_BOARD_STUB: file }) });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 };
+const boardStub = (root, table, ...args) => boardStubEnv(root, table, {}, ...args);
 const lines = (text) => text.split('\n').filter((l) => l !== '');
 const readText = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -867,13 +873,15 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   };
   const run1 = (root, extraTable, ...more) => {
     const log = path.join(tmp('ui-board-web-log'), 'opened.txt');
-    const r = boardStub(root, Object.assign({ stories: STORIES, log }, extraTable), 'build', '--storybook', 'sb', ...more);
-    return { r, log, opened: fs.existsSync(log) ? lines(readText(log)) : null };
+    const settleLog = path.join(tmp('ui-board-web-settle'), 'settled.txt');
+    const r = boardStub(root, Object.assign({ stories: STORIES, log, settleLog }, extraTable), 'build', '--storybook', 'sb', ...more);
+    return { r, log, opened: fs.existsSync(log) ? lines(readText(log)) : null, settled: fs.existsSync(settleLog) ? lines(readText(settleLog)).length : 0 };
   };
 
   const root = setup();
-  const { r, opened } = run1(root);
+  const { r, opened, settled } = run1(root);
   const out = path.join(root, 'ui-board');
+  eq('UI-BRD-48 UI-BRD-24 UI-BRD-34 the lookup of the stories settles no page: nothing is captured, so no wait for fonts, images or a quiet DOM', 0, settled);
   eq('UI-BRD-24 a build with a Storybook of stories exits 0', 0, r.status);
   eq('UI-BRD-3 the last line is the same as without a Storybook', 'ui-board: wrote 10 entities\n', r.stdout);
   eq('UI-BRD-24 UI-BRD-34 the board opens every story entry of the build once, in byte order of the id, and no docs entry', JSON.stringify([...IDS].sort()), JSON.stringify(opened));
@@ -990,6 +998,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
     ['a browser that cannot start', { launchFail: true }, /browser cannot start/],
     ['a story that failed to render', { stories: Object.assign({}, STORIES, { 'field--default': { error: true } }) }, /story field--default failed to render/],
     ['a story that shows neither its content nor an error', { stories: Object.assign({}, STORIES, { 'icon--no-state': { hang: true } }) }, /story icon--no-state shows neither its content nor an error/],
+    ['a story with the render marker and no content in its story container (UI-BRD-48)', { stories: Object.assign({}, STORIES, { 'icon--no-state': { empty: true } }) }, /story icon--no-state shows neither its content nor an error/],
     ['a story whose page the browser loses', { stories: Object.assign({}, STORIES, { 'plain--story': { crash: true } }) }, /story plain--story cannot be shown/],
     ['a story whose parameters cannot be read', { stories: Object.assign({}, STORIES, { 'home--no-state': { evaluateFail: true } }) }, /story home--no-state cannot be read/],
   ];
@@ -1006,6 +1015,57 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   const ni = run1(noindex);
   eq('UI-BRD-27 a web build whose --storybook has no readable index.json is exit 2', 2, ni.r.status);
   check('UI-BRD-27 UI-BRD-34 the message names the index and no browser was needed', /index\.json/.test(ni.r.stderr) && ni.opened === null && !fs.existsSync(path.join(noindex, 'ui-board')), ni.r.stderr);
+
+  // UI-LAY-8 to UI-LAY-11, UI-BRD-60 to UI-BRD-62: the lookup runs up to UI_RENDER_WORKERS pages and the board is the same for every count.
+  // The stories are given delays that fall with the byte order of their ids, so with more than one page the last stories finish first, and
+  // the first story of a state by id (`a-dup--disabled`, the slowest) is the one that completes last.
+  const slow = (extra) => Object.fromEntries([...IDS].sort().map((id, i) => [id, Object.assign({}, STORIES[id], { delay: 90 - i * 6 }, (extra || {})[id])]));
+  const byCount = (n, table, edit) => {
+    const root = setup(edit);
+    const pagesLog = path.join(tmp('ui-board-web-pages'), 'pages.txt');
+    const openLog = path.join(tmp('ui-board-web-open'), 'opened.txt');
+    const r = boardStubEnv(root, Object.assign({ stories: slow(), log: openLog, pagesLog }, table), n === null ? { UI_RENDER_WORKERS: '' } : { UI_RENDER_WORKERS: String(n) }, 'build', '--storybook', 'sb');
+    const pages = fs.existsSync(pagesLog) ? lines(readText(pagesLog)) : null;
+    const opened = fs.existsSync(openLog) ? lines(readText(openLog)) : [];
+    return { root, r, pages, opened, tree: fs.existsSync(path.join(root, 'ui-board')) ? snap(path.join(root, 'ui-board')) : null };
+  };
+  const one = byCount(1, {});
+  eq('UI-LAY-8 UI-BRD-60 a build with UI_RENDER_WORKERS=1 exits 0', 0, one.r.status);
+  eq('UI-LAY-8 UI-LAY-10 the value 1 is the serial lookup: one page, one story open at a time', JSON.stringify(['pages 1 live 1']), JSON.stringify(one.pages));
+  const four = byCount(4, {});
+  eq('UI-BRD-60 a build with UI_RENDER_WORKERS=4 exits 0', 0, four.r.status);
+  eq('UI-BRD-60 UI-LAY-10 the lookup with 4 has four pages of the one browser and at most four stories open at once', JSON.stringify(['pages 4 live 4']), JSON.stringify(four.pages));
+  eq('UI-BRD-61 UI-LAY-9 UI-BRD-47 the board is the same, byte for byte, for 1 and 4 pages, with the stories finishing in the opposite order', JSON.stringify(one.tree), JSON.stringify(four.tree));
+  eq('UI-BRD-61 UI-LAY-9 the lines on standard output and on standard error are the same for 1 and 4', JSON.stringify([one.r.stdout, one.r.stderr]), JSON.stringify([four.r.stdout, four.r.stderr]));
+  const two = byCount(2, {});
+  eq('UI-LAY-10 the lookup with 2 has two pages and at most two stories open at once', JSON.stringify(['pages 2 live 2']), JSON.stringify(two.pages));
+  const eight = byCount(8, {});
+  eq('UI-LAY-8 the ceiling 8 is legal and a build with it has the same board', JSON.stringify(one.tree), JSON.stringify(eight.tree));
+  const dflt = byCount(null, {});
+  eq('UI-LAY-8 an unset or empty UI_RENDER_WORKERS is 4', JSON.stringify(['pages 4 live 4']), JSON.stringify(dflt.pages));
+  eq('UI-BRD-60 UI-BRD-24 the first story by id wins for a state whatever order the stories finished in: the slowest story of byte order first is the story of its state', true, frames(entityPage(path.join(four.root, 'ui-board'), P.button)).some((f) => f[0] === storyUrl(`entities/${P.button}.html`, 'a-dup--disabled')));
+  for (const bad of ['0', '9', '-1', '1.5', 'four', '4 ', ' 4', '0x4', '1e1']) {
+    const b = byCount(bad, {});
+    eq(`UI-LAY-11 UI-BRD-60 UI_RENDER_WORKERS=${JSON.stringify(bad)} is exit 2`, 2, b.r.status);
+    check(`UI-LAY-11 UI_RENDER_WORKERS=${JSON.stringify(bad)}: one message on standard error names the variable and the value, none on standard output`, b.r.stdout === '' && b.r.stderr === `ui-board: UI_RENDER_WORKERS ${JSON.stringify(bad)} is not a whole number from 1 to 8\n`, b.r.stderr);
+    check(`UI-LAY-11 UI_RENDER_WORKERS=${JSON.stringify(bad)}: no browser started and nothing written`, b.pages === null && b.tree === null && !fs.existsSync(path.join(b.root, 'ui-board')));
+  }
+  // The variable is read by a build that opens stories only (UI-LAY-11, UI-BRD-62): no --storybook, and a root with no web state, never read it.
+  const noSb = boardStubEnv(none, { launchFail: true }, { UI_RENDER_WORKERS: 'many' }, 'build');
+  eq('UI-LAY-11 a board with no --storybook opens no browser and does not read UI_RENDER_WORKERS', 0, noSb.status);
+  const rnBad = boardStubEnv(rnRoot, { launchFail: true }, { UI_RENDER_WORKERS: 'many' }, 'build', '--storybook', 'sb');
+  eq('UI-BRD-62 a React Native root needs no browser lookup: the worker count has nothing to do there', 0, rnBad.status);
+  // A failed lookup names the first failing story in byte order of the ids, the one the serial lookup names, though a later story fails first.
+  const failing = { 'field--default': { error: true, delay: 80 }, 'home--no-state': { evaluateFail: true, delay: 1 } };
+  const failTable = (n) => byCount(n, { stories: slow(failing) });
+  const f1 = failTable(1);
+  const f4 = failTable(4);
+  eq('UI-BRD-62 UI-LAY-10 a failed lookup with one page is exit 2 naming the first failing story', 2, f1.r.status);
+  check('UI-BRD-62 UI-LAY-10 the story named is the first failing one in byte order of the ids', /story field--default failed to render/.test(f1.r.stderr), f1.r.stderr);
+  eq('UI-BRD-62 UI-LAY-9 the exit code and the message of a failed lookup are the same with 4 pages, though home--no-state failed first', JSON.stringify([f1.r.status, f1.r.stdout, f1.r.stderr]), JSON.stringify([f4.r.status, f4.r.stdout, f4.r.stderr]));
+  check('UI-BRD-62 a failed lookup writes nothing', f4.tree === null);
+  eq('UI-BRD-62 UI-LAY-10 with one page the serial lookup stops at the first failure: the five stories up to field--default are opened and no other', JSON.stringify([...IDS].sort().slice(0, 5)), JSON.stringify(f1.opened));
+  check('UI-BRD-62 UI-LAY-10 with 4 pages no new story is started after a failure: the stories in flight finish and the rest are not opened', f4.opened.length >= 5 && f4.opened.length < IDS.length, JSON.stringify(f4.opened));
 }
 
 finish('the board of the web and of the React Native fixture has the tree, the states, built from and used in, the screens in their layouts, the states of web entities rendered from the stories of a Storybook with the sample as a second view and as the fallback under the mockup line, the refusals and byte-identical output');

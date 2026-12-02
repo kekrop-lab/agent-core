@@ -29,6 +29,9 @@
  *                                    previous release's; a drop stays manual until the user accepts the reason
  *   adoption-notes           manual  the declared file's existence is evidence only: the undercount check
  *                                    of milestone-reconcile-adoption.sh has to be run and confirmed
+ *   ui-board-reviewed        manual  only where `stack/ui` is selected (the `# layers:` line of .claude/instructions.yml
+ *                                    at the default branch): the owner reviews the release board and gives the go.
+ *                                    The id is known in every project; buildPlan drops the step where not selected
  *   release-mr-merged        check   the release MR into the default branch is merged
  *   milestone-reconciled     check   milestone v<X.Y.Z> is closed (milestone_close refuses with open items;
  *                                    the reconcile script's own lists cannot be read from the host)
@@ -180,6 +183,16 @@ const BUILTIN_STEPS = [
       'the NEXT release\'s file with a one-line note naming the version that carried its code; a release already cut is never ' +
       'retrofitted. Record this step under "notApplicable" where the project keeps no such channel, and declare ' +
       '"adoptionNotesPath" under "releasePlan" where it does.',
+  },
+  {
+    id: 'ui-board-reviewed',
+    title: 'Release board of {branch} reviewed by the owner',
+    kind: 'manual',
+    instruction:
+      'Open the release board artifact of the newest pipeline of {branch}: the job `ui-web-board-release` and/or ' +
+      '`ui-react-native-board-release`, whichever this project runs. Read the delta index of the board first, put what changed ' +
+      'in front of the owner and ask for the go. Pass this step in `confirmed` only after the owner has given the go, never on ' +
+      'your own judgment. Record it under "notApplicable" where the project never reviews a release board.',
   },
   {
     id: 'release-mr-merged',

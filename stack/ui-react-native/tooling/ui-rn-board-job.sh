@@ -7,7 +7,8 @@
 #   3. ui-rn-samples.cjs, which writes the stories of the samples, and `ui-board.cjs stories`, which writes the stories of the
 #      screens inside their layouts;
 #   4. the Storybook build, $UI_RN_STORYBOOK_BUILD (default below), into storybook-static;
-#   5. `ui-board.cjs build --storybook storybook-static`, which writes the board into ui-board/ (the job's artifact).
+#   5. `ui-board.cjs build --storybook storybook-static --build-time $CI_PIPELINE_CREATED_AT`, which writes the board into ui-board/ (the
+#      job's artifact); a pipeline of CI always sets the variable (UI-BRD-74), and a run by hand without it takes the clock.
 # Exit: the first step that fails decides; 0 the board is written, 2 a refusal of the install, of the check or of the board.
 #
 # POSIX sh only (BusyBox-safe). The install and the check are the shared steps of the screenshot script, so they cannot drift
@@ -24,4 +25,6 @@ UI_RN_JOB_LABEL=ui-rn-board sh "$SHOTS_JOB" require
 node "$SAMPLES"
 node "$BOARD" stories
 eval "$BUILD"
-node "$BOARD" build --storybook storybook-static
+# The creation time of the pipeline, so every board of one pipeline shows one time and a rerun shows the time of the pipeline (UI-BRD-74). The
+# option is left out only when the variable is unset, which a CI pipeline never is: a run by hand is the one that reaches that case.
+node "$BOARD" build --storybook storybook-static ${CI_PIPELINE_CREATED_AT:+--build-time "$CI_PIPELINE_CREATED_AT"}

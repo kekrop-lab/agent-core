@@ -38,8 +38,8 @@ const FIXTURES = {
 // jobs the `all` fixture must hold on each image (a subset check: a job added to a layer later is found by the dynamic scan below)
 const MUST_BE_ON = {
   AGENT_CORE_BASE_IMAGE: ['instructions-drift', 'sync-instructions', 'docs-facts-check', 'docs-linked-fetch', 'docs-linked-compare', 'docs-linked-compare-release', 'requirements-change-gate', 'ui-linkage-check', 'ui-locale-check', 'ui-structure-check', 'angular-structure', 'java-verified-tree-probe'],
-  UI_WEB_IMAGE: ['ui-web-tokens', 'ui-web-stylelint', 'ui-web-icons', 'ui-web-format', 'ui-web-screenshots', 'ui-web-screenshots-release', 'ui-web-a11y', 'ui-web-a11y-release', 'ui-web-board'],
-  UI_RN_IMAGE: ['ui-react-native-tokens', 'ui-react-native-lint', 'ui-react-native-format', 'ui-react-native-screenshots', 'ui-react-native-screenshots-release', 'ui-react-native-a11y', 'ui-react-native-a11y-release', 'ui-react-native-board'],
+  UI_WEB_IMAGE: ['ui-web-tokens', 'ui-web-stylelint', 'ui-web-icons', 'ui-web-format', 'ui-web-screenshots', 'ui-web-screenshots-release', 'ui-web-a11y', 'ui-web-a11y-release', 'ui-web-board', 'ui-web-board-release'],
+  UI_RN_IMAGE: ['ui-react-native-tokens', 'ui-react-native-lint', 'ui-react-native-format', 'ui-react-native-screenshots', 'ui-react-native-screenshots-release', 'ui-react-native-a11y', 'ui-react-native-a11y-release', 'ui-react-native-board', 'ui-react-native-board-release'],
 };
 
 const readText = (...p) => fs.readFileSync(path.join(...p), 'utf8');

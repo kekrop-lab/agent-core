@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the two CI jobs of the board (agent-core Task #1179; facts UI-BRD-17, UI-BRD-18, UI-BRD-20 and UI-BRD-21 in
-# docs/ui/board.md, with CI-FP-1 to CI-FP-4): `ui-web-board` of stack/ui-web and `ui-react-native-board` of stack/ui-react-native. The cases live
+# Oracle for the CI jobs of the board (agent-core Tasks #1179 and #1211; facts UI-BRD-17, UI-BRD-18, UI-BRD-20, UI-BRD-21 and UI-BRD-70 to UI-BRD-76 in
+# docs/ui/board.md and docs/ui/board-ci.md, with CI-FP-1 to CI-FP-4): `ui-web-board` and `ui-web-board-release` of stack/ui-web, `ui-react-native-board` and `ui-react-native-board-release` of stack/ui-react-native. The cases live
 # in tests/lib/ui-board-ci-cases.cjs: the shape of each job, its rules evaluated against simulated pipelines (a merge request that
 # changes an input or not, the push to the default branch, a React Native tree, the consumer's hook), the artifact with `expose_as`, the
 # input list of the React Native job held equal to the screenshot job's, and the body of the React Native job RUN in a fixture project

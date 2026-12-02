@@ -389,6 +389,75 @@ function loadTsconfig(root, cfg) {
 
 const JS_EXT_RE = /\.(?:js|jsx|mjs|cjs)$/;
 
+// The package manifests of the project (name -> {dir, json}, a directory root-relative, '' for the root) and its TypeScript and JavaScript
+// project configuration files (tsconfig*.json, jsconfig*.json), found in one walk of the working tree. node_modules and every directory whose
+// name starts with a dot are not walked: a restored dependency store holds package manifests that are no package of the project.
+function scanProject(root) {
+  const packages = new Map();
+  const configs = [];
+  const visit = (rel) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(root, ...(rel === '' ? [] : rel.split('/'))), { withFileTypes: true }); } catch (_) { return; }
+    entries.sort((a, b) => cmp(a.name, b.name));
+    for (const e of entries) {
+      const child = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && !e.name.startsWith('.')) visit(child);
+      } else if (e.isFile()) {
+        if (e.name === 'package.json') {
+          try {
+            const json = JSON.parse(fs.readFileSync(path.join(root, ...child.split('/')), 'utf8'));
+            if (json !== null && typeof json === 'object' && typeof json.name === 'string' && !packages.has(json.name)) packages.set(json.name, { dir: rel, json });
+          } catch (_) { /* a manifest that does not parse names no package */ }
+        } else if (/^(?:ts|js)config.*\.json$/.test(e.name)) {
+          configs.push(child);
+        }
+      }
+    }
+  };
+  visit('');
+  return { packages, configs };
+}
+
+// The configuration files given, and every file a relative `extends` of them reaches, transitively (the board's full-lookup trigger,
+// UI-BRD-67). A file that cannot be read or parsed is a UsageError, as for the tsconfig of the linkage.
+function tsconfigFamily(root, configs) {
+  const family = new Set();
+  const visit = (rel) => {
+    if (family.has(rel)) return;
+    family.add(rel);
+    if (!isFile(path.join(root, ...rel.split('/')))) return;
+    const json = readTsconfigFile(root, rel);
+    for (const e of [].concat(json.extends === undefined ? [] : json.extends)) {
+      if (typeof e !== 'string' || !slashes(e).startsWith('.')) continue;
+      let target = relativeTo(rel, slashes(e));
+      if (target === null) continue;
+      if (!target.endsWith('.json')) target += '.json';
+      visit(target);
+    }
+  };
+  for (const c of configs) visit(c);
+  return family;
+}
+
+// The module loads of a source text that no walk of literal specifiers can follow: import.meta.glob, require.context, and an import() or a
+// require() whose argument is not a string literal (a template with an interpolation included). Doubt widens, so a match in a comment counts.
+const GLOB_RE = /\b(?:import\.meta\.glob(?:Eager)?|require\.context)\s*\(/;
+const LOAD_RE = /(?<![.\w$])(import|require)\s*\(\s*/g;
+function nonLiteralLoads(text) {
+  const out = [];
+  const g = GLOB_RE.exec(text);
+  if (g !== null) out.push(`${g[0].replace(/\s*\($/, '')} (a module load with no fixed target)`);
+  LOAD_RE.lastIndex = 0;
+  let m;
+  while ((m = LOAD_RE.exec(text)) !== null) {
+    const rest = text.slice(LOAD_RE.lastIndex, LOAD_RE.lastIndex + 400);
+    if (/^(?:'[^'\\\n]*'|"[^"\\\n]*"|`[^`$\\]*`)\s*[,)]/.test(rest)) continue;
+    out.push(`${m[1]}() with a non-literal argument`);
+  }
+  return out;
+}
+
 // One Resolver per run: file-existence answers are cached, because the same barrel is reached from
 // many components (UI-LNK-21).
 function makeResolver(root, tsconfig) {
@@ -415,20 +484,25 @@ function makeResolver(root, tsconfig) {
     for (const x of SOURCE_EXTS) if (exists(`${base}/index${x}`)) return `${base}/index${x}`;
     return null;
   };
-  return function resolve(fromFile, spec) {
-    if (spec.startsWith('./') || spec.startsWith('../')) {
-      return resolveBase(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec)));
-    }
-    if (spec.startsWith('/')) return null; // an absolute path is no mapped specifier
-    // a non-relative specifier: a longest-prefix `paths` pattern, else baseUrl, else not an edge
+  // the `paths` pattern a non-relative specifier matches: an exact key beats every pattern; among patterns the longest text before the
+  // `*` wins (UI-LNK-22)
+  const bestPattern = (spec) => {
     let best = null;
     for (const e of tsconfig.patterns) {
       const hit = e.exact
         ? spec === e.prefix
         : spec.length >= e.prefix.length + e.suffix.length && spec.startsWith(e.prefix) && spec.endsWith(e.suffix);
-      // an exact key beats every pattern; among patterns the longest text before the `*` wins (UI-LNK-22)
       if (hit && (best === null || (e.exact && !best.exact) || (e.exact === best.exact && !e.exact && e.prefix.length > best.prefix.length))) best = e;
     }
+    return best;
+  };
+  function resolve(fromFile, spec) {
+    if (spec.startsWith('./') || spec.startsWith('../')) {
+      return resolveBase(path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec)));
+    }
+    if (spec.startsWith('/')) return null; // an absolute path is no mapped specifier
+    // a non-relative specifier: a longest-prefix `paths` pattern, else baseUrl, else not an edge
+    const best = bestPattern(spec);
     if (best !== null) {
       const matched = best.exact ? '' : spec.slice(best.prefix.length, spec.length - best.suffix.length);
       for (const t of best.targets) {
@@ -441,7 +515,33 @@ function makeResolver(root, tsconfig) {
       return resolveBase(path.posix.normalize(path.posix.join(tsconfig.baseUrl, spec)));
     }
     return null;
+  }
+  // A bare specifier that names a package of the project itself, one whose manifest is in the repository and not under node_modules, is followed
+  // into that package's source like a relative import (UI-BRD-64): {kind: 'file', file}, {kind: 'unresolvable'} when the package is the project's
+  // and no source file of it can be found, {kind: 'external'} for every other package name.
+  let projectPackages = null;
+  resolve.workspace = (spec) => {
+    const m = /^(@[^/]+\/[^/]+|[^@/][^/]*)(\/.+)?$/.exec(spec);
+    if (m === null) return { kind: 'external' };
+    if (projectPackages === null) projectPackages = scanProject(root).packages;
+    const pkg = projectPackages.get(m[1]);
+    if (pkg === undefined) return { kind: 'external' };
+    const at = (rel) => resolveBase(path.posix.normalize(pkg.dir === '' ? rel : `${pkg.dir}/${rel}`));
+    const candidates = m[2] ? [m[2].slice(1)] : [...['source', 'module', 'main', 'types', 'typings'].map((k) => pkg.json[k]).filter((v) => typeof v === 'string'), 'src/index', 'index'];
+    for (const c of candidates) {
+      const r = at(slashes(c).replace(/^\.\//, ''));
+      if (r !== null) return { kind: 'file', file: r };
+    }
+    return { kind: 'unresolvable' };
   };
+  // A specifier that is meant for a file of the project and finds none: a relative one, or one that a `paths` pattern claims. A package
+  // name no pattern claims is no such specifier (it is somebody else's code), and neither is an absolute path.
+  resolve.unresolvable = (fromFile, spec) => {
+    if (resolve(fromFile, spec) !== null) return false;
+    if (spec.startsWith('./') || spec.startsWith('../')) return true;
+    return !spec.startsWith('/') && bestPattern(spec) !== null;
+  };
+  return resolve;
 }
 
 // ---------------------------------------------------------------------------
@@ -587,6 +687,39 @@ function loadComponents(root, cfg, resolve, nearMisses = [], graph = null) {
       }
       set.delete(file);
       return set;
+    };
+    // The import closure of a file (the board's incremental lookup, UI-BRD-64): the file itself and every file reached from it by imports,
+    // transitively, a file that declares a component included, with the specifiers of the walk that the resolver says were meant for a file
+    // of the project and found none. The same specifiers and the same resolver as the walks above: no second parser.
+    graph.importClosure = (file) => {
+      const closure = new Set([file]);
+      const unresolved = [];
+      const queue = [file];
+      while (queue.length > 0) {
+        const from = queue.shift();
+        let text = texts.get(from);
+        if (text === undefined) {
+          try { text = fs.readFileSync(path.join(root, ...from.split('/')), 'utf8'); } catch (_) { text = ''; }
+        }
+        for (const load of nonLiteralLoads(text)) unresolved.push(`${from}: ${load}`);
+        for (const spec of specifiersOf(text)) {
+          let t = resolve(from, spec);
+          if (t === null) {
+            if (typeof resolve.unresolvable === 'function' && resolve.unresolvable(from, spec)) {
+              unresolved.push(`${from}: ${spec}`);
+            } else if (typeof resolve.workspace === 'function') {
+              const w = resolve.workspace(spec);
+              if (w.kind === 'unresolvable') unresolved.push(`${from}: ${spec} (a package of the project with no source file to follow)`);
+              else if (w.kind === 'file') t = w.file;
+            }
+          }
+          if (t !== null && !closure.has(t)) {
+            closure.add(t);
+            queue.push(t);
+          }
+        }
+      }
+      return { files: closure, unresolved };
     };
     // Reverse edges over every file whose targets were resolved so far; rebuilt only when reachFrom
     // resolved more files in between, so many changed paths share one index.
@@ -788,5 +921,5 @@ function readPalette(root) {
 
 module.exports = {
   readPalette, malformedLines, cmp, UsageError, resolveDraft: entities.resolveDraft,
-  buildMap, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
+  buildMap, load, scanProject, tsconfigFamily, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
 };

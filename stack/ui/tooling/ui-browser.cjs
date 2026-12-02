@@ -235,4 +235,63 @@ function serveStatic(dir) {
   });
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, shootRoot, serveStatic };
+// UI-LAY-8, UI-LAY-10: the pages of one browser for concurrent calls. `use(fn)` runs `fn(page)` on a page no other call is using, each
+// page in a browser context of its own (newContext, `options` as there); at most `size` pages exist, and a call that finds all of
+// them busy waits for one. A page serves one call at a time and is reused by the next, as the one page of the serial code was.
+// `warm()` makes the first page at once, so a context that cannot be made fails where the serial code failed. The contexts close
+// with the browser.
+function pagePool(browser, viewport, size, options) {
+  const slots = [];
+  const idle = [];
+  const waiting = [];
+  const make = async () => {
+    const slot = {};
+    slots.push(slot);
+    try {
+      // Through the exports, as the renderers call it: a test stand-in for the browser replaces the exported functions.
+      slot.context = await module.exports.newContext(browser, viewport, options);
+      slot.page = await slot.context.newPage();
+    } catch (e) {
+      slots.splice(slots.indexOf(slot), 1);
+      // A call may be waiting for the capacity this failed page held: let it try again.
+      const w = waiting.shift();
+      if (w) w(null);
+      throw e;
+    }
+    return slot;
+  };
+  const acquire = async () => {
+    for (;;) {
+      if (idle.length > 0) return idle.pop();
+      if (slots.length < size) return make();
+      const slot = await new Promise((resolve) => waiting.push(resolve));
+      if (slot !== null) return slot;
+    }
+  };
+  const release = (slot) => {
+    const w = waiting.shift();
+    if (w) w(slot); else idle.push(slot);
+  };
+  const use = async (fn) => {
+    const slot = await acquire();
+    try { return await fn(slot.page); } finally { release(slot); }
+  };
+  return { use, warm: () => use(async () => {}) };
+}
+
+// A static server started on first use and shared by concurrent callers: one server, not one per racing call.
+function lazyServer(dir) {
+  let started = null;
+  return {
+    get() {
+      if (started === null) started = module.exports.serveStatic(dir);
+      return started;
+    },
+    async close() {
+      // A server that never started has nothing to close; its error already reached the call that asked for it.
+      if (started !== null) await started.then((s) => s.close(), () => {});
+    },
+  };
+}
+
+module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, shootRoot, serveStatic, pagePool, lazyServer };

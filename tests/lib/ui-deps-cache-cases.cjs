@@ -24,7 +24,9 @@ const FRAGMENTS = [
   ['ui-web/ci/ui-web-screenshots.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-screenshots', false], ['ui-web-screenshots-release', true]]],
   ['ui-web/ci/ui-web-a11y.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-a11y', false], ['ui-web-a11y-release', true]]],
   // the board installs the consumer's dependencies to build its Storybook, so it is a job of the same cache (UI-WEB-93)
-  ['ui-web/ci/ui-web-board.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-board', false]]],
+  // and so is the release job of the board (UI-BRD-72), which installs and builds its own Storybook; the React Native board is one more job of the cache (UI-WEB-93)
+  ['ui-web/ci/ui-web-board.yml', 'UI_WEB_CACHE_POLICY', [['ui-web-board', false], ['ui-web-board-release', true]]],
+  ['ui-react-native/ci/ui-rn-board.yml', 'UI_RN_CACHE_POLICY', [['ui-react-native-board', false], ['ui-react-native-board-release', true]]],
   ['ui-react-native/ci/ui-rn-screenshots.yml', 'UI_RN_CACHE_POLICY', [['ui-react-native-screenshots', false], ['ui-react-native-screenshots-release', true]]],
   ['ui-react-native/ci/ui-rn-a11y.yml', 'UI_RN_CACHE_POLICY', [['ui-react-native-a11y', false], ['ui-react-native-a11y-release', true]]],
 ];
@@ -73,9 +75,19 @@ for (const [file, policyVar, jobs] of FRAGMENTS) {
   const doc = load(file);
   for (const [name, isRelease] of jobs) {
     const job = jobOf(doc, name);
+    // The one entry that is no download store: the story map of the default-branch board (UI-BRD-51). Every other entry is a dependency
+    // store below, and no job but the board has one more.
+    const storyMap = job.cache.filter((c) => typeof c.key === 'string');
+    // The board's stores end their key prefix in a variable that is empty everywhere but in the default-branch rule (UI-BRD-50): the key is the
+    // shared one wherever it is read.
+    const SUFFIX = '${UI_WEB_BOARD_DEPS_KEY_SUFFIX}';
+    const isWebBoard = name === 'ui-web-board' || name === 'ui-web-board-release';
+    const stores = job.cache.filter((c) => typeof c.key !== 'string').map((c) => (isWebBoard ? Object.assign({}, c, { key: Object.assign({}, c.key, { prefix: String(c.key.prefix).replace(SUFFIX, '') }) }) : c));
+    if (isWebBoard) check('UI-WEB-130 UI-BRD-50 every store of the board ends its key prefix in the variable of the default-branch rule, and in nothing else', job.cache.filter((c) => typeof c.key !== 'string').every((c) => String(c.key.prefix).endsWith(SUFFIX)));
+    eq(`UI-WEB-130 UI-BRD-51 ${name}: the story-map entry is the board's alone, with the key of its own per ref and its own directory`, JSON.stringify(isWebBoard ? [{ key: 'ui-board-story-map-$CI_COMMIT_REF_SLUG', paths: ['.ui-board-cache/'], policy: '$UI_WEB_BOARD_STORY_CACHE_POLICY' }] : []), JSON.stringify(storyMap));
     // UI-WEB-93: store in the project directory, never node_modules; the three managers are pointed at it.
-    eq(`UI-WEB-93 ${name}: one cache entry per lockfile`, 3, job.cache.length);
-    for (const c of job.cache) {
+    eq(`UI-WEB-93 ${name}: one cache entry per lockfile`, 3, stores.length);
+    for (const c of stores) {
       const unknown = Object.keys(c).filter((k) => !CACHE_KEYS.includes(k));
       check(`UI-WEB-93 ${name}: the cache entry holds only keys GitLab knows (there is no cache:rules)`, unknown.length === 0, unknown.join(','));
       check(`UI-WEB-93 ${name}: no cache path is node_modules`, !(c.paths || []).some((p) => /node_modules/.test(p)), (c.paths || []).join(','));
@@ -86,23 +98,27 @@ for (const [file, policyVar, jobs] of FRAGMENTS) {
     eq(`UI-WEB-93 ${name}: Yarn is pointed at the project-relative store`, '$CI_PROJECT_DIR/.ui-deps-cache/yarn', job.variables.YARN_CACHE_FOLDER);
     // UI-WEB-96: key from the lockfile, project-wide.
     for (const [mgr, lock] of Object.entries(LOCKS)) {
-      const c = job.cache.find((e) => (e.paths || []).join() === `.ui-deps-cache/${mgr}/`);
+      const c = stores.find((e) => (e.paths || []).join() === `.ui-deps-cache/${mgr}/`);
       check(`UI-WEB-96 ${name}: a cache entry for ${mgr}`, c !== undefined);
       if (c === undefined) continue;
       eq(`UI-WEB-96 ${name}: the ${mgr} key is derived from ${lock} alone`, lock, [].concat(c.key.files).join(','));
       check(`UI-WEB-96 ${name}: the ${mgr} key prefix is a plain string naming no job, ref or merge request`, typeof c.key.prefix === 'string' && c.key.prefix !== '' && !/\$|CI_/.test(c.key.prefix), String(c.key.prefix));
     }
     // One cache for the project: every job of both layers names the same entries.
-    eq(`UI-WEB-96 ${name}: the key and paths equal those of every other job (one cache for the whole project)`, reference, JSON.stringify(job.cache.map((c) => ({ key: c.key, paths: c.paths }))));
+    eq(`UI-WEB-96 ${name}: the key and paths equal those of every other job (one cache for the whole project)`, reference, JSON.stringify(stores.map((c) => ({ key: c.key, paths: c.paths }))));
     // UI-WEB-94: the policy by ref.
-    for (const c of job.cache) eq(`UI-WEB-94 ${name}: the policy is a variable`, `$${policyVar}`, c.policy);
+    for (const c of stores) eq(`UI-WEB-94 ${name}: the policy is a variable`, `$${policyVar}`, c.policy);
     eq(`UI-WEB-94 ${name}: the variable defaults to pull`, 'pull', job.variables[policyVar]);
     const setters = (job.rules || []).filter((r) => r.variables);
-    eq(`UI-WEB-94 ${name}: ${isRelease ? 'no rule' : 'exactly one rule'} sets the policy variable`, isRelease ? 0 : 1, setters.length);
+    // The React Native board has the opt-in rule and the manual rule of the default branch, both of which upload the store (UI-BRD-71): two setters.
+    const wantSetters = isRelease ? 0 : (name === 'ui-react-native-board' ? 2 : 1);
+    eq(`UI-WEB-94 ${name}: ${wantSetters === 0 ? 'no rule' : wantSetters === 1 ? 'exactly one rule' : 'the two rules of the default branch'} sets the policy variable`, wantSetters, setters.length);
     for (const [label, [pipeline, mrPolicy, relPolicy]] of Object.entries(PIPELINES)) {
       const expected = isRelease ? relPolicy : mrPolicy;
       const got = policiesOf(job, pipeline);
-      eq(`UI-WEB-94 ${name}: ${label}: policy`, expected === null ? 'null' : [expected, expected, expected].join(','), got === null ? 'null' : got.join(','));
+      // The default-branch board installs nothing: its stores stay `pull` (under a key nobody writes, UI-BRD-50) and only its story map is pushed.
+      const policyOf = (c) => (name === 'ui-web-board' && expected === 'pull-push' ? (typeof c.key === 'string' ? 'pull-push' : 'pull') : expected);
+      eq(`UI-WEB-94 ${name}: ${label}: policy`, expected === null ? 'null' : job.cache.map(policyOf).join(','), got === null ? 'null' : got.join(','));
     }
   }
 }

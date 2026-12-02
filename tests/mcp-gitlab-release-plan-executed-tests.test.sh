@@ -1,6 +1,6 @@
 #!/bin/sh
 # Docs facts checked here (docs/mcp):
-#   MCP-PLAN-3 — the built-in release steps run in a fixed order (executed-tests directly after expensive-tier)
+#   MCP-PLAN-3 — the built-in release steps run in a fixed order (executed-tests directly after expensive-tier; the conditional ui-board-reviewed step is absent here, no instructions.yml)
 #   MCP-PLAN-11 — the executed-tests step compares the release branch pipeline with the previous release's
 #   MCP-PLAN-12 — the executed-tests step state follows the two counts
 #   MCP-PLAN-13 — an executed-tests drop stays manual until the user explicitly accepts the reason
@@ -625,6 +625,11 @@ async function main() {
   const ids = p8.steps.map((x) => x.id);
   assertEq('c8-after-expensive-tier', ids[ids.indexOf('expensive-tier') + 1], 'executed-tests');
   assertEq('c8-order-pinned', ids.slice(ids.indexOf('expensive-tier'), ids.indexOf('expensive-tier') + 3), ['expensive-tier', 'executed-tests', 'adoption-notes']);
+
+  // MCP-PLAN-3: this host has no .claude/instructions.yml (404 = stack/ui not selected), so the conditional step is absent and the
+  // built-in neighbours of the executed-tests block stay adjacent.
+  assertEq('c8-no-ui-step-without-layer', ids.includes('ui-board-reviewed'), false);
+  assertEq('c8-adoption-notes-then-release-mr', ids[ids.indexOf('adoption-notes') + 1], 'release-mr-merged');
 
   releaseWorld(90, 100);
   const before = requestLog.length;
