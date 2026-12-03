@@ -24,6 +24,8 @@ ui-structure-check:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
     UI_STRUCTURE_ARGS: ""
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
       variables:
         UI_STRUCTURE_ARGS: "--release"

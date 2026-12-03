@@ -184,9 +184,9 @@ The documented setup also lists the Storybook configuration directory `.storyboo
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
 - **kind:** info
-- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32, UI-SCB-1, UI-SCB-2
+- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32, UI-SCB-1, UI-SCB-2, UI-WEB-141
 
-A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying each proposed baseline `<ID>/<state>.png` of the job artifact (UI-WEB-26) to `design/baselines/<state>.png` in the entity folder of the element `<ID>` (UI-SCB-1, UI-SCB-2), and committing them. Nothing pushes them automatically and no extra pipeline exists for it.
+A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying each proposed baseline `<ID>/<state>.png` of the job artifact (UI-WEB-26) to `design/baselines/<state>.png` in the entity folder of the element `<ID>` (UI-SCB-1, UI-SCB-2), and committing them. Nothing pushes them automatically. The artifact is that of the full job or that of the on-demand job (UI-WEB-141).
 A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline. The exception is a `DEBT-MISMATCH` (UI-WEB-53) on a merge request: changing the component is the catch-up work of a later Task, which `item_close` requires to exist when the design Task closes (MCP-WI-32). The release run (UI-WEB-34) accepts no such line.
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements

@@ -72,9 +72,15 @@ assert_has "UI-ANG-49 the job extends the defaults first and the project hook la
 assert_has "UI-ANG-49 the image is the base image variable" "$FRAG_DEFAULTS" '  image: $AGENT_CORE_BASE_IMAGE'
 assert_has "UI-ANG-49 the script runs the vendored checker on src" "$FRAG_DEFAULTS" "    - node .claude/stack/angular/tooling/angular-structure.mjs src"
 assert_eq "UI-ANG-49 the job installs nothing" "0" "$(printf '%s\n' "$FRAG_CODE" | grep -c 'npm\|apk\|apt\|pip' || true)"
-for key in rules allow_failure when only except; do
+for key in allow_failure only except; do
   assert_eq "UI-ANG-49 the job is blocking: no $key: key in the fragment" "0" "$(printf '%s\n' "$FRAG_CODE" | grep -c "^[[:space:]]*$key:" || true)"
 done
+# The only rules the job carries: the exclusion rule of the on-demand API pipeline first, then `- when: on_success`; nothing else filters it.
+assert_eq "UI-ANG-49 UI-WEB-142 the rules of the job are the exclusion rule, then when: on_success, exactly" "  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'
+      when: never
+    - when: on_success" "$(printf '%s\n' "$FRAG_JOB" | sed -n '/^  rules:/,$p')"
+assert_eq "UI-ANG-49 no other when: key in the fragment than those two" "2" "$(printf '%s\n' "$FRAG_CODE" | grep -c "when:" || true)"
 assert_eq "UI-ANG-42 the checker ships under tooling/" "yes" "$(exists "$LAYER/tooling/angular-structure.mjs")"
 
 # ---- B: requirement resolution with the real manifests -------------------------------------------

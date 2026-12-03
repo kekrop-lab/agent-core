@@ -100,7 +100,10 @@ for (const [fixture, selected] of Object.entries(FIXTURES)) {
     eq(`TOOL-IMG-12 ${fixture}: ${img.build} uses the directory of the Dockerfile as the build context`, `$CI_PROJECT_DIR/${path.posix.dirname(img.vendored)}`, vars.IMAGE_BUILD_CONTEXT);
     eq(`TOOL-IMG-8 ${fixture}: ${img.build} is in .pre`, '.pre', job.stage);
     // TOOL-IMG-13: the build job exists in every pipeline a job on the image can run in, so no rule or condition may hide it
-    check(`TOOL-IMG-13 ${fixture}: ${img.build} has no rules, only/except or when that could remove it from a pipeline`, job.rules === undefined && job.only === undefined && job.except === undefined && job.when === undefined, JSON.stringify(job));
+    // The one rule a build job may carry is the exclusion of a pipeline created for one on-demand job (an api pipeline that sets ONDEMAND_JOB): no job on the image runs in that pipeline either,
+    // so the build is still in every pipeline a job on the image runs in. Everything else that could remove it is refused.
+    const EXCLUDE = [{ if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB', when: 'never' }, { when: 'on_success' }];
+    check(`TOOL-IMG-13 ${fixture}: ${img.build} has no rules (but the exclusion of an on-demand API pipeline), only/except or when that could remove it from a pipeline`, (job.rules === undefined || JSON.stringify(job.rules) === JSON.stringify(EXCLUDE)) && job.only === undefined && job.except === undefined && job.when === undefined, JSON.stringify(job));
     tagOf[v] = vars.IMAGE_BUILD_TAG;
     check(`TOOL-IMG-7 ${fixture}: the tag of ${img.build} is a version number, never latest`, /^(?:[1-9][0-9]*|v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*)$/.test(vars.IMAGE_BUILD_TAG), vars.IMAGE_BUILD_TAG);
 

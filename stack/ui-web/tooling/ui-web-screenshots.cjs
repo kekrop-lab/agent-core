@@ -10,6 +10,10 @@
 //   node ui-web-screenshots.cjs select (--target <ref> | --full) [--root <dir>]
 //   node ui-web-screenshots.cjs compare --elements <file> --out <dir> [--storybook <dir>]
 //                                       [--renderer <module>] [--root <dir>]
+//   node ui-web-screenshots.cjs check-elements --elements <file> [--root <dir>]
+//
+// check-elements (UI-WEB-138) prints one OK line when every ID of the file is an element of the palette, and is exit 2 naming
+// every ID that is not; the on-demand job and the MCP tool ui_screenshots_run run it before anything expensive starts.
 //
 // --renderer exists for the tests of the layer only (UI-WEB-41): no environment variable selects a renderer
 // and the CI jobs never pass the flag.

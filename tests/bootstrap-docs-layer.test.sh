@@ -114,7 +114,10 @@ CI_TEXT="$(cat "$T/.gitlab-ci.yml")"
 assert_has "B4 the job runs check over the vendored script" "$CI_TEXT" "node .claude/stack/docs/tooling/docs-facts.cjs check"
 BLOCK="$(awk 'index($0, "agent-core managed block") { c++ } c == 1 { print } index($0, "agent-core managed block") && c == 2 { exit }' "$T/.gitlab-ci.yml")"
 assert_has "B4 the job sits inside the managed block" "$BLOCK" "docs-facts-check:"
-assert_eq "B4 the job has no rules: filter (runs on every pipeline)" "0" "$(awk '/^docs-facts-check:/ { on = 1; next } on && /^[^[:space:]#]/ { on = 0 } on && /^[[:space:]]+rules:/ { n++ } END { print n + 0 }' "$T/.gitlab-ci.yml")"
+assert_eq "B4 UI-WEB-142 the rules of the job are the exclusion rule, then when: on_success, exactly: no other filter (runs on every pipeline but the on-demand one)" "  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'
+      when: never
+    - when: on_success" "$(awk '/^docs-facts-check:/ { on = 1; next } on && /^[^[:space:]#]/ { on = 0 } on && /^  rules:/ { r = 1; print; next } on && r && /^    / { print; next } { r = 0 }' "$T/.gitlab-ci.yml")"
 
 # The whole check is green here (#744): the two gitlab fences are vendored but deliberately
 # un-wired without a committed .mcp.json, and the check treats that as expected. Section E proves

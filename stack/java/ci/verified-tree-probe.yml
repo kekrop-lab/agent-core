@@ -68,6 +68,8 @@ java-verified-tree-probe:
   # failures around it (image pull, artifact upload).
   allow_failure: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
     # Release merge request pipeline (Task #1074): the source branch is a release branch. A task-branch
     # merge request pipeline never matches, so the probe job does not exist there.

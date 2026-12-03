@@ -27,6 +27,8 @@ requirements-change-gate:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
     GIT_DEPTH: "0"
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$REQUIREMENTS_CHANGE_GATE == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
   script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"

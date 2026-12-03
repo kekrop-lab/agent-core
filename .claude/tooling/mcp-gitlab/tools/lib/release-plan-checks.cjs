@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.43.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.44.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-checks.cjs — the READ half of release_plan (agent-core Task #705): for every step
  * that can be checked against the host, the GitLab reads that decide whether it is done, and the evidence
@@ -32,6 +32,7 @@
 const ctxLib = require('../../context.cjs');
 const { restPaginated, GitlabRequestError, GitlabVerificationError } = require('../../gitlab.cjs');
 const { SETTINGS_KEYS, expand, resolvePlan, isStepNotApplicable } = require('./release-plan-steps.cjs');
+const { isSelectedStrict } = require('./ui-stale-guard.cjs');
 
 const LIST_OPTS = { perPage: 20, maxPages: 1, onExhaustion: 'return' };
 
@@ -477,7 +478,15 @@ async function buildPlan(opts) {
   if (!m) throw new Error(`release_plan requires "version" as X.Y.Z or vX.Y.Z, got ${JSON.stringify(opts.version)}`);
   const vars = { version: m[1], tag: `v${m[1]}`, branch: `chore/release-v${m[1]}`, default: opts.defaultBranch };
   const config = opts.releasePlan && typeof opts.releasePlan === 'object' ? opts.releasePlan : {};
-  const steps = resolvePlan(config);
+  // The whole built-in list is resolved first so a move/after/before naming ui-board-reviewed stays valid in every project (MCP-PLAN-24);
+  // the step is then dropped where stack/ui is not selected (MCP-PLAN-21). An unreadable source refuses, never drops (MCP-PLAN-22).
+  let uiSelected;
+  try {
+    uiSelected = await isSelectedStrict(opts.client, opts.projectId, opts.defaultBranch);
+  } catch (e) {
+    throw new Error(`release_plan could not read the layer selection of .claude/instructions.yml at ${opts.defaultBranch} (${e && e.message ? e.message : e}); refusing rather than leaving out or adding the ui-board-reviewed step`);
+  }
+  const steps = resolvePlan(config).filter((s) => uiSelected || s.id !== 'ui-board-reviewed');
   const confirmed = Array.isArray(opts.confirmed) ? opts.confirmed : [];
   const explain = Array.isArray(opts.explain) ? opts.explain : [];
   const unknown = confirmed.concat(explain).filter((id) => !steps.some((s) => s.id === id));

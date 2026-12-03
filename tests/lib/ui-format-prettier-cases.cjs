@@ -128,7 +128,7 @@ const SOURCE_HTML = '@if (x) { <app-a/> }\n@for (i of items; track i.id) { <li>{
 
 // ---- UI-FMT-4, UI-FMT-5, UI-FMT-7: the script line of each format job, run with the defaults of its fragment ---------------------
 for (const [layer, fragmentFile, job, hook] of [['ui-web', 'ui-web-format.yml', 'ui-web-format', '.ui-web-format-defaults'], ['ui-react-native', 'ui-rn-format.yml', 'ui-react-native-format', '.ui-react-native-format-defaults']]) {
-  const doc = yaml.parse(read('stack', layer, 'ci', fragmentFile));
+  const doc = yaml.parseFragment(read('stack', layer, 'ci', fragmentFile));
   const env = {};
   for (const [k, v] of Object.entries(doc[hook].variables)) if (/_INPUT$/.test(k)) env[k] = v;
   eq(`UI-FMT-6 ${job} holds a default for the source glob and the style glob`, 2, Object.keys(env).length);

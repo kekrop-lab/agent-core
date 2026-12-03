@@ -197,7 +197,7 @@ eq('UI-LOC-1 the script requires Node core and the sibling reader only', './ui-l
 // ---- UI-LOC-12: the shipped job -----------------------------------------------------------------------
 {
   const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'ci', 'ui-locale.yml'), 'utf8');
-  const doc = yaml.parse(text);
+  const doc = yaml.parseFragment(text);
   eq('UI-LOC-12 the fragment defines exactly the job ui-locale-check', 'ui-locale-check', Object.keys(doc).join(' '));
   const job = doc['ui-locale-check'];
   eq('UI-LOC-12 the job is in the verify stage', 'verify', job.stage);

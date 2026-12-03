@@ -48,3 +48,40 @@ With `mrIid` the MR's head pipeline is read once at the start and never re-resol
 - **depends:** MCP-MR-47, MCP-MR-48
 
 Architect-only, via GitLab's create-MR-pipeline API. It takes the MR iid, reads the MR first and refuses a merged or closed MR, naming its state, before any POST. On success it returns the new pipeline's id and web URL. It is the next step the merge gate names for a head whose pipelines are all `skipped` or absent (MCP-MR-48); once it runs, the skipped ones are ignored by the gate (MCP-MR-47). One MR per call, no cascade.
+
+### MCP-PIPE-11 — `ui_screenshots_run`, held by the Designer and the Architect, starts one on-demand screenshot pipeline on a pushed branch
+- **kind:** req
+- **depends:** MCP-PIPE-10, MCP-LROLE-2, UI-DSG-3, UI-WEB-135, UI-WEB-142
+
+Inputs `ref` (a branch) and `elements` (an array of element IDs). It creates one pipeline with `POST projects/:id/pipeline` on `ref` with the variables `ONDEMAND_JOB=ui-web-screenshots-ondemand` and `UI_WEB_ONDEMAND_ELEMENTS`, the IDs joined with commas, and returns its id and web URL. It uses the agent's own token and the project's API only.
+The Designer holds it through `add` in its layer entry (UI-DSG-3), the Architect holds every tool, and no other role holds it. It is a tool of its own and no mode of `mr_pipeline_create`, which is Architect-only, takes an MR and sets no variable.
+
+### MCP-PIPE-12 — `ui_screenshots_run` refuses, naming the cause and creating no pipeline, a branch, a list or a branch head it cannot run
+- **kind:** req
+- **depends:** MCP-PIPE-11, MCP-PIPE-13, MCP-PIPE-14
+
+Before any POST it refuses: a `ref` that is no branch of the project or is the default branch; an empty `elements` or an entry that is no element ID; an ID that the palette of the branch head does not contain, naming every such ID (MCP-PIPE-13); a branch head that holds no `.claude/stack/ui-web/ci/ui-web-screenshots-ondemand.yml`; a head sha that cannot be had in the local git object store even after a fetch, naming the cause (MCP-PIPE-13).
+No refusal rests on the size of the repository.
+The IDs are sorted and deduplicated before the check. Giving both `ref` with `elements` and `pipelineId` (MCP-PIPE-14), or neither, is refused too.
+
+### MCP-PIPE-13 — The tool reads the palette of the exact pushed head from the caller's local git object store, never the working tree or the index
+- **kind:** req
+- **depends:** MCP-PIPE-11, UI-WEB-138
+
+The tool resolves the head sha of `ref` through the API and reads that sha only from the local git object store of the caller's clone, fetching it first when it is missing. It never reads the working tree or the index, so an uncommitted edit or another checked-out branch changes nothing, and the content is the commit the pipeline runs.
+It lists the paths of that commit and extracts only the palette passports and the config the palette reader opens into a fresh temporary directory outside any repository. No archive is downloaded and no repository-size cap applies: the cost follows the number of passports. The vendored `check-elements` of UI-WEB-138 runs on that directory with `--root`.
+An element not yet pushed is unknown to the tool and refused, and the refusal tells the caller to push first. The directory is removed when the call ends, whatever its outcome.
+
+### MCP-PIPE-14 — `ui_screenshots_run` waits for the pipeline like `pipeline_wait` and returns what the caller needs to fetch the artifact
+- **kind:** req
+- **depends:** MCP-PIPE-5, MCP-PIPE-7, MCP-PIPE-11, MCP-PIPE-12
+
+After the creation the tool waits for the pipeline for at most `timeoutSeconds` (default 45, refused above 55). The outcome is `running` with the pipeline id and web URL, or `done` once the pipeline has ended, with its status and the id, status, `queuedSeconds` and `durationSeconds` of the job `ui-web-screenshots-ondemand`.
+`done` names the next step: `job_artifact_get` with that job id, whose `ui-web-screenshots/<ID>/<state>.png` files are the proposed baselines, which a red job has as well. Given `pipelineId` alone the tool starts nothing and waits again; an ended pipeline with no such job says so and names no job id.
+
+### MCP-PIPE-15 — `ui_screenshots_run` returns GitLab's refusal of the creation verbatim and lists the jobs of the pipeline it did not expect
+- **kind:** req
+- **depends:** MCP-PIPE-11, UI-WEB-144, CI-WFR-6
+
+A refusal of GitLab to create the pipeline is returned verbatim under the rule `pipeline-create`, and for a pipeline filtered out by `workflow:rules` with the hint of CI-WFR-6. After a creation the tool reads the pipeline's jobs once and lists in `unexpectedJobs` every job other than `ui-web-image-build` and `ui-web-screenshots-ondemand`: a job of the consumer's own without the exclusion of UI-WEB-144.
+The list is a warning and never fails the call.

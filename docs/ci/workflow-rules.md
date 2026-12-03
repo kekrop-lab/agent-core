@@ -25,3 +25,10 @@ A push pipeline on a branch matching `chore/release-vX.Y.Z` runs, even while a m
 - **depends:** CI-WFR-3, CI-WFR-4
 
 For a branch push matching neither CI-WFR-3 nor CI-WFR-4: when `$CI_OPEN_MERGE_REQUESTS` is set the push pipeline is dropped, because the merge-request pipeline covers the same sha; when no merge-request is open it runs.
+
+### CI-WFR-6 — In the recommended block, an API pipeline that names `ONDEMAND_JOB` runs, ahead of the `task/*` rule
+- **kind:** req
+- **depends:** CI-WFR-3, UI-WEB-142
+
+The first rule of the block is `- if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'`, which lets a pipeline created for one on-demand job run (UI-WEB-142). Without it the `task/*` rule drops that pipeline, because an `api` pipeline on a branch has `CI_COMMIT_BRANCH` set and the Designer works on a task branch.
+A project that selects no UI layer needs no such rule.

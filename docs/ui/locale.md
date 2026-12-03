@@ -84,11 +84,11 @@ A malformed file (UI-LOC-3) is reported as `MALFORMED <file>: <reason>`, with th
 `check` prints every finding, sorted by line text in byte order, and exits 1; usage errors exit 2 (UI-LOC-2) and success exits 0. With no finding it prints exactly `ui-locale: OK (<L> locales, <K> keys)`, where L is the number of locales (locale files, or locale directories in the `namespaced` layout) and K the number of units of comparison of the source locale (UI-LOC-9).
 An absent `localeDir` with no key used in the code and an empty or absent `dynamicPrefixes` is `ui-locale: OK (0 locales, 0 keys)`; with a non-empty `dynamicPrefixes` each entry is a DEAD-PREFIX finding (UI-LOC-18).
 
-### UI-LOC-12 — The shipped CI job `ui-locale-check` runs `check` on every pipeline
+### UI-LOC-12 — The shipped CI job `ui-locale-check` runs `check` on every pipeline but the on-demand one
 - **kind:** req
-- **depends:** UI-LAY-3, UI-LOC-11
+- **depends:** UI-LAY-3, UI-LNK-15, UI-LOC-11, UI-WEB-142
 
-`.claude/stack/ui/ci/ui-locale.yml` defines the job `ui-locale-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-locale.cjs check`. It is blocking and has no `rules:` filter, like the linkage job, and needs nothing but Node.
+`.claude/stack/ui/ci/ui-locale.yml` defines the job `ui-locale-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-locale.cjs check`. It is blocking and has the same `rules:` as the linkage job (UI-LNK-15), the exclusion rule of UI-WEB-142 and nothing else, and needs nothing but Node.
 A consumer without locale files and without key usage passes it unchanged.
 
 ### UI-LOC-13 — The check is the mechanical half of translation quality and judges no wording

@@ -36,8 +36,9 @@ A project without modules never selects it and receives no module text at all.
 
 ### VEN-SEAM-7 — The stack/docs layer is the opt-in documentation contract
 - **kind:** info
+- **depends:** UI-WEB-142
 
-Selecting `stack/docs` vendors the fact-format contract, the checker script and the impact hook, wires the hook into `.claude/settings.json`, seeds the project-owned `.claude/docs-facts.json` once and adds the blocking `docs-facts-check` job to the managed block of `.gitlab-ci.yml`.
+Selecting `stack/docs` vendors the fact-format contract, the checker script and the impact hook, wires the hook into `.claude/settings.json`, seeds the project-owned `.claude/docs-facts.json` once and adds the blocking `docs-facts-check` job to the managed block of `.gitlab-ci.yml`. The job runs on every pipeline but the on-demand pipeline of UI-WEB-142, where its `rules:` are the exclusion rule and `- when: on_success`.
 Deselecting it removes all of that except the seeded config. A project that does not select it receives no file, hook, CI job or config from this layer.
 
 ### VEN-SEAM-8 — The report-publishing host is an instance prerequisite, not a layer

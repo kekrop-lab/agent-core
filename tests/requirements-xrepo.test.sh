@@ -589,7 +589,10 @@ CASES=$((CASES + 1)); [ -f "$TEMPLATE" ] || fail "REQ-XR-19" "CI template not fo
 OUT="$(cat "$TEMPLATE")"; RC=0
 assert_contains "REQ-XR-19: the job name" "requirements-change-gate:"
 assert_contains "REQ-XR-19: created only for the variable and a merge-request pipeline" "- if: '\$REQUIREMENTS_CHANGE_GATE == \"true\" && \$CI_PIPELINE_SOURCE == \"merge_request_event\"'"
-assert_eq "REQ-XR-19: exactly one rule" "1" "$(grep -c '^    - if:' "$TEMPLATE")"
+assert_eq "REQ-XR-19: exactly two rules: the exclusion rule of UI-WEB-142 first, then the gated one" "2" "$(grep -c '^    - if:' "$TEMPLATE")"
+assert_eq "REQ-XR-19 UI-WEB-142: the first rule is the exclusion rule, exactly, with when: never" "    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'
+      when: never" "$(grep -A1 -m1 '^    - if:' "$TEMPLATE")"
+assert_eq "REQ-XR-19: the second rule is the gated one" "    - if: '\$REQUIREMENTS_CHANGE_GATE == \"true\" && \$CI_PIPELINE_SOURCE == \"merge_request_event\"'" "$(grep '^    - if:' "$TEMPLATE" | sed -n 2p)"
 assert_not_contains "REQ-XR-19: no fallback rule that always creates it" "when: always"
 assert_contains "REQ-XR-19: the job runs the gate command" "docs-facts.cjs requirements-gate"
 assert_not_contains "REQ-XR-23: the job uses no token" "CI_JOB_TOKEN"

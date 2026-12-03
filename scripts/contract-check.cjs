@@ -5307,7 +5307,10 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       // other list-shaped point in this file discovers its own evidence:
       // never a hardcoded pipeline/job id.
       name: 'rest-pipeline-jobs',
-      standsFor: 'tests/mcp-gitlab-pipeline-jobs.test.sh (its own `GET .../pipelines/:pipeline_id/jobs` stub).',
+      standsFor:
+        'tests/mcp-gitlab-pipeline-jobs.test.sh (its own `GET .../pipelines/:pipeline_id/jobs` stub). ALSO the jobs read of ' +
+        'ui-screenshots-run.cjs (name, id, status, duration, and queued_duration, a number or null that is NOT live-checked here, disclosed: a ' +
+        'job that reports none gives queuedSeconds null, never a refusal).',
       run: async (host, token, project) => {
         const pipelines = await restGet(host, token, `/projects/${encodeURIComponent(project)}/pipelines?per_page=1`);
         if (!Array.isArray(pipelines) || pipelines.length === 0) {
@@ -5450,7 +5453,7 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
         'tests/mcp-gitlab-identity.test.sh and tests/mcp-gitlab-misc.test.sh (repository/branches GET stubs). List ' +
         'and single-branch-by-name are live-verified IDENTICAL in shape (project 3, branch "master") — this ' +
         'contract point checks the list response, which therefore genuinely stands for branch-get.cjs\'s own ' +
-        'single-GET read too.',
+        'single-GET read too, and for ui-screenshots-run.cjs\'s own single-branch read of `commit.id`.',
       run: async (host, token, project) => {
         const branches = await restGet(host, token, `/projects/${encodeURIComponent(project)}/repository/branches?per_page=1`);
         if (!Array.isArray(branches) || branches.length === 0) {

@@ -77,7 +77,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
 
 // ---- UI-WA-3, UI-WA-5: the fragment ------------------------------------------------------------------------------
 {
-  const doc = yaml.parse(read('ci/ui-web-a11y.yml'));
+  const doc = yaml.parseFragment(read('ci/ui-web-a11y.yml'));
   eq('UI-WA-3 the fragment defines the two jobs and the defaults', '.ui-web-a11y-defaults ui-web-a11y ui-web-a11y-release', Object.keys(doc).sort().join(' '));
   const mr = doc['ui-web-a11y'];
   const rel = doc['ui-web-a11y-release'];

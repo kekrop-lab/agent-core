@@ -526,8 +526,27 @@ const PAGE_SCRIPT = `(function () {
   function all(root, selector) { return Array.prototype.slice.call(root.querySelectorAll(selector)); }
   var nav = document.querySelector('nav');
   if (nav) {
-    try { var kept = window.sessionStorage.getItem(KEY); if (kept !== null) nav.scrollTop = Number(kept); } catch (e) { /* no storage: the tree starts at the top */ }
-    nav.addEventListener('scroll', function () { try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ } });
+    // The restore runs again on load: at the end of the body the layout may not be final (a late stylesheet), the tree cannot scroll
+    // that far yet and the browser clamps the offset. A scroll caused by the restore itself is never stored (the clamped value
+    // would replace the kept one), and the second restore is skipped once the user has scrolled the tree on this page.
+    var restoring = false;
+    var touched = false;
+    function restore() {
+      try {
+        var kept = window.sessionStorage.getItem(KEY);
+        if (kept === null) return;
+        restoring = true;
+        nav.scrollTop = Number(kept);
+        window.requestAnimationFrame(function () { restoring = false; });
+      } catch (e) { restoring = false; /* no storage: the tree starts at the top */ }
+    }
+    restore();
+    window.addEventListener('load', function () { if (!touched) restore(); });
+    nav.addEventListener('scroll', function () {
+      if (restoring) return;
+      touched = true;
+      try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ }
+    });
   }
   var buttons = all(document, '[data-state-button]');
   var panels = all(document, '[data-state-panel]');

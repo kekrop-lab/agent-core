@@ -17,6 +17,8 @@ const REPO = path.resolve(__dirname, '..', '..');
 const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
 const { BrowserError } = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 const renderer = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'));
+const embed = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs'));
+const fx = require('./ui-web-fixture.cjs');
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -62,6 +64,21 @@ function box() { var d = document.createElement('div'); d.className = 'box'; d.s
 if (id === 'btn--now') { params(); box(); body.className = 'sb-show-main'; }
 else if (id === 'btn--late') { params(); body.className = 'sb-show-main'; setTimeout(box, 1500); }
 else if (id === 'btn--late-image') { params(); body.className = 'sb-show-main'; setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.display = 'inline-block'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/slow.png'; d.appendChild(i); body.appendChild(d); }, 1500); }
+else if (id === 'btn--form') {
+  // A story whose controls hold live state that no attribute shows (UI-WEB-158): properties only, as a user typing would leave them.
+  params();
+  var f = document.createElement('div'); f.setAttribute('data-ds', 'DS-BTN@1'); f.className = 'f';
+  var t = document.createElement('input'); t.type = 'text'; t.value = 'typed'; f.appendChild(t);
+  var e = document.createElement('input'); e.type = 'text'; f.appendChild(e);
+  var c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; f.appendChild(c);
+  var u = document.createElement('input'); u.type = 'checkbox'; u.setAttribute('checked', ''); u.checked = false; f.appendChild(u);
+  var a = document.createElement('textarea'); a.value = 'hello'; f.appendChild(a);
+  var s = document.createElement('select');
+  var o1 = document.createElement('option'); o1.value = 'a'; o1.textContent = 'A'; s.appendChild(o1);
+  var o2 = document.createElement('option'); o2.value = 'b'; o2.textContent = 'B'; s.appendChild(o2); o2.selected = true;
+  f.appendChild(s);
+  body.appendChild(f); body.className = 'sb-show-main';
+}
 else if (id === 'btn--never') { params(); body.className = 'sb-show-main'; }
 else if (id === 'scr--home') { body.setAttribute('data-ui-web-screen', 'src/app/home'); body.setAttribute('data-ui-web-state', 'empty'); body.className = 'sb-show-main'; }
 else if (id === 'scr--both') { params(); body.setAttribute('data-ui-web-screen', 'src/app/home'); body.className = 'sb-show-main'; }
@@ -79,6 +96,18 @@ if (body.className === 'sb-show-main' && id !== 'race--late-params') document.ge
   try {
     const now = await r.story('btn--now');
     eq('UI-WEB-27 a story whose root is there at once is captured', 'DS-BTN default 40x20', `${now.ds} ${now.state} ${now.png === null ? null : dims(now.png)}`);
+
+    // UI-WEB-150, UI-WEB-158: storyMarkup is what the refresh of the embedded copies reads: the parameters and the serialized root.
+    const sm = await r.storyMarkup('btn--now');
+    eq('UI-WEB-150 storyMarkup of a story is its parameters and the markup of its root element', 'DS-BTN default <div class="box" data-ds="DS-BTN@1"></div>', `${sm.ds} ${sm.state} ${sm.markup}`);
+    const form = await r.storyMarkup('btn--form');
+    eq('UI-WEB-158 the live state of the form controls is written as attributes: value, checked, textarea text, selected; an empty input and an unchecked box get none',
+      '<div data-ds="DS-BTN@1" class="f"><input type="text" value="typed"><input type="text"><input type="checkbox" checked=""><input type="checkbox"><textarea>hello</textarea><select><option value="a">A</option><option value="b" selected="">B</option></select></div>', form.markup);
+    const plainMarkup = await r.storyMarkup('plain--story');
+    eq('UI-WEB-150 storyMarkup of a story with no parameter is three nulls', 'null null null', `${plainMarkup.ds} ${plainMarkup.state} ${plainMarkup.markup}`);
+    let brokenMarkup = null;
+    try { await r.storyMarkup('btn--broken'); } catch (e) { brokenMarkup = e; }
+    check('UI-WEB-154 storyMarkup of a story that failed to render is a BrowserError naming it', brokenMarkup instanceof BrowserError && brokenMarkup.message.includes('btn--broken'), brokenMarkup && brokenMarkup.message);
 
     const late = await r.story('btn--late');
     eq('UI-WEB-27 UI-WEB-65 a root that appears 1.5 s after sb-show-main is waited for and captured, not NO-ROOT', 'DS-BTN default 40x20', `${late.ds} ${late.state} ${late.png === null ? null : dims(late.png)}`);
@@ -123,6 +152,24 @@ if (body.className === 'sb-show-main' && id !== 'race--late-params') document.ge
     const lookupStart = Date.now();
     for (let n = 0; n < 5; n++) for (const id of timed) await r.storyParams(id);
     process.stdout.write(`TIMING storyParams: ${((Date.now() - lookupStart) / (5 * timed.length)).toFixed(1)} ms per story (${5 * timed.length} lookups)\n`);
+
+    // UI-WEB-161, UI-WEB-166: the check run end to end with the real renderer on the synthetic Storybook: a marked copy that equals the markup of
+    // its story is clean, a drifted one is EMBED-DRIFT, and the seconds of the step are printed for the CI log (the figure UI-WEB-166 records).
+    const project = fx.project();
+    fx.copyDir(sb, path.join(project, 'storybook-static'));
+    put(project, 'storybook-static/index.json', { v: 5, entries: { 'btn--now': { type: 'story', id: 'btn--now', name: 'now', title: 'btn', importPath: './src/btn/btn.stories.tsx' } } });
+    const SAMPLE = 'src/ui/base/controls/card/design/samples/default.html';
+    const sample = (inner) => `<!doctype html><div data-ds="DS-CARD@1">${inner}</div>\n`;
+    const runCheck = async () => embed.run(embed.parseArgs(['check', '--root', project, '--storybook', 'storybook-static']));
+    put(project, SAMPLE, sample('<div class="box" data-ds="DS-BTN@1" data-ds-state="default"></div>'));
+    const checkStart = Date.now();
+    const clean = await runCheck();
+    const checkMs = Date.now() - checkStart;
+    eq('UI-WEB-161 a marked copy that equals the story markup the real browser serialized is clean', '0 ui-web-embed: OK (1 checked, 0 unmarked)', `${clean.code} ${clean.lines.join('|')}`);
+    process.stdout.write(`TIMING embed-check: ${(checkMs / 1000).toFixed(2)} s (one copy of one story, the browser start included)\n`);
+    put(project, SAMPLE, sample('<div class="box old" data-ds="DS-BTN@1" data-ds-state="default"></div>'));
+    const drifted = await runCheck();
+    eq('UI-WEB-161 a copy that differs from the real story markup is one EMBED-DRIFT', `1 EMBED-DRIFT ${SAMPLE}:1 DS-BTN default`, `${drifted.code} ${drifted.lines.join('|')}`);
   } finally {
     await r.close();
     slow.closeAllConnections();

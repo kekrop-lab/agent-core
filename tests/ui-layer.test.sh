@@ -71,7 +71,11 @@ has_line "  interruptible: true" || fail "UI-LNK-15 interruptible" "missing"
 has_line '  image: $AGENT_CORE_BASE_IMAGE' || fail "UI-LNK-15 image" "not the base image variable"
 assert_eq "UI-LNK-15 no package is installed at runtime" "0" "$(grep -c 'apk add' <<<"$BODY" || true)"
 has_line "    - node .claude/stack/ui/tooling/ui-linkage.cjs check" || fail "UI-LNK-15 command" "missing"
-assert_eq "UI-LNK-15 no rules: filter, no allow_failure (blocking on every pipeline)" "0" "$(printf '%s\n' "$BODY" | grep -cE '^[[:space:]]+(rules|allow_failure|only|except):' || true)"
+assert_eq "UI-LNK-15 no allow_failure, only or except: blocking on every pipeline but the on-demand one" "0" "$(printf '%s\n' "$BODY" | grep -cE '^[[:space:]]+(allow_failure|only|except):' || true)"
+assert_eq "UI-LNK-15 UI-WEB-142 the rules of the job are the exclusion rule, then when: on_success, exactly" "  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'
+      when: never
+    - when: on_success" "$(printf '%s\n' "$BODY" | awk '/^ui-linkage-check:/ { on = 1; next } on && /^[^[:space:]#]/ { on = 0 } on && /^  rules:/ { r = 1; print; next } on && r && /^    / { print; next } { r = 0 }')"
 
 # ---- B: a consumer without the layer ----------------------------------------------------
 new_target() {
@@ -101,7 +105,10 @@ done
 assert_eq "UI-LNK-15 the job is in .gitlab-ci.yml" "1" "$(job_count "$T")"
 BLOCK="$(awk 'index($0, "agent-core managed block") { c++ } c == 1 { print } index($0, "agent-core managed block") && c == 2 { exit }' "$T/.gitlab-ci.yml")"
 case "$BLOCK" in *"ui-linkage-check:"*) ;; *) fail "UI-LNK-15 the job sits inside the managed block" "$BLOCK" ;; esac
-assert_eq "UI-LNK-15 the job has no rules: filter" "0" "$(awk '/^ui-linkage-check:/ { on = 1; next } on && /^[^[:space:]#]/ { on = 0 } on && /^[[:space:]]+rules:/ { n++ } END { print n + 0 }' "$T/.gitlab-ci.yml")"
+assert_eq "UI-LNK-15 UI-WEB-142 in the consumer's .gitlab-ci.yml the rules of the job are the exclusion rule, then when: on_success, exactly" "  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'
+      when: never
+    - when: on_success" "$(awk '/^ui-linkage-check:/ { on = 1; next } on && /^[^[:space:]#]/ { on = 0 } on && /^  rules:/ { r = 1; print; next } on && r && /^    / { print; next } { r = 0 }' "$T/.gitlab-ci.yml")"
 
 # The job's own command, run from the consumer root as the job runs it.
 JOB_OUT="$(cd "$T" && node .claude/stack/ui/tooling/ui-linkage.cjs check 2>&1)" && JOB_RC=0 || JOB_RC=$?

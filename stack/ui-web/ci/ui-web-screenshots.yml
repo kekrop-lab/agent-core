@@ -6,7 +6,9 @@
 #      pnpm-lock.yaml or yarn.lock; two or none is exit 2) or with the whole command of UI_WEB_INSTALL when
 #      set, and nothing else (the Playwright version of the table in .claude/stack/ui-web/README.md
 #      is in the job image; Storybook is the consumer's own dependency, and a tree without it is exit 2 before the
-#      build, UI-WEB-44), builds Storybook with the command the job script resolves, and runs `compare`. The fragment sets
+#      build, UI-WEB-44), builds Storybook with the command the job script resolves, runs `ui-web-embed.cjs check` (the embedded copies in the samples against the stories of their elements, UI-WEB-165: with the
+#      element list of the run on a merge request, on every copy on a push, with `--release` in the release job; no job and no render step of
+#      its own) and then `compare`, which runs whatever the check found. The fragment sets
 #      no default for UI_WEB_STORYBOOK_BUILD (UI-WEB-33): the consumer's non-empty value, else the Angular
 #      command when .claude/stack/angular/ exists, else `npx storybook build -o storybook-static`.
 # On a push to the default branch ui-web-screenshots also publishes the Storybook it built (storybook-static/, UI-WEB-128), in the same
@@ -125,6 +127,8 @@ ui-web-screenshots:
   needs: [ui-web-image-build]
   interruptible: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
@@ -167,6 +171,8 @@ ui-web-screenshots-release:
   stage: verify
   needs: [ui-web-image-build]
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
   script:

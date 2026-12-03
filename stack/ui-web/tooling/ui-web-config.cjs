@@ -11,6 +11,8 @@
 //   channelTolerance  integer 0..255, the most a channel may differ in a screenshot comparison   default 8
 //   pixelTolerance    number 0..1, the largest share of pixels that may differ                  default 0.001
 //              (both 0 is the exact comparison, UI-WEB-28)
+//   embedCleanup      repo-root-relative path of the CommonJS module whose `cleanEmbeddedMarkup` cleans an embedded copy   default null
+//              in the refresh of the samples (UI-WEB-156); a framework layer ships it (UI-ANG-79), stack/ui-web names none
 // No key says where the baselines lie: they are `design/baselines/<state>.png` in the folder of each entity (UI-SCB-1), and the
 // key `baselines` of the old layout is refused with a message that names the migration section (UI-WEB-122).
 // Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
@@ -29,6 +31,8 @@ const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 
 const CONFIG_REL = '.claude/ui-web.json';
 const PATH_KEYS = ['style', 'tokens'];
+// A path as well, but with no default: the key is absent unless the project sets it (UI-WEB-156).
+const OPTIONAL_PATH_KEYS = ['embedCleanup'];
 // The key of the old layout (UI-WEB-122): the baselines lie in the entities now (UI-SCB-1), so no key says where.
 const OLD_LAYOUT_KEYS = ['baselines'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
@@ -46,7 +50,7 @@ function parseViewport(value, what) {
 const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root);
 
 function loadConfig(root) {
-  const cfg = { style: 'design/style', tokens: 'design/tokens', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
+  const cfg = { style: 'design/style', tokens: 'design/tokens', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001, embedCleanup: null };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
@@ -59,7 +63,7 @@ function loadConfig(root) {
     throw new ConfigError(`config: ${CONFIG_REL} must be a JSON object`);
   }
   for (const key of Object.keys(raw)) {
-    if (PATH_KEYS.includes(key)) {
+    if (PATH_KEYS.includes(key) || OPTIONAL_PATH_KEYS.includes(key)) {
       const r = normalizeRel(raw[key]);
       if (r.error) throw new ConfigError(`config: key "${key}" ${r.error}, got ${JSON.stringify(raw[key])}`);
       cfg[key] = r.path;
@@ -74,7 +78,7 @@ function loadConfig(root) {
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {
-      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS].join(', ')})`);
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...OPTIONAL_PATH_KEYS].join(', ')})`);
     }
   }
   return cfg;

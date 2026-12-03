@@ -7,6 +7,8 @@ pipelines). Adjust the release-branch rule to the project's own release-branch n
 
 What the block gives, in one line each:
 
+* a pipeline created through the API for one on-demand job (the variable `ONDEMAND_JOB` is set on the `api` source, see the UI layers) runs
+  even on a task branch, because the first rule lets it through; a project that selects no UI layer needs no such rule;
 * a merge-request pipeline and a release tag pipeline run, because the merge gate and the release read them;
 * a push to a task branch never starts a pipeline, so neither the pipeline on branch creation (a sha equal to the
   default branch) nor the push pipeline beside the merge-request pipeline on one sha exists, whatever the order of
@@ -23,6 +25,8 @@ The order is the contract: the release-branch rule stands before the open-merge-
 ```yaml
 workflow:
   rules:
+    # API pipeline created for one on-demand job: runs on any branch, ahead of the task-branch rule below.
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
     # Merge-request pipeline: the one pipeline the merge gate reads.
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     # Release tag vX.Y.Z: the release reads this pipeline.

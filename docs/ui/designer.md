@@ -12,12 +12,12 @@ It never writes component logic; the Coder never writes styles.
 `stack/ui/layer.json` has a `roles` entry named `designer` with all of `skill`, `agent`, `patterns` and `hook`, each naming a file of the layer; the agent file carries the hook entry and nothing of the hook is wired in settings. A project that selects `stack/ui` gets the Designer's skill, agent definition and `project_patterns.md` template installed where a core role's are; a project that does not select it gets none of them.
 The template leaves the project specifics (target platforms, brand, locales, breakpoints) as placeholders for the consumer's own `project_patterns.md`; the layer fixes none of them.
 
-### UI-DSG-3 — The Designer's MCP tool set is the Tech-Writer's plus the reading of a CI job artifact
+### UI-DSG-3 — The Designer's MCP tool set is the Tech-Writer's plus the reading of a CI job artifact and the on-demand screenshot run
 - **kind:** req
-- **depends:** MCP-ID-8, MCP-LROLE-1, MCP-LROLE-2, MCP-LROLE-16, UI-DSG-2, UI-DSG-30
+- **depends:** MCP-ID-8, MCP-LROLE-1, MCP-LROLE-2, MCP-LROLE-16, MCP-PIPE-11, UI-DSG-2, UI-DSG-30
 
-The `tools` declaration of the entry is `{"like": "tech-writer"}`: the Designer holds every write tool the policy grants the Tech-Writer and the read tools of every role. It holds `job_artifact_get`, which every role's read tools include, so the entry needs no `add` for it.
-It holds no tool reserved to the Architect and no write tool the Tech-Writer lacks. The set follows the policy by reference: a tool the policy grants the Tech-Writer is granted to the Designer without editing the manifest.
+The `tools` declaration of the entry is `{"like": "tech-writer", "add": ["ui_screenshots_run"]}`: the Designer holds every write tool the policy grants the Tech-Writer, the read tools of every role and `ui_screenshots_run` (MCP-PIPE-11). It holds `job_artifact_get`, which every role's read tools include, so the entry needs no `add` for it.
+It holds no tool reserved to the Architect and no other write tool the Tech-Writer lacks. The set follows the policy by reference: a tool the policy grants the Tech-Writer is granted to the Designer without editing the manifest.
 The harness tool `Artifact` of UI-DSG-30 is not a tool of this set: it belongs to no GitLab MCP server, so the single `mcp__mcp-gitlab-designer` prefix of MCP-ID-8 and MCP-LROLE-16 stays the only MCP grant.
 
 ### UI-DSG-4 — The Designer stamps the banner `[Claude Log | Designer]` through the manifesto's Silent Mode rule

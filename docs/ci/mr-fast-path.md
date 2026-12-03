@@ -26,9 +26,9 @@ Where the paths a job reads depend on the consumer's layout (style sources, toke
 
 ### CI-FP-5 — The light guard jobs stay unconditional
 - **kind:** req
-- **depends:** CI-FP-1
+- **depends:** CI-FP-1, UI-WEB-142
 
-The jobs that read docs or requirement IDs and cost seconds (`docs-facts-check`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `requirements-change-gate` and the `docs-linked-*` jobs) carry no input filter: wherever their other rules put them, a merge request pipeline included, they run whatever files the merge request changes.
+The jobs that read docs or requirement IDs and cost seconds (`docs-facts-check`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `requirements-change-gate` and the `docs-linked-*` jobs) carry no input filter: wherever their other rules put them, a merge request pipeline included, they run whatever files the merge request changes, except in the on-demand pipeline of UI-WEB-142, which holds none of them.
 
 ### CI-FP-6 — A job left out of a merge request pipeline by its filter is not a failure of the merge gate
 - **kind:** req

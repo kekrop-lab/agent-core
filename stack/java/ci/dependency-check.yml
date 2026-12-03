@@ -68,6 +68,8 @@ java-dependency-check:
   # Reads and computes only; nothing is published, so a cancel mid-run is safe.
   interruptible: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     # Two of the three release-checkpoint cases of java-qodana (see ci/qodana.yml
     # for why those checkpoints), each ANDed with the opt-in. Never a task branch
     # or any merge request.

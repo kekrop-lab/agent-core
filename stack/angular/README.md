@@ -81,6 +81,10 @@ One table, the only place a version is stated; the install commands below repeat
 3. **The preview.** Copy `.claude/stack/angular/templates/storybook-preview.ts` to `.storybook/preview.ts`, and not the one of `stack/ui-web`: it keeps the story-parameter decorator and the pseudo-locale and has no CSS import.
 4. **The build command.** Set nothing. With `.claude/stack/angular/` vendored, the screenshot jobs run `sh .claude/stack/angular/tooling/angular-storybook-build.sh` unless you set `UI_WEB_STORYBOOK_BUILD` yourself. The script reads `angular.json`, finds the one project with a `build-storybook` target and runs `npx ng run <project>:build-storybook`. It exits 2 and names the cause when `angular.json` is absent or not valid JSON (comments included), when no project or more than one has the target, or when the target's `outputDir` is set to another value than `storybook-static` (absent counts as `storybook-static`).
 
+## Refreshing embedded copies in samples
+
+The refresh of the embedded copies of `stack/ui-web` (`ui-web-embed.cjs refresh`) takes the markup of each copy from a story, and an Angular story renders comments and the attributes `ng-reflect-*`, `_ngcontent-*`, `_nghost-*` and `ng-version` into it. Set `embedCleanup` in `.claude/ui-web.json` to `.claude/stack/angular/tooling/angular-embed-cleanup.cjs`: its function `cleanEmbeddedMarkup` removes exactly those, and nothing else. Without the key they land in the samples. The same module removes every attribute whose name starts with `data-story-` and unwraps every element carrying `data-story-wrapper`, so mark what a Storybook-only helper of yours adds that way. The refresh is a command of the Designer; the layer ships no job for it and `angular-structure` does not check the key.
+
 ## The boundaries linter
 
 `tooling/eslint.boundaries.mjs` is an ESLint flat config built on `eslint-plugin-boundaries` and `@eslint-community/eslint-plugin-eslint-comments`, and `tooling/angular-no-cycle.mjs` is the cycle rule it registers (the plugin has no cycle check). Both are vendored with the layer, so a change reaches you through the instructions sync and is never made by hand.

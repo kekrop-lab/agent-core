@@ -6,6 +6,7 @@
 //
 //   <script> select (--target <ref> | --full) [--root <dir>]
 //   <script> compare --elements <file> --out <dir> [--storybook <dir>] [--renderer <module>] [--release] [--root <dir>]
+//   <script> check-elements --elements <file> [--root <dir>]
 //
 // select   prints the element IDs of the run, one per line in byte order, or the single line
 //          `<name>: skipped (no affected element)` for an empty set. The affected components come from
@@ -180,6 +181,25 @@ function readElements(file) {
     ids.push(id);
   }
   return [...new Set(ids)].sort(cmp);
+}
+
+// check-elements (UI-WEB-138): the cheap half of compare's own refusal, with no browser and no Storybook, so a list with an unknown ID
+// is refused before anything expensive starts. It reads the linkage config and the palette passports (and the files they point at)
+// and nothing else: no tsconfig and no component scan, which its verdict does not use, so a tree holding only those files is enough
+// (the on-demand tool of MCP-PIPE-13 relies on that). A malformed passport is exit 1 as in compare; an ID the palette of --root lacks is
+// exit 2 naming every such ID.
+function cmdCheckElements(profile, o) {
+  const wanted = readElements(path.resolve(o.elements));
+  if (wanted.length === 0) throw new UsageError(`--elements ${JSON.stringify(o.elements)} holds no element ID`);
+  const read = linkage.readPalette(o.root);
+  if (read.malformed.length > 0) throw new FailError(linkage.malformedLines(read).join('\n'));
+  const palette = read.elements;
+  const unknown = wanted.filter((id) => !palette.has(id));
+  if (unknown.length > 0) {
+    throw new UsageError(`--elements: not an element of the palette: ${unknown.join(', ')}`);
+  }
+  process.stdout.write(`${profile.name}: check-elements OK (${wanted.length} element${wanted.length === 1 ? '' : 's'})\n`);
+  return 0;
 }
 
 function stripDot(p) {
@@ -402,14 +422,16 @@ function parseArgs(argv) {
     else if (o.command === null) o.command = a;
     else throw new UsageError(`unexpected argument ${JSON.stringify(a)}`);
   }
-  if (o.command !== 'select' && o.command !== 'compare') {
-    throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: select, compare)`);
+  if (o.command !== 'select' && o.command !== 'compare' && o.command !== 'check-elements') {
+    throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: select, compare, check-elements)`);
   }
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
   if (o.release && o.command !== 'compare') throw new UsageError('--release belongs to compare only');
   if (o.command === 'select') {
     if (o.full === (o.target !== null)) throw new UsageError('select needs exactly one of --target <ref> and --full');
     if (o.target !== null && (o.target === '' || o.target.startsWith('-'))) throw new UsageError(`invalid --target ${JSON.stringify(o.target)}`);
+  } else if (o.command === 'check-elements') {
+    if (o.elements === null) throw new UsageError('check-elements needs --elements <file> (one element ID per line)');
   } else {
     if (o.elements === null) throw new UsageError('compare needs --elements <file> (the output of select)');
     if (o.out === null) throw new UsageError('compare needs --out <dir>');
@@ -420,7 +442,9 @@ function parseArgs(argv) {
 async function main(profile) {
   try {
     const o = parseArgs(process.argv.slice(2));
-    process.exitCode = o.command === 'select' ? cmdSelect(profile, o) : await cmdCompare(profile, o);
+    if (o.command === 'select') process.exitCode = cmdSelect(profile, o);
+    else if (o.command === 'check-elements') process.exitCode = cmdCheckElements(profile, o);
+    else process.exitCode = await cmdCompare(profile, o);
   } catch (e) {
     if (e instanceof UsageError || e instanceof profile.ConfigError) {
       process.stderr.write(`${profile.name}: ${e.message}\n`);

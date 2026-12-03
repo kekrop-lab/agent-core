@@ -23,3 +23,7 @@ angular-structure:
   stage: verify
   needs: [agent-core-base-image-build]
   interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
+    - when: on_success

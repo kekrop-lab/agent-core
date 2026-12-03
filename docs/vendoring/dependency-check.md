@@ -6,9 +6,9 @@ The variable is set in the `.java-dependency-check-project` hook's `variables:` 
 
 ### VEN-DEPCHK-2 — `java-dependency-check` runs on exactly two release-checkpoint cases and never on a merge-request pipeline
 - **kind:** req
-- **depends:** VEN-DEPCHK-1
+- **depends:** VEN-DEPCHK-1, UI-WEB-142
 
-Besides the opt-in condition of VEN-DEPCHK-1, its `rules:` cases are exactly two: a push to a `chore/release-vX.Y.Z` branch and a push of a `vX.Y.Z` tag. It never runs on a task branch, on a merge-request pipeline, or on the release branch's own merge request, because GitLab CE does not expose a protected CI/CD variable such as the NVD API key to a merge-request pipeline.
+Besides the exclusion rule of UI-WEB-142, which stands first, and the opt-in condition of VEN-DEPCHK-1, its `rules:` cases are exactly two: a push to a `chore/release-vX.Y.Z` branch and a push of a `vX.Y.Z` tag. It never runs on a task branch, on a merge-request pipeline, or on the release branch's own merge request, because GitLab CE does not expose a protected CI/CD variable such as the NVD API key to a merge-request pipeline.
 
 ### VEN-DEPCHK-3 — `java-dependency-check` extends its defaults and then the project hook, and bootstrap seeds the hook
 - **kind:** req

@@ -101,6 +101,10 @@ async function main() {
       for (const n of [2, 3, 4]) {
         // A DOM click: the click of the driver would scroll the link into view first, which moves the tree itself.
         await Promise.all([page.waitForNavigation(), page.evaluate((i) => document.querySelectorAll('nav a[href]')[i].click(), n)]);
+        // The page puts the kept offset back from its own script; under CI load the read can come before that, so wait for the
+        // restore (bounded). A timeout is swallowed on purpose: the assertion below then reports the offset the tree really has,
+        // so a page that never restores still fails the case, exactly as before.
+        await page.waitForFunction((want) => document.querySelector('nav').scrollTop === want, 120, { timeout: 5000 }).catch(() => {});
         eq(`UI-BRD-32 ${where}: after opening the entry ${n + 1} of the tree it stands at the offset it had`, 120, await navOffset());
       }
       check(`UI-BRD-32 ${where}: the tree has entries to open`, links.length > 5);

@@ -1,8 +1,8 @@
 ### REQ-XR-19 — A CI job of the layer gates merge requests that change an approved requirement
 - **kind:** req
-- **depends:** REQ-XR-9, VEN-SEAM-9
+- **depends:** REQ-XR-9, VEN-SEAM-9, UI-WEB-142
 
-The CI template of the layer has the job `requirements-change-gate`. It is created only in a merge-request pipeline and only when the variable `REQUIREMENTS_CHANGE_GATE` equals `"true"`; with the variable unset or any other value a consumer gets no such job.
+The CI template of the layer has the job `requirements-change-gate`. Its `rules:` are the exclusion rule of UI-WEB-142 first and then one entry: it is created only in a merge-request pipeline and only when the variable `REQUIREMENTS_CHANGE_GATE` equals `"true"`; with the variable unset or any other value a consumer gets no such job.
 
 ### REQ-XR-20 — The docs facts check fails when `implementers` and the variable `REQUIREMENTS_CHANGE_GATE` disagree
 - **kind:** req

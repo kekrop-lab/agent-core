@@ -1,0 +1,118 @@
+// ui-web-markup.cjs — the markup scanner that edits HTML in place by offset, shared by ui-web-embed.cjs (the refresh of the
+// embedded copies in samples, facts UI-WEB-150 to UI-WEB-160) and the cleanup modules a framework layer ships for it (UI-WEB-156).
+// Not a command: it is required. Node core only.
+//
+// It is the tag reader of the class-ownership check (ui-web-class-ownership.cjs, one reader for every script of the layer
+// that reads a sample) turned into a list of tokens and of elements with offsets, so a caller can replace one element
+// or one attribute and leave every other byte of the text as it was. It builds no tree and rewrites nothing itself, and it
+// is no HTML parser: an end tag closes the nearest open element of its name, as the class-ownership scanner does, and
+// the implied end tags of HTML (an unclosed <p> or <li>) are not modelled, so such an element has `closed` false and the
+// caller decides.
+
+'use strict';
+
+const { ParseError, readTag, VOID, RAW_TEXT } = require('./ui-web-class-ownership.cjs');
+
+// The tokens of `text` in order: {type: 'comment' | 'decl' | 'end' | 'start', start, end}; an end token has `name`; a
+// start token has `name`, `attrs` (Map, the first of a repeated name wins), `spans` (every attribute as written, see
+// readTag), `selfClosing` (written `/>`) and `void` (a void element by name: HTML ignores `/>` on any other element, so it is not void here; `elements()` lets it end only in foreign content). The content of
+// script, style, textarea and title is text and yields no token. A construct that runs to the end of the text throws ParseError.
+function tokenize(text) {
+  const tokens = [];
+  let i = 0;
+  while (i < text.length) {
+    const lt = text.indexOf('<', i);
+    if (lt < 0) break;
+    if (text.startsWith('<!--', lt)) {
+      const close = text.indexOf('-->', lt + 4);
+      if (close < 0) throw new ParseError('a comment is not closed');
+      tokens.push({ type: 'comment', start: lt, end: close + 3 });
+      i = close + 3;
+      continue;
+    }
+    if (text[lt + 1] === '!' || text[lt + 1] === '?') {
+      const close = text.indexOf('>', lt);
+      if (close < 0) throw new ParseError('a declaration is not closed');
+      tokens.push({ type: 'decl', start: lt, end: close + 1 });
+      i = close + 1;
+      continue;
+    }
+    if (text[lt + 1] === '/') {
+      const close = text.indexOf('>', lt);
+      if (close < 0) throw new ParseError('an end tag is not closed');
+      tokens.push({ type: 'end', name: text.slice(lt + 2, close).trim().toLowerCase(), start: lt, end: close + 1 });
+      i = close + 1;
+      continue;
+    }
+    if (!/[A-Za-z]/.test(text[lt + 1] || '')) { i = lt + 1; continue; } // a bare "<" in text
+    const tag = readTag(text, lt);
+    const isVoid = VOID.has(tag.name);
+    tokens.push({ type: 'start', name: tag.name, start: lt, end: tag.end, attrs: tag.attrs, spans: tag.spans, selfClosing: tag.selfClosing, void: isVoid });
+    i = tag.end;
+    if (!isVoid && RAW_TEXT.has(tag.name)) {
+      // The content is text, not markup: skip to the end tag, whose absence is a parse error.
+      const m = new RegExp(`</${tag.name}[\\s>]`, 'i').exec(text.slice(i));
+      if (m === null) throw new ParseError(`<${tag.name}> is not closed`);
+      i += m.index;
+    }
+  }
+  return tokens;
+}
+
+// The elements of `text` in document order: the start token (`start` and `tagEnd` bound the start tag) plus {index, parent
+// (index or -1), end}. `end` is the offset after its end tag (after the start tag for a void one), `closeStart` the offset of its
+// end tag (equal to `end` for a void one); both are null and `closed` is false for an element no end tag closes.
+const FOREIGN = new Set(['svg', 'math']);
+
+function elements(text) {
+  const list = [];
+  const open = [];
+  for (const t of tokenize(text)) {
+    if (t.type === 'start') {
+      const el = { ...t, tagEnd: t.end, index: list.length, parent: open.length > 0 ? open[open.length - 1] : -1, end: null, closeStart: null, closed: false };
+      // `/>` closes an element in foreign content (svg, math) and on a void element only; on any other HTML element a browser
+      // ignores it and the element stays open.
+      const foreign = FOREIGN.has(t.name) || open.some((k) => FOREIGN.has(list[k].name));
+      const ends = t.void || (t.selfClosing && foreign);
+      if (ends) { el.end = t.end; el.closeStart = t.end; el.closed = true; el.void = true; }
+      list.push(el);
+      if (!ends) open.push(el.index);
+    } else if (t.type === 'end') {
+      // An end tag closes the nearest open element of its name; a stray one is ignored, as a browser does.
+      for (let k = open.length - 1; k >= 0; k--) {
+        if (list[open[k]].name === t.name) {
+          const el = list[open[k]];
+          el.end = t.end;
+          el.closeStart = t.start;
+          el.closed = true;
+          open.length = k;
+          break;
+        }
+      }
+    }
+  }
+  return list;
+}
+
+// The 1-based line of the offset `at` in `text`.
+function lineOf(text, at) {
+  let line = 1;
+  for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) line++;
+  return line;
+}
+
+// `text` with the edits applied; each edit is {start, end, insert} on offsets of the original, no two overlapping. Every
+// byte outside the edits stays.
+function applyEdits(text, edits) {
+  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+  let out = '';
+  let at = 0;
+  for (const e of sorted) {
+    if (e.start < at) throw new RangeError(`overlapping edits at offset ${e.start}`);
+    out += text.slice(at, e.start) + e.insert;
+    at = e.end;
+  }
+  return out + text.slice(at);
+}
+
+module.exports = { ParseError, tokenize, elements, lineOf, applyEdits };

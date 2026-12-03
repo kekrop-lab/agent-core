@@ -69,10 +69,10 @@ An entity with a problem is judged by no other rule: its template set or its pas
 
 ### UI-SCK-16 — The layer ships the blocking CI job `ui-structure-check`, run on every pipeline, with `--release` on the release checkpoint pipelines
 - **kind:** req
-- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26
+- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-WEB-142
 
 `.claude/stack/ui/ci/ui-structure.yml` defines the job `ui-structure-check` in the `verify` stage, on the base image of the other node-only layer jobs, running `node .claude/stack/ui/tooling/ui-structure.cjs check` from the repository root. It is blocking, needs only Node and is interruptible.
-Its `rules:` have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21 and UI-SCK-26, and a release checkpoint pipeline also runs UI-SCK-14.
+Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21 and UI-SCK-26, and a release checkpoint pipeline also runs UI-SCK-14.
 The job is one for both platforms: the adapter follows from the files of each entity (UI-SCK-1). The manifest of the layer declares no local check and declares the config file of UI-SCK-22.
 
 ### UI-SCK-17 — The structure checks read no stylesheet and no path rule, which stay with the platform layers

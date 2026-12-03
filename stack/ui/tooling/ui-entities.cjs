@@ -122,21 +122,36 @@ function subdirs(root, rel) {
   }
 }
 
+// The old-layout rules of UI-STR-17, one table for the walk below and for the list form after it.
+const OLD_LAYOUT_FIXED = ['design/palette', 'design/samples', 'design/style/screens'];
+const OLD_FEATURE_DIRS = ['pages', 'components'];
+const NEW_UI_DIRS = ['base', 'blocks'];
+
 // The directories of UI-STR-17, looked at as directories only, whatever they hold.
 function findOldLayout(root) {
   const found = [];
-  for (const rel of ['design/palette', 'design/samples', 'design/style/screens']) {
+  for (const rel of OLD_LAYOUT_FIXED) {
     if (isDirectory(path.join(root, ...rel.split('/')))) found.push(rel);
   }
   for (const feature of subdirs(root, 'src/features')) {
-    for (const old of ['pages', 'components']) {
+    for (const old of OLD_FEATURE_DIRS) {
       if (isDirectory(path.join(root, 'src', 'features', feature, old))) found.push(`src/features/${feature}/${old}`);
     }
   }
   for (const d of subdirs(root, 'src/ui')) {
-    if (d !== 'base' && d !== 'blocks') found.push(`src/ui/${d}`);
+    if (!NEW_UI_DIRS.includes(d)) found.push(`src/ui/${d}`);
   }
   return found.sort(cmp);
+}
+
+// The same rules over a FILE path of a repository listing (a tool that holds the paths of a commit, not a checkout): the old-layout
+// directory the file lies in, or null. Built from the table above, so the two forms cannot drift apart.
+function oldLayoutDirOfPath(p) {
+  const s = p.split('/');
+  for (const dir of OLD_LAYOUT_FIXED) if (p.startsWith(`${dir}/`)) return dir;
+  if (s.length >= 5 && s[0] === 'src' && s[1] === 'features' && OLD_FEATURE_DIRS.includes(s[3])) return s.slice(0, 4).join('/');
+  if (s.length >= 4 && s[0] === 'src' && s[1] === 'ui' && !NEW_UI_DIRS.includes(s[2])) return s.slice(0, 3).join('/');
+  return null;
 }
 
 function assertNoOldLayout(root) {
@@ -423,6 +438,20 @@ function findEntityFolders(root) {
   return found.sort(cmp);
 }
 
+// The discovery rule of findEntityFolders over the FILE paths of a repository listing: the passports it would find, sorted. An entity
+// folder holds `design/<its own name>.json`, lies below the root and not under node_modules or .git, and is not inside the `design`
+// folder of another entity. `isBlob(path)` says whether a listed path is a regular file (the walk asks isFile).
+function passportPathsOf(paths, isBlob) {
+  const entities = new Set();
+  for (const p of paths) {
+    const m = /^(.+)\/design\/([^/]+)\.json$/.exec(p);
+    if (!m || path.posix.basename(m[1]) !== m[2] || !isBlob(p)) continue;
+    if (m[1].split('/').some((seg) => seg === 'node_modules' || seg === '.git')) continue;
+    entities.add(m[1]);
+  }
+  return [...entities].filter((e) => ![...entities].some((o) => e.startsWith(`${o}/design/`))).sort(cmp).map((e) => `${e}/design/${path.posix.basename(e)}.json`);
+}
+
 // An own entry with the name of an inherited one replaces it in place, a new one is appended (UI-PAL-11).
 function mergeByName(acc, entries, mark) {
   for (const e of entries) {
@@ -640,7 +669,7 @@ function resolveDraft(palette, level, own) {
 }
 
 module.exports = {
-  discover, levelOfPath, findOldLayout, assertNoOldLayout, parsePassport, resolveDraft,
+  discover, levelOfPath, findOldLayout, oldLayoutDirOfPath, passportPathsOf, assertNoOldLayout, parsePassport, resolveDraft,
   UsageError, OldLayoutError, cmp, normalizeRel, isDirectory, isFile,
   ID_RE, NAME_RE, CANONICAL_VERSION_RE, LEVELS, MIGRATION,
 };

@@ -15,7 +15,7 @@ const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const STACKS = path.join(__dirname, '..', '..', 'stack');
-const fragment = (file) => yaml.parse(fs.readFileSync(path.join(STACKS, ...file.split('/')), 'utf8'));
+const fragment = (file) => yaml.parseFragment(fs.readFileSync(path.join(STACKS, ...file.split('/')), 'utf8'));
 
 // name -> {file: fragment path under stack/, hook: the consumer hook the job extends last, kind}
 //   kind 'mr+push'  had a merge-request-only rule, gains the unfiltered default-branch push rule (a11y, screenshots)

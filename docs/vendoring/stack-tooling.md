@@ -123,9 +123,9 @@ It is silent while a merge is in progress (`MERGE_HEAD` present), outside a git 
 
 ### VEN-STK-19 — `java-verify` and `java-agent-layers-check` run on a merge request pipeline only when the merge request changes one of their inputs
 - **kind:** req
-- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6
+- **depends:** CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, CI-FP-6, UI-WEB-142
 
-Each of the two jobs has its own `rules:` in its fragment, `stack/java/ci/java-verify.yml` and `stack/java/ci/agent-layers-sync.yml`: the input filter of CI-FP-1 on a merge-request-event pipeline, and none on any other pipeline (CI-FP-3), a default-branch push, a release branch and a tag included. The list of `java-verify` is its fragment, `.claude/stack/java/`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, every `settings*.xml` and the source files of the kinds java kt kts groovy scala xml properties (CI-FP-2); that of `java-agent-layers-check` is its fragment's machinery, every file under `.claude/stack/`, `.claude/instructions.yml`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, and every `settings*.xml`. Neither is a barrier job (CI-FP-6).
+Each of the two jobs has its own `rules:` in its fragment, `stack/java/ci/java-verify.yml` and `stack/java/ci/agent-layers-sync.yml`: the exclusion rule of UI-WEB-142 first, the input filter of CI-FP-1 on a merge-request-event pipeline, and none on any other pipeline (CI-FP-3), a default-branch push, a release branch and a tag included. The list of `java-verify` is its fragment, `.claude/stack/java/`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, every `settings*.xml` and the source files of the kinds java kt kts groovy scala xml properties (CI-FP-2); that of `java-agent-layers-check` is its fragment's machinery, every file under `.claude/stack/`, `.claude/instructions.yml`, `.gitlab-ci.yml`, every `pom.xml`, the Maven wrapper and `.mvn/`, and every `settings*.xml`. Neither is a barrier job (CI-FP-6).
 
 ### VEN-STK-20 — The only override of the merge request filter of the two Java jobs is the variable `JAVA_VERIFY_SOURCE_INPUT`
 - **kind:** req

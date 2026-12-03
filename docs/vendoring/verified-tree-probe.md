@@ -1,7 +1,8 @@
 ### VEN-VTP-1 — A tag pipeline and a release merge-request pipeline each carry exactly one verified-tree probe job
 - **kind:** req
+- **depends:** UI-WEB-142
 
-On a `vX.Y.Z` tag pipeline the vendored CI fragment defines one probe job, in an early stage and on a small image. It asks the GitLab API whether the tagged tree was already verified green by the release merge request's pipeline. On a merge-request pipeline whose source branch is `chore/release-vX.Y.Z` the same job asks instead about the branch's push pipeline of the same commit. It exists on no other pipeline.
+On a `vX.Y.Z` tag pipeline the vendored CI fragment defines one probe job, in an early stage and on a small image. It asks the GitLab API whether the tagged tree was already verified green by the release merge request's pipeline. On a merge-request pipeline whose source branch is `chore/release-vX.Y.Z` the same job asks instead about the branch's push pipeline of the same commit. Its `rules:` are the exclusion rule of UI-WEB-142 first and then exactly two, the tag rule and the release merge-request rule, so it exists on no other pipeline.
 
 ### VEN-VTP-2 — The probe declares the tree verified only when every one of five conditions holds on a tag pipeline
 - **kind:** req
@@ -37,9 +38,9 @@ On a `merge_request_event` pipeline whose source branch is `chore/release-vX.Y.Z
 
 ### VEN-VTP-7 — `java-qodana` uses the verified-tree probe on the tag and release merge-request cases
 - **kind:** req
-- **depends:** VEN-VTP-5, VEN-VTP-6
+- **depends:** VEN-VTP-5, VEN-VTP-6, UI-WEB-142
 
-In `stack/java/ci/qodana.yml` the tag-pipeline and release merge-request cases of `java-qodana` follow VEN-VTP-5, with no `needs:` on the probe: the verdict file reaches later-stage jobs through default artifact dependencies. Its release-branch push case is unchanged. The tag case still defines the job for the publish and deploy `needs:`; the third case stays non-redundant exactly when the trees differ.
+In `stack/java/ci/qodana.yml` the tag-pipeline and release merge-request cases of `java-qodana` follow VEN-VTP-5, with no `needs:` on the probe: the verdict file reaches later-stage jobs through default artifact dependencies. Its `rules:` are the exclusion rule of UI-WEB-142 first and then its three cases, and its release-branch push case is unchanged. The tag case still defines the job for the publish and deploy `needs:`; the third case stays non-redundant exactly when the trees differ.
 
 ### VEN-VTP-8 — A consumer may apply the verified-tree probe to its own heavy jobs
 - **kind:** req

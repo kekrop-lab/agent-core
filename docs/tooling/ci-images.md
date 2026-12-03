@@ -79,8 +79,9 @@ Each shipped image has one build job that extends `.container-image-build` (VEN-
 
 ### TOOL-IMG-13 — A build job builds its image only when `<name>:<tag>` is absent from the project registry
 - **kind:** req
-- **depends:** TOOL-IMG-8, VEN-CTR-4
+- **depends:** TOOL-IMG-8, VEN-CTR-4, UI-WEB-142, UI-WEB-149
 
+A build job carries no other rule, `only`, `except` or `when` than the exclusion rule of UI-WEB-142 followed by `- when: on_success`, which only keeps it out of a pipeline created for one on-demand job (UI-WEB-149); the rest of this fact holds for every other pipeline.
 The job first asks the project registry whether `<name>:<tag>` exists. Present, it exits 0 without building. Absent, it builds and pushes: on the first pipeline after a sync that raised the tag, and after the project's own cleanup policy removed the tag. This holds in every pipeline source a job on the image runs in: branch, merge request, default branch, tag and the manual `sync-instructions`. The build needs neither a privileged container nor a Docker socket (VEN-CTR-4).
 
 ### TOOL-IMG-14 — Every shipped job on an image waits for that image's build job in the same pipeline

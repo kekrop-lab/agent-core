@@ -415,7 +415,7 @@ for (const platform of ['angular', 'rn']) {
 // ---- UI-SCK-16: the CI job -------------------------------------------------------------------------------------------------------------------------
 {
   const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'ci', 'ui-structure.yml'), 'utf8');
-  const doc = yaml.parse(text);
+  const doc = yaml.parseFragment(text);
   eq('UI-SCK-16 the fragment defines exactly the job ui-structure-check', 'ui-structure-check', Object.keys(doc).join(' '));
   const job = doc['ui-structure-check'];
   eq('UI-SCK-16 the job is in the verify stage', 'verify', job.stage);

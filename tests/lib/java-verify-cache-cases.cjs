@@ -16,7 +16,7 @@ const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const CI = path.join(__dirname, '..', '..', 'stack', 'java', 'ci');
-const load = (file) => yaml.parse(fs.readFileSync(path.join(CI, file), 'utf8'));
+const load = (file) => yaml.parseFragment(fs.readFileSync(path.join(CI, file), 'utf8'));
 // Both fragments are included together in a consumer, so the defaults job of java-verify.yml is visible to both jobs.
 const loadAll = (file) => Object.assign({}, load('java-verify.yml'), load(file));
 const CACHE_KEYS = ['key', 'paths', 'untracked', 'when', 'policy', 'unprotect', 'fallback_keys'];

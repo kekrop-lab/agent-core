@@ -138,7 +138,11 @@ assert_eq "VEN-DEPCHK-1 job java-dependency-check is spliced" "1" "$(printf '%s\
 assert_eq "VEN-DEPCHK-1 the vendored script lands in the consumer" "yes" "$([ -f "$T1/.claude/stack/java/tooling/dependency-check.sh" ] && echo yes || echo no)"
 
 JOB1="$(job_body "$CI1" java-dependency-check)"
-IFS1="$(rules_ifs "$JOB1")"
+IFS1_ALL="$(rules_ifs "$JOB1")"
+# The exclusion rule of the on-demand API pipeline stands first (UI-WEB-142), exactly; the cases of VEN-DEPCHK-1 and VEN-DEPCHK-2 are the rules after it.
+EXCLUDE_IF="    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
+assert_eq "VEN-DEPCHK-2 UI-WEB-142 the first rule of the job is the exclusion rule, exactly" "$EXCLUDE_IF" "$(printf '%s\n' "$IFS1_ALL" | sed -n 1p)"
+IFS1="$(printf '%s\n' "$IFS1_ALL" | sed 1d)"
 CASE_COUNT="$(printf '%s\n' "$IFS1" | grep -c '^    - if:' || true)"
 assert_eq "VEN-DEPCHK-2 exactly two rules: cases" "2" "$CASE_COUNT"
 assert_lacks "VEN-DEPCHK-2 no merge_request_event case" "$IFS1" "merge_request_event"
@@ -157,7 +161,9 @@ EOF
 # VEN-DEPCHK-2: with the opt-in removed, the two cases are java-qodana's release-branch push case and tag case, in
 # order. java-qodana keeps its three cases (the middle one is the merge request, which this job omits).
 QJOB="$(job_body "$QODANA" java-qodana)"
-QIFS="$(rules_ifs "$QJOB")"
+QIFS_ALL="$(rules_ifs "$QJOB")"
+assert_eq "VEN-DEPCHK-2 UI-WEB-142 the first rule of java-qodana is the exclusion rule, exactly" "$EXCLUDE_IF" "$(printf '%s\n' "$QIFS_ALL" | sed -n 1p)"
+QIFS="$(printf '%s\n' "$QIFS_ALL" | sed 1d)"
 assert_eq "VEN-DEPCHK-2 java-qodana still has three cases (comparison anchor)" "3" "$(printf '%s\n' "$QIFS" | grep -c '^    - if:' || true)"
 STRIPPED="$(printf '%s\n' "$IFS1" | sed "s/\$JAVA_DEPENDENCY_CHECK == \"true\" && //")"
 EXPECTED="$(printf '%s\n' "$QIFS" | grep -v 'merge_request_event')"

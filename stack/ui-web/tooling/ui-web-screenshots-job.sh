@@ -10,6 +10,9 @@
 #                                       without --release (UI-WEB-67)
 #   sh ui-web-screenshots-job.sh auto   mr on a merge request pipeline ($CI_PIPELINE_SOURCE is merge_request_event),
 #                                       push on any other
+#   sh ui-web-screenshots-job.sh ondemand only the elements named in UI_WEB_ONDEMAND_ELEMENTS (IDs separated by commas): check-elements,
+#                                          install, Storybook build, compare --elements; no select, no --release (UI-WEB-137, UI-WEB-138);
+#                                          prints `ui-web-screenshots-ondemand: phase <install|build|render> <N>s` after each step (UI-WEB-140)
 #   sh ui-web-screenshots-job.sh install   only the dependency install below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
 #   sh ui-web-screenshots-job.sh reuse     only the check that storybook-static/index.json, the build another job published, is here
@@ -22,12 +25,12 @@
 # with exit 0 before it installs, builds Storybook or starts a browser. Otherwise: install the consumer's
 # dependencies with the tool of its one lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock; two or none
 # is exit 2) or with the whole command of $UI_WEB_INSTALL when set, build Storybook with the command resolved below
-# (UI-WEB-33), run compare. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
+# (UI-WEB-33), run the check of the embedded sample copies (ui-web-embed.cjs check, UI-WEB-165) and then compare. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
 # consumer's own dependency, and a tree without it is exit 2 before the build. Nothing but the consumer's lockfile
 # install runs.
 # Everything lands in ui-web-screenshots/ (the job's artifact): the element list, the proposed baselines
 # (<ID>/<state>.png), the story images and the difference images.
-# Exit: the exit status of select or compare (0 clean, 1 findings, 2 bad config or usage).
+# Exit: the exit status of select, of the check (2 ends the job before compare) or of compare (0 clean, 1 findings, 2 bad config or usage).
 #
 # The install step is shared with the accessibility jobs (ui-web-a11y-job.sh runs the `install` mode, UI-WA-5):
 # UI_WEB_JOB_LABEL is the prefix of its refusals. It is not a setting for a consumer.
@@ -150,6 +153,45 @@ case "$mode" in
     fi
     exit 0
     ;;
+  ondemand)
+    # The on-demand run of one Designer iteration (UI-WEB-137): no select, no --release, no --renderer. Its stories are judged as in any
+    # run without --release. The element list is checked BEFORE the install, so a refused list builds no Storybook and starts no browser.
+    preflight
+    list="${UI_WEB_ONDEMAND_ELEMENTS:-}"
+    if [ -z "$list" ]; then
+      echo "ui-web-screenshots-ondemand: UI_WEB_ONDEMAND_ELEMENTS is unset or empty; name the element IDs, separated by commas" >&2
+      exit 2
+    fi
+    # Like every mode but the default-branch push, the job publishes no Storybook build (UI-WEB-128, UI-WEB-139).
+    trap 'rm -rf storybook-static' EXIT
+    mkdir -p "$OUT"
+    # Blank entries (a trailing comma) are dropped; an entry that is no element ID is refused by check-elements, naming it.
+    printf '%s\n' "$list" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | LC_ALL=C sort -u > "$OUT/elements.txt" || true
+    if [ ! -s "$OUT/elements.txt" ]; then
+      echo "ui-web-screenshots-ondemand: UI_WEB_ONDEMAND_ELEMENTS holds no element ID" >&2
+      exit 2
+    fi
+    node "$TOOL" check-elements --elements "$OUT/elements.txt"
+    # The seconds of one step, printed once the step is over whatever its outcome; nothing here changes a finding, a file or an exit code.
+    phase() {
+      step="$1"
+      shift
+      started="$(date +%s)"
+      step_status=0
+      "$@" || step_status=$?
+      echo "ui-web-screenshots-ondemand: phase $step $(( $(date +%s) - started ))s"
+      return "$step_status"
+    }
+    install_and_check() {
+      install_dependencies
+      require_storybook
+    }
+    phase install install_and_check
+    phase build eval "$BUILD"
+    run_status=0
+    phase render node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" || run_status=$?
+    exit "$run_status"
+    ;;
   mr)
     preflight
     branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
@@ -166,12 +208,15 @@ case "$mode" in
     git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
     select_args="--target origin/$branch"
     compare_args=""
+    # The copies of the elements of the run only (UI-WEB-165, UI-WEB-163).
+    embed_args="--elements $OUT/elements.txt"
     ;;
   full)
     preflight
     select_args="--full"
     # The release run is strict about a DEBT-MISMATCH (UI-WEB-34): the flag is the only way compare learns it.
     compare_args="--release"
+    embed_args="--release"
     ;;
   push)
     # The default-branch push (UI-WEB-67): the whole palette like the release run, but not strict about a debt line,
@@ -179,9 +224,10 @@ case "$mode" in
     preflight
     select_args="--full"
     compare_args=""
+    embed_args=""
     ;;
   *)
-    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|install|preflight|build|reuse" >&2
+    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|ondemand|install|preflight|build|reuse" >&2
     exit 2
     ;;
 esac
@@ -207,5 +253,21 @@ fi
 install_dependencies
 require_storybook
 eval "$BUILD"
+# The embedded copies in the samples against the stories of their elements (UI-WEB-165, UI-WEB-166): in this job, on the build it just
+# made, before compare and ended before it starts. Exit 2 ends the job; otherwise compare runs whatever the check found, so one run reports
+# both, and the job fails when either step does.
+embed_rc=0
+embed_start=$(date +%s)
+# shellcheck disable=SC2086  # embed_args is empty or whole words without blanks
+node .claude/stack/ui-web/tooling/ui-web-embed.cjs check --storybook storybook-static $embed_args || embed_rc=$?
+echo "$LABEL: phase embed-check $(($(date +%s) - embed_start))s"
+if [ "$embed_rc" -eq 2 ]; then
+  exit 2
+fi
+compare_rc=0
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
-node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args
+node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args || compare_rc=$?
+if [ "$compare_rc" -ne 0 ]; then
+  exit "$compare_rc"
+fi
+exit "$embed_rc"

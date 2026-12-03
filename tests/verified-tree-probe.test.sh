@@ -483,7 +483,10 @@ QOD="$REPO_ROOT/stack/java/ci/qodana.yml"
 frag_rules="$(sed -n '/^java-verified-tree-probe:/,$p' "$FRAG")"
 # VEN-VTP-1 / VEN-VTP-6: one probe job, the tag rule only
 assert_eq "frag/one-job" "$(grep -c '^java-verified-tree-probe:' "$FRAG")" "1"
-assert_eq "frag/one-rule" "$(printf '%s\n' "$frag_rules" | grep -c '^    - if:')" "2"
+EXCLUDE_IF="    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
+# The rules of the probe job: the exclusion rule of the on-demand API pipeline first (UI-WEB-142), exactly, then exactly two: the tag rule and the release merge request rule
+assert_eq "frag/exclusion-first" "$(printf '%s\n' "$frag_rules" | grep '^    - if:' | sed -n 1p)" "$EXCLUDE_IF"
+assert_eq "frag/one-rule" "$(printf '%s\n' "$frag_rules" | grep -c '^    - if:')" "3"
 assert_contains "frag/tag-rule" "$frag_rules" '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'
 # the merge request rule names the release branch pattern, so a task-branch merge request never gets the job
 assert_contains "frag/mr-rule" "$frag_rules" '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
@@ -514,7 +517,8 @@ assert_eq "ci/test-groups-no-needs" "$(sed -n '/^tests-[a-z-]*:/,/^[a-z]/p' "$RE
 # the probe's default list names java-qodana (VEN-VTP-8: only named jobs are ever skipped)
 assert_contains "frag/list" "$(cat "$FRAG")" 'VERIFIED_TREE_JOBS: "java-qodana"'
 # the three qodana rules cases are unchanged (VEN-VTP-6/7): branch push, release MR, tag
-assert_eq "qodana/rules" "$(printf '%s\n' "$qod_job" | sed -n '/^  rules:/,/^  environment:/p' | grep -c "^    - if:")" "3"
+assert_eq "qodana/exclusion-first" "$(printf '%s\n' "$qod_job" | sed -n '/^  rules:/,/^  environment:/p' | grep "^    - if:" | sed -n 1p)" "$EXCLUDE_IF"
+assert_eq "qodana/rules" "$(printf '%s\n' "$qod_job" | sed -n '/^  rules:/,/^  environment:/p' | grep -c "^    - if:")" "4"
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "verified-tree-probe.test.sh: $FAIL_COUNT failure(s)$FAILURES" >&2

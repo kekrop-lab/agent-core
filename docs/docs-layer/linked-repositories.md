@@ -109,9 +109,9 @@ In a merge-request pipeline the job carries `allow_failure: true`, so a mismatch
 
 ### DFL-21 — The three linked-repositories CI jobs are created only when the variable `DOCS_LINKED_REPOSITORIES` equals `"true"`
 - **kind:** req
-- **depends:** DFL-6, DFL-18, DFL-19
+- **depends:** DFL-6, DFL-18, DFL-19, UI-WEB-142
 
-The fetch job (`docs-linked-fetch`), the merge-request comparison (`docs-linked-compare`) and the release comparison (`docs-linked-compare-release`) each carry the condition in their `rules`. With the variable unset or any other value, a consumer gets none of the three: no job, no container and no network access.
+The fetch job (`docs-linked-fetch`), the merge-request comparison (`docs-linked-compare`) and the release comparison (`docs-linked-compare-release`) each carry the condition in their `rules`, after the exclusion rule of UI-WEB-142 that every job has. With the variable unset or any other value, a consumer gets none of the three: no job, no container and no network access.
 
 ### DFL-22 — The docs facts check fails when the config and the variable `DOCS_LINKED_REPOSITORIES` disagree
 - **kind:** req

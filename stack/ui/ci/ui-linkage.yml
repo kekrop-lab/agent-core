@@ -17,5 +17,9 @@ ui-linkage-check:
   image: $AGENT_CORE_BASE_IMAGE
   variables:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
+    - when: on_success
   script:
     - node .claude/stack/ui/tooling/ui-linkage.cjs check

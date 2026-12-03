@@ -21,11 +21,11 @@ const fx = require('./ui-board-fixture.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(REPO, ...p), 'utf8');
-const WEB = yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'));
+const WEB = yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'));
 // the screenshot job as GitLab merges it, which the board of the web layer shares its image, cache and input variables with
-const shotsDefaults = ev.resolveJob(yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml')), 'ui-web-screenshots', {});
-const RN = yaml.parse(read('stack', 'ui-react-native', 'ci', 'ui-rn-board.yml'));
-const SHOTS = yaml.parse(read('stack', 'ui-react-native', 'ci', 'ui-rn-screenshots.yml'));
+const shotsDefaults = ev.resolveJob(yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml')), 'ui-web-screenshots', {});
+const RN = yaml.parseFragment(read('stack', 'ui-react-native', 'ci', 'ui-rn-board.yml'));
+const SHOTS = yaml.parseFragment(read('stack', 'ui-react-native', 'ci', 'ui-rn-screenshots.yml'));
 const strip = (t) => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
 const BASE = { CI_DEFAULT_BRANCH: 'main' };
@@ -139,7 +139,7 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   check('UI-BRD-50 the job script never builds in the reuse mode: the mode has no install, no build and no eval', !/install_dependencies|eval "\$BUILD"/.test(fs.readFileSync(jobScript, 'utf8').split('\n  reuse)')[1].split(';;')[0]));
 
   // UI-WEB-128: the screenshot job publishes its Storybook only on a push to the default branch, in the same artifacts, whether it fails or not
-  const shotsDoc = yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
+  const shotsDoc = yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
   const sd = shotsDoc['.ui-web-screenshots-defaults'];
   eq('UI-WEB-128 UI-WEB-68 the artifacts hold the output directory and, as a literal path, the Storybook build, always, for 14 days: no variable in a path', JSON.stringify({ when: 'always', expire_in: '14 days', paths: ['ui-web-screenshots/', 'storybook-static/'] }), JSON.stringify(sd.artifacts));
   const shotJob = shotsDoc['ui-web-screenshots'];
@@ -203,7 +203,7 @@ const inWeb = (p, hook) => ev.evaluate(webJob(hook), p).included;
   eq('UI-BRD-20 CI-FP-4 the three variables and their defaults', JSON.stringify({ UI_WEB_BOARD_DESIGN_INPUT: 'src/**/design/**/*', UI_WEB_BOARD_GLOBAL_INPUT: 'design/**/*', UI_WEB_BOARD_SOURCE_INPUT: 'src/**/*' }),
     JSON.stringify(Object.fromEntries(V.map((k) => [k, job.variables[k]]))));
   // UI-BRD-31: the list adds every machinery path of the screenshot job and its three variables, with the defaults of UI-WEB-118
-  const shotsRaw = yaml.parse(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
+  const shotsRaw = yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
   const shotPaths = shotsRaw['ui-web-screenshots'].rules[0].changes.paths.filter((p) => !p.startsWith('$'));
   const boardPaths = WEB['ui-web-board'].rules[0].changes.paths;
   eq('UI-BRD-20 UI-BRD-31 CI-FP-2 the list is the machinery of the screenshot job, the fragment of the board, the two layer configs, the tsconfig files and the six variables, with no negation', JSON.stringify([...shotPaths, '.claude/stack/ui-web/ci/ui-web-board.yml', '.claude/ui-react-native.json', '**/tsconfig*.json', '$UI_WEB_BOARD_DESIGN_INPUT', '$UI_WEB_BOARD_GLOBAL_INPUT', '$UI_WEB_BOARD_SOURCE_INPUT', '$UI_WEB_STYLE_INPUT', '$UI_WEB_TOKENS_INPUT', '$UI_WEB_SOURCE_INPUT'].sort()), JSON.stringify([...boardPaths].sort()));

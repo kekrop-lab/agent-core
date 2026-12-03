@@ -2192,6 +2192,12 @@ wire_gitlab_ci() {
     echo "    IMAGE_BUILD_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base\""
     echo "    IMAGE_BUILD_TAG: \"$BASE_IMAGE_TAG\""
     echo "    IMAGE_BUILD_SKIP_IF_PRESENT: \"1\""
+    # The three jobs of the block carry the leading exclusion rule of a pipeline created for one on-demand job
+    # (a variable ONDEMAND_JOB on the api source), so that pipeline holds no job of agent-core's but the layer's own.
+    echo "  rules:"
+    echo "    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
+    echo "      when: never"
+    echo "    - when: on_success"
     echo ""
     echo "instructions-drift:"
     echo "  stage: $stage"
@@ -2200,6 +2206,10 @@ wire_gitlab_ci() {
     echo "  image: \$AGENT_CORE_BASE_IMAGE"
     echo "  variables:"
     echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base:$BASE_IMAGE_TAG\""
+    echo "  rules:"
+    echo "    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
+    echo "      when: never"
+    echo "    - when: on_success"
     echo "  script:"
     echo "    - sh .claude/tooling/instructions-drift.sh"
     echo ""
@@ -2209,7 +2219,12 @@ wire_gitlab_ci() {
     echo "  image: \$AGENT_CORE_BASE_IMAGE"
     echo "  variables:"
     echo "    AGENT_CORE_BASE_IMAGE: \"\$CI_REGISTRY_IMAGE/agent-core-base:$BASE_IMAGE_TAG\""
-    echo "  when: manual"
+    # Manual stays a button that never blocks the pipeline: under `rules:` a manual job blocks unless allow_failure is true.
+    echo "  rules:"
+    echo "    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
+    echo "      when: never"
+    echo "    - when: manual"
+    echo "      allow_failure: true"
     echo "  script:"
     echo "    - bash .claude/tooling/sync-instructions.sh"
 

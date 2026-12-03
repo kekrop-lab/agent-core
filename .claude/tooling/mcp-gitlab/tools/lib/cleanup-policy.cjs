@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.43.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.44.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/cleanup-policy.cjs — the field table and read shared by
  * `registry_cleanup_policy_get` and `registry_cleanup_policy_set` (#1114), so

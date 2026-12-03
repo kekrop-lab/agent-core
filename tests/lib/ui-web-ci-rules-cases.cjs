@@ -17,7 +17,7 @@ const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const LAYER = path.join(__dirname, '..', '..', 'stack', 'ui-web');
-const fragment = (name) => yaml.parse(fs.readFileSync(path.join(LAYER, 'ci', `${name}.yml`), 'utf8'));
+const fragment = (name) => yaml.parseFragment(fs.readFileSync(path.join(LAYER, 'ci', `${name}.yml`), 'utf8'));
 
 const FRAGMENTS = {
   'ui-web-tokens': 'ui-web-tokens',

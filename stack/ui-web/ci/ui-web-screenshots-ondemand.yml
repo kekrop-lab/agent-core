@@ -1,0 +1,28 @@
+# ui-web-screenshots-ondemand — the on-demand screenshot job (facts UI-WEB-135..148): the Designer renders only the
+# elements it names, on a branch it has pushed, without the pipeline of a merge request. It is no check and no merge
+# gate; only ui-web-screenshots and ui-web-screenshots-release judge a merge (UI-WEB-141).
+#
+# How it runs: a pipeline created through the GitLab API on the branch with the two variables ONDEMAND_JOB (this job's
+# name) and UI_WEB_ONDEMAND_ELEMENTS (element IDs separated by commas), which the MCP tool `ui_screenshots_run` sets.
+# The only rule is that API pipeline, so the job is in no merge request, push, tag or release pipeline, and in no API pipeline
+# that names another job or none. Every other job of every fragment carries the leading rule
+# `$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB` with `when: never` (UI-WEB-142, UI-WEB-143), so the pipeline holds the layer image build
+# and this job alone; a consumer puts the same rule first in its own jobs and in its `workflow:rules` (UI-WEB-144).
+#
+# What it does: `sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh ondemand` checks the element list (an ID that is no
+# palette element is exit 2 before the install), installs the consumer's dependencies, builds Storybook and runs `compare` for
+# the named elements, with a timing line for each of the three steps (UI-WEB-137, UI-WEB-138, UI-WEB-140). The artifact is that
+# of the other two screenshot jobs: ui-web-screenshots/ with the proposed baselines <ID>/<state>.png, whether the job passes or fails.
+#
+# Image and cache are those of the other screenshot jobs (`.ui-web-screenshots-defaults`): a consumer that sets UI_WEB_IMAGE sets
+# it in this hook too. The hook `.ui-web-screenshots-ondemand-project` is empty here; the consumer sets `resource_group` there,
+# a group of its own, so that the job waits for other on-demand jobs only and never for whole pipelines (UI-WEB-136, UI-WEB-145).
+# The layer sets no `resource_group` itself. Not interruptible: GitLab's cancelling of redundant pipelines never cancels it.
+ui-web-screenshots-ondemand:
+  extends: [.ui-web-screenshots-defaults, .ui-web-screenshots-ondemand-project]
+  stage: verify
+  needs: [ui-web-image-build]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB == "ui-web-screenshots-ondemand"'
+  script:
+    - sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh ondemand

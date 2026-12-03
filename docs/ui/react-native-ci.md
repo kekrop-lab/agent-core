@@ -117,9 +117,9 @@ The reading of the tag and the comparison of UI-WEB-49 are one shell file of the
 
 ### UI-RN-28 — The tokens and lint jobs run on every pipeline that holds them, are blocking, and run on the layer image that carries the recorded tool versions
 - **kind:** req
-- **depends:** UI-RN-9, UI-RN-10, UI-RN-35, VEN-SEAM-9, VEN-SEAM-10, UI-RN-55, UI-RN-27, TOOL-IMG-4
+- **depends:** UI-RN-9, UI-RN-10, UI-RN-35, VEN-SEAM-9, VEN-SEAM-10, UI-RN-55, UI-RN-27, TOOL-IMG-4, UI-WEB-142
 
-The fragments `ui-rn-tokens.yml` (job `ui-react-native-tokens`, running `check` of UI-RN-9) and `ui-rn-lint.yml` (job `ui-react-native-lint`, running ESLint with the config of UI-RN-10) lie under `.claude/stack/ui-react-native/ci/`. Each job extends the hook `.<job>-project` (`.ui-react-native-tokens-project` for the first), runs on the image of `UI_RN_IMAGE` (UI-RN-27, TOOL-IMG-4), which carries the tools of UI-RN-35 other than Storybook and react-native-web at their exact versions, so the job installs no tool, and carries a `rules:` filter on the merge-request-event pipeline only, as UI-RN-55 says.
+The fragments `ui-rn-tokens.yml` (job `ui-react-native-tokens`, running `check` of UI-RN-9) and `ui-rn-lint.yml` (job `ui-react-native-lint`, running ESLint with the config of UI-RN-10) lie under `.claude/stack/ui-react-native/ci/`. Each job extends the hook `.<job>-project` (`.ui-react-native-tokens-project` for the first), runs on the image of `UI_RN_IMAGE` (UI-RN-27, TOOL-IMG-4), which carries the tools of UI-RN-35 other than Storybook and react-native-web at their exact versions, so the job installs no tool, and carries the exclusion rule of UI-WEB-142 first and then a `rules:` filter on the merge-request-event pipeline only, as UI-RN-55 says.
 Every job of the layer, the screenshot jobs included, follows the fragment rules of VEN-SEAM-9 and VEN-SEAM-10.
 
 ### UI-RN-55 — The four heavy jobs of the layer run on a merge request pipeline only when the merge request changes one of their inputs

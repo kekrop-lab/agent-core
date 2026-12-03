@@ -12,11 +12,11 @@ Everything stack-neutral (the palette format, the linkage, the affected-componen
 `stack/ui-web/layer.json` has the top-level key `requires` with the single entry `stack/ui`. Selecting `stack/ui-web` therefore selects `stack/ui`, announced on one line, and a selection that keeps `stack/ui-web` and drops `stack/ui` is refused.
 The layer ships no role, so its manifest has no `roles` key.
 
-### UI-WEB-3 — The config is `.claude/ui-web.json` with six optional keys
+### UI-WEB-3 — The config is `.claude/ui-web.json` with seven optional keys
 - **kind:** req
-- **depends:** UI-WEB-1
+- **depends:** UI-WEB-1, UI-WEB-156
 
-`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole pixels, the size of the browser window every screenshot is taken in (default `1280x800`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` is an integer from 0 to 255, the most a channel may differ in a screenshot comparison (default `8`); `pixelTolerance` is a number from 0 to 1, the largest share of pixels that may differ (default `0.001`).
+`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole pixels, the size of the browser window every screenshot is taken in (default `1280x800`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` is an integer from 0 to 255, the most a channel may differ in a screenshot comparison (default `8`); `pixelTolerance` is a number from 0 to 1, the largest share of pixels that may differ (default `0.001`); `embedCleanup` is a module path (default: none, UI-WEB-156).
 Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type or shape (a tolerance out of range too) is a usage error: exit 2 with one message naming the key.
 
 ### UI-WEB-4 — The style layer is CSS that the Designer owns, and a component renders its markup and classes

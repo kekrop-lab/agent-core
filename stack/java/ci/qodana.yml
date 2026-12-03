@@ -298,6 +298,8 @@ java-qodana:
   # interrupt; it is the report publish step at the end of `script:` this
   # comment is guarding against.
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     # Exactly three cases — the release checkpoint's two pipelines
     # (workflow.md §12) plus the publish/deploy tag pipeline — never a task
     # branch or its MR (see the header for why). The branch pattern below is

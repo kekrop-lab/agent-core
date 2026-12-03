@@ -23,7 +23,10 @@
 # Docs facts checked here (docs/ui/designer.md):
 #   UI-DSG-2  — the manifest declares the Designer with skill, agent, patterns and hook; project specifics stay placeholders
 #   UI-DSG-18 — the skill and the agent state the interactive mockup beside the static matrix
-#   UI-DSG-3  — the tool set is the Tech-Writer's plus the reading of a CI job artifact
+#   UI-DSG-3  — the tool set is the Tech-Writer's plus ui_screenshots_run (the reading of a CI job artifact is a read tool of every role)
+#   UI-DSG-52 — the web layer text routed to the Designer gives the loop of ui_screenshots_run, with the full merge request pipeline as the verifier
+#   UI-DSG-53 — the Designer names only the elements it changed
+#   UI-DSG-55 — the baselines item of the checklist accepts a file equal to a proposed baseline of the on-demand job
 #   UI-DSG-30 — the agent definition grants the harness tool Artifact and exactly one mcp__mcp-gitlab- prefix; no Skill call to publish
 #   UI-DSG-31 — one artifact per design Task, republished to the same URL, the URL recorded in the merge request description
 #   UI-DSG-32 — without the tool or on a failed publish: a Warning line with local paths, nothing extra committed
@@ -131,13 +134,14 @@ check('UI-DSG-2 the role set of a consumer without the layer has none', lr.roles
 check('UI-DSG-2 a manifest left behind by a deselected layer is never read', lr.rolesOfConsumer(consumer('stale', 'core,tooling', true)).length === 0, 'stale');
 
 // ---- C: the tool set -----------------------------------------------------------------------------
-check('UI-DSG-3 the tools declaration is {"like":"tech-writer"} and nothing else', JSON.stringify(entry.tools) === '{"like":"tech-writer"}', entry.tools);
+check('UI-DSG-3 the tools declaration is {"like":"tech-writer","add":["ui_screenshots_run"]} and nothing else', JSON.stringify(entry.tools) === '{"like":"tech-writer","add":["ui_screenshots_run"]}', entry.tools);
 const designerTools = policy.permittedToolsFor('designer').slice().sort();
 const writerTools = policy.permittedToolsFor('tech-writer').slice().sort();
-check('UI-DSG-3 the Designer holds exactly the Tech-Writer\'s tools', JSON.stringify(designerTools) === JSON.stringify(writerTools), { designerTools, writerTools });
+check('UI-DSG-3 MCP-PIPE-11 the Designer holds exactly the Tech-Writer\'s tools plus ui_screenshots_run', JSON.stringify(designerTools) === JSON.stringify(writerTools.concat(['ui_screenshots_run']).sort()), { designerTools, writerTools });
+check('UI-DSG-3 it holds ui_screenshots_run and the Tech-Writer does not', designerTools.includes('ui_screenshots_run') && !writerTools.includes('ui_screenshots_run'), designerTools);
 check('UI-DSG-3 it holds job_artifact_get', designerTools.includes('job_artifact_get'), designerTools);
 check('UI-DSG-3 it holds no Architect-only tool', policy.ARCHITECT_ONLY_TOOLS.every((t) => !designerTools.includes(t)), designerTools);
-check('UI-DSG-3 the Tech-Writer holds that read tool too, so no add is needed', !('add' in (entry.tools || {})) && policy.READ_TOOLS.includes('job_artifact_get'), 'READ_TOOLS');
+check('UI-DSG-3 job_artifact_get is a read tool every role holds, so the entry needs no add for it', !(entry.tools.add || []).includes('job_artifact_get') && policy.READ_TOOLS.includes('job_artifact_get'), 'READ_TOOLS');
 check('UI-DSG-3 a tool outside the set is refused', policy.checkToolPermission('designer', 'mr_merge', {}, {}).ok === false, 'mr_merge');
 const agentFm = read(LAYER, entry.agent).split('\n---\n')[0];
 check('UI-DSG-3 the agent definition grants its own server only', /^tools: .*mcp__mcp-gitlab-designer\s*$/m.test(agentFm) && (agentFm.match(/mcp__mcp-gitlab-/g) || []).length === 1, agentFm.split('\n').filter((l) => /^tools:/.test(l)));
@@ -171,6 +175,25 @@ check('UI-DSG-37 the agent file carries the same publish and check rules', /thro
 const skillBody = skillText.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^\n+/, '');
 const agentContract = read(LAYER, entry.agent).split('\n## Role contract\n')[1] || '';
 check('UI-DSG-30 the agent\'s generated contract section is the skill\'s body', agentContract.replace(/^\n+/, '').endsWith(skillBody.replace(/\n+$/, '') + '\n'), 'contract differs from SKILL.md');
+// UI-DSG-52, UI-DSG-53: the loop of the on-demand run is in the text of stack/ui-web routed to the Designer (the job is web-only), not in the role core.
+{
+  const webStyle = fs.readFileSync(path.join(repoRoot, 'stack', 'ui-web', 'style.md'), 'utf8');
+  const section = (webStyle.split('<!-- id: baselines -->')[1] || '');
+  const line = section.split('\n').find((l) => l.includes('`ui_screenshots_run`')) || '';
+  check('UI-DSG-52 the web layer text tells the Designer to take baselines during the Task with ui_screenshots_run', /^\* Take baselines during the Task with `ui_screenshots_run`/.test(line), line);
+  check('UI-DSG-52 it gives the loop: push, run, wait as the result says, fetch the artifact of the named job with job_artifact_get, commit the proposed files unchanged, repeat per iteration', /push the branch, run it, wait as its result says, fetch the artifact of the job it names with `job_artifact_get`, and commit the proposed `<ID>\/<state>\.png` unchanged as `design\/baselines\/<state>\.png`; repeat per iteration/.test(line), line);
+  check('UI-DSG-52 it never waits for a full pipeline or renders locally, and names the full merge request pipeline as the verifier', /Never wait for a full pipeline to get a baseline, and never produce one locally/.test(section) && /full merge request pipeline is the verifier: hand off when its `ui-web-screenshots` job is green/.test(section), section);
+  check('UI-DSG-53 it limits the run to the elements the Designer changed', /naming only the elements you changed/.test(line), line);
+  const index = fs.readFileSync(path.join(repoRoot, 'stack', 'ui-web', 'index.md'), 'utf8').split('\n').find((l) => l.startsWith('| designer | style.md |')) || '';
+  check('UI-DSG-52 the designer row of the web layer index routes to style.md#baselines for taking baselines', /taking baselines in a design Task \(style\.md#baselines/.test(index), index);
+  check('UI-DSG-52 the role core states no loop of its own: the designer skill still forbids a local baseline', /Never produce a baseline locally/.test(skillText) && !skillText.includes('ui_screenshots_run'), 'skill');
+}
+// UI-DSG-55: the checklist item of the baselines accepts a file equal to a proposed baseline of the on-demand job.
+{
+  const item = (read(LAYER, 'design.md').split('\n').find((l) => /^10\. \*\*Baselines\.\*\*/.test(l))) || '';
+  check('UI-DSG-55 the baselines item accepts a file equal to a proposed baseline in the artifact of ui-web-screenshots-ondemand as one of ui-web-screenshots', /A file equal to a proposed baseline in the artifact of the on-demand job `ui-web-screenshots-ondemand` counts as one from the artifact of `ui-web-screenshots`/.test(item), item);
+  check('UI-DSG-55 UI-DSG-27 a baseline differing from the artifact, or changed in another kind of Task, is still a failed item', /A baseline changed in a Task of another kind, or differing from the artifact, is a failed item/.test(item), item);
+}
 // UI-DSG-18: the mockup is interactive besides the static matrix, in the skill and in the agent's copy of it.
 const interactive = /The mockup is also interactive: every interaction the requirements name works in it \(UI-DSG-18\)\./;
 check('UI-DSG-18 the skill states the interactive mockup beside the static matrix', interactive.test(skillText), 'SKILL.md');

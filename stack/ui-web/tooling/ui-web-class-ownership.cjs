@@ -53,19 +53,22 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
 // HTML sample -> Map owner ID -> Set of class names
 // ---------------------------------------------------------------------------
 
-// One tag at `i` (text[i] === '<' and a name follows): returns {name, attrs, selfClosing, end}. An attribute
-// value or a tag that runs to the end of the text is a parse error, never a quiet cut.
+// One tag at `i` (text[i] === '<' and a name follows): returns {name, attrs, selfClosing, end, spans}. An attribute
+// value or a tag that runs to the end of the text is a parse error, never a quiet cut. `spans` lists every attribute as
+// written, in order: {name (lower-case), start, end, valueStart, valueEnd}, offsets into `text`; the value offsets include its
+// quotes and both sit at the end of the name for an attribute with no value; the markup scanner of ui-web-markup.cjs edits tags with them.
 function readTag(text, i) {
   let j = i + 1;
   const nameStart = j;
   while (j < text.length && !/[\s/>]/.test(text[j])) j++;
   const name = text.slice(nameStart, j).toLowerCase();
   const attrs = new Map();
+  const spans = [];
   let selfClosing = false;
   for (;;) {
     while (j < text.length && /\s/.test(text[j])) j++;
     if (j >= text.length) throw new ParseError(`the tag <${name}> is not closed`);
-    if (text[j] === '>') return { name, attrs, selfClosing, end: j + 1 };
+    if (text[j] === '>') return { name, attrs, selfClosing, end: j + 1, spans };
     if (text[j] === '/') {
       selfClosing = text[j + 1] === '>';
       j++;
@@ -77,6 +80,8 @@ function readTag(text, i) {
     const attr = text.slice(s, j).toLowerCase();
     let value = '';
     let k = j;
+    let valueStart = j;
+    let valueEnd = j;
     while (k < text.length && /\s/.test(text[k])) k++;
     if (text[k] === '=') {
       k++;
@@ -86,14 +91,19 @@ function readTag(text, i) {
         const close = text.indexOf(q, k + 1);
         if (close < 0) throw new ParseError(`an attribute value of <${name}> is not closed`);
         value = text.slice(k + 1, close);
+        valueStart = k;
+        valueEnd = close + 1;
         j = close + 1;
       } else {
         const v = k;
         while (k < text.length && !/[\s>]/.test(text[k])) k++;
         value = text.slice(v, k);
+        valueStart = v;
+        valueEnd = k;
         j = k;
       }
     }
+    spans.push({ name: attr, start: s, end: j, valueStart, valueEnd });
     if (!attrs.has(attr)) attrs.set(attr, value);
   }
 }
@@ -687,4 +697,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, ParseError };
+module.exports = { check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, ParseError, readTag, VOID, RAW_TEXT };

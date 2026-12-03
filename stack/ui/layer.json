@@ -24,7 +24,7 @@
       "agent": "roles/designer/agent.md",
       "patterns": "roles/designer/patterns.md",
       "hook": "hooks/designer-write-boundary.cjs",
-      "tools": { "like": "tech-writer" }
+      "tools": { "like": "tech-writer", "add": ["ui_screenshots_run"] }
     },
     {
       "name": "translator",

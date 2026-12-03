@@ -86,7 +86,7 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
 
 // ---- UI-RNA-6, UI-RNA-8: the fragment ------------------------------------------------------------------------------
 {
-  const doc = yaml.parse(read('ci/ui-rn-a11y.yml'));
+  const doc = yaml.parseFragment(read('ci/ui-rn-a11y.yml'));
   eq('UI-RNA-6 the fragment defines the two jobs and the defaults', '.ui-react-native-a11y-defaults ui-react-native-a11y ui-react-native-a11y-release', Object.keys(doc).sort().join(' '));
   const mr = doc['ui-react-native-a11y'];
   const rel = doc['ui-react-native-a11y-release'];

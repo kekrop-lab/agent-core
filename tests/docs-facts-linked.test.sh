@@ -439,11 +439,12 @@ assert_not_contains "DFL-19 the release job has no allow_failure" "allow_failure
 assert_contains "DFL-19 the release job runs on the release tag" 'CI_COMMIT_TAG'
 assert_contains "DFL-19 the release job runs on the release branch" 'chore\/release-v'
 # DFL-21: every rule of every job carries the gate, so no job exists without the variable
-assert_eq "DFL-21 the template has six rules" "6" "$(grep -c '^    - if: ' "$TEMPLATE" || true)"
+assert_eq "DFL-21 the template has six rules" "6" "$(grep '^    - if: ' "$TEMPLATE" | grep -vc 'ONDEMAND_JOB' || true)"
 assert_eq "DFL-21 every rule starts with the DOCS_LINKED_REPOSITORIES gate" "6" "$(grep -c '^    - if: .\$DOCS_LINKED_REPOSITORIES == "true" && ' "$TEMPLATE" || true)"
 for j in docs-linked-fetch docs-linked-compare docs-linked-compare-release; do
   blk="$(job_block "$j")"
-  n_if="$(printf '%s\n' "$blk" | grep -c '^    - if: ' || true)"
+  # The leading exclusion rule of an on-demand API pipeline only removes the job; it is no way for the job to exist, so it needs no gate.
+  n_if="$(printf '%s\n' "$blk" | grep '^    - if: ' | grep -vc 'ONDEMAND_JOB' || true)"
   n_gate="$(printf '%s\n' "$blk" | grep -c '^    - if: .\$DOCS_LINKED_REPOSITORIES == "true" && ' || true)"
   assert_eq "DFL-21 $j has rules and all of them carry the gate" "$n_if" "$n_gate"
   [ "$n_if" -ge 1 ] || fail "DFL-21 $j has a rules entry" "none found"

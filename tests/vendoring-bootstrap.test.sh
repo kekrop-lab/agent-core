@@ -440,7 +440,7 @@ BLOCK_A="$(awk -v b="$CI_BEGIN" -v e="$CI_END" '$0 == b { on = 1 } on { print } 
 assert_has "VEN-WIRE-2 instructions-drift job" "$BLOCK_A" "instructions-drift:"
 assert_has "VEN-WIRE-2 instructions-drift runs the vendored guard" "$BLOCK_A" "- sh .claude/tooling/instructions-drift.sh"
 assert_has "VEN-WIRE-2 sync-instructions job" "$BLOCK_A" "sync-instructions:"
-assert_has "VEN-WIRE-2 sync-instructions is manual" "$BLOCK_A" "  when: manual"
+assert_has "VEN-WIRE-2 sync-instructions is manual" "$BLOCK_A" "    - when: manual"
 assert_has "VEN-WIRE-2 sync-instructions runs the vendored script" "$BLOCK_A" "- bash .claude/tooling/sync-instructions.sh"
 # VEN-WIRE-4 end to end: the consumer's stages list has verify, so the fixed jobs run there and no stages: is added
 assert_eq "VEN-WIRE-4 both fixed jobs in the verify stage" "2" "$(printf '%s\n' "$BLOCK_A" | awk '/^(instructions-drift|sync-instructions):/ { j = 1; next } /^[^ #]/ { j = 0 } j && /^  stage: verify$/ { n++ } END { print n + 0 }')"

@@ -103,4 +103,23 @@ function parse(text) {
   return block();
 }
 
-module.exports = { parse };
+// The leading rule every job of a shipped fragment carries, so that a pipeline created for one on-demand job holds that job alone.
+const EXCLUSION_IF = '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB';
+
+// parse(), then each job's leading exclusion rule (and the `- when: on_success` tail a job with no rules of its own got with it) taken out
+// again: the cases of the jobs' own pipelines and rules read the shape those jobs had before the exclusion rule. The exclusion rule
+// itself is the cases of tests/ui-web-ondemand.test.sh, which use parse().
+function parseFragment(text) {
+  const doc = parse(text);
+  for (const [name, job] of Object.entries(doc)) {
+    if (name.startsWith('.') || job === null || typeof job !== 'object' || !Array.isArray(job.rules)) continue;
+    const first = job.rules[0];
+    if (!first || first.if !== EXCLUSION_IF || first.when !== 'never') continue;
+    const rest = job.rules.slice(1);
+    if (rest.length === 1 && Object.keys(rest[0]).join() === 'when' && rest[0].when === 'on_success') delete job.rules;
+    else job.rules = rest;
+  }
+  return doc;
+}
+
+module.exports = { parse, parseFragment };

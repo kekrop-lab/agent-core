@@ -100,6 +100,7 @@
   {"kind": "tool", "name": "token_list"},
   {"kind": "tool", "name": "token_revoke"},
   {"kind": "tool", "name": "token_rotate"},
+  {"kind": "tool", "name": "ui_screenshots_run"},
   {"kind": "tool", "name": "variable_delete"},
   {"kind": "tool", "name": "variable_get"},
   {"kind": "tool", "name": "variable_list"},

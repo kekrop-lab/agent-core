@@ -15,7 +15,7 @@ const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const STACK = path.join(__dirname, '..', '..', 'stack');
-const load = (file) => yaml.parse(fs.readFileSync(path.join(STACK, file), 'utf8'));
+const load = (file) => yaml.parseFragment(fs.readFileSync(path.join(STACK, file), 'utf8'));
 const CACHE_KEYS = ['key', 'paths', 'untracked', 'when', 'policy', 'unprotect', 'fallback_keys'];
 const LOCKS = { npm: 'package-lock.json', pnpm: 'pnpm-lock.yaml', yarn: 'yarn.lock' };
 

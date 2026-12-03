@@ -125,11 +125,11 @@ Text that looks like an import inside a comment counts too, so an extra edge onl
 If component A imports a file with no declaration (a barrel `index.ts` re-exporting B, a wrapper, a helper) and that file imports component B, `composes` of A lists B. The walk follows any resolved file with a scanned extension (`.ts`, `.tsx`, `.js`, `.jsx`), also one the scan skips (`*.spec.*`, `*.test.*`, `*.stories.*`) or one outside the `components` directories, and it terminates on a cycle.
 So `composes` of a component is the set of declaring files first reached from it; the consumer of the map computes the transitive closure over these edges.
 
-### UI-LNK-15 — The shipped CI job `ui-linkage-check` runs `check` on every pipeline
+### UI-LNK-15 — The shipped CI job `ui-linkage-check` runs `check` on every pipeline but the on-demand one
 - **kind:** req
-- **depends:** UI-LAY-3, UI-LNK-8, UI-LNK-27
+- **depends:** UI-LAY-3, UI-LNK-8, UI-LNK-27, UI-WEB-142
 
-`.claude/stack/ui/ci/ui-linkage.yml` defines the job `ui-linkage-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-linkage.cjs check`. It is blocking and has no `rules:` filter, so a failure of `check` turns every merge request and default-branch pipeline red. A declaration of an older version is only a debt line (UI-LNK-27), so it leaves the job green on every branch; a non-integer (STALE), newer (NEWER) or unknown declaration, a near-miss and a malformed spec still turn it red.
+`.claude/stack/ui/ci/ui-linkage.yml` defines the job `ui-linkage-check` in the `verify` stage, running `node .claude/stack/ui/tooling/ui-linkage.cjs check`. It is blocking and its `rules:` are the exclusion rule of UI-WEB-142 first and then `- when: on_success`, so a failure of `check` turns every merge request and default-branch pipeline red; the on-demand pipeline of UI-WEB-142 holds no such job. A declaration of an older version is only a debt line (UI-LNK-27), so it leaves the job green on every branch; a non-integer (STALE), newer (NEWER) or unknown declaration, a near-miss and a malformed spec still turn it red.
 The job name carries the layer's `ui-` prefix required of a fragment job.
 
 ### UI-LNK-16 — A declared version is the whole token after `@`, compared as written, and any spelling but the canonical integer is not equal to it
