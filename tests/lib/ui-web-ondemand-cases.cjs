@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 const fx = require('./ui-web-fixture.cjs');
@@ -20,7 +20,7 @@ const JOB_NAME = 'ui-web-screenshots-ondemand';
 const EXCLUDE_IF = '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB';
 const SCRIPT = path.join(LAYER, 'tooling', 'ui-web-screenshots.cjs');
 const FAKE = path.join(__dirname, 'fake-renderer.cjs');
-const fragmentOf = (rel) => yaml.parse(fs.readFileSync(path.join(REPO, ...rel.split('/')), 'utf8'));
+const fragmentOf = (rel) => yaml.parse(readText(path.join(REPO, ...rel.split('/'))));
 
 // Every fragment file under a ci/ directory of core or of a layer.
 function fragmentFiles() {
@@ -54,13 +54,13 @@ check('UI-WEB-136 the layer defines no hook .ui-web-screenshots-ondemand-project
 check('UI-WEB-136 no fragment of core or of a layer sets a resource_group', FILES.every((rel) => !/resource_group/.test(JSON.stringify(DOCS.get(rel)))), FILES.filter((rel) => /resource_group/.test(JSON.stringify(DOCS.get(rel)))).join(' '));
 check('UI-WEB-136 the job sets no image or variable of its own, so the hook can', !('image' in job) && !('variables' in job));
 {
-  const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
+  const readme = readText(path.join(LAYER, 'README.md'));
   check('UI-WEB-136 the README lists the hook among those seeded once', readme.includes('`.ui-web-screenshots-ondemand-project`'));
 }
 
 // ---- UI-WEB-145: the README recommends exactly two render resource groups and states the cost ----------------------------------------
 {
-  const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
+  const readme = readText(path.join(LAYER, 'README.md'));
   const section = (readme.split('\n## The on-demand screenshot job\n')[1] || '').split('\n## ')[0];
   const bullet = section.split('\n').find((l) => l.startsWith('* **Two render resource groups, exactly.**')) || '';
   check('UI-WEB-145 the README has the section of the on-demand job with a bullet for the two groups', bullet !== '', section.slice(0, 200));
@@ -126,7 +126,7 @@ for (const [label, vars] of Object.entries(pipelines)) {
 
 // ---- UI-WEB-143: the jobs bootstrap.sh writes into the managed block carry the rule too (the three jobs core ships outside a ci/ directory) -------
 {
-  const boot = fs.readFileSync(path.join(REPO, 'bootstrap.sh'), 'utf8').split('\n');
+  const boot = readText(path.join(REPO, 'bootstrap.sh')).split('\n');
   for (const name of ['agent-core-base-image-build', 'instructions-drift', 'sync-instructions']) {
     const start = boot.findIndex((l) => l.includes(`echo "${name}:"`));
     check(`UI-WEB-149 the managed block writes the job ${name}`, start > 0);
@@ -144,9 +144,9 @@ for (const [label, vars] of Object.entries(pipelines)) {
 
 // ---- UI-WEB-144 and CI-WFR-6: the recommended workflow:rules block names the API pipeline first, in the core text and in the README --------
 {
-  const wfr = fs.readFileSync(path.join(REPO, 'core', 'ci-workflow-rules.md'), 'utf8');
+  const wfr = readText(path.join(REPO, 'core', 'ci-workflow-rules.md'));
   check('CI-WFR-6 the recommended block of the workflow rules has the API rule first', /workflow:\n\s+rules:\n(?:\s+#[^\n]*\n)?\s+- if: '\$CI_PIPELINE_SOURCE == "api" && \$ONDEMAND_JOB'/.test(wfr), wfr.slice(0, 400));
-  const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
+  const readme = readText(path.join(LAYER, 'README.md'));
   check('UI-WEB-144 the README tells a consumer to put the exclusion rule first in its own jobs and in workflow:rules', readme.includes(EXCLUDE_IF) && /workflow:rules/.test(readme));
 }
 
@@ -296,7 +296,7 @@ const PHASE = /^ui-web-screenshots-ondemand: phase (install|build|render) [0-9]+
   put(root, 'tools/install.sh', '#!/bin/sh\necho fixture-install >> "$STUB_LOG"\n');
   const r = ondemand(root, 'DS-CARD', { UI_WEB_INSTALL: 'sh tools/install.sh' });
   eq('UI-WEB-137 UI-WEB-147 the whole command of UI_WEB_INSTALL replaces the lockfile install, the build command is UI_WEB_STORYBOOK_BUILD', 'fixture-install\nbuilt', r.calls);
-  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
+  const body = readText(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'));
   const section = body.split('\n  ondemand)')[1].split(';;')[0];
   check('UI-WEB-137 the ondemand mode never runs select, never passes --release and never passes --renderer', !/\bselect\b/.test(section.replace(/^\s*#.*$/gm, '')) && !/--release/.test(section.replace(/^\s*#.*$/gm, '')) && !/--renderer/.test(section.replace(/^\s*#.*$/gm, '')), section);
   check('UI-WEB-137 the ondemand mode fetches nothing from origin', !/git fetch/.test(section));

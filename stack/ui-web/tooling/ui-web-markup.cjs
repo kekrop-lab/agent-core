@@ -69,10 +69,12 @@ function elements(text) {
   const open = [];
   for (const t of tokenize(text)) {
     if (t.type === 'start') {
-      const el = { ...t, tagEnd: t.end, index: list.length, parent: open.length > 0 ? open[open.length - 1] : -1, end: null, closeStart: null, closed: false };
+      const parentIdx = open.length > 0 ? open[open.length - 1] : -1;
+      const el = { ...t, tagEnd: t.end, index: list.length, parent: parentIdx, end: null, closeStart: null, closed: false };
       // `/>` closes an element in foreign content (svg, math) and on a void element only; on any other HTML element a browser
-      // ignores it and the element stays open.
-      const foreign = FOREIGN.has(t.name) || open.some((k) => FOREIGN.has(list[k].name));
+      // ignores it and the element stays open. `inForeign` is inherited from the parent, so the test is O(1) at any depth.
+      const foreign = FOREIGN.has(t.name) || (parentIdx >= 0 && list[parentIdx].inForeign === true);
+      el.inForeign = foreign;
       const ends = t.void || (t.selfClosing && foreign);
       if (ends) { el.end = t.end; el.closeStart = t.end; el.closed = true; el.void = true; }
       list.push(el);

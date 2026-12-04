@@ -81,7 +81,8 @@ function check(label, ok, detail) {
   cases++;
   if (!ok) failures.push(`FAIL [${label}]: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
 }
-const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+const { readText } = require(path.join(repoRoot, 'tests', 'lib', 'read-text.cjs'));
+const read = (...p) => readText(path.join(...p));
 const manifestText = read(LAYER, 'layer.json');
 const manifest = JSON.parse(manifestText);
 

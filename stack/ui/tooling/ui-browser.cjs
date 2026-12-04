@@ -206,10 +206,27 @@ async function waitForRoot(page, id, attribute, options) {
   return root;
 }
 
-async function shootRoot(page, id, attribute) {
+// The PNG of the root's bounding box, or null when there is no root. `outset` (CSS px, default 0: the box itself) grows the region on
+// every side, clamped to the page, so what a box paints outside itself (a focus ring) is in the shot. The default stays 0 because the
+// shared driver also serves a layer whose captured region is the box alone (UI-RN-19); the web renderer passes its own outset (UI-WEB-27).
+async function shootRoot(page, id, attribute, outset = 0) {
   const root = await findRoot(page, id, attribute);
   if (root === null) return null;
-  return root.screenshot({ animations: 'disabled', caret: 'hide', type: 'png' });
+  const options = { animations: 'disabled', caret: 'hide', type: 'png' };
+  if (!(outset > 0)) return root.screenshot(options);
+  // Page coordinates, whole pixels, rounded outwards so the box is never cut by a fraction; the page is as large as its scrollable
+  // content (never smaller than the viewport), which is where the region stops at an edge.
+  const clip = await root.evaluate((el, grow) => {
+    const box = el.getBoundingClientRect();
+    const doc = document.documentElement;
+    const left = Math.max(0, Math.floor(box.left + (window.scrollX || 0) - grow));
+    const top = Math.max(0, Math.floor(box.top + (window.scrollY || 0) - grow));
+    const right = Math.min(doc.scrollWidth, Math.ceil(box.right + (window.scrollX || 0) + grow));
+    const bottom = Math.min(doc.scrollHeight, Math.ceil(box.bottom + (window.scrollY || 0) + grow));
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }, outset);
+  // fullPage: a clip is in page coordinates, and the root need not be inside the viewport.
+  return page.screenshot({ ...options, clip, fullPage: true });
 }
 
 // A static file server on a local port for a built Storybook; a story page cannot load its modules from

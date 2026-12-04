@@ -12,12 +12,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, finish } = require('./ui-assert.cjs');
+const { check, eq, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const LAYER = path.join(__dirname, '..', '..', 'stack', 'ui-web');
-const fragment = (name) => yaml.parseFragment(fs.readFileSync(path.join(LAYER, 'ci', `${name}.yml`), 'utf8'));
+const fragment = (name) => yaml.parseFragment(readText(path.join(LAYER, 'ci', `${name}.yml`)));
 
 const FRAGMENTS = {
   'ui-web-tokens': 'ui-web-tokens',
@@ -232,7 +232,7 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
 
 // ---- CI-FP-4: the layer's documentation states every default and how to override it ------------------------------------------------
 {
-  const readme = fs.readFileSync(path.join(LAYER, 'README.md'), 'utf8');
+  const readme = readText(path.join(LAYER, 'README.md'));
   const defaults = {};
   for (const name of SHAPED) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_WEB_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
   eq('CI-FP-4 UI-WEB-118 the fragments define exactly the six variables of the layout-dependent part', 'UI_WEB_COMPONENTS_INPUT UI_WEB_ENTITIES_INPUT UI_WEB_FORMAT_INPUT UI_WEB_SOURCE_INPUT UI_WEB_STYLE_INPUT UI_WEB_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
@@ -312,7 +312,7 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
     ['requirements/ci/requirements-change-gate.yml', 'requirements-change-gate'],
   ];
   for (const [file, name] of guards) {
-    const text = fs.readFileSync(path.join(stacks, ...file.split('/')), 'utf8');
+    const text = readText(path.join(stacks, ...file.split('/')));
     check(`CI-FP-5 ${name} is defined in stack/${file}`, new RegExp(`^${name}:`, 'm').test(text));
     const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
     check(`CI-FP-5 stack/${file} carries no changes: input filter, so ${name} is unconditional`, !/^\s*changes:/m.test(code));

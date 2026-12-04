@@ -21,11 +21,11 @@
 # mr, full and push run the preflight first: the Playwright version in the tag of the job image (CI_JOB_IMAGE, else
 # UI_WEB_IMAGE) must equal PLAYWRIGHT_VERSION; a mismatch or an unreadable tag is exit 2, before anything else.
 #
-# select runs first and costs seconds; when it prints "skipped (no affected element)" the script ends
+# select runs first and costs seconds, the check of the instances (ui-web-embed.cjs check, UI-WEB-165) second; when select prints "skipped (no affected element)" the script ends
 # with exit 0 before it installs, builds Storybook or starts a browser. Otherwise: install the consumer's
 # dependencies with the tool of its one lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock; two or none
 # is exit 2) or with the whole command of $UI_WEB_INSTALL when set, build Storybook with the command resolved below
-# (UI-WEB-33), run the check of the embedded sample copies (ui-web-embed.cjs check, UI-WEB-165) and then compare. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
+# (UI-WEB-33) and then compare; the check of the instances in the samples (ui-web-embed.cjs check, UI-WEB-165) runs before the install. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
 # consumer's own dependency, and a tree without it is exit 2 before the build. Nothing but the consumer's lockfile
 # install runs.
 # Everything lands in ui-web-screenshots/ (the job's artifact): the element list, the proposed baselines
@@ -250,20 +250,20 @@ if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
   exit 0
 fi
 
-install_dependencies
-require_storybook
-eval "$BUILD"
-# The embedded copies in the samples against the stories of their elements (UI-WEB-165, UI-WEB-166): in this job, on the build it just
-# made, before compare and ended before it starts. Exit 2 ends the job; otherwise compare runs whatever the check found, so one run reports
-# both, and the job fails when either step does.
+# The instances of other elements in the samples against the samples of their elements (UI-WEB-165, UI-WEB-166): the first step after the
+# select step, before the install and the Storybook build, because the check reads sample files only and needs no build. Exit 2 ends the
+# job here; otherwise the build and compare run whatever the check found, so one run reports both, and the job fails when either step does.
 embed_rc=0
 embed_start=$(date +%s)
 # shellcheck disable=SC2086  # embed_args is empty or whole words without blanks
-node .claude/stack/ui-web/tooling/ui-web-embed.cjs check --storybook storybook-static $embed_args || embed_rc=$?
+node .claude/stack/ui-web/tooling/ui-web-embed.cjs check $embed_args || embed_rc=$?
 echo "$LABEL: phase embed-check $(($(date +%s) - embed_start))s"
 if [ "$embed_rc" -eq 2 ]; then
   exit 2
 fi
+install_dependencies
+require_storybook
+eval "$BUILD"
 compare_rc=0
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
 node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args || compare_rc=$?

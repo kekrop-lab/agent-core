@@ -130,7 +130,7 @@ A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TO
 ### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
 - **kind:** info
 
-`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) are required by the guards and wired nowhere.
+`command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) and `kill-by-name-rules.cjs` (the matching rules of the kill-by-name leg, required by `git-bans-guard.cjs`) are required by the guards and wired nowhere.
 
 ### TOOL-HOOKS-18 — `parked-tasks.cjs` sorts open parked Tasks into three headed buckets and makes only read requests
 - **kind:** req
@@ -193,3 +193,104 @@ A detached child the hook does not wait on is exempt: the background refresh `sp
 Each synchronous call sits in a `try`/`catch` (or checks the result status) and a timeout lands in that failure branch. `commit-identity-guard.cjs` (local `user.*` lookup, alias table), `identity-table.cjs` (repository root), `push-credential-guard.cjs` (the `git remote` and `git rev-list` ownership lookups) and `gitlab-host-discovery.cjs` (`git show HEAD:.mcp.json`) yield nothing and the guard allows: no violation, no aliases, no table, no ownership verdict, and a `null` "could not determine".
 `after-command-hints.cjs` (placeholder-worktree probe) yields `null`, so no hint. `version-check.cjs` (`git ls-remote`) serves the same-source cache when there is one (TOOL-HOOKS-21).
 The two `cygpath -w` calls (`tryCygpathW` in `commit-message-guard.cjs` and in `native-path.cjs`) return `null` on a failure, and `toNativePath` then falls back to the single-drive-letter regex (`/c/dev` to `C:/dev`); any other mount, such as `/tmp`, is returned unchanged.
+
+### TOOL-HOOKS-29 — A command that terminates processes by name or image is denied in a Bash and a PowerShell call on every platform
+- **kind:** req
+- **depends:** TOOL-HOOKS-7, TOOL-PSG-1
+
+The fifth leg of `git-bans-guard.cjs` (PreToolUse on Bash and PowerShell; matching rules in the library `kill-by-name-rules.cjs`) denies a command whose target is selected by process name or image instead of by PID. It applies off Windows too, because a Bash session on any host can run `pkill`, and a Windows Bash session can run `taskkill`.
+Denied forms: `taskkill` with `/IM <image>` (any image, with or without `/F`, `/T`; `/IM`, `-IM` and the MSYS-escaped `//IM`, case-insensitive) or with `/FI "IMAGENAME eq <image>"`; `pkill`; `killall`; `Stop-Process -Name` and its alias `spps -Name`; a `Get-Process <name>` (also `gps`) pipeline into `Stop-Process`/`spps`; `wmic process where name=... delete` and `... call terminate`.
+The match holds when the command is quoted, chained after `&&`, `||`, `;` or `|`, wrapped (TOOL-HOOKS-7) or reached through `& cmd` / `Start-Process` in PowerShell (TOOL-PSG-1).
+
+### TOOL-HOOKS-30 — Termination by an explicit PID and every unrelated command stay allowed
+- **kind:** req
+- **depends:** TOOL-HOOKS-29
+
+Allowed: `kill <pid>` (with or without a signal), `taskkill /PID <pid>` (with or without `/F`, `/T`), `Stop-Process -Id <pid>`, `Get-Process -Id <pid> | Stop-Process`, and `wmic process where processid=<pid> delete`.
+Read-only name lookups stay allowed: `pgrep`, `tasklist`, `Get-Process <name>` without a terminating stage.
+A command that merely contains a denied word as an argument or in text (`echo pkill`, `grep killall file`, a commit message quoting `taskkill /IM`) is not a termination command and is untouched.
+A kill whose PIDs come from a by-name lookup is a by-name kill and is denied, so the PID form is allowed only for a PID that is not derived from a name.
+The accepted gaps of a static pass over one command line are recorded in the facts that follow the rule.
+
+### TOOL-HOOKS-31 — The denial names the matched form, the right way and the reason
+- **kind:** req
+- **depends:** TOOL-HOOKS-29
+
+The deny message names the form that matched (for example `taskkill /IM`, `pkill`, `Stop-Process -Name`), so the agent sees which part of its command to change.
+It states the right way: run the probe under a timeout, record the PID of the process you started, and terminate only that PID (`kill <pid>`, `taskkill /PID <pid>`, `Stop-Process -Id <pid>`).
+It states the reason: termination by name kills every process of that name on the host, including the MCP servers of every role and the other sessions, with no sign in the session that caused it.
+The message names no project, consumer or user, and never echoes the image or process name from the command.
+
+### TOOL-HOOKS-32 — An unreadable command is handled like the sibling guards: Bash allows, PowerShell denies
+- **kind:** req
+- **depends:** TOOL-HOOKS-7, TOOL-PS-6, TOOL-PS-7, TOOL-HOOKS-29
+
+On the Bash path the rule fails open (TOOL-HOOKS-7): a payload of an unexpected shape, or a shell tokenizer that is missing or throws at load, allows the call, because a guard that dies at load would break every Bash call and the guarded class is narrow.
+On the PowerShell path a command the PowerShell tokenizer cannot analyse is denied (TOOL-PS-6) with the rephrase advice of the sibling guards; the reason is the one of TOOL-PS-7, that a command word can hide in forms a static pass cannot rule out.
+A failure inside the rule is never a deny on the Bash path and never an allow of an unanalysable PowerShell command.
+On the PowerShell path a `kill-by-name-rules.cjs` that fails to load is a deny too (the load-failure message names it), and the unanalysable-command message names the termination of processes by name next to the git refusals it already lists.
+
+### TOOL-HOOKS-33 — The rule is the fifth leg of `git-bans-guard.cjs`, and a kill whose PIDs come from a by-name lookup is denied
+- **kind:** req
+- **depends:** TOOL-HOOKS-29, TOOL-HOOKS-31, TOOL-PSG-1
+
+`git-bans-guard.cjs` has five legs (remote repoint, credential-shaped argument, force push, hook-skipping flag, kill by name or image); the fifth runs after the git legs, on the same resolved command line, and starts no extra hook process.
+Denied by-name lookups feeding a kill: `kill $(pgrep <name>)`, `` kill `pidof <name>` ``, `pgrep <name> | xargs kill`, a variable assigned from such a lookup earlier in the same command (`P=$(pgrep <name>); kill $P`); in PowerShell `Stop-Process -Id (Get-Process <name>).Id`, a `$_` or `$PSItem` target of a `Stop-Process` counts only in a call that has a `Get-Process` without `-Id`, and a named variable target only when it was assigned from such a `Get-Process` in the same call; an explicit PID variable assigned in a separate statement passes.
+The message of the leg names the matched form and never the image or process name (TOOL-HOOKS-31).
+
+### TOOL-HOOKS-39 — A PowerShell variable assigned from a by-name `Get-Process` list of ids counts as a looked-up PID
+- **kind:** req
+- **depends:** TOOL-HOOKS-33
+
+A variable assigned from `@(Get-Process <name> | % Id)` or from `$(Get-Process <name>).Id`, used as the target of a later `Stop-Process`, is a PID derived from a name and is denied like the other name-fed forms.
+
+### TOOL-HOOKS-34 — The kill-by-name rule has a list of accepted undetected forms
+- **kind:** info
+- **depends:** TOOL-HOOKS-33, TOOL-HOOKS-40
+
+Not caught, as accepted gaps of a static pass over one command line:
+- a kill inside a script file;
+- a by-name lookup other than `pgrep`, `pidof` and `Get-Process` feeding a kill (`ps | grep | awk | xargs kill`, `pgrep <name> | while read p; do kill $p; done`);
+- a PowerShell kill through .NET or CIM (`$_.Kill()`, `Invoke-CimMethod ... Terminate`);
+- `skill` and `snice`, which also select by name;
+- a launcher with a positional argument before the command (`chrt`, `taskset`), `find -exec`, `watch` and `parallel`;
+- the further forms of TOOL-HOOKS-40.
+
+### TOOL-HOOKS-40 — The kill-by-name rule also leaves launchers, `case` branches, stdin scripts, variable command words and `foreach` loops undetected
+- **kind:** info
+- **depends:** TOOL-HOOKS-33
+
+Not caught, as further accepted gaps of a static pass over one command line:
+- the launchers `unshare`, `nsenter` and `script -c`;
+- a kill inside a `case` branch (`case x in x) pkill y;; esac`);
+- a script fed on stdin (`| sh`, `<<<`);
+- a command word held in a variable (`K=pkill; $K x`);
+- a PowerShell `foreach` loop variable over a by-name `Get-Process` result.
+
+### TOOL-HOOKS-35 — A `tskill` by name, any non-PID `taskkill /FI` filter and `Stop-Process -ProcessName` are denied like the other by-name forms
+- **kind:** req
+- **depends:** TOOL-HOOKS-29
+
+Also denied: `tskill <name>` (a numeric `tskill <pid>` stays allowed); `taskkill /FI` with any filter other than a PID filter and no `/PID`, because a filter such as one on the user selects many processes (`/FI "PID eq <n>"` and `/PID <n> /FI ...` stay allowed); and `Stop-Process -ProcessName`, the alias of `-Name`, with every prefix from `-Pr`.
+
+### TOOL-HOOKS-36 — The kill-by-name rule sees through the launchers `ionice`, `stdbuf`, `pkexec`, `busybox` and `su -c`
+- **kind:** req
+- **depends:** TOOL-HOOKS-29, TOOL-HOOKS-7, TOOL-HOOKS-34
+
+On top of the wrappers the shared resolver unwraps (TOOL-HOOKS-7), the rule unwraps `ionice`, `stdbuf`, `pkexec`, `busybox <applet>` and `su [user] -c "<command>"` (the string after `-c` is read as a command line); `flock` (both `<file> <command>` and `-c "<command>"`) and `runuser` (`-c "<command>"` and `-u <user> -- <command>`) are unwrapped the same way, so a by-name kill behind one of them is denied like the bare command.
+Launchers with a positional argument before the command are not unwrapped (TOOL-HOOKS-34).
+
+### TOOL-HOOKS-37 — `pkill` and `pgrep` that select by parent, group, session or pidfile, and the command lookups, stay allowed
+- **kind:** req
+- **depends:** TOOL-HOOKS-29, TOOL-HOOKS-30
+
+`pkill` with `-P`, `-g`, `-s` or `-F` and no pattern word selects by relation or pidfile rather than by name and is allowed, as is the same `pgrep` option feeding a kill; with a pattern word it is still denied, and `pkill -u` is denied.
+Clustered short options count as the same selectors (`-fP 5`, `-lP5` are PID-scoped).
+The lookups `command -v`, `command -V`, `which` and `type` are read-only and untouched; `command -v` and `-V` count as a lookup only when `command` is the resolved command word.
+
+### TOOL-HOOKS-38 — The shared command resolver skips the shell reserved words before the command word, for every guard that uses it
+- **kind:** req
+- **depends:** TOOL-HOOKS-7
+
+`command-resolve.cjs` skips `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `time` (also `time -p`) in front of the command word, so a command after one of them (`if x; then git push --force; fi`) is judged as the plain command.
+Every guard that resolves a segment through it sees the same command, so the force-push, hook-skipping, remote-repoint and credential legs of `git-bans-guard.cjs` and the kill-by-name leg cover these shapes alike.

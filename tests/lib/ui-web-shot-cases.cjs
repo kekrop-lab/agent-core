@@ -147,7 +147,8 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
 {
   const root = tree(true);
   const dom = path.join(root, 'dom.json');
-  fs.writeFileSync(dom, JSON.stringify([{ dataDs: 'DS-BTNX' }, { dataDs: ' DS-BTN@3 ' }, { dataDs: 'DS-BTN' }]));
+  fs.writeFileSync(dom, JSON.stringify([{ dataDs: 'DS-BTNX', rect: { left: 300, top: 300, width: 5, height: 5 } },
+    { dataDs: ' DS-BTN@3 ', rect: { left: 20, top: 30, width: 40, height: 20 } }, { dataDs: 'DS-BTN', rect: { left: 400, top: 400, width: 5, height: 5 } }]));
   const params = path.join(root, 'params.json');
   fs.writeFileSync(params, JSON.stringify({ 'btn--default': { ds: 'DS-BTN', state: 'default' }, 'btn--hover': { ds: 'DS-BTN', state: 'hover' }, 'btn--other': {} }));
   fs.writeFileSync(path.join(root, 'one.txt'), 'DS-BTN\n');
@@ -156,8 +157,13 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   eq('UI-WEB-27 the default renderer renders samples and stories (no baseline: exit 1)', 1, r.status);
   eq('UI-WEB-27 no story is missing: the parameters were read from the page', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover', r.stdout.trim());
   const c = calls(root);
-  const shots = c.filter((x) => x.call === 'element.screenshot');
-  check('UI-WEB-27 the first element in document order carrying the ID (or ID@version, whitespace ignored) is captured, never DS-BTNX', shots.length >= 2 && shots.every((x) => x.dataDs === ' DS-BTN@3 '), shots);
+  const shots = c.filter((x) => x.call === 'page.screenshot');
+  // UI-WEB-27: the box of the first match (20,30 40x20) grown by 8 on every side: the clip of a sample and of a story alike, and no
+  // element shot (that one would crop to the box).
+  const GROWN = { x: 12, y: 22, width: 56, height: 36 };
+  check('UI-WEB-27 the first element in document order carrying the ID (or ID@version, whitespace ignored) is captured, never DS-BTNX', shots.length >= 3 && shots.every((x) => JSON.stringify(x.opts.clip) === JSON.stringify(GROWN)), shots);
+  eq('UI-WEB-27 a web shot is never a crop to the element box', 0, c.filter((x) => x.call === 'element.screenshot').length);
+  check('UI-WEB-27 the shot is of the whole page, so the clip is in page coordinates', shots.every((x) => x.opts.fullPage === true), shots);
   check('UI-WEB-28 the element screenshot disables animations and hides the caret', shots.every((x) => x.opts.animations === 'disabled' && x.opts.caret === 'hide'));
   const styles = c.filter((x) => x.call === 'addStyleTag');
   check('UI-WEB-28 every page of the comparison hides the pseudo-locale toggle, sample pages and story pages alike', styles.length >= 4 && styles.every((x) => x.content.includes('[data-pseudo-skip]{display:none!important}')), styles);
@@ -177,6 +183,27 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   fs.writeFileSync(dom, '[]');
   const none = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_DOM: dom, FAKE_PW_PARAMS: params }), cwd: root });
   eq('UI-WEB-27 a page without the tagged element is NO-ROOT', 'NO-ROOT src/ui/base/controls/btn/design/samples/default.html DS-BTN default\nNO-ROOT src/ui/base/controls/btn/design/samples/hover.html DS-BTN hover', none.stdout.trim());
+  // UI-WEB-27: the region stops at the page edge. A box 3 px from the left and at the top of a 100x30 page reaches 8 px past it
+  // everywhere but there: x and y clamp to 0, the right and the bottom to the page size (not box plus outset on those sides).
+  const edgePage = path.join(root, 'page.json');
+  const edgeShots = (rect, page) => {
+    fs.writeFileSync(dom, JSON.stringify([{ dataDs: 'DS-BTN', rect }]));
+    fs.writeFileSync(edgePage, JSON.stringify(page));
+    fs.rmSync(path.join(root, 'pw.log'), { force: true });
+    run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_DOM: dom, FAKE_PW_PARAMS: params, FAKE_PW_PAGE: edgePage }), cwd: root });
+    return calls(root).filter((x) => x.call === 'page.screenshot').map((x) => JSON.stringify(x.opts.clip));
+  };
+  const edge = edgeShots({ left: 3, top: 0, width: 40, height: 20 }, { width: 100, height: 30 });
+  check('UI-WEB-27 at the page edge the region is clamped: top left at 0, right and bottom at the page size', edge.length >= 3 && edge.every((x) => x === JSON.stringify({ x: 0, y: 0, width: 51, height: 28 })), edge);
+  const wide = edgeShots({ left: 80, top: 10, width: 20, height: 10 }, { width: 100, height: 200 });
+  check('UI-WEB-27 a box that ends at the right page edge ends the region there', wide.every((x) => x === JSON.stringify({ x: 72, y: 2, width: 28, height: 26 })), wide);
+  const scrolled = edgeShots({ left: 20, top: 30, width: 40, height: 20 }, { width: 640, height: 2000, scrollY: 500 });
+  check('UI-WEB-27 the clip is in page coordinates: a scrolled page adds its offset', scrolled.every((x) => x === JSON.stringify({ x: 12, y: 522, width: 56, height: 36 })), scrolled);
+  const fraction = edgeShots({ left: 20.4, top: 30.6, width: 40.2, height: 20 }, { width: 640, height: 480 });
+  check('UI-WEB-27 a fractional box is rounded outwards to whole pixels', fraction.every((x) => x === JSON.stringify({ x: 12, y: 22, width: 57, height: 37 })), fraction);
+  const { SHOT_OUTSET_PX } = require(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-renderer.cjs'));
+  eq('UI-WEB-27 the outset of the layer is 8 CSS px', 8, SHOT_OUTSET_PX);
+  fs.writeFileSync(dom, '[]');
   const launch = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_MODE: 'launch-fails' }), cwd: root });
   eq('UI-WEB-21 compare with a browser that cannot start exits 1', 1, launch.status);
   check('UI-WEB-21 compare names the install command', launch.stderr.includes('npx playwright install chromium'), launch.stderr);

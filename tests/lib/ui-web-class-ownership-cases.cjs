@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 
 const repo = path.resolve(__dirname, '..', '..');
 const TOOLING = path.join(repo, 'stack', 'ui-web', 'tooling');
@@ -600,7 +600,7 @@ for (const old of ['design/palette', 'design/samples', 'design/style/screens', '
 
 // ---- UI-WEB-82: the rule text states the scope rule, the browser floor and what the check does not catch ----------------------
 {
-  const style = fs.readFileSync(path.join(repo, 'stack', 'ui-web', 'style.md'), 'utf8').split('\n');
+  const style = readText(path.join(repo, 'stack', 'ui-web', 'style.md')).split('\n');
   // The rule is one bullet: its first line, then its indented continuation (the example) up to the next bullet.
   const from = style.findIndex((l) => l.includes('it never reaches into the markup of another element'));
   let to = style.findIndex((l, k) => k > from && /^\* /.test(l));

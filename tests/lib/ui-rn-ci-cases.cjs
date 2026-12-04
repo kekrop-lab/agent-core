@@ -11,13 +11,13 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const vm = require('vm');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, pinsPlaywright, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-rn-fixture.cjs');
 const { installCases } = require('./ui-install-cases.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-react-native');
-const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
+const read = (rel) => readText(path.join(LAYER, ...rel.split('/')));
 const fragment = (name) => yaml.parseFragment(read(`ci/${name}.yml`));
 const FAKE = path.join(__dirname, 'fake-rn-renderer.cjs');
 
@@ -38,7 +38,7 @@ check('UI-RN-35 TOOL-IMG-7 the layer image tag is v<recorded Playwright version>
 const RN_DEFAULT = `$CI_REGISTRY_IMAGE/agent-core-ui-react-native:${table['Layer image tag']}`;
 // TOOL-IMG-4: the Dockerfile of the image repeats the table and holds neither Storybook nor react-native-web
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'images', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8').replace(/^\s*#.*$/gm, '');
+  const dockerfile = readText(path.join(fx.repo, 'stack', 'ui-react-native', 'images', 'agent-core-ui-react-native', 'Dockerfile')).replace(/^\s*#.*$/gm, '');
   eq('TOOL-IMG-4 UI-RN-35 the image is built on the official Playwright image of the recorded Playwright version, exact tag', `FROM mcr.microsoft.com/playwright:v${table.Playwright}-noble`, (dockerfile.match(/^FROM .*$/m) || [''])[0]);
   const pkgs = {};
   for (const m of dockerfile.matchAll(/^\s+((?:@[a-z-]+\/)?[a-z-]+)@([0-9.]+)\b/gm)) pkgs[m[1]] = m[2];
@@ -133,13 +133,17 @@ function releaseRules(label, job) {
   eq('UI-RN-25 the Storybook build command is a variable with the documented default', 'npx storybook build -o storybook-static', defaults.variables.UI_RN_STORYBOOK_BUILD);
   eq('UI-RN-25 UI-RN-26 both jobs publish the output directory whether the job passes or fails', 'always ui-rn-screenshots/', `${defaults.artifacts.when} ${defaults.artifacts.paths.join(' ')}`);
   check('UI-RN-27 neither job sets its own image, so the hook can', !('image' in mr) && !('image' in rel));
-  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'), 'utf8');
-  check('UI-RN-52 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && !/STORYBOOK_VERSION|REACT_NATIVE_WEB_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
+  const body = readText(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'));
+  // A Windows checkout materialises the script with CRLF: the pin must be proven there too (host-independent copy).
+  const crlf = body.replace(/\r?\n/g, '\r\n');
+  check('UI-RN-52 the pin is proven on a CRLF copy of the job body', pinsPlaywright(crlf, table.Playwright));
+  check('UI-RN-52 a CRLF copy with another version is not a pin', !pinsPlaywright(crlf.replace(`PLAYWRIGHT_VERSION=${table.Playwright}`, 'PLAYWRIGHT_VERSION=0.0.0'), table.Playwright));
+  check('UI-RN-52 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', pinsPlaywright(body, table.Playwright) && !/STORYBOOK_VERSION|REACT_NATIVE_WEB_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
 }
 
 // ---- UI-RN-47: the one CI job with a real browser runs in the pinned Playwright image ---------------------------
 {
-  const ci = fs.readFileSync(path.join(fx.repo, '.gitlab-ci.yml'), 'utf8');
+  const ci = readText(path.join(fx.repo, '.gitlab-ci.yml'));
   const job = /^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci);
   check('UI-RN-47 the repository CI has the job tests-playwright', job !== null);
   const body = job ? job[1] : '';
@@ -147,9 +151,9 @@ function releaseRules(label, job) {
   check('UI-RN-47 TOOL-IMG-1 it installs nothing: Playwright and the axe packages are in the image', !/npm install|apk add|playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
   check('UI-RN-47 and makes a missing browser a failure, not a skip', /UI_RN_RENDERER_REQUIRE_BROWSER: "1"/.test(body));
   check('UI-RN-47 merge requests only, like the other test groups', /merge_request_event/.test(body));
-  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser, the render determinism across launches and the image wait for a root that appears during the first settle and real Prettier on the format jobs and the page script of the UI board in a real browser and the pages of one browser used at once and the board built with the real lookup and the restore of the tree offset of the board when its layout comes late and the on-demand screenshot run of the web layer on a fixture palette, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh\nsh tests/ui-browser-late-root.test.sh\nsh tests/ui-format-prettier.test.sh\nsh tests/ui-board-browser.test.sh\nsh tests/ui-render-workers-browser.test.sh\nsh tests/ui-board-workers-browser.test.sh\nsh tests/ui-web-ondemand-browser.test.sh\nsh tests/ui-board-offset-restore.test.sh',fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').trim());
-  check('UI-RN-47 no other test list runs it (it is CI-only in its own job)', ['core', 'coreutils', 'curl', 'alpine', 'maven'].every((g) => !fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', `${g}.list`), 'utf8').includes('ui-rn-renderer')));
-  const real = fs.readFileSync(path.join(fx.repo, 'tests', 'lib', 'ui-rn-renderer-cases.cjs'), 'utf8').replace(/^\/\/.*$/gm, '');
+  eq('UI-RN-47 its list holds the renderer test and the real browser tests of the web and React Native accessibility gates, the web icon copy render, the settle step of the browser module, the real screenshot renderer of the web layer and the determinism module in a browser, the render determinism across launches and the image wait for a root that appears during the first settle and real Prettier on the format jobs and the page script of the UI board in a real browser and the pages of one browser used at once and the board built with the real lookup and the restore of the tree offset of the board when its layout comes late and the on-demand screenshot run of the web layer on a fixture palette, nothing else', 'sh tests/ui-rn-renderer.test.sh\nsh tests/ui-web-a11y-browser.test.sh\nsh tests/ui-web-icons-browser.test.sh\nsh tests/ui-rn-a11y-browser.test.sh\nsh tests/ui-browser-settle.test.sh\nsh tests/ui-web-renderer-browser.test.sh\nsh tests/ui-determinism-browser.test.sh\nsh tests/ui-browser-render-determinism.test.sh\nsh tests/ui-browser-late-root.test.sh\nsh tests/ui-format-prettier.test.sh\nsh tests/ui-board-browser.test.sh\nsh tests/ui-render-workers-browser.test.sh\nsh tests/ui-board-workers-browser.test.sh\nsh tests/ui-web-ondemand-browser.test.sh\nsh tests/ui-board-offset-restore.test.sh',readText(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list')).trim());
+  check('UI-RN-47 no other test list runs it (it is CI-only in its own job)', ['core', 'coreutils', 'curl', 'alpine', 'maven'].every((g) => !readText(path.join(fx.repo, 'scripts', 'ci-test-groups', `${g}.list`)).includes('ui-rn-renderer')));
+  const real = readText(path.join(fx.repo, 'tests', 'lib', 'ui-rn-renderer-cases.cjs')).replace(/^\/\/.*$/gm, '');
   check('UI-RN-47 the renderer cases use no fake of Playwright', !/fake-playwright|fake-rn-renderer|fake-renderer/.test(real));
 }
 
@@ -262,8 +266,8 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   eq('UI-RN-26 the full mode runs every element with no merge request variable (exit)', 1, r.status);
   eq('UI-RN-26 the full mode selects the whole palette', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
   eq('UI-RN-26 the full mode needs no merge request target', 1, job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
-  check('UI-RN-26 the full mode fetches nothing from origin', !/fetch/.test(fs.readFileSync(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh'), 'utf8').split('full)')[1].split(';;')[0]));
-  check('UI-RN-26 only the full mode passes --release to compare, never an environment variable', (() => { const b = fs.readFileSync(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh'), 'utf8'); const full = b.split('full)')[1].split(';;')[0]; const mr = b.split('\n  mr)')[1].split(';;')[0]; return full.includes('compare_args="--release"') && !mr.includes('--release') && !/\$\{?[A-Z_]*RELEASE/.test(b.replace(/^#.*$/gm, '')); })());
+  check('UI-RN-26 the full mode fetches nothing from origin', !/fetch/.test(readText(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh')).split('full)')[1].split(';;')[0]));
+  check('UI-RN-26 only the full mode passes --release to compare, never an environment variable', (() => { const b = readText(path.join(LAYER, 'tooling/ui-rn-screenshots-job.sh')); const full = b.split('full)')[1].split(';;')[0]; const mr = b.split('\n  mr)')[1].split(';;')[0]; return full.includes('compare_args="--release"') && !mr.includes('--release') && !/\$\{?[A-Z_]*RELEASE/.test(b.replace(/^#.*$/gm, '')); })());
   check('UI-RN-48 UI-RN-50 the job of a project with a lock file installs its own dependencies (npm ci) and adds nothing on top', job(root, 'full').calls.startsWith(NPM_CI) && !/npm install/.test(job(root, 'full').calls));
   // The reproduction of the defect: a pnpm project (package.json + pnpm-lock.yaml) used to get an unlocked npm install.
   fs.rmSync(path.join(root, 'package-lock.json'));
@@ -284,7 +288,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   const r = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   eq('UI-RN-25 the push mode selects the whole palette, with no merge request variable', 'DS-BTN\nDS-CARD\nDS-LONE', r.stdout.split('\n').slice(0, 3).join('\n'));
   eq('UI-RN-25 the push mode installs like the full mode', job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n').slice(0, 3).join('\n'), r.calls.split('\n').slice(0, 3).join('\n'));
-  const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'), 'utf8');
+  const body = readText(path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh'));
   const pushMode = body.split('\n  push)')[1].split(';;')[0];
   check('UI-RN-25 the push mode never passes --release to compare, and fetches nothing from origin', pushMode.includes('compare_args=""') && pushMode.includes('select_args="--full"') && !pushMode.includes('--release') && !/fetch/.test(pushMode));
   const auto = job(root, 'auto', { CI_PIPELINE_SOURCE: 'push', CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
@@ -374,7 +378,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
 // ---- UI-RN-48, UI-RN-49, UI-RN-50: the install step alone, with stand-ins for npm, pnpm and yarn ----------------------
 const JOB = path.join(LAYER, 'tooling', 'ui-rn-screenshots-job.sh');
 installCases({
-  check, eq, tmp, put, table, body: fs.readFileSync(JOB, 'utf8'), script: JOB, label: 'ui-rn-screenshots', envVar: 'UI_RN_INSTALL',
+  check, eq, tmp, put, table, body: readText(JOB), script: JOB, label: 'ui-rn-screenshots', envVar: 'UI_RN_INSTALL',
   facts: { lock: 'UI-RN-48', override: 'UI-RN-49', pinned: 'UI-RN-50', table: 'UI-RN-35' },
 });
 check('UI-RN-50 the table keeps react-native-web as a tested version, exact', /^[0-9]+\.[0-9]+\.[0-9]+$/.test(table['react-native-web']));

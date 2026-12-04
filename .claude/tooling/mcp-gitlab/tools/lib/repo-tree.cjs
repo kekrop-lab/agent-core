@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.44.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/repo-tree.cjs — the recursive repository-tree walk and the changed-path comparison of two trees
  * (Task #1167), shared by tools/lib/mr-support.cjs's readMrChangedDiffs (an MR over the instance diff limits),

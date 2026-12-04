@@ -17,8 +17,6 @@ const REPO = path.resolve(__dirname, '..', '..');
 const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
 const { BrowserError } = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 const renderer = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'));
-const embed = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs'));
-const fx = require('./ui-web-fixture.cjs');
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -54,31 +52,23 @@ async function main() {
   put(sb, 'iframe.html', `<!doctype html><html><head><meta charset="utf-8"><style>
 body { margin: 0; }
 .box { position: absolute; left: 20px; top: 40px; width: 40px; height: 20px; background: rgb(0, 255, 0); }
+/* A focus ring drawn outside the box: 3 px wide, 2 px off it, so it spans 2..5 px outside (within the 8 px outset). */
+.ring { outline: 3px solid rgb(255, 0, 0); outline-offset: 2px; }
+.corner { left: 0; top: 0; }
+.far { left: 160px; top: 80px; }
 </style></head><body>
 <div id="storybook-root"></div>
 <script>
 var id = new URLSearchParams(location.search).get('id');
 var body = document.body;
 function params() { body.setAttribute('data-ui-web-ds', 'DS-BTN'); body.setAttribute('data-ui-web-state', 'default'); }
-function box() { var d = document.createElement('div'); d.className = 'box'; d.setAttribute('data-ds', 'DS-BTN@1'); body.appendChild(d); }
+function box(extra) { var d = document.createElement('div'); d.className = 'box' + (extra ? ' ' + extra : ''); d.setAttribute('data-ds', 'DS-BTN@1'); body.appendChild(d); }
 if (id === 'btn--now') { params(); box(); body.className = 'sb-show-main'; }
+else if (id === 'btn--ring') { params(); box('ring'); body.className = 'sb-show-main'; }
+else if (id === 'btn--corner') { params(); box('corner'); body.className = 'sb-show-main'; }
+else if (id === 'btn--far') { params(); box('far'); body.className = 'sb-show-main'; }
 else if (id === 'btn--late') { params(); body.className = 'sb-show-main'; setTimeout(box, 1500); }
-else if (id === 'btn--late-image') { params(); body.className = 'sb-show-main'; setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.display = 'inline-block'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/slow.png'; d.appendChild(i); body.appendChild(d); }, 1500); }
-else if (id === 'btn--form') {
-  // A story whose controls hold live state that no attribute shows (UI-WEB-158): properties only, as a user typing would leave them.
-  params();
-  var f = document.createElement('div'); f.setAttribute('data-ds', 'DS-BTN@1'); f.className = 'f';
-  var t = document.createElement('input'); t.type = 'text'; t.value = 'typed'; f.appendChild(t);
-  var e = document.createElement('input'); e.type = 'text'; f.appendChild(e);
-  var c = document.createElement('input'); c.type = 'checkbox'; c.checked = true; f.appendChild(c);
-  var u = document.createElement('input'); u.type = 'checkbox'; u.setAttribute('checked', ''); u.checked = false; f.appendChild(u);
-  var a = document.createElement('textarea'); a.value = 'hello'; f.appendChild(a);
-  var s = document.createElement('select');
-  var o1 = document.createElement('option'); o1.value = 'a'; o1.textContent = 'A'; s.appendChild(o1);
-  var o2 = document.createElement('option'); o2.value = 'b'; o2.textContent = 'B'; s.appendChild(o2); o2.selected = true;
-  f.appendChild(s);
-  body.appendChild(f); body.className = 'sb-show-main';
-}
+else if (id === 'btn--late-image') { params(); body.className = 'sb-show-main'; setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.display = 'inline-block'; d.style.verticalAlign = 'top'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/slow.png'; d.appendChild(i); body.appendChild(d); }, 1500); }
 else if (id === 'btn--never') { params(); body.className = 'sb-show-main'; }
 else if (id === 'scr--home') { body.setAttribute('data-ui-web-screen', 'src/app/home'); body.setAttribute('data-ui-web-state', 'empty'); body.className = 'sb-show-main'; }
 else if (id === 'scr--both') { params(); body.setAttribute('data-ui-web-screen', 'src/app/home'); body.className = 'sb-show-main'; }
@@ -95,25 +85,31 @@ if (body.className === 'sb-show-main' && id !== 'race--late-params') document.ge
   const dims = (buf) => { const d = png.decode(buf); return `${d.width}x${d.height}`; };
   try {
     const now = await r.story('btn--now');
-    eq('UI-WEB-27 a story whose root is there at once is captured', 'DS-BTN default 40x20', `${now.ds} ${now.state} ${now.png === null ? null : dims(now.png)}`);
+    eq('UI-WEB-27 a story whose root is there at once is captured', 'DS-BTN default 56x36', `${now.ds} ${now.state} ${now.png === null ? null : dims(now.png)}`);
 
-    // UI-WEB-150, UI-WEB-158: storyMarkup is what the refresh of the embedded copies reads: the parameters and the serialized root.
-    const sm = await r.storyMarkup('btn--now');
-    eq('UI-WEB-150 storyMarkup of a story is its parameters and the markup of its root element', 'DS-BTN default <div class="box" data-ds="DS-BTN@1"></div>', `${sm.ds} ${sm.state} ${sm.markup}`);
-    const form = await r.storyMarkup('btn--form');
-    eq('UI-WEB-158 the live state of the form controls is written as attributes: value, checked, textarea text, selected; an empty input and an unchecked box get none',
-      '<div data-ds="DS-BTN@1" class="f"><input type="text" value="typed"><input type="text"><input type="checkbox" checked=""><input type="checkbox"><textarea>hello</textarea><select><option value="a">A</option><option value="b" selected="">B</option></select></div>', form.markup);
-    const plainMarkup = await r.storyMarkup('plain--story');
-    eq('UI-WEB-150 storyMarkup of a story with no parameter is three nulls', 'null null null', `${plainMarkup.ds} ${plainMarkup.state} ${plainMarkup.markup}`);
-    let brokenMarkup = null;
-    try { await r.storyMarkup('btn--broken'); } catch (e) { brokenMarkup = e; }
-    check('UI-WEB-154 storyMarkup of a story that failed to render is a BrowserError naming it', brokenMarkup instanceof BrowserError && brokenMarkup.message.includes('btn--broken'), brokenMarkup && brokenMarkup.message);
+    // UI-WEB-27: the focus ring outside the box is in the shot, whole; the size is the box plus twice the outset; at the page edge the
+    // region stops there. The pixel is read in the shot, whose (8, 8) is the box corner.
+    const px = (buf, x, y) => { const d = png.decode(buf); const ch = d.colorType === 6 ? 4 : 3; return d.rows[y] === undefined ? 'outside' : Array.from(d.rows[y].subarray(x * ch, x * ch + 3)).join(','); };
+    const ring = await r.story('btn--ring');
+    eq('UI-WEB-27 a story with an outline focus ring outside its box is the box plus 8 px on every side', '56x36', dims(ring.png));
+    eq('UI-WEB-27 the ring is in the shot on the left of the box (3..5 px outside it), the gap and the box inside it as they are', '255,0,0 255,255,255 0,255,0',
+      `${px(ring.png, 4, 18)} ${px(ring.png, 7, 18)} ${px(ring.png, 10, 18)}`);
+    eq('UI-WEB-27 the ring is whole on the right and below (the far corner of the region)', '255,0,0 255,0,0', `${px(ring.png, 50, 18)} ${px(ring.png, 30, 32)}`);
+    put(root, 'sample.html', `<!doctype html><html><head><meta charset="utf-8"><style>body { margin: 0; }
+.box { position: absolute; left: 20px; top: 40px; width: 40px; height: 20px; background: rgb(0, 255, 0); outline: 3px solid rgb(255, 0, 0); outline-offset: 2px; }
+</style></head><body><div class="box" data-ds="DS-BTN@1"></div></body></html>`);
+    const sampleRing = await r.sample(path.join(root, 'sample.html'), 'DS-BTN');
+    eq('UI-WEB-27 a sample has the same region as a story: 56x36 with the ring in it', '56x36 255,0,0', `${dims(sampleRing)} ${px(sampleRing, 4, 18)}`);
+    const corner = await r.story('btn--corner');
+    eq('UI-WEB-27 a box at the top left corner of the page: the region stops at the page edge, 48x28 (not 56x36)', '48x28 0,255,0', `${dims(corner.png)} ${px(corner.png, 0, 0)}`);
+    const far = await r.story('btn--far');
+    eq('UI-WEB-27 a box at the bottom right corner of the page: the region stops at the page edge, 48x28', '48x28 0,255,0', `${dims(far.png)} ${px(far.png, 8, 8)}`);
 
     const late = await r.story('btn--late');
-    eq('UI-WEB-27 UI-WEB-65 a root that appears 1.5 s after sb-show-main is waited for and captured, not NO-ROOT', 'DS-BTN default 40x20', `${late.ds} ${late.state} ${late.png === null ? null : dims(late.png)}`);
+    eq('UI-WEB-27 UI-WEB-65 a root that appears 1.5 s after sb-show-main is waited for and captured, not NO-ROOT', 'DS-BTN default 56x36', `${late.ds} ${late.state} ${late.png === null ? null : dims(late.png)}`);
 
     const lateImage = await r.story('btn--late-image');
-    eq('UI-WEB-28 the image of a late root is awaited before the capture: it is green, not blank', '8x8 0,255,0', lateImage.png === null ? null : `${dims(lateImage.png)} ${Array.from(png.decode(lateImage.png).rows[0].subarray(0, 3)).join(',')}`);
+    eq('UI-WEB-28 the image of a late root is awaited before the capture: it is green, not blank', '16x16 0,255,0', lateImage.png === null ? null : `${dims(lateImage.png)} ${Array.from(png.decode(lateImage.png).rows[0].subarray(0, 3)).join(',')}`);
 
     const startedAt = Date.now();
     const never = await r.story('btn--never');
@@ -152,24 +148,6 @@ if (body.className === 'sb-show-main' && id !== 'race--late-params') document.ge
     const lookupStart = Date.now();
     for (let n = 0; n < 5; n++) for (const id of timed) await r.storyParams(id);
     process.stdout.write(`TIMING storyParams: ${((Date.now() - lookupStart) / (5 * timed.length)).toFixed(1)} ms per story (${5 * timed.length} lookups)\n`);
-
-    // UI-WEB-161, UI-WEB-166: the check run end to end with the real renderer on the synthetic Storybook: a marked copy that equals the markup of
-    // its story is clean, a drifted one is EMBED-DRIFT, and the seconds of the step are printed for the CI log (the figure UI-WEB-166 records).
-    const project = fx.project();
-    fx.copyDir(sb, path.join(project, 'storybook-static'));
-    put(project, 'storybook-static/index.json', { v: 5, entries: { 'btn--now': { type: 'story', id: 'btn--now', name: 'now', title: 'btn', importPath: './src/btn/btn.stories.tsx' } } });
-    const SAMPLE = 'src/ui/base/controls/card/design/samples/default.html';
-    const sample = (inner) => `<!doctype html><div data-ds="DS-CARD@1">${inner}</div>\n`;
-    const runCheck = async () => embed.run(embed.parseArgs(['check', '--root', project, '--storybook', 'storybook-static']));
-    put(project, SAMPLE, sample('<div class="box" data-ds="DS-BTN@1" data-ds-state="default"></div>'));
-    const checkStart = Date.now();
-    const clean = await runCheck();
-    const checkMs = Date.now() - checkStart;
-    eq('UI-WEB-161 a marked copy that equals the story markup the real browser serialized is clean', '0 ui-web-embed: OK (1 checked, 0 unmarked)', `${clean.code} ${clean.lines.join('|')}`);
-    process.stdout.write(`TIMING embed-check: ${(checkMs / 1000).toFixed(2)} s (one copy of one story, the browser start included)\n`);
-    put(project, SAMPLE, sample('<div class="box old" data-ds="DS-BTN@1" data-ds-state="default"></div>'));
-    const drifted = await runCheck();
-    eq('UI-WEB-161 a copy that differs from the real story markup is one EMBED-DRIFT', `1 EMBED-DRIFT ${SAMPLE}:1 DS-BTN default`, `${drifted.code} ${drifted.lines.join('|')}`);
   } finally {
     await r.close();
     slow.closeAllConnections();

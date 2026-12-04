@@ -13,13 +13,13 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const cp = require('child_process');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-rn-fixture.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-react-native');
 const TOOLING = path.join(LAYER, 'tooling');
-const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
+const read = (rel) => readText(path.join(LAYER, ...rel.split('/')));
 const A11Y = path.join(TOOLING, 'ui-rn-a11y.cjs');
 const JOB = path.join(TOOLING, 'ui-rn-a11y-job.sh');
 const gate = require(A11Y);
@@ -40,11 +40,11 @@ const AXE = table['axe-core'];
 // ---- UI-RNA-20: the pinned versions ------------------------------------------------------------------------------
 check('UI-RNA-20 the table has @axe-core/playwright and axe-core, each one exact version', SEMVER.test(AXE_PW) && SEMVER.test(AXE), `${AXE_PW} ${AXE}`);
 eq('UI-RNA-20 axe-core is the version @axe-core/playwright is released with', AXE_PW, AXE);
-const body = fs.readFileSync(JOB, 'utf8');
+const body = readText(JOB);
 check('UI-RNA-20 the job script holds no version and installs no axe package (the image carries them)', !/AXE_[A-Z_]*VERSION/.test(body) && (body.replace(/^\s*#.*$/gm, '').match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).length === 0 && !/axe-core@|@axe-core\/playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
 // TOOL-IMG-4: the Dockerfile of the React Native image carries the axe packages at the versions of the table
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'images', 'agent-core-ui-react-native', 'Dockerfile'), 'utf8');
+  const dockerfile = readText(path.join(fx.repo, 'stack', 'ui-react-native', 'images', 'agent-core-ui-react-native', 'Dockerfile'));
   check('UI-RNA-20 TOOL-IMG-4 the Dockerfile of the React Native image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
 }
 check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
@@ -57,22 +57,22 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
 
 // The repository's own real-browser job installs the same versions in one command and runs the browser test.
 {
-  const ci = fs.readFileSync(path.join(fx.repo, '.gitlab-ci.yml'), 'utf8');
+  const ci = readText(path.join(fx.repo, '.gitlab-ci.yml'));
   const jobText = (/^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci) || [null, ''])[1];
   check('UI-RNA-20 TOOL-IMG-3 the tests-playwright job runs on the web image of the registry, which carries Playwright and the axe packages, and installs nothing', /image: \$CI_REGISTRY_IMAGE\/agent-core-ui-web:v[0-9.]+-[1-9][0-9]*\n/.test(jobText) && !/npm install|apk add/.test(jobText.replace(/^\s*#.*$/gm, '')), jobText);
   check('UI-RNA-19 and makes a missing browser a failure of the real-browser test, not a skip', /UI_RN_A11Y_REQUIRE_BROWSER: "1"/.test(jobText));
-  check('UI-RNA-19 the real-browser test is in the playwright group', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').split('\n').includes('sh tests/ui-rn-a11y-browser.test.sh'));
+  check('UI-RNA-19 the real-browser test is in the playwright group', readText(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list')).split('\n').includes('sh tests/ui-rn-a11y-browser.test.sh'));
 }
 
 // ---- UI-RNA-4: the engine is shared, the fixture pages are text in a module of stack/ui, no .html file ships
 {
   const UI = path.join(fx.repo, 'stack', 'ui', 'tooling');
-  const web = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y.cjs'), 'utf8');
-  const rn = fs.readFileSync(A11Y, 'utf8');
+  const web = readText(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y.cjs'));
+  const rn = readText(A11Y);
   check('UI-RNA-4 the shared engine and its fixtures are modules of stack/ui/tooling', fs.existsSync(path.join(UI, 'ui-a11y-core.cjs')) && fs.existsSync(path.join(UI, 'ui-a11y-fixtures.cjs')));
   check('UI-RNA-4 neither layer script holds the engine: each passes a profile to the shared module', web.includes("require('../../ui/tooling/ui-a11y-core.cjs')") && rn.includes("require('../../ui/tooling/ui-a11y-core.cjs')") && !/page\.keyboard|AxeBuilder|installAgent/.test(rn));
   check('UI-RNA-4 the React Native profile tags a root element with data-testid, the web one with data-ds', /rootAttr: 'data-testid'/.test(rn) && /rootAttr: 'data-ds'/.test(web));
-  check('UI-RNA-4 the React Native profile names the body attributes of a story data-ui-rn-ds and data-ui-rn-state, as the renderer reads them', /ds: 'data-ui-rn-ds', state: 'data-ui-rn-state'/.test(rn) && fs.readFileSync(path.join(TOOLING, 'ui-rn-renderer.cjs'), 'utf8').includes("getAttribute('data-ui-rn-ds')"));
+  check('UI-RNA-4 the React Native profile names the body attributes of a story data-ui-rn-ds and data-ui-rn-state, as the renderer reads them', /ds: 'data-ui-rn-ds', state: 'data-ui-rn-state'/.test(rn) && readText(path.join(TOOLING, 'ui-rn-renderer.cjs')).includes("getAttribute('data-ui-rn-ds')"));
   const fixtures = require(path.join(UI, 'ui-a11y-fixtures.cjs'));
   const pages = fixtures.files('data-testid');
   eq('UI-RNA-4 the module holds the pages of the self-test as text', 'broken.html clean.html screen-broken.html screen-clean.html dialog-modal.html dialog-leak.html dialog-no-focus.html dialog-stuck.html dialog-start-no-ring.html dialog-container.html screen-empty.html screen-fill.html', Object.keys(pages).join(' '));
@@ -160,8 +160,8 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
 // ---- UI-RNA-2, UI-RNA-3: every non-neutral mechanism of the web gate has its counterpart here, and two have none ------------
 {
   const exists = (rel) => fs.existsSync(path.join(LAYER, ...rel.split('/')));
-  const webJob = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y-job.sh'), 'utf8');
-  check('UI-RNA-2 the scan, the walk and the self-test have a command (ui-rn-a11y.cjs, UI-RNA-5 UI-RNA-13 UI-RNA-14 UI-RNA-19)', exists('tooling/ui-rn-a11y.cjs') && /scan --elements/.test(fs.readFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'), 'utf8')));
+  const webJob = readText(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y-job.sh'));
+  check('UI-RNA-2 the scan, the walk and the self-test have a command (ui-rn-a11y.cjs, UI-RNA-5 UI-RNA-13 UI-RNA-14 UI-RNA-19)', exists('tooling/ui-rn-a11y.cjs') && /scan --elements/.test(readText(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'))));
   check('UI-RNA-2 the blocking merge request and release jobs have a fragment and a job body (UI-RNA-6 UI-RNA-7)', exists('ci/ui-rn-a11y.yml') && exists('tooling/ui-rn-a11y-job.sh') && /skipped \(no affected element\)/.test(body));
   check('UI-RNA-2 the listed screens, the application start and the network policy have their variables (UI-RNA-15 UI-RNA-16 UI-RNA-18)', /UI_RN_APP_START/.test(body) && /UI_RN_APP_URL/.test(body) && /UI_RN_APP_TIMEOUT/.test(body));
   check('UI-RNA-2 the topic file and its index rows exist (UI-RNA-22 UI-RNA-31)', exists('a11y.md') && /a11y\.md/.test(read('index.md')));
@@ -175,7 +175,7 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
 {
   eq('UI-RNA-13 the rule tags are WCAG 2.0, 2.1 and 2.2 level A and AA, nothing else', 'wcag2a wcag2aa wcag21a wcag21aa wcag22aa', gate.TAGS.join(' '));
   eq('UI-RNA-14 the walk presses Tab at most 200 times', 200, gate.MAX_TABS);
-  const src = fs.readFileSync(A11Y, 'utf8');
+  const src = readText(A11Y);
   const envNames = [...new Set((src.replace(/^\s*\/\/.*$/gm, '').match(/process\.env\.[A-Z_]+/g) || []))];
   eq('UI-RNA-12 the only variable the command reads is the base URL of the application', 'process.env.UI_RN_APP_URL', envNames.join(' '));
   check('UI-RNA-12 the command line has no option that names a driver, a renderer or a stub', !/--(?:renderer|driver|stub|skip|fake)/.test(src.replace(/^\s*\/\/.*$/gm, '')));
@@ -891,7 +891,7 @@ async function jobCases() {
     const body0 = body.replace(/^\s*#.*$/gm, '');
     check('UI-RNA-10 the script runs the preflight mode of the screenshot script, in the mr, the full and the push mode', (body0.match(/sh "\$SHOTS_JOB" preflight/g) || []).length === 3);
     check('UI-RNA-10 the script holds no copy of the tag parsing', !body0.includes('%%[@]*') && !body0.includes('does not match playwright package version'));
-    check('UI-RNA-10 the screenshot script has the preflight mode the a11y script calls', /^  preflight\)/m.test(fs.readFileSync(path.join(TOOLING, 'ui-rn-screenshots-job.sh'), 'utf8')));
+    check('UI-RNA-10 the screenshot script has the preflight mode the a11y script calls', /^  preflight\)/m.test(readText(path.join(TOOLING, 'ui-rn-screenshots-job.sh'))));
   }
   // ---- screens and the application (UI-RNA-16, UI-RNA-17)
   {

@@ -185,3 +185,10 @@ The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with
 
 The check reads the elements through the entity discovery (UI-ENT-1): the base elements and the blocks, the entities that carry an `id` (UI-STP-3). A block is an element of the check like a base element, so its stylesheet holds the `@scope` block of UI-WEB-83 and the classes it uses have an owner by UI-WEB-75.
 A screen and a layout are not elements (UI-STR-1): their stylesheets have no owner and no `@scope` block is required of them. The layout-only rule of UI-WEB-117 is what limits them.
+
+### UI-WEB-215 — A host-box rule for a palette element whose `data-ds` root is an inner element lives in the global base stylesheet, is keyed on the host tag plus the element's own root class, and sets only box and layout properties
+- **kind:** req
+- **depends:** UI-WEB-70, UI-WEB-73
+
+When the `data-ds` root of a palette element is an inner element, the component host around it is the flex or grid item, and the `@scope` of the element's own stylesheet starts at the root, so that stylesheet cannot reach the host box. A rule on the host box of such an element lives in the global base stylesheet that the consumer declares under `globalBase` (UI-WEB-73).
+Such a rule is keyed on the host tag plus the element's own root class through a child combinator, `<host-tag>:has(> .<root class>)` (for example `x-label:has(> .label-text)`), never on a bare host tag, so it matches only the host that holds that element. It sets only box and layout properties of the host (size limits such as `min-width`, flex or grid item properties, `display`) and never paint (colour, border, font, shadow); paint stays in the element's own stylesheet.

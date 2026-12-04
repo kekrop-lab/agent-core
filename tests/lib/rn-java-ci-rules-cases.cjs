@@ -10,12 +10,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, finish } = require('./ui-assert.cjs');
+const { check, eq, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 
 const STACKS = path.join(__dirname, '..', '..', 'stack');
-const fragment = (file) => yaml.parseFragment(fs.readFileSync(path.join(STACKS, ...file.split('/')), 'utf8'));
+const fragment = (file) => yaml.parseFragment(readText(path.join(STACKS, ...file.split('/'))));
 
 // name -> {file: fragment path under stack/, hook: the consumer hook the job extends last, kind}
 //   kind 'mr+push'  had a merge-request-only rule, gains the unfiltered default-branch push rule (a11y, screenshots)
@@ -242,8 +242,8 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
 
 // ---- CI-FP-4: the layers' documentation states every default and how to override it ------------------------------------------------------------
 {
-  const rnReadme = fs.readFileSync(path.join(STACKS, 'ui-react-native', 'README.md'), 'utf8');
-  const javaReadme = fs.readFileSync(path.join(STACKS, 'java', 'README.md'), 'utf8');
+  const rnReadme = readText(path.join(STACKS, 'ui-react-native', 'README.md'));
+  const javaReadme = readText(path.join(STACKS, 'java', 'README.md'));
   const defaults = {};
   for (const name of [...RN, FORMAT]) for (const [k, v] of Object.entries(jobOf(name).variables)) if (/^UI_RN_[A-Z]+_INPUT$/.test(k)) defaults[k] = v;
   eq('CI-FP-4 UI-RN-55 UI-RN-65 the react-native fragments define exactly the seven variables of the layout-dependent part: none names a baselines, palette or screen stylesheet directory', 'UI_RN_COMPONENTS_INPUT UI_RN_DESIGN_INPUT UI_RN_FORMAT_INPUT UI_RN_SCREENS_INPUT UI_RN_SOURCE_INPUT UI_RN_STYLE_INPUT UI_RN_TOKENS_INPUT', Object.keys(defaults).sort().join(' '));
@@ -310,7 +310,7 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
 // Read as text (these fragments use more YAML than the small reader parses): no input filter outside a comment.
 {
   for (const file of ['java/ci/qodana.yml', 'java/ci/dependency-check.yml', 'angular/ci/angular-structure.yml']) {
-    const text = fs.readFileSync(path.join(STACKS, ...file.split('/')), 'utf8');
+    const text = readText(path.join(STACKS, ...file.split('/')));
     const code = text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
     check(`CI-FP-3 stack/${file} carries no changes: input filter, so it stays as it was`, !/^\s*changes:/m.test(code));
   }
@@ -319,7 +319,7 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
 // ---- CI-FP-6: a filtered job is never a barrier job: this layer declares none -------------------------------------------------------------
 {
   const text = ['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-native/ci/ui-rn-screenshots.yml', 'ui-react-native/ci/ui-rn-lint.yml', 'ui-react-native/ci/ui-rn-tokens.yml', 'java/ci/java-verify.yml', 'java/ci/agent-layers-sync.yml']
-    .map((f) => fs.readFileSync(path.join(STACKS, ...f.split('/')), 'utf8')).join('\n');
+    .map((f) => readText(path.join(STACKS, ...f.split('/')))).join('\n');
   check('CI-FP-6 UI-RN-55 VEN-STK-19 no fragment of the six declares a barrier job', !/barrier/i.test(text.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')));
 }
 

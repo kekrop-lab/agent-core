@@ -3,6 +3,7 @@ sh tests/hook-tokenizers.test.sh
 sh tests/version-check.test.sh
 sh tests/parked-tasks.test.sh
 sh tests/git-bans-guard.test.sh
+sh tests/kill-by-name-guard.test.sh
 sh tests/commit-identity-guard.test.sh
 sh tests/vendored-file-write-fence.test.sh
 sh tests/vendored-file-write-fence-worktree.test.sh
@@ -133,6 +134,7 @@ sh tests/ui-web-tokens.test.sh
 sh tests/ui-web-icons.test.sh
 sh tests/ui-web-screenshots.test.sh
 sh tests/ui-web-ci.test.sh
+sh tests/crlf-checkout.test.sh
 sh tests/ui-web-ci-rules.test.sh
 sh tests/ui-web-ondemand.test.sh
 sh tests/rn-java-ci-rules.test.sh
@@ -144,6 +146,7 @@ bash tests/ui-angular-layer.test.sh
 bash tests/ui-angular-structure.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-web-embed.test.sh
+sh tests/ui-web-embed-slow-host.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh
 sh tests/ui-rn-screenshots.test.sh

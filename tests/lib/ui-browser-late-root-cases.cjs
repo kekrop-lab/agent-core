@@ -56,7 +56,7 @@ var body = document.body;
 body.setAttribute('data-ui-web-ds', 'DS-BTN'); body.setAttribute('data-ui-web-state', 'default'); body.className = 'sb-show-main';
 window.addEventListener('load', function () {
   var first = new Image(); first.width = 1; first.height = 1; first.src = 'http://127.0.0.1:${slow.address().port}/first.png?ms=2500'; body.appendChild(first);
-  setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.display = 'inline-block'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/root.png?ms=2000'; d.appendChild(i); body.appendChild(d); }, 1500);
+  setTimeout(function () { var d = document.createElement('div'); d.setAttribute('data-ds', 'DS-BTN@1'); d.style.position = 'absolute'; d.style.left = '20px'; d.style.top = '40px'; var i = new Image(); i.width = 8; i.height = 8; i.style.display = 'block'; i.src = 'http://127.0.0.1:${slow.address().port}/root.png?ms=2000'; d.appendChild(i); body.appendChild(d); }, 1500);
 });
 </script></body></html>
 `);
@@ -65,7 +65,11 @@ window.addEventListener('load', function () {
   const dims = (buf) => { const d = png.decode(buf); return `${d.width}x${d.height}`; };
   try {
     const inSettle = await r.story('btn--late-image-in-settle');
-    eq('UI-WEB-28 the image of a root that appears while the first settle runs is awaited before the capture: it is green, not blank', '8x8 0,255,0', inSettle.png === null ? null : `${dims(inSettle.png)} ${Array.from(png.decode(inSettle.png).rows[0].subarray(0, 3)).join(',')}`);
+    // The root is absolutely placed, so its box does not depend on line layout or font baseline: 8x8 at (20, 40). The shot is that box
+    // plus the 8 px outset on every side (UI-WEB-27): 24x24, white margin all round, the green image on (8..15, 8..15).
+    const at = (x, y) => { const d = png.decode(inSettle.png); const ch = d.colorType === 6 ? 4 : 3; return Array.from(d.rows[y].subarray(x * ch, x * ch + 3)).join(','); };
+    eq('UI-WEB-28 the image of a root that appears while the first settle runs is awaited before the capture: it is green, not blank', '24x24 255,255,255 0,255,0 0,255,0 255,255,255',
+      inSettle.png === null ? null : `${dims(inSettle.png)} ${at(0, 0)} ${at(8, 8)} ${at(15, 15)} ${at(16, 16)}`);
   } finally {
     await r.close();
     slow.closeAllConnections();

@@ -1,4 +1,4 @@
-// tests/lib/ui-board-cases.cjs — the cases of tests/ui-board.test.sh (facts UI-BRD-1 to UI-BRD-3, UI-BRD-5 to UI-BRD-16, UI-BRD-32, UI-BRD-33): the board
+// tests/lib/ui-board-cases.cjs — the cases of tests/ui-board.test.sh (facts UI-BRD-1 to UI-BRD-3, UI-BRD-5 to UI-BRD-16, UI-BRD-32, UI-BRD-33, UI-BRD-77 to UI-BRD-85): the board
 // generator stack/ui/tooling/ui-board.cjs is RUN on a fixture project (tests/lib/ui-board-fixture.cjs) of ten entities in neutral names, for
 // the web and for React Native. The web board needs no browser: a state is a frame onto the copied sample. A React Native state is a
 // frame onto a story of a Storybook build, which the cases stand in for with a directory that holds the index.json of such a build.
@@ -11,7 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 const cp = require('child_process');
 const os = require('os');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
@@ -36,10 +36,12 @@ const boardStubEnv = (root, table, env, ...args) => {
 };
 const boardStub = (root, table, ...args) => boardStubEnv(root, table, {}, ...args);
 const lines = (text) => text.split('\n').filter((l) => l !== '');
-const readText = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+// Raw read: tool output and fixtures below a temp directory are compared as written, never normalised. A repository file
+// is read with readText (LF whatever the checkout), the same way the tool reads it.
+const readRaw = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 // The element the board adds at the end of a web state page and of a composed page (UI-BRD-35): the reporter file as it is.
-const REPORTER_TEXT = fs.readFileSync(path.join(__dirname, '..', '..', 'stack', 'ui', 'tooling', 'ui-board-reporter.js'), 'utf8');
+const REPORTER_TEXT = readText(path.join(__dirname, '..', '..', 'stack', 'ui', 'tooling', 'ui-board-reporter.js'));
 const REPORTER_ELEMENT = `<script data-ui-board-reporter>\n${REPORTER_TEXT.replace(/\n+$/, '')}\n</script>\n`;
 
 // every file below a directory: relative path -> sha256, in byte order
@@ -65,7 +67,7 @@ function built(platform, args, edit) {
   const r = board(root, 'build', ...(args || []));
   return { root, out, r };
 }
-const entityPage = (out, p) => readText(out, 'entities', ...`${p}.html`.split('/'));
+const entityPage = (out, p) => readRaw(out, 'entities', ...`${p}.html`.split('/'));
 const relUrl = (from, to) => path.posix.relative(path.posix.dirname(from), to);
 const decode = (s) => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
@@ -104,7 +106,7 @@ const hrefsOf = (html, heading) => {
 const web = built('web');
 const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
 
-// UI-BRD-1, UI-BRD-3: one command, one last line, the board is a tree of static files that opens from file://
+// UI-BRD-1, UI-BRD-3, UI-BRD-85: one command, one last line, the board is a tree of static files that opens from file://
 {
   eq('UI-BRD-1 UI-BRD-3 build exits 0', 0, web.r.status);
   eq('UI-BRD-3 the last line and the only line of a clean build', 'ui-board: wrote 10 entities\n', web.r.stdout);
@@ -113,15 +115,15 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   const everything = snap(web.out);
   const html = Object.keys(everything).filter((f) => f.endsWith('.html') && !f.startsWith('files/'));
   const boardPages = html.filter((f) => f === 'index.html' || f.startsWith('entities/'));
-  const scripts = boardPages.map((f) => [...readText(web.out, f).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)]);
-  check('UI-BRD-1 every page of the board carries exactly one script element, inline, with no src', boardPages.length === 11 && scripts.every((m) => m.length === 1 && m[0][1].trim() === ''), boardPages.join());
-  check('UI-BRD-1 UI-BRD-32 it is the one page script: the same text on every page', scripts[0][0][2].length > 100 && new Set(scripts.map((m) => m[0][2])).size === 1);
-  check('UI-BRD-1 UI-BRD-16 UI-BRD-32 the page script names no entity, no path of the board and no state or width of a page', !/ui-board\/|entities\/|src\/|default|1280|390/.test(scripts[0][0][2]));
-  check('UI-BRD-1 a composed page and a copied sample carry no board script', html.filter((f) => !boardPages.includes(f)).every((f) => !readText(web.out, f).includes('sessionStorage')) && html.some((f) => f.startsWith('composed/')));
-  check('UI-BRD-1 the pages load nothing over the network and use no absolute link',
-    html.every((f) => !/(?:src|href)="(?:[a-z]+:)?\/\//i.test(readText(web.out, f))));
-  check('UI-BRD-1 UI-BRD-16 a page names no absolute path of the machine', html.every((f) => !readText(web.out, f).includes(web.root)));
-  check('UI-BRD-16 a page names neither the repository nor the temporary directory', html.every((f) => !readText(web.out, f).includes(REPO) && !readText(web.out, f).includes(os.tmpdir())));
+  const scripts = boardPages.map((f) => [...readRaw(web.out, f).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)]);
+  check('UI-BRD-85 every page of the board carries exactly one script element, inline, with no src', boardPages.length === 11 && scripts.every((m) => m.length === 1 && m[0][1].trim() === ''), boardPages.join());
+  check('UI-BRD-85 UI-BRD-32 it is the one page script: the same text on every page', scripts[0][0][2].length > 100 && new Set(scripts.map((m) => m[0][2])).size === 1);
+  check('UI-BRD-85 UI-BRD-16 UI-BRD-32 the page script names no entity, no path of the board and no state or width of a page', !/ui-board\/|entities\/|src\/|default|1280|390/.test(scripts[0][0][2]));
+  check('UI-BRD-85 a composed page and a copied sample carry no board script', html.filter((f) => !boardPages.includes(f)).every((f) => !readRaw(web.out, f).includes('sessionStorage')) && html.some((f) => f.startsWith('composed/')));
+  check('UI-BRD-85 the pages load nothing over the network and use no absolute link',
+    html.every((f) => !/(?:src|href)="(?:[a-z]+:)?\/\//i.test(readRaw(web.out, f))));
+  check('UI-BRD-1 UI-BRD-16 a page names no absolute path of the machine', html.every((f) => !readRaw(web.out, f).includes(web.root)));
+  check('UI-BRD-16 a page names neither the repository nor the temporary directory', html.every((f) => !readRaw(web.out, f).includes(REPO) && !readRaw(web.out, f).includes(os.tmpdir())));
   // writes only below the output directory: the project before and after is the same but for the output directory
   const before = tmp('ui-board-before');
   fx.build(before, 'web');
@@ -173,7 +175,7 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   const foreign = path.join(root, 'notes');
   const r = board(root, 'build', '--out', 'notes');
   eq('UI-BRD-2 a non-empty directory with no marker is refused with exit 2', 2, r.status);
-  check('UI-BRD-2 the refusal writes nothing into it', JSON.stringify(Object.keys(snap(foreign))) === JSON.stringify(['keep.txt']) && readText(foreign, 'keep.txt') === 'mine');
+  check('UI-BRD-2 the refusal writes nothing into it', JSON.stringify(Object.keys(snap(foreign))) === JSON.stringify(['keep.txt']) && readRaw(foreign, 'keep.txt') === 'mine');
   fs.mkdirSync(path.join(root, 'empty-dir'));
   eq('UI-BRD-2 an existing empty directory is accepted', 0, board(root, 'build', '--out', 'empty-dir').status);
   check('UI-BRD-2 a build writes the marker file .ui-board', fs.existsSync(path.join(root, 'empty-dir', '.ui-board')));
@@ -208,12 +210,12 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   const files = snap(web.out);
   const pages = Object.keys(files).filter((f) => f.startsWith('entities/'));
   eq('UI-BRD-5 one page per entity at entities/<entity path>.html', JSON.stringify(ALL_PAGES.map((p) => `entities/${p}.html`).sort()), JSON.stringify(pages));
-  const index = readText(web.out, 'index.html');
+  const index = readRaw(web.out, 'index.html');
   check('UI-BRD-5 the index holds the tree and the count of each level',
     JSON.stringify(treeOf(index)) === JSON.stringify(treeOf(entityPage(web.out, P.home))) && ['base: 3', 'block: 3', 'screen: 3', 'layout: 1'].every((c) => index.includes(`<li>${c}</li>`)));
   const wanted = ['<a href="'];
   check('UI-BRD-5 every page holds the whole tree: a link to every page of an entity', ['index.html', ...ALL_PAGES.map((p) => `entities/${p}.html`)].every((rel) => {
-    const html = readText(web.out, rel);
+    const html = readRaw(web.out, rel);
     return ALL_PAGES.every((p) => html.includes(`${wanted[0]}${relUrl(rel, `entities/${p}.html`)}"`));
   }));
   // the design files are byte copies at their repository paths
@@ -243,19 +245,19 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
     'blocks', '  forms', '    field', '    field-wide', '  profile', '    summary',
     'screens', '  gone [missing layout]', '    lost', '  main', '    main', '    home', '    settings',
   ];
-  eq('UI-BRD-6 base by group, blocks by group or feature, screens by layout with the layout first, byte order below each', JSON.stringify(expected), JSON.stringify(treeOf(readText(web.out, 'index.html'))));
+  eq('UI-BRD-6 base by group, blocks by group or feature, screens by layout with the layout first, byte order below each', JSON.stringify(expected), JSON.stringify(treeOf(readRaw(web.out, 'index.html'))));
   const page = entityPage(web.out, P.settings);
   check('UI-BRD-6 each leaf links to the page of the entity and the open page is marked', page.includes('<a href="settings.html" aria-current="page">settings</a>') && page.includes('<a href="../../../app/layouts/main.html">main</a>'));
   // byte order, not locale order: an uppercase name sorts before a lowercase one
   const r = built('web', [], (root) => {
     fs.cpSync(path.join(root, ...P.icon.split('/')), path.join(root, 'src', 'ui', 'base', 'controls', 'Zed'), { recursive: true });
     fs.renameSync(path.join(root, 'src', 'ui', 'base', 'controls', 'Zed', 'design', 'icon.json'), path.join(root, 'src', 'ui', 'base', 'controls', 'Zed', 'design', 'Zed.json'));
-    const doc = JSON.parse(readText(root, 'src/ui/base/controls/Zed/design/Zed.json'));
+    const doc = JSON.parse(readRaw(root, 'src/ui/base/controls/Zed/design/Zed.json'));
     doc.id = 'DS-ZED';
     doc.states = doc.states.map((s) => ({ name: s.name, sample: s.sample }));
     put(root, 'src/ui/base/controls/Zed/design/Zed.json', JSON.stringify(doc));
   });
-  eq('UI-BRD-6 names are sorted in byte order (Zed before button)', JSON.stringify(['controls', '    Zed', '    button', '    icon']), JSON.stringify(treeOf(readText(r.out, 'index.html')).slice(1, 5).map((l, i) => (i === 0 ? l.slice(2) : l))));
+  eq('UI-BRD-6 names are sorted in byte order (Zed before button)', JSON.stringify(['controls', '    Zed', '    button', '    icon']), JSON.stringify(treeOf(readRaw(r.out, 'index.html')).slice(1, 5).map((l, i) => (i === 0 ? l.slice(2) : l))));
 }
 
 // UI-BRD-7, UI-BRD-10: all resolved states in the passport order, each previewed once as a frame onto the copied sample
@@ -273,7 +275,7 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   check('UI-BRD-7 the page of a screen states its route', entityPage(web.out, P.home).includes('<dt>route</dt><dd>/home</dd>'));
   eq('UI-BRD-7 a passport order that is not alphabetical is kept (disabled follows default, both from the passport)', JSON.stringify(['default', 'disabled']), JSON.stringify(statesOf(entityPage(web.out, P.button))));
   const sample = `${P.field}/design/samples/default.html`;
-  eq('UI-BRD-10 UI-BRD-35 the sample is shown as it is: the copy is the source and the reporter at its end', readText(web.root, sample) + REPORTER_ELEMENT, readText(web.out, 'files', ...sample.split('/')));
+  eq('UI-BRD-10 UI-BRD-35 the sample is shown as it is: the copy is the source and the reporter at its end', readRaw(web.root, sample) + REPORTER_ELEMENT, readRaw(web.out, 'files', ...sample.split('/')));
   const reorder = built('web', [], (root) => {
     const f = path.join(root, ...`${P.button}/design/button.json`.split('/'));
     const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -346,7 +348,7 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   check('UI-BRD-3 one line per problem comes before the last line, in the form of the facts', out.length === 2 && /^ui-board: src\/ui\/base\/controls\/broken\/design\/broken\.json: \[malformed\] .+$/.test(out[0]) && out[1] === 'ui-board: wrote 11 entities', r.r.stdout);
   const page = entityPage(r.out, 'src/ui/base/controls/broken');
   check('UI-BRD-11 the page of the entity names the problem where the states would stand and shows no preview', /<h2>Problems<\/h2>\n<ul>\n<li>\[malformed\] /.test(page) && frames(page).length === 0 && !page.includes('<h2>States</h2>'));
-  check('UI-BRD-11 its tree line is marked with the problem code', treeOf(readText(r.out, 'index.html')).includes('    broken [malformed]'));
+  check('UI-BRD-11 its tree line is marked with the problem code', treeOf(readRaw(r.out, 'index.html')).includes('    broken [malformed]'));
   const icon = entityPage(r.out, P.icon);
   check('UI-BRD-11 a sample the board cannot copy shows sample missing with the pointer as written', icon.includes('<p class="note">sample missing</p>') && icon.includes(`<p>${P.icon}/icon.sample.html</p>`) && frames(icon).length === 0);
 }
@@ -359,10 +361,10 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
     [relUrl(from, `composed/${P.home}/default.html`), `${P.home} default in ${P.main}`],
     [relUrl(from, `composed/${P.home}/empty.html`), `${P.home} empty in ${P.main}`],
   ]), JSON.stringify(frames(home)));
-  const composed = readText(web.out, 'composed', ...P.home.split('/'), 'default.html');
+  const composed = readRaw(web.out, 'composed', ...P.home.split('/'), 'default.html');
   const layoutDir = `${P.main}/design/samples`;
   const base = relUrl(`composed/${P.home}/default.html`, `files/${layoutDir}`);
-  const layoutText = readText(web.root, `${layoutDir}/default.html`);
+  const layoutText = readRaw(web.root, `${layoutDir}/default.html`);
   const inner = `<iframe src="${relUrl(`${layoutDir}/x`, `${P.home}/design/samples/default.html`)}" title="${P.home} default" style="width:100%;height:360px;border:0"></iframe>`;
   eq('UI-BRD-14 the composed page is the layout sample with the content of the marked element replaced by a frame, and a base element',
     layoutText.replace('<head>', `<head><base href="${base}/">`).replace('<p>placeholder</p>', inner).concat(REPORTER_ELEMENT), composed);
@@ -404,21 +406,21 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
       page.includes('<div class="pair">') && page.includes('<p class="note">no slot marker</p>') && frames(page).length === 4 && !fs.existsSync(path.join(r.out, 'composed', ...P.home.split('/'))));
   }
   const nested = built('web', [], (root) => put(root, `${layoutDir}/default.html`, '<html><head><title>t</title></head><body><main data-ui-slot="content"><main>inner</main><p>x</p></main><footer>end</footer></body></html>'));
-  const nestedText = readText(nested.out, 'composed', ...P.home.split('/'), 'default.html');
+  const nestedText = readRaw(nested.out, 'composed', ...P.home.split('/'), 'default.html');
   check('UI-BRD-14 the end tag of the marked element is the one that closes it: nested elements of the same name are replaced with it', nestedText.includes('<main data-ui-slot="content"><iframe ') && nestedText.includes('></iframe></main><footer>end</footer>') && !nestedText.includes('inner'), nestedText);
   eq('UI-BRD-14 a layout sample with one marker prints no slot line', 'ui-board: wrote 10 entities\n', web.r.stdout);
   const fragment = built('web', [], (root) => put(root, `${layoutDir}/default.html`, '<div data-ui-slot=\'content\'>x</div>\r\n<p>tail</p>\r\n'));
-  const fragText = readText(fragment.out, 'composed', ...P.home.split('/'), 'default.html');
+  const fragText = readRaw(fragment.out, 'composed', ...P.home.split('/'), 'default.html');
   check('UI-BRD-14 a fragment with no head gets one with the base element, a single-quoted marker counts, and the page has LF line ends', fragText.startsWith('<head><base href="') && fragText.includes('<div data-ui-slot=\'content\'><iframe ') && !fragText.includes('\r'), fragText);
 }
 
 // UI-BRD-6: an entry with no level of the four stands in a fourth branch
 {
   const r = built('web', [], (root) => put(root, 'src/misc/thing/design/thing.json', '{ "level": "weird" }'));
-  const tree = treeOf(readText(r.out, 'index.html'));
+  const tree = treeOf(readRaw(r.out, 'index.html'));
   eq('UI-BRD-6 an entry with no level stands in a fourth branch unplaced, after screens, marked with its problem code', JSON.stringify(['unplaced', '  thing [level-mismatch]']), JSON.stringify(tree.slice(-2)));
   eq('UI-BRD-6 the three branches stay in their order before it', JSON.stringify(['base', 'blocks', 'screens']), JSON.stringify(tree.filter((l) => /^[a-z]/.test(l)).slice(0, 3)));
-  check('UI-BRD-6 a build without such an entry has no unplaced branch', !treeOf(readText(web.out, 'index.html')).includes('unplaced'));
+  check('UI-BRD-6 a build without such an entry has no unplaced branch', !treeOf(readRaw(web.out, 'index.html')).includes('unplaced'));
   check('UI-BRD-6 the page of the unplaced entry exists and names the problem', /<li>\[level-mismatch\] /.test(entityPage(r.out, 'src/misc/thing')));
 }
 
@@ -466,14 +468,14 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   const files = Object.keys(snap(web.out));
   const samples = files.filter((f) => /^files\/.*\/design\/samples\/[^/]+\.html$/.test(f));
   check('UI-BRD-35 the fixture has web samples to check', samples.length === 14, String(samples.length));
-  check('UI-BRD-35 every copied web sample of a state ends with the one reporter element, the same bytes in each', samples.every((f) => endsWithOne(readText(web.out, f))));
+  check('UI-BRD-35 every copied web sample of a state ends with the one reporter element, the same bytes in each', samples.every((f) => endsWithOne(readRaw(web.out, f))));
   const composed = files.filter((f) => f.startsWith('composed/'));
-  check('UI-BRD-35 every composed page ends with the one reporter element', composed.length === 3 && composed.every((f) => endsWithOne(readText(web.out, f))));
-  check('UI-BRD-35 no other copied file and no page of the board carries a reporter', files.filter((f) => !samples.includes(f) && !composed.includes(f)).every((f) => !readText(web.out, f).includes('data-ui-board-reporter')));
+  check('UI-BRD-35 every composed page ends with the one reporter element', composed.length === 3 && composed.every((f) => endsWithOne(readRaw(web.out, f))));
+  check('UI-BRD-35 no other copied file and no page of the board carries a reporter', files.filter((f) => !samples.includes(f) && !composed.includes(f)).every((f) => !readRaw(web.out, f).includes('data-ui-board-reporter')));
   check('UI-BRD-35 the reporter element can be pasted inline: no closing-script or comment-open sequence inside it', !/<\/script|<!--/i.test(REPORTER_TEXT));
   // a sample the board does not copy for a state gets no reporter: a file next to the samples that no state names
   const extra = built('web', [], (root) => put(root, `${P.button}/design/samples/unused.html`, '<p>unused</p>\n'));
-  check('UI-BRD-35 a copied html file that no state names is a byte copy', readText(extra.out, 'files', ...`${P.button}/design/samples/unused.html`.split('/')) === '<p>unused</p>\n');
+  check('UI-BRD-35 a copied html file that no state names is a byte copy', readRaw(extra.out, 'files', ...`${P.button}/design/samples/unused.html`.split('/')) === '<p>unused</p>\n');
 
   // the reporter run in a stand-in page: framed and not framed
   const vm = require('vm');
@@ -517,7 +519,7 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
   eq('UI-BRD-35 a message from another window, of another type or with no usable height changes nothing', before, JSON.stringify([fr.frame.style, fr.posted.length]));
 
   // UI-BRD-35: the page script of the board sizes a frame from its own window's report only
-  const pageScript = /<script>\n([\s\S]*?)\n<\/script>/.exec(readText(web.out, 'index.html'))[1];
+  const pageScript = /<script>\n([\s\S]*?)\n<\/script>/.exec(readRaw(web.out, 'index.html'))[1];
   const bf = { contentWindow: {}, style: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
   const handlers = {};
   const stub = { querySelector: () => null, querySelectorAll: (sel) => (sel === 'main iframe' ? [bf] : []) };
@@ -531,7 +533,7 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
 
   // UI-BRD-37: the three shipped preview templates import the reporter of the layer, with the imports they already had
   for (const [layer, id] of [['ui-web', 'UI-WEB-16'], ['angular', 'UI-ANG-39'], ['ui-react-native', 'UI-RN-17']]) {
-    const text = readText(REPO, 'stack', layer, 'templates', 'storybook-preview.ts');
+    const text = readText(path.join(REPO, 'stack', layer, 'templates', 'storybook-preview.ts'));
     check(`UI-BRD-37 ${id} the preview template of ${layer} imports the reporter once, from the copy of the layer`, text.split("import '../.claude/stack/ui/tooling/ui-board-reporter.js';").length === 2);
     check(`UI-BRD-37 ${id} the preview template of ${layer} keeps its determinism and pseudo-locale imports`, text.includes("import '../.claude/stack/ui/tooling/ui-determinism.js';") && text.includes("import '../.claude/stack/ui/tooling/ui-pseudo-locale.js';"));
   }
@@ -581,7 +583,7 @@ const frameStyles = (html) => [...html.matchAll(/<iframe src="[^"]*" title="[^"]
   eq('UI-BRD-33 the page of a layout has the width switch too, and opens at the web width', JSON.stringify([2, 'web', ['width:1280px', 'width:1280px']]),
     JSON.stringify([widthsOf(entityPage(web.out, P.main)).length, widthsOf(entityPage(web.out, P.main)).find((w) => w.pressed).platform, panelsOf(entityPage(web.out, P.main)).map((p) => frameStyles(p.html)[0])]));
   check('UI-BRD-33 the width of a screen with no layout is the web width as well, on its single frame', frameStyles(entityPage(web.out, P.lost)).join() === 'width:1280px');
-  check('UI-BRD-33 no width is written into the composed page, whose frame keeps the width of its slot', !readText(web.out, 'composed', ...P.home.split('/'), 'default.html').includes('1280'));
+  check('UI-BRD-33 no width is written into the composed page, whose frame keeps the width of its slot', !readRaw(web.out, 'composed', ...P.home.split('/'), 'default.html').includes('1280'));
 
   // UI-BRD-33: both config files are read, each with the default of its layer when the file or the key is absent
   const cfg = built('web', [], (root) => {
@@ -609,7 +611,7 @@ const frameStyles = (html) => [...html.matchAll(/<iframe src="[^"]*" title="[^"]
 
 // UI-BRD-6, UI-BRD-32: the tree is a column of its own that stays in view and scrolls by itself; the page script keeps its offset
 {
-  const html = readText(web.out, 'index.html');
+  const html = readRaw(web.out, 'index.html');
   const css = /<style>\n([\s\S]*?)\n<\/style>/.exec(html)[1];
   const navRule = /(?:^|\n)nav\{([^}]*)\}/.exec(css)[1];
   check('UI-BRD-6 the tree is sticky at the top of the window, as high as the window, and scrolls by itself', /position:sticky/.test(navRule) && /top:0/.test(navRule) && /height:100vh/.test(navRule) && /overflow:auto/.test(navRule), navRule);
@@ -620,13 +622,89 @@ const frameStyles = (html) => [...html.matchAll(/<iframe src="[^"]*" title="[^"]
   check('UI-BRD-32 UI-BRD-7 the page script never navigates and never writes a location, so a state switch does not move the page', !/location\.(?:assign|replace)|location\.(?:href|hash)\s*=[^=]|\.hash\s*=|window\.open/.test(script));
 }
 
+// UI-BRD-77 to UI-BRD-84: the width switch of every page, its widths from the key `boardWidths` of the platform config
+{
+  const switchOf = (html) => [...html.matchAll(/<button type="button" data-board-width="(\d*)" aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((m) => [m[1], m[2] === 'true', m[3]]);
+  const SWITCH_SCRIPT = /<script>\n(\(function \(\) \{\n  var buttons = [\s\S]*?)\n<\/script>/;
+  const keyed = (list, extra) => built('web', [], (root) => put(root, '.claude/ui-web.json', Object.assign({ boardWidths: list }, extra || {})));
+  const wb = keyed([390, 1280]);
+  for (const [what, key] of [['a base element', 'button'], ['a base element with one state', 'toggle'], ['a block', 'field'], ['a block of the features', 'summary']]) {
+    const html = entityPage(wb.out, P[key]);
+    eq(`UI-BRD-78 UI-BRD-79 UI-BRD-77 ${what} has "page width" and the listed widths in the order of the list, and opens on page width`, JSON.stringify([['', true, 'page width'], ['390', false, '390'], ['1280', false, '1280']]), JSON.stringify(switchOf(html)));
+    eq(`UI-BRD-79 UI-BRD-80 ${what}: the frames open with no width of their own, which is today's rendering`, true, frameStyles(html).every((s) => s === null));
+    check(`UI-BRD-78 ${what} has no switch of the two fixed widths`, !html.includes('<button type="button" data-width-button'));
+  }
+  const wHome = entityPage(wb.out, P.home);
+  eq('UI-BRD-78 UI-BRD-79 a screen has the listed widths and opens at its viewport width, which is listed here', JSON.stringify([['390', false, '390'], ['1280', true, '1280']]), JSON.stringify(switchOf(wHome)));
+  check('UI-BRD-78 a screen no longer offers the width of the other platform', !/<button type="button" data-width-button|react-native/.test(wHome));
+  eq('UI-BRD-79 UI-BRD-80 a screen opens at its viewport width, in every panel', JSON.stringify(['width:1280px', 'width:1280px']), JSON.stringify(panelsOf(wHome).map((p) => frameStyles(p.html)[0])));
+  check('UI-BRD-78 the panels of a screen carry no platform, so the page script of the two-width switch has nothing to apply', panelsOf(wHome).every((p) => p.platform === ''));
+  eq('UI-BRD-78 a layout has the same switch', JSON.stringify([['390', false, '390'], ['1280', true, '1280']]), JSON.stringify(switchOf(entityPage(wb.out, P.main))));
+  const wv = keyed([390, 768], { viewport: '1024x768' });
+  eq('UI-BRD-79 an opening width that is not listed is offered first, pressed', JSON.stringify([['1024', true, '1024'], ['390', false, '390'], ['768', false, '768']]), JSON.stringify(switchOf(entityPage(wv.out, P.home))));
+  eq('UI-BRD-79 UI-BRD-80 the frames of that screen open at the viewport width', JSON.stringify(['width:1024px', 'width:1024px']), JSON.stringify(panelsOf(entityPage(wv.out, P.home)).map((p) => frameStyles(p.html)[0])));
+  eq('UI-BRD-79 a base element of that board has page width and the listed widths only', JSON.stringify(['', '390', '768']), JSON.stringify(switchOf(entityPage(wv.out, P.button)).map((c) => c[0])));
+  eq('UI-BRD-77 the order of the list is the order of the choices', JSON.stringify(['', '1280', '390']), JSON.stringify(switchOf(entityPage(keyed([1280, 390]).out, P.button)).map((c) => c[0])));
+
+  // UI-BRD-80: the script of the switch, run against stand-in elements, sets the width of every frame of the panels and gives "page width" the opening width back
+  const frameRun = (html, clicks) => {
+    const script = SWITCH_SCRIPT.exec(html)[1];
+    const buttons = [...html.matchAll(/data-board-width="(\d*)"/g)].map((m) => ({ v: m[1], pressed: null, handler: null, getAttribute() { return this.v; }, setAttribute(k, v) { this.pressed = v; }, addEventListener(e, h) { this.handler = h; } }));
+    const els = frameStyles(html).map((s) => ({ style: { width: s === null ? '' : s.replace(/^width:/, '') } }));
+    new Function('document', script)({ querySelectorAll: (sel) => (sel === '[data-board-width]' ? buttons : els) });
+    return clicks.map((c) => { buttons.find((b) => b.v === c).handler(); return [els.map((f) => f.style.width).join(), buttons.filter((b) => b.pressed === 'true').map((b) => b.v).join()]; });
+  };
+  eq('UI-BRD-80 a click sets the width of every frame of the page and presses its choice', JSON.stringify([['390px,390px', '390'], ['1280px,1280px', '1280'], ['390px,390px', '390']]), JSON.stringify(frameRun(wHome, ['390', '1280', '390'])));
+  eq('UI-BRD-79 UI-BRD-80 page width gives the frames of a base element back no width', JSON.stringify([['390px,390px', '390'], [',', '']]), JSON.stringify(frameRun(entityPage(wb.out, P.button), ['390', ''])));
+  eq('UI-BRD-80 the width of a screen chosen back to its opening width is that width', JSON.stringify([['390px,390px', '390'], ['1280px,1280px', '1280']]), JSON.stringify(frameRun(wHome, ['390', '1280'])));
+
+  // UI-BRD-81, UI-BRD-84: the width is state of the script; it is the same text on every page of the key, names no width and touches the frame only
+  const script = SWITCH_SCRIPT.exec(wHome)[1];
+  check('UI-BRD-81 the script of the switch is the same on every page of the key and names no width', script === SWITCH_SCRIPT.exec(entityPage(wb.out, P.button))[1] && !/\d{3}/.test(script));
+  check('UI-BRD-81 the script of the switch is on the pages of the key only', SWITCH_SCRIPT.test(wHome) && !SWITCH_SCRIPT.test(entityPage(web.out, P.home)) && !entityPage(web.out, P.home).includes('data-board-width='));
+  check('UI-BRD-84 UI-BRD-80 the script sets the width of the frame and reaches nothing inside it', !/contentWindow|contentDocument|postMessage/.test(script));
+  eq('UI-BRD-81 UI-BRD-16 two builds of the same tree with the same key are byte-identical', JSON.stringify(snap(wb.out)), JSON.stringify(snap(keyed([390, 1280]).out)));
+
+  // UI-BRD-82: without the key, or with it in the file of the other platform only, the board is built as before
+  const wr = built('web', [], (root) => put(root, '.claude/ui-react-native.json', { boardWidths: [320, 640] }));
+  eq('UI-BRD-77 UI-BRD-82 the key of the other platform changes no byte of a web board', JSON.stringify(snap(built('web').out)), JSON.stringify(snap(wr.out)));
+  eq('UI-BRD-82 without the key a screen has the switch of two widths and a base element has none', JSON.stringify([2, 0]), JSON.stringify([widthsOf(entityPage(web.out, P.home)).length, switchOf(entityPage(web.out, P.button)).length]));
+
+  // UI-BRD-82, UI-BRD-81: the width script follows the key, never the text: author text that holds the attribute name changes nothing
+  const prose = built('web', [], (root) => {
+    const f = path.join(root, ...`${P.button}/design/button.json`.split('/'));
+    const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+    doc.states[0].name = 'x data-board-width= y';
+    fs.writeFileSync(f, JSON.stringify(doc));
+  });
+  const proseButton = entityPage(prose.out, P.button);
+  eq('UI-BRD-82 UI-BRD-81 a page of a platform with no key whose text holds " data-board-width=" has the page script only', JSON.stringify([true, 1]), JSON.stringify([proseButton.includes(' data-board-width='), (proseButton.match(/<script>/g) || []).length]));
+
+  // UI-BRD-77, UI-BRD-36: a key of the wrong shape is exit 2 naming the file and the key, and nothing is written
+  for (const [what, file, doc] of [
+    ['a boardWidths that is no list', '.claude/ui-web.json', { boardWidths: '390' }], ['an empty boardWidths', '.claude/ui-web.json', { boardWidths: [] }],
+    ['a boardWidths with a duplicate', '.claude/ui-web.json', { boardWidths: [390, 390] }], ['a boardWidths with a zero', '.claude/ui-react-native.json', { boardWidths: [0, 390] }],
+    ['a boardWidths with a negative number', '.claude/ui-react-native.json', { boardWidths: [-1] }], ['a boardWidths with a fraction', '.claude/ui-web.json', { boardWidths: [390.5] }],
+    ['a boardWidths with a string item', '.claude/ui-web.json', { boardWidths: ['390'] }], ['a boardWidths that is null', '.claude/ui-web.json', { boardWidths: null }],
+  ]) {
+    const bad = built('web', [], (root) => put(root, file, doc));
+    eq(`UI-BRD-77 UI-BRD-36 ${what} is exit 2`, 2, bad.r.status);
+    check(`UI-BRD-77 UI-BRD-36 ${what}: one message naming the file and the key, and nothing is written`, bad.r.stdout === '' && bad.r.stderr.startsWith(`ui-board: ${file}: key "boardWidths"`) && !fs.existsSync(bad.out), bad.r.stderr);
+  }
+
+  // UI-BRD-83: the board is the only reader of the key, so no screenshot, baseline or accessibility result can depend on it
+  const tooling = path.join(REPO, 'stack', 'ui', 'tooling');
+  const readers = fs.readdirSync(tooling).filter((f) => /\.(?:cjs|js)$/.test(f) && f !== 'ui-board.cjs' && readText(path.join(tooling, f)).includes('boardWidths'));
+  eq('UI-BRD-83 no script of the layer but the board reads boardWidths', JSON.stringify([]), JSON.stringify(readers));
+}
+
 // UI-BRD-16: determinism
 {
   const a = built('web');
   const b = built('web');
   eq('UI-BRD-16 two builds of the same tree in two directories are byte-identical, the marker included', JSON.stringify(snap(a.out)), JSON.stringify(snap(b.out)));
   eq('UI-BRD-16 a build over its own earlier output is byte-identical too', JSON.stringify(snap(a.out)), (() => { board(a.root, 'build'); return JSON.stringify(snap(a.out)); })());
-  const crlfFree = Object.keys(snap(a.out)).filter((f) => f.endsWith('.html') && !f.startsWith('files/')).every((f) => !readText(a.out, f).includes('\r'));
+  const crlfFree = Object.keys(snap(a.out)).filter((f) => f.endsWith('.html') && !f.startsWith('files/')).every((f) => !readRaw(a.out, f).includes('\r'));
   check('UI-BRD-16 the pages and the composed pages use LF line ends', crlfFree);
 }
 
@@ -712,6 +790,15 @@ const idOf = (entries, name) => Object.values(entries).find((e) => e.name === na
   eq('UI-BRD-33 the React Native board reads both configs', 0, board(rnCfg, 'build', '--storybook', 'sb').status);
   const cfgHome = entityPage(path.join(rnCfg, 'ui-board'), P.home);
   eq('UI-BRD-33 the choices carry the widths of the configs and the frames open at the React Native one', JSON.stringify([[1100, 430], ['width:430px', 'width:430px']]), JSON.stringify([widthsOf(cfgHome).map((w) => w.width), panelsOf(cfgHome).map((p) => frameStyles(p.html)[0])]));
+  // UI-BRD-77 to UI-BRD-79: boardWidths of the React Native file, in points; the key of the web file changes nothing here
+  put(rnCfg, '.claude/ui-react-native.json', { boardWidths: [360, 430] });
+  put(rnCfg, '.claude/ui-web.json', { boardWidths: [640] });
+  eq('UI-BRD-77 the React Native board with boardWidths builds', 0, board(rnCfg, 'build', '--storybook', 'sb').status);
+  const bwOut = path.join(rnCfg, 'ui-board');
+  const bwSwitch = (html) => [...html.matchAll(/<button type="button" data-board-width="(\d*)" aria-pressed="(true|false)">([^<]*)<\/button>/g)].map((m) => [m[1], m[2] === 'true']);
+  eq('UI-BRD-78 UI-BRD-79 a React Native base element has page width and the listed widths, and opens on page width', JSON.stringify([['', true], ['360', false], ['430', false]]), JSON.stringify(bwSwitch(entityPage(bwOut, P.button))));
+  eq('UI-BRD-78 UI-BRD-79 a React Native screen has the listed widths and its viewport width, 390 by default, offered first and pressed', JSON.stringify([['390', true], ['360', false], ['430', false]]), JSON.stringify(bwSwitch(entityPage(bwOut, P.home))));
+  eq('UI-BRD-79 UI-BRD-80 the frames of that screen open at 390', JSON.stringify(['width:390px', 'width:390px']), JSON.stringify(panelsOf(entityPage(bwOut, P.home)).map((p) => frameStyles(p.html)[0])));
 
   // UI-BRD-13, UI-BRD-15: the composed story of a screen in its layout
   const homeFrom = `entities/${P.home}.html`;
@@ -748,7 +835,7 @@ const idOf = (entries, name) => Object.values(entries).find((e) => e.name === na
   const noComposed = tmp('ui-board-rn-nocomposed');
   fx.build(noComposed, 'rn');
   const all = storybook(noComposed, 'sb');
-  const idx = JSON.parse(readText(noComposed, 'sb/index.json'));
+  const idx = JSON.parse(readRaw(noComposed, 'sb/index.json'));
   for (const k of Object.keys(idx.entries)) if (idx.entries[k].name === `${P.home}#empty`) delete idx.entries[k];
   put(noComposed, 'sb/index.json', idx);
   const nc = board(noComposed, 'build', '--storybook', 'sb');
@@ -767,6 +854,22 @@ const idOf = (entries, name) => Object.values(entries).find((e) => e.name === na
   eq('UI-BRD-9 a root that holds web and React Native samples builds', 0, boardStub(mixed, {}, 'build', '--storybook', 'sb').status);
   const icon = entityPage(path.join(mixed, 'ui-board'), P.icon);
   eq('UI-BRD-9 the web sample is a frame onto the copied file, the React Native sample onto its story', JSON.stringify([relUrl(`entities/${P.icon}.html`, `files/${P.icon}/design/samples/default.html`)]), JSON.stringify(frames(icon).map((x) => x[0])));
+  // UI-BRD-79, UI-BRD-80: a screen whose first state is web and whose later state is React Native, with boardWidths of the web file: the
+  // page platform is the web one, so every frame opens at the web viewport width, the width of the pressed choice, never at the 390 of the other platform
+  const mixedScreen = tmp('ui-board-mixed-screen');
+  fx.build(mixedScreen, 'rn');
+  storybook(mixedScreen, 'sb');
+  put(mixedScreen, `${P.home}/design/samples/default.html`, '<p>web sample</p>\n');
+  const hf = path.join(mixedScreen, ...`${P.home}/design/home.json`.split('/'));
+  const hdoc = JSON.parse(fs.readFileSync(hf, 'utf8'));
+  hdoc.states[0].sample = `${P.home}/design/samples/default.html`;
+  fs.writeFileSync(hf, JSON.stringify(hdoc));
+  put(mixedScreen, '.claude/ui-web.json', { boardWidths: [320, 1280] });
+  const ms = boardStub(mixedScreen, {}, 'build', '--storybook', 'sb');
+  eq('UI-BRD-79 a screen of web and React Native states with boardWidths builds', 0, ms.status);
+  const msHome = entityPage(path.join(mixedScreen, 'ui-board'), P.home);
+  const pressed = [...msHome.matchAll(/data-board-width="(\d*)" aria-pressed="true"/g)].map((m) => `width:${m[1]}px`);
+  eq('UI-BRD-79 UI-BRD-80 every panel of the screen opens at the width of the pressed choice, the web viewport width', JSON.stringify([['width:1280px'], ['width:1280px', 'width:1280px']]), JSON.stringify([pressed, panelsOf(msHome).map((p) => frameStyles(p.html)[0])]));
   const noSb = tmp('ui-board-web-only');
   fx.build(noSb, 'web');
   eq('UI-BRD-9 a web-only root needs no --storybook', 0, board(noSb, 'build').status);
@@ -793,10 +896,10 @@ const idOf = (entries, name) => Object.values(entries).find((e) => e.name === na
     `export const story1 = { name: ${JSON.stringify(`${P.home}#empty`)}, render: () => <Sample0><Sample2 /></Sample0> };`,
     `export const story2 = { name: ${JSON.stringify(`${P.settings}#default`)}, render: () => <Sample0><Sample3 /></Sample0> };`,
     '',
-  ].join('\n'), readText(root, COMPOSED_FILE));
-  const again = readText(root, COMPOSED_FILE);
+  ].join('\n'), readRaw(root, COMPOSED_FILE));
+  const again = readRaw(root, COMPOSED_FILE);
   board(root, 'stories');
-  eq('UI-BRD-15 UI-BRD-16 the story file is the same on a second run', again, readText(root, COMPOSED_FILE));
+  eq('UI-BRD-15 UI-BRD-16 the story file is the same on a second run', again, readRaw(root, COMPOSED_FILE));
   const plainRels = [`${P.main}/design/samples/compact.sample`, `${P.main}/design/samples/default.sample`, `${P.home}/design/samples/default.sample`, `${P.home}/design/samples/empty.sample`, `${P.lost}/design/samples/default.sample`, `${P.settings}/design/samples/default.sample`];
   eq('UI-BRD-12 UI-BRD-15 a plain story per React Native sample of a screen and of a layout, named by the repository path of the sample', [
     '// Generated by ui-board.cjs stories from the passports. Do not edit or commit: the board job writes it before the Storybook build.',
@@ -807,11 +910,11 @@ const idOf = (entries, name) => Object.values(entries).find((e) => e.name === na
     '',
     ...plainRels.map((r, i) => `export const plain${i} = { name: ${JSON.stringify(`${r}.tsx`)}, render: () => <Sample${i} /> };`),
     '',
-  ].join('\n'), readText(root, PLAIN_FILE));
-  check('UI-BRD-15 the plain stories hold no sample of a base element or a block', !readText(root, PLAIN_FILE).includes('src/ui/') && !readText(root, PLAIN_FILE).includes('/blocks/'));
+  ].join('\n'), readRaw(root, PLAIN_FILE));
+  check('UI-BRD-15 the plain stories hold no sample of a base element or a block', !readRaw(root, PLAIN_FILE).includes('src/ui/') && !readRaw(root, PLAIN_FILE).includes('/blocks/'));
   const webStories = board(noSb, 'stories');
   eq('UI-BRD-15 a root with no React Native screen or layout sample writes no story', 'ui-board: wrote 0 stories\n', webStories.stdout);
-  check('UI-BRD-15 both files then have the default export and no story', ![COMPOSED_FILE, PLAIN_FILE].some((f) => /export const /.test(readText(noSb, f))) && readText(noSb, COMPOSED_FILE).includes("export default { title: 'ui-board-samples' };") && readText(noSb, PLAIN_FILE).includes("export default { title: 'ui-board-plain-samples' };"));
+  check('UI-BRD-15 both files then have the default export and no story', ![COMPOSED_FILE, PLAIN_FILE].some((f) => /export const /.test(readRaw(noSb, f))) && readRaw(noSb, COMPOSED_FILE).includes("export default { title: 'ui-board-samples' };") && readRaw(noSb, PLAIN_FILE).includes("export default { title: 'ui-board-plain-samples' };"));
   for (const [what, args] of [['--out', ['--out', 'x']], ['--storybook', ['--storybook', 'sb']], ['an unknown option', ['--bogus']]]) {
     const r = board(root, 'stories', ...args);
     eq(`UI-BRD-15 UI-BRD-3 stories with ${what} is exit 2`, 2, r.status);
@@ -875,7 +978,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
     const log = path.join(tmp('ui-board-web-log'), 'opened.txt');
     const settleLog = path.join(tmp('ui-board-web-settle'), 'settled.txt');
     const r = boardStub(root, Object.assign({ stories: STORIES, log, settleLog }, extraTable), 'build', '--storybook', 'sb', ...more);
-    return { r, log, opened: fs.existsSync(log) ? lines(readText(log)) : null, settled: fs.existsSync(settleLog) ? lines(readText(settleLog)).length : 0 };
+    return { r, log, opened: fs.existsSync(log) ? lines(readRaw(log)) : null, settled: fs.existsSync(settleLog) ? lines(readRaw(settleLog)).length : 0 };
   };
 
   const root = setup();
@@ -898,7 +1001,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   check('UI-BRD-25 a state with a story has no mockup line', !button.includes(MARK));
   eq('UI-BRD-26 the sample view of each state of a story is headed sample', 2, (button.match(/<h4>sample<\/h4>/g) || []).length);
   eq('UI-BRD-26 the page still holds one block per state', JSON.stringify(['default', 'disabled']), JSON.stringify(statesOf(button)));
-  check('UI-BRD-26 the sample is not rewritten: the copy is the source followed by the reporter of UI-BRD-35 and nothing else changed', readText(out, 'files', ...fx.samplePath('web', fx.ENT.button, 'default').split('/')).startsWith(readText(root, fx.samplePath('web', fx.ENT.button, 'default'))));
+  check('UI-BRD-26 the sample is not rewritten: the copy is the source followed by the reporter of UI-BRD-35 and nothing else changed', readRaw(out, 'files', ...fx.samplePath('web', fx.ENT.button, 'default').split('/')).startsWith(readRaw(root, fx.samplePath('web', fx.ENT.button, 'default'))));
 
   // a state with no story: its sample under the line, and no second view (UI-BRD-25)
   const iconFrom = `entities/${P.icon}.html`;
@@ -906,7 +1009,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   eq('UI-BRD-24 a story with ds and no state is no state story: the state shows its sample under the mockup line, in the frame of a sample', JSON.stringify([[relUrl(iconFrom, `files/${fx.samplePath('web', fx.ENT.icon, 'default')}`), `${P.icon} default`]]), JSON.stringify(frames(icon)));
   check('UI-BRD-25 the line mockup, no component yet stands above the frame', icon.indexOf(MARK) !== -1 && icon.indexOf(MARK) < icon.indexOf('<iframe') && (icon.match(/mockup, no component yet/g) || []).length === 1);
   check('UI-BRD-25 a state with no story has no sample heading', !icon.includes('<h4>sample</h4>'));
-  check('UI-BRD-25 the line is on the page and not in the copied sample', !readText(out, 'files', ...fx.samplePath('web', fx.ENT.icon, 'default').split('/')).includes('mockup, no component yet'));
+  check('UI-BRD-25 the line is on the page and not in the copied sample', !readRaw(out, 'files', ...fx.samplePath('web', fx.ENT.icon, 'default').split('/')).includes('mockup, no component yet'));
 
   // a derived element keeps the story of the entity its sample comes from (UI-BRD-7, UI-BRD-24)
   const wideFrom = `entities/${P.wide}.html`;
@@ -948,7 +1051,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
 
   // UI-BRD-27: the Storybook is copied below storybook/ and the board is the same for the same input (UI-BRD-16)
   check('UI-BRD-27 the Storybook build is copied below storybook/ byte for byte', ['index.json', 'iframe.html', 'assets/app.js'].every((f) => hash(fs.readFileSync(path.join(out, 'storybook', ...f.split('/')))) === hash(fs.readFileSync(path.join(root, 'sb', ...f.split('/'))))));
-  check('UI-BRD-1 the page of a state with a story carries the one inline page script and loads nothing over the network', (button.match(/<script/gi) || []).length === 1 && !/<script[^>]*src=/i.test(button) && !/(?:src|href)="(?:[a-z]+:)?\/\//i.test(button));
+  check('UI-BRD-85 the page of a state with a story carries the one inline page script and loads nothing over the network', (button.match(/<script/gi) || []).length === 1 && !/<script[^>]*src=/i.test(button) && !/(?:src|href)="(?:[a-z]+:)?\/\//i.test(button));
   const again = setup();
   run1(again);
   eq('UI-BRD-16 the same tree and the same Storybook give the same board, byte for byte, with the story frames', JSON.stringify(snap(out)), JSON.stringify(snap(path.join(again, 'ui-board'))));
@@ -1025,8 +1128,8 @@ const MARK = '<p class="note">mockup, no component yet</p>';
     const pagesLog = path.join(tmp('ui-board-web-pages'), 'pages.txt');
     const openLog = path.join(tmp('ui-board-web-open'), 'opened.txt');
     const r = boardStubEnv(root, Object.assign({ stories: slow(), log: openLog, pagesLog }, table), n === null ? { UI_RENDER_WORKERS: '' } : { UI_RENDER_WORKERS: String(n) }, 'build', '--storybook', 'sb');
-    const pages = fs.existsSync(pagesLog) ? lines(readText(pagesLog)) : null;
-    const opened = fs.existsSync(openLog) ? lines(readText(openLog)) : [];
+    const pages = fs.existsSync(pagesLog) ? lines(readRaw(pagesLog)) : null;
+    const opened = fs.existsSync(openLog) ? lines(readRaw(openLog)) : [];
     return { root, r, pages, opened, tree: fs.existsSync(path.join(root, 'ui-board')) ? snap(path.join(root, 'ui-board')) : null };
   };
   const one = byCount(1, {});

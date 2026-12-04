@@ -14,13 +14,13 @@
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const ev = require('./ci-rules-eval.cjs');
 const fx = require('./ui-board-fixture.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
-const read = (...p) => fs.readFileSync(path.join(REPO, ...p), 'utf8');
+const read = (...p) => readText(path.join(REPO, ...p));
 const WEB = yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-board.yml'));
 // the screenshot job as GitLab merges it, which the board of the web layer shares its image, cache and input variables with
 const shotsDefaults = ev.resolveJob(yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml')), 'ui-web-screenshots', {});
@@ -136,7 +136,7 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   eq('UI-BRD-50 a missing build is exit 2, one line naming the build and the label of the board, and nothing is installed or built', JSON.stringify([2, true, '']), JSON.stringify([missing.status, /^ui-web-board: the Storybook build of ui-web-screenshots is missing \(no storybook-static\/index\.json among the artifacts of that job\)/.test(missing.stderr) && missing.stderr.trim().split('\n').length === 1, missing.stdout]));
   const empty = tmp('ui-board-reuse-none');
   eq('UI-BRD-50 a job with no artifact at all is the same exit 2', 2, cp.spawnSync('sh', [jobScript, 'reuse'], { cwd: empty, encoding: 'utf8' }).status);
-  check('UI-BRD-50 the job script never builds in the reuse mode: the mode has no install, no build and no eval', !/install_dependencies|eval "\$BUILD"/.test(fs.readFileSync(jobScript, 'utf8').split('\n  reuse)')[1].split(';;')[0]));
+  check('UI-BRD-50 the job script never builds in the reuse mode: the mode has no install, no build and no eval', !/install_dependencies|eval "\$BUILD"/.test(readText(jobScript).split('\n  reuse)')[1].split(';;')[0]));
 
   // UI-WEB-128: the screenshot job publishes its Storybook only on a push to the default branch, in the same artifacts, whether it fails or not
   const shotsDoc = yaml.parseFragment(read('stack', 'ui-web', 'ci', 'ui-web-screenshots.yml'));
@@ -361,11 +361,11 @@ for (const P of PLATFORMS) {
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'));
   const bad = cp.spawnSync('sh', [path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), 'preflight'], { cwd: pre, encoding: 'utf8', env: Object.assign({}, process.env, { UI_WEB_JOB_LABEL: 'ui-web-board-release', CI_JOB_IMAGE: 'x/playwright:v0.0.1', UI_WEB_IMAGE: '' }) });
   eq('UI-WEB-134 UI-WEB-49 the mode preflight of the job script runs the version check alone: a mismatch is exit 2 under the label of the release job, with nothing installed', JSON.stringify([2, true]), JSON.stringify([bad.status, /^ui-web-board-release: /.test(bad.stderr)]));
-  const src = fs.readFileSync(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
+  const src = readText(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'));
   const caseOf = (m) => src.split(new RegExp('^  ' + m + '\\)', 'm'))[1].split(';;')[0];
   check('UI-WEB-134 the modes mr and full of the job script run the version preflight before the fetch, the select, the install and the Storybook build', ['mr', 'full'].every((m) => /^\s*preflight\s*$/m.test(caseOf(m).split('\n').slice(1, 3).join('\n'))));
   // UI-BRD-72: only the web release job begins with the version preflight; the React Native one runs no browser and calls none, in its job or in its script
-  const rnScript = fs.readFileSync(path.join(REPO, 'stack', 'ui-react-native', 'tooling', 'ui-rn-board-job.sh'), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  const rnScript = readText(path.join(REPO, 'stack', 'ui-react-native', 'tooling', 'ui-rn-board-job.sh')).split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   check('UI-BRD-72 the React Native release job and the script it runs call no version preflight: no `preflight` mode and no shared preflight script', !/preflight/.test(RN['ui-react-native-board-release'].script.join('\n')) && !/preflight/.test(rnScript));
   // UI-BRD-73: the delta mode needs git in the image and the build run in a git work tree, which deepens a shallow clone itself (UI-BRD-44)
   const dockerfiles = ['ui-web/images/agent-core-ui-web', 'ui-react-native/images/agent-core-ui-react-native'].map((d) => read('stack', ...d.split('/'), 'Dockerfile'));

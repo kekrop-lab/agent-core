@@ -590,7 +590,8 @@ server.listen(0, '127.0.0.1', async () => {
   // exercised in tests/mcp-gitlab-labels-provision.test.sh)
   {
     const labelsLib = require(path.join(toolsDir, '..', 'labels.cjs'));
-    const trackerSrc = fs.readFileSync(path.join(toolsDir, '..', '..', 'provision-tracker.sh'), 'utf8');
+    const { readText } = require(path.join(toolsDir, '..', '..', '..', 'tests', 'lib', 'read-text.cjs'));
+    const trackerSrc = readText(path.join(toolsDir, '..', '..', 'provision-tracker.sh'));
     const blk = trackerSrc.match(/LABELS=\$\(cat <<'EOF'\n([\s\S]*?)\nEOF/);
     check('MCPT-15 the tracker label table is readable', !!blk, 'no LABELS heredoc in provision-tracker.sh');
     if (blk) {

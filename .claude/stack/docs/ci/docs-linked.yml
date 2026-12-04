@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.44.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
 # docs-linked-* — the optional linked-repositories jobs of this layer (stack/docs/docs-facts.md,
 # section 18). All three run the vendored checker over `.claude/docs-facts.json`'s
 # `linkedRepositories` list. Every rule of every job requires the CI/CD variable
@@ -29,6 +29,8 @@ docs-linked-fetch:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   allow_failure: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
@@ -51,6 +53,8 @@ docs-linked-compare:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   allow_failure: true
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME !~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
   script:
     - node .claude/stack/docs/tooling/docs-facts.cjs linked-compare
@@ -65,6 +69,8 @@ docs-linked-compare-release:
   variables:
     AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/'
     - if: '$DOCS_LINKED_REPOSITORIES == "true" && $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/'

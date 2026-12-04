@@ -22,7 +22,7 @@
 // starts when --storybook is given and the root has a web state (UI-BRD-34) and opens the stories with up to UI_RENDER_WORKERS
 // pages (default 4, 1 = serial; UI-BRD-60, UI-LAY-8); the board is the same for every count (UI-BRD-61). Every page carries the one page script of the board
 // (PAGE_SCRIPT), the same text on every page: the scroll offset of the tree, the selected state and the selected width live there and
-// never in the HTML.
+// never in the HTML. A page of a platform with the key boardWidths (UI-BRD-77) carries a second, small script for its width switch (WIDTH_SCRIPT).
 // Run from the project root:
 //   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>] [--build-time YYYY-MM-DDTHH:MM:SSZ] [--story-cache <file>]
 //   node ui-board.cjs stories [--root <dir>]
@@ -466,6 +466,25 @@ function readWidths(root) {
   return widths;
 }
 
+// The optional `boardWidths` key of each layer's config (UI-BRD-77): the widths of the width switch of that platform, in the order
+// of the list, or null when the key is absent. A list of another shape is a usage error naming the file and the key, as `viewport` is.
+// The file itself was already read by readWidths, so only the key is checked here.
+function readBoardWidths(root) {
+  const lists = {};
+  for (const v of VIEWPORTS) {
+    lists[v.platform] = null;
+    const file = path.join(root, ...v.file.split('/'));
+    if (!fs.existsSync(file)) continue;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw.boardWidths === undefined) continue;
+    const list = raw.boardWidths;
+    const ok = Array.isArray(list) && list.length > 0 && list.every((w) => Number.isInteger(w) && w > 0) && new Set(list).size === list.length;
+    if (!ok) throw new UsageError(`${v.file}: key "boardWidths" must be a non-empty list of distinct positive integers, got ${JSON.stringify(list)}`);
+    lists[v.platform] = list;
+  }
+  return lists;
+}
+
 // ---------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------
@@ -531,12 +550,18 @@ const PAGE_SCRIPT = `(function () {
     // would replace the kept one), and the second restore is skipped once the user has scrolled the tree on this page.
     var restoring = false;
     var touched = false;
+    // The offset the page itself accounts for: what it restored or last stored. The scroll event comes at the next frame, so a page
+    // left in the frame of the scroll (a loaded runner, a click straight after a scroll) never gets it; leaving the page stores the
+    // offset the tree stands at when it differs from this one. A page left with its tree where the page put it writes nothing, so
+    // a clamped restore never replaces the kept offset.
+    var known = nav.scrollTop;
     function restore() {
       try {
         var kept = window.sessionStorage.getItem(KEY);
         if (kept === null) return;
         restoring = true;
         nav.scrollTop = Number(kept);
+        known = nav.scrollTop;
         window.requestAnimationFrame(function () { restoring = false; });
       } catch (e) { restoring = false; /* no storage: the tree starts at the top */ }
     }
@@ -545,6 +570,11 @@ const PAGE_SCRIPT = `(function () {
     nav.addEventListener('scroll', function () {
       if (restoring) return;
       touched = true;
+      known = nav.scrollTop;
+      try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ }
+    });
+    window.addEventListener('pagehide', function () {
+      if (nav.scrollTop === known) return;
       try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ }
     });
   }
@@ -594,8 +624,26 @@ const PAGE_SCRIPT = `(function () {
   apply();
 })();`;
 
+// The script of the width switch of UI-BRD-78 (the pages of a platform with `boardWidths`), added after PAGE_SCRIPT on those pages only,
+// so that a page of a platform without the key stays byte for byte what it was. A choice sets the width of every frame of the state
+// panels, the hidden ones too, so a state selected later has it; "page width" (an empty data value) gives each frame back the width it
+// had when the page opened. The chosen width is a variable of this script and is written nowhere (UI-BRD-81).
+const WIDTH_SCRIPT = `(function () {
+  var buttons = Array.prototype.slice.call(document.querySelectorAll('[data-board-width]'));
+  var frames = Array.prototype.slice.call(document.querySelectorAll('[data-state-panel] iframe'));
+  var opening = frames.map(function (f) { return f.style.width; });
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      var width = b.getAttribute('data-board-width');
+      buttons.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      frames.forEach(function (f, i) { f.style.width = width === '' ? opening[i] : width + 'px'; });
+    });
+  });
+})();`;
+
 // `ctx` is {marks, buildTime}: the page shell of every page (UI-BRD-5) shows the build time (UI-BRD-45) and the marks in the tree.
-function page(file, title, tree, currentPath, mainHtml, ctx) {
+// `withWidthScript` is true for the page of an entity whose platform has `boardWidths` (UI-BRD-81): decided from the key, never from the text.
+function page(file, title, tree, currentPath, mainHtml, ctx, withWidthScript) {
   return [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -614,6 +662,7 @@ function page(file, title, tree, currentPath, mainHtml, ctx) {
     `<p class="built">Built ${esc(ctx.buildTime)}</p>`,
     '</main>',
     `<script>\n${PAGE_SCRIPT}\n</script>`,
+    ...(withWidthScript ? [`<script>\n${WIDTH_SCRIPT}\n</script>`] : []),
     '</body>',
     '</html>',
     '',
@@ -766,6 +815,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
   // ---- the pages
   const tree = buildTree(model);
   const widths = readWidths(root);
+  const boardWidths = readBoardWidths(root);
   const pages = new Map();
   const link = (from, e) => `<a href="${esc(relUrl(from, `entities/${e.path}.html`))}">${esc(e.path)}</a>`;
   const fileLink = (from, rel) => `<a href="${esc(relUrl(from, `files/${rel}`))}">${esc(rel)}</a>`;
@@ -773,16 +823,18 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
   const storyFrame = (from, id, title, style) => frame(`${relUrl(from, 'storybook/iframe.html')}?id=${encodeURIComponent(id)}&viewMode=story`, title, style);
   // The frames of a screen or a layout open at the width of their own platform (UI-BRD-33); the others take the width of the page.
   const sizedKind = (e, kind) => (e.level === 'screen' || e.level === 'layout') && (kind === 'web' || kind === 'rn');
-  const widthStyle = (e, kind) => (sizedKind(e, kind) ? `width:${widths[kind]}px` : undefined);
+  // `open` is the platform whose `viewport` width every frame of the page opens at, or null for the platform of the frame itself: with
+  // `boardWidths` a page has one opening width, that of the platform of its first state (UI-BRD-79), also for a state of the other platform.
+  const widthStyle = (e, kind, open) => (sizedKind(e, kind) ? `width:${widths[open === null ? kind : open]}px` : undefined);
 
   // The sample of a state, and for a web screen the sample composed in its layout (UI-BRD-14). `label` ends the titles of the
   // frames, so that the sample view of a state with a story is told from its story.
-  const sampleView = (e, s, from, label) => {
+  const sampleView = (e, s, from, label, open) => {
     const kind = stateKind(s);
     if (kind === 'missing') return `<p class="note">sample missing</p>\n<p>${esc(s.sample)}</p>`;
     if (kind === 'other') return `<p>no preview for this file kind</p>\n<p>${fileLink(from, s.sample)}</p>`;
     const title = `${e.path} ${s.name}${label}`;
-    const style = widthStyle(e, kind);
+    const style = widthStyle(e, kind, open);
     const own = kind === 'web' ? webFrame(from, s.sample, title, style) : storyFrame(from, rnStory(e, s.sample), title, style);
     if (e.level !== 'screen') return own;
     const p = plan.get(e.path).get(s.name);
@@ -796,10 +848,10 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
 
   // A web state with a story is the story, as the application mounts it (a screen inside its layout, UI-BRD-28), and its sample
   // view comes second (UI-BRD-26). One with no story is its sample under the line of UI-BRD-25, unless the sample is missing too.
-  const preview = (e, s, from) => {
+  const preview = (e, s, from, open) => {
     const storyId = webStoryOf(e, s);
-    if (storyId !== null) return `${storyFrame(from, storyId, `${e.path} ${s.name}`, widthStyle(e, 'web'))}\n<h4>sample</h4>\n${sampleView(e, s, from, ' sample')}`;
-    const view = sampleView(e, s, from, '');
+    if (storyId !== null) return `${storyFrame(from, storyId, `${e.path} ${s.name}`, widthStyle(e, 'web', open))}\n<h4>sample</h4>\n${sampleView(e, s, from, ' sample', open)}`;
+    const view = sampleView(e, s, from, '', open);
     return kindOf(s.sample) === 'web' && stateKind(s) === 'web' ? `<p class="note">mockup, no component yet</p>\n${view}` : view;
   };
 
@@ -814,6 +866,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
     if (typeof e.id === 'string') facts.push(['id', e.id]);
     const dl = `<dl>\n${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('\n')}\n<dt>passport</dt><dd>${copied(e.passport) ? fileLink(file, e.passport) : esc(e.passport)}</dd>\n</dl>`;
     let body;
+    let withWidthScript = false;
     if (own.length > 0) {
       const items = model.problems.filter((p) => p.path === e.passport).map((p) => `<li>[${esc(p.code)}] ${esc(p.reason)}</li>`);
       body = `<section>\n<h2>Problems</h2>\n<ul>\n${items.join('\n')}\n</ul>\n</section>`;
@@ -823,17 +876,33 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
       // A state shown from a web story is a web state for the width switch, whether or not its sample is copied.
       const kinds = e.states.map((s) => (webStoryOf(e, s) !== null ? 'web' : stateKind(s)));
       const switcher = `<div class="switcher" role="group" aria-label="State">\n${e.states.map((s, i) => `<button type="button" data-state-button aria-pressed="${i === 0}">${esc(s.name)}</button>`).join('\n')}\n</div>`;
-      const widthSwitch = e.level === 'screen' || e.level === 'layout'
+      // The platform of the page is that of its first state with one (UI-BRD-9). With `boardWidths` for it, the listed widths replace the
+      // two-platform switch (UI-BRD-78): a screen or a layout opens at its `viewport` width, offered first when it is not listed, a base
+      // element or a block opens at "page width" (UI-BRD-79). A page of a platform without the key is built as before (UI-BRD-82).
+      const pagePlatform = kinds.find((k) => k === 'web' || k === 'rn');
+      const listed = pagePlatform === undefined ? null : boardWidths[pagePlatform];
+      withWidthScript = listed !== null;
+      const sized = e.level === 'screen' || e.level === 'layout';
+      const boardSwitch = (list) => {
+        const open = widths[pagePlatform];
+        const choices = sized
+          ? (list.includes(open) ? list : [open, ...list]).map((w) => ({ width: String(w), label: String(w), on: w === open }))
+          : [{ width: '', label: 'page width', on: true }, ...list.map((w) => ({ width: String(w), label: String(w), on: false }))];
+        return `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${choices.map((c) => `<button type="button" data-board-width="${c.width}" aria-pressed="${c.on}">${esc(c.label)}</button>`).join('\n')}\n</div>`;
+      };
+      const widthSwitch = listed !== null
+        ? boardSwitch(listed)
+        : sized
         ? `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${VIEWPORTS.map((v) => `<button type="button" data-width-button data-platform="${v.platform}" data-width="${widths[v.platform]}" aria-pressed="${kinds[0] === v.platform}">${esc(v.label)} ${widths[v.platform]}</button>`).join('\n')}\n</div>`
         : '';
-      const panels = e.states.map((s, i) => `<div data-state-panel${sizedKind(e, kinds[i]) ? ` data-platform="${kinds[i]}"` : ''}${i === 0 ? '' : ' hidden'}>\n${preview(e, s, file)}\n</div>`);
+      const panels = e.states.map((s, i) => `<div data-state-panel${sizedKind(e, kinds[i]) && listed === null ? ` data-platform="${kinds[i]}"` : ''}${i === 0 ? '' : ' hidden'}>\n${preview(e, s, file, listed === null ? null : pagePlatform)}\n</div>`);
       body = `<section>\n<h2>States</h2>\n${switcher}${widthSwitch}\n${panels.join('\n')}\n</section>`;
     }
     const comp = model.compositionOf.get(e.path);
     const lines = (list, from) => list.map((u) => `<li>${link(from, model.byPath.get(u.path))} (${esc(u.level)})${u.note ? ` - ${esc(u.note)}` : ''}</li>`);
     const markLine = ctx.marks.has(e.path) ? `<p class="delta">${esc(ctx.marks.get(e.path))}</p>\n` : '';
     const main = `<h1>${esc(e.name)}</h1>\n${markLine}${dl}\n${body}\n${section('Built from', lines(comp.uses, file))}\n${section('Used in', lines(model.usedIn.get(e.path), file))}`;
-    pages.set(file, page(file, `${e.path} - UI board`, tree, e.path, main, ctx));
+    pages.set(file, page(file, `${e.path} - UI board`, tree, e.path, main, ctx, withWidthScript));
 
     // the composed pages of a web screen in its layout (UI-BRD-14)
     if (e.level === 'screen' && plan.has(e.path)) {

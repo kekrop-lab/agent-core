@@ -2,13 +2,15 @@
 # UI-WEB-25..38). Both jobs run the one script .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh, which
 #   1. runs `select` (Node only, seconds) and ends the job green when it prints "skipped (no affected
 #      element)": no Storybook build, no browser;
-#   2. otherwise installs the consumer's dependencies with the tool of its one lockfile (package-lock.json,
+#   2. otherwise runs `ui-web-embed.cjs check` (UI-WEB-165: the instances of other elements in the samples against the samples of their
+#      elements, reading sample files only, so before the install and the build; with the element list of the run on a merge request, on
+#      every instance on a push, with `--release` in the release job; no job and no render step of its own; exit 2 of it ends the job here);
+#   3. installs the consumer's dependencies with the tool of its one lockfile (package-lock.json,
 #      pnpm-lock.yaml or yarn.lock; two or none is exit 2) or with the whole command of UI_WEB_INSTALL when
 #      set, and nothing else (the Playwright version of the table in .claude/stack/ui-web/README.md
 #      is in the job image; Storybook is the consumer's own dependency, and a tree without it is exit 2 before the
-#      build, UI-WEB-44), builds Storybook with the command the job script resolves, runs `ui-web-embed.cjs check` (the embedded copies in the samples against the stories of their elements, UI-WEB-165: with the
-#      element list of the run on a merge request, on every copy on a push, with `--release` in the release job; no job and no render step of
-#      its own) and then `compare`, which runs whatever the check found. The fragment sets
+#      build, UI-WEB-44), builds Storybook with the command the job script resolves and then runs `compare`, which runs
+#      whatever the check found. The fragment sets
 #      no default for UI_WEB_STORYBOOK_BUILD (UI-WEB-33): the consumer's non-empty value, else the Angular
 #      command when .claude/stack/angular/ exists, else `npx storybook build -o storybook-static`.
 # On a push to the default branch ui-web-screenshots also publishes the Storybook it built (storybook-static/, UI-WEB-128), in the same

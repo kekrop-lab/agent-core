@@ -10,6 +10,7 @@ const os = require('os');
 const path = require('path');
 const cp = require('child_process');
 const { reached } = require('./case-guard.cjs');
+const { readText } = require('./read-text.cjs');
 
 const failures = [];
 let count = 0;
@@ -57,4 +58,9 @@ function finish(okLine) {
   process.stdout.write(`OK: ${okLine} (${count} checks)\n`);
 }
 
-module.exports = { check, eq, tmp, put, run, finish, reached };
+// Line-based pin test: the line ends of a job script are LF or CRLF depending on the checkout, the pin is the same.
+function pinsPlaywright(text, version) {
+  return text.split(/\r?\n/).includes(`PLAYWRIGHT_VERSION=${version}`);
+}
+
+module.exports = { check, eq, tmp, put, run, finish, reached, pinsPlaywright, readText };

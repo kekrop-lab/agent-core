@@ -10,11 +10,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, finish } = require('./ui-assert.cjs');
+const { check, eq, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const read = (rel) => fs.readFileSync(path.join(REPO, ...rel.split('/')), 'utf8');
+const read = (rel) => readText(path.join(REPO, ...rel.split('/')));
 const stripComments = (text) => text.replace(/^\s*#.*$/gm, '');
 const list = (dir, ext) => fs.readdirSync(path.join(REPO, dir)).filter((n) => n.endsWith(ext)).sort().map((n) => `${dir}/${n}`);
 

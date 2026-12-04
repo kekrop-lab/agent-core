@@ -82,6 +82,7 @@ const journalMod = require(path.join(repoRoot, 'tooling', 'rule-hit-journal.cjs'
 const registry = require(path.join(repoRoot, 'tooling', 'rule-registry.cjs'));
 const { ruleFromReason } = require(path.join(repoRoot, 'tooling', 'mcp-gitlab', 'refusal-rule.cjs'));
 const report = require(path.join(repoRoot, 'tooling', 'rule-hit-report.cjs'));
+const { readText } = require(path.join(repoRoot, 'tests', 'lib', 'read-text.cjs'));
 
 let failCount = 0;
 function check(label, cond, detail) {
@@ -271,7 +272,7 @@ function bashPayload(command, extra) {
   ];
   const declared = Object.assign({}, registry.HOOK_DENIES, registry.HOOK_HINTS);
   for (const [hook, legs] of Object.entries(declared)) {
-    const src = fs.readFileSync(path.join(hooksDir, hook + '.cjs'), 'utf8');
+    const src = readText(path.join(hooksDir, hook + '.cjs'));
     const used = new Set();
     for (const re of patterns) {
       let m;

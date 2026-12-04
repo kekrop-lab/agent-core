@@ -1,7 +1,8 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-5 (remote repoint, credential-shaped
-# argument) and TOOL-HOOKS-6 (force push, hook-skipping flags).
+# argument), TOOL-HOOKS-6 (force push, hook-skipping flags) and TOOL-HOOKS-38 (reserved words before the
+# command word, fixed in the shared resolver).
 # ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/git-bans-guard.cjs (Task #381) — the PreToolUse
 # Bash hook that denies, UNCONDITIONALLY and for every session (not scoped
@@ -282,6 +283,23 @@ run_case "recursion-bound/n=13-one-past-bound-force-push-denied-by-bound-leg" \
   "$(nest_subst 13 'git push --force')" deny
 run_case "recursion-bound/n=13-one-past-bound-harmless-denied-by-bound-leg" \
   "$(nest_subst 13 'echo hi')" deny
+
+# ---------------------------------------------------------------------------
+# Cases — a ban after a shell reserved word (#1232, fixed in the shared resolver
+# command-resolve.cjs, TOOL-HOOKS-38): the command word after then/do/else/elif/if/while/until/!/{/time is the
+# command the guard must see (TOOL-HOOKS-6, TOOL-HOOKS-5).
+# ---------------------------------------------------------------------------
+run_case "TOOL-HOOKS-38 reserved/then-force-push" "if true; then git push --force origin x; fi" deny
+run_case "TOOL-HOOKS-38 reserved/do-force-push" "while true; do git push -f origin x; done" deny
+run_case "TOOL-HOOKS-38 reserved/brace-force-push" "{ git push --force-with-lease origin x; }" deny
+run_case "TOOL-HOOKS-38 reserved/time-force-push" "time git push origin +HEAD:x" deny
+run_case "TOOL-HOOKS-38 reserved/else-no-verify" "if false; then echo a; else git commit --no-verify -m x; fi" deny
+run_case "TOOL-HOOKS-38 reserved/do-no-verify" "for i in 1 2; do git commit -n -m x; done" deny
+run_case "TOOL-HOOKS-38 reserved/negation-set-url" "! git remote set-url origin http://gitlab.example.com/x.git" deny
+run_case "TOOL-HOOKS-38 reserved/then-credential" "if true; then git push http://user:token@gitlab.example.com/x.git main; fi" deny
+run_case "TOOL-HOOKS-38 reserved/allowed-plain-push" "if true; then git push origin main; fi" allow
+run_case "TOOL-HOOKS-38 reserved/allowed-loop" "for i in 1 2; do echo \$i; done" allow
+run_case "TOOL-HOOKS-38 reserved/allowed-dry-run" "while true; do git push -n origin main; done" allow
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2

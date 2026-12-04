@@ -105,6 +105,15 @@ async function main() {
       await page.waitForFunction((want) => document.querySelector('nav').scrollTop === want, KEPT, { timeout: 3000 }).catch(() => {});
       eq('UI-BRD-32 full clamp: a page whose layout came after its script still stands at the kept offset', KEPT, await treeOffset(page));
       eq('UI-BRD-32 full clamp: and the kept offset itself is not overwritten', String(KEPT), await kept(page));
+      // A page left while its tree is still clamped to 0 (the stylesheet not yet in) is left with the tree where the page put it:
+      // leaving stores nothing, so the clamp does not replace the kept offset.
+      await page.goto(`${server.url}/index.html`, { waitUntil: 'commit' });
+      await page.waitForSelector('nav', { state: 'attached' });
+      eq('UI-BRD-32 full clamp: the tree is clamped to the top while the stylesheet is late', 0, await treeOffset(page));
+      await page.goto('about:blank');
+      await page.goto(`${server.url}/index.html`, { waitUntil: 'commit' });
+      await page.waitForSelector('nav', { state: 'attached' });
+      eq('UI-BRD-32 full clamp: a page left while its tree is clamped leaves the kept offset as it was', String(KEPT), await kept(page));
       await context.close();
     }
 

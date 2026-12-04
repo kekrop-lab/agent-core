@@ -14,10 +14,10 @@ The layer ships no role, so its manifest has no `roles` key.
 
 ### UI-WEB-3 — The config is `.claude/ui-web.json` with seven optional keys
 - **kind:** req
-- **depends:** UI-WEB-1, UI-WEB-156
+- **depends:** UI-WEB-1, UI-WEB-217
 
-`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole pixels, the size of the browser window every screenshot is taken in (default `1280x800`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` is an integer from 0 to 255, the most a channel may differ in a screenshot comparison (default `8`); `pixelTolerance` is a number from 0 to 1, the largest share of pixels that may differ (default `0.001`); `embedCleanup` is a module path (default: none, UI-WEB-156).
-Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type or shape (a tolerance out of range too) is a usage error: exit 2 with one message naming the key.
+`style` is the directory of the style layer (default `design/style`); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole pixels, the size of the browser window every screenshot is taken in (default `1280x800`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` is an integer from 0 to 255, the most a channel may differ in a screenshot comparison (default `8`); `pixelTolerance` is a number from 0 to 1, the largest share of pixels that may differ (default `0.001`); `boardWidths` is the seventh, for the board only (UI-WEB-217).
+Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, a key other than these seven or a value of the wrong type or shape (a tolerance out of range too) is a usage error: exit 2 with one message naming the key; so is `embedCleanup`.
 
 ### UI-WEB-4 — The style layer is CSS that the Designer owns, and a component renders its markup and classes
 - **kind:** info
@@ -53,9 +53,10 @@ A mockup and a sample link the `.inline.css` copies (UI-WEB-55, UI-MCK-8) of the
 
 ### UI-WEB-73 — The global stylesheets are only the tokens, the self-hosted fonts and a small base: the tokens stay under `tokens`, the fonts and the base under `globalBase`, and there is no second list
 - **kind:** req
-- **depends:** UI-WEB-69, UI-WEB-71, UI-WEB-37
+- **depends:** UI-WEB-69, UI-WEB-71, UI-WEB-37, UI-WEB-215
 
 A global stylesheet is only the tokens, the self-hosted fonts or a small base (a reset, the page frame). The tokens stay under the existing `tokens` key (`tokens.css`); the self-hosted fonts and the small base are named under `globalBase` of `.claude/ui-affected.json` (UI-WEB-37, no new key). No second list of global stylesheets is introduced. The stylesheets of palette elements are not global: the components link them (UI-WEB-71).
+The one rule on a palette element that the small base may hold is the host-box rule of UI-WEB-215.
 
 ### UI-WEB-5 — Design tokens are JSON files in the W3C design token format under the `tokens` directory
 - **kind:** req

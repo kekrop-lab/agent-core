@@ -1,8 +1,8 @@
 ### TOOL-PSG-1 — git-bans-guard applies its rules to a PowerShell call
 - **kind:** req
-- **depends:** TOOL-HOOKS-5, TOOL-HOOKS-6, TOOL-PS-1, TOOL-PS-2, TOOL-PS-4, TOOL-PS-6
+- **depends:** TOOL-HOOKS-5, TOOL-HOOKS-6, TOOL-HOOKS-29, TOOL-HOOKS-33, TOOL-PS-1, TOOL-PS-2, TOOL-PS-4, TOOL-PS-6
 
-`git-bans-guard.cjs` guards the PowerShell tool as well as Bash, and applies the same refusals as TOOL-HOOKS-5 and TOOL-HOOKS-6: a remote repoint, a credential-shaped argument, a force push and a hook-skipping flag.
+`git-bans-guard.cjs` guards the PowerShell tool as well as Bash, and applies the same refusals as TOOL-HOOKS-5 and TOOL-HOOKS-6: a remote repoint, a credential-shaped argument, a force push and a hook-skipping flag; its fifth leg, the termination of processes by name (TOOL-HOOKS-29, TOOL-HOOKS-33), applies to a PowerShell call as well.
 It splits a PowerShell command with the shared PowerShell tokenizer, so PowerShell quoting and escaping are resolved, and a `git` reached as `& git` or `Start-Process git` is judged like a plain `git`.
 A PowerShell command the tokenizer cannot analyse is denied (TOOL-PS-6).
 

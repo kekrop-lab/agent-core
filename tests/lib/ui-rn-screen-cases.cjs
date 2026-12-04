@@ -13,7 +13,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { check, eq, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, put, run, finish, readText } = require('./ui-assert.cjs');
 const { CORPUS, MARKUP, ALIASED, STYLES } = require('./ui-rn-screen-corpus.cjs');
 const { hashOf, treeOf } = require('./ui-rn-lint-tree.cjs');
 const fx = require('./ui-rn-fixture.cjs');
@@ -26,14 +26,14 @@ const REAL = DEPS !== null && fs.existsSync(path.join(DEPS, 'node_modules', 'esl
 
 // The trees were built by the parser of the README table: a bump of the table without a regeneration fails here.
 {
-  const readme = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'README.md'), 'utf8');
+  const readme = readText(path.join(fx.repo, 'stack', 'ui-react-native', 'README.md'));
   const cell = (name) => new RegExp(`^\\| ${name} \\| ([^|]+?) \\|$`, 'm').exec(readme)[1];
   eq('UI-RN-58 the recorded trees were built by the TypeScript parser and TypeScript of the README table', `${cell('TypeScript parser')} ${cell('TypeScript')}`, `${trees._versions.parser} ${trees._versions.typescript}`);
 }
 
 // ---- the real half runs in CI: the group, the job and the image carry what it needs ---------------------------------------
 {
-  const read = (...p) => fs.readFileSync(path.join(fx.repo, ...p), 'utf8');
+  const read = (...p) => readText(path.join(fx.repo, ...p));
   check('UI-RN-58 UI-RN-59 the screen test is in the tests-eslint group, which has the real packages', read('scripts', 'ci-test-groups', 'eslint.list').split('\n').includes('sh tests/ui-rn-screen.test.sh'));
   const job = /^tests-eslint:\n([\s\S]*?)(?=^\S)/m.exec(read('.gitlab-ci.yml'));
   check('UI-RN-58 UI-RN-59 the tests-eslint job points UI_RN_LINT_DEPS at the packages of its image and requires them', job !== null && job[1].includes('UI_RN_LINT_DEPS: "/"') && job[1].includes('UI_RN_LINT_REQUIRE: "1"'));
@@ -231,7 +231,7 @@ const globRe = (g) => new RegExp(`^${g.split('**/').map((part) => part.split('*'
 
 // ---- UI-RN-60, UI-RN-65: the input list of the lint job -----------------------------------------------------------------
 {
-  const yml = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-react-native', 'ci', 'ui-rn-lint.yml'), 'utf8');
+  const yml = readText(path.join(fx.repo, 'stack', 'ui-react-native', 'ci', 'ui-rn-lint.yml'));
   check('UI-RN-60 the lint job lists the screen and layout folders and the design subfolders in its input list', yml.includes("- '$UI_RN_SCREENS_INPUT'") && yml.includes("- '$UI_RN_DESIGN_INPUT'"));
   check('UI-RN-60 UI-RN-65 the defaults are the folders of the screen and layout entities and the design subfolders of all entities', yml.includes('UI_RN_SCREENS_INPUT: "src/{features/*/screens,app/layouts}/**/*"') && yml.includes('UI_RN_DESIGN_INPUT: "src/**/design/**/*"'));
   check('UI-RN-60 UI-RN-65 the variable of the old screen stylesheet directory is gone', !yml.includes('UI_RN_SCREENSTYLES_INPUT') && !yml.includes('design/style/screens'));

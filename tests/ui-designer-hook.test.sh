@@ -316,11 +316,12 @@ for (const [label, files, fragment] of badConfigs) {
 
 // ---- D: the wiring -----------------------------------------------------------------------------
 const roles = require(path.join(repoRoot, 'tooling', 'layer-roles.cjs'));
+const { readText } = require(path.join(repoRoot, 'tests', 'lib', 'read-text.cjs'));
 const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, 'stack', 'ui', 'layer.json'), 'utf8'));
 const entry = manifest.roles.find((e) => e.name === 'designer');
 cases++;
 if (!entry || entry.hook !== 'hooks/designer-write-boundary.cjs') fail('UI-DSG-8 the manifest names the hook', JSON.stringify(entry));
-const agentText = fs.readFileSync(path.join(repoRoot, 'stack', 'ui', entry.agent), 'utf8');
+const agentText = readText(path.join(repoRoot, 'stack', 'ui', entry.agent));
 const items = roles.frontmatterPreToolUse(agentText);
 cases++;
 if (items.length !== 1 || items[0].commands.length !== 1) fail('UI-DSG-8 one frontmatter entry', JSON.stringify(items));
@@ -358,7 +359,7 @@ const stray = named.filter((f) => !allowedNames.includes(f) && !f.startsWith('st
 if (stray.length) fail('UI-DSG-8 no other agent, settings file or installer names the hook', stray.join(', '));
 for (const f of fs.readdirSync(path.join(repoRoot, 'core', 'agents'))) {
   cases++;
-  if (/^hooks:/m.test(fs.readFileSync(path.join(repoRoot, 'core', 'agents', f), 'utf8').split('\n---\n')[0].replace(/^---\n/, ''))) {
+  if (/^hooks:/m.test(readText(path.join(repoRoot, 'core', 'agents', f)).split('\n---\n')[0].replace(/^---\n/, ''))) {
     fail('UI-DSG-8 a core agent carries no frontmatter hooks', f);
   }
 }

@@ -12,12 +12,19 @@ Everything stack-neutral (the palette format, the linkage, the affected-componen
 `stack/ui-react-native/layer.json` has the top-level key `requires` with the single entry `stack/ui`. Selecting `stack/ui-react-native` therefore selects `stack/ui`, announced on one line, and a selection that keeps `stack/ui-react-native` and drops `stack/ui` is refused.
 The layer ships no role, so its manifest has no `roles` key.
 
-### UI-RN-3 — The config is `.claude/ui-react-native.json` with six optional keys
+### UI-RN-3 — The config is `.claude/ui-react-native.json` with seven optional keys
 - **kind:** req
-- **depends:** UI-RN-1, UI-RNA-15, UI-WEB-3, UI-STR-9
+- **depends:** UI-RN-1, UI-RNA-15, UI-WEB-3, UI-STR-9, UI-RN-73
 
-`style` is the directory of the global style files (default `design/style`): the generated `tokens.ts` lies there, and so does any style file common to the whole application (UI-STR-9); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3.
-Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key or a value of the wrong type, shape or range is a usage error: exit 2 with one message naming the key.
+`style` is the directory of the global style files (default `design/style`): the generated `tokens.ts` lies there, and so does any style file common to the whole application (UI-STR-9); `tokens` is the directory of the design token sources (default `design/tokens`); `viewport` is `<width>x<height>` in whole points, the size every screenshot is taken at (default `390x844`); `screens` is the list of application screens the accessibility gate checks besides the element states (default: empty), described with that gate; `channelTolerance` and `pixelTolerance` are as in UI-WEB-3; `boardWidths` is the seventh, for the board only (UI-RN-73).
+Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, a key other than these seven or a value of the wrong type, shape or range is a usage error: exit 2 with one message naming the key.
+
+### UI-RN-73 — The key `boardWidths` of `.claude/ui-react-native.json` is read and validated by the board only, and the loader of every other job accepts it and ignores it
+- **kind:** info
+- **depends:** UI-RN-3, UI-WEB-217, UI-BRD-77, UI-BRD-36
+
+`boardWidths` is the list of widths, in points, of the board's width switch of the React Native pages. Only `ui-board.cjs build` reads it and checks its shape, as UI-BRD-77 says and with the exit 2 of UI-BRD-36; it has no default.
+The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. Every other key that is not one of the seven of UI-RN-3 stays an unknown key.
 
 ### UI-RN-66 — No key of the config says where the entities, the style files of an entity, the baselines or the screen components lie, and the keys that did are refused
 - **kind:** req

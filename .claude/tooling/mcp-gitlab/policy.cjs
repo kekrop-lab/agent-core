@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.44.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/policy — every methodology rule the future MCP-gitlab server
  * refuses on, expressed as validated DATA rather than compiled into a
@@ -2459,6 +2459,11 @@ const ROLE_TOOL_MATRIX = {
 // An unreadable or invalid manifest fails this module's load, naming the layer: a server must not start with a
 // role set that silently lost a layer's roles.
 // ---------------------------------------------------------------------------
+// Tools that no core role holds and a layer manifest may `add` to its role (MCP-LROLE-2): the Architect holds every tool already, so the name
+// is in no other list - not READ_TOOLS (every role would hold it) and not ARCHITECT_ONLY_TOOLS (a layer may not add one of those). They
+// carry no argument-level narrowing. `ui_screenshots_run` (MCP-PIPE-11) starts the on-demand screenshot pipeline the Designer's loop needs.
+const LAYER_ADDABLE_TOOLS = ['ui_screenshots_run'];
+
 const LAYER_ROLES = (function loadLayerRoles() {
   const coreRoleKeys = Object.keys(ROLE_TOOL_MATRIX);
   const coreMatrix = {};
@@ -2480,6 +2485,10 @@ const LAYER_ROLES = (function loadLayerRoles() {
       // The narrowing of the base role first, then of the first core role that holds the tool (an added tool).
       const holders = (e.tools && e.tools.like ? [e.tools.like] : []).concat(coreRoleKeys);
       const holder = holders.find((r) => Object.prototype.hasOwnProperty.call(ROLE_TOOL_MATRIX[r].tools, tool));
+      if (holder === undefined && LAYER_ADDABLE_TOOLS.includes(tool)) {
+        tools[tool] = null;
+        continue;
+      }
       if (holder === undefined) {
         // Fail closed: a tool no core role holds is neither read, Architect-only nor reachable by any role, so
         // granting it (unnarrowed) would mask the consistency check that flags exactly that tool.
@@ -2642,6 +2651,7 @@ function checkArchitectOnlyToolsConsistency(options) {
   const readTools = Array.isArray(opts.readTools) ? opts.readTools : READ_TOOLS;
   const roleToolMatrix = opts.roleToolMatrix && typeof opts.roleToolMatrix === 'object' ? opts.roleToolMatrix : ROLE_TOOL_MATRIX;
   const architectOnlyTools = Array.isArray(opts.architectOnlyTools) ? opts.architectOnlyTools : ARCHITECT_ONLY_TOOLS;
+  const layerAddableTools = Array.isArray(opts.layerAddableTools) ? opts.layerAddableTools : LAYER_ADDABLE_TOOLS;
 
   const reachableByNonArchitect = new Set(readTools);
   for (const role of Object.keys(roleToolMatrix)) {
@@ -2661,8 +2671,21 @@ function checkArchitectOnlyToolsConsistency(options) {
     }
   }
 
+  // A layer-addable tool is reachable by a layer role only where its layer is selected, so it is accounted for here by its own list; it may
+  // be neither Architect-only nor held by every role, and no core role holds it.
+  for (const tool of layerAddableTools) {
+    if (architectOnlyTools.includes(tool) || readTools.includes(tool)) {
+      violations.push(`"${tool}" is listed in LAYER_ADDABLE_TOOLS and also in ${architectOnlyTools.includes(tool) ? 'ARCHITECT_ONLY_TOOLS' : 'READ_TOOLS'}: a layer-addable tool is held by the Architect and by the layer roles that add it, no one else`);
+    }
+    for (const role of Object.keys(roleToolMatrix)) {
+      if (!roleToolMatrix[role].layer && Object.prototype.hasOwnProperty.call(roleToolMatrix[role].tools, tool)) {
+        violations.push(`"${tool}" is listed in LAYER_ADDABLE_TOOLS but the core role "${role}" holds it`);
+      }
+    }
+  }
+
   for (const tool of toolNames) {
-    if (!reachableByNonArchitect.has(tool) && !architectOnlyTools.includes(tool)) {
+    if (!reachableByNonArchitect.has(tool) && !architectOnlyTools.includes(tool) && !layerAddableTools.includes(tool)) {
       violations.push(
         `"${tool}" is unreachable by any non-Architect role but is absent from ARCHITECT_ONLY_TOOLS (stale by omission)`,
       );
@@ -2716,6 +2739,7 @@ function checkToolModulesRegistered(options) {
   const readTools = Array.isArray(opts.readTools) ? opts.readTools : READ_TOOLS;
   const roleToolMatrix = opts.roleToolMatrix && typeof opts.roleToolMatrix === 'object' ? opts.roleToolMatrix : ROLE_TOOL_MATRIX;
   const architectOnlyTools = Array.isArray(opts.architectOnlyTools) ? opts.architectOnlyTools : ARCHITECT_ONLY_TOOLS;
+  const layerAddableTools = Array.isArray(opts.layerAddableTools) ? opts.layerAddableTools : LAYER_ADDABLE_TOOLS;
 
   if (toolNames.length === 0) {
     return ok('tool-modules-registered', { skipped: true, reason: 'no real tool-name inventory supplied' });
@@ -2724,6 +2748,7 @@ function checkToolModulesRegistered(options) {
   const registered = new Set(toolNames);
   const named = new Set(readTools);
   for (const tool of architectOnlyTools) named.add(tool);
+  for (const tool of layerAddableTools) named.add(tool);
   for (const role of Object.keys(roleToolMatrix)) {
     for (const tool of Object.keys(roleToolMatrix[role].tools || {})) named.add(tool);
   }
@@ -2999,6 +3024,7 @@ module.exports = {
   FULL_ACCESS_ROLES,
   READ_TOOLS,
   ARCHITECT_ONLY_TOOLS,
+  LAYER_ADDABLE_TOOLS,
   ROLE_TOOL_MATRIX,
   TOOL_SUGGESTIONS,
   APPROVAL_LABEL_BY_ROLE,

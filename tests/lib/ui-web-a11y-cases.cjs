@@ -13,13 +13,13 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const cp = require('child_process');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-web-fixture.cjs');
 
 const LAYER = path.join(fx.repo, 'stack', 'ui-web');
 const TOOLING = path.join(LAYER, 'tooling');
-const read = (rel) => fs.readFileSync(path.join(LAYER, ...rel.split('/')), 'utf8');
+const read = (rel) => readText(path.join(LAYER, ...rel.split('/')));
 const A11Y = path.join(TOOLING, 'ui-web-a11y.cjs');
 const JOB = path.join(TOOLING, 'ui-web-a11y-job.sh');
 const gate = require(A11Y);
@@ -40,12 +40,12 @@ const AXE = table['axe-core'];
 // ---- UI-WA-14: the pinned versions ------------------------------------------------------------------------------
 check('UI-WA-14 the table has @axe-core/playwright and axe-core, each one exact version', SEMVER.test(AXE_PW) && SEMVER.test(AXE), `${AXE_PW} ${AXE}`);
 eq('UI-WA-14 axe-core is the version @axe-core/playwright is released with', AXE_PW, AXE);
-const body = fs.readFileSync(JOB, 'utf8');
+const body = readText(JOB);
 check('UI-WA-14 the job script holds no version and installs no axe package (the image carries them)', !/AXE_[A-Z_]*VERSION/.test(body) && (body.replace(/^\s*#.*$/gm, '').match(/\b[0-9]+\.[0-9]+\.[0-9]+\b/g) || []).length === 0 && !/axe-core@|@axe-core\/playwright@/.test(body.replace(/^\s*#.*$/gm, '')));
 check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@\*|@\^|@~/.test(body.replace(/^\s*#.*$/gm, '')));
 // TOOL-IMG-3: the Dockerfile of the image carries the axe packages at the versions of the table
 {
-  const dockerfile = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'images', 'agent-core-ui-web', 'Dockerfile'), 'utf8');
+  const dockerfile = readText(path.join(fx.repo, 'stack', 'ui-web', 'images', 'agent-core-ui-web', 'Dockerfile'));
   check('UI-WA-14 TOOL-IMG-3 the Dockerfile of the web image installs @axe-core/playwright and axe-core at the versions of the table', dockerfile.includes(`@axe-core/playwright@${AXE_PW}`) && dockerfile.includes(`axe-core@${AXE}`));
 }
 {
@@ -57,11 +57,11 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
 
 // The repository's own real-browser job runs on the web image, which carries the same versions, and runs the browser test.
 {
-  const ci = fs.readFileSync(path.join(fx.repo, '.gitlab-ci.yml'), 'utf8');
+  const ci = readText(path.join(fx.repo, '.gitlab-ci.yml'));
   const jobText = (/^tests-playwright:\n([\s\S]*?)(?=^\S)/m.exec(ci) || [null, ''])[1];
   check('UI-WA-14 TOOL-IMG-3 the tests-playwright job runs on the web image of the README tag and installs nothing', jobText.includes(`image: $CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}\n`) && !/npm install|apk add/.test(jobText.replace(/^\s*#.*$/gm, '')), jobText);
   check('UI-WA-12 and makes a missing browser a failure of the real-browser test, not a skip', /UI_WEB_A11Y_REQUIRE_BROWSER: "1"/.test(jobText));
-  check('UI-WA-12 the real-browser test is in the playwright group', fs.readFileSync(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list'), 'utf8').split('\n').includes('sh tests/ui-web-a11y-browser.test.sh'));
+  check('UI-WA-12 the real-browser test is in the playwright group', readText(path.join(fx.repo, 'scripts', 'ci-test-groups', 'playwright.list')).split('\n').includes('sh tests/ui-web-a11y-browser.test.sh'));
 }
 
 // ---- UI-WA-25: the fixture pages are text in a tooling module, no .html file ships
@@ -133,7 +133,7 @@ check('UI-WA-14 the job script installs neither latest nor a range', !/@latest|@
 {
   eq('UI-WA-6 the rule tags are WCAG 2.0, 2.1 and 2.2 level A and AA, nothing else', 'wcag2a wcag2aa wcag21a wcag21aa wcag22aa', gate.TAGS.join(' '));
   eq('UI-WA-9 the walk presses Tab at most 200 times', 200, gate.MAX_TABS);
-  const src = fs.readFileSync(A11Y, 'utf8');
+  const src = readText(A11Y);
   const envNames = [...new Set((src.replace(/^\s*\/\/.*$/gm, '').match(/process\.env\.[A-Z_]+/g) || []))];
   eq('UI-WA-8 the only variable the command reads is the base URL of the application', 'process.env.UI_WEB_APP_URL', envNames.join(' '));
   check('UI-WA-8 the command line has no option that names a driver, a renderer or a stub', !/--(?:renderer|driver|stub|skip|fake)/.test(src.replace(/^\s*\/\/.*$/gm, '')));
@@ -828,7 +828,7 @@ async function jobCases() {
     eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, 'angular-built', SELF, `${SCAN} --release`].join('\n'), ng.calls.join('\n'));
     const own = job(root, 'full');
     eq('UI-WEB-33 the consumer\'s value wins over the Angular script, as written', [NPM_CI, 'built', SELF, `${SCAN} --release`].join('\n'), own.calls.join('\n'));
-    check('UI-WEB-33 the job script holds no second copy of the default command', !/storybook build/.test(fs.readFileSync(JOB, 'utf8').replace(/^\s*#.*$/gm, '')));
+    check('UI-WEB-33 the job script holds no second copy of the default command', !/storybook build/.test(readText(JOB).replace(/^\s*#.*$/gm, '')));
   }
   // ---- UI-WA-23: the Playwright version preflight of the screenshot job runs first, in both modes
   {

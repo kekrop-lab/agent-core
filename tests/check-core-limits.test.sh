@@ -396,6 +396,17 @@ node "$REPO_ROOT/tooling/layer-roles.cjs" seeded-agents-md --file "$REPO_ROOT/co
 head -1 "$WORK_DIR/u-seeded.txt" | grep -q '^# <project> Guidelines$' || fail "SCR-3: the seeded text does not start at '# <project> Guidelines'"
 case "$(cat "$U_REAL")" in *"$(cat "$WORK_DIR/u-seeded.txt")"*) ;; *) fail "SCR-3: the measured universal text lacks the seeded text" ;; esac
 
+# SCR-3 (#1231): a CRLF checkout of the template (autocrlf) is seeded and measured like the LF one: the boundary is found
+# and the seeded text carries LF line ends, so the seed and the measurement do not depend on the checkout.
+node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], fs.readFileSync(process.argv[1], "utf8").replace(/\r?\n/g, "\r\n"));' "$REPO_ROOT/core/templates/AGENTS.md" "$WORK_DIR/AGENTS-crlf.md"
+node "$REPO_ROOT/tooling/layer-roles.cjs" seeded-agents-md --file "$WORK_DIR/AGENTS-crlf.md" > "$WORK_DIR/u-seeded-crlf.txt" 2>"$WORK_DIR/u-seeded-crlf.err" \
+  || fail "SCR-3: a CRLF template is refused: $(cat "$WORK_DIR/u-seeded-crlf.err")"
+cmp -s "$WORK_DIR/u-seeded.txt" "$WORK_DIR/u-seeded-crlf.txt" || fail "SCR-3: the seeded text of a CRLF template differs from the LF one"
+new_fixture u3
+cp "$WORK_DIR/AGENTS-crlf.md" "$FX/core/templates/AGENTS.md"
+measured_universal "$FX" > "$WORK_DIR/u-crlf.txt" 2>"$WORK_DIR/u-crlf.err" || fail "SCR-3: a CRLF template is not measured: $(cat "$WORK_DIR/u-crlf.err")"
+cmp -s "$U_REAL" "$WORK_DIR/u-crlf.txt" || fail "SCR-3: the measured text of a CRLF template differs from the LF one"
+
 # Unusable input (a repo root with none of the config files) is exit 2 for both scripts, never a finding.
 run "$BUDGET" "$WORK_DIR/no-such-root"; expect "budget unusable input" 2
 run "$READS" "$WORK_DIR/no-such-root"; expect "reads unusable input" 2

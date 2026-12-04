@@ -1,10 +1,15 @@
 ### UI-BRD-1 — `ui-board.cjs build` builds one static board of the UI entities into a directory
 - **kind:** req
-- **depends:** UI-LAY-3, UI-ENT-1, UI-SCK-1, UI-BRD-12, UI-BRD-32, UI-BRD-33, UI-BRD-34, UI-BRD-35, UI-BRD-44, UI-BRD-45
+- **depends:** UI-LAY-3, UI-ENT-1, UI-SCK-1, UI-BRD-12, UI-BRD-32, UI-BRD-33, UI-BRD-34, UI-BRD-35, UI-BRD-44, UI-BRD-45, UI-BRD-77
 
 The layer ships `.claude/stack/ui/tooling/ui-board.cjs`, a Node-core-only script with the command `build` and the options `--root <dir>` (default: the current directory), `--out <dir>` (default `ui-board`, relative to the root), `--storybook <dir>` (UI-BRD-12) and `--build-time <time>` (UI-BRD-45).
-It reads the entities and what each is built from through `ui-composition.cjs` (UI-SCK-1), reads no config file except the `viewport` keys of UI-BRD-33, and writes only below the output directory, apart from the fetch of UI-BRD-44. It needs no dependency to install and, apart from that fetch, no network, and no browser or Playwright except to find the stories of web states, which the image of UI-BRD-34 carries.
-The board is one tree of static files that opens from `file://`: every page carries the one page script of the board (UI-BRD-32), a web state page carries the reporter of UI-BRD-35, and no page loads a resource over the network.
+It reads the entities and what each is built from through `ui-composition.cjs` (UI-SCK-1), reads no config file except the `viewport` keys of UI-BRD-33 and the `boardWidths` keys of UI-BRD-77, and writes only below the output directory, apart from the fetch of UI-BRD-44. It needs no dependency to install and, apart from that fetch, no network, and no browser or Playwright except to find the stories of web states, which the image of UI-BRD-34 carries.
+
+### UI-BRD-85 — The board is one tree of static files that opens from `file://`, and every page carries the page script, with `boardWidths` also the width script
+- **kind:** req
+- **depends:** UI-BRD-1, UI-BRD-32, UI-BRD-35, UI-BRD-81
+
+The board is one tree of static files that opens from `file://`: every page carries the one page script of the board (UI-BRD-32) and, a page of a platform with `boardWidths`, also the width script (UI-BRD-81), a web state page carries the reporter of UI-BRD-35, and no page loads a resource over the network.
 
 ### UI-BRD-2 — The output directory is emptied and rewritten only when the script made it, and `--out` never lies inside an entity folder
 - **kind:** req
@@ -184,11 +189,11 @@ Without the entry the stories of UI-BRD-15 are missing from the build, and `buil
 
 ### UI-BRD-16 — Two builds of the same input give byte-identical HTML
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-5, UI-BRD-7, UI-BRD-14, UI-BRD-32, UI-BRD-33, UI-BRD-35, UI-BRD-45, UI-BRD-47
+- **depends:** UI-BRD-1, UI-BRD-5, UI-BRD-7, UI-BRD-14, UI-BRD-32, UI-BRD-33, UI-BRD-35, UI-BRD-45, UI-BRD-47, UI-BRD-81
 
 The input is stated by UI-BRD-47.
 Every page and every composed page carries no time other than the build time of UI-BRD-45, no host or absolute path, no random value and no build number, and uses LF line ends; every list is sorted in byte order, as the other scripts of the layer sort theirs, and a sibling follows the order of the passport only where UI-BRD-7 says so.
-The client-side state of UI-BRD-32 and UI-BRD-33 (tree scroll offset, selected state, selected width) lives in the page script and is never written into the HTML, which holds only the initial selection.
+The client-side state of UI-BRD-32 and UI-BRD-33 (tree scroll offset, selected state, selected width) lives in the page script and, for the width where the platform has `boardWidths`, in the width script (UI-BRD-81), and is never written into the HTML, which holds only the initial selection.
 The copied files are byte copies, a web sample with the same reporter bytes of UI-BRD-35 added, so the whole output tree, the marker file included, is identical for the same input tree; a copied Storybook build is the consumer's own and is not claimed identical.
 
 ### UI-BRD-17 — The CI job `ui-web-board` builds the board from the consumer's Storybook on merge request and default-branch pipelines and exposes it on the merge request
@@ -243,17 +248,18 @@ Where the board job is manual on the default branch (the React Native board, UI-
 
 ### UI-BRD-32 — The tree keeps its scroll offset when an entry is opened, and the page script holds all client-side state
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-6, UI-BRD-7, UI-BRD-16, UI-BRD-33
+- **depends:** UI-BRD-1, UI-BRD-6, UI-BRD-7, UI-BRD-16, UI-BRD-33, UI-BRD-81
 
 Opening an entry of the tree leaves the tree at the scroll offset it had, so entries opened one after another need no scrolling of the tree. The offset is kept in the browser between pages; a page opened with no kept offset starts the tree at the top.
-The scroll offset, the selected state (UI-BRD-7) and the selected width (UI-BRD-33) are state of the page script, which is the same on every page: none of them is written into the generated HTML (UI-BRD-16).
+The scroll offset, the selected state (UI-BRD-7) and the selected width (UI-BRD-33) are state of the scripts of the page: the page script, which is the same on every page, holds the scroll offset and the selected state, and the selected width where the platform has no `boardWidths`; the width script of a page of a platform with it holds the selected width (UI-BRD-81). None of them is written into the generated HTML (UI-BRD-16).
 
 ### UI-BRD-33 — A screen or a layout opens at the viewport width of its platform, with a switch to the width of the other platform
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-7, UI-BRD-9, UI-BRD-13, UI-BRD-32, UI-WEB-3, UI-RN-3
+- **depends:** UI-BRD-1, UI-BRD-7, UI-BRD-9, UI-BRD-13, UI-BRD-32, UI-BRD-77, UI-BRD-78, UI-WEB-3, UI-RN-3
 
 The page of a screen or of a layout has, next to the state switcher, a width switch with two choices: the width of the `viewport` key of `.claude/ui-web.json` (UI-WEB-3) and that of `.claude/ui-react-native.json` (UI-RN-3), each read with the default of its layer when the file or the key is absent; the board has no setting of its own for either.
 A page opens at the width of its own platform (UI-BRD-9): a web state at the web one, a React Native state at the React Native one; the switch offers the other. The frame of the selected state, a screen composed in its layout (UI-BRD-13) included, has the chosen width and is not scaled; the switch changes that width in place and keeps the selected state. The frames of base elements and blocks are not affected.
+This is the page as built without the key `boardWidths`; with it for a platform, the pages of that platform take their widths and their switch from the list (UI-BRD-77, UI-BRD-78).
 
 ### UI-BRD-35 — A web state page reports its content height to the board page, which sizes the frame from it
 - **kind:** req
@@ -272,9 +278,9 @@ Only a story built without the shipped preview, because the consumer replaced it
 
 ### UI-BRD-36 — A `.claude/ui-web.json` or `.claude/ui-react-native.json` that cannot be read as a config is exit 2 naming the file
 - **kind:** req
-- **depends:** UI-BRD-3, UI-BRD-33
+- **depends:** UI-BRD-3, UI-BRD-33, UI-BRD-77
 
-When the file exists and is unreadable, is not a JSON object or has a `viewport` that is not `<width>x<height>` in whole pixels (UI-BRD-33), `build` exits 2 with one message on standard error that names the file, and writes nothing. An absent file or an absent `viewport` key is no error: the default of the layer holds.
+When the file exists and is unreadable, is not a JSON object or has a `viewport` that is not `<width>x<height>` in whole pixels (UI-BRD-33), `build` exits 2 with one message on standard error that names the file, and writes nothing. An absent file or an absent `viewport` key is no error: the default of the layer holds. A `boardWidths` of the wrong shape is the same error, naming the key too (UI-BRD-77).
 
 ### UI-BRD-38 — The previous release tag is the highest `vX.Y.Z` tag that is an ancestor of the built commit and does not point at it
 - **kind:** req

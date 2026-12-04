@@ -14,6 +14,7 @@
 //              accessibility gate checks besides the element states (UI-RNA-15):
 //              [{id, path, steps?}]; id is a lower-case slug, unique; path starts
 //              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}   default []
+//   boardWidths  list of widths of the board's width switch; read and validated by ui-board.cjs only (UI-BRD-77), accepted and ignored here
 // No key says where the entities, their style files, samples, baselines or screen components lie: all of them are
 // found through the entities (ui-entities.cjs, UI-RN-66). The keys `baselines` and `screenDirs` of the old layout are
 // refused with a message that names the migration section. Paths are repo-root-relative with "/" separators. Any
@@ -32,7 +33,9 @@ const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
 const CONFIG_REL = '.claude/ui-react-native.json';
 const PATH_KEYS = ['style', 'tokens'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
-const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS];
+// Not read here: the board validates its shape (UI-BRD-77, UI-BRD-36); this reader only must not call it unknown.
+const BOARD_KEYS = ['boardWidths'];
+const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS];
 // The keys of the old layout (UI-RN-66): the entities say where these things lie now, so a project that still has
 // one is not migrated.
 const OLD_LAYOUT_KEYS = ['baselines', 'screenDirs'];
@@ -75,6 +78,8 @@ function loadConfig(root) {
       cfg[key] = raw[key];
     } else if (key === 'screens') {
       cfg.screens = parseScreens(raw.screens, ConfigError, root);
+    } else if (BOARD_KEYS.includes(key)) {
+      // Read and validated by ui-board.cjs only (UI-BRD-77): every other reader accepts the key and ignores its value.
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {

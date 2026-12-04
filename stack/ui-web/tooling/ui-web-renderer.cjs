@@ -2,7 +2,7 @@
 // the stories, taken in headless Chromium (facts UI-WEB-27, UI-WEB-28, UI-WEB-65). Not a command: it is required.
 //
 // A renderer is a module exporting `create({viewport, storybookDir, workers})`, which returns (a promise of)
-//   sample(file, id)   the PNG buffer of the first element tagged with the element ID in the HTML file at
+//   sample(file, id)   the PNG buffer of the first element tagged with the element ID (its box grown by SHOT_OUTSET_PX, UI-WEB-27) in the HTML file at
 //                      the absolute path `file`, or null when the page has no such element
 //   story(storyId)     {ds, screen, state, png}: the `ds` and `state` parameters of the story (null when it has
 //                      none), and the PNG buffer of the first element tagged with its `ds` (null when the
@@ -13,10 +13,6 @@
 //                      the story is waited for until it has rendered (content in the story container Storybook mounts it into, because
 //                      the render marker can come before the preview decorators ran); no `ds`-tagged root element is waited for, the page
 //                      is not settled and nothing is captured (the UI board finds the story of a state with it, UI-BRD-24, UI-BRD-48)
-//   storyMarkup(storyId)  {ds, state, markup}: the `ds` and `state` parameters of the story (null when it has none) and the
-//                      serialized first element tagged with its `ds` as the browser writes it, with the live state of its form
-//                      controls written as attributes (UI-WEB-158), or null when the page has no such element after the
-//                      wait of UI-WEB-65 (the refresh of the embedded copies, UI-WEB-150, reads it)
 //   close()
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
 // of its own, all of the one browser (UI-LAY-8, UI-LAY-10). The caller never has more calls in flight than that.
@@ -35,36 +31,10 @@ const browserLib = require('../../ui/tooling/ui-browser.cjs');
 
 const { STORY_TIMEOUT_MS } = browserLib;
 
-// The in-page serialization of UI-WEB-158, run with the root element of a story as its argument: the markup of a CLONE of it (the
-// live page is never changed) in which the state of the form controls is written as attributes, because a static sample has no
-// live state. A file input is left alone (its value cannot be set); a checkbox and a radio button get `checked` exactly when
-// checked, and no `value` (their value is the fixed attribute the page already holds); any other input gets `value` from its
-// current value when that is not empty or the attribute exists; a textarea gets its value as text; an option gets `selected`
-// exactly when selected. Exported as text-free code so a test can run it in a page.
-function serializeWithFormState(root) {
-  const clone = root.cloneNode(true);
-  // The clone has the structure of the original, so the two lists run in step.
-  const live = [root, ...root.querySelectorAll('*')];
-  const copy = [clone, ...clone.querySelectorAll('*')];
-  live.forEach((el, i) => {
-    const c = copy[i];
-    const tag = el.tagName.toLowerCase();
-    if (tag === 'input') {
-      const type = (el.type || 'text').toLowerCase();
-      if (type === 'file') return;
-      if (type === 'checkbox' || type === 'radio') {
-        if (el.checked) c.setAttribute('checked', ''); else c.removeAttribute('checked');
-      } else if (el.value !== '' || c.hasAttribute('value')) {
-        c.setAttribute('value', el.value);
-      }
-    } else if (tag === 'textarea') {
-      c.textContent = el.value;
-    } else if (tag === 'option') {
-      if (el.selected) c.setAttribute('selected', ''); else c.removeAttribute('selected');
-    }
-  });
-  return clone.outerHTML;
-}
+// UI-WEB-27: how far the captured region reaches past the root's box on every side, in CSS px. A constant of the layer, not a config
+// key: a sample and a story use the same one, so their comparison stays symmetric. It holds a usual focus ring (outline width plus
+// offset, or an outset shadow) that a crop to the box would cut away.
+const SHOT_OUTSET_PX = 8;
 
 async function create({ viewport, storybookDir, workers = 1 }) {
   const browser = await browserLib.launch();
@@ -98,7 +68,7 @@ async function create({ viewport, storybookDir, workers = 1 }) {
       sample: (file, id) => pool.use(async (page) => {
         await page.goto(pathToFileURL(file).href);
         await browserLib.settle(page, { hideToggle: true });
-        return browserLib.shootRoot(page, id);
+        return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX);
       }),
       storyParams: (storyId) => pool.use(async (page) => {
         // The same wait as story() for Storybook to show the story, then for the story to have rendered, and no settle and no wait for
@@ -123,15 +93,6 @@ async function create({ viewport, storybookDir, workers = 1 }) {
           state: document.body.getAttribute('data-ui-web-state'),
         }));
       }),
-      storyMarkup: (storyId) => pool.use(async (page) => {
-        await show(page, storyId);
-        const params = await page.evaluate(() => ({ ds: document.body.getAttribute('data-ui-web-ds'), state: document.body.getAttribute('data-ui-web-state') }));
-        if (!params.ds || !params.state) return { ds: null, state: null, markup: null };
-        // The same wait for the root as the screenshot (UI-WEB-65); absent after it, the markup is null.
-        const root = await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true });
-        if (root === null) return { ds: params.ds, state: params.state, markup: null };
-        return { ds: params.ds, state: params.state, markup: await root.evaluate(serializeWithFormState) };
-      }),
       story: (storyId) => pool.use(async (page) => {
         await show(page, storyId);
         const params = await page.evaluate(() => ({
@@ -144,7 +105,7 @@ async function create({ viewport, storybookDir, workers = 1 }) {
         if (!params.ds || !params.state) return { ds: null, screen: null, state: null, png: null };
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
         if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null };
-        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds) };
+        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX) };
       }),
       async close() {
         await server.close();
@@ -157,4 +118,4 @@ async function create({ viewport, storybookDir, workers = 1 }) {
   }
 }
 
-module.exports = { create, serializeWithFormState };
+module.exports = { create, SHOT_OUTSET_PX };

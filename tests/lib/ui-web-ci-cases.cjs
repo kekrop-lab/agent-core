@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { pathToFileURL } = require('url');
-const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, run, finish, pinsPlaywright } = require('./ui-assert.cjs');
 const yaml = require('./mini-yaml.cjs');
 const fx = require('./ui-web-fixture.cjs');
 const { installCases } = require('./ui-install-cases.cjs');
@@ -152,7 +152,11 @@ eq('UI-WEB-23 UI-FMT-4 the fragments sit under ci/', 'ui-web-a11y.yml ui-web-boa
   const all = Object.values(doc).map((j) => JSON.stringify(j)).join('');
   check('UI-WEB-19 no job of the layer hosts a preview: no environment, pages job, deploy or release keyword', !/"environment"|"pages"|"release"|"deploy"/.test(all) && !('pages' in doc));
   const body = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
-  check('UI-WEB-49 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', body.includes(`PLAYWRIGHT_VERSION=${table.Playwright}\n`) && !/STORYBOOK_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
+  const crlf = body.replace(/\r?\n/g, '\r\n');
+  check('UI-WEB-49 the job body holds the recorded Playwright version, and no version of a tool it no longer installs', pinsPlaywright(body, table.Playwright) && !/STORYBOOK_VERSION|PNPM_VERSION|YARN_VERSION/.test(body));
+  // A Windows checkout materialises the script with CRLF: the pin must be proven there too (host-independent copy).
+  check('UI-WEB-49 the pin is proven on a CRLF copy of the job body', pinsPlaywright(crlf, table.Playwright));
+  check('UI-WEB-49 a CRLF copy with another version is not a pin', !pinsPlaywright(crlf.replace(`PLAYWRIGHT_VERSION=${table.Playwright}`, 'PLAYWRIGHT_VERSION=0.0.0'), table.Playwright));
   check('UI-WEB-19 the job body hosts nothing', !/\b(?:curl|wget|rsync|scp|ssh|publish|deploy)\b/.test(body.replace(/^#.*$/gm, '')));
 }
 
@@ -363,7 +367,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   const failed = job(noStorybook.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   check('UI-WEB-129 UI-BRD-57 a run whose Storybook build was expected and failed writes no marker', failed.status === 2 && !fs.existsSync(path.join(noStorybook.root, 'ui-web-screenshots', 'no-storybook.txt')));
 }
-// ---- UI-WEB-165, UI-WEB-166: the check of the embedded sample copies runs inside the screenshot job, between the build and compare ---------
+// ---- UI-WEB-165, UI-WEB-166: the check of the instances in the samples is the first step of the screenshot job, before the install and the Storybook build ---------
 // The stand-in of ui-web-embed.cjs logs the arguments it was given, prints one line and exits with $STUB_EMBED_RC, so the order of the
 // steps, the arguments of each mode and the exit rule are visible without a browser; the real script is run in the cases that follow.
 const EMBED_STANDIN = "require('fs').appendFileSync(process.env.STUB_LOG, `embed ${process.argv.slice(2).join(' ')}\\n`);\nprocess.stdout.write('STAND-IN embed line\\n');\nprocess.exitCode = Number(process.env.STUB_EMBED_RC || 0);\n";
@@ -382,8 +386,8 @@ const PHASE_RE = /^ui-web-screenshots: phase embed-check \d+s$/;
   const lines = (r) => r.raw.trim().split('\n');
   const ok = job(root, 'mr');
   eq('UI-WEB-165 a clean check and a clean compare end the job green', 0, ok.status);
-  eq('UI-WEB-165 the merge request mode runs the check on the Storybook it just built, with the element list of the run, after the build', `${NPM_CI}\nbuilt\nembed check --storybook storybook-static --elements ui-web-screenshots/elements.txt`, ok.calls);
-  eq('UI-WEB-165 the check runs between the build and compare: its lines come before compare\'s', 'DS-CARD|STAND-IN embed line|PHASE|ui-web-screenshots: OK (2 images)', lines(ok).map((l) => (PHASE_RE.test(l) ? 'PHASE' : l)).join('|'));
+  eq('UI-WEB-165 UI-WEB-166 the merge request mode runs the check first, with the element list of the run and no Storybook argument, before the install and the build', `embed check --elements ui-web-screenshots/elements.txt\n${NPM_CI}\nbuilt`, ok.calls);
+  eq('UI-WEB-165 the check runs before compare: its lines come before compare\'s', 'DS-CARD|STAND-IN embed line|PHASE|ui-web-screenshots: OK (2 images)', lines(ok).map((l) => (PHASE_RE.test(l) ? 'PHASE' : l)).join('|'));
   eq('UI-WEB-166 the job prints one phase line with the whole seconds of the check', 1, lines(ok).filter((l) => PHASE_RE.test(l)).length);
   const driftOnly = job(root, 'mr', { STUB_EMBED_RC: '1' });
   eq('UI-WEB-165 a finding of the check fails the job', 1, driftOnly.status);
@@ -391,7 +395,9 @@ const PHASE_RE = /^ui-web-screenshots: phase embed-check \d+s$/;
   fs.rmSync(path.join(root, 'fake.log'), { force: true });
   const bad = job(root, 'mr', { STUB_EMBED_RC: '2' });
   eq('UI-WEB-165 exit 2 of the check is exit 2 of the job', 2, bad.status);
-  eq('UI-WEB-165 and compare does not run: no renderer is created, no OK line', '0 false', `${bad.stdout.includes('OK (') ? 1 : 0} ${bad.fake}`);
+  eq('UI-WEB-165 and the job ends at once: nothing is installed, no Storybook is built, no renderer is created, no OK line', '0 false embed check --elements ui-web-screenshots/elements.txt', `${bad.stdout.includes('OK (') ? 1 : 0} ${bad.fake} ${bad.calls}`);
+  const failedCheck = job(root, 'mr', { STUB_EMBED_RC: '1' });
+  eq('UI-WEB-165 a finding of the check (exit 1) does not stop the install and the build: one run reports both', `embed check --elements ui-web-screenshots/elements.txt\n${NPM_CI}\nbuilt`, failedCheck.calls);
   fs.rmSync(path.join(root, 'src/ui/base/controls/card/design/baselines'), { recursive: true });
   const mismatchOnly = job(root, 'mr');
   eq('UI-WEB-165 a finding of compare alone fails the job', 1, mismatchOnly.status);
@@ -399,9 +405,9 @@ const PHASE_RE = /^ui-web-screenshots: phase embed-check \d+s$/;
   const both = job(root, 'mr', { STUB_EMBED_RC: '1' });
   eq('UI-WEB-165 a finding of both is exit 1', 1, both.status);
   // push and release
-  eq('UI-WEB-165 the push mode runs the check with no --elements and no --release', 'embed check --storybook storybook-static', job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n').pop());
-  eq('UI-WEB-165 UI-WEB-164 the release mode runs it with --release and no --elements', 'embed check --storybook storybook-static --release', job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n').pop());
-  eq('UI-WEB-165 the auto mode on a merge request pipeline is the merge request mode', 'embed check --storybook storybook-static --elements ui-web-screenshots/elements.txt', job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' }).calls.split('\n').pop());
+  eq('UI-WEB-165 the push mode runs the check with no --elements and no --release', 'embed check', job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n')[0]);
+  eq('UI-WEB-165 UI-WEB-164 the release mode runs it with --release and no --elements', 'embed check --release', job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).calls.split('\n')[0]);
+  eq('UI-WEB-165 the auto mode on a merge request pipeline is the merge request mode', 'embed check --elements ui-web-screenshots/elements.txt', job(root, 'auto', { CI_PIPELINE_SOURCE: 'merge_request_event' }).calls.split('\n')[0]);
   const pre = job(root, 'full', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '', UI_WEB_IMAGE: 'x/playwright:v1.0.0' });
   eq('UI-WEB-165 a failed preflight runs no check', 2, pre.status);
   eq('UI-WEB-165 and nothing else', '', pre.calls);
@@ -419,23 +425,20 @@ const PHASE_RE = /^ui-web-screenshots: phase embed-check \d+s$/;
 // request run, every copy in the push run
 {
   const { root } = jobProject();
-  const story = path.join(root, '.sb-template', 'btn--default.story.json');
-  fs.writeFileSync(story, JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(story, 'utf8')), { markup: '<button data-ds="DS-BTN@1">ok</button>' })));
-  put(root, '.claude/stack/ui-web/tooling/ui-web-renderer.cjs', `const a = require(${JSON.stringify(FAKE)});\nconst b = require(${JSON.stringify(path.join(__dirname, 'embed-fake-renderer.cjs'))});\nmodule.exports = { create: (o) => Object.assign({}, a.create(o), { storyMarkup: b.create(o).storyMarkup }) };\n`);
   const CARD_SAMPLE = 'src/ui/base/controls/card/design/samples/default.html';
-  put(root, CARD_SAMPLE, '<!doctype html><p>outside</p><div data-ds="DS-CARD@1" data-fake="0,255,0">default<button data-ds="DS-BTN@1" data-ds-state="default">stale</button><span data-ds="DS-LONE@1" data-ds-state="default">x</span></div>\n');
+  put(root, CARD_SAMPLE, '<!doctype html><p>outside</p><div data-ds="DS-CARD@1" data-fake="0,255,0">default<div data-ds="DS-BTN@1" data-fake="255,0,0" data-ds-state="default">stale</div><div data-ds="DS-LONE@1" data-fake="0,0,255" data-ds-state="default">stale</div></div>\n');
   put(root, 'src/btn/btn.tsx', '// implements DS-BTN@1\nexport const Btn = 2;\n');
   fx.commitAll(root, 'btn changed');
   const drift = `EMBED-DRIFT ${CARD_SAMPLE}:1 DS-BTN default`;
-  const missing = `EMBED-MISSING-STORY ${CARD_SAMPLE}:1 DS-LONE default`;
+  const missing = `EMBED-DRIFT ${CARD_SAMPLE}:1 DS-LONE default`;
   const mr = job(root, 'mr');
-  eq('UI-WEB-165 the merge request run reports a drifted copy of a listed element, by file, line, element and state', true, mr.stdout.split('\n').includes(drift));
-  eq('UI-WEB-163 UI-WEB-165 and judges no copy of an element that is not in the element list of the run', false, mr.stdout.split('\n').includes(missing));
+  eq('UI-WEB-165 the merge request run reports a drifted instance of a listed element, by file, line, element and state', true, mr.stdout.split('\n').includes(drift));
+  eq('UI-WEB-163 UI-WEB-165 and judges no instance of an element that is neither in the element list of the run nor embeds one of its elements', false, mr.stdout.split('\n').includes(missing));
   eq('UI-WEB-165 the job fails on it', 1, mr.status);
   const push = job(root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
-  eq('UI-WEB-165 the push run judges every copy: the copy of the element no change touched is found too', true, push.stdout.split('\n').includes(missing) && push.stdout.split('\n').includes(drift));
+  eq('UI-WEB-165 the push run judges every instance: the instance of the element no change touched is found too', true, push.stdout.split('\n').includes(missing) && push.stdout.split('\n').includes(drift));
   eq('UI-WEB-165 the check lines come before the lines of compare', true, push.stdout.indexOf(drift) < push.stdout.indexOf('MISSING-BASELINE'));
-  eq('UI-WEB-169 the check wrote no sample', true, fs.readFileSync(path.join(root, CARD_SAMPLE), 'utf8').includes('>stale</button>'));
+  eq('UI-WEB-169 the check wrote no sample', true, fs.readFileSync(path.join(root, CARD_SAMPLE), 'utf8').includes('>stale</div>'));
 }
 // ---- UI-WEB-67: the push to the default branch runs the whole palette without --release; auto follows the pipeline source
 {
@@ -562,10 +565,11 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   check('UI-WEB-70 the root may sit on the host element and projected content is styled under the root', /content projected into it such as `\.panel-body p`/.test(ownership) && /host: \{ 'data-ds': '<ID>', class \}/.test(ownership));
   check('UI-WEB-72 a mockup and a sample link the .inline.css copies of the element stylesheets, generated from the files the components link', /A mockup and a sample link the `\.inline\.css` copies of the element stylesheets, generated from the same files the components link/.test(ownership) && !/the element stylesheets, the same files the components link, or their/.test(ownership));
   check('UI-WEB-73 the global stylesheets are only the tokens, the fonts and a small base; tokens stay under the tokens key, fonts and base under globalBase, no second list', /global stylesheets are only the tokens \(`tokens\.css`\), the self-hosted fonts and a small base/.test(ownership) && /The tokens stay under the existing `tokens` key \(`tokens\.css`\)/.test(ownership) && /the self-hosted fonts and the small base are named under `globalBase` of `\.claude\/ui-affected\.json`/.test(ownership) && /no second list of global stylesheets exists/.test(ownership) && /`globalBase` never lists a stylesheet of a palette element/.test(ownership));
-  // UI-WEB-73 reuses the declaration of UI-WEB-37 and adds no key: the config of the layer accepts exactly the seven documented keys (UI-WEB-3).
+  check('UI-WEB-215 UI-WEB-73 the one rule the small base may hold on a palette element is a host-box rule, keyed on the host tag plus the root class through a child combinator, box and layout properties only, never paint', /the small base may hold is a host-box rule: when the `data-ds` root of an element is an inner element/.test(ownership) && /lives in the global base stylesheet declared under `globalBase`/.test(ownership) && /keyed on the host tag plus the element's own root class through a child combinator, `<host-tag>:has\(> \.<root class>\)`/.test(ownership) && /never on a bare host tag/.test(ownership) && /sets only box and layout properties of the host \(size limits such as `min-width`, flex or grid item properties, `display`\) and never paint \(colour, border, font, shadow\); paint stays in the element's own stylesheet/.test(ownership));
+  // UI-WEB-73 reuses the declaration of UI-WEB-37 and adds no key: the config of the layer accepts exactly the six documented keys (UI-WEB-3).
   {
     const cfgMod = require(path.join(LAYER, 'tooling', 'ui-web-config.cjs'));
-    eq('UI-WEB-73 UI-WEB-3 the web config holds exactly the seven documented keys (no key for a list of global stylesheets, none for the baselines)', 'channelTolerance embedCleanup pixelTolerance screens style tokens viewport', Object.keys(cfgMod.loadConfig(tmp('ui-web-config-keys'))).sort().join(' '));
+    eq('UI-WEB-73 UI-WEB-3 the web config holds exactly the six documented keys (no key for a list of global stylesheets, none for the baselines)', 'channelTolerance pixelTolerance screens style tokens viewport', Object.keys(cfgMod.loadConfig(tmp('ui-web-config-keys'))).sort().join(' '));
     const withKey = tmp('ui-web-config-extra');
     put(withKey, '.claude/ui-web.json', '{"globalStylesheets": ["design/style/base.css"]}');
     let refused = '';

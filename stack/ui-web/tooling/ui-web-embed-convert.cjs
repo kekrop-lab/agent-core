@@ -1,0 +1,806 @@
+// ui-web-embed-convert.cjs — the work of `ui-web-embed.cjs convert [--dry-run]` (facts UI-WEB-192 to UI-WEB-211, UI-DSG-64 to UI-DSG-69): the
+// one-time conversion of the embedded copies that carry no instance marks into instances, and the inference of the text and slot marks
+// the samples of their elements lack. Not a command: it is required by ui-web-embed.cjs, which hands it the parsed files, the palette
+// and the sample resolution of the refresh, so the parser, the marks, the ownership rule and the depth and size bounds are those of
+// `refresh` and there is no second copy of them. Node core only.
+//
+// In short:
+//   - a copy is an element tagged `data-ds` that is no instance (`data-ds-state`) and no extension (`data-ds-change`); it matches a state
+//     of its element when the sample of that state, with the marks it carries, expands to the copy up to insignificant whitespace
+//     (UI-WEB-194, UI-WEB-210): the copy may differ in the texts and attribute values the marks name, in the content of a marked slot and
+//     in the classes after the class value of the root, and in nothing else;
+//   - the missing marks are inferred from the copies that differ from a sample only at a place that can be marked (UI-WEB-198 to
+//     UI-WEB-202), then each copy that matches one state gets the marks of its instance, inner copies first (UI-WEB-197, UI-WEB-204);
+//   - the work is done on the texts in memory in rounds until a round changes nothing, so the outcome depends on the files and the
+//     palette only and a second run changes nothing; only insertions of mark attributes are ever made (UI-WEB-203).
+
+'use strict';
+
+const PRE = new Set(['pre', 'textarea']);
+const WS = ' \t\n\r\f';
+const isWsChar = (ch) => ch !== undefined && ch !== '' && WS.includes(ch);
+const isWsOnly = (s) => { for (let i = 0; i < s.length; i++) if (!isWsChar(s[i])) return false; return true; };
+const MAX_ROUNDS = 100;
+
+// The children of every element of `side` ({text, els}), once per element list.
+const kidsCache = new WeakMap();
+function kidsOf(side) {
+  let k = kidsCache.get(side.els);
+  if (k === undefined) {
+    k = side.els.map(() => []);
+    side.els.forEach((e, i) => { if (e.parent >= 0) k[e.parent].push(i); });
+    kidsCache.set(side.els, k);
+  }
+  return k;
+}
+
+// The content nodes of the element `idx` after the insignificant whitespace is set aside (UI-WEB-210): {k: 't', s, off} for a text and
+// {k: 'e', idx} for a child element. In `pre` and `textarea`, at any depth, nothing is set aside.
+function nodesOf(side, idx, pre) {
+  const { text, els } = side;
+  const e = els[idx];
+  let out = [];
+  let cur = e.tagEnd;
+  const gap = (a, b) => { if (b > a) out.push({ k: 't', s: text.slice(a, b), off: a }); };
+  for (const c of kidsOf(side)[idx]) {
+    gap(cur, els[c].start);
+    out.push({ k: 'e', idx: c });
+    cur = els[c].end;
+  }
+  gap(cur, e.closeStart);
+  if (pre) return out;
+  // A whitespace-only text that has a sibling element is absent.
+  if (out.some((n) => n.k === 'e')) out = out.filter((n) => n.k === 'e' || !isWsOnly(n.s));
+  if (out.length > 0 && out[0].k === 't') {
+    let l = 0;
+    while (l < out[0].s.length && isWsChar(out[0].s[l])) l++;
+    out[0] = { k: 't', s: out[0].s.slice(l), off: out[0].off + l };
+  }
+  const last = out.length - 1;
+  if (last >= 0 && out[last].k === 't') {
+    let n = out[last].s.length;
+    while (n > 0 && isWsChar(out[last].s[n - 1])) n--;
+    out[last] = { k: 't', s: out[last].s.slice(0, n), off: out[last].off };
+  }
+  return out.filter((n) => n.k === 'e' || n.s !== '');
+}
+
+// What an override of a text may hold: `readInstance` (ui-web-embed.cjs) refuses a text that has a `<` in it, so a text with a comment or a
+// bare `<` is no text for a mark: it is a child list, and the mark is a slot. One predicate for the matching and the inference.
+const isPlainText = (s) => !s.includes('<');
+
+// The start of every line of a file, once per parsed file, so a line is found by a binary search (a scan from the start of the file per
+// copy is quadratic in the size of the file).
+const lineStarts = new WeakMap();
+function lineAt(f, off) {
+  let a = lineStarts.get(f);
+  if (a === undefined) {
+    a = [0];
+    for (let i = f.text.indexOf('\n'); i >= 0; i = f.text.indexOf('\n', i + 1)) a.push(i + 1);
+    lineStarts.set(f, a);
+  }
+  let lo = 0;
+  let hi = a.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (a[mid] <= off) lo = mid; else hi = mid - 1;
+  }
+  return lo + 1;
+}
+
+// The walk of a copy follows the sample down, one call per level of its nesting, so the depth of a sample is bounded (the stack is).
+const MAX_WALK_DEPTH = 500;
+
+const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+
+function convert(env) {
+  const { dryRun, palette, files, shownBy, loadFile, setText, resetSources, resolveSample, ownedOfParent, ownedOfElement } = env;
+  const { hasDs, tagIdOf, spanOf, removal, nameEnd, rootEdits, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE } = env.helpers;
+
+  // ---------------------------------------------------------------------------
+  // Copies
+  // ---------------------------------------------------------------------------
+
+  const ownCache = new WeakMap();
+  // The own element of a sample is the first element tagged with the ID of an entity the file shows (UI-WEB-152).
+  const ownSet = (f) => {
+    let s = ownCache.get(f);
+    if (s === undefined) {
+      s = new Set();
+      for (const e of shownBy.get(f.rel) || []) {
+        if (!palette.has(e.id)) continue;
+        const first = f.els.find((x) => hasDs(x) && tagIdOf(x.attrs.get('data-ds')) === e.id);
+        if (first !== undefined) s.add(first.index);
+      }
+      ownCache.set(f, s);
+    }
+    return s;
+  };
+
+  // The copies of the file (UI-WEB-193): in document order, each {el, id, depth (1 for a copy outside every copy), marksOnly (marks and no
+  // state), tooDeep}. An instance is left as it is, but its filled slots are scanned for copies; an extension is left whole; nothing below a copy past the
+  // nesting cap is read (UI-WEB-209). A copy written self-closing or never closed is a ParseError, as for `refresh`.
+  function scanCopies(f) {
+    const { els } = f;
+    const own = ownSet(f);
+    const list = [];
+    const depth = new Int32Array(els.length);
+    let skipEnd = -1;
+    // `under[i]`: element i lies inside an instance; `inFill[i]`: inside a filled slot of one. An unmarked copy in a fill is a copy to
+    // judge (it is no part of the expansion, UI-WEB-190 only keeps `refresh` out of it); what lies in an instance elsewhere is its expansion.
+    const under = new Uint8Array(els.length);
+    const inFill = new Uint8Array(els.length);
+    for (let i = 0; i < els.length; i++) {
+      const el = els[i];
+      const p = el.parent;
+      depth[i] = p >= 0 ? depth[p] : 0;
+      if (p >= 0) {
+        under[i] = under[p];
+        inFill[i] = inFill[p] || (under[p] && els[p].attrs.has('data-ds-slot') ? 1 : 0);
+      }
+      if (el.start < skipEnd) continue;
+      if (!hasDs(el) || own.has(i)) continue;
+      const id = tagIdOf(el.attrs.get('data-ds'));
+      if (el.selfClosing && !VOID.has(el.name)) throw new markup.ParseError(`the copy <${el.name}> tagged ${id} is written self-closing`);
+      if (!el.closed) throw new markup.ParseError(`the element <${el.name}> tagged ${id} is never closed`);
+      if (el.attrs.has('data-ds-change') && hasChange(el.attrs.get('data-ds-change'))) { skipEnd = el.end; continue; }
+      // An instance counts as a level of nesting like a copy does, so the cap holds after the copies above a deep one are converted.
+      if (el.attrs.has('data-ds-state')) { under[i] = 1; depth[i] += 1; continue; }
+      if (under[i] && !inFill[i]) continue;
+      depth[i] += 1;
+      const rec = {
+        el, id, depth: depth[i], tooDeep: depth[i] > MAX_DEPTH,
+        marksOnly: el.attrs.has('data-ds-text') || el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-class'),
+      };
+      if (rec.tooDeep) skipEnd = el.end;
+      list.push(rec);
+    }
+    return list;
+  }
+
+  const parentCache = new Map();
+  const parentById = (id) => {
+    if (!parentCache.has(`#${id}`)) parentCache.set(`#${id}`, { ids: palette.has(id) ? [id] : [], ents: [] });
+    return parentCache.get(`#${id}`);
+  };
+  const fileParent = (rel) => {
+    if (!parentCache.has(rel)) {
+      const shown = shownBy.get(rel) || [];
+      parentCache.set(rel, { ids: shown.filter((e) => palette.has(e.id)).map((e) => e.id), ents: shown.filter((e) => !palette.has(e.id)) });
+    }
+    return parentCache.get(rel);
+  };
+  // The parent of a copy is the nearest `data-ds` ancestor as written (UI-WEB-195), the entity of the file where there is none or it is
+  // the own element of the sample.
+  const parentOf = (f, el) => {
+    const a = el.parent >= 0 ? f.owner[el.parent] : -1;
+    if (a < 0 || ownSet(f).has(a)) return fileParent(f.rel);
+    return parentById(tagIdOf(f.els[a].attrs.get('data-ds')));
+  };
+  const ownedParents = new WeakMap();
+  const ownedOf = (parent) => {
+    if (!ownedParents.has(parent)) ownedParents.set(parent, ownedOfParent(parent));
+    return ownedParents.get(parent);
+  };
+
+  // ---------------------------------------------------------------------------
+  // The comparison of a copy with a sample (UI-WEB-194, UI-WEB-210)
+  // ---------------------------------------------------------------------------
+  // `g` = {S: the sample side, C: the file side, marks, ownedP, ownedX, rec, places}. Both sides are {text, els}. A walk is in one mode:
+  //   match  the marks of the sample allow differences, the first other difference is returned;
+  //   infer  as match, and a difference at a place that can be marked is recorded in g.places instead (the copy is aligned, UI-WEB-198);
+  //   strict the marks of the sample are dropped and no difference is allowed (the default content of a slot);
+  //   plain  nothing of the sample is a mark: the instance nested in a sample is one opaque child, compared as written (UI-WEB-200).
+  // A difference is {off: offset in the copy's file, place}; null is equal.
+
+  function rootParents(g, se, ce) {
+    const { S, C } = g;
+    const sc = spanOf(se, 'class');
+    const cc = spanOf(ce, 'class');
+    if (cc === undefined) return { ok: true, P: [] };
+    const unquote = (text, s) => { const v = text.slice(s.valueStart, s.valueEnd); return v[0] === '"' || v[0] === "'" ? v.slice(1, -1) : v; };
+    const cv = unquote(C.text, cc);
+    let rest;
+    if (sc === undefined) rest = cv;
+    else {
+      const sv = unquote(S.text, sc);
+      if (cv === sv) rest = '';
+      else if (cv.startsWith(`${sv} `)) rest = cv.slice(sv.length + 1);
+      else return { ok: false, off: cc.start };
+    }
+    const P = rest === '' ? [] : rest.split(' ');
+    if (P.some((c) => c === '' || !(g.ownedP.has(c) && !g.ownedX.has(c)))) return { ok: false, off: cc.start };
+    return { ok: true, P };
+  }
+
+  // A start tag with the whitespace between its attributes, after its name and before `>` or `/>` made one space or none (UI-WEB-210): a
+  // formatter wraps a long start tag by the depth it stands at, so that whitespace is no difference. The attributes, as written and in
+  // their order, are. A tag that cannot be read is its own text.
+  function spaced(tag) {
+    let e;
+    try { e = markup.elements(tag)[0]; } catch (err) { if (err instanceof markup.ParseError) return tag; throw err; }
+    if (e === undefined) return tag;
+    return `<${tag.slice(1, 1 + tag.slice(1).search(/[\s/>]/))}${e.spans.map((s) => ` ${tag.slice(s.start, s.end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
+  }
+
+  // The first difference between the start tag `expected` (what the expansion has) and `cTag` (what the copy has).
+  function tagDiff(expected, cTag, ce, isRoot) {
+    let ex;
+    let cc;
+    try { ex = markup.elements(expected)[0]; cc = markup.elements(cTag)[0]; } catch (e) { if (e instanceof markup.ParseError) return { off: ce.start, place: `element ${ce.name}` }; throw e; }
+    if (ex === undefined || cc === undefined || ex.name !== cc.name) return { off: ce.start, place: `element ${ce.name}` };
+    const n = Math.max(ex.spans.length, cc.spans.length);
+    for (let i = 0; i < n; i++) {
+      const a = ex.spans[i];
+      const b = cc.spans[i];
+      if (a === undefined || b === undefined || a.name !== b.name || expected.slice(a.start, a.end) !== cTag.slice(b.start, b.end)) {
+        const name = (b || a).name;
+        return { off: ce.start + (b === undefined ? 0 : b.start), place: isRoot && name === 'class' ? 'root class' : `attribute ${name}` };
+      }
+    }
+    return { off: ce.start, place: `element ${ce.name}` };
+  }
+
+  // The start tags of the pair: equal to the start tag of the expansion, the overridable attribute values aside. Returns {diff} or {}.
+  function tagCompare(g, si, ci, mode) {
+    const { S, C } = g;
+    const se = S.els[si];
+    const ce = C.els[ci];
+    const real = mode === 'match' || mode === 'infer';
+    const isRoot = si === 0 && real;
+    const attrEntry = new Map();
+    for (const x of real ? (g.marks.entriesOf.get(si) || []) : []) {
+      const at = x.indexOf('@');
+      if (at >= 0) attrEntry.set(x.slice(at + 1), x);
+    }
+    // UI-WEB-199: an attribute both hold with another value is a candidate mark.
+    const cands = [];
+    if (mode === 'infer') {
+      for (const a of ATTRS) {
+        if (attrEntry.has(a)) continue;
+        const s = spanOf(se, a);
+        const c = spanOf(ce, a);
+        if (s !== undefined && c !== undefined && S.text.slice(s.start, s.end) !== C.text.slice(c.start, c.end)) cands.push(a);
+      }
+    }
+    const edits = [];
+    if (isRoot) {
+      const r = rootParents(g, se, ce);
+      if (!r.ok) return { diff: { off: r.off, place: 'root class' } };
+      g.rec.P = r.P;
+      const re = rootEdits(S.text, se, r.P.join(' '));
+      edits.push(...re.edits);
+      if (re.classTail !== '') edits.push({ start: re.point, end: re.point, insert: re.classTail });
+    } else if (mode !== 'plain') {
+      for (const name of ['data-ds-text', 'data-ds-slot']) {
+        const s = spanOf(se, name);
+        if (s !== undefined) edits.push(removal(S.text, se, s));
+      }
+    }
+    const overridden = [];
+    for (const a of [...attrEntry.keys(), ...cands]) {
+      const s = spanOf(se, a);
+      const c = spanOf(ce, a);
+      if (s === undefined || c === undefined) continue;
+      const ct = C.text.slice(c.start, c.end);
+      if (S.text.slice(s.start, s.end) === ct) continue;
+      edits.push({ start: s.start, end: s.end, insert: ct });
+      if (attrEntry.has(a)) overridden.push(attrEntry.get(a));
+    }
+    const base = se.start;
+    const expected = markup.applyEdits(S.text.slice(se.start, se.tagEnd), edits.map((e) => ({ start: e.start - base, end: e.end - base, insert: e.insert })));
+    const cTag = C.text.slice(ce.start, ce.tagEnd);
+    if (expected !== cTag && spaced(expected) !== spaced(cTag)) return { diff: tagDiff(expected, cTag, ce, isRoot) };
+    if (mode === 'match') for (const entry of overridden) g.rec.overrides.push({ si, entry });
+    if (mode === 'infer') for (const a of cands) g.places.push({ kind: 'attr', si, attr: a });
+    return {};
+  }
+
+  const nodeOff = (C, n) => (n.k === 'e' ? C.els[n.idx].start : n.off);
+  const nodeWhat = (side, n) => (n.k === 'e' ? `element ${side.els[n.idx].name}` : 'text');
+
+  // The children of a pair, in the modes that return the first difference.
+  function pairChildren(g, sk, ck, mode, pre, ci) {
+    const { S, C } = g;
+    for (let i = 0; i < Math.max(sk.length, ck.length); i++) {
+      const a = sk[i];
+      const b = ck[i];
+      if (b === undefined) return { off: C.els[ci].closeStart, place: nodeWhat(S, a) };
+      if (a === undefined) return { off: nodeOff(C, b), place: nodeWhat(C, b) };
+      if (a.k !== b.k) return { off: nodeOff(C, b), place: nodeWhat(C, b) };
+      if (a.k === 't') {
+        if (a.s !== b.s) return { off: b.off + firstDiffAt(a.s, b.s), place: 'text' };
+        continue;
+      }
+      const sa = S.els[a.idx];
+      const cb = C.els[b.idx];
+      if (sa.name !== cb.name) return { off: cb.start, place: `element ${cb.name}` };
+      const d = walkEl(g, a.idx, b.idx, mode === 'plain' || hasDs(sa) ? 'plain' : mode, pre);
+      if (d !== null) return d;
+    }
+    return null;
+  }
+
+  const sameShape = (g, sk, ck) => sk.length === ck.length && sk.every((a, i) => {
+    const b = ck[i];
+    return a.k === b.k && (a.k === 't' || g.S.els[a.idx].name === g.C.els[b.idx].name);
+  });
+
+  // The children of a pair in the infer mode: where they are not paired, or a text differs, the place is recorded (UI-WEB-199, 200, 201).
+  function inferChildren(g, sk, ck, pre, si) {
+    const { S, C } = g;
+    let paired = sameShape(g, sk, ck);
+    if (paired) {
+      // A nested instance in the sample is one child: one that differs from the copy's makes the child list differ (UI-WEB-200).
+      for (let i = 0; i < sk.length && paired; i++) {
+        if (sk[i].k === 'e' && hasDs(S.els[sk[i].idx]) && walkEl(g, sk[i].idx, ck[i].idx, 'plain', pre) !== null) paired = false;
+      }
+    }
+    if (paired) {
+      for (let i = 0; i < sk.length; i++) {
+        if (sk[i].k === 't') {
+          if (sk[i].s !== ck[i].s) g.places.push({ kind: sk.length > 1 ? 'mixed' : (isPlainText(sk[i].s) && isPlainText(ck[i].s) ? 'text' : 'children'), si });
+        } else if (!hasDs(S.els[sk[i].idx])) {
+          const d = walkEl(g, sk[i].idx, ck[i].idx, 'infer', pre);
+          if (d !== null) return d;
+        }
+      }
+      return null;
+    }
+    let kind = 'children';
+    if (sk.length === 0 && ck.length === 1 && ck[0].k === 't') kind = isPlainText(ck[0].s) ? 'emptytext' : 'children';
+    else if (sk.length === 1 && sk[0].k === 't' && ck.every((n) => n.k === 't')) kind = isPlainText(sk[0].s) && ck.every((n) => isPlainText(n.s)) ? 'text' : 'children';
+    g.places.push({ kind, si });
+    return null;
+  }
+
+  function walkEl(g, si, ci, mode, pre) {
+    const { S, C } = g;
+    const se = S.els[si];
+    const ce = C.els[ci];
+    const real = mode === 'match' || mode === 'infer';
+    const t = tagCompare(g, si, ci, mode);
+    if (t.diff !== undefined) return t.diff;
+    if (mode === 'match') g.rec.pairs.set(si, ci);
+    const inPre = pre || PRE.has(se.name);
+    const sk = nodesOf(S, si, inPre);
+    const ck = nodesOf(C, ci, inPre);
+    const slot = real ? g.marks.slotOf.get(si) : undefined;
+    const textEntry = real ? (g.marks.entriesOf.get(si) || []).find((x) => !x.includes('@')) : undefined;
+    let d = null;
+    if (slot !== undefined) {
+      // A marked slot takes any content; a content equal to the default is recorded as nothing (UI-WEB-176).
+      if (mode === 'match' && pairChildren(g, sk, ck, 'strict', inPre, ci) !== null) g.rec.fills.push({ si, name: slot });
+    } else if (textEntry !== undefined) {
+      const firstEl = ck.find((n) => n.k === 'e');
+      if (firstEl !== undefined) return { off: C.els[firstEl.idx].start, place: `element ${C.els[firstEl.idx].name}` };
+      if (ck.length > 0 && !isPlainText(ck[0].s)) return { off: ck[0].off, place: 'text' };
+      const st = sk.length === 0 ? '' : sk[0].s;
+      const ct = ck.length === 0 ? '' : ck[0].s;
+      if (st !== ct && mode === 'match') g.rec.overrides.push({ si, entry: textEntry });
+    } else if (mode === 'infer') {
+      d = inferChildren(g, sk, ck, inPre, si);
+    } else {
+      d = pairChildren(g, sk, ck, mode, inPre, ci);
+    }
+    if (d !== null) return d;
+    if (S.text.slice(se.closeStart, se.end) !== C.text.slice(ce.closeStart, ce.end)) return { off: ce.closeStart, place: `element ${ce.name}` };
+    return null;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Samples
+  // ---------------------------------------------------------------------------
+
+  // The graph of the samples that embed other elements, by element ID, for the cycles (UI-WEB-209): the state of the sample takes no part
+  // beyond the first step, as UI-WEB-180 reads a cycle. Built once from the files as they are before anything is marked.
+  const edges = new Map();
+  const edgesAll = new Map();
+  for (const [id, el] of palette) {
+    const all = new Set();
+    for (const st of el.states) {
+      const f = typeof st.sample === 'string' ? loadFile(st.sample) : { error: true };
+      const set = new Set();
+      if (!f.error) {
+        const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+        if (R !== undefined && R.closed) {
+          for (const e of f.els) if (e.start > R.start && e.start < R.end && hasDs(e) && palette.has(tagIdOf(e.attrs.get('data-ds')))) set.add(tagIdOf(e.attrs.get('data-ds')));
+        }
+      }
+      edges.set(`${id}\0${st.name}`, set);
+      for (const x of set) all.add(x);
+    }
+    edgesAll.set(id, all);
+  }
+  const reachCache = new Map();
+  const reachPlus = (id) => {
+    if (reachCache.has(id)) return reachCache.get(id);
+    const seen = new Set();
+    const todo = [...(edgesAll.get(id) || [])];
+    while (todo.length > 0) {
+      const x = todo.pop();
+      if (seen.has(x)) continue;
+      seen.add(x);
+      for (const y of edgesAll.get(x) || []) todo.push(y);
+    }
+    reachCache.set(id, seen);
+    return seen;
+  };
+  // Whether the expansion of the sample of `id` for `state` reaches a cycle: an element it embeds reaches `id` again or lies on a cycle.
+  const reachesCycle = (id, state) => {
+    for (const y of edges.get(`${id}\0${state}`) || []) {
+      const r = reachPlus(y);
+      if (y === id || r.has(id) || r.has(y)) return true;
+    }
+    return false;
+  };
+
+  // A sample whose elements nest deeper than the walk follows is no source: the finding is `sample unusable`, never a stack that runs out.
+  const nestsTooDeep = (els) => {
+    const d = new Int32Array(els.length);
+    for (let i = 0; i < els.length; i++) {
+      d[i] = els[i].parent >= 0 ? d[els[i].parent] + 1 : 1;
+      if (d[i] > MAX_WALK_DEPTH) return true;
+    }
+    return false;
+  };
+
+  const flagged = new Set();
+  const sourceCache = new Map();
+  // {kind: 'ok', src, state, rel} or the reason the sample of the state is no source.
+  const stateSource = (id, st) => {
+    const key = `${id}\0${st.name}`;
+    if (sourceCache.has(key)) return sourceCache.get(key);
+    const src = resolveSample(id, st.name, []);
+    let r;
+    if (reachesCycle(id, st.name) || src.fail === 'cycle') r = { kind: 'cycle' };
+    else if (src.fail === 'large') r = { kind: 'large' };
+    else if (src.fail !== undefined || !src.els.every((e) => e.closed) || flagged.has(st.sample) || nestsTooDeep(src.els)) r = { kind: 'unusable' };
+    else r = { kind: 'ok', src, state: st.name, rel: st.sample, side: { text: src.T, els: src.els } };
+    sourceCache.set(key, r);
+    return r;
+  };
+
+  // The file elements of the root of the sample of `id` that correspond to the elements of the resolved sample text: the elements outside
+  // instance interiors, in document order on both sides (the resolved text only differs from the file inside the instances).
+  function mapSample(f, id, srcEls) {
+    const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+    if (R === undefined) return null;
+    const outer = (els, lo, within) => {
+      const list = [];
+      let under = -1;
+      for (let i = lo; i < els.length && within(els[i], i); i++) {
+        if (i !== lo && els[i].start < under) continue;
+        list.push(i);
+        if (i !== lo && hasDs(els[i])) under = els[i].end;
+      }
+      return list;
+    };
+    const fl = outer(f.els, R.index, (e, i) => i === R.index || e.start < R.end);
+    const tl = outer(srcEls, 0, () => true);
+    if (fl.length !== tl.length) return null;
+    const map = new Map();
+    for (let k = 0; k < fl.length; k++) {
+      if (f.els[fl[k]].name !== srcEls[tl[k]].name) return null;
+      map.set(tl[k], fl[k]);
+    }
+    return map;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The marks of the samples (UI-WEB-198 to UI-WEB-202)
+  // ---------------------------------------------------------------------------
+
+  // The marks to write for the places recorded for one sample, and the ambiguities (UI-WEB-201).
+  function resolvePlaces(src, places) {
+    const byEl = new Map();
+    for (const p of places) {
+      if (!byEl.has(p.si)) byEl.set(p.si, { kinds: new Set(), attrs: new Set() });
+      if (p.kind === 'attr') byEl.get(p.si).attrs.add(p.attr);
+      else byEl.get(p.si).kinds.add(p.kind);
+    }
+    // Nothing is marked below a slot, the walk never goes there (UI-WEB-200).
+    const slotEls = new Set(src.marks.slots.values());
+    for (const [si, e] of byEl) if (e.kinds.has('children')) slotEls.add(si);
+    const below = (si) => { for (let p = src.els[si].parent; p >= 0; p = src.els[p].parent) if (slotEls.has(p)) return true; return false; };
+    const taken = new Set(src.marks.texts.keys());
+    const takenSlots = new Set(src.marks.slots.keys());
+    const least = (make, set) => { for (let n = 1; ; n++) if (!set.has(make(n))) { const v = make(n); set.add(v); return v; } };
+    const out = { marks: [], ambiguous: [] };
+    for (const si of [...byEl.keys()].sort((a, b) => a - b)) {
+      if (below(si)) continue;
+      const e = byEl.get(si);
+      if (e.kinds.has('children')) {
+        for (const a of src.els[si].spans.map((s) => s.name).filter((n) => e.attrs.has(n))) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
+        out.marks.push({ si, kind: 'slot', name: least((n) => `slot-${n}`, takenSlots) });
+        continue;
+      }
+      if (e.kinds.has('emptytext')) { out.ambiguous.push({ si, reason: 'empty element holds text' }); continue; }
+      if (e.kinds.has('mixed')) { out.ambiguous.push({ si, reason: 'text beside elements' }); continue; }
+      if (e.kinds.has('text')) out.marks.push({ si, kind: 'text', name: least((n) => `text-${n}`, taken) });
+      for (const a of src.els[si].spans.map((s) => s.name).filter((n) => e.attrs.has(n))) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
+    }
+    return out;
+  }
+
+  // The edits that add the marks `list` ([{kind, name}]) to the element `fe` of the file `f`: written as the last attributes of the start
+  // tag, an existing `data-ds-text` taking the new entries after one space (UI-WEB-202).
+  function markEdits(f, fe, list) {
+    const e = f.els[fe];
+    const edits = [];
+    const entries = list.filter((m) => m.kind !== 'slot').map((m) => m.name);
+    const slot = list.find((m) => m.kind === 'slot');
+    let tail = '';
+    const ts = spanOf(e, 'data-ds-text');
+    if (entries.length > 0) {
+      if (ts === undefined) tail += ` data-ds-text="${entries.join(' ')}"`;
+      else if (ts.valueEnd === ts.valueStart) edits.push({ start: ts.end, end: ts.end, insert: `="${entries.join(' ')}"` });
+      else {
+        const v = f.text.slice(ts.valueStart, ts.valueEnd);
+        if (v[0] === '"' || v[0] === "'") {
+          if (v.slice(1, -1).trim() === '') edits.push({ start: ts.valueStart + 1, end: ts.valueEnd - 1, insert: entries.join(' ') });
+          else edits.push({ start: ts.valueEnd - 1, end: ts.valueEnd - 1, insert: ` ${entries.join(' ')}` });
+        } else edits.push({ start: ts.valueStart, end: ts.valueEnd, insert: `"${v} ${entries.join(' ')}"` });
+      }
+    }
+    if (slot !== undefined) tail += ` data-ds-slot="${slot.name}"`;
+    if (tail !== '') {
+      const point = e.spans.length > 0 ? e.spans[e.spans.length - 1].end : nameEnd(f.text, e);
+      edits.push({ start: point, end: point, insert: tail });
+    }
+    return edits;
+  }
+
+  // ---------------------------------------------------------------------------
+  // The run
+  // ---------------------------------------------------------------------------
+
+  const original = new Map();
+  const touched = new Set();
+  const unparsable = [];
+  const procFiles = [];
+  for (const rel of files) {
+    const f = loadFile(rel);
+    original.set(rel, f.error ? null : f.text);
+    let bad = f.error === true;
+    if (!bad) {
+      try {
+        const copies = scanCopies(f);
+        // As for `refresh`: where there is a copy to cut out, an element no end tag closes makes the nesting uncertain.
+        bad = copies.length > 0 && f.els.some((e) => !e.closed);
+      } catch (e) {
+        if (!(e instanceof markup.ParseError)) throw e;
+        bad = true;
+      }
+    }
+    if (bad) { flagged.add(rel); unparsable.push(`EMBED-UNPARSABLE ${rel}`); } else procFiles.push(rel);
+  }
+
+  const markLines = new Set();
+  const markedIds = new Set();
+  const copyLines = [];
+  const pending = new Map(); // `${file}:${line} ${ID}` -> the finding line of a copy not converted yet
+  const pendingKind = new Map();
+  let inferAmbiguity = [];
+  const ambiguousIds = new Set();
+  let converted = 0;
+
+  const sizedOut = (c) => c.el.end - c.el.start;
+
+  // The sources of the usable states of a copy's element at the nesting depth of the copy.
+  const statesOf = (id) => palette.get(id).states.map((st) => stateSource(id, st));
+  const fits = (s, depth) => s.src.height + depth - 1 <= MAX_DEPTH;
+
+  function inferPass() {
+    inferAmbiguity = [];
+    ambiguousIds.clear();
+    const byId = new Map();
+    for (const rel of procFiles) {
+      const f = loadFile(rel);
+      for (const c of scanCopies(f)) {
+        if (c.marksOnly || c.tooDeep || !palette.has(c.id)) continue;
+        if (!byId.has(c.id)) byId.set(c.id, []);
+        byId.get(c.id).push({ f, c });
+      }
+    }
+    const perFile = new Map();
+    for (const id of [...palette.keys()].sort(cmp)) {
+      const copies = byId.get(id);
+      if (copies === undefined) continue;
+      const states = statesOf(id).filter((s) => s.kind === 'ok');
+      if (states.length === 0) continue;
+      const feed = new Map(states.map((s) => [s.state, []]));
+      for (const { f, c } of copies) {
+        if (sizedOut(c) > MAX_SIZE) continue;
+        const ownedP = ownedOf(parentOf(f, c.el));
+        const ownedX = ownedOfElement(id);
+        const aligned = [];
+        for (const s of states) {
+          if (!fits(s, c.depth)) continue;
+          const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: [] };
+          if (walkEl(g, 0, c.el.index, 'infer', false) === null) aligned.push({ s, places: g.places });
+        }
+        // A copy aligned with two states or more feeds neither (UI-WEB-198).
+        if (aligned.length === 1) feed.get(aligned[0].s.state).push(...aligned[0].places);
+      }
+      const writes = [];
+      const ambiguous = [];
+      for (const s of states) {
+        const places = feed.get(s.state);
+        if (places.length === 0) continue;
+        const r = resolvePlaces(s.src, places);
+        const f = loadFile(s.rel);
+        const map = mapSample(f, id, s.src.els);
+        if (map === null) continue;
+        for (const a of r.ambiguous) ambiguous.push(`CONVERT-AMBIGUOUS ${s.rel}:${lineAt(f, f.els[map.get(a.si)].start)} ${id} ${s.state} ${a.reason}`);
+        writes.push({ s, f, map, marks: r.marks });
+      }
+      if (ambiguous.length > 0) {
+        // Nothing is written for an element whose marks are ambiguous (UI-WEB-201).
+        ambiguousIds.add(id);
+        inferAmbiguity.push(...ambiguous);
+        continue;
+      }
+      for (const w of writes) {
+        if (w.marks.length === 0) continue;
+        const bySi = new Map();
+        for (const m of w.marks) {
+          if (!bySi.has(m.si)) bySi.set(m.si, []);
+          bySi.get(m.si).push(m);
+          markLines.add(`CONVERT-MARK ${w.s.rel}:${lineAt(w.f, w.f.els[w.map.get(m.si)].start)} ${id} ${w.s.state} ${m.kind === 'slot' ? 'slot' : 'text'} ${m.name}`);
+        }
+        if (!perFile.has(w.s.rel)) perFile.set(w.s.rel, []);
+        for (const [si, list] of bySi) perFile.get(w.s.rel).push(...markEdits(w.f, w.map.get(si), list));
+        markedIds.add(id);
+      }
+    }
+    for (const [rel, edits] of perFile) {
+      setText(rel, markup.applyEdits(loadFile(rel).text, edits));
+      touched.add(rel);
+    }
+    if (perFile.size > 0) { resetSources(); sourceCache.clear(); }
+    return perFile.size > 0;
+  }
+
+  // The edits that turn the copy `c` into the instance of `state` (UI-WEB-204): the records of UI-WEB-176 in the form and the order of
+  // UI-WEB-178, written where the expansion has them so that the first `refresh` changes whitespace only (UI-WEB-211).
+  function copyEdits(g, rec, c, state) {
+    const { S, C } = g;
+    const byEl = new Map();
+    const at = (si) => { if (!byEl.has(si)) byEl.set(si, { mine: new Set(), slot: null }); return byEl.get(si); };
+    for (const o of rec.overrides) at(o.si).mine.add(o.entry);
+    for (const f of rec.fills) at(f.si).slot = f.name;
+    const edits = [];
+    const groups = new Map();
+    for (const [si, info] of byEl) {
+      if (si === 0) continue;
+      const se = S.els[si];
+      const ce = C.els[rec.pairs.get(si)];
+      const ts = spanOf(se, 'data-ds-text');
+      const ss = spanOf(se, 'data-ds-slot');
+      const kept = [];
+      const entries = (g.marks.entriesOf.get(si) || []).filter((x) => info.mine.has(x));
+      if (ts !== undefined && entries.length > 0) kept.push({ span: ts, text: `data-ds-text="${entries.join(' ')}"` });
+      if (ss !== undefined && info.slot !== null) kept.push({ span: ss, text: S.text.slice(ss.start, ss.end) });
+      const plain = se.spans.filter((s) => s.name !== 'data-ds-text' && s.name !== 'data-ds-slot');
+      for (const k of kept) {
+        // The whitespace before the mark as the sample has it, after the attribute the sample has before it.
+        let lo = nameEnd(S.text, se);
+        for (const s of se.spans) if (s.end <= k.span.start && s.end > lo) lo = s.end;
+        let from = k.span.start;
+        while (from > lo && isWsChar(S.text[from - 1])) from--;
+        const j = plain.filter((s) => s.end <= k.span.start).length - 1;
+        const pos = j < 0 ? nameEnd(C.text, ce) : ce.spans[j].end;
+        groups.set(pos, (groups.get(pos) || '') + S.text.slice(from, k.span.start) + k.text);
+      }
+    }
+    for (const [pos, insert] of groups) edits.push({ start: pos, end: pos, insert });
+    // The root: the records come last in a fixed order.
+    const ce0 = C.els[c.el.index];
+    const root = byEl.get(0) || { mine: new Set(), slot: null };
+    let tail = ` data-ds-state="${state}"`;
+    if (rec.P.length > 0) tail += ` data-ds-class="${rec.P.join(' ')}"`;
+    const rootEntries = (g.marks.entriesOf.get(0) || []).filter((x) => root.mine.has(x));
+    if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
+    if (root.slot !== null) tail += ` data-ds-slot="${root.slot}"`;
+    const point = ce0.spans.length > 0 ? ce0.spans[ce0.spans.length - 1].end : nameEnd(C.text, ce0);
+    edits.push({ start: point, end: point, insert: tail });
+    return edits;
+  }
+
+  // Judges one copy: {status: 'convert', edits, state} | {status: 'unmatched', reason} | {status: 'ambiguous', states}.
+  function judge(f, c) {
+    const unmatched = (reason) => ({ status: 'unmatched', reason });
+    const element = palette.get(c.id);
+    if (element === undefined) return unmatched('unknown element');
+    if (c.marksOnly) return unmatched('marks without a state');
+    if (c.tooDeep) return unmatched('too deep');
+    const infos = statesOf(c.id);
+    const oks = infos.filter((s) => s.kind === 'ok');
+    if (oks.length === 0) {
+      if (infos.some((s) => s.kind === 'cycle')) return unmatched('cycle');
+      if (infos.some((s) => s.kind === 'large')) return unmatched('too large');
+      return unmatched('sample unusable');
+    }
+    if (sizedOut(c) > MAX_SIZE) return unmatched('too large');
+    const usable = oks.filter((s) => fits(s, c.depth));
+    if (usable.length === 0) return unmatched('too deep');
+    const ownedP = ownedOf(parentOf(f, c.el));
+    const ownedX = ownedOfElement(c.id);
+    const hits = [];
+    const misses = [];
+    for (const s of usable) {
+      const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: null };
+      const d = walkEl(g, 0, c.el.index, 'match', false);
+      if (d === null) hits.push({ s, g }); else misses.push({ s, d });
+    }
+    if (hits.length === 1) {
+      const { s, g } = hits[0];
+      const edits = copyEdits(g, g.rec, c, s.state);
+      const size = sizedOut(c) + edits.reduce((n, e) => n + e.insert.length, 0);
+      if (size > MAX_SIZE) return unmatched('too large');
+      return { status: 'convert', edits, state: s.state };
+    }
+    if (hits.length > 1) return { status: 'ambiguous', states: hits.map((h) => h.s.state).sort(cmp) };
+    if (ambiguousIds.has(c.id)) return unmatched(`marks of ${c.id} ambiguous`);
+    // The nearest state: the first difference that comes last in the copy, ties to the first state by byte order (UI-WEB-196).
+    misses.sort((a, b) => b.d.off - a.d.off || cmp(a.s.state, b.s.state));
+    const near = misses[0];
+    return unmatched(`no state matches; ${near.s.state} first differs at line ${lineAt(f, near.d.off)}: ${near.d.place}`);
+  }
+
+  function convertPass() {
+    let changed = false;
+    for (const rel of procFiles) {
+      let f = loadFile(rel);
+      const top = scanCopies(f).reduce((m, c) => Math.max(m, c.depth), 0);
+      // The deepest copies first, so a copy is compared with the copies nested in it as the instances they became (UI-WEB-197).
+      for (let d = top; d >= 1; d--) {
+        f = loadFile(rel);
+        const edits = [];
+        for (const c of scanCopies(f).filter((x) => x.depth === d)) {
+          // The element index is stable (only attributes are inserted), the line alone is not unique when copies share it.
+          const key = `${rel}#${c.el.index}`;
+          const at = `${rel}:${lineAt(f, c.el.start)} ${c.id}`;
+          const r = judge(f, c);
+          if (r.status === 'convert') {
+            edits.push(...r.edits);
+            pending.delete(key);
+            copyLines.push(`CONVERT-COPY ${rel}:${lineAt(f, c.el.start)} ${c.id} ${r.state}`);
+            converted++;
+          } else if (r.status === 'ambiguous') {
+            pending.set(key, `CONVERT-AMBIGUOUS ${at} states ${r.states.join(',')}`);
+            pendingKind.set(key, 'A');
+          } else {
+            pending.set(key, `CONVERT-UNMATCHED ${at} ${r.reason}`);
+            pendingKind.set(key, 'U');
+          }
+        }
+        if (edits.length > 0) {
+          setText(rel, markup.applyEdits(f.text, edits));
+          touched.add(rel);
+          changed = true;
+        }
+      }
+    }
+    if (changed) { resetSources(); sourceCache.clear(); }
+    return changed;
+  }
+
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const marked = inferPass();
+    const done = convertPass();
+    if (!marked && !done) break;
+  }
+
+  const lines = [...markLines, ...copyLines, ...pending.values(), ...inferAmbiguity, ...unparsable].sort(cmp);
+  const E = markedIds.size;
+  const U = [...pendingKind.entries()].filter(([k, v]) => v === 'U' && pending.has(k)).length + unparsable.length;
+  const A = [...pendingKind.entries()].filter(([k, v]) => v === 'A' && pending.has(k)).length + inferAmbiguity.length;
+  lines.push(`ui-web-embed: convert${dryRun ? ' --dry-run' : ''} ${E} elements marked, ${converted} copies converted, ${U} unmatched, ${A} ambiguous`);
+  const writes = [];
+  if (!dryRun) for (const rel of touched) { const text = loadFile(rel).text; if (text !== original.get(rel)) writes.push({ rel, text }); }
+  return { code: U + A === 0 ? 0 : 1, lines, writes };
+}
+
+module.exports = { convert, nodesOf };

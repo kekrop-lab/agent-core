@@ -6,7 +6,9 @@
 // FAKE_PW_LOG, and answers from the environment:
 //   FAKE_PW_MODE=launch-fails   chromium.launch() rejects (a browser that cannot start)
 //   FAKE_PW_PSEUDO=1            the page has window.pseudoLocale
-//   FAKE_PW_DOM=<file>          JSON array of {dataDs} in document order: the tagged elements of the page
+//   FAKE_PW_DOM=<file>          JSON array of {dataDs, rect?} in document order: the tagged elements of the page; rect is
+//                               {left, top, width, height} in CSS px (default 0, 0, 10, 10)
+//   FAKE_PW_PAGE=<file>         JSON {width, height, scrollX?, scrollY?}: the scrollable size of the page (default 640x480)
 //   FAKE_PW_PARAMS=<file>       JSON {"<storyId>": {ds, state}}: the body attributes a story page carries
 // `page.evaluate` and `page.evaluateHandle` run the function the script sent against a tiny stub of the
 // browser's `document`, so the in-page code (the root lookup, the waiting for fonts and images) is the code
@@ -25,7 +27,19 @@ const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function elements() {
   const list = process.env.FAKE_PW_DOM ? JSON.parse(fs.readFileSync(process.env.FAKE_PW_DOM, 'utf8')) : [];
-  return list.map((e, index) => ({ index, getAttribute: (name) => (name === 'data-ds' ? e.dataDs : null), dataDs: e.dataDs }));
+  return list.map((e, index) => ({
+    index,
+    getAttribute: (name) => (name === 'data-ds' ? e.dataDs : null),
+    dataDs: e.dataDs,
+    getBoundingClientRect: () => {
+      const r = e.rect || { left: 0, top: 0, width: 10, height: 10 };
+      return { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height, width: r.width, height: r.height };
+    },
+  }));
+}
+
+function pageSize() {
+  return process.env.FAKE_PW_PAGE ? JSON.parse(fs.readFileSync(process.env.FAKE_PW_PAGE, 'utf8')) : { width: 640, height: 480 };
 }
 
 // Async: an in-page function that awaits (fonts, images) keeps the stub until it settles.
@@ -36,6 +50,7 @@ async function withDocument(fn, arg) {
     images: images.map((complete) => ({ complete, addEventListener: (ev, cb) => { if (ev === 'load') setTimeout(cb, 5); } })),
     querySelectorAll: (sel) => (sel === '[data-ds]' ? elements() : []),
     body: { getAttribute: () => null },
+    documentElement: { scrollWidth: pageSize().width, scrollHeight: pageSize().height },
   };
   const hadDocument = 'document' in globalThis;
   const hadWindow = 'window' in globalThis;
@@ -43,7 +58,8 @@ async function withDocument(fn, arg) {
   const hadFrame = 'requestAnimationFrame' in globalThis;
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   globalThis.document = stub;
-  globalThis.window = process.env.FAKE_PW_PSEUDO === '1' ? { pseudoLocale: { enable: () => log({ call: 'pseudo.enable' }) } } : {};
+  const scroll = { scrollX: pageSize().scrollX || 0, scrollY: pageSize().scrollY || 0 };
+  globalThis.window = process.env.FAKE_PW_PSEUDO === '1' ? { ...scroll, pseudoLocale: { enable: () => log({ call: 'pseudo.enable' }) } } : scroll;
   try {
     return await fn(arg);
   } finally {
@@ -78,7 +94,10 @@ class Page {
   async evaluateHandle(fn, arg) {
     log({ call: 'evaluateHandle', arg });
     const found = await withDocument(fn, arg);
-    return { asElement: () => (found ? { screenshot: async (opts) => { log({ call: 'element.screenshot', opts, dataDs: found.dataDs }); return PNG; } } : null) };
+    return { asElement: () => (found ? {
+      screenshot: async (opts) => { log({ call: 'element.screenshot', opts, dataDs: found.dataDs }); return PNG; },
+      evaluate: (fn, arg) => withDocument((a) => fn(found, a), arg),
+    } : null) };
   }
   async waitForSelector(sel, opts) { log({ call: 'waitForSelector', sel, opts }); }
   async $(sel) { log({ call: '$', sel }); return process.env.FAKE_PW_STORY_ERROR === '1' ? {} : null; }

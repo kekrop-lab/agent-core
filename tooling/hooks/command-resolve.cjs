@@ -283,16 +283,31 @@ const RECURSION_BOUND_DENY_MESSAGE =
 // check reads the same way for both.
 const EVAL_WRAPPERS = new Set(['eval']);
 
+// Words that open a compound command or a branch and are followed by the real command word.
+// `for`/`case`/`select` are not listed: their next word is a loop variable, not a command.
+const LEADING_RESERVED_WORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', 'time']);
+
 /**
  * Strips leading `NAME=value` assignment prefixes from a segment's tokens
  * and returns `{ command, args }` — `command` is `null` when the segment is
  * a bare assignment with nothing to run.
  */
 function commandAndArgs(tokens) {
-  let i = 0;
-  while (i < tokens.length && shellTokenize.ENV_ASSIGN_RE.test(tokens[i])) i++;
-  if (i >= tokens.length) return { command: null, args: [] };
-  return { command: tokens[i], args: tokens.slice(i + 1) };
+  let cur = tokens;
+  for (;;) {
+    let i = 0;
+    while (i < cur.length && shellTokenize.ENV_ASSIGN_RE.test(cur[i])) i++;
+    if (i >= cur.length) return { command: null, args: [] };
+    if (!LEADING_RESERVED_WORDS.has(cur[i])) return { command: cur[i], args: cur.slice(i + 1) };
+    // A reserved word that only introduces the command (`do pkill x`, `then git push -f`,
+    // `{ cmd; }`, `time cmd`) is not the command: the next word is. `time` may carry flags
+    // (`time -p cmd`). A bare subshell paren after the word is stripped again.
+    const word = cur[i];
+    i++;
+    if (word === 'time') while (i < cur.length && /^-/.test(cur[i])) i++;
+    cur = stripBareSubshellParens(cur.slice(i));
+    if (cur.length === 0) return { command: null, args: [] };
+  }
 }
 
 /**

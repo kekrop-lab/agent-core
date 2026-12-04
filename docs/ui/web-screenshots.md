@@ -15,8 +15,9 @@ A pixel-exact image of one machine differs from another's in fonts and rendering
 - **kind:** req
 - **depends:** UI-MCK-5, UI-WEB-25
 
-The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
-So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; the page margins and the surroundings of the element never count.
+The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), grown by 8 CSS px on every side and clamped to the page, cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
+The 8 CSS px outset is the same in a sample and in a story, and is a constant of the layer, not a config key. It holds a usual focus ring outside the box (an `outline` or an outset `box-shadow`, width plus offset within 8 CSS px), so a `focus` baseline shows it whole. At the page edge the region stops there, so the image is smaller than the box plus twice the outset.
+So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; beyond the outset, the page margins and the surroundings of the element never count.
 
 ### UI-WEB-65 — A story is given at most 10 s after `sb-show-main` for its root element, and `NO-ROOT` means the root is still absent after that wait
 - **kind:** req
@@ -303,6 +304,13 @@ The prefix of the two lines of UI-WEB-50 is the job label: `ui-web-screenshots` 
 - **depends:** UI-WEB-3, UI-RN-66, UI-SCB-1, UI-STR-17
 
 The key `baselines` of the old layout is an unknown key of `.claude/ui-web.json` (UI-WEB-3): the usage error, exit 2, names the key and also the section "Migrating from the old layout" of `stack/ui/README.md` (UI-STR-17), as UI-RN-66 says for the React Native config. The baselines lie where UI-SCB-1 says, so no key says where.
+
+### UI-WEB-217 — The key `boardWidths` of `.claude/ui-web.json` is read and validated by the board only, and the loader of every other job accepts it and ignores it
+- **kind:** info
+- **depends:** UI-WEB-3, UI-BRD-77, UI-BRD-36
+
+`boardWidths` is the list of widths, in CSS pixels, of the board's width switch of the web pages. Only `ui-board.cjs build` reads it and checks its shape, as UI-BRD-77 says and with the exit 2 of UI-BRD-36; it has no default.
+The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. Every other key that is not one of the seven of UI-WEB-3 stays an unknown key, a key `embedCleanup` left in the file included.
 
 ### UI-WEB-132 — `compare` renders the samples and the stories with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
 - **kind:** req

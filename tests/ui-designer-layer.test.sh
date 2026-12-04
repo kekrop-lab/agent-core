@@ -82,7 +82,8 @@ function check(label, ok, detail) {
   cases++;
   if (!ok) failures.push(`FAIL [${label}]: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
 }
-const read = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+const { readText } = require(path.join(repoRoot, 'tests', 'lib', 'read-text.cjs'));
+const read = (...p) => readText(path.join(...p));
 const manifestText = read(LAYER, 'layer.json');
 const manifest = JSON.parse(manifestText);
 
@@ -177,14 +178,14 @@ const agentContract = read(LAYER, entry.agent).split('\n## Role contract\n')[1] 
 check('UI-DSG-30 the agent\'s generated contract section is the skill\'s body', agentContract.replace(/^\n+/, '').endsWith(skillBody.replace(/\n+$/, '') + '\n'), 'contract differs from SKILL.md');
 // UI-DSG-52, UI-DSG-53: the loop of the on-demand run is in the text of stack/ui-web routed to the Designer (the job is web-only), not in the role core.
 {
-  const webStyle = fs.readFileSync(path.join(repoRoot, 'stack', 'ui-web', 'style.md'), 'utf8');
+  const webStyle = readText(path.join(repoRoot, 'stack', 'ui-web', 'style.md'));
   const section = (webStyle.split('<!-- id: baselines -->')[1] || '');
   const line = section.split('\n').find((l) => l.includes('`ui_screenshots_run`')) || '';
   check('UI-DSG-52 the web layer text tells the Designer to take baselines during the Task with ui_screenshots_run', /^\* Take baselines during the Task with `ui_screenshots_run`/.test(line), line);
   check('UI-DSG-52 it gives the loop: push, run, wait as the result says, fetch the artifact of the named job with job_artifact_get, commit the proposed files unchanged, repeat per iteration', /push the branch, run it, wait as its result says, fetch the artifact of the job it names with `job_artifact_get`, and commit the proposed `<ID>\/<state>\.png` unchanged as `design\/baselines\/<state>\.png`; repeat per iteration/.test(line), line);
   check('UI-DSG-52 it never waits for a full pipeline or renders locally, and names the full merge request pipeline as the verifier', /Never wait for a full pipeline to get a baseline, and never produce one locally/.test(section) && /full merge request pipeline is the verifier: hand off when its `ui-web-screenshots` job is green/.test(section), section);
   check('UI-DSG-53 it limits the run to the elements the Designer changed', /naming only the elements you changed/.test(line), line);
-  const index = fs.readFileSync(path.join(repoRoot, 'stack', 'ui-web', 'index.md'), 'utf8').split('\n').find((l) => l.startsWith('| designer | style.md |')) || '';
+  const index = readText(path.join(repoRoot, 'stack', 'ui-web', 'index.md')).split('\n').find((l) => l.startsWith('| designer | style.md |')) || '';
   check('UI-DSG-52 the designer row of the web layer index routes to style.md#baselines for taking baselines', /taking baselines in a design Task \(style\.md#baselines/.test(index), index);
   check('UI-DSG-52 the role core states no loop of its own: the designer skill still forbids a local baseline', /Never produce a baseline locally/.test(skillText) && !skillText.includes('ui_screenshots_run'), 'skill');
 }
@@ -243,9 +244,9 @@ for (const r of rows.filter((x) => x[0] === 'architect' || x[0] === 'designer' |
   const file = path.join(LAYER, r[1]);
   check(`UI-DSG-23 the file of the ${r[0]} row exists: ${r[1]}`, fs.existsSync(file), r);
   if (!fs.existsSync(file)) continue;
-  const text = fs.readFileSync(file, 'utf8');
+  const text = readText(file);
   for (const m of r[2].matchAll(/([a-z-]+\.md)#([a-z0-9-]+)/g)) {
-    const anchorText = fs.readFileSync(path.join(LAYER, m[1]), 'utf8');
+    const anchorText = readText(path.join(LAYER, m[1]));
     check(`UI-DSG-23 the anchor ${m[1]}#${m[2]} exists`, anchorText.includes(`<!-- id: ${m[2]} -->`), r);
   }
   check(`UI-DSG-23 ${r[1]} is read for its own role: no tracker number`, !/(^|[^&\w])#\d+\b/.test(text), r[1]);

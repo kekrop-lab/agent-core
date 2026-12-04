@@ -31,7 +31,7 @@ hasnt() { case "$3" in *"$2"*) fail "$1" "unexpected '$2' in: $(printf '%s' "$3"
 mkdir -p "$W/t"
 # The fixtures load copies of the real helpers by a relative path (an absolute shell path is not one Node resolves
 # on every platform).
-cp "$LIB/case-guard.cjs" "$LIB/ui-assert.cjs" "$W/t/"
+cp "$LIB/case-guard.cjs" "$LIB/ui-assert.cjs" "$LIB/read-text.cjs" "$W/t/"
 case_file() { # case_file <name> <body> - a fixture case file loading the real guard and the real ui-assert
   printf "'use strict';\nconst { reached } = require('./case-guard.cjs');\nconst { check, finish } = require('./ui-assert.cjs');\n%s\n" "$2" > "$W/t/$1.cjs"
   printf 'exec node "%s/t/%s.cjs"\n' "$W" "$1" > "$W/t/$1.test.sh"
