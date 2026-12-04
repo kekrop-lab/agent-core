@@ -595,6 +595,9 @@ function recordRuleHit(rule, payload) {
 }
 
 function allow() {
+  // #1240: the command was judged under the new tokenizer reading; judge it under the master reading too (a deny there
+  // exits), then allow. See shell-tokenize.cjs, "TWO READINGS".
+  if (shellTokenize) shellTokenize.nextReading(main, denyOnPowerShellError);
   process.exit(0);
 }
 
@@ -614,7 +617,8 @@ function deny(reason, rule, payload) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    // Cached: the guard may run main() a second time under the other tokenizer reading (#1240).
+    return shellTokenize ? shellTokenize.cachedStdin(() => fs.readFileSync(0, 'utf8')) : fs.readFileSync(0, 'utf8');
   } catch {
     return '';
   }
@@ -1287,10 +1291,9 @@ function main() {
   return allow();
 }
 
-try {
-  main();
-} catch {
-  // The PowerShell path fails CLOSED (#903): an unexpected error there is a deny.
+// The PowerShell path fails CLOSED (#903): an unexpected error there is a deny. Also the handler for an error in the
+// guard's re-run under the master tokenizer reading (shell-tokenize.cjs, "TWO READINGS"), so that error ends as it does on master.
+function denyOnPowerShellError() {
   if (onPowerShellPath) {
     deny(
       '**Blocked: this PowerShell command could not be checked (internal error in commit-message-guard).** ' +
@@ -1298,6 +1301,12 @@ try {
       'powershell-unanalysable',
     );
   }
+}
+
+try {
+  main();
+} catch {
+  denyOnPowerShellError();
   // Fail-open on any other unexpected error — same discipline as the rest of this
   // hook family: a broken guard must never block every `git commit`.
   allow();

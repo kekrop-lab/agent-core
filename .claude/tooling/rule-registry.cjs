@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -58,6 +58,7 @@ const HOOK_DENIES = {
     'config-remote-url',
     'no-verify',
     'force-push',
+    'kill-by-name',
     'recursion-bound',
     'powershell-module-load-failure', 'powershell-unanalysable',
   ],
@@ -130,7 +131,9 @@ const TOOL_REFUSALS = {
 // (recursion-bound, module-load-failure) is protective with it. `no-verify`
 // is protective too: it switches off the commit and push hooks wholesale
 // (a consumer's secret scanners included), the same manifesto §7 ban as
-// `force-push` — one reason, one class.
+// `force-push` — one reason, one class. `kill-by-name` is protective as well:
+// it keeps one session from taking down the MCP servers and the other sessions
+// on the host, and it almost never fires.
 const PROTECTIVE = {
   'commit-identity-guard': ['identity-mismatch', 'recursion-bound', 'powershell-module-load-failure', 'powershell-unanalysable'],
   'git-bans-guard': [
@@ -139,6 +142,7 @@ const PROTECTIVE = {
     'config-remote-url',
     'no-verify',
     'force-push',
+    'kill-by-name',
     'recursion-bound',
     'powershell-module-load-failure', 'powershell-unanalysable',
   ],

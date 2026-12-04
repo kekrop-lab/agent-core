@@ -1,15 +1,15 @@
 ### UI-WEB-161 — `ui-web-embed.cjs check` reports an instance as drift exactly when `refresh` would rewrite it, and changes no file
 - **kind:** req
-- **depends:** UI-WEB-150, UI-WEB-152, UI-WEB-155, UI-WEB-159, UI-WEB-162, UI-WEB-169, UI-WEB-170, UI-WEB-171, UI-WEB-177
+- **depends:** UI-WEB-150, UI-WEB-152, UI-WEB-155, UI-WEB-159, UI-WEB-162, UI-WEB-169, UI-WEB-170, UI-WEB-171, UI-WEB-177, UI-WEB-229
 
 `node .claude/stack/ui-web/tooling/ui-web-embed.cjs check [--only <ID>[:<state>]]... [--elements <file>] [--release]` takes every selected instance of another element in a sample that carries `data-ds-state` (UI-WEB-171), builds the expansion that `refresh` would write for it (UI-WEB-177) and compares it with the bytes of the instance, the instances inside its fills left as written. An instance that differs in any byte, the `data-ds` tag included, is drift; a byte-equal one is clean; an extension (UI-WEB-159) is neither. An instance inside a fill is judged on its own, so a drift is reported where it lies.
-What makes the expansion the same as the one of `refresh` is UI-WEB-170. The options and the no-write rule are UI-WEB-169.
+What makes the expansion the same as the one of `refresh` is UI-WEB-170. The options and the no-write rule are UI-WEB-169. An instance of several states is judged as UI-WEB-229 says.
 
 ### UI-WEB-162 — `check` prints one `EMBED-DRIFT` line per drifted instance, the other findings as `refresh` defines them, and exits 0, 1 or 2 as `refresh` does
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187
+- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224
 
-A drifted instance is `EMBED-DRIFT <file>:<line> <ID> <state>`, the line being that of its start tag as in UI-WEB-153. The findings of UI-WEB-181, UI-WEB-182 and UI-WEB-187 are printed for the same causes and in the same shape, and `EMBED-EXTENSION` (UI-WEB-159) is a non-failing line. All lines are sorted by text in byte order.
+A drifted instance is `EMBED-DRIFT <file>:<line> <ID> <state>`, the line being that of its start tag as in UI-WEB-153. The findings of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222 and UI-WEB-224 are printed for the same causes and in the same shape, and `EMBED-EXTENSION` (UI-WEB-159) is a non-failing line. All lines are sorted by text in byte order.
 An instance skipped for want of a state (UI-WEB-171) prints no line, and `EMBED-UNPARSABLE` follows UI-WEB-172. With no finding the output ends with `ui-web-embed: OK (<K> checked, <S> unmarked)`, K being the number of instances compared and S the number skipped, after the non-failing lines. Exit 0 is no finding, 1 a finding, 2 a usage error or a bad config, each as UI-WEB-154 decides it; an unknown option, `--adopt-state` and an unreadable `--elements` file are exit 2.
 
 ### UI-WEB-163 — `check --elements <file>` judges, in every sample, the instances of the listed elements and of the elements that embed them, and the default is every instance in every sample
@@ -61,10 +61,10 @@ The command writes no sample file, no scratch file in the repository and no base
 
 ### UI-WEB-170 — The expansion `check` compares an instance with is the one `refresh` writes, and comes from the samples of the instance's element and those it embeds
 - **kind:** req
-- **depends:** UI-WEB-150, UI-WEB-155, UI-WEB-161, UI-WEB-177
+- **depends:** UI-WEB-150, UI-WEB-155, UI-WEB-161, UI-WEB-177, UI-WEB-221
 
 The expansion is the one function of `refresh` (UI-WEB-155, UI-WEB-177), so the output of `check` has no drift line exactly when a `refresh` with the same selection rewrites nothing.
-It reads the sample being judged, the sample of the element of the instance and, through UI-WEB-177, the samples that one embeds, and no other file.
+It reads the sample being judged, the samples of the element of the instance that its states and their base state need (UI-WEB-221) and, through UI-WEB-177, the samples that one embeds, and no other file.
 
 ### UI-WEB-171 — `check` judges only an instance that names a state, and skips the others without a line
 - **kind:** req

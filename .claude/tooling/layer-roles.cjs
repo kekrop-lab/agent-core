@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 /*
  * layer-roles — the one reader of the per-layer manifest `stack/<name>/layer.json` and the one place
  * that decides which roles a project has: the core roles plus the roles declared by its selected
@@ -984,7 +984,7 @@ function installedRoles(target) {
 
 // The one definition of the seeded part of core/templates/AGENTS.md: bootstrap.sh seeds the consumer's AGENTS.md
 // through the `seeded-agents-md` command and scripts/core-texts.cjs measures this same function's result, so the
-// boundary rule exists once. Line separators are kept as read (a CRLF checkout does not match `---`, as before).
+// boundary rule exists once. The text is expected with LF line ends: both callers normalise at read (readLf, the command below).
 // Returns null when the text has no standalone `---` line (bootstrap then refuses to seed rather than write nothing).
 function seededAgentsMd(text) {
   const lines = text.split('\n');
@@ -1014,7 +1014,8 @@ function main(argv) {
   }
   if (cmd === 'seeded-agents-md') {
     if (!opt['--file']) throw new Error('seeded-agents-md needs --file');
-    const body = seededAgentsMd(fs.readFileSync(opt['--file'], 'utf8').replace(/^<!-- VENDORED from agent-core@[^\n]*\n/, ''));
+    // Normalised once at read: a CRLF checkout (autocrlf) must find the `---` boundary like an LF one (#1231).
+    const body = seededAgentsMd(fs.readFileSync(opt['--file'], 'utf8').replace(/\r\n/g, '\n').replace(/^<!-- VENDORED from agent-core@[^\n]*\n/, ''));
     if (body === null) throw new Error(`${opt['--file']} has no standalone '---' preamble boundary`);
     process.stdout.write(body);
     return;

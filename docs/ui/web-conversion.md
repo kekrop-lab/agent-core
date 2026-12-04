@@ -1,8 +1,8 @@
 ### UI-WEB-192 — `ui-web-embed.cjs convert [--dry-run]` turns the copies without instance marks in the samples into instances, from the samples and the palette only
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-9, UI-STP-9, UI-WEB-150, UI-WEB-154, UI-WEB-173, UI-WEB-184
+- **depends:** UI-PAL-6, UI-PAL-9, UI-STP-9, UI-WEB-150, UI-WEB-154, UI-WEB-173, UI-WEB-184, UI-WEB-230
 
-`node .claude/stack/ui-web/tooling/ui-web-embed.cjs convert [--dry-run]` reads the sample files that the `sample` pointers of the resolved states of every element, screen and layout name (UI-PAL-6, UI-PAL-9, UI-STP-9), as `refresh` does (UI-WEB-150), and turns each copy in them that carries no instance mark into an instance (UI-WEB-173) of the element and the state it is a copy of.
+`node .claude/stack/ui-web/tooling/ui-web-embed.cjs convert [--dry-run]` reads the sample files that the `sample` pointers of the resolved states of every element, screen and layout name (UI-PAL-6, UI-PAL-9, UI-STP-9), as `refresh` does (UI-WEB-150), and turns each copy in them that carries no instance mark into an instance (UI-WEB-173) of the element and the state, or the combination of states (UI-WEB-230), it is a copy of.
 It reads the samples and the palette and nothing else: no Storybook, no browser, no module of a framework layer (UI-WEB-184). An unknown option, an unreadable `.claude/ui-web.json` and a sample pointer inside a `design/baselines` folder are exit 2, decided before any file is written, as UI-WEB-154 decides them for `refresh`. The command has no `--only`: it takes every copy in every sample.
 
 ### UI-WEB-193 — A copy is an element tagged with `data-ds` that is no instance and no extension and carries no instance mark, and every other `data-ds` element is left as it is
@@ -12,26 +12,27 @@ It reads the samples and the palette and nothing else: no Storybook, no browser,
 The elements `convert` judges are those that UI-WEB-152 takes for an instance by position (an element tagged with `data-ds` that is not the own element of the sample, a second element tagged with the ID of the entity the sample shows included) and that have none of `data-ds-state`, `data-ds-text`, `data-ds-slot` and `data-ds-class` (UI-WEB-176) and no non-empty `data-ds-change`. A copy may stand inside another copy, at any depth.
 An element with `data-ds-state` is an instance already: `convert` skips the instance itself with no line, and judges the unmarked copies in its filled slots (UI-WEB-212). An element with a non-empty `data-ds-change` is an extension (UI-WEB-159), left as it is with everything inside it, with no line. An element with `data-ds-text`, `data-ds-slot` or `data-ds-class` and no `data-ds-state` is left as it is and reported as `CONVERT-UNMATCHED` with the reason `marks without a state` (UI-WEB-205).
 
-### UI-WEB-194 — A copy matches a state of its element when it is byte-equal to the expansion of an instance of that state, whatever the overrides, fills and parent classes at the marks of the sample
+### UI-WEB-194 — A copy matches one state of its element when it is byte-equal to the expansion of an instance of that state, whatever the overrides, fills and parent classes at the marks of the sample
 - **kind:** req
-- **depends:** UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-193, UI-WEB-195, UI-WEB-197, UI-WEB-199, UI-WEB-200, UI-WEB-210
+- **depends:** UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-193, UI-WEB-195, UI-WEB-197, UI-WEB-199, UI-WEB-200, UI-WEB-210, UI-WEB-230
 
-A copy of element X matches the state S of X when some choice of overrides, fills and parent classes makes the expansion of an instance of X for S (UI-WEB-177) equal to the copy byte for byte, attribute order and letter case included, except for the insignificant whitespace of UI-WEB-210, which is not compared. The marks of the sample of X are the places that may differ, the marks inferred by UI-WEB-199 and UI-WEB-200 among them (UI-WEB-174, UI-WEB-175).
+A copy of element X matches the state S of X when some choice of overrides, fills and parent classes makes the expansion of an instance of X for S (UI-WEB-177) equal to the copy byte for byte, attribute order and letter case included, except for the insignificant whitespace of UI-WEB-210, which is not compared. The marks of the sample of X are the places that may differ, the marks inferred by UI-WEB-199 and UI-WEB-200 among them (UI-WEB-174, UI-WEB-175). A copy may match a set of several states as well (UI-WEB-230).
 The copy may differ from the sample of X in exactly four kinds of place: the text of an element with a text mark; the value of the text-valued attribute of an `<name>@<attr>` entry; the content of an element with a slot mark, instances included; and the classes after the root class value (UI-WEB-195). Any other difference, in any attribute, element, tag, text or significant whitespace, keeps the copy from matching S.
 
 ### UI-WEB-195 — The classes a copy carries after the class value of the sample's root are its parent classes, and each has to pass the parent-class rule or the copy does not match
 - **kind:** req
-- **depends:** UI-WEB-178, UI-WEB-179, UI-WEB-186, UI-WEB-194, UI-WEB-205, UI-WEB-212
+- **depends:** UI-WEB-178, UI-WEB-179, UI-WEB-186, UI-WEB-194, UI-WEB-205, UI-WEB-212, UI-WEB-233
 
-The `class` value of the root of the copy has to start with the `class` value of the root of the sample, as UI-WEB-178 writes the root, and the classes that follow it, separated by one space each, are the parent classes of the copy. Each of them has to be owned by the parent and not by the element, as UI-WEB-179 and UI-WEB-186 define it, and the parent is the nearest `data-ds` ancestor as written, a copy nested in another copy having that copy's element as its parent, and a copy inside a filled slot of an instance having the element of that instance as its parent (UI-WEB-212).
-A root `class` that does not start with the value of the sample, or has an extra class that the parent does not own or the element owns, does not match (UI-WEB-194), the place being `root class` in the finding (UI-WEB-205). The classes that pass are written to `data-ds-class` and not changed in `class`.
+For a copy that matches one state, the `class` value of the root of the copy has to start with the `class` value of the root of the sample, as UI-WEB-178 writes the root, and the classes that follow it, separated by one space each, are the parent classes of the copy. Each of them has to be owned by the parent and not by the element, as UI-WEB-179 and UI-WEB-186 define it, and the parent is the nearest `data-ds` ancestor as written, a copy nested in another copy having that copy's element as its parent, and a copy inside a filled slot of an instance having the element of that instance as its parent (UI-WEB-212).
+A root `class` that does not start with the value of the sample, or has an extra class that the parent does not own or the element owns, does not match (UI-WEB-194), the place being `root class` in the finding (UI-WEB-205). The classes that pass are written to `data-ds-class` and not changed in `class`. A copy of several states is compared as UI-WEB-233 says.
 
-### UI-WEB-196 — The state of a copy is the one state that it matches: none is no match and several are ambiguous
+### UI-WEB-196 — The states of a copy are the one set of states that it matches: none is no match and several are ambiguous
 - **kind:** req
-- **depends:** UI-WEB-194, UI-WEB-205, UI-WEB-206
+- **depends:** UI-WEB-194, UI-WEB-205, UI-WEB-206, UI-WEB-232, UI-WEB-235, UI-WEB-239
 
-`convert` compares the copy with every state of its element that has a usable sample (UI-WEB-194). With exactly one state matching, the copy becomes an instance of that state; with none matching, the copy is left as it is and is `CONVERT-UNMATCHED` (UI-WEB-205); with two or more matching, it is left as it is and is `CONVERT-AMBIGUOUS` naming the states (UI-WEB-206). The command never picks a state by order, name or the first match.
-For the finding of no match, the nearest state is the one whose first difference from the copy comes last in the copy, ties going to the state that comes first by byte order of the state names; the place named is that first difference.
+`convert` first compares the copy with every state of its element that has a usable sample (UI-WEB-194), as it does without combinations. With exactly one state matching, the copy becomes an instance of that state; with two or more matching, it is left as it is and is `CONVERT-AMBIGUOUS` naming them (UI-WEB-206). Either result stands whatever sets of several states the copy also equals.
+With none matching, the copy goes on to the sets of several states (UI-WEB-232) and, if no set matches either, is `CONVERT-UNMATCHED` (UI-WEB-205). The command never picks a state or a set by order, name, size or the first match.
+For the finding of no match, the nearest state is the one whose first difference from the copy comes last in the copy, ties going to the state that comes first by byte order of the state names; the place named is that first difference. A set of several states may be the nearest (UI-WEB-239).
 
 ### UI-WEB-197 — A copy is judged after the copies nested in it, and the result does not depend on the order of the files or of the copies
 - **kind:** req
@@ -75,39 +76,39 @@ For an ambiguity in the sample of X, `CONVERT-AMBIGUOUS` is printed (UI-WEB-206)
 The name of an inferred mark is `text-<n>` for a text content, `<attr>-<n>@<attr>` for an attribute (`placeholder-1@placeholder`) and `slot-<n>` for a slot, `<n>` being the least number from 1 that no entry or slot of that kind among the marks of the sample holds, taken in document order of the places. A name follows the grammar of UI-WEB-174.
 A mark is written as ` data-ds-text="<entry>"` or ` data-ds-slot="<name>"` after the last attribute of the start tag, before `>`; an element that has `data-ds-text` already gets the entry added to its value after one space. An expansion removes a mark that an instance neither overrides nor fills together with the whitespace before it (UI-WEB-177), so this position leaves no trace of the mark in the expansion.
 
-### UI-WEB-203 — `convert` writes only marks: it inserts attributes and changes no other byte, and the shot of an element does not change
+### UI-WEB-203 — `convert` writes only marks: it inserts attributes and, but for the root `class` value of a copy of several states, changes no other byte, and the shot of an element does not change
 - **kind:** req
-- **depends:** UI-WEB-155, UI-WEB-183, UI-WEB-202, UI-WEB-204
+- **depends:** UI-WEB-155, UI-WEB-183, UI-WEB-202, UI-WEB-204, UI-WEB-233
 
-The bytes `convert` adds are the mark attributes of UI-WEB-202 in the sample of the element and the instance marks of UI-WEB-204 on a copy, with the whitespace that separates them. Every other byte of every file, the copy's own text, classes and layout included, stays as it was, and a file with nothing to mark is not written.
+The bytes `convert` adds are the mark attributes of UI-WEB-202 in the sample of the element and the instance marks of UI-WEB-204 on a copy, with the whitespace that separates them. Every other byte of every file, the copy's own text, classes and layout included, stays as it was, and a file with nothing to mark is not written. The one other write is the `class` value of the root of a copy of several states, which is written as UI-WEB-233 says and holds the same classes.
 A file is written whole or not at all, as UI-WEB-155 says for `refresh`. The marks are attributes that no stylesheet and no screenshot reads (UI-WEB-183), so the shot of the element, and of every sample that holds a copy, is the same before and after, and no baseline is retaken.
 
 ### UI-WEB-204 — A converted copy is the expansion of its instance up to insignificant whitespace, and a second `convert` changes nothing
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-178, UI-WEB-194, UI-WEB-203, UI-WEB-210, UI-WEB-211
+- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-178, UI-WEB-194, UI-WEB-203, UI-WEB-210, UI-WEB-211, UI-WEB-237
 
-A copy that matches one state (UI-WEB-194) gets `data-ds-state` with the state, `data-ds-class` with its parent classes, `data-ds-text` on each element that holds an overridden text or value, and `data-ds-slot` on each filled slot, in the form and the order of UI-WEB-176 and UI-WEB-178. A text, a value or a slot content equal to the default of the sample is recorded as nothing, an entry or a slot that is not named being the default (UI-WEB-176).
+A copy that matches one state (UI-WEB-194) gets `data-ds-state` with the state, or with the states of its set in the order of UI-WEB-237, `data-ds-class` with its parent classes, `data-ds-text` on each element that holds an overridden text or value, and `data-ds-slot` on each filled slot, in the form and the order of UI-WEB-176 and UI-WEB-178. A text, a value or a slot content equal to the default of the sample is recorded as nothing, an entry or a slot that is not named being the default (UI-WEB-176).
 The result is the expansion of UI-WEB-177 except for the insignificant whitespace of UI-WEB-210, which the copy keeps as written; what `refresh` does with it is UI-WEB-211. A second `convert` finds the converted copies as instances and the inferred marks in the samples, so it marks and converts nothing; the findings of the first run are printed again.
 
 ### UI-WEB-205 — A copy that is not converted is `CONVERT-UNMATCHED <file>:<line> <ID> <reason>`, naming the file, the line of its start tag, the element and one reason, and is left as it is
 - **kind:** req
-- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214
+- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214, UI-WEB-236
 
-The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, or `root class`; `unknown element` (the palette has no such element); `sample unusable` (the sample of the element is missing, cannot be parsed, breaks the mark rules, as UI-WEB-182 reads it, or nests elements past the bound of UI-WEB-214); `marks without a state` (UI-WEB-193); `marks of <ID> ambiguous` (UI-WEB-201); `cycle`, `too deep` or `too large` (UI-WEB-209).
+The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, or `root class`; `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `unknown element` (the palette has no such element); `sample unusable` (the sample of the element is missing, cannot be parsed, breaks the mark rules, as UI-WEB-182 reads it, or nests elements past the bound of UI-WEB-214); `marks without a state` (UI-WEB-193); `marks of <ID> ambiguous` (UI-WEB-201); `cycle`, `too deep` or `too large` (UI-WEB-209).
 The copy itself is not changed, and the copies nested in it are judged on their own. An `EMBED-UNPARSABLE <file>` line of UI-WEB-182, for a file that cannot be parsed or read, is left whole and counts as unmatched.
 
-### UI-WEB-206 — A copy that matches several states and an inference that is ambiguous are `CONVERT-AMBIGUOUS` lines, each naming the file, the line, the element and the cause
+### UI-WEB-206 — A copy that matches several sets of states and an inference that is ambiguous are `CONVERT-AMBIGUOUS` lines, each naming the file, the line, the element and the cause
 - **kind:** req
-- **depends:** UI-WEB-196, UI-WEB-201
+- **depends:** UI-WEB-196, UI-WEB-201, UI-WEB-235
 
-`CONVERT-AMBIGUOUS <file>:<line> <ID> states <S1>,<S2>` is a copy that matches two states or more (UI-WEB-196): the line is that of its start tag, and the states are in byte order, joined by a comma with no space. The copy is left as it is.
+`CONVERT-AMBIGUOUS <file>:<line> <ID> states <S1>,<S2>` is a copy that matches two states or more, each alone (UI-WEB-196): the line is that of its start tag, and the states are in byte order, joined by a comma with no space. The copy is left as it is. A copy that matches two sets of several states is the line of UI-WEB-235.
 `CONVERT-AMBIGUOUS <file>:<line> <ID> <state> <reason>` is an ambiguous inference (UI-WEB-201): the file and the line are those of the element in the sample of the element where the difference lies, and the reason is `empty element holds text` or `text beside elements`.
 
 ### UI-WEB-207 — With `--dry-run`, `convert` writes no file and prints what it would mark and convert, in the lines a real run prints
 - **kind:** req
-- **depends:** UI-WEB-192, UI-WEB-202, UI-WEB-204, UI-WEB-208
+- **depends:** UI-WEB-192, UI-WEB-202, UI-WEB-204, UI-WEB-208, UI-WEB-237
 
-`CONVERT-MARK <file>:<line> <ID> <state> text <entry>` or `CONVERT-MARK <file>:<line> <ID> <state> slot <name>` is a mark added to the sample of the element (UI-WEB-202), at the line of the element that takes it; `CONVERT-COPY <file>:<line> <ID> <state>` is a copy turned into an instance (UI-WEB-204), at the line of its start tag. A real run prints the same lines, together with the findings and the summary line of UI-WEB-208.
+`CONVERT-MARK <file>:<line> <ID> <state> text <entry>` or `CONVERT-MARK <file>:<line> <ID> <state> slot <name>` is a mark added to the sample of the element (UI-WEB-202), at the line of the element that takes it; `CONVERT-COPY <file>:<line> <ID> <state>` is a copy turned into an instance (UI-WEB-204), at the line of its start tag; for a set of several states `<state>` is its names in the order of the palette joined by a comma with no space (`compact,ghost`), while the `data-ds-state` written has them one space apart (UI-WEB-237). A real run prints the same lines, together with the findings and the summary line of UI-WEB-208.
 A dry run does the whole computation and writes no sample file, no scratch file in the repository and no baseline, so it leaves the working tree as it found it. Its output and exit status are those of the real run on the same files, except that its summary line says `--dry-run` (UI-WEB-208).
 
 ### UI-WEB-208 — The output is the sorted lines and one summary line, and the exit status is 0 with no finding, 1 with a finding and 2 on a usage or config error
@@ -143,7 +144,7 @@ A copy in a fill that stays unconverted is reported on every run as the findings
 - **kind:** req
 - **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-162, UI-WEB-177, UI-WEB-203, UI-WEB-204, UI-WEB-210, UI-WEB-216
 
-`convert` writes only marks (UI-WEB-203), so a converted copy keeps its own whitespace where it differs from the sample of its element in the ways of UI-WEB-210 and UI-WEB-216. The first `refresh` on the file then replaces that copy with its expansion (UI-WEB-155, UI-WEB-177), which has the layout of the sample, and so changes the whitespace of UI-WEB-210 and nothing else: the texts and values of the overrides and the fills are written as the copy has them. A copy whose whitespace is already that of the expansion is not rewritten.
+`convert` writes only marks, but for the root `class` of a copy of several states (UI-WEB-203), so a converted copy keeps its own whitespace where it differs from the sample of its element in the ways of UI-WEB-210 and UI-WEB-216. The first `refresh` on the file then replaces that copy with its expansion (UI-WEB-155, UI-WEB-177), which has the layout of the sample, and so changes the whitespace of UI-WEB-210 and nothing else: the texts and values of the overrides and the fills are written as the copy has them. A copy whose whitespace is already that of the expansion is not rewritten.
 Until that `refresh`, `check` reports such a copy as drift (UI-WEB-161, UI-WEB-162), because it compares bytes. After it, `refresh` rewrites no instance (`<R>` is 0) and `check` finds no drift, as UI-WEB-155 says.
 
 ### UI-WEB-213 — A text that contains `<` is never a text mark: inference makes a slot of it, and against an existing text mark such a copy does not match
@@ -165,4 +166,97 @@ The bound is one of the tool, which keeps its own recursion bounded, and is apar
 - **depends:** UI-WEB-194, UI-WEB-203, UI-WEB-204, UI-WEB-208, UI-WEB-210, UI-WEB-211
 
 In the comparison of UI-WEB-194 two start tags are equal when they have the same tag name, the same attributes in the same order with the same names and values, and the same closing `>` or `/>`, whatever whitespace follows the tag name, separates the attributes or precedes the closing. Attribute values, their order, the letter case of names and the whitespace on either side of an `=` are compared as written: `a = "b"` differs from `a="b"`.
-The whitespace of a start tag is a third kind beside the two of UI-WEB-210. `convert` keeps the layout of the start tag of the copy and writes only marks (UI-WEB-203); the first `refresh` writes the layout of the sample of the element, whitespace only (UI-WEB-211), and the exit status of UI-WEB-208 is not changed by it.
+The whitespace of a start tag is a third kind beside the two of UI-WEB-210. `convert` keeps the layout of the start tag of the copy and writes only marks, but for the root `class` value of a copy of several states (UI-WEB-203); the first `refresh` writes the layout of the sample of the element, whitespace only (UI-WEB-211), and the exit status of UI-WEB-208 is not changed by it.
+
+### UI-WEB-230 — A copy matches a set of several states when it equals the composed result of that set, with the allowances that `convert` applies to one state
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-194, UI-WEB-195, UI-WEB-210, UI-WEB-216, UI-WEB-221, UI-WEB-223, UI-WEB-225, UI-WEB-233, UI-WEB-245
+
+A copy of element X matches a set of two or more states of X when it equals the expansion of an instance of that set (UI-WEB-221) for some choice of overrides, fills and parent classes, except for the insignificant whitespace of UI-WEB-210 and UI-WEB-216 and for the value of the root `class`, which is compared as a set and written as UI-WEB-233 says. The comparison is with the composed result, the classes each state adds and removes included, never with a union of the classes of the states.
+The places that may differ are those of UI-WEB-194: the text of an element with a text mark or an attribute entry, the content of a slot, and the parent classes (UI-WEB-174, UI-WEB-175, UI-WEB-195). The marks are those of the sample of the base state and of the samples of the states of the set (UI-WEB-225), and a conflict at such a place is cleared as UI-WEB-223 clears it, within the limit of UI-WEB-245.
+
+### UI-WEB-231 — The candidate states of a copy are the states that show an own change at an unmarked place or a class change, read from its root classes and from the places of the changes
+- **kind:** req
+- **depends:** UI-WEB-220, UI-WEB-224, UI-WEB-234, UI-WEB-241, UI-WEB-243, UI-WEB-244
+
+A state of X is a candidate of a copy when it is not the base state, has at least one own change (UI-WEB-220), has a usable sample whose root tag is that of the base sample (UI-WEB-241), and shows its changes in the copy. A state with class changes shows them when each class it adds is among the root classes of the copy and each class it removes is not. A state with no class change shows them when it has at least one change at an unmarked place and each of those changes holds in the copy at its place (UI-WEB-243), as UI-WEB-244 judges it.
+A state whose own changes all lie at places that a mark lets differ shows nothing that a copy can prove, and is never a candidate; as a single state it matches as before (UI-WEB-234).
+A candidate is found without building any composition. An element with no base state (UI-WEB-224), and one whose base sample is unusable, has no candidate.
+
+### UI-WEB-232 — Only a copy that no single state matches is compared with the set of all its candidates and with that set less each one candidate, and with no other set
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-196, UI-WEB-198, UI-WEB-205, UI-WEB-206, UI-WEB-221, UI-WEB-224, UI-WEB-231, UI-WEB-235
+
+A copy is judged against each state alone first (UI-WEB-194, UI-WEB-196, UI-WEB-198). A copy that a single state matches, or that is a single-state ambiguity (UI-WEB-206), keeps that result and builds no set. For a copy left unmatched by that, the sets compared are: the set of all candidates (UI-WEB-231) and, for each candidate, the set of all candidates but that one, each when it holds two or more states. So at most the candidates plus one sets are compared, and no subset is enumerated. Each set needs at most three compositions (UI-WEB-221): one when no marked place clears a conflict of it, else also one with every marked place covering and one with the places the copy overrides or fills.
+One compared set matching, the copy becomes an instance of it; none, it is `CONVERT-UNMATCHED` (UI-WEB-205). A set outside these is never recognised. Two that match are an ambiguity (UI-WEB-235): the less-one sets are compared so that a state the others already make is not written in silence.
+
+### UI-WEB-233 — The root classes of a copy of several states are compared as a set, and the converted instance has the `class` value of the composition
+- **kind:** req
+- **depends:** UI-WEB-178, UI-WEB-195, UI-WEB-203, UI-WEB-221, UI-WEB-225, UI-WEB-246
+
+The classes in the root `class` of a copy that X owns, that is, that the sample of some state of X or the composed result carries (UI-WEB-225, UI-WEB-246), are compared as a set with the root classes of the composed result of a set of several states, whatever their order and spacing in the copy. The other classes are the parent classes, each of which has to pass the parent-class rule of UI-WEB-195, in the order written. A set of one state compares the root `class` as UI-WEB-195 does, the order included.
+The converted instance has the value of the root `class` replaced by the `class` value of the composed result (UI-WEB-221) exactly as the composed text holds it, its spacing included, then one space and the parent classes in the order the copy had them, one space apart, and the same parent classes in `data-ds-class` (UI-WEB-178). A `class` that already equals that value keeps its bytes. The classes stay the same set, so no stylesheet and no shot differs (UI-WEB-203).
+
+### UI-WEB-234 — A copy that matches one state is converted as before, the base state is never written into a combination, and a state with no own change, or with its own changes at marked places only, is never a part of one
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-196, UI-WEB-220, UI-WEB-221, UI-WEB-224, UI-WEB-231, UI-WEB-232
+
+A copy that matches exactly one state alone is converted to that one state with the same bytes as without combinations (UI-WEB-194, UI-WEB-196), the base state or not, and a copy that matches several states alone is the same ambiguity as without them, whatever set of several states the copy also equals: a copy equal to the sample of the base state is an instance of the base state alone.
+A set of several states never holds the base state, which contributes no change (UI-WEB-220, UI-WEB-221), and never a state whose sample has no change against the base sample, nor one whose changes all lie at places that a mark lets differ and that has no class change (UI-WEB-232, UI-WEB-231). Such a state still matches as a single state, as without combinations. The `data-ds-state` that `convert` writes for a set names no base state, and an element with no base state is converted by its single states alone (UI-WEB-224).
+
+### UI-WEB-235 — Two different sets of several states that both match a copy are `CONVERT-AMBIGUOUS`, naming the sets, and the copy stays as it is
+- **kind:** req
+- **depends:** UI-WEB-196, UI-WEB-206, UI-WEB-232
+
+When two or more of the sets compared (UI-WEB-232) match the copy, the copy is not converted and the command never picks a set: not the smaller, not the first. These sets hold several states each, for a copy that matches a single state is judged before any set (UI-WEB-196), and the ambiguity of single states is the line of UI-WEB-206.
+The line is `CONVERT-AMBIGUOUS <file>:<line> <ID> combinations <set> <set>`, the line that of the start tag of the copy and each set the names in the order of the palette, joined by a comma with no space, the sets in byte order of that text and one space apart.
+
+### UI-WEB-236 — A copy whose classes fit a combination whose states conflict is `CONVERT-UNMATCHED` with the reason `states conflict at <place>: <S1>,<S2>`, not `root class`
+- **kind:** req
+- **depends:** UI-WEB-196, UI-WEB-201, UI-WEB-205, UI-WEB-208, UI-WEB-222, UI-WEB-223, UI-WEB-231, UI-WEB-232, UI-WEB-243
+
+When no set compared (UI-WEB-232) matches, the root classes that X owns equal those of the composed result of the set of all candidates (UI-WEB-231), and that composition has a conflict (UI-WEB-222) not cleared by a mark (UI-WEB-223), the copy is `CONVERT-UNMATCHED <file>:<line> <ID> states conflict at <place>: <S1>,<S2>` (UI-WEB-205). The place is named as UI-WEB-243 names it and the two states are in the order of the palette; of several conflicts the one whose place text is first in byte order is named.
+The copy is left as it is, and it counts in the unmatched number of the summary line (UI-WEB-208). A conflict is never reported for a copy that some set matches, and it is judged on the set of all candidates only, not on the sets less one.
+When nothing matches, the reasons rank: `marks of <ID> ambiguous` (UI-WEB-201) first, then `too large`, then this conflict, then `no state matches` (UI-WEB-196).
+
+### UI-WEB-237 — A copy of several states is written with its names in the order of the palette, and is then the expansion, so a second `convert` changes nothing
+- **kind:** req
+- **depends:** UI-WEB-204, UI-WEB-210, UI-WEB-216, UI-WEB-219, UI-WEB-221, UI-WEB-225, UI-WEB-233
+
+The `data-ds-state` that `convert` writes holds the names of the set in the order of UI-WEB-219, one space between two. The text overrides, the slot fills and the parent classes are written as for one state (UI-WEB-204), naming the marks of the composed result (UI-WEB-225).
+The converted copy is the expansion of the composition (UI-WEB-221) except for the insignificant whitespace of UI-WEB-210 and UI-WEB-216, as UI-WEB-204 says of one state, because its root `class` is written as the composition has it (UI-WEB-233). A second `convert` finds the instance and changes nothing.
+
+### UI-WEB-238 — Copies inside the filled slots of an instance, and copies nested in copies, are judged for combinations as any copy, with the same bounds
+- **kind:** req
+- **depends:** UI-WEB-180, UI-WEB-191, UI-WEB-195, UI-WEB-209, UI-WEB-212, UI-WEB-232, UI-WEB-240
+
+An unmarked copy in a filled slot of an instance, of one state or of several (UI-WEB-212), is compared with the sets of UI-WEB-232 like any other copy, its parent being the element of the enclosing instance (UI-WEB-195). A copy nested in a copy is judged first (UI-WEB-209) and is then a nested instance of whatever set it matched.
+The nesting cap, the size bound and the cycle rule of UI-WEB-209 apply to the expansion of the set that is compared, the samples read being those of the base state and of the states of the set. A pairing of children that is past the bound of UI-WEB-240 is `CONVERT-UNMATCHED` with the reason `too large`.
+
+### UI-WEB-239 — A set of several states may be the nearest state of a no-match finding, and the inference of marks is that of single states and does not wait for or depend on a set
+- **kind:** req
+- **depends:** UI-WEB-196, UI-WEB-198, UI-WEB-205, UI-WEB-231, UI-WEB-232, UI-WEB-241
+
+For the finding of no match (UI-WEB-196, UI-WEB-205) the set of all candidates (UI-WEB-231), when it holds two or more states, is compared with the single states, and `<state>` is its names in the order of the palette joined by a comma with no space. Ties go by byte order of that text, so `compact` comes before `compact,ghost`.
+The marks of UI-WEB-198 are inferred from the copies that are aligned with one state only, exactly as without combinations, and before any copy is compared with a set (UI-WEB-232): a copy that a set could match feeds the single state it is aligned with, and a copy that is aligned with none feeds nothing. A set whose composition is `EMBED-SOURCE-UNPARSABLE` for a cause of UI-WEB-241 matches no copy and is no candidate.
+
+### UI-WEB-244 — A state with no class change holds in a copy when the copy's own changes against the base sample contain each of its changes at an unmarked place, and a change at a marked place is neither required nor shown
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-210, UI-WEB-220, UI-WEB-223, UI-WEB-228, UI-WEB-231, UI-WEB-243
+
+For a state with no class change (UI-WEB-231) the copy is read as a sample of a state is: its own changes against the sample of the base state (UI-WEB-220), matched to the base by the node paths of UI-WEB-243. An attribute that the state sets or removes holds when the copy sets or removes it alike; a text holds when the copy has the same text at the place; a node that the state removes holds when the copy removes it; a node that it adds holds when the copy adds an equal node at that position, the whitespace between tags folded away in the comparison (UI-WEB-210).
+A change at a place of a mark of the base sample or of the sample of the state (UI-WEB-174, UI-WEB-175, UI-WEB-223), or inside the content of a marked element or slot, is not judged: the copy may have anything there, and it counts for nothing. A state with no change at an unmarked place does not hold in any copy, so it is no candidate (UI-WEB-231). A state with class changes is judged by its classes alone.
+
+### UI-WEB-245 — A copy is first compared with every mark overridable, then composed again with the overrides and fills it actually has, and a conflict then is no match
+- **kind:** req
+- **depends:** UI-WEB-222, UI-WEB-223, UI-WEB-230, UI-WEB-237
+
+A set whose composition has a conflict is compared with every mark of the base sample and of the samples of the set taken as overridable (UI-WEB-223); a set that conflicts even so is no match. A copy that matches so has its overrides and fills read, and the set is composed again with exactly those (UI-WEB-230).
+When that composition has a conflict, or differs so that the copy no longer matches or overrides or fills other places, the set does not match the copy. So the instance that `convert` writes (UI-WEB-237) is one whose composition `refresh` expands and does not leave untouched with `EMBED-STATE-CONFLICT` (UI-WEB-222).
+
+### UI-WEB-246 — The classes of the composed result are the element's own for a copy of several states, and the parent classes may stand between them
+- **kind:** req
+- **depends:** UI-WEB-178, UI-WEB-195, UI-WEB-221, UI-WEB-225, UI-WEB-233
+
+A class of the composed result of the set (UI-WEB-221) is the element's own in the comparison of a copy of that set, even if no sample of a state of X carries it (UI-WEB-225). In the root `class` of the copy the parent classes (UI-WEB-195) may stand anywhere among the element's own classes, not only after them.
+The converted instance has the classes of the composition first and then the parent classes in the order the copy had them (UI-WEB-178, UI-WEB-233).

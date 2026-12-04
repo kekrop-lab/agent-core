@@ -1,0 +1,110 @@
+### UI-WEB-218 — The `data-ds-state` of an instance lists one or more declared states of its element, each at most once, and any set of declared states may be combined
+- **kind:** req
+- **depends:** UI-PAL-6, UI-WEB-152, UI-WEB-153, UI-WEB-181, UI-WEB-221, UI-WEB-224
+
+`data-ds-state` holds one name or several, separated by whitespace, with the whitespace around the value ignored (UI-WEB-152). Each name is a state that the element declares (UI-PAL-6) and occurs once; the instance is of the combination of those states, as UI-WEB-221 composes it.
+Any set of declared states may be named, in any number: there is no list of allowed combinations, and the base state may be one of them (UI-WEB-224). A name that is not declared is `EMBED-UNKNOWN-STATE` (UI-WEB-181); a repeated name is `EMBED-DUPLICATE-STATE <file>:<line> <ID> <state>`, `<state>` being the first repeated name. The instance is left untouched (UI-WEB-153).
+
+### UI-WEB-219 — The names are written in the order in which the palette declares the states: `refresh` writes them so and `check` reports any other order as drift
+- **kind:** req
+- **depends:** UI-PAL-11, UI-WEB-155, UI-WEB-161, UI-WEB-178, UI-WEB-218, UI-WEB-221
+
+The order of the names is the order of the resolved states of the element (UI-PAL-11). `refresh` writes `data-ds-state` with the names in that order, one space between two names (UI-WEB-178), so an instance written in another order is rewritten, and `check` reports it as drift before the rewrite (UI-WEB-161), as it does for any other byte of an instance that `refresh` would change.
+The expansion does not depend on the order written (UI-WEB-221), and a second `refresh` changes nothing (UI-WEB-155).
+
+### UI-WEB-220 — The own changes of a named state are those of its sample against the sample of the base state: root classes added and removed, attributes, text and nodes
+- **kind:** req
+- **depends:** UI-PAL-14, UI-WEB-177, UI-WEB-221, UI-WEB-228
+
+The base state of the element is the one of UI-PAL-14. The own changes of a named state are the differences between the first element tagged with the element ID in its sample (UI-WEB-177) and the same element of the sample of the base state: each class of the root that the state adds and each that it removes, every class being a change by itself; each attribute value that it sets, adds or removes on any node; each text that it changes; each node that it adds or removes (UI-WEB-228).
+The base state, if named, has no changes and contributes nothing to the composition (UI-WEB-221).
+
+### UI-WEB-221 — The expansion of an instance of several states is the sample of the base state with the own changes of every named state applied together
+- **kind:** req
+- **depends:** UI-WEB-177, UI-WEB-178, UI-WEB-219, UI-WEB-220, UI-WEB-222, UI-WEB-228
+
+The expansion (UI-WEB-177) of an instance of several states is built from the sample of the base state with the own changes (UI-WEB-220) of every named state applied together, like a merge of several branches from one common ancestor: changes of different places all stand, and a change that two states make alike is made once. The states are taken in the order of UI-WEB-219, whatever the written order.
+In the class list of the root the classes of the base sample that no state removes keep their order, and the added classes follow, state by state, each state's in the order of its own sample. A new attribute is written after the attributes of the base sample, in the same order of states. Example: base `btn btn-primary`, `ghost` removes `btn-primary` and adds `btn-ghost`, `compact` adds `btn-compact`: `compact ghost` is `btn btn-compact btn-ghost`. A change at one place that two states make differently is a conflict (UI-WEB-222).
+
+### UI-WEB-222 — Two named states that change one place differently are a conflict: `EMBED-STATE-CONFLICT` names the place and both states, and the instance is left untouched
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-220, UI-WEB-221, UI-WEB-223, UI-WEB-228, UI-WEB-243
+
+There is a conflict when two states set different values of one attribute, or one sets it and the other removes it; when two states set different texts of one text run; and when two states make changes to one node that cannot both stand: one removes a node that the other changes, or they add different nodes at one position. The same change made by two states is no conflict.
+`EMBED-STATE-CONFLICT <file>:<line> <ID> <state> <place> <S1> <S2>` names the place (UI-WEB-243) and the two states, in the order of the palette. The instance stays byte for byte as written with everything inside it, as UI-WEB-153 says: the tool never picks a side. A conflict at a place that the instance overrides is cleared (UI-WEB-223).
+
+### UI-WEB-223 — A conflict at a place that the instance itself overrides or fills is no conflict: the override stands, with no finding and no warning
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-222, UI-WEB-228, UI-WEB-242, UI-DSG-72
+
+The places that an instance overrides are the text or the attribute value that an entry of its `data-ds-text` names (UI-WEB-174), and the content of a slot that it fills (UI-WEB-175), the whole content inside the slot. A conflict (UI-WEB-222) whose place is one of them, or lies inside a filled slot, is cleared: the override or the fill is written as UI-WEB-177 says, and the tool prints no finding and no warning for the cleared conflict.
+The mark that an entry or a slot names is the one that the sample of the base state or of a named state carries (UI-WEB-242 for a node that a state adds). Every other conflict stays a finding. The tool never judges whether a combination makes sense: that is the Designer's review (UI-DSG-72).
+
+### UI-WEB-224 — An instance of several states is composed against the base state of its element, and an element with no base state has no composition: `EMBED-NO-BASE`
+- **kind:** req
+- **depends:** UI-PAL-14, UI-WEB-153, UI-WEB-173, UI-WEB-219, UI-WEB-220, UI-WEB-221
+
+The base state is the one of UI-PAL-14. An instance of an element with no base state that names two states or more is `EMBED-NO-BASE <file>:<line> <ID> <state>`, whatever the states, and is left untouched (UI-WEB-153); an instance that names one state is not affected and is expanded as UI-WEB-173 says.
+The base state may be named in a combination: it contributes no change (UI-WEB-220), so the expansion of `default compact`, `default` being the base state, is that of `compact`, and the name keeps its place in the order of UI-WEB-219. An instance that names only the base state is the sample of the base state.
+
+### UI-WEB-225 — Text overrides, slot fills and parent classes apply to the composed result as to the sample of one state, and every class of every state of X is X's own
+- **kind:** req
+- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-175, UI-WEB-179, UI-WEB-186, UI-WEB-187, UI-WEB-221
+
+The marks of an instance (UI-WEB-174, UI-WEB-175) name places in the composed result, and the entries, the fills and the parent classes (UI-WEB-179) apply to it exactly as to the sample of a single state. The class list of the root that `EMBED-STRAY-CLASS` compares with the instance (UI-WEB-187) is the composed one.
+For the parent-class rule a class that the sample of any state of X carries, named in the instance or not, is X's own (UI-WEB-74, UI-WEB-186), so a class that a named state adds to the root is no parent class: listed in `data-ds-class` it is `EMBED-FOREIGN-CLASS` (UI-WEB-187).
+
+### UI-WEB-226 — A finding of an instance of several states names its states as one comma-joined token
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-164, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-206, UI-WEB-218, UI-WEB-241
+
+In every finding of UI-WEB-153, UI-WEB-162, UI-WEB-181, UI-WEB-182 and UI-WEB-187 and in the line of UI-WEB-164, `<state>` is the names of the instance in the order written, joined by a comma with no space, the join of UI-WEB-206; for one name it is that name, so a line of a one-state instance is as before. In `EMBED-UNKNOWN-STATE` it is the first undeclared name, and in `EMBED-DUPLICATE-STATE` (UI-WEB-218) the first repeated one.
+In `EMBED-SOURCE-UNPARSABLE`, `<sample>` is the first unusable one of the samples that the instance reads: the sample of the base state, then those of the named states in the order of the palette; UI-WEB-241 adds the causes that name a sample of a combination.
+
+### UI-WEB-227 — An instance of one state is expanded exactly as before, and `--only <ID>:<state>` selects an instance that names the state, alone or in a combination
+- **kind:** req
+- **depends:** UI-WEB-150, UI-WEB-154, UI-WEB-173, UI-WEB-177, UI-WEB-218
+
+An instance that names one state is expanded from the sample of that state alone, the base state or not (UI-WEB-173, UI-WEB-177): every instance of one state gives the same bytes, the same findings and the same exit status as without combinations, and a sample file that holds only such instances is rewritten in no byte.
+`--only <ID>:<state>` (UI-WEB-150) selects an instance of the element that names the state among its names, and an instance that names a state the element declares is selected whatever else it names. A `--only` that names a state the element does not declare is exit 2 as before (UI-WEB-154).
+
+### UI-WEB-228 — The nodes of two samples are matched from the root down, the children of two matched nodes by a longest common subsequence of their tags
+- **kind:** req
+- **depends:** UI-WEB-220, UI-WEB-222
+
+The root of the sample of a state is matched with the root of the sample of the base state, and the children of two matched nodes are paired by a longest common subsequence of their tag names, a run of text pairing with a run of text, the earliest pairing winning a tie: when the children from the front of the two lists agree and lie on a longest subsequence they are paired, and otherwise, where skipping a child of the base is not strictly better, the child of the state is the one left unpaired, so an earlier child of the base keeps its partner (a state that adds a first child of another tag adds a node and removes none). Whitespace at the ends of a text run is ignored, and a run of whitespace only is no node. A child of the base without a partner is removed by the state, a child of the state without a partner is added by it, at its position among the siblings.
+
+### UI-WEB-243 — A place of a change is named by a class, an attribute, a text run or a node path
+- **kind:** req
+- **depends:** UI-WEB-222, UI-WEB-228
+
+A node path is `root`, then `.<i>` for each level, `<i>` the zero-based index of the child among the children of its parent in the sample of the base state (UI-WEB-228). A place is `class <name>` (never the place of a conflict, since every state is compared with one base), `attribute <path> <name>`, `text <path>` or `node <path>`; for an added node `node <path>+<i>`, `<path>` the parent and `<i>` the position among its base children.
+The place is the one that `EMBED-STATE-CONFLICT` names (UI-WEB-222).
+
+### UI-WEB-229 — `check` judges an instance of several states by the expansion that `refresh` writes, and prints a finding, never a drift, for an instance that `refresh` leaves untouched
+- **kind:** req
+- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-162, UI-WEB-170, UI-WEB-218, UI-WEB-219, UI-WEB-221, UI-WEB-222, UI-WEB-224
+
+For an instance of several states `check` builds the composition of UI-WEB-221 and compares it with the bytes of the instance: it is `EMBED-DRIFT` (UI-WEB-162) when they differ in any byte, the order of the names (UI-WEB-219) and the `data-ds` tag included, and clean when they are equal, so `check` reports drift exactly where `refresh` rewrites (UI-WEB-161, UI-WEB-155).
+An instance that `refresh` leaves untouched with a finding, an undeclared or repeated name (UI-WEB-218), no base state (UI-WEB-224) or a conflict (UI-WEB-222), is that finding in `check`, never `EMBED-DRIFT`. The samples that `check` reads for it are those of UI-WEB-170: the sample of the base state and those of the named states.
+
+### UI-WEB-240 — A pairing of the children of two matched nodes that needs a table of more than 4000000 cells is `EMBED-TOO-LARGE`, and the instance is left untouched
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-182, UI-WEB-191, UI-WEB-228
+
+The pairing of UI-WEB-228 skips the children at the start of the two lists that agree by tag name, and the table of the rest has as many cells as the number of remaining children of one node times that of the other. More than 4000000 cells is `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (UI-WEB-182), as the size bound of UI-WEB-191 is, so a composition never runs for a time that follows the product of two long lists of siblings.
+The instance is left untouched (UI-WEB-153); exactly 4000000 cells is allowed.
+
+### UI-WEB-241 — A named state whose root tag differs from the base root, a sample with an element that no end tag closes, and composed text that breaks the mark rules are `EMBED-SOURCE-UNPARSABLE`
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-182, UI-WEB-221, UI-WEB-226, UI-WEB-228
+
+Besides the causes of UI-WEB-182, an instance of several states is `EMBED-SOURCE-UNPARSABLE` when the root of the sample of a named state has another tag name than the root of the sample of the base state (UI-WEB-228), and when a sample that the composition reads holds an element that no end tag closes. `<sample>` is the sample that has the cause, the one of the named state for a differing root (UI-WEB-226).
+It is the same finding when the composed text breaks a rule of the marks (UI-WEB-174, UI-WEB-175), for example by a mark twice on the same name: no sample is left to expand, and `<sample>` is the sample of the base state. The instance is left untouched.
+
+### UI-WEB-242 — A conflict inside a filled slot between a removal of a node and another state's change of it is cleared silently, and the marks on a node that only one state adds clear no insertion conflict
+- **kind:** req
+- **depends:** UI-WEB-175, UI-WEB-222, UI-WEB-223, UI-WEB-228
+
+A node that one state removes and another state changes, itself or anything in it, is a conflict (UI-WEB-222); when the node lies inside the content of a slot that the instance fills, the fill stands and the conflict is cleared with no finding and no warning, as UI-WEB-223 says of any place inside a filled slot.
+A node that only one state adds has no place in the sample of the base state, so a text mark or a slot mark on it names no place there and clears no conflict of the insertion that carries it: two different insertions at one position stay a conflict unless the position lies inside a filled slot or inside the content of an overridden element.

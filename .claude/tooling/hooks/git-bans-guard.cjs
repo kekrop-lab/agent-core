@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 /*
  * git-bans-guard — a PreToolUse hook on the Bash and PowerShell tools (Task
  * #381; PowerShell since #903, see "POWERSHELL CALLS" below). Denies
@@ -131,6 +131,18 @@
  * themselves, in their own terminal, where no `PreToolUse` hook of this
  * harness ever intercepts it. The blocked agent's own job is to stop and
  * ask, never to retry with a workaround inside this same session.
+ *
+ * FIFTH LEG (#1232) — a command that terminates processes by name or image
+ * instead of by PID (`taskkill /IM`, `pkill`, `killall`, `Stop-Process
+ * -Name`, a kill fed by `pgrep`/`pidof`, ...), denied unconditionally in a
+ * Bash and a PowerShell call. A leg of this guard rather than a new hook
+ * because every hook process costs a Node start on every call while a leg
+ * costs matching time only; the property differs from legs 1-4 (host safety,
+ * not git), but the command resolution it needs is exactly this guard's.
+ * The rules live in `./kill-by-name-rules.cjs` (header there: forms, gaps,
+ * measurement). Failure directions are this guard's own: Bash allows a
+ * payload or tokenizer it cannot use, PowerShell denies a command it cannot
+ * analyse and a missing rules module.
  *
  * Reused, never restated: `./shell-tokenize.cjs` (tokenizer, segments,
  * substitution bodies, here-doc bodies) and `./command-resolve.cjs`
@@ -264,6 +276,16 @@ try {
   commandResolve = require('./command-resolve.cjs');
 } catch {
   commandResolve = null;
+}
+
+// The kill-by-name leg's matching rules (#1232, see the header, "FIFTH LEG").
+// Missing: the Bash path allows (this family's default), the PowerShell path
+// denies (`mainPowerShell` below).
+let killRules;
+try {
+  killRules = require('./kill-by-name-rules.cjs');
+} catch {
+  killRules = null;
 }
 
 // Rule-hit journal (#719): one line per deny, fail-safe — a journal failure
@@ -622,8 +644,8 @@ function evaluateCommandString(commandText, depth) {
 // gitlab-fence: a command the tokenizer cannot analyse, a missing shared
 // module and any error on this path are DENIED, never allowed.
 const PS_LOAD_FAILURE_MESSAGE =
-  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` (the ' +
-  'shared PowerShell support of git-bans-guard) failed to load, and a PowerShell call is refused when it ' +
+  '**Blocked: this PowerShell command could not be checked.** `tooling/hooks/powershell-guard.cjs` or ' +
+  '`tooling/hooks/kill-by-name-rules.cjs` (the shared support of git-bans-guard) failed to load, and a PowerShell call is refused when it ' +
   'cannot be analysed. Restore the file and retry, or use the Bash tool.';
 
 function loadPowershellGuard() {
@@ -643,6 +665,10 @@ function evaluatePowerShell(psGuard, commandText) {
     const verdict = checkGitInvocation(cmd.args);
     if (verdict !== null) return verdict;
   }
+  // Leg 5: termination by process name or image, over the same commands and
+  // the same nested `bash -c` strings.
+  const killForm = killRules.evaluatePowerShell(analysis.commands, analysis.nested, analysis.assignments);
+  if (killForm !== null) return tag('kill-by-name', killRules.denyMessage(killForm));
   // A `bash -c` string inside the PowerShell text: the Bash pipeline above.
   for (const nested of analysis.nested) {
     if (!shellTokenize || !commandResolve) return { unanalysable: 'a nested shell string and the Bash tokenizer is missing' };
@@ -654,7 +680,7 @@ function evaluatePowerShell(psGuard, commandText) {
 
 function mainPowerShell(input, command) {
   const psGuard = loadPowershellGuard();
-  if (!psGuard) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
+  if (!psGuard || !killRules) return deny(PS_LOAD_FAILURE_MESSAGE, 'powershell-module-load-failure', input);
   let verdict;
   try {
     verdict = evaluatePowerShell(psGuard, command);
@@ -664,7 +690,7 @@ function mainPowerShell(input, command) {
   if (verdict === null) return allow();
   if (typeof verdict === 'object') {
     return deny(
-      psGuard.unanalysableMessage('git-bans-guard', 'a force-push, a hook-skipping flag, a remote repoint and a credential on a `git` command line', verdict.unanalysable),
+      psGuard.unanalysableMessage('git-bans-guard', 'a force-push, a hook-skipping flag, a remote repoint and a credential on a `git` command line, and the termination of processes by name', verdict.unanalysable),
       'powershell-unanalysable',
       input,
     );
@@ -699,6 +725,12 @@ function main() {
   let verdict;
   try {
     verdict = evaluateCommandString(command, 0);
+    // Leg 5 (kill by name), after the git legs: its evaluator never throws and
+    // allows on a missing tokenizer.
+    if (verdict === null && killRules) {
+      const killForm = killRules.evaluateBash(command);
+      if (killForm !== null) verdict = tag('kill-by-name', killRules.denyMessage(killForm));
+    }
   } catch {
     return allow();
   }

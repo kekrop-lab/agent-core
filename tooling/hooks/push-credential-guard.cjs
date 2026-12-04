@@ -89,12 +89,14 @@
  * `MAX_RECURSION_DEPTH` and failing CLOSED once that bound is reached with content
  * uninspected.
  *
- * A DOCUMENT THAT MERELY QUOTES A `git push` COMMAND TRIPS THAT RECURSION (Task
- * #471; TOOL-CRED-9) — a known, accepted false positive: the heredoc-body recursion
- * cannot tell quoted text from a command about to run, and removing it would let a
- * real push hide in a heredoc. The fix lives in how a document is authored (the
- * `Edit`/`Write` tool, never a Bash heredoc); the deny message says so when the
- * refused push sits inside a heredoc body.
+ * A HEREDOC BODY WHOSE OPENER LINE HAS AN EXEMPT SHAPE IS NOT JUDGED (Task #1233;
+ * TOOL-CRED-9, TOOL-CRED-24..28): `cat`/`tee` to a file, `git commit -F -` and
+ * `git commit -m "$(cat <<'DELIM'` with a quoted delimiter, so a document that merely
+ * quotes a `git push` is allowed. The one shape allow-list is
+ * `shellTokenize.exemptHeredocBodies()` in `./shell-tokenize.cjs`, shared with
+ * `gitlab-fence.cjs` and `commit-identity-guard.cjs`, never copied; `main()` cuts the
+ * exempt bodies out of the raw text once, before any parsing. Every other heredoc body
+ * keeps being recursed into, fail closed, and the deny message then says why.
  *
  * THE DENY MESSAGE IS THE ONE HOME OF THE PUSH COMMAND (TOOL-CRED-8, Task #698). It
  * prints `git push <role> <the denied push's own arguments>`; when provisioning is
@@ -184,6 +186,9 @@ function tag(leg, message) {
 }
 
 function allow() {
+  // #1240: the command was judged under the new tokenizer reading; judge it under the master reading too (a deny there
+  // exits), then allow. See shell-tokenize.cjs, "TWO READINGS".
+  if (shellTokenize) shellTokenize.nextReading(main);
   process.exit(0);
 }
 
@@ -203,7 +208,8 @@ function deny(reason, rule, payload) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    // Cached: the guard may run main() a second time under the other tokenizer reading (#1240).
+    return shellTokenize ? shellTokenize.cachedStdin(() => fs.readFileSync(0, 'utf8')) : fs.readFileSync(0, 'utf8');
   } catch {
     return '';
   }
@@ -498,17 +504,14 @@ function placeholderBranchNote(pushArgs) {
 }
 
 /**
- * Printed only when the refused push sits inside a here-doc body (Task
- * #698): a document that merely QUOTES a push command is read as a real push
- * (the recursion into every here-doc body is the point of the check —
- * without it a genuine push could hide there — and quoted text cannot be
- * told apart from a command).
+ * Printed only when the refused push sits inside a here-doc body: that body was judged because the
+ * command matches no exempt heredoc shape (TOOL-CRED-24), so it may run as shell code.
  */
 const HEREDOC_NOTE =
-  ' The refused text sits inside a here-doc body: a document that merely quotes a push command is ' +
-  'denied the same way. Write such a document with the `Edit`/`Write` tool, never through a Bash ' +
-  'here-doc; with no `Write` tool, create the file empty with a command that carries no push text ' +
-  '(`: > path/to/file.md`), then fill it with `Edit`.';
+  ' The refused text sits inside a here-doc body that was judged because the command matches no exempt ' +
+  'heredoc shape (only `cat`/`tee` to a file, `git commit -F -` and `git commit -m "$(cat <<\'EOF\'` with a quoted ' +
+  'delimiter, and no grouping around them, are exempt): it may run as shell code. Write a document through ' +
+  '`cat`/`tee` (`cat > file <<\'EOF\'`) or with the `Edit`/`Write` tool.';
 
 /**
  * `git push <role> <the denied push's own arguments>`: the remote token of the
@@ -866,10 +869,13 @@ function main() {
 
   let verdict;
   try {
+    // TOOL-CRED-9: the bodies of the exempt heredoc shapes are not judged; they are cut out once, here,
+    // on the raw text, so no later check (the recursion, the `cd` and env scans) reads them.
+    const judged = shellTokenize.stripExemptHeredocBodies(command);
     // `cdPresent`: a `cd`/`pushd` anywhere makes the repository a push
     // targets unknowable from the hook's own cwd (the push is denied).
-    const cdPresent = /(^|[\s;&|(`])(cd|pushd)(\s|$)/.test(command);
-    verdict = evaluateCommandString(command, 0, { inHeredoc: false, cwd: input.cwd, cdPresent, envConfig: CONFIG_ENV_RE.test(command), envRepo: REPO_ENV_RE.test(command) });
+    const cdPresent = /(^|[\s;&|(`])(cd|pushd)(\s|$)/.test(judged);
+    verdict = evaluateCommandString(judged, 0, { inHeredoc: false, cwd: input.cwd, cdPresent, envConfig: CONFIG_ENV_RE.test(judged), envRepo: REPO_ENV_RE.test(judged) });
   } catch {
     return allow();
   }

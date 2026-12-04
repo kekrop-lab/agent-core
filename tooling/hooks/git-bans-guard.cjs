@@ -307,6 +307,9 @@ function recordRuleHit(rule, payload) {
 }
 
 function allow() {
+  // #1240: the command was judged under the new tokenizer reading; judge it under the master reading too (a deny there
+  // exits), then allow. See shell-tokenize.cjs, "TWO READINGS".
+  if (shellTokenize) shellTokenize.nextReading(main);
   process.exit(0);
 }
 
@@ -326,7 +329,8 @@ function deny(reason, rule, payload) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    // Cached: the guard may run main() a second time under the other tokenizer reading (#1240).
+    return shellTokenize ? shellTokenize.cachedStdin(() => fs.readFileSync(0, 'utf8')) : fs.readFileSync(0, 'utf8');
   } catch {
     return '';
   }

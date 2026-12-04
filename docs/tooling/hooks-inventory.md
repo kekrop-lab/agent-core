@@ -7,11 +7,13 @@ Off Windows it exits clean before reading stdin, because such a walk is only exp
 
 ### TOOL-HOOKS-2 — A commit-creating git command is denied unless its identity env vars are a pair recorded in the Agent identities table
 - **kind:** req
+- **depends:** TOOL-CRED-9
 
 `commit-identity-guard.cjs` covers `commit`, `merge`, `pull`, `cherry-pick`, `revert`, `rebase`, `am` (each including `--continue`) and `commit-tree`; `stash` and `notes` are deliberately unguarded.
 All four `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` must be present, and each name/email must be a pair recorded together in the Agent identities table of `project_params.md`, which the hook re-reads on every run (never cached, no literal identity in the script).
 Forms that provably create no commit stay allowed (`--abort`, `--quit`, `merge --ff-only`, `--no-commit`, `--squash` and similar, each voided by a flag that can undo it); anything not listed fails closed.
 A missing or unparsable table fails open.
+A heredoc body is judged on the terms of TOOL-CRED-9: not judged only when its opener line has an exempt shape (its `git commit` is still judged), else judged; the deny message of a judged body says the command matches no exempt heredoc shape.
 
 ### TOOL-HOOKS-3 — A git alias is judged by what it expands to, and a repository-local user identity denies the commit
 - **kind:** req
@@ -44,9 +46,9 @@ Not recognized: bundled short flags (`-fn`), a script piped into a shell's stdin
 
 ### TOOL-HOOKS-7 — The git hooks recognize wrapped invocations and fail open when their own library cannot load
 - **kind:** info
-- **depends:** TOOL-PSG-1
+- **depends:** TOOL-PSG-1, TOOL-CRED-9
 
-`git-bans-guard`, `push-credential-guard`, `commit-identity-guard` and the other Bash guards resolve each segment of a Bash call through `command-resolve.cjs` (env, `nice`/`nohup`/`command`/`xargs`/`timeout`, subshell, `sh -c`, `eval`), recurse into `$(...)`, backticks and here-doc bodies, and fail closed once the shared recursion bound is reached with content uninspected.
+`git-bans-guard`, `push-credential-guard`, `commit-identity-guard` and the other Bash guards resolve each segment of a Bash call through `command-resolve.cjs` (env, `nice`/`nohup`/`command`/`xargs`/`timeout`, subshell, `sh -c`, `eval`), recurse into `$(...)`, backticks and here-doc bodies (`commit-identity-guard` and `push-credential-guard` skip a body whose opener line has an exempt shape, TOOL-CRED-9), and fail closed once the shared recursion bound is reached with content uninspected.
 When `shell-tokenize.cjs` or `command-resolve.cjs` is missing or throws at load, they allow the call: a guard that dies at load would break every Bash call in a session, which is worse than the class of defect it exists to reduce.
 This describes the Bash path; the same guards read a PowerShell call with the PowerShell tokenizer and deny what it cannot analyse (TOOL-PSG-1).
 
@@ -129,8 +131,10 @@ A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TO
 
 ### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
 - **kind:** info
+- **depends:** TOOL-CRED-9, TOOL-CRED-28
 
 `command-resolve.cjs` (wrapper unwrapping), `shell-tokenize.cjs` (quote-, order-, here-doc- and substitution-aware tokenizer), `gitlab-host-discovery.cjs` (the "does this project have a determinable GitLab host" answer, used by `gitlab-fence.cjs` and by `bootstrap.sh`'s arming decision), `native-path.cjs` (MSYS to native win32 path translation), and `identity-table.cjs` (the agent-identities table of `project_params.md`, required by `commit-identity-guard.cjs` and `push-credential-guard.cjs`) and `kill-by-name-rules.cjs` (the matching rules of the kill-by-name leg, required by `git-bans-guard.cjs`) are required by the guards and wired nowhere.
+`shell-tokenize.cjs` also holds the one allow-list of exempt heredoc shapes, `exemptHeredocBodies(commandText)`: the raw text of one command string in, the character ranges of the bodies not judged out (none under TOOL-CRED-28); the fence and both guards call it (TOOL-CRED-9).
 
 ### TOOL-HOOKS-18 — `parked-tasks.cjs` sorts open parked Tasks into three headed buckets and makes only read requests
 - **kind:** req

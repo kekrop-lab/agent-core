@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 /*
  * tools/ui-screenshots-run.cjs — the `ui_screenshots_run` tool (agent-core Task #1219, child of Issue #1216; facts MCP-PIPE-11..15).
  * The Designer's way to take baselines during a design Task: it starts ONE pipeline on a branch the Designer has already pushed that

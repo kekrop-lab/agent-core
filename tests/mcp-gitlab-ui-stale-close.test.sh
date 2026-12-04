@@ -583,6 +583,10 @@ function spec(id, version, level) {
   if (lv === 'block') doc.builtFrom = ['DS-BUTTON'];
   return JSON.stringify(doc, null, 2) + '\n';
 }
+// a spec of `spec`'s shape with extra keys (e.g. an optional `base`)
+function specWith(id, version, extra) {
+  return JSON.stringify(Object.assign(JSON.parse(spec(id, version)), extra), null, 2) + '\n';
+}
 // the files of one base element (or block): { <passport path>: <text> }
 function ent(id, version, level) {
   return { [passportOf(id, level)]: spec(id, version, level) };
@@ -591,9 +595,9 @@ const LAYERS_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: cor
 const LAYERS_NO_UI = '# instructions.yml\n# source: x\n# tag: v1.0.0\n# layers: core,tooling,stack/docs\n';
 
 // a derived element: own states empty, so the resolved ones come from its base
-function extending(id, version, extendsValue) {
+function extending(id, version, extendsValue, extra) {
   return JSON.stringify(
-    { level: 'base', id, version, extends: extendsValue, sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [CSS_PTR] },
+    Object.assign({ level: 'base', id, version, extends: extendsValue, sizes: [], variants: [], states: [], events: [], textSlots: [], styles: [CSS_PTR] }, extra || {}),
     null,
     2,
   ) + '\n';
@@ -1109,6 +1113,18 @@ const FIXTURES = {
     'src/button/button.tsx': '// implements DS-BUTTON@3\nexport const Button = 1;\n',
     'src/old/legacy.ts': '/* implements DS-BUTTON@1 */\nexport const Legacy = 1;\n',
   }),
+  // UI-PAL-13, UI-PAL-15, UI-PAL-16: the optional `base` is judged by the script and the server alike wherever the server can resolve it. A valid
+  // one leaves the element (and its DEBT line); a `base` that is no name, or names an undeclared state of an element with no `extends`, makes
+  // the passport malformed for both (no element, no DEBT line).
+  'base-key': Object.assign(uiRepo(), {
+    [passportOf('DS-BKOK')]: specWith('DS-BKOK', 2, { base: 'default' }),
+    [passportOf('DS-BKNUM')]: specWith('DS-BKNUM', 2, { base: 3 }),
+    [passportOf('DS-BKNAME')]: specWith('DS-BKNAME', 2, { base: 'Bad Name' }),
+    [passportOf('DS-BKMISS')]: specWith('DS-BKMISS', 2, { base: 'nope' }),
+    [passportOf('DS-BKEXT')]: extending('DS-BKEXT', 1, 'DS-BUTTON@2', { base: 'default' }),
+    [passportOf('DS-BKEXTNUM')]: extending('DS-BKEXTNUM', 1, 'DS-BUTTON@2', { base: ['default'] }),
+    'src/bk.ts': '// implements DS-BKOK@1\n// implements DS-BKNUM@1\n// implements DS-BKNAME@1\n// implements DS-BKMISS@1\n',
+  }),
   'duplicate-declarations': Object.assign(uiRepo(), {
     'src/dup.ts': '// implements DS-BUTTON@1\n// implements DS-BUTTON@1\n// implements DS-BUTTON@2\n',
   }),
@@ -1179,6 +1195,26 @@ async function sharedFixtureCases() {
       assertEq('MCP-WI-40 E-extends-only-the-older-pins-are-debts', expected.filter((l) => l.indexOf(' extends ') !== -1).length, 2);
     }
     if (name === 'edge-versions') assertTrue('E-edge-versions-has-debt', expected.length >= 6, JSON.stringify(expected));
+    if (name === 'base-key') {
+      const named = (id) => expected.some((l) => new RegExp(': ' + id + '[@ ]').test(l));
+      assertTrue('UI-PAL-13 UI-PAL-16 E-base-key-a-valid-base-leaves-the-element-and-its-debt', named('DS-BKOK') && named('DS-BKEXT'), JSON.stringify(expected));
+      assertTrue('UI-PAL-13 UI-PAL-16 E-base-key-a-base-that-is-no-name-is-malformed-for-both', !named('DS-BKNUM') && !named('DS-BKNAME') && !named('DS-BKEXTNUM'), JSON.stringify(expected));
+      assertTrue('UI-PAL-15 UI-PAL-16 E-base-key-a-base-naming-an-undeclared-state-is-malformed-for-both-where-there-is-no-extends', !named('DS-BKMISS'), JSON.stringify(expected));
+    }
+  }
+
+  // ---- UI-PAL-16, MCP-WI-35: the one place where the server cannot reach the script's verdict on `base`. An element with `extends` may name an
+  // inherited state, which the server (it reads one passport, never resolves `extends`) cannot see: it never calls such a spec malformed, so a
+  // `base` that names no state of the resolved element is MALFORMED for the script and an element with its debt for the server.
+  {
+    const files = Object.assign(uiRepo(), { [passportOf('DS-BKGONE')]: extending('DS-BKGONE', 1, 'DS-BUTTON@2', { base: 'nope' }) });
+    const dir = path.join(workDir, 'fixture-base-key-unresolved');
+    writeTree(dir, files);
+    const out = childProcess.spawnSync(process.execPath, [linkageScript, '--root', dir, 'check'], { encoding: 'utf8' }).stdout;
+    assertTrue('UI-PAL-15 UI-PAL-16 MCP-WI-35 E-base-unresolved-the-script-calls-it-malformed', out.indexOf('MALFORMED ' + passportOf('DS-BKGONE')) !== -1 && out.indexOf('DS-BKGONE extends') === -1, out);
+    useRepo(files);
+    const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
+    assertTrue('UI-PAL-16 MCP-WI-35 E-base-unresolved-the-server-reads-the-element-for-its-debt', got.some((l) => l.indexOf('DS-BKGONE extends DS-BUTTON@2') !== -1), JSON.stringify(got));
   }
 
   // ---- MCP-WI-35, point 1: symlinks. The script's side needs a real symlink; where the platform cannot make one the

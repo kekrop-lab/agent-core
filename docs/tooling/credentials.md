@@ -98,11 +98,55 @@ When the remote is not provisioned (no such remote or no credential section), it
 The message never prints a `-c` credential recipe, a `git rev-parse` step or a PAT path.
 A `-c`/`--config-env` option, a `GIT_CONFIG*` name and an unrecognised or abbreviated option each get their own message, saying why it is refused.
 
-### TOOL-CRED-9 — A document that quotes a git push command inside a Bash heredoc trips the push guard, so documents are authored with the Edit tool
+### TOOL-CRED-9 — The push guard does not judge a heredoc body whose opener line has an exempt shape, and judges every other heredoc body
+- **kind:** req
+- **depends:** TOOL-CRED-7, TOOL-CRED-24, TOOL-CRED-25, TOOL-CRED-26, TOOL-CRED-28
+
+A heredoc body is not judged only when its opener line has one of the three exact shapes of TOOL-CRED-24, under the line, body and context rules of TOOL-CRED-25, TOOL-CRED-26 and TOOL-CRED-28. The shape rule is one function shared by the fence, this guard and `commit-identity-guard`. A document that quotes a `git push` command through `cat > f <<'EOF'` is therefore allowed.
+Every other heredoc keeps its body judged, fail-closed: a shell, `source`, `.`, `sudo`, `env`, `xargs`, an interpreter, an unknown command, or a pipe into any of them (`bash <<'EOF'`, `source /dev/stdin <<'EOF'`, `cat <<'EOF' | sh`), and any heredoc with an unquoted delimiter. A real push in the same command outside an exempt body is judged as any push (TOOL-CRED-7).
+The deny message of a judged heredoc body says it was judged because the command matches no exempt heredoc shape, and keeps the `cat`/`tee`/Edit hint.
+
+### TOOL-CRED-24 — An exempt heredoc has one of three exact shapes: `cat` or `tee` to a file, `git commit -F -`, or `git commit -m "$(cat <<'DELIM'`
+- **kind:** req
+- **depends:** TOOL-CRED-25, TOOL-CRED-26
+
+A plain word is one or more of `A-Za-z0-9._/@%+=:,-`; no other character is plain. The command word is exactly `cat`, `tee` or `git`: no path, wrapper or prefix except the one S2 and S3 allow.
+S1: `cat` or `tee` (its only option is `-a`), plain words, at most one output redirection `>` or `>>` to a plain word, and one heredoc opener, in any order.
+S2: `git commit`, plain words, the pair `-F -`, and one heredoc opener.
+S3: `git commit`, plain words, then `-m "$(cat <<'DELIM'` as the last token of the line; TOOL-CRED-26 gives the close.
+S2 and S3 may be preceded by `GIT_AUTHOR_NAME=`, `GIT_AUTHOR_EMAIL=`, `GIT_COMMITTER_NAME=` and `GIT_COMMITTER_EMAIL=` assignments of a plain word, each at most once.
+`commit-identity-guard` still judges the `git commit` of S2 and S3 as any commit; only the body is skipped. The rule is the same in the push guard, `commit-identity-guard` and the fence.
+
+### TOOL-CRED-25 — The opener line of an exempt heredoc is one strict simple command with a quoted plain-word delimiter
+- **kind:** req
+
+The opener line starts a line (leading spaces and tabs allowed) and holds only the tokens of its shape, separated by spaces or tabs. It holds none of: `;` `&` `|` `(` `)` `{` `}` `#` `$`, a backslash, a backtick, a `<` other than the heredoc operator, a `>` outside the S1 redirection, a quote other than the one around the delimiter, a digit before a redirection (`2>`), a blank inside the operator, a carriage return or any other control character. The fixed `"$(` and the `)"` close of S3 are the only exceptions.
+The operator is `<<` or `<<-` with the delimiter, a plain word, in single or double quotes right after it: `<<'DELIM'`, `<<"DELIM"`, `<<-'DELIM'`, `<<-"DELIM"`.
+An unquoted or partly quoted delimiter (`<<EOF`, `<<\EOF`, `<<E"O"F`) matches no shape: the shell expands `$( )` and backticks in such a body, so it is not data and stays judged.
+
+### TOOL-CRED-28 — No body of a command is exempt when its text around the heredocs holds compound syntax, or text the tokenizer and the shell may read differently
+- **kind:** req
+- **depends:** TOOL-CRED-24
+
+Even for a matching opener line, no body of the command is exempt when any of these holds, read from the raw text with no regard to quoting:
+- the line before the opener line (outside an exempt body) ends in a backslash;
+- the text before the opener line, outside earlier exempt opener lines, bodies and S3 close lines, holds a quote, backtick, backslash, `#`, `$`, `<`, `{`, `}`, `(` or `)`;
+- the text outside exempt bodies, apart from the fixed `"$(` and `)"` of S3, holds `{`, `}`, `(`, `)`, a process substitution, or one of the whole words `if then elif else fi while until for do done case esac select function coproc`.
+The last item keeps a group or loop from piping the output of `cat` or `tee` into a shell (`{`, newline, `cat <<'EOF'` ... `EOF`, newline, `} | sh`). The rule is coarse and fails closed: a later line with a parenthesis, such as `git commit -m "x (y)"`, turns the exemption off for the whole command.
+
+### TOOL-CRED-26 — An exempt body runs from the line after the opener to the exact terminator line, and S3 closes with a `)"` line
+- **kind:** req
+
+The body starts on the line after the opener line and ends before the first line equal to the delimiter (for `<<-`, after removing leading tabs only). The match is exact: trailing blanks or a carriage return do not end it. A body with no such line is not exempt.
+S3 matches only when the line right after the terminator is `)"` at the line start, optionally followed by blanks and plain words. Any other character after `)"`, or any other next line, means S3 does not match and the body stays judged.
+Lines after the terminator (after the `)"` line for S3) are judged as without a heredoc. One command may hold several exempt heredocs; each is matched and bounded on its own.
+
+### TOOL-CRED-27 — A document written by an exempt heredoc and run by a later command is not tracked
 - **kind:** info
 
-The guard recurses into heredoc bodies and cannot tell document text that quotes a push command from a real one; removing the recursion would let a real push hide in a heredoc.
-This is an accepted false positive, like the guard family's blindness to shell-variable expansion. The fix lives in how a document is authored: with the `Edit`/`Write` tool, never a Bash heredoc; the deny message states this when the refused push sits in a heredoc body.
+`cat > x.sh <<'EOF' ... EOF` followed by `sh x.sh`, and an alias or function that redefines `cat` or `tee`, are not seen: the exemption judges the shape of the opener line, not what a later command does with the file it wrote.
+Configuration set outside the command is not tracked either: an editor, hook or alias configured beforehand, such as `core.editor` or `GIT_EDITOR` that a `git commit` or `git notes` without `-F` launches on the inherited stdin.
+This is an accepted limit, like the guard family's blindness to shell-variable expansion. A `git push` or `git commit` is judged only when its text is in the command itself, not in the written file.
 
 ### TOOL-CRED-10 — The push guard has no acting-role ownership leg because no signal tells a dispatched role's identity while it runs
 - **kind:** info

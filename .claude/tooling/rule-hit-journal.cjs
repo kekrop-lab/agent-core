@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-hit-journal — the ONE writer of the local rule-hit journal (Task

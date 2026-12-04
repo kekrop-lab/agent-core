@@ -1,0 +1,493 @@
+// ui-web-embed-compose.cjs — the composition of an instance of several states (facts UI-WEB-220 to UI-WEB-223, UI-WEB-228; the candidate states of a copy for `convert`, UI-WEB-231). Not a
+// command: it is required by ui-web-embed.cjs, Node core only.
+//
+// The composed sample is the sample of the base state with the own changes of every named state applied together, like a merge of
+// several branches from one common ancestor. The own changes of a state are found by matching its sample with the sample of the base
+// state from the root down (UI-WEB-228): the children of two matched nodes are paired by a longest common subsequence of their tag
+// names (a run of text pairs with a run of text, the earliest pairing wins a tie); an unpaired child of the base is removed by the
+// state, an unpaired child of the state is added by it, at the position after the last paired child before it.
+//
+// Cost: a tree is built once per sample (linear in its size). The diff of a state against the base is quadratic in the number of
+// siblings of one parent at worst (the common prefix of two child lists is skipped, the rest is a table of at most MAX_CELLS cells,
+// past which the sample is refused as too large), linear in the rest, and kept per pair of samples. The merge of m states is linear
+// in the number of changes times the depth of the tree for the removal check; nothing is exponential in the number of states or nodes.
+//
+// A conflict is two named states that change one place differently; a place the instance overrides (a text entry, an attribute entry
+// or a filled slot, UI-WEB-223) is cleared and the composition goes on with one side, which the override or the fill then replaces.
+
+'use strict';
+
+const markup = require('./ui-web-markup.cjs');
+
+const { nameEnd, removal, applyEdits } = markup;
+const HTML_WS = /[ \t\n\r\f]/;
+// The most cells of the table of one pairing; a pair of child lists that needs more is refused (a finding, never a hang).
+const MAX_CELLS = 4000000;
+const SEP = '\u0000';
+
+// A sample the composition cannot read (an element no end tag closes, a root of another tag): `src` is that sample.
+class Unusable extends Error {
+  constructor(src) { super('unusable sample'); this.src = src; }
+}
+class TooLarge extends Error {}
+
+const tokens = (v) => (v || '').split(/\s+/).filter((x) => x !== '');
+
+// The white space at the ends of `g` (the HTML one: a no-break space is content) and what lies between.
+function splitWs(g) {
+  let a = 0;
+  while (a < g.length && HTML_WS.test(g[a])) a++;
+  let b = g.length;
+  while (b > a && HTML_WS.test(g[b - 1])) b--;
+  return { lead: g.slice(0, a), core: g.slice(a, b), trail: g.slice(b) };
+}
+
+// The tree of a sample (UI-WEB-228): an element node {kind, el, name, path, lead, idx, children, trail} or a run of text
+// {kind: 'text', core, lead, path}. `lead` is the white space before the node and `trail` the white space after the last child, so
+// the markup is rebuilt byte for byte from them. A path is `root` and `.<i>` per level, `i` the zero-based index of the child.
+const trees = new WeakMap();
+function treeOf(src) {
+  if (trees.has(src)) return trees.get(src);
+  const { T, els } = src;
+  const kids = els.map(() => []);
+  els.forEach((e, i) => { if (e.parent >= 0) kids[e.parent].push(i); });
+  const pathOfEl = new Map();
+  const build = (i, path, lead) => {
+    const el = els[i];
+    if (!el.closed) throw new Unusable(src);
+    const node = { kind: 'el', el, name: el.name, path, lead, idx: i, children: [], trail: '' };
+    pathOfEl.set(i, path);
+    if (el.void) return node;
+    let pos = el.tagEnd;
+    let pending = '';
+    const gap = (from, to) => {
+      const g = T.slice(from, to);
+      if (g === '') return;
+      const m = splitWs(g);
+      if (m.core === '') { pending += g; return; }
+      node.children.push({ kind: 'text', core: m.core, lead: pending + m.lead, path: `${path}.${node.children.length}` });
+      pending = m.trail;
+    };
+    for (const k of kids[i]) {
+      gap(pos, els[k].start);
+      const child = build(k, `${path}.${node.children.length}`, pending);
+      pending = '';
+      node.children.push(child);
+      pos = els[k].end;
+    }
+    gap(pos, el.closeStart);
+    node.trail = pending;
+    return node;
+  };
+  const tree = { root: build(0, 'root', ''), pathOfEl };
+  trees.set(src, tree);
+  return tree;
+}
+
+// The raw markup of a node of a sample, for a node a state adds.
+const rawOf = (src, n) => (n.kind === 'text' ? n.core : src.T.slice(n.el.start, n.el.end));
+
+// Pairs the children of two matched nodes (UI-WEB-228): returns, for each child of `B`, the index of its partner in `A` or -1.
+// The longest common subsequence of the tag names, a run of text pairing with a run of text; at each step the earliest pairing wins.
+function align(A, B) {
+  const key = (n) => (n.kind === 'text' ? '#' : n.name);
+  const ka = A.map(key);
+  const kb = B.map(key);
+  const partner = new Array(B.length).fill(-1);
+  let p = 0;
+  while (p < ka.length && p < kb.length && ka[p] === kb[p]) { partner[p] = p; p++; }
+  const n = ka.length - p;
+  const m = kb.length - p;
+  if (n === 0 || m === 0) return partner;
+  if (n * m > MAX_CELLS) throw new TooLarge();
+  const w = m + 1;
+  // L[i][j]: the length of the longest common subsequence of ka[p+i..] and kb[p+j..]
+  const L = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      L[i * w + j] = ka[p + i] === kb[p + j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (ka[p + i] === kb[p + j] && L[i * w + j] === L[(i + 1) * w + j + 1] + 1) { partner[p + j] = p + i; i++; j++; }
+    // On a tie the child of the state is skipped, so the earlier child of the base keeps its partner (the earliest pairing wins).
+    else if (L[(i + 1) * w + j] > L[i * w + j + 1]) i++;
+    else j++;
+  }
+  return partner;
+}
+
+const firstSpans = (el) => {
+  const m = new Map();
+  for (const s of el.spans) if (!m.has(s.name)) m.set(s.name, s);
+  return m;
+};
+
+// The own changes of the sample `stateSrc` against `baseSrc` (UI-WEB-220):
+// {added, removed: root classes, attrs: path -> name -> {kind: set|add|remove, value, text}, texts: path -> text,
+//  gone: Set of paths, inserts: `parent\0k` -> {parent, k, nodes, src}, mapEl: element index of the state -> path in the base}.
+const diffs = new WeakMap();
+function diffOf(baseSrc, stateSrc) {
+  let per = diffs.get(stateSrc);
+  if (per === undefined) { per = new Map(); diffs.set(stateSrc, per); }
+  if (per.has(baseSrc)) return per.get(baseSrc);
+  const bt = treeOf(baseSrc);
+  const st = treeOf(stateSrc);
+  if (bt.root.name !== st.root.name) throw new Unusable(stateSrc);
+  const d = { added: [], removed: new Set(), attrs: new Map(), texts: new Map(), gone: new Set(), inserts: new Map(), mapEl: new Map() };
+
+  const bClasses = tokens(bt.root.el.attrs.get('class'));
+  const sClasses = tokens(st.root.el.attrs.get('class'));
+  const bSet = new Set(bClasses);
+  const sSet = new Set(sClasses);
+  for (const c of sClasses) if (!bSet.has(c) && !d.added.includes(c)) d.added.push(c);
+  for (const c of bClasses) if (!sSet.has(c)) d.removed.add(c);
+
+  const walk = (b, s, isRoot) => {
+    d.mapEl.set(s.idx, b.path);
+    const bs = firstSpans(b.el);
+    const ss = firstSpans(s.el);
+    const here = new Map();
+    for (const [name, bspan] of bs) {
+      if (isRoot && name === 'class') continue;
+      const sspan = ss.get(name);
+      if (sspan === undefined) here.set(name, { kind: 'remove', value: null, text: null });
+      else if (b.el.attrs.get(name) !== s.el.attrs.get(name)) here.set(name, { kind: 'set', value: s.el.attrs.get(name), text: stateSrc.T.slice(sspan.start, sspan.end) });
+    }
+    for (const [name, sspan] of ss) {
+      if (isRoot && name === 'class') continue;
+      if (!bs.has(name)) here.set(name, { kind: 'add', value: s.el.attrs.get(name), text: stateSrc.T.slice(sspan.start, sspan.end) });
+    }
+    if (here.size > 0) d.attrs.set(b.path, here);
+    const partner = align(b.children, s.children);
+    const matched = new Uint8Array(b.children.length);
+    let last = -1;
+    s.children.forEach((sc, j) => {
+      const bi = partner[j];
+      if (bi < 0) {
+        const key = `${b.path}${SEP}${last + 1}`;
+        if (!d.inserts.has(key)) d.inserts.set(key, { parent: b.path, k: last + 1, nodes: [], src: stateSrc });
+        d.inserts.get(key).nodes.push(sc);
+        return;
+      }
+      matched[bi] = 1;
+      last = bi;
+      const bc = b.children[bi];
+      if (sc.kind === 'text') { if (bc.core !== sc.core) d.texts.set(bc.path, sc.core); } else walk(bc, sc, false);
+    });
+    b.children.forEach((bc, i) => { if (matched[i] === 0) d.gone.add(bc.path); });
+  };
+  walk(bt.root, st.root, true);
+  per.set(baseSrc, d);
+  return d;
+}
+
+// The paths that `path` lies on, itself last: root, root.1, root.1.0.
+function* prefixes(path) {
+  for (let i = path.indexOf('.'); i >= 0; i = path.indexOf('.', i + 1)) yield path.slice(0, i);
+  yield path;
+}
+
+const push = (map, key, x) => { if (map.has(key)) map.get(key).push(x); else map.set(key, [x]); };
+
+// The start tag of `n` of the base with the attribute changes `attrs` (name -> change) and, for the root, the class list `classes`
+// (null when no class changes). An attribute that is set keeps its place, a removed one goes with the white space before it, new ones
+// follow the last attribute in the order of the map (UI-WEB-221).
+function startTagOf(T, n, attrs, classes) {
+  const el = n.el;
+  const origin = el.start;
+  const first = firstSpans(el);
+  const edits = [];
+  let adds = '';
+  const cs = first.get('class');
+  if (classes !== null) {
+    const value = classes.join(' ');
+    if (cs === undefined) adds += ` class="${value}"`;
+    else if (cs.valueEnd === cs.valueStart) edits.push({ start: cs.end - origin, end: cs.end - origin, insert: `="${value}"` });
+    else {
+      const q = T[cs.valueStart] === '"' || T[cs.valueStart] === "'" ? T[cs.valueStart] : '"';
+      edits.push({ start: cs.valueStart - origin, end: cs.valueEnd - origin, insert: `${q}${value}${q}` });
+    }
+  }
+  for (const [name, ch] of attrs) {
+    if (ch.kind === 'add') { adds += ` ${ch.text}`; continue; }
+    const sp = first.get(name);
+    if (ch.kind === 'set') edits.push({ start: sp.start - origin, end: sp.end - origin, insert: ch.text });
+    else { const r = removal(T, el, sp); edits.push({ start: r.start - origin, end: r.end - origin, insert: '' }); }
+  }
+  if (adds !== '') {
+    const point = el.spans.length > 0 ? el.spans[el.spans.length - 1].end : nameEnd(T, el);
+    edits.push({ start: point - origin, end: point - origin, insert: adds });
+  }
+  return applyEdits(T.slice(origin, el.tagEnd), edits);
+}
+
+// The root classes of a composition: those of the base that no state removes, then the added ones, state by state (UI-WEB-221); null
+// when no state changes a class. One function for the composition and for `convert`, which needs the list where no text is composed.
+function rootClassChange(rootEl, diffList) {
+  const removedClasses = new Set();
+  const addedClasses = [];
+  for (const d of diffList) {
+    for (const c of d.removed) removedClasses.add(c);
+    for (const c of d.added) if (!addedClasses.includes(c)) addedClasses.push(c);
+  }
+  return removedClasses.size === 0 && addedClasses.length === 0
+    ? null
+    : [...tokens(rootEl.attrs.get('class')).filter((c) => !removedClasses.has(c)), ...addedClasses];
+}
+
+// The root classes of the composition of `srcs` (the samples of the named states, in the order of the palette) against `baseSrc`, with
+// no text composed: {classes} or {large} / {unusable}.
+function composedClasses(baseSrc, srcs) {
+  try {
+    const bt = treeOf(baseSrc);
+    const list = rootClassChange(bt.root.el, srcs.map((s) => diffOf(baseSrc, s)));
+    return { classes: list === null ? tokens(bt.root.el.attrs.get('class')) : list };
+  } catch (e) {
+    if (e instanceof Unusable) return { unusable: true };
+    if (e instanceof TooLarge) return { large: true };
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The candidate states of a copy (UI-WEB-231): found from the copy and the own changes of the states, no composition built.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+// The own changes of the copy `T` (the markup of one element) against the base sample, read as those of a state are: {classes: its
+// root classes, d}, or null when it cannot be read (a parse error, an element no end tag closes, another root tag), or {large}.
+function readCopy(baseSrc, T) {
+  let els;
+  try { els = markup.elements(T); } catch (e) { if (e instanceof markup.ParseError) return null; throw e; }
+  if (els.length === 0) return null;
+  try {
+    return { classes: tokens(els[0].attrs.get('class')), d: diffOf(baseSrc, { T, els }) };
+  } catch (e) {
+    if (e instanceof Unusable) return null;
+    if (e instanceof TooLarge) return { large: true };
+    throw e;
+  }
+}
+
+// The places that a mark in the base sample or in the sample of the state lets an instance override (UI-WEB-223), as paths of the base.
+function markedPlaces(baseSrc, stateSrc, d) {
+  const bt = treeOf(baseSrc);
+  const content = new Set();
+  const attr = new Set();
+  for (const [src, pathOf] of [[baseSrc, (i) => bt.pathOfEl.get(i)], [stateSrc, (i) => d.mapEl.get(i)]]) {
+    for (const [entry, t] of src.marks.texts) {
+      const p = pathOf(t.idx);
+      if (p === undefined) continue;
+      const at = entry.indexOf('@');
+      if (at < 0) content.add(p); else attr.add(`${p}${SEP}${entry.slice(at + 1)}`);
+    }
+    for (const idx of src.marks.slots.values()) {
+      const p = pathOf(idx);
+      if (p !== undefined) content.add(p);
+    }
+  }
+  return { content, attr };
+}
+
+// A node as written, with the white space that UI-WEB-210 does not compare folded, for the comparison of an added node with the copy's.
+const folded = (src, nodes) => nodes.map((n) => rawOf(src, n).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim()).join('\u0001');
+
+// Whether the sample of a state has an own change against the base sample (UI-WEB-220): {changed}, {unusable} when its root is another
+// tag than the base root, {large} when the pairing is past the bound. A state with none is never a candidate (UI-WEB-234).
+function ownChange(baseSrc, stateSrc) {
+  try {
+    const d = diffOf(baseSrc, stateSrc);
+    return { changed: d.added.length > 0 || d.removed.size > 0 || d.attrs.size > 0 || d.texts.size > 0 || d.gone.size > 0 || d.inserts.size > 0 };
+  } catch (e) {
+    if (e instanceof Unusable) return { unusable: true };
+    if (e instanceof TooLarge) return { large: true };
+    throw e;
+  }
+}
+
+// Whether the copy shows the own changes of the state (UI-WEB-231): {shows}, false too for a state with no own change or an unusable
+// one, or {large} when the pairing is past the bound.
+function showsChanges(baseSrc, stateSrc, copy) {
+  const own = ownChange(baseSrc, stateSrc);
+  if (own.large) return { large: true };
+  if (!own.changed) return { shows: false };
+  const d = diffOf(baseSrc, stateSrc);
+  if (d.added.length > 0 || d.removed.size > 0) {
+    const have = new Set(copy.classes);
+    return { shows: d.added.every((c) => have.has(c)) && [...d.removed].every((c) => !have.has(c)) };
+  }
+  const m = markedPlaces(baseSrc, stateSrc, d);
+  const inCover = (path) => { for (const p of prefixes(path)) if (p !== path && m.content.has(p)) return true; return false; };
+  const here = copy.d;
+  const sig = (ch) => (ch.kind === 'remove' ? '-' : `+${ch.value}`);
+  // A change at a marked place is not judged and counts for nothing (UI-WEB-244): a state whose changes all lie there proves nothing
+  // about a copy, so it is no candidate (UI-WEB-231) and matches only as a single state.
+  let judged = 0;
+  for (const [path, changes] of d.attrs) {
+    for (const [name, ch] of changes) {
+      if (m.attr.has(`${path}${SEP}${name}`) || inCover(path)) continue;
+      judged++;
+      const mine = here.attrs.has(path) ? here.attrs.get(path).get(name) : undefined;
+      if (mine === undefined || sig(mine) !== sig(ch)) return { shows: false };
+    }
+  }
+  for (const [path, value] of d.texts) {
+    if (inCover(path)) continue;
+    judged++;
+    if (here.texts.get(path) !== value) return { shows: false };
+  }
+  for (const path of d.gone) {
+    if (inCover(path)) continue;
+    judged++;
+    if (!here.gone.has(path)) return { shows: false };
+  }
+  for (const [key, ins] of d.inserts) {
+    if (m.content.has(ins.parent) || inCover(ins.parent)) continue;
+    judged++;
+    const mine = here.inserts.get(key);
+    if (mine === undefined || folded(mine.src, mine.nodes) !== folded(ins.src, ins.nodes)) return { shows: false };
+  }
+  return { shows: judged > 0 };
+}
+
+// Composes the sample of the base state `baseSrc` with the own changes of the named states `named` ([{name, src}], in the order of the
+// palette). `overrides` is {entries: the `data-ds-text` entries the instance overrides, slots: the slots it fills}.
+// Returns {text}, or {conflicts: [{place, s1, s2}]} (nothing is composed), or {unusable: src}, or {large: true}.
+function compose(baseSrc, named, overrides) {
+  let diffList;
+  try {
+    treeOf(baseSrc);
+    diffList = named.map(({ src }) => diffOf(baseSrc, src));
+  } catch (e) {
+    if (e instanceof Unusable) return { unusable: e.src };
+    if (e instanceof TooLarge) return { large: true };
+    throw e;
+  }
+  const bt = treeOf(baseSrc);
+
+  // The places the instance overrides (UI-WEB-223): the content of an element named by a text entry or a slot, the attribute named by
+  // an `<name>@<attr>` entry. A mark is read in the base sample and in every named one; a node a state adds has no place in the base.
+  const coverContent = new Set();
+  const coverAttr = new Set();
+  const pathIn = (si, idx) => (si < 0 ? bt.pathOfEl.get(idx) : diffList[si].mapEl.get(idx));
+  [-1, ...named.map((_, i) => i)].forEach((si) => {
+    const marks = (si < 0 ? baseSrc : named[si].src).marks;
+    for (const entry of overrides.entries) {
+      const at = entry.indexOf('@');
+      const t = marks.texts.get(entry);
+      const p = t === undefined ? undefined : pathIn(si, t.idx);
+      if (p === undefined) continue;
+      if (at < 0) coverContent.add(p); else coverAttr.add(`${p}${SEP}${entry.slice(at + 1)}`);
+    }
+    for (const name of overrides.slots) {
+      const idx = marks.slots.get(name);
+      const p = idx === undefined ? undefined : pathIn(si, idx);
+      if (p !== undefined) coverContent.add(p);
+    }
+  });
+  // Whether `path` lies strictly inside the content of an overridden element.
+  const inCover = (path) => {
+    for (const p of prefixes(path)) if (p !== path && coverContent.has(p)) return true;
+    return false;
+  };
+
+  const attrG = new Map();
+  const textG = new Map();
+  const insG = new Map();
+  const goneBy = new Map();
+  diffList.forEach((d, si) => {
+    for (const [path, m] of d.attrs) for (const [name, ch] of m) push(attrG, `${path}${SEP}${name}`, { si, ch, path, name });
+    for (const [path, value] of d.texts) push(textG, path, { si, value, path });
+    for (const path of d.gone) push(goneBy, path, { si });
+    for (const [key, ins] of d.inserts) push(insG, key, { si, ins });
+  });
+
+  const conflicts = [];
+  const seen = new Set();
+  const conflict = (place, a, b) => {
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const k = `${place}${SEP}${x}${SEP}${y}`;
+    if (!seen.has(k)) { seen.add(k); conflicts.push({ place, s1: named[x].name, s2: named[y].name }); }
+  };
+  // The group of changes of one place: equal changes are made once; the first change and the first one that differs from it conflict.
+  const judge = (group, sig, place, cleared) => {
+    const base = sig(group[0]);
+    const other = group.find((g) => sig(g) !== base);
+    if (other === undefined) return group[0];
+    if (cleared) return group.find((g) => sig(g) !== '-') || group[0];
+    conflict(place, group[0].si, other.si);
+    return group[0];
+  };
+
+  const attrsFinal = new Map();
+  const attrSig = (g) => (g.ch.kind === 'remove' ? '-' : `+${g.ch.value}`);
+  for (const group of attrG.values()) {
+    const { path, name } = group[0];
+    const cleared = coverAttr.has(`${path}${SEP}${name}`) || inCover(path);
+    const chosen = judge(group, attrSig, `attribute ${path} ${name}`, cleared);
+    if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
+    attrsFinal.get(path).set(name, chosen.ch);
+  }
+  const textsFinal = new Map();
+  for (const group of textG.values()) {
+    const { path } = group[0];
+    textsFinal.set(path, judge(group, (g) => `+${g.value}`, `text ${path}`, inCover(path)).value);
+  }
+  const insFinal = new Map();
+  const insSig = (g) => g.ins.nodes.map((n) => rawOf(g.ins.src, n)).join('\u0001');
+  for (const [key, group] of insG) {
+    const { parent, k } = group[0].ins;
+    const cleared = coverContent.has(parent) || inCover(parent);
+    insFinal.set(key, judge(group, insSig, `node ${parent}+${k}`, cleared).ins);
+  }
+
+  // A node that one state removes and another changes (itself or anything in it) is a conflict; two removals of it are none.
+  const kept = new Set();
+  const changers = [];
+  for (const g of attrG.values()) for (const x of g) changers.push({ si: x.si, path: x.path });
+  for (const g of textG.values()) for (const x of g) changers.push({ si: x.si, path: x.path });
+  for (const g of insG.values()) for (const x of g) changers.push({ si: x.si, path: x.ins.parent });
+  for (const c of changers) {
+    for (const p of prefixes(c.path)) {
+      const removers = goneBy.get(p);
+      if (removers === undefined || removers.some((r) => r.si === c.si)) continue;
+      if (inCover(p)) kept.add(p); else conflict(`node ${p}`, removers[0].si, c.si);
+    }
+  }
+  if (conflicts.length > 0) return { conflicts };
+
+  const classes = rootClassChange(bt.root.el, diffList);
+
+  const goneFinal = new Set();
+  for (const p of goneBy.keys()) if (!kept.has(p)) goneFinal.add(p);
+  // The nodes that hold a change: the rest of the base is copied as it is.
+  const touched = new Set();
+  const touch = (path) => { for (const p of prefixes(path)) touched.add(p); };
+  for (const p of attrsFinal.keys()) touch(p);
+  for (const p of textsFinal.keys()) touch(p);
+  for (const p of goneFinal) touch(p);
+  for (const ins of insFinal.values()) touch(ins.parent);
+  if (classes !== null) touch('root');
+
+  const T = baseSrc.T;
+  const emit = (n) => {
+    if (!touched.has(n.path)) return T.slice(n.el.start, n.el.end);
+    const start = startTagOf(T, n, attrsFinal.get(n.path) || new Map(), n.path === 'root' ? classes : null);
+    if (n.el.void) return start;
+    let out = start;
+    for (let k = 0; k <= n.children.length; k++) {
+      const ins = insFinal.get(`${n.path}${SEP}${k}`);
+      if (ins !== undefined) for (const x of ins.nodes) out += x.lead + rawOf(ins.src, x);
+      if (k === n.children.length) break;
+      const c = n.children[k];
+      if (goneFinal.has(c.path)) continue;
+      out += c.lead + (c.kind === 'text' ? (textsFinal.has(c.path) ? textsFinal.get(c.path) : c.core) : emit(c));
+    }
+    return out + n.trail + T.slice(n.el.closeStart, n.el.end);
+  };
+  return { text: emit(bt.root) };
+}
+
+module.exports = { compose, composedClasses, readCopy, ownChange, showsChanges };

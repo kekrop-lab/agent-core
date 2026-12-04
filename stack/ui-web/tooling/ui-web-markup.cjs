@@ -117,4 +117,20 @@ function applyEdits(text, edits) {
   return out + text.slice(at);
 }
 
-module.exports = { ParseError, tokenize, elements, lineOf, applyEdits };
+// The offset just after the tag name of the start tag of `el`.
+function nameEnd(text, el) {
+  let j = el.start + 1;
+  while (j < text.length && !/[\s/>]/.test(text[j])) j++;
+  return j;
+}
+
+// The edit that removes the attribute `span` of the start tag of `el` with the white space before it.
+function removal(text, el, span) {
+  let lo = nameEnd(text, el);
+  for (const s of el.spans) if (s.end <= span.start && s.end > lo) lo = s.end;
+  let from = span.start;
+  while (from > lo && /\s/.test(text[from - 1])) from--;
+  return { start: from, end: span.end, insert: '' };
+}
+
+module.exports = { ParseError, tokenize, elements, lineOf, applyEdits, nameEnd, removal };

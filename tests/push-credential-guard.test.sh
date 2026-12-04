@@ -5,8 +5,9 @@
 # -c credential.* option is denied, a global -C/--git-dir/--work-tree, a cd and a failed git call deny, --dry-run is
 # checked, every role alike, in the main checkout and a linked worktree) and TOOL-CRED-8 (the deny message prints
 # `git push <role> <the denied push's own arguments>` and, when provisioning is missing, the provisioning command and who
-# runs it; never a -c recipe, a git rev-parse step or a PAT path); TOOL-CRED-9 (a heredoc that quotes a push is denied and
-# the message names the Edit/Write route); TOOL-CRED-21 (the push option ci.skip is allowed in its three spellings, every
+# runs it; never a -c recipe, a git rev-parse step or a PAT path); TOOL-CRED-9 (a heredoc body is not judged only when its opener line has an exempt shape, every other body is judged and the deny says why),
+# TOOL-CRED-24, TOOL-CRED-25, TOOL-CRED-26 and TOOL-CRED-28 (the three shapes, the strict opener line, the exact body bounds and the
+# context rules, run from tests/lib/heredoc-shapes.sh); TOOL-CRED-21 (the push option ci.skip is allowed in its three spellings, every
 # other -o / --push-option value and a bundled short cluster with o is denied); TOOL-CRED-23 (--receive-pack and --exec
 # are denied in the `=`, space-separated and abbreviated spellings).
 # ---------------------------------------------------------------------------
@@ -319,14 +320,171 @@ expect_deny_without "placeholder-branch/absent-for-explicit-refspec" "git push o
 expect_deny "heredoc/unquoted-delim-origin-push" "$(printf 'sh <<EOF\ngit push origin HEAD:task/1-x\nEOF')" 'git push <role> HEAD:task/1-x'
 expect_deny "heredoc/quoted-delim-origin-push" "$(printf "sh <<'EOF'\ngit push origin HEAD:task/1-x\nEOF")"
 expect_allow "heredoc/quoted-delim-prose-body-allowed" "$(printf "sh <<'EOF'\nThis is just some text, not a command.\nEOF")"
-expect_deny "heredoc/doc-authoring-quotes-origin-push" \
-  "$(printf "cat > /tmp/adoption-notes.md <<'EOF'\nNever run \`git push origin HEAD:task/1-x\` — push to your role remote.\nEOF")" \
-  'Write such a document with the `Edit`/`Write` tool, never through a Bash here-doc' '`: > path/to/file.md`'
+PUSH_BODY='git push origin master'
+# TOOL-CRED-9, TOOL-CRED-24..28: the shared shape matrix (tests/lib/heredoc-shapes.sh). A body whose opener line has an
+# exempt shape is not judged; every other body is, and the deny says why.
+. "$SCRIPT_DIR/lib/heredoc-shapes.sh"
+HD_ID='GIT_AUTHOR_NAME=test-coder GIT_AUTHOR_EMAIL=test-coder@example.local GIT_COMMITTER_NAME=test-coder GIT_COMMITTER_EMAIL=test-coder@example.local '
+NOTE_JUDGED='matches no exempt heredoc shape'
+hd_allow() { expect_allow "heredoc/$1" "$2"; }
+hd_judged() { expect_deny "heredoc/$1" "$2" "$NOTE_JUDGED" '`cat`/`tee`'; }
+hd_deny() { expect_deny "heredoc/$1" "$2" 'git push <role>'; }
+hd_matrix "$PUSH_BODY"
+# A real push outside an exempt body is judged as any push (TOOL-CRED-7), before it, after it and on the opener's own line.
+expect_deny "heredoc-exempt/real-push-after" "$(printf "cat > /tmp/n.md <<'EOF'\nprose\nEOF\ngit push origin master")" 'git push <role>'
+expect_deny "heredoc-exempt/real-push-before" "$(printf "git push origin master\ncat > /tmp/n.md <<'EOF'\nprose\nEOF")" 'git push <role>'
+expect_deny "heredoc-exempt/real-push-in-second-heredoc-body-of-a-shell" "$(printf "cat > /tmp/n.md <<'A'\n%s\nA\nsh <<'B'\n%s\nB" "$PUSH_BODY" "$PUSH_BODY")" "$NOTE_JUDGED"
+expect_deny "heredoc-exempt/s3-real-push-after-close" "$(printf "%sgit commit -m \"\$(cat <<'EOF'\nprose\nEOF\n)\"\ngit push origin master" "$HD_ID")" 'git push <role>'
+expect_allow "heredoc-exempt/role-push-after" "$(printf "cat > /tmp/n.md <<'EOF'\n%s\nEOF\ngit push coder HEAD:task/1-x" "$PUSH_BODY")"
+# The exempt body leaves the `cd` and environment scans of the push guard alone: they read judged text only.
+expect_allow "heredoc-exempt/cd-in-body-does-not-block-a-role-push" "$(printf "cat > /tmp/n.md <<'EOF'\ncd /x\nEOF\ngit push coder HEAD:task/1-x")"
 expect_deny_without "heredoc-note-absent/plain-push" "git push origin HEAD:task/1-x" 'here-doc body'
 expect_deny_without "heredoc-note-absent/sh-c-push" 'sh -c "git push origin HEAD:task/1-x"' 'here-doc body'
+
+# ---------------------------------------------------------------------------
+# TOOL-CRED-7 / TOOL-HOOKS-7 (Task #1240): the shared Bash tokenizer reads a comment and an ANSI-C string as the shell does, so
+# a push on a later line is still judged. A `<<` inside a `#` comment opens no here-doc (its phantom body used to end at the next
+# `EOF` and leave the closing quote of a following substitution to swallow the push line), and a backslash-escaped quote in
+# `$'...'` does not end the string. The commands are read from quoted here-docs so the quoting under test stays literal.
+# ---------------------------------------------------------------------------
+MSG_AFTER_COMMENT_HEREDOC=$(cat <<'CASE'
+echo x # <<EOF
+git commit -m "$(cat <<'EOF'
+body
+EOF
+)"
+CASE
+)
+expect_deny "comment-heredoc/origin-push-after-commit-message-denied" "$MSG_AFTER_COMMENT_HEREDOC
+git push origin master" 'git push <role>'
+expect_deny "comment-heredoc/bare-push-after-commit-message-denied" "$MSG_AFTER_COMMENT_HEREDOC
+git push" 'git push <role>'
+expect_allow "comment-heredoc/role-push-after-commit-message-allowed" "$MSG_AFTER_COMMENT_HEREDOC
+git push coder HEAD:task/1-x"
+CMD=$(cat <<'CASE'
+echo $(true # <<EOF
+)
+echo "$(cat <<'EOF'
+x
+EOF
+)"
+git push origin master
+CASE
+)
+expect_deny "comment-heredoc/comment-in-substitution-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat $'\''
+git push origin master
+CASE
+)
+expect_deny "ansi-c/escaped-quote-then-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat $'\'' <<EOF
+x
+EOF
+git push origin master
+CASE
+)
+expect_deny "ansi-c/escaped-quote-with-heredoc-then-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat $'\''
+git push coder HEAD:task/1-x
+CASE
+)
+expect_allow "ansi-c/escaped-quote-then-role-push-allowed" "$CMD"
+# Same class, found by comparing the tokenizer with a real bash: an apostrophe in a comment after each separator, and a
+# here-doc delimiter spelled with ANSI-C quoting, a backslash or a mixed quote (the shell strips them; read literally the
+# delimiter never closes and the body swallows the push line).
+CMD=$(cat <<'CASE'
+echo x # it's
+git push origin master
+CASE
+)
+expect_deny "comment-apostrophe/after-word-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+echo x;# it's
+git push origin master
+CASE
+)
+expect_deny "comment-apostrophe/after-semicolon-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+(# it's
+git push origin master)
+CASE
+)
+expect_deny "comment-apostrophe/after-subshell-open-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat <<$'EOF'
+x
+EOF
+git push origin master
+CASE
+)
+expect_deny "heredoc-delimiter/ansi-c-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat <<\EOF
+x
+EOF
+git push origin master
+CASE
+)
+expect_deny "heredoc-delimiter/backslash-origin-push-denied" "$CMD" 'git push <role>'
+CMD=$(cat <<'CASE'
+cat <<E"O"F
+x
+EOF
+git push origin master
+CASE
+)
+expect_deny "heredoc-delimiter/mixed-quote-origin-push-denied" "$CMD" 'git push <role>'
+
+# Rework round 1 (#1240). A `#` is a comment only where the shell starts a word, decided from the SOURCE text: a quoted,
+# escaped or ANSI-C paren is a word character, so the `#` after it is part of the word and the push on the same line runs.
+# `((` is arithmetic, where `#` is not a comment either.
+HASH_PUSH_TAIL='; git push origin master'
+expect_deny "hash-word/double-quoted-paren-then-hash-denied" "echo \")\"#x$HASH_PUSH_TAIL" 'git push <role>'
+expect_deny "hash-word/single-quoted-paren-then-hash-denied" "echo '('#x$HASH_PUSH_TAIL" 'git push <role>'
+expect_deny "hash-word/escaped-paren-then-hash-denied" "echo \\(#x$HASH_PUSH_TAIL" 'git push <role>'
+expect_deny "hash-word/ansi-c-paren-then-hash-denied" "echo \$'('#x$HASH_PUSH_TAIL" 'git push <role>'
+expect_deny "hash-word/arithmetic-command-hash-denied" "(( # ))$HASH_PUSH_TAIL" 'git push <role>'
+expect_deny "hash-word/arithmetic-command-expression-hash-denied" "(( 1 # 2 ))$HASH_PUSH_TAIL" 'git push <role>'
+# A NUL ends an ANSI-C string in bash, so the command word below is `git`.
+expect_deny "ansi-c/nul-hex-ends-the-word-denied" "\$'git\\x00' push origin master" 'git push <role>'
+expect_deny "ansi-c/nul-octal-ends-the-word-denied" "\$'git\\0junk' push origin master" 'git push <role>'
+expect_deny "ansi-c/nul-unicode-ends-the-word-denied" "\$'git\\u0000junk' push origin master" 'git push <role>'
+expect_deny "ansi-c/nul-control-ends-the-word-denied" "\$'git\\c@junk' push origin master" 'git push <role>'
+expect_deny "ansi-c/octal-400-is-nul-denied" "\$'git\\400junk' push origin master" 'git push <role>'
+
+# ---------------------------------------------------------------------------
+# Rework round 2 (#1240, TOOL-HOOKS-7): the guard judges a command under two tokenizer readings, the master reading and the
+# new one, and denies when either denies, so the comment and ANSI-C fixes can only add denials. Every shape below was a hole
+# of the new reading alone (a `#` after `((` that follows a reserved word or a group opener, a balanced inner pair, an
+# extglob group); the master reading denies them.
+# ---------------------------------------------------------------------------
+expect_deny "readings/arithmetic-for-header-denied" 'for ((;;#)); do git push origin master; break; done' 'git push <role>'
+expect_deny "readings/arithmetic-in-group-denied" '{ (( # )); git push origin master; }' 'git push <role>'
+expect_deny "readings/arithmetic-in-if-denied" 'if ((1 # 2)); then :; else git push origin master; fi' 'git push <role>'
+expect_deny "readings/arithmetic-after-bang-denied" 'x=1; ! (( # )); git push origin master' 'git push <role>'
+expect_deny "readings/arithmetic-after-time-denied" 'time (( # )); git push origin master' 'git push <role>'
+expect_deny "readings/arithmetic-inner-pair-denied" '(( ((1)) # 2 )); git push origin master' 'git push <role>'
+expect_deny "readings/arithmetic-for-semicolon-hash-denied" 'for ((i=0;#;i++)); do :; done; git push origin master' 'git push <role>'
+expect_deny "readings/extglob-alternative-comment-denied" '[[ a == @(a|#b) ]] && git push origin master' 'git push <role>'
+expect_deny "readings/extglob-plus-group-denied" '[[ a == +(a|#) ]] && git push origin master' 'git push <role>'
+CMD=$(cat <<'CASE'
+shopt -s extglob
+echo @(a|#b); git push origin master
+CASE
+)
+expect_deny "readings/extglob-after-shopt-denied" "$CMD" 'git push <role>'
+# A command only the new reading denies is the intended fix: it is still denied by the pair.
+expect_deny "readings/new-reading-only-nul-ansi-c-denied" "\$'git\\x00' push origin master" 'git push <role>'
+expect_allow "readings/role-push-allowed-by-both" 'git push coder HEAD:task/1-x'
+# The property: no command of the corpus that the master reading denies is allowed by the pair.
+PROP="$(node "$SCRIPT_DIR/lib/readings-property.cjs" "$HOOK" "$REPO" push 2>&1)" || fail "readings property (push): $PROP"
+case "$PROP" in 'property: '*' 0 violations'*) : ;; *) fail "readings property (push): unexpected output: [$PROP]" ;; esac
 
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: push-credential-guard.cjs allows a plain git push to a provisioned role remote (a url with the role as user and a credential section holding exactly the empty reset then the agent helper) from the main checkout and a linked worktree for every role alike, and denies origin, a bare push, a url or path, an unknown remote, a role url without the section, a section missing its reset or holding a foreign helper, a remote with a pushurl, any -c/--config-env option (the old recipe, a pushurl, an insteadOf), a GIT_CONFIG* environment injection (prefixed, exported, wrapped, in a here-doc), a GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR environment name (same scan), an unrecognised or abbreviated long push option (git behaviour measured against a local bare repository), a global -C/--git-dir/--work-tree, a cd, a failed or timed-out git call and a nested push (chained, sh -c, env, here-doc body) alike, with a message that prints git push <role> and the denied push's own arguments, the provisioning command and who runs it only for an unprovisioned remote, the placeholder-branch route only for a push naming no refspec, the heredoc-authoring rule only inside a here-doc body, and never a -c recipe, a rev-parse step or a PAT path"
+echo "OK: push-credential-guard.cjs allows a plain git push to a provisioned role remote (a url with the role as user and a credential section holding exactly the empty reset then the agent helper) from the main checkout and a linked worktree for every role alike, and denies origin, a bare push, a url or path, an unknown remote, a role url without the section, a section missing its reset or holding a foreign helper, a remote with a pushurl, any -c/--config-env option (the old recipe, a pushurl, an insteadOf), a GIT_CONFIG* environment injection (prefixed, exported, wrapped, in a here-doc), a GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR environment name (same scan), an unrecognised or abbreviated long push option (git behaviour measured against a local bare repository), a global -C/--git-dir/--work-tree, a cd, a failed or timed-out git call and a nested push (chained, sh -c, env, here-doc body) alike, with a message that prints git push <role> and the denied push's own arguments, the provisioning command and who runs it only for an unprovisioned remote, the placeholder-branch route only for a push naming no refspec, the matches-no-exempt-heredoc-shape note only inside a judged here-doc body, a here-doc body whose opener line has one of the three exact shapes (cat/tee to a file, git commit -F -, git commit -m with a cat heredoc substitution is not judged (a quoted push in it is allowed) while every other body, an unquoted delimiter and any grouping or compound syntax around it keep it judged, and never a -c recipe, a rev-parse step or a PAT path"

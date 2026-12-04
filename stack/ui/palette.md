@@ -76,6 +76,7 @@ One passport per element, `design/<folder-name>.json` in the folder of its entit
 * `styles`: a non-empty array of pointers to the files that carry the element's styles, in its own `design/` subfolder (UI-STP-10). The stylesheet of a base element paints; that of a block has layout properties and token values only (UI-STR-4, UI-DSG-40).
 * A pointer is a repo-root-relative path with `/` separators that stays inside the repository and names an existing file.
 * `extends` (optional): a string `DS-<BASE>@<version>`, one base element and the base version the element was written against, spelled as a plain integer (the spelling rule of a declaration, section 4). Any other spelling is a MALFORMED spec. It names an element of the same level only: base to base, block to block (UI-STR-15, UI-STP-9).
+* `base` (optional, a base element or a block): a state name, the **base state** that an instance of several states is composed against (`stack/ui-web`, `style.md#embedded`). It names one of the resolved states of the element, an inherited one included. Without it the base state is `default` when the element has that state, and the element has none otherwise. With `extends` it is inherited down the chain like the other fields and an own `base` replaces it. A value that is no state name, or names a state the resolved element does not declare, is a MALFORMED spec (UI-PAL-13, UI-PAL-15); a screen and a layout ignore the key.
 * The other keys of the level are required. Any key a level does not define is ignored by the check, so another reader of the palette can add one (UI-STP-8).
 
 <!-- id: extends -->
@@ -86,6 +87,7 @@ An element with `extends` takes the contract of its base, then adds its own entr
 * `sizes`, `variants`: the union of the inherited and the own names, inherited first.
 * `states`, `events`, `textSlots`: matched by `name`. An own entry with the name of an inherited one replaces it in place; new ones follow the inherited ones.
 * `styles`: the base's resolved styles first, then the own ones (cascade order), a repeated pointer dropped.
+* `base`: an own `base` replaces the inherited one, else the one of the base element is inherited, down the chain; the name is judged against the resolved states, so it may name an inherited state, and a name that no resolved state has makes the spec MALFORMED.
 * The linkage map, the affected-components selection and the estimate read this resolved contract. The state enumeration of the accessibility and screenshot checks covers every resolved state and takes a sample only from the element's own `states`; a base's sample is never used in its place, so an inherited state the element does not redefine is reported by the screenshot check as `MISSING-SAMPLE <ID> <state>`.
 
 <!-- id: declaration -->

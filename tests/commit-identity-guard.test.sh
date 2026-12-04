@@ -2,6 +2,7 @@
 # ---------------------------------------------------------------------------
 # Facts checked here (docs/tooling/hooks-inventory.md): TOOL-HOOKS-2 (identity pair per verb, exempt
 # forms, fail closed) and TOOL-HOOKS-3 (git alias expansion, repository-local user identity);
+# TOOL-CRED-9, TOOL-CRED-24, TOOL-CRED-25, TOOL-CRED-26 and TOOL-CRED-28 (the heredoc exemption: three shapes, strict opener line, exact bounds, context rules);
 # PROC-PARAMS-12 (an unreadable or missing identities table, including a cwd outside any repository, fails open).
 # ---------------------------------------------------------------------------
 # Oracle for tooling/hooks/commit-identity-guard.cjs (Task #376, widened by a
@@ -286,6 +287,43 @@ run_case "heredoc-unquoted-delim-body-no-identity-denied" \
   "$(printf 'sh <<EOF\ngit commit -m "chore"\nEOF')" "$PROJECT_DIR_CWD" deny
 run_case "heredoc-quoted-delim-body-no-identity-denied" \
   "$(printf "sh <<'EOF'\ngit commit -m \"chore\"\nEOF")" "$PROJECT_DIR_CWD" deny
+
+# --- #1233 (TOOL-HOOKS-2, TOOL-CRED-9, TOOL-CRED-24..28): the shared shape matrix (tests/lib/heredoc-shapes.sh). A body
+# --- whose opener line has an exempt shape is not judged; every other body is, and the deny says why.
+. "$SCRIPT_DIR/lib/heredoc-shapes.sh"
+COMMIT_BODY='git commit -m "x"'
+HD_ID='GIT_AUTHOR_NAME=test-coder GIT_AUTHOR_EMAIL=test-coder@example.local GIT_COMMITTER_NAME=test-coder GIT_COMMITTER_EMAIL=test-coder@example.local '
+COMMIT_HERE_NOTE='matches no exempt heredoc shape'
+run_deny_note() {
+  # $1 = label, $2 = command: denied, and the message carries the heredoc note
+  out="$(payload_for "$2" "$PROJECT_DIR_CWD" | node "$HOOK" 2>&1)"
+  case "$out" in
+    *'"permissionDecision":"deny"'*) : ;;
+    *) fail "$1: expected deny, got: [$out]"; return 0 ;;
+  esac
+  case "$out" in
+    *"$COMMIT_HERE_NOTE"*) : ;;
+    *) fail "$1: deny message lacks the heredoc note: [$out]" ;;
+  esac
+}
+hd_allow() { run_case "heredoc/$1" "$2" "$PROJECT_DIR_CWD" allow; }
+hd_judged() { run_deny_note "heredoc/$1" "$2"; }
+hd_deny() { run_case "heredoc/$1" "$2" "$PROJECT_DIR_CWD" deny; }
+hd_matrix "$COMMIT_BODY"
+# The command itself is still judged: a real commit with an unrecorded identity next to an exempt heredoc is denied,
+# in S2 and S3 too (only the body is skipped), and a real commit with a recorded identity is allowed.
+run_case "heredoc-exempt/real-commit-after-exempt-body" "$(printf "cat > f <<'EOF'\nprose\nEOF\ngit commit -F f")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/real-commit-before-exempt-body" "$(printf "git commit -F f && cat > g <<'EOF'\nprose\nEOF")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/s2-commit-without-identity" "$(printf "git commit -F - <<'EOF'\nprose\nEOF")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/s2-commit-with-foreign-identity" \
+  "$(printf "GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.com git commit -F - <<'EOF'\nprose\nEOF")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/s3-commit-without-identity" "$(printf "git commit -m \"\$(cat <<'EOF'\nprose\nEOF\n)\"")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/s3-commit-with-one-identity-var-missing" \
+  "$(printf "GIT_AUTHOR_NAME=test-coder GIT_AUTHOR_EMAIL=test-coder@example.local GIT_COMMITTER_NAME=test-coder git commit -m \"\$(cat <<'EOF'\nprose\nEOF\n)\"")" "$PROJECT_DIR_CWD" deny
+run_case "heredoc-exempt/real-commit-valid-identity-with-exempt-body" \
+  "$(printf "cat > f <<'EOF'\n%s\nEOF\n%sgit commit -F f" "$COMMIT_BODY" "$HD_ID")" "$PROJECT_DIR_CWD" allow
+run_case "heredoc-exempt/real-commit-after-s3-close" \
+  "$(printf "%sgit commit -m \"\$(cat <<'EOF'\nprose\nEOF\n)\"\ngit commit -m y" "$HD_ID")" "$PROJECT_DIR_CWD" deny
 
 # --- still allowed: a fix that only adds denials is half-tested ------------
 run_case "heredoc-unquoted-delim-body-valid-identity-allowed" \
@@ -625,8 +663,47 @@ mkdir -p "$NO_REPO_SUB"
 run_case "repo-root-table/outside-any-repo/fails-open" \
   "$WRONG_CODER_INLINE git commit -F msg.txt" "$(to_native_path "$NO_REPO_SUB")" allow
 
+# ---------------------------------------------------------------------------
+# TOOL-HOOKS-7 (Task #1240): the shared tokenizer reads a `#` comment and an ANSI-C string as the shell does, so a real
+# `git commit` on a later line is still judged: a `<<` in a comment opens no here-doc, `\'` in `$'...'` does not end the string.
+# ---------------------------------------------------------------------------
+CMD=$(cat <<'CASE'
+echo x # <<EOF
+echo "$(cat <<'EOF'
+body
+EOF
+)"
+git commit -m "chore"
+CASE
+)
+run_case "comment-heredoc/commit-after-substitution-no-identity-denied" "$CMD" "$PROJECT_DIR_CWD" deny
+CMD=$(cat <<'CASE'
+cat $'\''
+git commit -m "chore"
+CASE
+)
+run_case "ansi-c/escaped-quote-then-commit-no-identity-denied" "$CMD" "$PROJECT_DIR_CWD" deny
+CMD=$(cat <<'CASE'
+echo x # <<EOF
+echo "$(cat <<'EOF'
+body
+EOF
+)"
+GIT_AUTHOR_NAME="test-coder" GIT_AUTHOR_EMAIL="test-coder@example.local" GIT_COMMITTER_NAME="test-coder" GIT_COMMITTER_EMAIL="test-coder@example.local" git commit -F msg.txt
+CASE
+)
+run_case "comment-heredoc/commit-after-substitution-valid-identity-allowed" "$CMD" "$PROJECT_DIR_CWD" allow
+
+# Rework round 2 (#1240, TOOL-HOOKS-7): the guard judges a command under the master and the new tokenizer reading and denies
+# when either does, so a `#` the new reading takes for a comment (after `((` in a group or a for header, in an extglob
+# group) cannot hide a commit.
+run_case "readings/arithmetic-in-group-commit-denied" '{ (( # )); git commit -m "chore"; }' "$PROJECT_DIR_CWD" deny
+run_case "readings/arithmetic-for-header-commit-denied" 'for ((;;#)); do git commit -m "chore"; break; done' "$PROJECT_DIR_CWD" deny
+run_case "readings/extglob-alternative-commit-denied" '[[ a == @(a|#b) ]] && git commit -m "chore"' "$PROJECT_DIR_CWD" deny
+run_case "readings/quoted-paren-hash-commit-denied" 'echo ")"#x; git commit -m "chore"' "$PROJECT_DIR_CWD" deny
+
 if [ "$FAILED" -ne 0 ]; then
   echo "FAILED: see above" >&2
   exit 1
 fi
-echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected; as of #673, the same identity requirement covers merge/pull/cherry-pick/revert/rebase/am (incl. --continue), with provably commit-free forms (--abort/--quit/--ff-only/--no-commit/--squash) exempt and overridden exemptions failing closed; as of #677, git aliases (repo-local, global, inline -c, chained, shell-alias) expanding to a commit-creating verb and git commit-tree need the same identity, harmless aliases stay allowed, and an unreadable alias config fails open"
+echo "OK: commit-identity-guard.cjs allows a git commit whose GIT_AUTHOR_*/GIT_COMMITTER_* match a §7 row (direct prefix, export+&&, sh -c-wrapped, --amend, the Architect's own inline row, here-doc-body-fed as of #397), fails open when project_params.md/§7 is absent, denies a missing, wrong-domain, cross-role-mismatched, partially-set, decoy-section, or here-doc-body-hidden identity, and (WIDENED leg) denies a git commit whose checkout carries a repository-local user.name/user.email even with an otherwise-valid inline identity, independently of project_params.md/§7, while a non-repository checkout still fails open; and, as of #386, fails CLOSED (never open) once its shared MAX_RECURSION_DEPTH bound is reached with content still left uninspected; as of #673, the same identity requirement covers merge/pull/cherry-pick/revert/rebase/am (incl. --continue), with provably commit-free forms (--abort/--quit/--ff-only/--no-commit/--squash) exempt and overridden exemptions failing closed; as of #677, git aliases (repo-local, global, inline -c, chained, shell-alias) expanding to a commit-creating verb and git commit-tree need the same identity, harmless aliases stay allowed, and an unreadable alias config fails open; as of #1233, a here-doc body whose opener line has one of the three exact shapes (cat/tee to a file, git commit -F -, git commit -m with a cat heredoc substitution is not judged (the git commit itself still is) while every other body keeps it judged with a note saying why"

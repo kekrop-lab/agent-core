@@ -290,6 +290,15 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   const e = paletteExtends(spec);
   if (e.reason) return { reason: e.reason };
+  // UI-PAL-13: the optional `base` is a state name; that it names a declared state is judged below, or after the
+  // resolution of `extends` (UI-PAL-15), because the name may be an inherited state.
+  let base = null;
+  if ('base' in spec) {
+    if (typeof spec.base !== 'string' || !NAME_RE.test(spec.base)) {
+      return { reason: `"base" must be a state name matching [a-z0-9]+(-[a-z0-9]+)*, got ${JSON.stringify(spec.base)}` };
+    }
+    base = spec.base;
+  }
 
   for (const key of ['sizes', 'variants']) {
     const v = spec[key];
@@ -314,6 +323,10 @@ function validatePalette(root, rootReal, spec, text, level) {
   // own list is non-empty (or itself extends one) guarantees that.
   const st = statesOf(root, rootReal, spec, e.ext === null);
   if (st.reason) return { reason: st.reason };
+  // A spec without `extends` is judged on its own states (UI-PAL-15).
+  if (base !== null && e.ext === null && !st.states.some((s) => s.name === base)) {
+    return { reason: `"base" names the state "${base}", which "states" does not declare` };
+  }
   let err = objectList(root, rootReal, spec, 'events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
   err = objectList(root, rootReal, spec, 'textSlots', ['purpose'], [], false);
@@ -328,7 +341,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext,
+      id: spec.id, version: spec.version, ext: e.ext, base,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),
@@ -463,7 +476,20 @@ function mergeByName(acc, entries, mark) {
 
 const labelOf = (e) => (e.id !== null ? e.id : e.name);
 
-// The resolved contract of an entry whose base is resolved (UI-PAL-11, UI-STP-9): the base's entries first.
+// The base state of an element (UI-PAL-14): its own `base`, else the declared one it inherits down the chain, else `default` when
+// the resolved `states` hold one, else none. `declared` is the `base` that a spec or its chain wrote, kept apart from the `default`
+// fallback so a derived element that adds a `default` state does not take it over a base that has none. {reason} when the name is
+// no resolved state (UI-PAL-15).
+function resolveBase(ownBase, inheritedDeclared, states, label) {
+  const declared = ownBase !== null && ownBase !== undefined ? ownBase : (inheritedDeclared === undefined ? null : inheritedDeclared);
+  if (ownBase !== null && ownBase !== undefined && !states.some((s) => s.name === ownBase)) {
+    return { reason: `"base" names the state "${ownBase}", which the resolved states of ${label} do not declare` };
+  }
+  return { declared, base: declared !== null ? declared : (states.some((s) => s.name === 'default') ? 'default' : null) };
+}
+
+// The resolved contract of an entry whose base is resolved (UI-PAL-11, UI-STP-9): the base's entries first. {reason} when the
+// contract of a base element or a block cannot stand (a `base` naming no resolved state, UI-PAL-15).
 function resolveContract(e, target) {
   const o = e.own;
   const res = {};
@@ -480,6 +506,10 @@ function resolveContract(e, target) {
     res.textSlots = target ? [...target.textSlots] : [];
     mergeByName(res.textSlots, o.textSlots, false);
     res.styles = union(target ? target.styles : [], o.styles);
+    const b = resolveBase(o.base, target ? target.baseDeclared : null, res.states, labelOf(e));
+    if (b.reason) return { reason: b.reason };
+    res.baseDeclared = b.declared;
+    res.base = b.base;
   }
   return res;
 }
@@ -571,10 +601,21 @@ function resolveExtends(entries, problems) {
   const resolve = (e) => {
     if (done.has(e)) return;
     if (e.target) resolve(e.target);
-    Object.assign(e, resolveContract(e, e.target));
+    done.add(e);
+    // A base that a `base` of its own made malformed (UI-PAL-15) gives no contract to resolve from.
+    if (e.target && e.target.failed) {
+      const ext = e.extendsRef;
+      fail(e, 'extends-missing', `${labelOf(e)} extends ${e.level === 'screen' ? ext.base : `${ext.base}@${ext.pin}`}, whose contract cannot be resolved`);
+      return;
+    }
+    const contract = resolveContract(e, e.target);
+    if (contract.reason) {
+      fail(e, 'malformed', contract.reason);
+      return;
+    }
+    Object.assign(e, contract);
     e.extends = e.target ? e.target.path : null;
     if (e.target && e.id !== null) e.target.derived.push(e.id);
-    done.add(e);
   };
   for (const e of usable) if (!e.failed) resolve(e);
   for (const e of entries) if (e.derived) e.derived.sort(cmp);
@@ -655,7 +696,11 @@ function discover(root) {
 // or {reason}.
 function resolveDraft(palette, level, own) {
   const element = { id: own.id, level, version: own.version, extendsRef: own.ext, own, ownStates: own.states, states: own.states, events: own.events, textSlots: own.textSlots, sizes: own.sizes, variants: own.variants, styles: own.styles };
-  if (own.ext === null) return { element };
+  if (own.ext === null) {
+    // Its `base` was judged against its own states with the rest of the spec (UI-PAL-15).
+    const b = resolveBase(own.base, null, own.states, own.id);
+    return { element: { ...element, base: b.base, baseDeclared: b.declared } };
+  }
   const base = palette.elements.get(own.ext.base);
   if (!base) return { reason: `"extends" names ${own.ext.base}, which is no usable palette element` };
   if (base.level !== level) return { reason: `"extends" names ${own.ext.base}, an entity of the level ${base.level}, but extends stays within the level ${level}` };
@@ -665,7 +710,9 @@ function resolveDraft(palette, level, own) {
   mergeByName(states, own.states, false);
   mergeByName(events, own.events, false);
   mergeByName(textSlots, own.textSlots, false);
-  return { element: { ...element, states, events, textSlots } };
+  const b = resolveBase(own.base, base.baseDeclared, states, own.id);
+  if (b.reason) return { reason: b.reason };
+  return { element: { ...element, states, events, textSlots, base: b.base, baseDeclared: b.declared } };
 }
 
 module.exports = {

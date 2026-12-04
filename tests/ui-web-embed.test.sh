@@ -25,5 +25,7 @@ command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; e
 [ -f "$SCRIPT_DIR/../stack/ui-web/tooling/ui-web-embed.cjs" ] || { echo "ERROR: ui-web-embed.cjs not found" >&2; exit 1; }
 
 node "$SCRIPT_DIR/lib/ui-web-embed-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-combine-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-combine-cases.cjs"
 exec node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"

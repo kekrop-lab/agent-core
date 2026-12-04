@@ -17,12 +17,12 @@ An ID matches `DS-[A-Z0-9]+(-[A-Z0-9]+)*`, for example `DS-FIELD-TEXT`. It is ne
 `version` is a JSON integer of 1 or more, written without a fraction or exponent. It is increased whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning.
 A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change.
 
-### UI-PAL-4 — A spec has eight required keys, `extends` is the one optional key, and every reader ignores any other key
+### UI-PAL-4 — A spec has eight required keys, `extends` and `base` are its optional keys, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-STP-2, UI-STP-5
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-STP-2, UI-STP-5
 
 The eight required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed. Besides them the passport of a base element or a block carries `level` (UI-STP-2), and that of a block `builtFrom` (UI-STP-5).
-The optional key is `extends` (UI-PAL-10). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
+The optional keys are `extends` (UI-PAL-10) and `base` (UI-PAL-13). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
 A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
@@ -79,3 +79,31 @@ The spec has no syntax to remove an inherited entry: an element adds entries and
 
 The linkage map (UI-LNK-32), the affected-components selection (UI-AFF-14), the estimate (UI-EST-2) and the enumeration of the states of an element for the accessibility and screenshot checks read the resolved contract (UI-PAL-11), never the own entries of a spec alone.
 For a derived element, that enumeration takes one sample per resolved state from the derived element's own samples, exactly as for any element, and never falls back to the samples of the base.
+
+### UI-PAL-13 — The optional `base` key of a base element or a block names one of its states as the base state that combinations of states are composed against
+- **kind:** req
+- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-6, UI-PAL-14, UI-PAL-15, UI-STP-8, UI-WEB-221
+
+`base` is a string that follows the naming rule of UI-PAL-5 and names a state of the element (UI-PAL-6): the base state, the state whose sample an instance that names several states is composed against (UI-WEB-221). A spec without `base` takes its base state as UI-PAL-14 says.
+A `base` that is not a string or not a name makes the spec malformed, and one that names no declared state is a finding (UI-PAL-15). A screen passport and a layout passport define no such key and ignore it (UI-STP-8).
+
+### UI-PAL-14 — The base state of an element resolves under `extends` like its other fields: its own `base`, else the one it inherits, else `default`
+- **kind:** req
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-13
+
+The resolved base state of an element is the `base` of its own spec when the spec has one; otherwise the resolved base state of the element it extends (UI-PAL-10), down the whole chain; when neither the spec nor the chain has a `base`, it is the state `default` if the resolved states (UI-PAL-11) declare one, and the element has no base state otherwise.
+The name is looked up among the resolved states, so an own `base` may name an inherited state, and a state that an element replaces by name stays the base state with the sample of the replacing one. A reader that needs the base state gets it with the resolved states (UI-PAL-12).
+
+### UI-PAL-15 — A `base` that names a state the resolved element does not declare is a palette finding: the spec is malformed
+- **kind:** req
+- **depends:** UI-ENT-3, UI-ENT-4, UI-LNK-9, UI-PAL-11, UI-PAL-13, UI-PAL-14
+
+When the resolved states (UI-PAL-11) hold no state with the name of the own `base` of a spec, the spec is malformed (UI-ENT-4, UI-LNK-9): the finding names the passport, the key and the missing state, and the entity gets no resolved contract (UI-ENT-3), as for any other problem of an entity.
+A spec without `extends` is judged on its own states; a spec with `extends` is judged after the resolution of UI-PAL-14, since the name may be an inherited state. A `base` inherited through the chain never names a missing state, because an element only adds states and replaces them by name (UI-PAL-11).
+
+### UI-PAL-16 — Every reader and validator of a palette spec judges `base` by UI-PAL-13 to UI-PAL-15, so one passport is malformed for all of them or for none
+- **kind:** req
+- **depends:** UI-PAL-13, UI-PAL-14, UI-PAL-15, UI-EST-35, UI-ENT-4, MCP-WI-30, MCP-WI-35
+
+The palette reader (UI-ENT-4), the validation of the draft spec of a new element (UI-EST-35) and the validation of the passports of the default branch that the server makes for the UI-elements field (MCP-WI-30) reach the same verdict on `base`: its type and spelling, its name against the declared states, and its resolution under `extends`.
+The one exception is the server, which does not resolve `extends`: it judges the name against the declared states only for a spec without `extends`, so for a spec with `extends` a `base` that names no state of the resolved element is malformed for the reader and the draft validation but not for the server (MCP-WI-35).

@@ -151,7 +151,7 @@ DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
 DEFAULT_BRANCH="${DEFAULT_BRANCH#origin/}"
 
 git checkout "$DEFAULT_BRANCH"
-git pull
+git pull --ff-only
 
 # GitLab already deleted the remote branch itself (remove_source_branch=true
 # on the bump-MR) — never `git push origin --delete`, it fails with "remote

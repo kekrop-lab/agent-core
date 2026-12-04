@@ -12,9 +12,14 @@
 //   - the missing marks are inferred from the copies that differ from a sample only at a place that can be marked (UI-WEB-198 to
 //     UI-WEB-202), then each copy that matches one state gets the marks of its instance, inner copies first (UI-WEB-197, UI-WEB-204);
 //   - the work is done on the texts in memory in rounds until a round changes nothing, so the outcome depends on the files and the
-//     palette only and a second run changes nothing; only insertions of mark attributes are ever made (UI-WEB-203).
+//     palette only and a second run changes nothing; only insertions of mark attributes are ever made (UI-WEB-203), and the reordering
+//     of the root classes of a copy of several states (UI-WEB-233);
+//   - a copy may also match a set of several states of its element: the composition of that set (ui-web-embed-compose.cjs, the one
+//     `refresh` writes) is the sample it is compared with (UI-WEB-230). The sets compared follow from the copy (UI-WEB-231, UI-WEB-232).
 
 'use strict';
+
+const composer = require('./ui-web-embed-compose.cjs');
 
 const PRE = new Set(['pre', 'textarea']);
 const WS = ' \t\n\r\f';
@@ -95,7 +100,7 @@ const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length &&
 
 function convert(env) {
   const { dryRun, palette, files, shownBy, loadFile, setText, resetSources, resolveSample, ownedOfParent, ownedOfElement } = env;
-  const { hasDs, tagIdOf, spanOf, removal, nameEnd, rootEdits, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE } = env.helpers;
+  const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE } = env.helpers;
 
   // ---------------------------------------------------------------------------
   // Copies
@@ -200,6 +205,25 @@ function convert(env) {
     if (cc === undefined) return { ok: true, P: [] };
     const unquote = (text, s) => { const v = text.slice(s.valueStart, s.valueEnd); return v[0] === '"' || v[0] === "'" ? v.slice(1, -1) : v; };
     const cv = unquote(C.text, cc);
+    if (g.setClasses !== undefined && sc !== undefined) {
+      // A set of several states (UI-WEB-233): the classes the element owns, those of the composition included, are compared as a set,
+      // the others are the parent classes, in the order written, each owned by the parent.
+      const comp = new Set(g.setClasses);
+      // The white space inside the value is not compared (UI-WEB-204): a copy that holds the composition's own spacing is what `refresh`
+      // writes, and one with other spacing is written to it.
+      const toks = cv.split(/\s+/).filter((c) => c !== '');
+      const own = toks.filter((c) => comp.has(c) || g.ownedX.has(c));
+      const P = toks.filter((c) => !comp.has(c) && !g.ownedX.has(c));
+      if (own.length !== comp.size || new Set(own).size !== own.length || own.some((c) => !comp.has(c)) || P.some((c) => !g.ownedP.has(c))) return { ok: false, off: cc.start };
+      // The value `refresh` writes: the class of the composition, then the parent classes after one space (UI-WEB-178).
+      const value = P.length === 0 ? unquote(S.text, sc) : `${unquote(S.text, sc)} ${P.join(' ')}`;
+      let edit = null;
+      if (value !== cv) {
+        const quoted = C.text[cc.valueStart] === '"' || C.text[cc.valueStart] === "'";
+        edit = quoted ? { start: cc.valueStart + 1, end: cc.valueEnd - 1, insert: value } : { start: cc.valueStart, end: cc.valueEnd, insert: `"${value}"` };
+      }
+      return { ok: true, P, edit };
+    }
     let rest;
     if (sc === undefined) rest = cv;
     else {
@@ -235,7 +259,9 @@ function convert(env) {
       const b = cc.spans[i];
       if (a === undefined || b === undefined || a.name !== b.name || expected.slice(a.start, a.end) !== cTag.slice(b.start, b.end)) {
         const name = (b || a).name;
-        return { off: ce.start + (b === undefined ? 0 : b.start), place: isRoot && name === 'class' ? 'root class' : `attribute ${name}` };
+        // The offset is that of the copy as written (`ce.spans`, in the file): `cTag` may be the tag with its class value rewritten to
+        // the composition's, so its own offsets are not the file's.
+        return { off: b === undefined ? ce.start : ce.spans[i].start, place: isRoot && name === 'class' ? 'root class' : `attribute ${name}` };
       }
     }
     return { off: ce.start, place: `element ${ce.name}` };
@@ -264,10 +290,12 @@ function convert(env) {
       }
     }
     const edits = [];
+    let classEdit = null;
     if (isRoot) {
       const r = rootParents(g, se, ce);
       if (!r.ok) return { diff: { off: r.off, place: 'root class' } };
       g.rec.P = r.P;
+      classEdit = r.edit || null;
       const re = rootEdits(S.text, se, r.P.join(' '));
       edits.push(...re.edits);
       if (re.classTail !== '') edits.push({ start: re.point, end: re.point, insert: re.classTail });
@@ -289,8 +317,11 @@ function convert(env) {
     }
     const base = se.start;
     const expected = markup.applyEdits(S.text.slice(se.start, se.tagEnd), edits.map((e) => ({ start: e.start - base, end: e.end - base, insert: e.insert })));
-    const cTag = C.text.slice(ce.start, ce.tagEnd);
+    let cTag = C.text.slice(ce.start, ce.tagEnd);
+    // The copy of a set is compared with its root classes in the order of the composition, the order that is written (UI-WEB-233).
+    if (classEdit !== null) cTag = markup.applyEdits(cTag, [{ start: classEdit.start - ce.start, end: classEdit.end - ce.start, insert: classEdit.insert }]);
     if (expected !== cTag && spaced(expected) !== spaced(cTag)) return { diff: tagDiff(expected, cTag, ce, isRoot) };
+    if (mode === 'match' && classEdit !== null) g.rec.classEdit = classEdit;
     if (mode === 'match') for (const entry of overridden) g.rec.overrides.push({ si, entry });
     if (mode === 'infer') for (const a of cands) g.places.push({ kind: 'attr', si, attr: a });
     return {};
@@ -620,7 +651,7 @@ function convert(env) {
           const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: [] };
           if (walkEl(g, 0, c.el.index, 'infer', false) === null) aligned.push({ s, places: g.places });
         }
-        // A copy aligned with two states or more feeds neither (UI-WEB-198).
+        // A copy aligned with two states or more feeds neither (UI-WEB-198); whether a set could match the copy is no part of it (UI-WEB-239).
         if (aligned.length === 1) feed.get(aligned[0].s.state).push(...aligned[0].places);
       }
       const writes = [];
@@ -658,7 +689,7 @@ function convert(env) {
       setText(rel, markup.applyEdits(loadFile(rel).text, edits));
       touched.add(rel);
     }
-    if (perFile.size > 0) { resetSources(); sourceCache.clear(); }
+    if (perFile.size > 0) { resetSources(); sourceCache.clear(); compCache.clear(); }
     return perFile.size > 0;
   }
 
@@ -695,6 +726,8 @@ function convert(env) {
       }
     }
     for (const [pos, insert] of groups) edits.push({ start: pos, end: pos, insert });
+    // The root classes of a copy of several states, in the order of the composition (UI-WEB-233): the one write that is no insertion.
+    if (rec.classEdit !== undefined) edits.push(rec.classEdit);
     // The root: the records come last in a fixed order.
     const ce0 = C.els[c.el.index];
     const root = byEl.get(0) || { mine: new Set(), slot: null };
@@ -708,8 +741,132 @@ function convert(env) {
     return edits;
   }
 
-  // Judges one copy: {status: 'convert', edits, state} | {status: 'unmatched', reason} | {status: 'ambiguous', states}.
-  function judge(f, c) {
+  // ---------------------------------------------------------------------------
+  // Sets of several states (UI-WEB-230 to UI-WEB-239)
+  // ---------------------------------------------------------------------------
+
+  // The compositions, per element, set and overrides: the same for every copy, so built once (UI-WEB-232). Cleared with the sources.
+  const compCache = new Map();
+  const NO_COVER = { entries: [], slots: [] };
+  const coverKey = (cv) => `${cv.entries.join(' ')}|${cv.slots.join(' ')}`;
+  // {kind: 'ok', side, marks, classes} | {kind: 'conflict', conflicts} | {kind: 'large'} | {kind: 'bad'} (a composition `refresh` cannot expand).
+  function composition(id, baseS, set, cover) {
+    const key = `${id}\0${set.map((s) => s.state).join(',')}\0${coverKey(cover)}`;
+    if (compCache.has(key)) return compCache.get(key);
+    const r = composer.compose(baseS.src, set.map((s) => ({ name: s.state, src: s.src })), cover);
+    let out;
+    if (r.large || (r.text !== undefined && r.text.length > MAX_SIZE)) out = { kind: 'large' };
+    else if (r.unusable !== undefined) out = { kind: 'bad' };
+    else if (r.conflicts !== undefined) out = { kind: 'conflict', conflicts: r.conflicts };
+    else {
+      let els;
+      try { els = markup.elements(r.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
+      // The composed text breaks a rule of the marks (UI-WEB-241): there is nothing to expand.
+      const marks = els.length === 0 ? { error: 'unparsable' } : readMarks(r.text, els);
+      out = marks.error !== undefined || !els[0].closed ? { kind: 'bad' } : { kind: 'ok', side: { text: r.text, els }, marks, classes: tokens(els[0].attrs.get('class')) };
+    }
+    compCache.set(key, out);
+    return out;
+  }
+  // The overrides that clear every conflict at a place that a mark of the samples names (UI-WEB-223): what the copy may override.
+  const coverAll = (baseS, set) => {
+    const entries = new Set();
+    const slots = new Set();
+    for (const s of [baseS, ...set]) {
+      for (const e of s.src.marks.texts.keys()) entries.add(e);
+      for (const n of s.src.marks.slots.keys()) slots.add(n);
+    }
+    return { entries: [...entries].sort(), slots: [...slots].sort() };
+  };
+  const coverOf = (rec) => ({ entries: [...new Set(rec.overrides.map((o) => o.entry))].sort(), slots: [...new Set(rec.fills.map((x) => x.name))].sort() });
+
+  // The sets of several states that the copy `c` is compared with (UI-WEB-231, UI-WEB-232): {base, cand, sets, large}, null where the
+  // element has no sets (no base state, an unusable base, fewer than two states with an own change). `usable` holds the states that fit.
+  function setsOf(f, c, usable) {
+    const element = palette.get(c.id);
+    if (element.base === null || element.base === undefined) return null;
+    const baseS = usable.find((s) => s.state === element.base);
+    if (baseS === undefined) return null;
+    const others = usable.filter((s) => s.state !== element.base);
+    if (others.length < 2) return null;
+    // A state with no own change is never a candidate (UI-WEB-234): counted on the samples alone, before the copy is read, so an
+    // element with fewer than two states of change costs nothing here.
+    if (others.filter((s) => { const r = composer.ownChange(baseS.src, s.src); return r.changed === true || r.large === true; }).length < 2) return null;
+    const copy = composer.readCopy(baseS.src, f.text.slice(c.el.start, c.el.end));
+    if (copy === null) return null;
+    if (copy.large) return { base: baseS, cand: [], sets: [], large: true };
+    const cand = [];
+    let large = false;
+    for (const s of others) {
+      const r = composer.showsChanges(baseS.src, s.src, copy);
+      if (r.large) large = true;
+      else if (r.shows) cand.push(s);
+    }
+    const sets = [];
+    if (cand.length >= 2) {
+      sets.push(cand);
+      if (cand.length >= 3) cand.forEach((_, i) => sets.push(cand.filter((__, j) => j !== i)));
+    }
+    return { base: baseS, cand, sets, large };
+  }
+
+  // The comparison of the copy with the composition of `set`: {kind: 'hit', g} | {kind: 'miss', d} | {kind: 'conflict', conflicts} |
+  // {kind: 'large'} | {kind: 'bad'} | {kind: 'none'} (a composition that is conflict-free only while a mark clears its conflict, and the
+  // copy has no override or fill there).
+  function matchSet(f, c, info, set, ownedP, ownedX) {
+    let comp = composition(c.id, info.base, set, NO_COVER);
+    const provisional = comp.kind === 'conflict';
+    if (provisional) comp = composition(c.id, info.base, set, coverAll(info.base, set));
+    if (comp.kind !== 'ok') return comp;
+    const run = (cm) => {
+      const g = { S: cm.side, C: f, marks: cm.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: null, setClasses: cm.classes };
+      return { g, d: walkEl(g, 0, c.el.index, 'match', false) };
+    };
+    let r = run(comp);
+    if (r.d !== null) return { kind: 'miss', d: r.d };
+    if (provisional) {
+      // The instance as it would be written overrides and fills exactly what the copy does: its composition has to stand without a
+      // conflict, or `refresh` would leave it untouched (UI-WEB-222, UI-WEB-237).
+      const cover = coverOf(r.g.rec);
+      const again = composition(c.id, info.base, set, cover);
+      if (again.kind !== 'ok') return { kind: 'none' };
+      if (again.side.text !== comp.side.text) {
+        const r2 = run(again);
+        if (r2.d !== null || coverKey(coverOf(r2.g.rec)) !== coverKey(cover)) return { kind: 'none' };
+        r = r2;
+      }
+    }
+    return { kind: 'hit', g: r.g };
+  }
+
+  // The sets of the copy and what the comparison gives: {hits: [{names, g}], misses: [{key, d}], conflict: text | null, large}.
+  function compareSets(f, c, usable, ownedP, ownedX) {
+    const out = { hits: [], misses: [], conflict: null, large: false };
+    const info = setsOf(f, c, usable);
+    if (info === null) return out;
+    out.large = info.large;
+    info.sets.forEach((set, i) => {
+      const r = matchSet(f, c, info, set, ownedP, ownedX);
+      if (r.kind === 'hit') out.hits.push({ names: set.map((s) => s.state), g: r.g });
+      else if (r.kind === 'miss') out.misses.push({ key: set.map((s) => s.state).join(','), d: r.d });
+      else if (r.kind === 'large') out.large = true;
+      else if (r.kind === 'conflict' && i === 0) {
+        // The set of all candidates is the one a conflict is reported for, when the copy has the root classes of its composition (UI-WEB-236).
+        const k = composer.composedClasses(info.base.src, set.map((s) => s.src));
+        const comp = new Set(k.classes || []);
+        const ce = f.els[c.el.index];
+        const own = ce.attrs.has('class') ? tokens(ce.attrs.get('class')).filter((x) => comp.has(x) || ownedX.has(x)) : [];
+        if (k.classes !== undefined && own.length === comp.size && new Set(own).size === own.length && own.every((x) => comp.has(x))) {
+          const first = r.conflicts.slice().sort((a, b) => cmp(a.place, b.place))[0];
+          out.conflict = `states conflict at ${first.place}: ${first.s1},${first.s2}`;
+        }
+      }
+    });
+    return out;
+  }
+
+  // Judges one copy: {status: 'convert', edits, state, shown} | {status: 'unmatched', reason} | {status: 'ambiguous', detail}.
+  function judge(f, c, useSets) {
     const unmatched = (reason) => ({ status: 'unmatched', reason });
     const element = palette.get(c.id);
     if (element === undefined) return unmatched('unknown element');
@@ -727,29 +884,46 @@ function convert(env) {
     if (usable.length === 0) return unmatched('too deep');
     const ownedP = ownedOf(parentOf(f, c.el));
     const ownedX = ownedOfElement(c.id);
+    // The single states first, exactly as without combinations (UI-WEB-196): one match converts, several are the single-state
+    // ambiguity, and either stands whatever sets of several states the copy also equals. Only a copy no single state matches is
+    // compared with the sets (UI-WEB-232), once the inference of the marks has settled (`useSets`).
     const hits = [];
     const misses = [];
+    const show = (h) => h.names.join(',');
     for (const s of usable) {
       const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: null };
       const d = walkEl(g, 0, c.el.index, 'match', false);
-      if (d === null) hits.push({ s, g }); else misses.push({ s, d });
+      if (d === null) hits.push({ names: [s.state], g }); else misses.push({ key: s.state, d });
+    }
+    let sets = { hits: [], misses: [], conflict: null, large: false };
+    if (hits.length === 0 && useSets) {
+      sets = compareSets(f, c, usable, ownedP, ownedX);
+      hits.push(...sets.hits);
+      misses.push(...sets.misses);
     }
     if (hits.length === 1) {
-      const { s, g } = hits[0];
-      const edits = copyEdits(g, g.rec, c, s.state);
-      const size = sizedOut(c) + edits.reduce((n, e) => n + e.insert.length, 0);
+      const { names, g } = hits[0];
+      const edits = copyEdits(g, g.rec, c, names.join(' '));
+      const size = sizedOut(c) + edits.reduce((n, e) => n + e.insert.length - (e.end - e.start), 0);
       if (size > MAX_SIZE) return unmatched('too large');
-      return { status: 'convert', edits, state: s.state };
+      return { status: 'convert', edits, state: names.join(' '), shown: names.join(',') };
     }
-    if (hits.length > 1) return { status: 'ambiguous', states: hits.map((h) => h.s.state).sort(cmp) };
+    if (hits.length > 1) {
+      const shown = hits.map(show).sort(cmp);
+      // Single states: the line of UI-WEB-206; sets of several states: the line that names the sets (UI-WEB-235).
+      return { status: 'ambiguous', detail: hits.every((h) => h.names.length === 1) ? `states ${shown.join(',')}` : `combinations ${shown.join(' ')}` };
+    }
     if (ambiguousIds.has(c.id)) return unmatched(`marks of ${c.id} ambiguous`);
-    // The nearest state: the first difference that comes last in the copy, ties to the first state by byte order (UI-WEB-196).
-    misses.sort((a, b) => b.d.off - a.d.off || cmp(a.s.state, b.s.state));
+    if (sets.large) return unmatched('too large');
+    if (sets.conflict !== null) return unmatched(sets.conflict);
+    // The nearest state: the first difference that comes last in the copy, ties to the first state by byte order (UI-WEB-196). A set of
+    // several states is a state here, its name the names joined by a comma (UI-WEB-239).
+    misses.sort((a, b) => b.d.off - a.d.off || cmp(a.key, b.key));
     const near = misses[0];
-    return unmatched(`no state matches; ${near.s.state} first differs at line ${lineAt(f, near.d.off)}: ${near.d.place}`);
+    return unmatched(`no state matches; ${near.key} first differs at line ${lineAt(f, near.d.off)}: ${near.d.place}`);
   }
 
-  function convertPass() {
+  function convertPass(useSets) {
     let changed = false;
     for (const rel of procFiles) {
       let f = loadFile(rel);
@@ -762,14 +936,14 @@ function convert(env) {
           // The element index is stable (only attributes are inserted), the line alone is not unique when copies share it.
           const key = `${rel}#${c.el.index}`;
           const at = `${rel}:${lineAt(f, c.el.start)} ${c.id}`;
-          const r = judge(f, c);
+          const r = judge(f, c, useSets);
           if (r.status === 'convert') {
             edits.push(...r.edits);
             pending.delete(key);
-            copyLines.push(`CONVERT-COPY ${rel}:${lineAt(f, c.el.start)} ${c.id} ${r.state}`);
+            copyLines.push(`CONVERT-COPY ${rel}:${lineAt(f, c.el.start)} ${c.id} ${r.shown}`);
             converted++;
           } else if (r.status === 'ambiguous') {
-            pending.set(key, `CONVERT-AMBIGUOUS ${at} states ${r.states.join(',')}`);
+            pending.set(key, `CONVERT-AMBIGUOUS ${at} ${r.detail}`);
             pendingKind.set(key, 'A');
           } else {
             pending.set(key, `CONVERT-UNMATCHED ${at} ${r.reason}`);
@@ -783,14 +957,18 @@ function convert(env) {
         }
       }
     }
-    if (changed) { resetSources(); sourceCache.clear(); }
+    if (changed) { resetSources(); sourceCache.clear(); compCache.clear(); }
     return changed;
   }
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const marked = inferPass();
-    const done = convertPass();
-    if (!marked && !done) break;
+    const done = convertPass(false);
+    if (marked || done) continue;
+    // The single states and the inference have settled: the copies they leave are compared with the sets (UI-WEB-232). A copy so
+    // converted may change a sample that an enclosing copy of an earlier file is compared with (the sample file comes later), so that
+    // copy matches only in a later round: the rounds go on until nothing changes.
+    if (!convertPass(true)) break;
   }
 
   const lines = [...markLines, ...copyLines, ...pending.values(), ...inferAmbiguity, ...unparsable].sort(cmp);

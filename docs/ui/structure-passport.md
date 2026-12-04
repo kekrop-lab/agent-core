@@ -18,18 +18,18 @@ The format is stack-neutral, as UI-PAL-1 states: a passport names no framework, 
 A base passport and a block passport carry `id`, which follows UI-PAL-2 (`DS-[A-Z0-9]+(-[A-Z0-9]+)*`) and is unique across the base elements and the blocks together. The ID is not the name of the passport file (UI-STP-1).
 A screen passport and a layout passport carry no `id`: a screen or a layout is identified by the name of its folder, which is unique among the entities of its level.
 
-### UI-STP-4 — A base passport has the eight keys of a palette spec and `level`, and `extends` as its one optional key
+### UI-STP-4 — A base passport has the eight keys of a palette spec and `level`, and `extends` and `base` as its optional keys
 - **kind:** info
-- **depends:** UI-STP-2, UI-STP-3, UI-PAL-4, UI-STP-9, UI-STP-10, UI-STR-2
+- **depends:** UI-STP-2, UI-STP-3, UI-PAL-4, UI-PAL-13, UI-STP-9, UI-STP-10, UI-STR-2
 
-The required keys are `level`, `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles`: the eight keys of UI-PAL-4 and `level`. The optional key is `extends` (UI-STP-9).
+The required keys are `level`, `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles`: the eight keys of UI-PAL-4 and `level`. The optional keys are `extends` (UI-STP-9) and `base` (UI-PAL-13).
 `styles` names the stylesheet of the entity (UI-STP-10), which paints (UI-STR-2). A base passport has no `builtFrom`, since a base element contains no palette element.
 
 ### UI-STP-5 — A block passport has the keys of a base passport and `builtFrom`, and its `styles` is required
 - **kind:** info
-- **depends:** UI-STP-4, UI-STR-4, UI-STR-18, UI-STP-9, UI-STP-12, UI-DSG-40
+- **depends:** UI-STP-4, UI-STR-4, UI-STR-18, UI-STP-9, UI-STP-12, UI-PAL-13, UI-DSG-40
 
-A block passport has the keys of UI-STP-4 and `builtFrom`: an array, possibly empty, of unique IDs of base elements and blocks (`DS-…`), written without a version, never the block's own ID. `extends` stays optional (UI-STP-9), and `styles` stays required: it names the layout-only stylesheet of the block (UI-DSG-40). The one other optional key is `singleUserBase` (UI-STP-12).
+A block passport has the keys of UI-STP-4 and `builtFrom`: an array, possibly empty, of unique IDs of base elements and blocks (`DS-…`), written without a version, never the block's own ID. `extends` (UI-STP-9) and `base` (UI-PAL-13) stay optional, and `styles` stays required: it names the layout-only stylesheet of the block (UI-DSG-40). The one other optional key is `singleUserBase` (UI-STP-12).
 `builtFrom` matches the template of the block: a base element or a block that the template uses and that `builtFrom` lacks, or the other way round, is a mismatch the structure checks report. So `builtFrom` is empty exactly when the template uses no base element and no block (a layout block, UI-STR-18); an empty `builtFrom` on a block whose template uses one is the same mismatch.
 
 ### UI-STP-6 — A screen passport has `level`, `route`, `layout`, `builtFrom` and `states`

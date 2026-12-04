@@ -135,6 +135,10 @@ function toElement(entry) {
     ownStates: resolved ? entry.ownStates : own.states.map((s) => ({ name: s.name, sample: s.sample })),
     derived: resolved ? entry.derived : [],
     builtFrom: own.builtFrom,
+    // The base state that combinations of states are composed against (UI-PAL-14): the resolved one, `baseDeclared` being what
+    // the spec or its chain wrote. Not a key of the map (UI-LNK-32): the one reader that needs it is the embed command.
+    base: resolved ? entry.base : (own.base !== null ? own.base : (own.states.some((s) => s.name === 'default') ? 'default' : null)),
+    baseDeclared: resolved ? entry.baseDeclared : own.base,
   };
 }
 

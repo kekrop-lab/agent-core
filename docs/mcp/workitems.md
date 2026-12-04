@@ -217,11 +217,12 @@ A Task whose UI-elements field is a non-empty list is refused the close while an
 
 A project whose default branch does not select `stack/ui` (MCP-WI-31) closes every Task and Issue exactly as before, whether or not a Task carries the field, and reads no palette or component file for it; the stored block is not examined at close. With `stack/ui` selected, a Task whose description carries a `kekrop-ui-elements/1` block that the parser of MCP-WI-29 refuses is refused the close, whatever its kind and before the checks of MCP-WI-32 and MCP-WI-33, so a bad block never reads as "names nothing". The refusal reads: `Task #<iid> cannot be closed: stack/ui is selected and the Task's UI-elements field is unreadable (<the parse refusal>); set it with work_item_update (uiElements: the palette element IDs the Task brings up to date, or [])`. The same block on another OPEN Task is no refusal there: when MCP-WI-32 looks for the Tasks that name a debt element, an unreadable block names nothing.
 
-### MCP-WI-35 — The server's reading of the debt lines equals the linkage check's except at three points
+### MCP-WI-35 — The server's reading of the debt lines equals the linkage check's except at four points
 - **kind:** req
-- **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27
+- **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27, UI-PAL-16
 
-The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at three points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
+The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at four points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
+It does not resolve `extends`: it rejects a `base` that is no state name, and judges the name against the declared states only for a spec without `extends` (UI-PAL-16). A spec with `extends` whose valid-looking `base` names no state of the resolved element is malformed for the check, while the server reads the element and its `DEBT` line.
 
 ### MCP-WI-41 — A default branch that holds a directory of the old UI layout fails closed, naming the directory and the migration section
 - **kind:** req

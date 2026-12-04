@@ -1,8 +1,8 @@
-### UI-WEB-173 — An embedded copy of element X in state S is an instance of the sample of X for S, recorded by attributes in plain HTML
+### UI-WEB-173 — An embedded copy of element X in the state S, or in a combination of states, is an instance of the sample of X for S, recorded by attributes in plain HTML
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-9, UI-WEB-27, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-177, UI-WEB-179
+- **depends:** UI-PAL-6, UI-PAL-9, UI-WEB-27, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-221
 
-A copy of element X in the sample of another entity is an instance of X for the state S that its `data-ds-state` names (UI-WEB-152): the sample of X for S (UI-PAL-6, UI-PAL-9), from its first element tagged with X on (UI-WEB-27), with what the instance says applied. The sample file holds the expanded markup as plain static HTML, so it opens from `file://` and is rendered as every sample is.
+A copy of element X in the sample of another entity is an instance of X for the state S that its `data-ds-state` names (UI-WEB-152): the sample of X for S (UI-PAL-6, UI-PAL-9), from its first element tagged with X on (UI-WEB-27), with what the instance says applied. When `data-ds-state` names several states, the sample is their composition (UI-WEB-221). The sample file holds the expanded markup as plain static HTML, so it opens from `file://` and is rendered as every sample is.
 An instance says four things and nothing more: the element and the state; text overrides (UI-WEB-174); the content of named slots (UI-WEB-175); extra classes on its root from the parent (UI-WEB-179). The attributes that record them are those of UI-WEB-176.
 
 ### UI-WEB-174 — The sample of X marks the texts an instance may override with `data-ds-text`, and an entry names a text content or one text-valued attribute
@@ -28,24 +28,24 @@ On an element of the instance whose nearest `data-ds` ancestor-or-self is the in
 
 ### UI-WEB-177 — The expansion of an instance is the markup of the root element of the sample of X, resolved, with the overrides, fills and parent classes applied
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-180
+- **depends:** UI-WEB-27, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-180, UI-WEB-221
 
-The expansion is the markup of the first element tagged with X in the sample of X for S, from its start tag to its end tag, byte for byte, with these changes: each instance inside it replaced by its own expansion (UI-WEB-180); each overridden value written at the place its entry marks; each filled slot's content replaced by the fill, whose instances are expanded in turn; every mark of X that is neither overridden nor filled removed with the whitespace before it; the start tag of the root as UI-WEB-178 says.
+The expansion is the markup of the first element tagged with X in the sample of X for S (the composition of UI-WEB-221 for several states), from its start tag to its end tag, byte for byte, with these changes: each instance inside it replaced by its own expansion (UI-WEB-180); each overridden value written at the place its entry marks; each filled slot's content replaced by the fill, whose instances are expanded in turn; every mark of X that is neither overridden nor filled removed with the whitespace before it; the start tag of the root as UI-WEB-178 says.
 Indentation and line breaks stay as the sample of X has them. A value is written verbatim, so the expansion is a pure function of the samples and the instance.
 
 ### UI-WEB-178 — The start tag of an expansion keeps the attributes of the sample's root in order, and its class list, state and records are written in a fixed order
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179
+- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-219, UI-WEB-221
 
-The start tag keeps the attributes of the root of the sample of X, in order and as written, with `data-ds-state`, `data-ds-class`, `data-ds-text` and `data-ds-slot` of the sample dropped. The `class` value is the one written there, then a space and each parent class, separated by one space; with parent classes and no `class`, the attribute is added after the last one.
-Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot.
+The start tag keeps the attributes of the root of the sample of X, in order and as written (those of the composition for several states, UI-WEB-221), with `data-ds-state`, `data-ds-class`, `data-ds-text` and `data-ds-slot` of the sample dropped. The `class` value is the one written there, then a space and each parent class, separated by one space; with parent classes and no `class`, the attribute is added after the last one.
+Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, or the names of the states in the order of UI-WEB-219, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot.
 
 ### UI-WEB-179 — A parent class on the instance root is allowed only when the parent owns it and X does not, and a class on the root that nothing accounts for is a finding
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-186, UI-WEB-187
+- **depends:** UI-WEB-176, UI-WEB-186, UI-WEB-187, UI-WEB-225
 
 The parent of an instance is the entity of its nearest `data-ds` ancestor in the sample as written: for an instance outside any fill, the entity whose state the sample shows, be it an element, a screen or a layout; for one inside a slot fill, the element of the enclosing instance. Each class in `data-ds-class` has to be owned by the parent and not by X, as UI-WEB-186 defines ownership; a class owned by X, by a third element or by nobody is a finding (UI-WEB-187).
-The classes on the other nodes of the parent are the evidence of ownership, never the entry of `data-ds-class` itself. A class on the root of an instance that the sample of X lacks and the list does not hold is a finding too (UI-WEB-187) and is never dropped by the rewrite.
+The classes on the other nodes of the parent are the evidence of ownership, never the entry of `data-ds-class` itself. A class on the root of an instance that the sample of X lacks and the list does not hold is a finding too (UI-WEB-187) and is never dropped by the rewrite. For an instance of several states UI-WEB-225 says what X owns and which root the rule reads.
 
 ### UI-WEB-180 — Instances nest through slot fills and through the samples of other elements, and are resolved recursively; a cycle has no expansion
 - **kind:** req
@@ -65,9 +65,9 @@ The instance is left untouched with everything inside it, as UI-WEB-153 says; th
 
 ### UI-WEB-182 — The findings for a cycle, a nesting that is too deep, an expansion that is too large, and a source or a file that cannot be used are `EMBED-CYCLE`, `EMBED-TOO-DEEP`, `EMBED-TOO-LARGE`, `EMBED-SOURCE-UNPARSABLE` and `EMBED-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191
+- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191, UI-WEB-240
 
-`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174 and UI-WEB-175, two entries on one attribute included) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
+`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 or the pairing bound of UI-WEB-240 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174 and UI-WEB-175, two entries on one attribute included) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
 The instance named is left untouched with everything inside it; an `EMBED-UNPARSABLE` file is left whole. The output and the exit status are those of UI-WEB-153.
 
 ### UI-WEB-186 — For the parent-class rule an element owns the classes of UI-WEB-74 and UI-WEB-101, and a screen or a layout owns the classes on the nodes of its own samples outside every instance

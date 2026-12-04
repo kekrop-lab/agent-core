@@ -6,6 +6,8 @@
 #                 PowerShell here-string, -F -)
 #   TOOL-HOOKS-8  gitlab-fence: the run_fence_case groups (glab, curl/wget, secrets path, git carve-out)
 #   MCP-FENCE-30  gitlab-fence: a glob character in a Bash command word is denied as unanalysable; in an argument it is allowed (the glob-command-word / glob-argument groups)
+#   MCP-FENCE-31  gitlab-fence: a heredoc body is exempt from the glob rule only for the three shapes of TOOL-CRED-24 (the glob-heredoc groups, tests/lib/heredoc-shapes.sh)
+#   MCP-FENCE-34  gitlab-fence: the exempt bodies are exactly the shared allow-list ones; every other fence rule still reads them
 #   TOOL-HOOKS-9  gitlab-secrets-file-fence: the run_file_fence_case groups (path fields, symlink, fail closed)
 #   TOOL-HOOKS-11 glab-identity: the run_glab_case groups (inline GITLAB_TOKEN, --version/config get exempt)
 # ---------------------------------------------------------------------------
@@ -2750,12 +2752,12 @@ run_fence_case "glob-carveout: commit-message-heredoc-bullets-allowed" \
 run_fence_case "glob-carveout: cat-heredoc-star-item-allowed" \
   "$(printf "cat > /tmp/x <<'EOF'\n* item\nEOF")" \
   allow
-run_fence_case "glob-carveout: unquoted-heredoc-star-item-allowed" \
+run_fence_case "glob-carveout: unquoted-heredoc-star-item-denied (an unquoted delimiter matches no exempt shape, #1233)" \
   "$(printf "cat > /tmp/x <<EOF\n* item\nEOF")" \
-  allow
-run_fence_case "glob-carveout: dash-heredoc-star-item-allowed" \
+  deny
+run_fence_case "glob-carveout: dash-heredoc-star-item-denied (unquoted delimiter, #1233)" \
   "$(printf "cat <<-EOF\n\t* item\n\tEOF")" \
-  allow
+  deny
 run_fence_case "glob-carveout: plain-dash-m-with-star-allowed" \
   'git commit -m "feat: add * handling"' \
   allow
@@ -2787,20 +2789,21 @@ run_fence_case "glob-prefix: array-assignment-prefix-denied" 'a[1]=2 gl* x' deny
 run_fence_case "glob-prefix: plain-assignment-prefix-denied" 'FOO=1 gl* x' deny
 run_fence_case "glob-prefix: time-plain-command-allowed" 'time ls' allow
 
-# --- MCP-FENCE-31: a heredoc body is exempt from the glob rule only when every stage of its
-# --- pipeline is on the fixed non-executor list (cat, tee, git, grep); else it is shell code.
-run_fence_case "glob-heredoc: source-dev-stdin-denied" \
-  "$(printf '%s\n' "source /dev/stdin <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
-run_fence_case "glob-heredoc: dot-dev-stdin-denied" \
-  "$(printf '%s\n' ". /dev/stdin <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
-run_fence_case "glob-heredoc: sudo-bash-denied" \
-  "$(printf '%s\n' "sudo bash <<'EOF'" '/usr/bin/gl* mr list' 'EOF')" deny
-run_fence_case "glob-heredoc: cat-piped-to-sh-denied" \
-  "$(printf '%s\n' "cat <<'EOF' | sh" 'gl* x' 'EOF')" deny
-run_fence_case "glob-heredoc: unknown-consumer-denied" \
-  "$(printf '%s\n' "mystery-tool <<'EOF'" 'gl* x' 'EOF')" deny
-run_fence_case "glob-heredoc: cat-piped-to-tee-allowed" \
-  "$(printf '%s\n' "cat <<'EOF' | tee f" '* item' 'EOF')" allow
+# --- MCP-FENCE-31 / MCP-FENCE-34: a heredoc body is exempt from the glob rule only when its opener line has one of the
+# --- three exact shapes of TOOL-CRED-24 (the shared matrix, tests/lib/heredoc-shapes.sh); every other body is shell code.
+. "$SCRIPT_DIR/lib/heredoc-shapes.sh"
+HD_ID='GIT_AUTHOR_NAME=test-coder GIT_AUTHOR_EMAIL=test-coder@example.local GIT_COMMITTER_NAME=test-coder GIT_COMMITTER_EMAIL=test-coder@example.local '
+hd_allow() { run_fence_case "glob-heredoc: $1" "$2" allow; }
+hd_judged() { run_fence_case "glob-heredoc: $1" "$2" deny; }
+hd_deny() { run_fence_case "glob-heredoc: $1" "$2" deny; }
+hd_matrix 'gl* x'
+# Stricter than before the shape allow-list (Architect ruling of #1233): a consumer outside the three shapes and an
+# unquoted delimiter were exempt and are now checked like any other body.
+run_fence_case "glob-heredoc: stricter/cat-piped-to-tee" "$(printf '%s\n' "cat <<'EOF' | tee f" '* item' 'EOF')" deny
+run_fence_case "glob-heredoc: stricter/grep-consumer" "$(printf '%s\n' "grep -c x <<'EOF'" 'gl* x' 'EOF')" deny
+run_fence_case "glob-heredoc: stricter/unquoted-delimiter" "$(printf '%s\n' "cat > f <<EOF" 'gl* x' 'EOF')" deny
+run_fence_case "glob-heredoc: stricter/git-tag-F" "$(printf '%s\n' "git tag -F - v1 <<'EOF'" 'gl* x' 'EOF')" deny
+# What the three shapes still allow: a commit message that holds glob characters.
 run_fence_case "glob-heredoc: git-commit-F-stdin-allowed" \
   "$(printf '%s\n' "git commit -F - <<'EOF'" 'title' '' '* a' '? b' '[x] c' 'EOF')" allow
 GLOB_FX_COMMIT_M=$(cat <<'FIXTURE_EOF'
@@ -2815,6 +2818,11 @@ EOF
 FIXTURE_EOF
 )
 run_fence_case "glob-heredoc: git-commit-m-substitution-allowed" "$GLOB_FX_COMMIT_M" allow
+# The exemption is the glob rule only (MCP-FENCE-34): every other fence rule still reads an exempt body, and a real
+# glob command word outside the body is denied.
+run_fence_case "glob-heredoc: exempt-body-still-checked-for-glab" "$(printf '%s\n' "cat > f <<'EOF'" 'glab mr list' 'EOF')" deny
+run_fence_case "glob-heredoc: glob-command-word-after-exempt-body" "$(printf '%s\n' "cat > f <<'EOF'" 'prose' 'EOF' 'gl* x')" deny
+run_fence_case "glob-heredoc: glob-command-word-before-exempt-body" "$(printf '%s\n' 'gl* x' "cat > f <<'EOF'" 'prose' 'EOF')" deny
 
 # --- MCP-FENCE-33: a command substitution nested in arithmetic is checked as a command;
 # --- a `#` comment is skipped (its apostrophe cannot flip the quoting).
@@ -2910,6 +2918,150 @@ run_fence_case "dollar-brace: pid-then-brace-text-in-substitution-allowed" 'x=$(
 run_fence_case "dollar-brace: pid-then-real-expansion-allowed" 'echo $$${y%% #*}; echo ok' allow
 run_fence_case "dollar-brace: pid-then-brace-comment-closing-quote-then-glab-denied" "$(printf '%s\n' 'echo "$(echo $${ # it'"$AP"'s' ')"; glab mr list; echo "')" deny
 run_fence_case "dollar-brace: two-pids-then-brace-comment-closing-quote-then-glab-denied" "$(printf '%s\n' 'echo "$(echo $$$${ # it'"$AP"'s' ')"; glab mr list; echo "')" deny
+
+# --- MCP-FENCE-30 / MCP-FENCE-33 (#1240): `$'...'` is ANSI-C quoting, where a backslash escapes the next character, so `\'`
+# --- does not end the string; a `<<` inside a `#` comment opens no here-doc. Either misread used to swallow a later command word.
+ANSI_Q="\$'\\''"
+run_fence_case "ansi-c: escaped-quote-then-glob-command-word-denied" "$(printf '%s\n' "cat $ANSI_Q" '/usr/bin/gl* mr list')" deny
+run_fence_case "ansi-c: escaped-quote-with-heredoc-then-glob-command-word-denied" "$(printf '%s\n' "cat $ANSI_Q <<EOF" x EOF '/usr/bin/gl* mr list')" deny
+run_fence_case "ansi-c: escaped-quote-then-glab-denied" "$(printf '%s\n' "cat $ANSI_Q" 'glab mr list')" deny
+run_fence_case "ansi-c: escaped-quote-in-substitution-then-glob-denied" "$(printf '%s\n' "echo \$(cat $ANSI_Q)" '/usr/bin/gl* mr list')" deny
+run_fence_case "ansi-c: escaped-quote-then-ordinary-command-allowed" "$(printf '%s\n' "cat $ANSI_Q" 'echo ok')" allow
+run_fence_case "ansi-c: escaped-backslash-then-quote-closes-string-denied" "$(printf '%s\n' "echo \$'a\\\\' x" '/usr/bin/gl* mr list')" deny
+run_fence_case "ansi-c: hex-escape-spells-glab-denied" "$(printf '%s\n' "\$'\\x67lab' mr list")" deny
+run_fence_case "ansi-c: octal-escape-spells-glab-denied" "$(printf '%s\n' "\$'gl\\141b' mr list")" deny
+CMD_1240=$(cat <<'CASE'
+echo x # <<EOF
+echo "$(cat <<'EOF'
+body
+EOF
+)"
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "comment-heredoc: comment-opener-then-substitution-then-glob-denied" "$CMD_1240" deny
+run_fence_case "ansi-c: two-escaped-quotes-then-glab-denied" "$(printf '%s\n' "echo $ANSI_Q $ANSI_Q; glab mr list")" deny
+run_fence_case "ansi-c: heredoc-delimiter-then-glob-denied" "$(printf '%s\n' "cat <<\$'EOF'" x EOF '/usr/bin/gl* mr list')" deny
+run_fence_case "ansi-c: heredoc-delimiter-escape-then-glob-denied" "$(printf '%s\n' "cat <<\$'E\\x4fF'" x EOF '/usr/bin/gl* mr list')" deny
+run_fence_case "heredoc-delimiter: backslash-then-glob-denied" "$(printf '%s\n' 'cat <<\EOF' x EOF '/usr/bin/gl* mr list')" deny
+run_fence_case "heredoc-delimiter: mixed-quote-then-glob-denied" "$(printf '%s\n' 'cat <<E"O"F' x EOF '/usr/bin/gl* mr list')" deny
+run_fence_case "heredoc-delimiter: ansi-c-body-line-master-reading-glob-denied" "$(printf '%s\n' "cat <<\$'EOF'" '/usr/bin/gl* mr list' EOF 'echo ok')" deny
+
+# --- #1240 rework 1. A `#` is a comment only where the shell starts a word, read from the SOURCE: a quoted, escaped or
+# --- ANSI-C paren is a word character, and `((` is arithmetic. A NUL ends an ANSI-C string. A here-doc delimiter is
+# --- unquoted as bash does it (a backslash in double quotes only before $ ` " \ newline; `$(...)` belongs to the word).
+GLOB_TAIL='/usr/bin/gl* mr list'
+run_fence_case "hash-word: double-quoted-paren-then-hash-glob-denied" "echo \")\"#x; $GLOB_TAIL" deny
+run_fence_case "hash-word: single-quoted-paren-then-hash-glob-denied" "echo '('#x; $GLOB_TAIL" deny
+run_fence_case "hash-word: escaped-paren-then-hash-glob-denied" "echo \\(#x; $GLOB_TAIL" deny
+run_fence_case "hash-word: ansi-c-paren-then-hash-glob-denied" "echo \$'('#x; $GLOB_TAIL" deny
+run_fence_case "hash-word: arithmetic-command-hash-glob-denied" "(( # )); $GLOB_TAIL" deny
+run_fence_case "hash-word: arithmetic-command-expression-glob-denied" "(( 1 # 2 )); $GLOB_TAIL" deny
+run_fence_case "hash-word: bare-subshell-open-comment-still-a-comment-allowed" "$(printf '%s\n' "( # it${AP}s" 'echo hi)')" allow
+run_fence_case "ansi-c: nul-hex-ends-the-command-word-denied" "\$'glab\\x00junk' mr list" deny
+run_fence_case "ansi-c: nul-control-ends-the-command-word-denied" "\$'glab\\c@junk' mr list" deny
+run_fence_case "ansi-c: nul-octal-400-ends-the-command-word-denied" "\$'glab\\400junk' mr list" deny
+run_fence_case "ansi-c: nul-unicode-ends-the-command-word-denied" "\$'glab\\u0000junk' mr list" deny
+run_fence_case "ansi-c: control-question-mark-is-del-master-glob-denied" "\$'glab\\c?' mr list" deny
+CMD_1240=$(cat <<'CASE'
+cat <<"E\F"
+x
+E\F
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "heredoc-delimiter: double-quoted-backslash-kept-glob-denied" "$CMD_1240" deny
+CMD_1240=$(cat <<'CASE'
+cat <<"E\'F"
+x
+E\'F
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "heredoc-delimiter: double-quoted-backslash-quote-kept-glob-denied" "$CMD_1240" deny
+CMD_1240=$(cat <<'CASE'
+cat <<"E\$F"
+x
+E$F
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "heredoc-delimiter: double-quoted-escaped-dollar-removed-glob-denied" "$CMD_1240" deny
+CMD_1240=$(cat <<'CASE'
+cat <<E$(x)
+y
+E$(x)
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "heredoc-delimiter: substitution-in-word-glob-denied" "$CMD_1240" deny
+CMD_1240=$(cat <<'CASE'
+cat <<E`x`
+y
+E`x`
+/usr/bin/gl* mr list
+CASE
+)
+run_fence_case "heredoc-delimiter: backtick-in-word-glob-denied" "$CMD_1240" deny
+# --- #1240 rework 2 (TOOL-HOOKS-7, MCP-FENCE-33): the guards judge a command under the master tokenizer reading and the new
+# --- one and deny when either denies. (The fence's master reading already reads a `#` after a space as a comment, so the push
+# --- guard's `((` / extglob shapes are asserted in tests/push-credential-guard.test.sh; here the property covers the fence.)
+run_fence_case "readings: closed-extglob-then-real-comment-allowed" "[[ a == @(a|b) ]] # c" allow
+PROP_FENCE="$(node "$SCRIPT_DIR/lib/readings-property.cjs" "$FENCE_HOOK" "$REPO_ROOT" fence 2>&1)" || { FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL [readings property (fence)]: $PROP_FENCE"; }
+case "$PROP_FENCE" in 'property: '*' 0 violations'*) : ;; *) FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL [readings property (fence)]: unexpected output: [$PROP_FENCE]" ;; esac
+# --- #1240 rework 3 (TOOL-HOOKS-7): an error in the guard's re-run under the master reading ends as it does on master for
+# --- that guard. On the PowerShell path the two commit guards fail closed (a deny); on the Bash path every guard fails open.
+# --- tests/lib/force-rerun-error.cjs (a --require preload) makes the re-run throw, which no input can do on purpose.
+FORCE_ERR="$SCRIPT_DIR/lib/force-rerun-error.cjs"
+forced_error_verdict() {
+  # $1 = hook, $2 = tool name -> prints deny|allow
+  _out="$(node -e 'process.stdout.write(JSON.stringify({tool_name: process.argv[1], tool_input: {command: "Write-Output hi"}, cwd: process.argv[2]}))' "$2" "$REPO_ROOT" | node --require "$FORCE_ERR" "$1" 2>&1)"
+  case "$_out" in *'"permissionDecision":"deny"'*) echo deny ;; *) echo allow ;; esac
+}
+for _guard in commit-message-guard commit-identity-guard; do
+  _v="$(forced_error_verdict "$REPO_ROOT/tooling/hooks/$_guard.cjs" PowerShell)"
+  if [ "$_v" != deny ]; then FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL [rerun-error: $_guard PowerShell path]: expected deny (master's outer catch denies there), got $_v"; fi
+  _v="$(forced_error_verdict "$REPO_ROOT/tooling/hooks/$_guard.cjs" Bash)"
+  if [ "$_v" != allow ]; then FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL [rerun-error: $_guard Bash path]: expected allow (fail open), got $_v"; fi
+done
+_v="$(forced_error_verdict "$FENCE_HOOK" Bash)"
+if [ "$_v" != allow ]; then FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
+FAIL [rerun-error: fence Bash path]: expected allow (fail open), got $_v"; fi
+run_fence_case "comment: subshell-open-comment-then-glob-denied" "$(printf '%s\n' "(# it${AP}s" '/usr/bin/gl* mr list)')" deny
+# --- exemptHeredocBodies runs in linear time (MCP-FENCE-34 / TOOL-CRED-24): a hostile command with tens of
+# thousands of heredocs, or of unterminated openers (equal or distinct delimiters), must not stall a hook. The quadratic version took 2.5 s
+# at 20,000 and 25 s at 60,000; the linear one takes a few tens of milliseconds, so a 5 s bound leaves a wide
+# margin for a slow runner. The ranges are asserted exactly, not only the time.
+PERF_RESULT="$(node -e '
+  const { exemptHeredocBodies } = require(process.argv[1]);
+  const N = 20000;
+  const many = [];
+  for (let i = 0; i < N; i++) many.push("cat > f <<\x27EOF\x27", "body " + i, "EOF");
+  const unterminated = [];
+  for (let i = 0; i < N; i++) unterminated.push("cat > f <<\x27EOF\x27", "body " + i);
+  // Same delimiter, a terminator without the S3 close line: every opener meets the same dead terminator.
+  const deadClose = [];
+  for (let i = 0; i < N; i++) deadClose.push("git commit -m \"$(cat <<\x27EOF\x27", "body", "EOF", "x");
+  // Distinct delimiters: no two openers share a terminator search.
+  const distinct = [];
+  for (let i = 0; i < 2 * N; i++) distinct.push("cat > f <<\x27D" + i + "\x27", "body");
+  const t0 = Date.now();
+  const a = exemptHeredocBodies(many.join("\n"));
+  const b = exemptHeredocBodies(unterminated.join("\n"));
+  const c = exemptHeredocBodies(deadClose.join("\n"));
+  const d = exemptHeredocBodies(distinct.join("\n"));
+  const ms = Date.now() - t0;
+  process.stdout.write(a.length + " " + b.length + " " + c.length + " " + d.length + " " + (ms < 5000 ? "fast" : "slow:" + ms));
+' "$SHELL_TOKENIZE_MOD")"
+if [ "$PERF_RESULT" != "20000 0 0 0 fast" ]; then
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="${FAILURES}
+FAIL: exempt-heredoc-linear-time: expected '20000 0 0 0 fast', got '$PERF_RESULT'"
+fi
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

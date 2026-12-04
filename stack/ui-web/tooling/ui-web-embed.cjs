@@ -3,7 +3,9 @@
 // `data-ds-state` inside the sample of another entity (a button inside a page sample), and it is rebuilt from the SAMPLE of the
 // copied element for that state, with the overrides, slot fills and parent classes the instance records. The command reads sample
 // files and the palette only: no Storybook, no browser, no module of a framework layer. The specification of record is the facts
-// UI-WEB-150 to UI-WEB-187 (UI-WEB-3 for the config); where this file and that contract differ, the contract wins.
+// UI-WEB-150 to UI-WEB-187 and UI-WEB-218 to UI-WEB-229, the instance of several states (UI-WEB-3 for the config); where this file and
+// that contract differ, the contract wins. An instance that names several states is composed against the base state of its element
+// (ui-web-embed-compose.cjs); an instance of one state is expanded from the sample of that state alone, as before.
 //
 //   node ui-web-embed.cjs refresh [--only <ID>[:<state>]]... [--root <dir>]
 //   node ui-web-embed.cjs check   [--only <ID>[:<state>]]... [--elements <file>] [--release] [--root <dir>]
@@ -33,6 +35,7 @@ const core = require('../../ui/tooling/ui-screenshots-core.cjs');
 const markup = require('./ui-web-markup.cjs');
 const { VOID, scanSample } = require('./ui-web-class-ownership.cjs');
 const convertModule = require('./ui-web-embed-convert.cjs');
+const { compose: composeSamples } = require('./ui-web-embed-compose.cjs');
 
 const { UsageError, cmp } = linkage;
 const NAME = 'ui-web-embed';
@@ -104,20 +107,9 @@ const spanOf = (el, name) => el.spans.find((s) => s.name === name);
 // Whether a `data-ds-change` value holds at least one change (UI-MCK-6): the `|`-separated parts, each trimmed, an empty one dropped.
 const hasChange = (raw) => raw.split('|').some((part) => part.trim() !== '');
 
-function nameEnd(text, el) {
-  let j = el.start + 1;
-  while (j < text.length && !/[\s/>]/.test(text[j])) j++;
-  return j;
-}
-
-// The edit that removes the attribute `span` of the start tag of `el` with the white space before it (UI-WEB-177).
-function removal(text, el, span) {
-  let lo = nameEnd(text, el);
-  for (const s of el.spans) if (s.end <= span.start && s.end > lo) lo = s.end;
-  let from = span.start;
-  while (from > lo && /\s/.test(text[from - 1])) from--;
-  return { start: from, end: span.end, insert: '' };
-}
+// `nameEnd` and `removal` (the edit that removes an attribute with the white space before it, UI-WEB-177) live in the markup scanner,
+// shared with the composition of states.
+const { nameEnd, removal } = markup;
 
 // The instances of the region [lo, hi) of `els`: elements tagged `data-ds` that are not in `own` and have no instance as an
 // ancestor inside the region (UI-WEB-152). What lies in an instance outside its fills belongs to its expansion, so the fills are
@@ -154,10 +146,15 @@ function findInstances(file, lo, hi, own) {
 // a filled slot is not read for marks (its instances are judged on their own).
 function readInstance(file, el) {
   const { text, els, owner } = file;
+  // The names of `data-ds-state` in the order written (UI-WEB-218); `state` is their comma-joined token that every finding
+  // prints (UI-WEB-226), `record` what the expansion writes back (set once the names are judged: UI-WEB-219).
+  const names = tokens(el.attrs.get('data-ds-state'));
   const inst = {
     el,
     id: tagIdOf(el.attrs.get('data-ds')),
-    state: (el.attrs.get('data-ds-state') || '').trim(),
+    names,
+    state: names.join(','),
+    record: names.join(' '),
     extension: el.attrs.has('data-ds-change') && hasChange(el.attrs.get('data-ds-change')),
     overrides: [],
     fills: [],
@@ -335,7 +332,7 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   const re = rootEdits(T, els[0], parentClasses);
   edits.push(...re.edits);
   let tail = re.classTail;
-  tail += ` data-ds-state="${inst.state}"`;
+  tail += ` data-ds-state="${inst.record}"`;
   if (parentClasses !== '') tail += ` data-ds-class="${parentClasses}"`;
   const rootEntries = (marks.entriesOf.get(0) || []).filter((x) => overridden.has(x));
   if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
@@ -506,7 +503,7 @@ async function run(o) {
       }
     }
   }
-  const selectedBy = (only) => (id, state) => (only.length === 0 || only.some((x) => x.id === id && (x.state === null || x.state === state))) && (judged === null || judged.has(id));
+  const selectedBy = (only) => (id, names) => (only.length === 0 || only.some((x) => x.id === id && (x.state === null || names.includes(x.state)))) && (judged === null || judged.has(id));
 
   // The sample of an element for a state, resolved (UI-WEB-177): the markup of its root with the nested instances expanded, and its
   // marks. {fail: 'cycle'} or {fail: 'source', sample} when it has no expansion. The stack holds the elements being expanded: an
@@ -574,7 +571,7 @@ async function run(o) {
       const els = markup.elements(T);
       const marks = readMarks(T, els);
       if (marks.error !== undefined || els.length === 0 || !els[0].closed) return bad;
-      return { T, els, marks, rootClasses: tokens(els[0].attrs.get('class')), reach, height };
+      return { T, els, marks, rootClasses: tokens(els[0].attrs.get('class')), reach, height, sample: rel };
     } catch (e) {
       if (e instanceof markup.ParseError) return bad;
       throw e;
@@ -594,7 +591,7 @@ async function run(o) {
     const inst = readInstance(ctx.file, el);
     const at = `${rel}:${markup.lineOf(text, el.start)}`;
     const tail = `${at} ${inst.id} ${inst.state}`;
-    const selected = ctx.select === null || ctx.select(inst.id, inst.state);
+    const selected = ctx.select === null || ctx.select(inst.id, inst.names);
     const nestedParent = { ids: palette.has(inst.id) ? [inst.id] : [], ents: [] };
     // The recursion over fills stops here (UI-WEB-180): nothing below an instance that deep is read, and it is untouched.
     if (depth > MAX_DEPTH) {
@@ -627,20 +624,56 @@ async function run(o) {
       return { edits: n.all, failed: false };
     }
     const fail = (line) => { ctx.finding(line); return { edits: [], failed: true }; };
-    if (inst.state === '') {
+    if (inst.names.length === 0) {
       // The check judges an instance that names a state only (UI-WEB-171).
       if (ctx.mode === 'check') { ctx.counts.unmarked++; return { edits: [], failed: false }; }
       return fail(`EMBED-NO-STATE ${at} ${inst.id}`);
     }
     const element = palette.get(inst.id);
     if (element === undefined) return fail(`EMBED-UNKNOWN-ELEMENT ${tail}`);
-    if (!element.states.some((s) => s.name === inst.state)) return fail(`EMBED-UNKNOWN-STATE ${tail}`);
-    const src = resolveSample(inst.id, inst.state, ctx.stack);
-    if (ctx.deps) ctx.deps.push(src);
-    if (src.fail === 'large') return fail(`EMBED-TOO-LARGE ${tail}`);
-    if (src.fail === undefined && src.height + depth - 1 > MAX_DEPTH) return fail(`EMBED-TOO-DEEP ${tail}`);
-    if (src.fail === 'cycle') return fail(`EMBED-CYCLE ${tail}`);
-    if (src.fail === 'source') return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${src.sample}`);
+    // The names (UI-WEB-218): each declared by the element and written once; a finding names the first undeclared or repeated one.
+    const declaredStates = new Set(element.states.map((s) => s.name));
+    const undeclared = inst.names.find((n) => !declaredStates.has(n));
+    if (undeclared !== undefined) return fail(`EMBED-UNKNOWN-STATE ${at} ${inst.id} ${undeclared}`);
+    const repeated = inst.names.find((n, i) => inst.names.indexOf(n) !== i);
+    if (repeated !== undefined) return fail(`EMBED-DUPLICATE-STATE ${at} ${inst.id} ${repeated}`);
+    // The expansion writes the names in the order of the palette (UI-WEB-219), whatever the order written.
+    const ordered = element.states.map((s) => s.name).filter((n) => inst.names.includes(n));
+    inst.record = ordered.join(' ');
+    // The base state contributes no change, so what is composed is the base sample and the samples of the other names (UI-WEB-220).
+    const base = element.base;
+    if (ordered.length >= 2 && base === null) return fail(`EMBED-NO-BASE ${tail}`);
+    const named = ordered.length === 1 ? ordered : ordered.filter((n) => n !== base);
+    const baseSrc = named.length === 1 ? null : resolveSample(inst.id, base, ctx.stack);
+    const srcs = (baseSrc === null ? [] : [baseSrc]).concat(named.map((n) => resolveSample(inst.id, n, ctx.stack)));
+    if (ctx.deps) ctx.deps.push(...srcs);
+    const bad = srcs.find((s) => s.fail !== undefined);
+    if (bad !== undefined) {
+      if (bad.fail === 'large') return fail(`EMBED-TOO-LARGE ${tail}`);
+      if (bad.fail === 'cycle') return fail(`EMBED-CYCLE ${tail}`);
+      return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${bad.sample}`);
+    }
+    if (Math.max(...srcs.map((s) => s.height)) + depth - 1 > MAX_DEPTH) return fail(`EMBED-TOO-DEEP ${tail}`);
+    let src = srcs[srcs.length - 1];
+    if (baseSrc !== null) {
+      // Several samples: the composition of UI-WEB-221, in which a conflict at a place the instance overrides or fills is cleared.
+      const composed = composeSamples(baseSrc, named.map((name, i) => ({ name, src: srcs[i + 1] })), {
+        entries: inst.overrides.filter((x) => x.value !== null).map((x) => x.entry),
+        slots: inst.fills.filter((f) => f.ok).map((f) => f.name),
+      });
+      if (composed.large) return fail(`EMBED-TOO-LARGE ${tail}`);
+      if (composed.unusable !== undefined) return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${composed.unusable.sample}`);
+      if (composed.conflicts !== undefined) {
+        for (const c of composed.conflicts) ctx.finding(`EMBED-STATE-CONFLICT ${tail} ${c.place} ${c.s1} ${c.s2}`);
+        return { edits: [], failed: true };
+      }
+      let els;
+      try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
+      const marks = els.length === 0 ? { error: 'unparsable' } : readMarks(composed.text, els);
+      // The composition broke a rule of the marks (UI-WEB-174): no sample to expand.
+      if (marks.error !== undefined || !els[0].closed) return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${baseSrc.sample}`);
+      src = { T: composed.text, els, marks, rootClasses: tokens(els[0].attrs.get('class')) };
+    }
     const own = expand(src, inst, text, ownedOfParent(parent), ownedOfElement(inst.id), null);
     if (own.findings !== undefined) {
       for (const f of own.findings) ctx.finding(`${f.code} ${tail} ${f.arg}`);
@@ -687,7 +720,7 @@ async function run(o) {
       setText: (rel, text) => { loaded.set(rel, parseFile(rel, text)); },
       resetSources: () => sources.clear(),
       resolveSample, ownedOfParent, ownedOfElement,
-      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE },
+      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE },
     });
     for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };

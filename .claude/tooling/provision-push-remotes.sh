@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # provision-push-remotes.sh — write each role's push remote and credential
 # routing into the repository-local `.git/config`, ONCE per clone (Task #1042,

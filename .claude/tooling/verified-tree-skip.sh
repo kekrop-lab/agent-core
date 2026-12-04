@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.45.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # verified-tree-skip.sh - the heavy-job side of the verified-tree probe (tooling/verified-tree-probe.sh).
 #

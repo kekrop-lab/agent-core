@@ -157,14 +157,20 @@ The rule applies to the command word wherever the fence resolves one: a plain co
 A glob in an ordinary argument, such as `ls *.md`, `git add docs/*.md` or `grep foo *.txt`, is not affected.
 TOOL-PS-19 is the PowerShell counterpart.
 
-### MCP-FENCE-31 — A heredoc body is exempt from the Bash glob rule only when every stage of its pipeline is a known non-executor of stdin
+### MCP-FENCE-31 — A heredoc body is exempt from the Bash glob rule only when its opener line has an exempt shape
 - **kind:** info
-- **depends:** MCP-FENCE-30
+- **depends:** MCP-FENCE-30, TOOL-CRED-24
 
-The glob rule of MCP-FENCE-30 does not apply to the body of a heredoc (quoted, unquoted or `<<-`) only when every stage of the pipeline the heredoc feeds is a known non-executor of stdin: `cat`, `tee`, `git`, `grep`. This list is short and fixed; a shell, `source`, `.`, `sudo`, `env`, `xargs` and every other wrapper or command is not on it.
-Otherwise the body is checked as shell code, so a glob command word in the body of `source /dev/stdin <<'EOF'`, `. /dev/stdin <<'EOF'`, `sudo bash <<'EOF'` or `cat <<'EOF' | sh` is denied.
+The glob rule of MCP-FENCE-30 does not apply to the body of a heredoc whose opener line has one of the three exact shapes of TOOL-CRED-24 (`cat` or `tee` to a file, `git commit -F -`, `git commit -m "$(cat <<'DELIM'`). Every other body is checked as shell code, so a glob command word in the body of `source /dev/stdin <<'EOF'`, `. /dev/stdin <<'EOF'`, `sudo bash <<'EOF'`, `cat <<'EOF' | sh`, or of a heredoc with an unquoted delimiter is denied.
 A commit message heredoc such as `git commit -F - <<'EOF'` or `git commit -m "$(cat <<'EOF' ... EOF)"` that contains `*`, `?` or `[x]` stays allowed.
-The rule is fail-closed: an unknown consumer means the body is checked.
+The rule is fail-closed: a body that matches no shape is checked.
+
+### MCP-FENCE-34 — The fence takes the exempt bodies from the shape function shared with the push and commit guards and has no exemption rule of its own
+- **kind:** req
+- **depends:** MCP-FENCE-31, TOOL-CRED-25, TOOL-CRED-26, TOOL-CRED-28
+
+The bodies exempt from the glob rule are exactly the bodies the shared function returns, under the opener-line, body and context rules of TOOL-CRED-25, TOOL-CRED-26 and TOOL-CRED-28; a command that voids the exemption there (compound syntax, a quote before the opener line) has every heredoc body checked here too.
+The fence adds no consumer list, no git condition and no substitution rule.
 
 ### MCP-FENCE-33 — The Bash glob rule exempts arithmetic text, a `name[idx]=value` assignment and comments, and does not catch brace expansion or extglob
 - **kind:** info
