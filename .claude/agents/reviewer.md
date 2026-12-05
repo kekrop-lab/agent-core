@@ -5,7 +5,7 @@ model: sonnet
 tools: Read, Bash, Grep, Glob, mcp__mcp-gitlab-reviewer
 permissionMode: bypassPermissions
 ---
-<!-- VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core -->
 
 You are the **Reviewer** execution role, dispatched into a fresh sub-session. The role contract below this block is your start text: follow it.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * commit-identity-guard — a PreToolUse hook on the Bash and PowerShell tools
  * (#376, widened from `git commit` alone to every commit-creating git verb by
@@ -260,7 +260,9 @@
  *     script from stdin, never via `-c`, so a `git commit` hidden inside
  *     such a body reached this hook's checks unimpeded before this Task)
  *     are recursed into exactly like `commit-message-guard.cjs` already
- *     does, bounded by the shared `MAX_RECURSION_DEPTH`, the substitution
+ *     does (except the bodies of the exempt heredoc shapes of TOOL-CRED-24, cut out of the
+ *     command text once at the top by `shellTokenize.stripExemptHeredocBodies()`, #1233),
+ *     bounded by the shared `MAX_RECURSION_DEPTH`, the substitution
  *     and here-doc legs combined under ONE bound check. The exported map
  *     does NOT carry across a recursion boundary — each recursive call
  *     starts with an empty one — the SAME deliberate simplification
@@ -363,6 +365,9 @@ function recordRuleHit(rule, payload) {
 }
 
 function allow() {
+  // #1240: the command was judged under the new tokenizer reading; judge it under the master reading too (a deny there
+  // exits), then allow. See shell-tokenize.cjs, "TWO READINGS".
+  if (shellTokenize) shellTokenize.nextReading(main, denyOnPowerShellError);
   process.exit(0);
 }
 
@@ -382,7 +387,8 @@ function deny(reason, rule, payload) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    // Cached: the guard may run main() a second time under the other tokenizer reading (#1240).
+    return shellTokenize ? shellTokenize.cachedStdin(() => fs.readFileSync(0, 'utf8')) : fs.readFileSync(0, 'utf8');
   } catch {
     return '';
   }
@@ -759,7 +765,10 @@ function collectGitCommitOccurrences(commandText, depth, outOccurrences, outFlag
         collectGitCommitOccurrences(body, depth + 1, outOccurrences, outFlags);
       }
       for (const heredoc of heredocs) {
+        // A body judged here matches no exempt shape (TOOL-CRED-9): tag what it holds for the deny message.
+        const before = outOccurrences.length;
         collectGitCommitOccurrences(heredoc.body, depth + 1, outOccurrences, outFlags);
+        for (let o = before; o < outOccurrences.length; o++) outOccurrences[o].inHeredoc = true;
       }
     }
   }
@@ -826,6 +835,14 @@ const PS_IDENTITY_HINT =
   'literal value; a value computed from a variable, `+=`, `Set-Item env:` and ' +
   '`[Environment]::SetEnvironmentVariable` are not read.';
 
+// Appended when the refused commit sits inside a here-doc body: only a body whose opener line has an
+// exempt shape (TOOL-CRED-24) is skipped, every other body is judged.
+const HEREDOC_NOTE =
+  ' The refused text sits inside a here-doc body that was judged because the command matches no exempt ' +
+  'heredoc shape (only `cat`/`tee` to a file, `git commit -F -` and `git commit -m "$(cat <<\'EOF\'` with a quoted ' +
+  'delimiter, and no grouping around them, are exempt): it may run as shell code. Write a document through ' +
+  '`cat`/`tee` (`cat > file <<\'EOF\'`) or with the `Edit`/`Write` tool.';
+
 function denyMessage(problems, occurrence) {
   const g = (name) => occurrence.env.get(name) || '<unset>';
   const verbTag = '`git ' + occurrence.verb + '`' + (occurrence.via ? ' (via git alias `' + occurrence.via + '`)' : '');
@@ -853,7 +870,8 @@ function denyMessage(problems, occurrence) {
     'user.name` and/or `git config --unset user.email` yourself in this checkout — this hook never ' +
     'clears it for you, since doing so would mutate your machine state unasked; then retry with all ' +
     'four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` vars set to a matching row from §7.' +
-    (occurrence.shell === 'powershell' ? PS_IDENTITY_HINT : '')
+    (occurrence.shell === 'powershell' ? PS_IDENTITY_HINT : '') +
+    (occurrence.inHeredoc ? HEREDOC_NOTE : '')
   );
 }
 
@@ -914,7 +932,8 @@ function main() {
     }
   } else {
     try {
-      collectGitCommitOccurrences(command, 0, occurrences, recursionFlags);
+      // TOOL-CRED-9: the bodies of the exempt heredoc shapes are cut out here, once, on the raw text.
+      collectGitCommitOccurrences(shellTokenize.stripExemptHeredocBodies(command), 0, occurrences, recursionFlags);
     } catch {
       return allow();
     }
@@ -973,10 +992,9 @@ function main() {
   return allow();
 }
 
-try {
-  main();
-} catch {
-  // The PowerShell path fails CLOSED (#903): an unexpected error there is a deny.
+// The PowerShell path fails CLOSED (#903): an unexpected error there is a deny. Also the handler for an error in the
+// guard's re-run under the master tokenizer reading (shell-tokenize.cjs, "TWO READINGS"), so that error ends as it does on master.
+function denyOnPowerShellError() {
   if (onPowerShellPath) {
     deny(
       '**Blocked: this PowerShell command could not be checked (internal error in commit-identity-guard).** ' +
@@ -984,6 +1002,12 @@ try {
       'powershell-unanalysable',
     );
   }
+}
+
+try {
+  main();
+} catch {
+  denyOnPowerShellError();
   // Fail-open on any other unexpected error — same discipline as the rest of this
   // hook family: a broken guard must never block every `git commit`.
   allow();

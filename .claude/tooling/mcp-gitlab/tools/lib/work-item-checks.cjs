@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/work-item-checks.cjs — the three content checks `work_item_create`
  * (and, for the two that apply to a changed description, `work_item_update`)

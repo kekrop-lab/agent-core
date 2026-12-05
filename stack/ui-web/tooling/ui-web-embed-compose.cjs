@@ -287,6 +287,11 @@ function markedPlaces(baseSrc, stateSrc, d) {
       const p = pathOf(idx);
       if (p !== undefined) content.add(p);
     }
+    // An owned attribute is a place the instance sets whatever the sample writes (UI-WEB-254).
+    for (const [idx, names] of src.marks.owned) {
+      const p = pathOf(idx);
+      if (p !== undefined) for (const n of names) attr.add(`${p}${SEP}${n}`);
+    }
   }
   return { content, attr };
 }
@@ -352,6 +357,55 @@ function showsChanges(baseSrc, stateSrc, copy) {
   return { shows: judged > 0 };
 }
 
+const MARK_ATTRS = new Set(['data-ds-attr', 'data-ds-text', 'data-ds-slot']);
+
+// The marks of the composed result as {path -> {texts: entries, slot: name | null, owned: declared names | null}}: those of the base
+// sample, then each chosen change (`chosen`: [{path, name, ch}]) of a mark attribute applied (UI-WEB-223, UI-WEB-260).
+function composedMarks(baseSrc, bt, chosen) {
+  const at = new Map();
+  const get = (p) => { if (!at.has(p)) at.set(p, { texts: [], slot: null, owned: null }); return at.get(p); };
+  for (const [idx, list] of baseSrc.marks.entriesOf) { const p = bt.pathOfEl.get(idx); if (p !== undefined) get(p).texts = [...list]; }
+  for (const [idx, name] of baseSrc.marks.slotOf) { const p = bt.pathOfEl.get(idx); if (p !== undefined) get(p).slot = name; }
+  for (const [idx, names] of baseSrc.marks.owned) { const p = bt.pathOfEl.get(idx); if (p !== undefined) get(p).owned = [...names]; }
+  for (const { path, name, ch } of chosen) {
+    const m = get(path);
+    const removed = ch.kind === 'remove';
+    if (name === 'data-ds-text') m.texts = removed ? [] : tokens(ch.value);
+    else if (name === 'data-ds-slot') m.slot = removed ? null : ch.value.trim();
+    else m.owned = removed ? null : tokens(ch.value);
+  }
+  return at;
+}
+
+// The overrides that clear every conflict at a place that a mark of the composed result of `srcs` names (UI-WEB-245): {entries, slots},
+// for `convert`. A conflict at a mark attribute itself is found by the composition, so the first change stands in for it here.
+function composedCover(baseSrc, srcs) {
+  try {
+    const bt = treeOf(baseSrc);
+    const seen = new Set();
+    const chosen = [];
+    for (const src of srcs) {
+      for (const [path, m] of diffOf(baseSrc, src).attrs) {
+        for (const [name, ch] of m) {
+          if (!MARK_ATTRS.has(name) || seen.has(`${path}${SEP}${name}`)) continue;
+          seen.add(`${path}${SEP}${name}`);
+          chosen.push({ path, name, ch });
+        }
+      }
+    }
+    const entries = new Set();
+    const slots = new Set();
+    for (const m of composedMarks(baseSrc, bt, chosen).values()) {
+      for (const e of m.texts) entries.add(e);
+      if (m.slot !== null) slots.add(m.slot);
+    }
+    return { entries: [...entries].sort(), slots: [...slots].sort() };
+  } catch (e) {
+    if (e instanceof Unusable || e instanceof TooLarge) return { entries: [], slots: [] };
+    throw e;
+  }
+}
+
 // Composes the sample of the base state `baseSrc` with the own changes of the named states `named` ([{name, src}], in the order of the
 // palette). `overrides` is {entries: the `data-ds-text` entries the instance overrides, slots: the slots it fills}.
 // Returns {text}, or {conflicts: [{place, s1, s2}]} (nothing is composed), or {unusable: src}, or {large: true}.
@@ -366,32 +420,6 @@ function compose(baseSrc, named, overrides) {
     throw e;
   }
   const bt = treeOf(baseSrc);
-
-  // The places the instance overrides (UI-WEB-223): the content of an element named by a text entry or a slot, the attribute named by
-  // an `<name>@<attr>` entry. A mark is read in the base sample and in every named one; a node a state adds has no place in the base.
-  const coverContent = new Set();
-  const coverAttr = new Set();
-  const pathIn = (si, idx) => (si < 0 ? bt.pathOfEl.get(idx) : diffList[si].mapEl.get(idx));
-  [-1, ...named.map((_, i) => i)].forEach((si) => {
-    const marks = (si < 0 ? baseSrc : named[si].src).marks;
-    for (const entry of overrides.entries) {
-      const at = entry.indexOf('@');
-      const t = marks.texts.get(entry);
-      const p = t === undefined ? undefined : pathIn(si, t.idx);
-      if (p === undefined) continue;
-      if (at < 0) coverContent.add(p); else coverAttr.add(`${p}${SEP}${entry.slice(at + 1)}`);
-    }
-    for (const name of overrides.slots) {
-      const idx = marks.slots.get(name);
-      const p = idx === undefined ? undefined : pathIn(si, idx);
-      if (p !== undefined) coverContent.add(p);
-    }
-  });
-  // Whether `path` lies strictly inside the content of an overridden element.
-  const inCover = (path) => {
-    for (const p of prefixes(path)) if (p !== path && coverContent.has(p)) return true;
-    return false;
-  };
 
   const attrG = new Map();
   const textG = new Map();
@@ -423,9 +451,42 @@ function compose(baseSrc, named, overrides) {
 
   const attrsFinal = new Map();
   const attrSig = (g) => (g.ch.kind === 'remove' ? '-' : `+${g.ch.value}`);
+  // The marks of the composed result (UI-WEB-223, UI-WEB-260): the base's own, then the change the composition makes to the mark
+  // attributes `data-ds-attr`, `data-ds-text` and `data-ds-slot` of each element. Only what these name is a place the instance owns or
+  // overrides; a mark that a state sample carries and the composition does not keep names nothing. A conflict at a mark attribute
+  // itself is cleared by nothing (UI-WEB-258).
+  const chosenMarks = [];
   for (const group of attrG.values()) {
     const { path, name } = group[0];
-    const cleared = coverAttr.has(`${path}${SEP}${name}`) || inCover(path);
+    if (!MARK_ATTRS.has(name)) continue;
+    const chosen = judge(group, attrSig, `attribute ${path} ${name}`, false);
+    if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
+    attrsFinal.get(path).set(name, chosen.ch);
+    chosenMarks.push({ path, name, ch: chosen.ch });
+  }
+  const placed = composedMarks(baseSrc, bt, chosenMarks);
+  const declared = new Map([...placed].filter(([, m]) => m.owned !== null).map(([p, m]) => [p, new Set(m.owned)]));
+  // The places the instance overrides: the content of an element named by a text entry or a slot, the attribute named by an
+  // `<name>@<attr>` entry, where the composed result carries that mark. A node a state adds has no place in the base.
+  const coverContent = new Set();
+  const coverAttr = new Set();
+  for (const [path, m] of placed) {
+    for (const entry of overrides.entries) {
+      if (!m.texts.includes(entry)) continue;
+      const at = entry.indexOf('@');
+      if (at < 0) coverContent.add(path); else coverAttr.add(`${path}${SEP}${entry.slice(at + 1)}`);
+    }
+    if (m.slot !== null && overrides.slots.includes(m.slot)) coverContent.add(path);
+  }
+  // Whether `path` lies strictly inside the content of an overridden element.
+  const inCover = (path) => {
+    for (const p of prefixes(path)) if (p !== path && coverContent.has(p)) return true;
+    return false;
+  };
+  for (const group of attrG.values()) {
+    const { path, name } = group[0];
+    if (MARK_ATTRS.has(name)) continue;
+    const cleared = coverAttr.has(`${path}${SEP}${name}`) || inCover(path) || (declared.has(path) && declared.get(path).has(name));
     const chosen = judge(group, attrSig, `attribute ${path} ${name}`, cleared);
     if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
     attrsFinal.get(path).set(name, chosen.ch);
@@ -490,4 +551,4 @@ function compose(baseSrc, named, overrides) {
   return { text: emit(bt.root) };
 }
 
-module.exports = { compose, composedClasses, readCopy, ownChange, showsChanges };
+module.exports = { compose, composedCover, composedClasses, readCopy, ownChange, showsChanges };

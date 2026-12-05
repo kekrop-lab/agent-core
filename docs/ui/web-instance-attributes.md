@@ -1,0 +1,96 @@
+### UI-WEB-247 — The sample of X declares the attributes an instance owns with `data-ds-attr`, and an entry is the name of an attribute of its element
+- **kind:** req
+- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248
+
+`data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples declare, and the tool holds no list of names.
+The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, as UI-WEB-174 reads a text mark, so a declaration inside an instance in the sample of X belongs to that instance and not to X. It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182).
+
+### UI-WEB-248 — A declaration of `class`, `style`, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads is refused as `EMBED-SOURCE-UNPARSABLE`
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250
+
+A declared name is refused when it is `class`, `style` or `hidden`; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when it is read by an attribute selector or an `attr()` of the stylesheets of UI-WEB-249, as UI-WEB-250 defines it. Names are compared without letter case.
+The sample is then one that breaks the rules of the marks: each instance of X is `EMBED-SOURCE-UNPARSABLE` (UI-WEB-182), and each copy of X is `CONVERT-UNMATCHED` with the reason `sample unusable` (UI-WEB-205). What a stylesheet reads is a visual state of the palette, shown by the samples and held by the baselines, so it is never an attribute that an instance owns; the tool names no other forbidden name and no allowed one.
+
+### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration
+- **kind:** req
+- **depends:** UI-PAL-9, UI-PAL-11, UI-WEB-72, UI-WEB-73, UI-WEB-78, UI-WEB-184, UI-WEB-248
+
+The files read are those that the `styles` pointers (UI-PAL-9) of the resolved spec (UI-PAL-11) of every element of the palette name, a pointer to a file that is not `.css` left out, as UI-WEB-78 leaves it. The `.inline.css` copies are not read, being generated from the same files (UI-WEB-72), and nor are the global stylesheets (UI-WEB-73), a built Storybook or a browser (UI-WEB-184).
+The files are read when a sample that the command reads holds a declaration, and not otherwise, so a project that declares none reads no stylesheet. A pointer whose file cannot be read, or that the parser of a stylesheet rejects, leaves every declaration unverifiable: each is refused as UI-WEB-248 says, and none is accepted on a guess.
+
+### UI-WEB-250 — A stylesheet reads an attribute when an attribute selector in it, or an `attr()` in a declaration value, at any depth, names it
+- **kind:** req
+- **depends:** UI-WEB-75, UI-WEB-248, UI-WEB-249, UI-WEB-259
+
+A selector is read in every rule of the stylesheet, inside `@media`, `@supports`, `@container` and `@scope` blocks and inside `:is()`, `:where()`, `:not()` and `:has()` too. An attribute selector names the attribute with `[<name>]` or with any operator (`[<name>=...]`, `~=`, `|=`, `^=`, `$=`, `*=`), a namespace prefix before the name ignored and the letter case of the name ignored.
+An `attr(<name>)` function in the value of any declaration of any property (`content: attr(href)` included), at any depth, reads the attribute as well, since it changes the rendering; a type or a fallback inside `attr()` is not part of the name, and a namespace prefix and the letter case are ignored as for a selector. The prelude of an at-rule is read as UI-WEB-259 says. A string and a comment name no attribute. The class and the tag of a selector are the business of UI-WEB-75 and are not read here.
+
+### UI-WEB-251 — An owned attribute belongs to the instance entirely: the expansion takes neither its presence nor its value from the sample, and the instance records the ones it carries
+- **kind:** req
+- **depends:** UI-WEB-161, UI-WEB-176, UI-WEB-177, UI-WEB-247
+
+What the sample of X writes for a declared attribute, a value or no attribute, is no default: the expansion keeps the attribute of the instance as written, or leaves it out when the instance has none, so an attribute that is absent by default needs no syntax. The instance carries only the owned attributes that it lists.
+The instance lists the owned attributes that it carries on an element in `data-ds-attr` on that element, as `data-ds-text` lists its overrides (UI-WEB-176): exactly those names, space apart, in the order of the declaration. An owned attribute that the instance writes and does not list is not carried, as an entry that is not named is not overridden (UI-WEB-176), so a rewrite drops it and `check` reports the instance as drift (UI-WEB-161).
+
+### UI-WEB-252 — A carried owned attribute is written as the instance has it, at the place of the sample's own attribute or else after the record, and the record keeps the place of the mark
+- **kind:** req
+- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-251, UI-WEB-257
+
+An owned attribute that the instance carries is written from the start of its name to the end of its value as the instance has it, quotes and letter case included, never decoded (UI-WEB-176). Where the sample has the attribute on that element, the written attribute stands at its place and replaces it; where the sample has none, it stands right after the `data-ds-attr` of the element, in the order of the declaration. An owned attribute that the instance does not carry is not written, the sample's own one included.
+The `data-ds-attr` of an element of the instance keeps the place of the mark in the sample and lists the carried names, and is left out with the whitespace before it when the instance carries none (UI-WEB-177). The start tag of a root is placed as UI-WEB-257 says.
+
+### UI-WEB-253 — A name listed in the `data-ds-attr` of an instance that the sample does not declare there, or that the element does not carry, is `EMBED-NO-TARGET`
+- **kind:** req
+- **depends:** UI-WEB-177, UI-WEB-181, UI-WEB-189, UI-WEB-247, UI-WEB-251, UI-WEB-252
+
+An element of the instance corresponds to the element of the sample of X at the same place in the expansion (UI-WEB-177). A listed name is `EMBED-NO-TARGET <file>:<line> <ID> <state> <entry>`, `<entry>` the name, when the sample does not declare it on that element, when that element of the instance has no such attribute written, or when the same name is listed twice on it (UI-WEB-181). The instance is left untouched with everything inside it.
+So removing a declaration from the sample makes each instance that lists it a finding and never a silent loss of the attribute. A name declared on two elements and listed on both is no finding, though UI-WEB-189 makes a text entry listed on two elements one.
+
+### UI-WEB-254 — A copy matches a state, or a set of states, also when it differs from the expansion at a declared attribute, by value or by presence
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-198, UI-WEB-205, UI-WEB-230, UI-WEB-244, UI-WEB-247, UI-WEB-251, UI-WEB-252
+
+The copy may carry a declared attribute of an element with any value, or not carry it, whether the sample has the attribute there or not. An owned attribute of the copy stands where UI-WEB-252 puts it, in the order and the form compared as UI-WEB-194 compares attributes, and every other attribute is compared as before.
+An attribute is a place that a mark makes free, so the copy is aligned for the inference of UI-WEB-198 and matches a set of UI-WEB-230 with it. An attribute that no sample declares and that the copy differs at is no such place: the copy is `CONVERT-UNMATCHED` with the place `attribute <name>` (UI-WEB-205). A change that a state makes at a declared attribute is not judged for a candidate (UI-WEB-244).
+
+### UI-WEB-255 — `convert` writes the record of the owned attributes of a matched copy and never infers a declaration
+- **kind:** req
+- **depends:** UI-WEB-204, UI-WEB-205, UI-WEB-207, UI-WEB-247, UI-WEB-251, UI-WEB-252, UI-WEB-254
+
+`convert` inserts into a matched copy a `data-ds-attr` on each element that carries owned attributes, listing them as UI-WEB-251 says, at the place of UI-WEB-252, with the whitespace that separates it; the owned attributes stay as the copy has them. It adds nothing to the sample of the element for an attribute, and prints no `CONVERT-MARK` line for one (UI-WEB-207).
+Declaring an attribute instance-owned is the Designer's decision, made by hand in the sample. A copy that differs at an undeclared attribute stays unmatched (UI-WEB-254). A second `convert` finds the converted copy as an instance and changes nothing (UI-WEB-204).
+
+### UI-WEB-256 — `refresh` keeps every owned attribute of an instance as written, a second `refresh` changes nothing, and `check` finds no drift at an owned attribute
+- **kind:** req
+- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-162, UI-WEB-251, UI-WEB-252
+
+An instance that differs from the expansion of the sample of its element only at its listed owned attributes (UI-WEB-251), by value or by presence, is rewritten in no byte by `refresh` (UI-WEB-155) and is no `EMBED-DRIFT` of `check` (UI-WEB-162), so the owned attributes of every instance are what the instance wrote.
+When the rest of the instance is stale, `refresh` rewrites it and keeps the owned attributes as UI-WEB-252 places them; the second `refresh` of that file changes nothing (UI-WEB-155).
+
+### UI-WEB-257 — In the start tag of a root the `data-ds-attr` follows the records of UI-WEB-178, then the carried owned attributes that the sample does not have there
+- **kind:** req
+- **depends:** UI-WEB-178, UI-WEB-251, UI-WEB-252, UI-WEB-255
+
+The sample's own `data-ds-attr` is dropped from the root, as UI-WEB-178 drops its other marks. The attributes of the root that the sample has stay in their order, an owned attribute of them being written as UI-WEB-252 says (at its place, with the value of the instance, or left out), and the records follow in the order of UI-WEB-178: `data-ds-state`, `data-ds-class`, `data-ds-text`, `data-ds-slot`.
+After them stands `data-ds-attr` with the owned attributes that the root carries, when it carries any, and after it each of those that the sample does not have on the root, in the order of the declaration. The result is what `convert` writes into a matched copy (UI-WEB-255), so a second `convert` and a second `refresh` change nothing.
+
+### UI-WEB-258 — A conflict at the declaration itself is cleared by nothing: two states that change `data-ds-attr` differently, or one that drops it while another changes it, are an `EMBED-STATE-CONFLICT`
+- **kind:** req
+- **depends:** UI-WEB-222, UI-WEB-223, UI-WEB-247
+
+The mark `data-ds-attr` is an attribute of its element like any other in the composition (UI-WEB-222), so two states that set different values of it, or one that removes it while another changes it, conflict at `attribute <path> data-ds-attr`. The clearing of UI-WEB-223 is for the attributes that a declaration names, never for the declaration, so no override or fill of the instance clears this conflict, and the instance is left untouched with `EMBED-STATE-CONFLICT`, as for a text mark whose own mark differs between states.
+Example: the base state declares `type`, the state `wide` declares `type data-testid` and the state `flat` has no declaration, so `wide flat` conflicts at the declaration. A conflict at an attribute that the declaration names is still cleared as UI-WEB-223 says, and the declaration that stands in a composition without a conflict is the one of UI-WEB-247.
+
+### UI-WEB-259 — An attribute selector anywhere in the prelude of an at-rule, statement or block, reads the attribute
+- **kind:** req
+- **depends:** UI-WEB-248, UI-WEB-250
+
+The prelude of every at-rule is read for attribute selectors as the selector of a rule is (UI-WEB-250), whether the at-rule is a block or a statement ending in `;`. So `@custom-selector :--b [data-v=on], [data-w];` names `data-v` and `data-w`, and `@import url(x.css) supports(selector([data-i]));` names `data-i`, and a declaration of such a name is refused as UI-WEB-248 says.
+
+### UI-WEB-260 — A conflict at an attribute is cleared only when the declaration of the composed result names it
+- **kind:** req
+- **depends:** UI-WEB-222, UI-WEB-223, UI-WEB-247, UI-WEB-251, UI-WEB-258
+
+An attribute that the `data-ds-attr` of the composed result names on its element (UI-WEB-247) is a place that the instance owns, whether it carries it or not, since the expansion takes nothing of it from the sample (UI-WEB-251). A conflict (UI-WEB-222) at such an attribute is cleared as UI-WEB-223 clears it, with no finding and no warning.
+A conflict at an attribute that the composed declaration lacks stays an `EMBED-STATE-CONFLICT`, however the samples of the states declare it: when one state drops the declaration that the base has and another keeps it, a conflict at an attribute that the base named is not cleared. A conflict at the declaration itself is that of UI-WEB-258.

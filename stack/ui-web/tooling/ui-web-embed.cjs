@@ -21,6 +21,10 @@
 //   - `refresh` replaces an instance whole by its expansion; `check` is the same computation that writes nothing: an instance
 //     that differs from its expansion in any byte is `EMBED-DRIFT` (a version tag below the current plain integer is the
 //     non-failing `DEBT-EMBED-DRIFT` unless `--release`, UI-WEB-164);
+//   - an attribute that the sample declares owned (`data-ds-attr`, UI-WEB-247) is the instance's entirely: the expansion keeps the
+//     instance's own value or absence and takes nothing of it from the sample (UI-WEB-251, 252, 257); a declaration of a name that a
+//     stylesheet of the palette reads, or of class, style, hidden, a data-ds attribute or a text-valued attribute, breaks the rules of
+//     the marks (UI-WEB-248 to 250, ui-web-embed-attrs.cjs reads the stylesheets);
 //   - a failure is a finding that names the instance and leaves it untouched with everything inside it (UI-WEB-181, 182, 187).
 //
 // Exit: 0 no finding; 1 a finding; 2 a usage error or a bad config (UI-WEB-154). `--root` is the root of the project.
@@ -34,6 +38,7 @@ const linkage = require('../../ui/tooling/ui-linkage.cjs');
 const core = require('../../ui/tooling/ui-screenshots-core.cjs');
 const markup = require('./ui-web-markup.cjs');
 const { VOID, scanSample } = require('./ui-web-class-ownership.cjs');
+const { attributesRead } = require('./ui-web-embed-attrs.cjs');
 const convertModule = require('./ui-web-embed-convert.cjs');
 const { compose: composeSamples } = require('./ui-web-embed-compose.cjs');
 
@@ -45,8 +50,10 @@ const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 // UI-WEB-174: a name, and the text-valued attributes an entry may name.
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const ATTRS = new Set(['value', 'placeholder', 'aria-label', 'title', 'alt']);
-// The attributes of the root of a sample that the expansion writes itself (UI-WEB-178).
-const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot'];
+// The attributes of the root of a sample that the expansion writes itself (UI-WEB-178, UI-WEB-257).
+const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot', 'data-ds-attr'];
+// UI-WEB-248: a name that no sample may declare as an attribute an instance owns, whatever the stylesheets read.
+const deniedByName = (n) => n === 'class' || n === 'style' || n === 'hidden' || n === 'data-ds' || n.startsWith('data-ds-') || ATTRS.has(n);
 const NO_ELEMENTS = new Set();
 // The deepest nesting of instances that is expanded (UI-WEB-180): the instances inside slot fills of one file, and the samples that embed
 // samples, each counted from 1. Deeper is EMBED-TOO-DEEP at the instance, never a crash: the recursion is bounded by it.
@@ -141,9 +148,25 @@ function findInstances(file, lo, hi, own) {
   return list;
 }
 
-// What an instance written in `text` says (UI-WEB-176): its element, state, extension flag, overrides, fills and classes. Only the
-// elements whose nearest `data-ds` ancestor-or-self is the instance root carry its marks; a fill is opaque, so what lies inside
-// a filled slot is not read for marks (its instances are judged on their own).
+// The place of every element of the one rooted at `els[first]`, as the child indices from the root: `r`, `r.0`, `r.0.2`. An element of
+// an instance and the element of the sample of X that it expands from stand at the same path (UI-WEB-177, UI-WEB-253): a path counts
+// element children only, so a fill, which replaces what lies in one element, moves no path outside it.
+function elementPaths(els, first) {
+  const end = els[first].end === null ? Infinity : els[first].end;
+  const paths = new Map([[first, 'r']]);
+  const kids = new Map();
+  for (let i = first + 1; i < els.length && els[i].start < end; i++) {
+    const p = els[i].parent;
+    const n = kids.get(p) || 0;
+    kids.set(p, n + 1);
+    paths.set(i, `${paths.get(p)}.${n}`);
+  }
+  return paths;
+}
+
+// What an instance written in `text` says (UI-WEB-176): its element, state, extension flag, overrides, fills, owned attributes and
+// classes. Only the elements whose nearest `data-ds` ancestor-or-self is the instance root carry its marks; a fill is opaque, so what
+// lies inside a filled slot is not read for marks (its instances are judged on their own).
 function readInstance(file, el) {
   const { text, els, owner } = file;
   // The names of `data-ds-state` in the order written (UI-WEB-218); `state` is their comma-joined token that every finding
@@ -158,9 +181,13 @@ function readInstance(file, el) {
     extension: el.attrs.has('data-ds-change') && hasChange(el.attrs.get('data-ds-change')),
     overrides: [],
     fills: [],
+    // [{path, names, texts}]: the owned attributes listed on an element (UI-WEB-251); `texts` maps a name to the attribute as written
+    // (name to end of value, UI-WEB-252) or to null when the element has no such attribute.
+    owned: [],
     classes: tokens(el.attrs.get('data-ds-class')),
     rootClasses: tokens(el.attrs.get('class')),
   };
+  const listing = [];
   const ownerIsRoot = (i) => owner[i] === el.index;
   // The place of an override in the instance: the text between the tags of its element, or the attribute as written there. A
   // null value is an entry whose place holds no text or no such attribute (EMBED-NO-TARGET).
@@ -182,9 +209,22 @@ function readInstance(file, el) {
     if (e.attrs.has('data-ds-text')) {
       for (const entry of tokens(e.attrs.get('data-ds-text'))) inst.overrides.push({ entry, value: valueOf(e, entry) });
     }
+    if (e.attrs.has('data-ds-attr')) listing.push(i);
     if (e.attrs.has('data-ds-slot')) {
       inst.fills.push({ name: e.attrs.get('data-ds-slot').trim(), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void });
       skipUntil = e.closed ? e.end : Infinity;
+    }
+  }
+  if (listing.length > 0) {
+    const paths = elementPaths(els, el.index);
+    for (const i of listing) {
+      const names = tokens(els[i].attrs.get('data-ds-attr'));
+      const texts = new Map();
+      for (const n of names) {
+        const s = spanOf(els[i], n);
+        texts.set(n, s === undefined ? null : text.slice(s.start, s.end));
+      }
+      inst.owned.push({ path: paths.get(i), names, texts });
     }
   }
   return inst;
@@ -210,17 +250,19 @@ function rootEdits(T, R, parentClasses) {
   return { edits, point, classTail };
 }
 
-// The marks of the sample of X, read from the markup of its root element `T` (UI-WEB-174, UI-WEB-175): those on the elements whose
-// nearest `data-ds` ancestor-or-self is the root. Returns {error} when the sample breaks a rule of the marks, else
-// {texts: entry -> {idx}, slots: name -> idx, slotOf: idx -> name, entriesOf: idx -> [entry], markEls: [idx]}.
-function readMarks(T, els) {
+// The marks of the sample of X, read from the markup of its root element `T` (UI-WEB-174, UI-WEB-175, UI-WEB-247): those on the elements
+// whose nearest `data-ds` ancestor-or-self is the root. `readSheets` returns the lower-case names the stylesheets of the palette read
+// (UI-WEB-250), or null when they cannot be read (UI-WEB-249); it is called only when a declaration needs it. Returns {error} when the
+// sample breaks a rule of the marks, else {texts: entry -> {idx}, slots: name -> idx, slotOf: idx -> name, entriesOf: idx -> [entry],
+// owned: idx -> [declared name], ownedByPath: path -> idx, markEls: [idx]}.
+function readMarks(T, els, readSheets) {
   const owner = new Array(els.length);
   const children = new Array(els.length).fill(0);
   els.forEach((e, i) => {
     owner[i] = hasDs(e) ? i : (e.parent >= 0 ? owner[e.parent] : -1);
     if (e.parent >= 0) children[e.parent]++;
   });
-  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), markEls: [] };
+  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), ownedByPath: new Map(), markEls: [] };
   for (let i = 0; i < els.length; i++) {
     if (owner[i] !== 0) continue;
     const e = els[i];
@@ -252,7 +294,27 @@ function readMarks(T, els) {
       marks.slotOf.set(i, name);
       marked = true;
     }
+    if (e.attrs.has('data-ds-attr')) {
+      const list = tokens(e.attrs.get('data-ds-attr'));
+      for (const n of list) {
+        if (!NAME_RE.test(n)) return { error: `owned attribute ${JSON.stringify(n)} is not a lower-case attribute name` };
+        if (list.indexOf(n) !== list.lastIndexOf(n)) return { error: `owned attribute ${JSON.stringify(n)} occurs twice in one declaration` };
+        if (deniedByName(n)) return { error: `owned attribute ${JSON.stringify(n)} is class, style, hidden, a data-ds attribute or a text-valued attribute` };
+      }
+      if (list.length > 0) {
+        const read = readSheets();
+        if (read === null) return { error: 'the stylesheets of the palette cannot be read, so no owned attribute can be verified' };
+        const bad = list.find((n) => read.has(n));
+        if (bad !== undefined) return { error: `owned attribute ${JSON.stringify(bad)} is read by a stylesheet of the palette` };
+      }
+      marks.owned.set(i, list);
+      marked = true;
+    }
     if (marked) marks.markEls.push(i);
+  }
+  if (marks.owned.size > 0) {
+    const paths = elementPaths(els, 0);
+    for (const i of marks.owned.keys()) marks.ownedByPath.set(paths.get(i), i);
   }
   return marks;
 }
@@ -290,6 +352,21 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
     overridden.set(ov.entry, ov.value);
   }
 
+  // Owned attributes (UI-WEB-251, UI-WEB-253): a listed name stands on the element of the sample at the same path, which declares it,
+  // and the element of the instance writes the attribute. Anything else is a name that nothing in the sample owns any more.
+  const carried = new Map(); // sample element -> name -> the attribute as the instance writes it
+  for (const o of inst.owned) {
+    const idx = marks.ownedByPath.get(o.path);
+    const decl = idx === undefined ? undefined : marks.owned.get(idx);
+    const mine = new Map();
+    for (const n of o.names) {
+      const written = o.texts.get(n);
+      if (decl === undefined || !decl.includes(n) || written === null || mine.has(n) || covered(els[idx].start, -1)) { add('EMBED-NO-TARGET', n); continue; }
+      mine.set(n, written);
+    }
+    if (mine.size > 0) carried.set(idx, mine);
+  }
+
   // Classes (UI-WEB-179, UI-WEB-187).
   for (const c of inst.classes) if (!(ownedP.has(c) && !ownedX.has(c))) add('EMBED-FOREIGN-CLASS', c);
   const accounted = new Set([...src.rootClasses, ...inst.classes]);
@@ -297,9 +374,29 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   if (findings.length > 0) return { findings };
 
   const edits = [];
+  let rootOwned = '';
   for (const m of marks.markEls) {
     const e = els[m];
     if (m !== 0 && covered(e.start, -1)) continue;
+    const decl = marks.owned.get(m);
+    if (decl !== undefined) {
+      // The sample's value of a declared attribute is no default (UI-WEB-251): the instance's attribute stands at the place of the
+      // sample's own one, a name it does not carry is gone, and a carried name the sample lacks follows the record (UI-WEB-252).
+      const mine = carried.get(m) || new Map();
+      for (const n of decl) {
+        const s = spanOf(e, n);
+        if (s === undefined) continue;
+        edits.push(mine.has(n) ? { start: s.start, end: s.end, insert: mine.get(n) } : removal(T, e, s));
+      }
+      const names = decl.filter((n) => mine.has(n));
+      const follow = names.filter((n) => spanOf(e, n) === undefined).map((n) => ` ${mine.get(n)}`).join('');
+      const record = names.length > 0 ? `data-ds-attr="${names.join(' ')}"${follow}` : '';
+      if (m === 0) rootOwned = record === '' ? '' : ` ${record}`;
+      else {
+        const markSpan = spanOf(e, 'data-ds-attr');
+        edits.push(record === '' ? removal(T, e, markSpan) : { start: markSpan.start, end: markSpan.end, insert: record });
+      }
+    }
     const entries = marks.entriesOf.get(m) || [];
     if (m !== 0) {
       const textSpan = spanOf(e, 'data-ds-text');
@@ -338,6 +435,7 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
   const rootSlot = marks.slotOf.get(0);
   if (rootSlot !== undefined && filled.has(rootSlot)) tail += ` data-ds-slot="${rootSlot}"`;
+  tail += rootOwned;
   edits.push({ start: re.point, end: re.point, insert: tail });
   return { text: markup.applyEdits(T, edits) };
 }
@@ -423,6 +521,31 @@ async function run(o) {
     loaded.set(rel, r);
     return r;
   };
+
+  // UI-WEB-249: the names the stylesheets behind the `styles` of every palette element read, found once and only when a sample holds a
+  // declaration. null is a stylesheet that cannot be read or parsed: no declaration can then be verified, so every one is refused.
+  let sheetReads;
+  const readSheets = () => {
+    if (sheetReads !== undefined) return sheetReads;
+    const sheets = new Set();
+    for (const el of palette.values()) {
+      for (const rel of el.styles) if (rel.endsWith('.css') && !rel.endsWith('.inline.css')) sheets.add(rel);
+    }
+    const names = new Set();
+    sheetReads = names;
+    for (const rel of [...sheets].sort(cmp)) {
+      try {
+        for (const n of attributesRead(fs.readFileSync(path.join(o.root, ...rel.split('/')), 'utf8').replace(/^﻿/, ''))) names.add(n);
+      } catch (e) {
+        // A file that cannot be read (a system error code) and a stylesheet that does not parse are the same fact: unverifiable.
+        if (!(e instanceof markup.ParseError) && typeof e.code !== 'string') throw e;
+        sheetReads = null;
+        break;
+      }
+    }
+    return sheetReads;
+  };
+  const readMarksOf = (T, els) => readMarks(T, els, readSheets);
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
   const scans = new Map();
@@ -540,7 +663,7 @@ async function run(o) {
       const instances = findInstances(f, R.tagEnd, R.closeStart, NO_ELEMENTS);
       // Where a sample has marks or instances, an element no end tag closes makes the nesting uncertain, as it does for a file
       // being rewritten: the sample cannot be a source.
-      const marked = [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot'));
+      const marked = [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
       if ((instances.length > 0 || marked) && inside.some((e) => !e.closed)) return bad;
       const ctx = newContext(f, 'refresh', stack, null);
       ctx.deps = [];
@@ -569,7 +692,7 @@ async function run(o) {
       }
       const T = markup.applyEdits(f.text.slice(R.start, R.end), edits.map((e) => ({ start: e.start - R.start, end: e.end - R.start, insert: e.insert })));
       const els = markup.elements(T);
-      const marks = readMarks(T, els);
+      const marks = readMarksOf(T, els);
       if (marks.error !== undefined || els.length === 0 || !els[0].closed) return bad;
       return { T, els, marks, rootClasses: tokens(els[0].attrs.get('class')), reach, height, sample: rel };
     } catch (e) {
@@ -669,7 +792,7 @@ async function run(o) {
       }
       let els;
       try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
-      const marks = els.length === 0 ? { error: 'unparsable' } : readMarks(composed.text, els);
+      const marks = els.length === 0 ? { error: 'unparsable' } : readMarksOf(composed.text, els);
       // The composition broke a rule of the marks (UI-WEB-174): no sample to expand.
       if (marks.error !== undefined || !els[0].closed) return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${baseSrc.sample}`);
       src = { T: composed.text, els, marks, rootClasses: tokens(els[0].attrs.get('class')) };
@@ -720,7 +843,7 @@ async function run(o) {
       setText: (rel, text) => { loaded.set(rel, parseFile(rel, text)); },
       resetSources: () => sources.clear(),
       resolveSample, ownedOfParent, ownedOfElement,
-      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE },
+      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE },
     });
     for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };

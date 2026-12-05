@@ -35,10 +35,10 @@ There is a conflict when two states set different values of one attribute, or on
 
 ### UI-WEB-223 — A conflict at a place that the instance itself overrides or fills is no conflict: the override stands, with no finding and no warning
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-222, UI-WEB-228, UI-WEB-242, UI-DSG-72
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-222, UI-WEB-228, UI-WEB-242, UI-WEB-260, UI-DSG-72
 
-The places that an instance overrides are the text or the attribute value that an entry of its `data-ds-text` names (UI-WEB-174), and the content of a slot that it fills (UI-WEB-175), the whole content inside the slot. A conflict (UI-WEB-222) whose place is one of them, or lies inside a filled slot, is cleared: the override or the fill is written as UI-WEB-177 says, and the tool prints no finding and no warning for the cleared conflict.
-The mark that an entry or a slot names is the one that the sample of the base state or of a named state carries (UI-WEB-242 for a node that a state adds). Every other conflict stays a finding. The tool never judges whether a combination makes sense: that is the Designer's review (UI-DSG-72).
+The places that an instance overrides are the text or the attribute value that an entry of its `data-ds-text` names (UI-WEB-174), and the content of a slot that it fills (UI-WEB-175), the whole content inside the slot. An attribute that the declaration of the composed result names is such a place too, as UI-WEB-260 says. A conflict (UI-WEB-222) whose place is one of them, or lies inside a filled slot, is cleared: the override or the fill is written as UI-WEB-177 says, and the tool prints no finding and no warning for the cleared conflict.
+The mark that an entry or a slot names is the one that the composed result carries on that element; a mark that only the base state or one named state carries, and the composed result does not, clears nothing, so a conflict at its place stays a finding (UI-WEB-242 for a node that a state adds). Every other conflict stays a finding. The tool never judges whether a combination makes sense: that is the Designer's review (UI-DSG-72).
 
 ### UI-WEB-224 — An instance of several states is composed against the base state of its element, and an element with no base state has no composition: `EMBED-NO-BASE`
 - **kind:** req

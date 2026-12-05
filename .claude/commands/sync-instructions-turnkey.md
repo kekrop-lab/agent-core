@@ -2,7 +2,7 @@
 description: Sync this working copy's vendored agent-core instructions to the latest (or a given) tag AND merge the resulting bump-MR, returning the working copy to the default branch — the turnkey variant of /sync-instructions, unpaused end to end except when the sync range carries adoption notes or a newly available layer.
 argument-hint: [tag] [--layers <set>]
 ---
-<!-- VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core -->
 
 # /sync-instructions-turnkey
 
@@ -152,7 +152,7 @@ DEFAULT_BRANCH="$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)
 DEFAULT_BRANCH="${DEFAULT_BRANCH#origin/}"
 
 git checkout "$DEFAULT_BRANCH"
-git pull
+git pull --ff-only
 
 # GitLab already deleted the remote branch itself (remove_source_branch=true
 # on the bump-MR) — never `git push origin --delete`, it fails with "remote

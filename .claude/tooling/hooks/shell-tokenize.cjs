@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * shell-tokenize — the shared quote-aware, order-sensitive shell tokenizer
  * `tooling/hooks/glab-identity.cjs`, `tooling/hooks/bash-host-guard.cjs` AND
@@ -260,6 +260,116 @@
 // token, never a substring anywhere in a larger string.
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
+/*
+ * TWO READINGS (#1240). The tokenizer is a heuristic, and every fix that makes it read more like a shell can also
+ * make it read a command differently from how the guards were proven against it. So a guard judges a command under
+ * BOTH readings and denies when EITHER denies; a fix can then only add denials, never remove one:
+ *   - 'master': the tokenizer exactly as it was before #1240 (comments only when a caller asks with
+ *     `{ comments: true }`, no `$'...'` reading, the old here-doc delimiter reader);
+ *   - 'new': comments for every caller, `$'...'` as ANSI-C quoting, the here-doc delimiter unquoted as bash does.
+ * `currentReading` is module state, so the whole recursion of a guard (substitution bodies, `sh -c` strings,
+ * here-doc bodies) stays in one reading. A hook process starts in 'new'; its allow() calls `nextReading(main)`,
+ * which re-runs the guard's own main() once under 'master' (stdin is cached by `cachedStdin`); the re-run denies
+ * and exits, or allows and returns. `opts.reading` on tokenize() selects one reading for that call (tests).
+ * SHELL_TOKENIZE_READINGS=master pins a process to the master reading alone: it is how the tests measure what
+ * master denies; any other value leaves both readings on.
+ */
+const MASTER_ONLY = process.env.SHELL_TOKENIZE_READINGS === 'master';
+let currentReading = MASTER_ONLY ? 'master' : 'new';
+let stdinCache = null;
+
+function isMasterReading() { return currentReading === 'master'; }
+
+/** Runs fn under the named reading ('master' or 'new') and restores the previous one. */
+function withReading(reading, fn) {
+  if (reading !== 'master' && reading !== 'new') throw new Error('unknown tokenizer reading: ' + reading);
+  const previous = currentReading;
+  currentReading = reading;
+  try { return fn(); } finally { currentReading = previous; }
+}
+
+/** The stdin text, read once: a guard re-run under the second reading needs the same payload. */
+function cachedStdin(read) {
+  if (stdinCache === null) stdinCache = read();
+  return stdinCache;
+}
+
+/**
+ * Called from a hook's allow(): when this process has judged the command under the 'new' reading only, re-run the
+ * guard's main() under 'master'. A deny in the re-run exits the process; an allow returns here and the caller exits 0.
+ * An error in the re-run goes to `onError`, the guard's own outer-catch behaviour (the same code its tail runs), so the
+ * error ends as it would on master for that guard: a deny where master denies (the PowerShell path of the commit guards),
+ * otherwise the fail-open return.
+ */
+function nextReading(rerun, onError) {
+  if (MASTER_ONLY || currentReading !== 'new') return;
+  currentReading = 'master';
+  try {
+    rerun();
+  } catch (error) {
+    if (typeof onError === 'function') onError(error);
+  }
+}
+
+/**
+ * Reads an ANSI-C string `$'...'` whose opening `$'` starts at `startIdx`. Inside it a backslash
+ * escapes the next character, so `\'` does not end the string (a plain `'...'` span cannot
+ * hold a quote at all, which is why the two need separate readers). Returns `{ value, end, closed }`:
+ * `value` is the string as bash expands it, `end` the index just past the closing quote, or
+ * `command.length` when unterminated.
+ *
+ * The end is found first, pair by pair as bash's lexer does, and the content is decoded after.
+ * Decoding follows bash (measured against bash 5.3): a NUL ends the string (`\0`, `\x00`, `\u0000`,
+ * `\c@`, `\400`), so `$'git\x00' push` is the command `git`; `\c?` is DEL; `\c\\` is 0x1c; an escape
+ * that does not decode (`\x` with no digit, `\z`, a code point above 0x10ffff) keeps its backslash.
+ * `\u`/`\U` above 0x7f decode as in a UTF-8 locale (bash in the C locale keeps them literal); either
+ * way the word holds a non-ASCII character and never equals a command name a guard looks for.
+ */
+const ANSI_C_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+
+function consumeAnsiCString(command, startIdx) {
+  const n = command.length;
+  const bodyStart = startIdx + 2;
+  let j = bodyStart;
+  while (j < n && command[j] !== "'") j += command[j] === '\\' ? 2 : 1;
+  const closed = j < n;
+  const body = command.slice(bodyStart, Math.min(j, n));
+  let value = '';
+  let ended = false; // a NUL was produced: the rest of the string is dropped, as bash does
+  function emit(text) { if (!ended) value += text; }
+  function emitCode(code) { if (code === 0) ended = true; else emit(String.fromCharCode(code)); }
+  let i = 0;
+  while (i < body.length) {
+    if (body[i] !== '\\' || i + 1 >= body.length) { emit(body[i]); i++; continue; }
+    const e = body[i + 1];
+    let m;
+    if (Object.prototype.hasOwnProperty.call(ANSI_C_SIMPLE, e)) {
+      emit(ANSI_C_SIMPLE[e]);
+      i += 2;
+    } else if (/[0-7]/.test(e)) {
+      m = /^[0-7]{1,3}/.exec(body.slice(i + 1, i + 4));
+      emitCode(parseInt(m[0], 8) & 0xff);
+      i += 1 + m[0].length;
+    } else if (e === 'x' && (m = /^[0-9a-fA-F]{1,2}/.exec(body.slice(i + 2, i + 4)))) {
+      emitCode(parseInt(m[0], 16));
+      i += 2 + m[0].length;
+    } else if ((e === 'u' || e === 'U') && (m = new RegExp('^[0-9a-fA-F]{1,' + (e === 'u' ? 4 : 8) + '}').exec(body.slice(i + 2, i + 10))) && parseInt(m[0], 16) <= 0x10ffff) {
+      const cp = parseInt(m[0], 16);
+      if (cp === 0) ended = true; else emit(String.fromCodePoint(cp));
+      i += 2 + m[0].length;
+    } else if (e === 'c' && i + 2 < body.length) {
+      const ch = body[i + 2];
+      if (ch === '?') { emitCode(0x7f); i += 3; }
+      else if (ch === '\\') { emitCode(0x1c); i += 3; if (body[i] === '\\') i++; }
+      else { emitCode(ch.toUpperCase().charCodeAt(0) & 0x1f); i += 3; }
+    } else {
+      emit('\\' + e); // an escape that does not decode keeps its backslash, as in bash
+      i += 2;
+    }
+  }
+  return { value, end: closed ? j + 1 : n, closed };
+}
+
 /**
  * Consumes a `$(...)`/backtick command-substitution span starting at
  * `startIdx` (the character right after the opening `$(`/backtick),
@@ -309,6 +419,9 @@ function consumeParenSubstitution(command, startIdx, skipComments) {
       while (i < n && command[i] !== '\n') i++;
       continue;
     }
+    // `$'...'` is ANSI-C quoting: `\'` inside it is not a closer (the `$$` pair above already
+    // consumed a PID's second `$`, so a `$'` reached here is a real opener).
+    if (!isMasterReading() && c === '$' && command[i + 1] === "'") { i = consumeAnsiCString(command, i).end; continue; }
     if (c === '"' || c === "'") {
       const q = c;
       i++;
@@ -443,7 +556,72 @@ function scanForSubstitutions(command, start, end, substitutions, skipComments) 
  * line (a here-doc operator can be followed by more real syntax before the
  * line ends, e.g. a pipe).
  */
-function tryParseHeredocStart(command, startIdx) {
+function tryParseHeredocStartNew(command, startIdx) {
+  const n = command.length;
+  let i = startIdx + 2; // past the confirmed "<<"
+  let stripTabs = false;
+  if (command[i] === '-') { stripTabs = true; i++; }
+  // Skip spaces/tabs (not newline) between the operator and the delimiter.
+  while (i < n && (command[i] === ' ' || command[i] === '\t')) i++;
+  if (i >= n) return null;
+
+  const c = command[i];
+  if (c === '\n' || c === ';' || c === '&' || c === '|') return null; // no delimiter word present
+  if (c === '<') return null; // "<<<" here-string — not a here-doc, see header comment
+
+  // The delimiter is one shell word: its quote parts (`'..'`, `".."`, `$'..'`, `$".."`, a backslash) are removed and any
+  // of them makes the body unexpanded. A delimiter read literally (`$'EOF'` as the text `$'EOF'`) never matches its
+  // terminator line, and the unterminated body would then swallow every later command.
+  let delim = '';
+  let quoted = false;
+  while (i < n && !/\s/.test(command[i]) && !';&|<>'.includes(command[i])) {
+    const d = command[i];
+    // A command substitution is part of the delimiter word, taken literally: its parens do not end the word.
+    if (d === '$' && command[i + 1] === '(') {
+      const sub = consumeParenSubstitution(command, i + 2, true);
+      delim += command.slice(i, sub.end);
+      i = sub.end;
+    } else if (d === '`') {
+      const sub = consumeBacktickSubstitution(command, i + 1);
+      delim += command.slice(i, sub.end);
+      i = sub.end;
+    } else if (d === '$' && command[i + 1] === "'") {
+      quoted = true;
+      const ansi = consumeAnsiCString(command, i);
+      if (!ansi.closed) return null; // unterminated quote in the delimiter itself — bail, treat as literal
+      delim += ansi.value;
+      i = ansi.end;
+    } else if (d === '"' || d === "'" || (d === '$' && command[i + 1] === '"')) {
+      quoted = true; // #316 — see this module's own header, "Here-doc bodies"
+      const quote = d === '$' ? '"' : d;
+      i += d === '$' ? 2 : 1;
+      while (i < n && command[i] !== quote) {
+        // Inside double quotes bash removes a backslash only before $, a backtick, ", \ and a newline.
+        if (quote === '"' && command[i] === '\\' && i + 1 < n && '$`"\\\n'.includes(command[i + 1])) {
+          delim += command[i + 1];
+          i += 2;
+          continue;
+        }
+        delim += command[i];
+        i++;
+      }
+      if (i >= n) return null; // unterminated quote in the delimiter itself — bail, treat as literal
+      i++; // skip closing quote
+    } else if (d === '\\' && i + 1 < n) {
+      quoted = true;
+      delim += command[i + 1];
+      i += 2;
+    } else {
+      delim += d;
+      i++;
+    }
+  }
+  if (delim === '') return null;
+  return { delim, stripTabs, quoted, nextIndex: i };
+}
+
+/** The master reading of a here-doc start: the delimiter word is read as written, with no quote removal beyond one quoted span. */
+function tryParseHeredocStartMaster(command, startIdx) {
   const n = command.length;
   let i = startIdx + 2; // past the confirmed "<<"
   let stripTabs = false;
@@ -481,6 +659,10 @@ function tryParseHeredocStart(command, startIdx) {
   }
   if (delim === '') return null;
   return { delim, stripTabs, quoted, nextIndex: i };
+}
+
+function tryParseHeredocStart(command, startIdx) {
+  return isMasterReading() ? tryParseHeredocStartMaster(command, startIdx) : tryParseHeredocStartNew(command, startIdx);
 }
 
 /**
@@ -582,13 +764,16 @@ function wordsSinceLastOpValues(tokens) {
  * `{type: 'op', value}` / `{type: 'word', value}` entries. See the header
  * comment for the full contract.
  *
- * `opts.comments` (opt-in, #908, gitlab-fence only): a `#` that opens a word,
- * outside quotes, starts a comment to the end of the line, as in a POSIX shell. Its
- * characters are dropped from the stream (an apostrophe in it no longer flips the
- * quoting) and the texts are exposed as `tokens.comments`, so a caller can still
- * scan them. Off by default: every other guard tokenizes exactly as before.
+ * Comments (#908, on for every caller since #1240): a `#` that opens a word, outside quotes, starts a
+ * comment to the end of the line, as in a POSIX shell. Its characters are dropped from the stream (an
+ * apostrophe or a `<<` in it neither flips the quoting nor opens a here-doc) and the texts are exposed as
+ * `tokens.comments`, so a caller can still scan them. `opts.comments === false` turns it off.
+ * `$'...'` is read as ANSI-C quoting (`consumeAnsiCString`): a backslash escapes the next character.
  */
 function tokenize(command, opts) {
+  if (opts && opts.reading && opts.reading !== currentReading) {
+    return withReading(opts.reading, () => tokenize(command, Object.assign({}, opts, { reading: undefined })));
+  }
   const tokens = [];
   let word = null; // string | null — null means "no word currently open"
   let wordStart = null; // index in `command` where the OPEN word began — see
@@ -599,9 +784,12 @@ function tokenize(command, opts) {
   let pendingHeredocs = []; // queued {delim, stripTabs, quoted, precedingWords} entries awaiting their bodies
   const substitutions = []; // #316 — every $(...)/backtick body surfaced at THIS level, in order
   const heredocs = []; // #357 — every here-doc's own {delim, quoted, body, precedingWords}, in order
-  const comments = []; // opts.comments only: the comment texts, in order
-  const skipComments = !!(opts && opts.comments);
+  const comments = []; // the comment texts, in order
+  // A comment is a comment for every guard: a heredoc opener or a quote inside one must never change what the next line is.
+  const skipComments = isMasterReading() ? !!(opts && opts.comments) : !(opts && opts.comments === false);
   let braceDepth = 0; // open `${` expansions: a `#` inside one is pattern text, not a comment (#911)
+  // True from the opening word of a `((` arithmetic command until the word that closes it: `#` is no comment in there.
+  let inArith = false;
   const n = command.length;
   let i = 0;
 
@@ -621,7 +809,11 @@ function tokenize(command, opts) {
       // characters that built this one token — including all its quoted
       // and unquoted parts — so a single slice at flush time is both
       // sufficient and exact, no separate tracking needed.
-      tokens.push({ type: 'word', value: word, raw: command.slice(wordStart, i) });
+      const raw = command.slice(wordStart, i);
+      const last = tokens[tokens.length - 1];
+      if (!inArith && raw.startsWith('((') && !raw.endsWith('))') && (!last || last.type === 'op')) inArith = true;
+      else if (inArith && raw.endsWith('))')) inArith = false;
+      tokens.push({ type: 'word', value: word, raw });
       word = null;
       wordStart = null;
     }
@@ -632,6 +824,7 @@ function tokenize(command, opts) {
   function pushOp(value, len) {
     flushWord();
     tokens.push({ type: 'op', value });
+    if (value === '\n') inArith = false;
     i += len;
   }
 
@@ -640,11 +833,26 @@ function tokenize(command, opts) {
     const c = command[i];
     const c2 = command[i + 1];
 
-    if (skipComments && c === '#' && word === null && braceDepth === 0) {
+    // `#` opens a comment where a word would start. `(` and `)` are shell metacharacters that this tokenizer keeps in a
+    // word, so a lone bare `(` or a run of bare `)` counts as no word (`(# note`). That is decided from the SOURCE span
+    // of the open word, never its decoded value: a quoted, escaped or ANSI-C paren is a word character (`echo ")"#x`),
+    // and inside a `((` arithmetic command `#` is no comment (`inArith`): where it is ambiguous the `#` stays text.
+    // Master reading: only a `#` where no word is open, and only when the caller asked for comments.
+    const startsComment = isMasterReading()
+      ? word === null
+      : !inArith && (word === null || /^(\(|\)+)$/.test(command.slice(wordStart, i)));
+    if (skipComments && c === '#' && startsComment && braceDepth === 0) {
       let j = i;
       while (j < n && command[j] !== '\n') j++;
       comments.push(command.slice(i, j));
       i = j;
+      continue;
+    }
+
+    if (!isMasterReading() && c === '$' && c2 === "'") {
+      const ansi = consumeAnsiCString(command, i);
+      appendToWord(ansi.value);
+      i = ansi.end;
       continue;
     }
 
@@ -954,7 +1162,218 @@ function collectHeredocs(tokens) {
   return (tokens && tokens.heredocs) || [];
 }
 
+// ---------------------------------------------------------------------------
+// The shape allow-list of the heredoc exemption (TOOL-CRED-24..28, TOOL-HOOKS-17).
+//
+// A heredoc body is data, not judged, ONLY when its opener line is one of three exact shapes (S1
+// `cat`/`tee` to a file, S2 `git commit -F -`, S3 `git commit -m "$(cat <<'DELIM'`) and the text
+// around it passes the context rules. This works on the RAW text with plain line and character
+// rules and never asks the tokenizer where a body starts: a rule that parsed the shell to find
+// "the dangerous case" was found incomplete four times, a closed list of strict shapes cannot be.
+// Everything else is judged, fail closed. The fence and both guards call it; never copy it.
+// ---------------------------------------------------------------------------
+
+const PLAIN_CLASS = 'A-Za-z0-9._/@%+=:,-';
+const PLAIN_RUN_RE = new RegExp('[' + PLAIN_CLASS + ']+', 'y');
+// An opener line holds printable ASCII, spaces and tabs only (no CR, no other control character).
+const OPENER_CHARS_RE = /^[\t\x20-\x7e]*$/;
+const IDENTITY_ASSIGN_RE = /^(GIT_AUTHOR_NAME|GIT_AUTHOR_EMAIL|GIT_COMMITTER_NAME|GIT_COMMITTER_EMAIL)=[A-Za-z0-9._/@%+=:,-]+$/;
+// S3 opener, whole line: [assignments] git commit [plain words] -m "$(cat <<'DELIM'
+const S3_OPENER_RE = new RegExp(
+  '^[ \\t]*((?:[A-Za-z_]+=[' + PLAIN_CLASS + ']+[ \\t]+)*)git[ \\t]+commit((?:[ \\t]+[' + PLAIN_CLASS + ']+)*)' +
+  '[ \\t]+-m[ \\t]+"\\$\\(cat[ \\t]+<<(-?)([\'"])([' + PLAIN_CLASS + ']+)\\4[ \\t]*$');
+// The line after an S3 terminator: `)"` at the line start, then blanks and plain words only.
+const S3_CLOSE_RE = new RegExp('^\\)"(?:[ \\t]+[' + PLAIN_CLASS + ']+)*[ \\t]*$');
+// Before an opener line none of these may occur (TOOL-CRED-28): they could hide a heredoc operator,
+// a quoted span or a comment that the tokenizer and the shell read differently.
+const CONTEXT_BAN_RE = /['"`\\#$<{}()]/;
+const GROUPING_WORDS = new Set(['if', 'then', 'elif', 'else', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'select', 'function', 'coproc']);
+
+// Parses a simple opener line (S1 or S2). Returns { words, redirs, heredocs } or null for any
+// character or construct outside the shape.
+function lexSimpleOpener(line) {
+  const words = [];
+  const heredocs = [];
+  let redirs = 0;
+  let i = 0;
+  while (i < line.length) {
+    const c = line[i];
+    if (c === ' ' || c === '\t') { i++; continue; }
+    // A digit right before a redirection operator is a file-descriptor prefix (`2>`, `3<<`): not a shape.
+    const prevIsDigit = i > 0 && line[i - 1] >= '0' && line[i - 1] <= '9';
+    if (c === '<') {
+      const m = /^<<(-?)(?:'([A-Za-z0-9._/@%+=:,-]+)'|"([A-Za-z0-9._/@%+=:,-]+)")/.exec(line.slice(i));
+      if (!m || prevIsDigit) return null;
+      i += m[0].length;
+      // The delimiter ends at its closing quote: a glued character would extend the shell's delimiter word.
+      if (i < line.length && line[i] !== ' ' && line[i] !== '\t') return null;
+      heredocs.push({ delim: m[2] !== undefined ? m[2] : m[3], stripTabs: m[1] === '-' });
+      continue;
+    }
+    if (c === '>') {
+      if (prevIsDigit) return null;
+      i += line[i + 1] === '>' ? 2 : 1;
+      while (line[i] === ' ' || line[i] === '\t') i++;
+      PLAIN_RUN_RE.lastIndex = i;
+      const m = PLAIN_RUN_RE.exec(line);
+      if (!m) return null;
+      i += m[0].length;
+      redirs++;
+      continue;
+    }
+    PLAIN_RUN_RE.lastIndex = i;
+    const m = PLAIN_RUN_RE.exec(line);
+    if (!m) return null;
+    words.push(m[0]);
+    i += m[0].length;
+  }
+  return { words, redirs, heredocs };
+}
+
+// Counts the leading identity assignments (each GIT_AUTHOR_*/GIT_COMMITTER_* name at most once) in
+// front of the `git` word; null when another word stands there, a name repeats or `git` is absent.
+function takeIdentityAssignments(words) {
+  const seen = new Set();
+  let n = 0;
+  while (n < words.length && words[n] !== 'git') {
+    const m = IDENTITY_ASSIGN_RE.exec(words[n]);
+    if (!m || seen.has(m[1])) return null;
+    seen.add(m[1]);
+    n++;
+  }
+  return n < words.length ? n : null;
+}
+
+/** The shape of one opener line: { delim, stripTabs, s3 } or null when it matches none of S1-S3. */
+function matchOpenerLine(line) {
+  if (!OPENER_CHARS_RE.test(line)) return null;
+  const s3 = S3_OPENER_RE.exec(line);
+  if (s3) {
+    const prefix = s3[1].split(/[ \t]+/).filter((w) => w !== '');
+    if (prefix.length > 0 && takeIdentityAssignments(prefix.concat('git')) !== prefix.length) return null;
+    return { delim: s3[5], stripTabs: s3[3] === '-', s3: true };
+  }
+  const lex = lexSimpleOpener(line);
+  if (!lex || lex.heredocs.length !== 1) return null;
+  const { words, redirs, heredocs } = lex;
+  const shape = { delim: heredocs[0].delim, stripTabs: heredocs[0].stripTabs, s3: false };
+  if (words[0] === 'cat' || words[0] === 'tee') {
+    if (redirs > 1) return null;
+    // `tee` takes `-a` as its only option; every other word is a plain file name.
+    if (words[0] === 'tee' && words.some((w) => w.startsWith('-') && w !== '-a')) return null;
+    return shape;
+  }
+  // S2: [identity assignments] git commit [plain words] with the pair `-F -`, and no redirection.
+  const g = takeIdentityAssignments(words);
+  if (g === null || redirs !== 0 || words[g + 1] !== 'commit') return null;
+  const rest = words.slice(g + 2);
+  const f = rest.indexOf('-F');
+  return f !== -1 && rest[f + 1] === '-' ? shape : null;
+}
+
+/**
+ * The ONE allow-list of exempt heredoc bodies (TOOL-CRED-24..28). Takes the raw text of one command
+ * string and returns the character ranges `{ start, end }` (end exclusive) of the heredoc bodies that
+ * are not judged by the push guard, the commit guard and the fence's glob rule: the lines after an
+ * opener line of shape S1/S2/S3 up to its exact terminator line. Returns [] when no opener matches or
+ * when the text around the heredocs holds grouping or compound syntax (TOOL-CRED-28).
+ */
+function exemptHeredocBodies(commandText) {
+  if (typeof commandText !== 'string' || commandText.indexOf('<<') === -1) return [];
+  const lines = commandText.split('\n');
+  const starts = [];
+  let off = 0;
+  for (const l of lines) { starts.push(off); off += l.length + 1; }
+  const endOf = (j) => starts[j] + lines[j].length;
+
+  const accepted = []; // { opener, bodyStart, bodyEnd, term, close }: line indexes and body offsets
+  // Linear time (a hostile command may hold tens of thousands of openers, with equal or distinct
+  // delimiters): ONE pass indexes, per delimiter form (word, strip-tabs flag), the ascending line
+  // positions where a line equals it; the first terminator after an opener is then a binary search.
+  // The banned-character scan reads only text not read before.
+  let plainIdx = null; // line text -> line positions
+  let tabIdx = null; // line text without leading tabs -> line positions
+  const buildIndex = () => {
+    plainIdx = new Map();
+    tabIdx = new Map();
+    const add = (m, key, j) => { const a = m.get(key); if (a) a.push(j); else m.set(key, [j]); };
+    for (let j = 0; j < lines.length; j++) {
+      add(plainIdx, lines[j], j);
+      add(tabIdx, lines[j].replace(/^\t+/, ''), j);
+    }
+  };
+  // First line position > after whose text equals the delimiter form, or -1.
+  const firstTerminatorAfter = (delim, stripTabs, after) => {
+    if (!plainIdx) buildIndex();
+    const pos = (stripTabs ? tabIdx : plainIdx).get(delim);
+    if (!pos) return -1;
+    let lo = 0;
+    let hi = pos.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (pos[mid] > after) hi = mid; else lo = mid + 1; }
+    return lo < pos.length ? pos[lo] : -1;
+  };
+  let from = 0; // end of the last accepted heredoc: the text before it was already found clean
+  let banned = false; // text before the current opener holds a banned character (stays so for every later opener)
+  let k = 0;
+  while (k < lines.length) {
+    const shape = lines[k].indexOf('<<') === -1 ? null : matchOpenerLine(lines[k]);
+    let cand = null;
+    if (shape) {
+      const j = firstTerminatorAfter(shape.delim, shape.stripTabs, k);
+      // the FIRST line equal to the delimiter ends the body, whatever follows it
+      if (j !== -1 && (!shape.s3 || (j + 1 < lines.length && S3_CLOSE_RE.test(lines[j + 1])))) {
+        cand = { opener: k, bodyStart: starts[k + 1], bodyEnd: starts[j], term: j, close: shape.s3 ? j + 1 : -1 };
+      }
+    }
+    if (!cand) { k++; continue; }
+    // TOOL-CRED-28: the text before the opener line, outside the earlier accepted heredocs, must hold
+    // none of the banned characters. Text before `from` was already checked clean.
+    if (!banned && CONTEXT_BAN_RE.test(commandText.slice(from, starts[k]))) banned = true;
+    const last = cand.close === -1 ? cand.term : cand.close;
+    if (!banned) {
+      accepted.push(cand);
+      from = endOf(last);
+    }
+    k = last + 1;
+  }
+  if (accepted.length === 0) return [];
+
+  // TOOL-CRED-28, last item: the text outside the exempt bodies, apart from S3's fixed `"$(` and `)"`,
+  // holds no grouping or compound syntax.
+  let outside = '';
+  from = 0;
+  for (const a of accepted) {
+    let head = commandText.slice(from, a.bodyStart);
+    if (a.close !== -1) head = head.replace(/"\$\((?=cat[ \t]+<<[^\n]*\n$)/, '');
+    outside += head;
+    from = a.bodyEnd;
+    if (a.close !== -1) {
+      outside += commandText.slice(from, starts[a.close]); // the terminator line stays
+      outside += commandText.slice(starts[a.close] + 2, endOf(a.close)); // the close line loses its `)"`
+      from = endOf(a.close);
+    }
+  }
+  outside += commandText.slice(from);
+  if (/[{}()]/.test(outside)) return [];
+  const runs = outside.match(new RegExp('[_' + PLAIN_CLASS + ']+', 'g')) || [];
+  if (runs.some((w) => GROUPING_WORDS.has(w))) return [];
+  return accepted.map((a) => ({ start: a.bodyStart, end: a.bodyEnd }));
+}
+
+/** `commandText` with every exempt heredoc body (exemptHeredocBodies) cut out: the view of a guard that never judges them. */
+function stripExemptHeredocBodies(commandText) {
+  let out = '';
+  let from = 0;
+  for (const r of exemptHeredocBodies(commandText)) { out += commandText.slice(from, r.start); from = r.end; }
+  return out + commandText.slice(from);
+}
+
 module.exports = {
+  withReading,
+  cachedStdin,
+  nextReading,
+  exemptHeredocBodies,
+  stripExemptHeredocBodies,
   ENV_ASSIGN_RE,
   tokenize,
   groupSegments,

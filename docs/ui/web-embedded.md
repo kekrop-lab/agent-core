@@ -2,7 +2,7 @@
 - **kind:** req
 - **depends:** UI-PAL-6, UI-PAL-9, UI-STP-9, UI-WEB-152, UI-WEB-173, UI-WEB-177, UI-WEB-184, UI-WEB-227
 
-`node .claude/stack/ui-web/tooling/ui-web-embed.cjs refresh [--only <ID>[:<state>]]...` rewrites in place the sample files that the `sample` pointers (UI-PAL-9) of the resolved states of every element, screen and layout name (UI-PAL-6, UI-STP-9). It changes in them only the instances of other elements (UI-WEB-152), each rebuilt from the sample of that element for the state the instance names, with the overrides, fills and parent classes the instance records (UI-WEB-173, UI-WEB-177).
+`node .claude/stack/ui-web/tooling/ui-web-embed.cjs refresh [--only <ID>[:<state>]]...` rewrites in place the sample files that the `sample` pointers (UI-PAL-9) of the resolved states of every element, screen and layout name (UI-PAL-6, UI-STP-9). It changes in them only the instances of other elements (UI-WEB-152), each rebuilt from the sample of that element for the state the instance names, with the overrides, fills, parent classes and owned attributes the instance records (UI-WEB-173, UI-WEB-177).
 `--only` may be repeated: `<ID>` selects the instances of that element in any state, `<ID>:<state>` the instances that name that state (UI-WEB-227); with none given every instance is selected. An instance that is not selected is neither rewritten nor reported; an instance inside the fill of a selected one is selected on its own. The command needs neither Storybook nor a browser (UI-WEB-184).
 
 ### UI-WEB-152 — A sample marks an instance of another element with `data-ds` and `data-ds-state` on the same element
@@ -30,7 +30,7 @@ The command writes only sample files and has no option that writes a baseline (U
 - **kind:** req
 - **depends:** UI-WEB-152, UI-WEB-153, UI-WEB-159, UI-WEB-177
 
-A rewritten instance is replaced whole by its expansion (UI-WEB-177), so it carries the current content of its element with the overrides, fills and parent classes it recorded. An instance that is an extension is never replaced (UI-WEB-159). All bytes of the file outside the rewritten instances, the markup of the own element and the layout of the sample included, stay as they were, and a file with nothing to change is not written.
+A rewritten instance is replaced whole by its expansion (UI-WEB-177), so it carries the current content of its element with the overrides, fills, parent classes and owned attributes it recorded. An instance that is an extension is never replaced (UI-WEB-159). All bytes of the file outside the rewritten instances, the markup of the own element and the layout of the sample included, stay as they were, and a file with nothing to change is not written.
 A file is written whole or not at all. The expansion is a pure function of the samples, so a second run rewrites no instance (`<R>` is 0 in the output of UI-WEB-153).
 
 ### UI-WEB-157 — The command is of the web layer, and the samples of the React Native layer are out of its reach

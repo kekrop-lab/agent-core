@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * gitlab-fence — a PreToolUse hook on the Bash and PowerShell tools. It denies, in EVERY
  * session — the interactive session included, not only a dispatched one —
@@ -696,6 +696,9 @@ function recordRuleHit(rule, payload) {
 }
 
 function allow() {
+  // #1240: the command was judged under the new tokenizer reading; judge it under the master reading too (a deny there
+  // exits), then allow. See shell-tokenize.cjs, "TWO READINGS".
+  if (shellTokenize) shellTokenize.nextReading(main);
   process.exit(0);
 }
 
@@ -715,7 +718,8 @@ function deny(reason, rule, payload) {
 
 function readStdin() {
   try {
-    return fs.readFileSync(0, 'utf8');
+    // Cached: the guard may run main() a second time under the other tokenizer reading (#1240).
+    return shellTokenize ? shellTokenize.cachedStdin(() => fs.readFileSync(0, 'utf8')) : fs.readFileSync(0, 'utf8');
   } catch {
     return '';
   }
@@ -915,8 +919,6 @@ const PAT_DENY_MESSAGE =
   'terminal — never paste it back into this session with the `!` prefix, which goes through the Bash ' +
   'tool and is denied by this very hook.';
 
-// The fixed list of commands known not to execute their stdin (MCP-FENCE-31).
-const HEREDOC_TEXT_CONSUMERS = new Set(['cat', 'tee', 'git', 'grep']);
 // True when a `$(` substitution body is `$(( ))` arithmetic: it begins with `(` right away and that
 // paren closes only at the very end (`(1+2)*3` is the body of `$(( (1+2)*3 ))`, whose group closes at
 // the end too). `(echo 1) | gl* x` closes early, so it is a subshell followed by a command.
@@ -1438,25 +1440,11 @@ function evaluateCommandString(commandText, depth, getHostResult, globExempt, va
       const verdict = evaluateCommandString(body, depth + 1, getHostResult, isArithmeticBody(body) && !shellTokenize.isBacktickBody(tokens, body), vars);
       if (verdict !== null) return verdict;
     }
-    // MCP-FENCE-31 (fail closed): a heredoc body is exempt from the glob rule only when every
-    // stage of the pipeline it feeds is a known non-executor of stdin; any other consumer
-    // (a shell, `source`, `.`, `sudo`, a later `| sh`) means the body is checked as shell code.
-    let segPtr = 0;
+    // MCP-FENCE-31 (fail closed): every heredoc body reaching this level is checked as shell code. The
+    // bodies of the exempt shapes are not among them: main() takes them out before this runs and checks
+    // them on their own with the glob rule off (MCP-FENCE-34).
     for (const heredoc of heredocs) {
-      const pw = heredoc.precedingWords || [];
-      let at = -1;
-      for (let k = segPtr; k < segments.length; k++) {
-        if (pw.length <= segments[k].length && pw.every((w, m) => segments[k][m] === w)) { at = k; break; }
-      }
-      let textOnly = at !== -1 && pw.length > 0;
-      if (textOnly) {
-        segPtr = at;
-        for (let k = at; k < segments.length; k++) {
-          if (!HEREDOC_TEXT_CONSUMERS.has(shellTokenize.commandBasename(segments[k][0]))) { textOnly = false; break; }
-          if (afterOps[k] !== '|' && afterOps[k] !== '|&') break;
-        }
-      }
-      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult, textOnly, vars);
+      const verdict = evaluateCommandString(heredoc.body, depth + 1, getHostResult, false, vars);
       if (verdict !== null) return verdict;
     }
   }
@@ -1624,7 +1612,15 @@ function main() {
     return deny(psVerdict, legOf(psVerdict), input);
   }
 
-  const verdict = evaluateCommandString(command, 0, getHostResult);
+  // MCP-FENCE-34: the bodies the shared shape allow-list returns are exempt from the glob rule only.
+  // They are cut out of the text, so no raw-text or glob check reads them there, and each is then
+  // checked on its own, as shell code, with the glob rule off; every other rule still applies to it.
+  const vars = new Map();
+  const exempt = shellTokenize.exemptHeredocBodies(command);
+  let verdict = evaluateCommandString(shellTokenize.stripExemptHeredocBodies(command), 0, getHostResult, false, vars);
+  for (let e = 0; verdict === null && e < exempt.length; e++) {
+    verdict = evaluateCommandString(command.slice(exempt[e].start, exempt[e].end), 1, getHostResult, true, vars);
+  }
   if (verdict !== null) return deny(verdict, legOf(verdict), input);
   return allow();
 }

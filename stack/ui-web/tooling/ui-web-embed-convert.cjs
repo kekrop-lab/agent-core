@@ -155,7 +155,7 @@ function convert(env) {
       depth[i] += 1;
       const rec = {
         el, id, depth: depth[i], tooDeep: depth[i] > MAX_DEPTH,
-        marksOnly: el.attrs.has('data-ds-text') || el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-class'),
+        marksOnly: el.attrs.has('data-ds-text') || el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr'),
       };
       if (rec.tooDeep) skipEnd = el.end;
       list.push(rec);
@@ -291,12 +291,14 @@ function convert(env) {
     }
     const edits = [];
     let classEdit = null;
+    let rootPoint = -1;
     if (isRoot) {
       const r = rootParents(g, se, ce);
       if (!r.ok) return { diff: { off: r.off, place: 'root class' } };
       g.rec.P = r.P;
       classEdit = r.edit || null;
       const re = rootEdits(S.text, se, r.P.join(' '));
+      rootPoint = re.point;
       edits.push(...re.edits);
       if (re.classTail !== '') edits.push({ start: re.point, end: re.point, insert: re.classTail });
     } else if (mode !== 'plain') {
@@ -314,6 +316,29 @@ function convert(env) {
       if (S.text.slice(s.start, s.end) === ct) continue;
       edits.push({ start: s.start, end: s.end, insert: ct });
       if (attrEntry.has(a)) overridden.push(attrEntry.get(a));
+    }
+    // UI-WEB-254: an attribute that the sample declares owned is a place the copy may differ at, by value or by presence. The expected tag
+    // is the one the expansion writes for the copy as it carries the attribute (UI-WEB-252, without the record the copy has not got yet):
+    // the copy's own attribute at the place of the sample's, or nothing; a carried name the sample lacks at the place of the mark (the
+    // end of the start tag for a root, after the records `refresh` writes).
+    const decl = real ? g.marks.owned.get(si) : undefined;
+    if (decl !== undefined) {
+      const carried = [];
+      let adds = '';
+      for (const n of decl) {
+        const s = spanOf(se, n);
+        const c = spanOf(ce, n);
+        if (c !== undefined) carried.push(n);
+        if (s !== undefined) edits.push(c === undefined ? removal(S.text, se, s) : { start: s.start, end: s.end, insert: C.text.slice(c.start, c.end) });
+        else if (c !== undefined) adds += ` ${C.text.slice(c.start, c.end)}`;
+      }
+      if (isRoot) {
+        if (adds !== '') edits.push({ start: rootPoint, end: rootPoint, insert: adds });
+      } else {
+        const r = removal(S.text, se, spanOf(se, 'data-ds-attr'));
+        edits.push({ start: r.start, end: r.end, insert: adds });
+      }
+      if (mode === 'match' && carried.length > 0) g.rec.owned.push({ si, names: carried });
     }
     const base = se.start;
     const expected = markup.applyEdits(S.text.slice(se.start, se.tagEnd), edits.map((e) => ({ start: e.start - base, end: e.end - base, insert: e.insert })));
@@ -648,7 +673,7 @@ function convert(env) {
         const aligned = [];
         for (const s of states) {
           if (!fits(s, c.depth)) continue;
-          const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: [] };
+          const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], pairs: new Map() }, places: [] };
           if (walkEl(g, 0, c.el.index, 'infer', false) === null) aligned.push({ s, places: g.places });
         }
         // A copy aligned with two states or more feeds neither (UI-WEB-198); whether a set could match the copy is no part of it (UI-WEB-239).
@@ -698,9 +723,12 @@ function convert(env) {
   function copyEdits(g, rec, c, state) {
     const { S, C } = g;
     const byEl = new Map();
-    const at = (si) => { if (!byEl.has(si)) byEl.set(si, { mine: new Set(), slot: null }); return byEl.get(si); };
+    const at = (si) => { if (!byEl.has(si)) byEl.set(si, { mine: new Set(), slot: null, attr: null }); return byEl.get(si); };
     for (const o of rec.overrides) at(o.si).mine.add(o.entry);
     for (const f of rec.fills) at(f.si).slot = f.name;
+    for (const w of rec.owned) at(w.si).attr = w.names;
+    // The carried owned names that the sample lacks on its element stand after the record of the expansion (UI-WEB-252).
+    const addsOf = (si, info) => (info.attr === null ? 0 : info.attr.filter((n) => spanOf(S.els[si], n) === undefined).length);
     const edits = [];
     const groups = new Map();
     for (const [si, info] of byEl) {
@@ -709,18 +737,26 @@ function convert(env) {
       const ce = C.els[rec.pairs.get(si)];
       const ts = spanOf(se, 'data-ds-text');
       const ss = spanOf(se, 'data-ds-slot');
+      const as = spanOf(se, 'data-ds-attr');
       const kept = [];
       const entries = (g.marks.entriesOf.get(si) || []).filter((x) => info.mine.has(x));
       if (ts !== undefined && entries.length > 0) kept.push({ span: ts, text: `data-ds-text="${entries.join(' ')}"` });
       if (ss !== undefined && info.slot !== null) kept.push({ span: ss, text: S.text.slice(ss.start, ss.end) });
-      const plain = se.spans.filter((s) => s.name !== 'data-ds-text' && s.name !== 'data-ds-slot');
+      if (as !== undefined && info.attr !== null) kept.push({ span: as, text: `data-ds-attr="${info.attr.join(' ')}"` });
+      // The records stand in the order of the sample's marks, as the expansion keeps them (UI-WEB-252).
+      kept.sort((a, b) => a.span.start - b.span.start);
+      // The attributes of the copy that the sample's spans correspond to: not a mark, and not a declared name the copy lacks.
+      const lacking = new Set((g.marks.owned.get(si) || []).filter((n) => info.attr === null || !info.attr.includes(n)));
+      const plain = se.spans.filter((s) => s.name !== 'data-ds-text' && s.name !== 'data-ds-slot' && s.name !== 'data-ds-attr' && !lacking.has(s.name));
+      const adds = addsOf(si, info);
       for (const k of kept) {
         // The whitespace before the mark as the sample has it, after the attribute the sample has before it.
         let lo = nameEnd(S.text, se);
         for (const s of se.spans) if (s.end <= k.span.start && s.end > lo) lo = s.end;
         let from = k.span.start;
         while (from > lo && isWsChar(S.text[from - 1])) from--;
-        const j = plain.filter((s) => s.end <= k.span.start).length - 1;
+        // A record after the mark of the owned attributes stands after the names that follow that mark.
+        const j = plain.filter((s) => s.end <= k.span.start).length - 1 + (as !== undefined && info.attr !== null && k.span.start > as.start ? adds : 0);
         const pos = j < 0 ? nameEnd(C.text, ce) : ce.spans[j].end;
         groups.set(pos, (groups.get(pos) || '') + S.text.slice(from, k.span.start) + k.text);
       }
@@ -730,13 +766,16 @@ function convert(env) {
     if (rec.classEdit !== undefined) edits.push(rec.classEdit);
     // The root: the records come last in a fixed order.
     const ce0 = C.els[c.el.index];
-    const root = byEl.get(0) || { mine: new Set(), slot: null };
+    const root = byEl.get(0) || { mine: new Set(), slot: null, attr: null };
     let tail = ` data-ds-state="${state}"`;
     if (rec.P.length > 0) tail += ` data-ds-class="${rec.P.join(' ')}"`;
     const rootEntries = (g.marks.entriesOf.get(0) || []).filter((x) => root.mine.has(x));
     if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
     if (root.slot !== null) tail += ` data-ds-slot="${root.slot}"`;
-    const point = ce0.spans.length > 0 ? ce0.spans[ce0.spans.length - 1].end : nameEnd(C.text, ce0);
+    if (root.attr !== null) tail += ` data-ds-attr="${root.attr.join(' ')}"`;
+    // The carried names that the sample's root lacks are the last attributes of the copy, after the records (UI-WEB-257).
+    const rootAt = ce0.spans.length - addsOf(0, root) - 1;
+    const point = rootAt >= 0 ? ce0.spans[rootAt].end : nameEnd(C.text, ce0);
     edits.push({ start: point, end: point, insert: tail });
     return edits;
   }
@@ -768,16 +807,9 @@ function convert(env) {
     compCache.set(key, out);
     return out;
   }
-  // The overrides that clear every conflict at a place that a mark of the samples names (UI-WEB-223): what the copy may override.
-  const coverAll = (baseS, set) => {
-    const entries = new Set();
-    const slots = new Set();
-    for (const s of [baseS, ...set]) {
-      for (const e of s.src.marks.texts.keys()) entries.add(e);
-      for (const n of s.src.marks.slots.keys()) slots.add(n);
-    }
-    return { entries: [...entries].sort(), slots: [...slots].sort() };
-  };
+  // The overrides that clear every conflict at a place that a mark of the composed result of the set names (UI-WEB-245): what the copy
+  // may override. A mark that only the sample of the base or of a state carries, and the composition does not keep, clears nothing.
+  const coverAll = (baseS, set) => composer.composedCover(baseS.src, set.map((s) => s.src));
   const coverOf = (rec) => ({ entries: [...new Set(rec.overrides.map((o) => o.entry))].sort(), slots: [...new Set(rec.fills.map((x) => x.name))].sort() });
 
   // The sets of several states that the copy `c` is compared with (UI-WEB-231, UI-WEB-232): {base, cand, sets, large}, null where the
@@ -819,7 +851,7 @@ function convert(env) {
     if (provisional) comp = composition(c.id, info.base, set, coverAll(info.base, set));
     if (comp.kind !== 'ok') return comp;
     const run = (cm) => {
-      const g = { S: cm.side, C: f, marks: cm.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: null, setClasses: cm.classes };
+      const g = { S: cm.side, C: f, marks: cm.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], pairs: new Map() }, places: null, setClasses: cm.classes };
       return { g, d: walkEl(g, 0, c.el.index, 'match', false) };
     };
     let r = run(comp);
@@ -891,7 +923,7 @@ function convert(env) {
     const misses = [];
     const show = (h) => h.names.join(',');
     for (const s of usable) {
-      const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], pairs: new Map() }, places: null };
+      const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], pairs: new Map() }, places: null };
       const d = walkEl(g, 0, c.el.index, 'match', false);
       if (d === null) hits.push({ names: [s.state], g }); else misses.push({ key: s.state, d });
     }

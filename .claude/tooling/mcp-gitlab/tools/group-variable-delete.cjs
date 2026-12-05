@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * tools/group-variable-delete.cjs — `group_variable_delete` (#901). Deletes
  * ONE CI/CD variable of the pinned project's parent group (or a named

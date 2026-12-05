@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-stale-guard.cjs — the checks over the UI-elements field of a Task that read the `stack/ui` layer at the
  * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35, MCP-WI-41). Async and
@@ -180,6 +180,10 @@ async function validatePassport(exists, pathLevel, text, relPath) {
     if (m === null || !CANONICAL_VERSION_RE.test(m[2])) return { reason: 'bad "extends"' };
     ext = { base: m[1], pin: m[2] };
   }
+  // the optional `base` (UI-PAL-13): a state name. Its name is judged against the declared states exactly where the spec has no
+  // `extends` (UI-PAL-15); with `extends` the name may be an inherited state, which this guard cannot resolve (it reads one
+  // passport), so it is never called malformed for it.
+  if ('base' in spec && (typeof spec.base !== 'string' || !NAME_RE.test(spec.base))) return { reason: 'bad "base"' };
 
   const nameList = (key) => {
     const v = spec[key];
@@ -239,6 +243,7 @@ async function validatePassport(exists, pathLevel, text, relPath) {
   };
   let err = await objectList('states', ['sample'], [], ext === null);
   if (err) return { reason: err };
+  if ('base' in spec && ext === null && !spec.states.some((s) => s.name === spec.base)) return { reason: `"base" names the state "${spec.base}", which "states" does not declare` };
   err = await objectList('events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
   err = await objectList('textSlots', ['purpose'], [], false);

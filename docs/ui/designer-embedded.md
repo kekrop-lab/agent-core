@@ -12,9 +12,9 @@ The text the web layer gives the Designer (the file its index routes to the desi
 
 ### UI-DSG-62 — The Designer's instructions of the web layer say how to author an instance: the state, then text overrides and slot fills at the places the sample of the element marks
 - **kind:** req
-- **depends:** UI-WEB-152, UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-DSG-60
+- **depends:** UI-WEB-152, UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-DSG-60, UI-DSG-77
 
-The text the web layer gives the Designer tells how to author an instance (UI-WEB-173): write the element tagged with `data-ds` and `data-ds-state` (UI-WEB-152) and run `refresh` to expand it. To override a text, write the new text, or the new attribute value, at the place the sample of the element marks with that entry, and name the entry in `data-ds-text` on that element (UI-WEB-174, UI-WEB-176). To fill a slot, write `data-ds-slot` with its name on the element the sample marks with it and put the content inside, instances included (UI-WEB-175). A second `refresh` then changes nothing.
+The text the web layer gives the Designer tells how to author an instance (UI-WEB-173): write the element tagged with `data-ds` and `data-ds-state` (UI-WEB-152) and run `refresh` to expand it. To override a text, write the new text, or the new attribute value, at the place the sample of the element marks with that entry, and name the entry in `data-ds-text` on that element (UI-WEB-174, UI-WEB-176). To fill a slot, write `data-ds-slot` with its name on the element the sample marks with it and put the content inside, instances included (UI-WEB-175). To give an attribute that the sample declares as owned its own value or no value, write it on the element and list it in `data-ds-attr` (UI-DSG-77). A second `refresh` then changes nothing.
 
 ### UI-DSG-63 — The Designer's instructions of the web layer say to mark texts and slots in the own sample, to give parent classes only through `data-ds-class`, and how each finding is cleared
 - **kind:** req
@@ -42,4 +42,11 @@ It tells that a state meant for combinations is a sample of the base state that 
 - **depends:** UI-WEB-218, UI-WEB-222, UI-WEB-223, UI-WEB-224, UI-DSG-63
 
 The text the web layer gives the Designer tells that `EMBED-DUPLICATE-STATE`, `EMBED-NO-BASE` and `EMBED-STATE-CONFLICT` (UI-WEB-218, UI-WEB-224, UI-WEB-222) leave the instance untouched and are cleared by editing it or the palette: drop the repeated name, declare a base state, or change the sample of one of the two states, since the tool never picks a side (UI-DSG-63).
-It says that a conflict at a place that the instance overrides with a `data-ds-text` entry or a filled slot is no finding and gets no warning (UI-WEB-223), and that the tool judges no combination for sense: whether the combination is right is the Designer's review.
+It says that a conflict at a place that the instance overrides with a `data-ds-text` entry, at an attribute that the sample declares owned or at a filled slot is no finding and gets no warning (UI-WEB-223), and that the tool judges no combination for sense: whether the combination is right is the Designer's review.
+
+### UI-DSG-77 — The Designer's instructions of the web layer say how to declare an attribute that an instance owns, what is refused and why, and that the tool never infers a declaration
+- **kind:** req
+- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-DSG-63
+
+The text the web layer gives the Designer tells to declare, in the sample of a state, the attributes that an instance owns on an element: write `data-ds-attr` with their names on that element (UI-WEB-247). The instance carries each one with its own value or without it, lists the ones it carries in its own `data-ds-attr` on that element, and the sample's value is no default (UI-WEB-251). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it (UI-WEB-255).
+It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style`, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet of the palette reads with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. It is cleared by removing the name or by making the attribute a state.

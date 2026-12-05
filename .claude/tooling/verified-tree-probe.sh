@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # verified-tree-probe.sh - the verified-tree probe of a release tag pipeline and of a release
 # merge request pipeline.

@@ -8,7 +8,8 @@
 # (EMBED-UNKNOWN-ELEMENT, -UNKNOWN-STATE, -NO-TARGET, -NO-SLOT, -CYCLE, -FOREIGN-CLASS, -STRAY-CLASS, -SOURCE-UNPARSABLE, -UNPARSABLE) with
 # the instance left untouched, extensions, `--only`, `--elements`, idempotence, the check against the refresh, the debt line, the exit
 # codes through the real command line, nothing written on exit 2, the config without the key `embedCleanup`, and the text the Designer
-# reads. The cases live in tests/lib/ui-web-embed-cases.cjs.
+# reads. The cases live in tests/lib/ui-web-embed-cases.cjs. The attributes an instance owns, declared by the sample with `data-ds-attr`
+# (Task #1242), have their own file, tests/lib/ui-web-embed-attr-cases.cjs.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs (scripts/ci-test-groups/core.list).
 # Needs sh and node on PATH; no network, no browser.
@@ -28,4 +29,5 @@ node "$SCRIPT_DIR/lib/ui-web-embed-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-combine-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-combine-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
 exec node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.46.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
 /*
  * mine-severity — the mechanical severity thread-tag matcher and summarizer
  * behind the report's mining step: MR discussions → per-round
