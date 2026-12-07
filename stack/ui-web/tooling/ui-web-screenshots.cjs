@@ -35,6 +35,9 @@ if (require.main === module) {
     defaultRenderer: () => require('./ui-web-renderer.cjs'),
     // UI-WEB-125, UI-WEB-126: only the web layer judges the states its stories name.
     undeclaredState: true,
+    // UI-WEB-267..270: the web layer composes the sample of a combination of states that a story names.
+    // Loaded at the first combination only: a run with no combination story never reads ui-web-embed.cjs.
+    combinations: { createComposer: (root, palette) => require('./ui-web-combination.cjs').createComposer(root, palette) },
     RunError: BrowserError,
   });
 }

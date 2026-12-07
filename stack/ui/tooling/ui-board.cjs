@@ -354,6 +354,16 @@ function webRenderer() {
   return require(file);
 }
 
+// The two readers of a combination (UI-BRD-86): the set that the `state` of a story holds and its canonical token, both of the engine of
+// the screenshot job (UI-WEB-267, UI-WEB-268, UI-WEB-272), and the composer of its sample (UI-BRD-88, UI-WEB-274). Both are loaded at the
+// first combination story only, so a build with none reads neither.
+const combinationReaders = () => require('./ui-screenshots-core.cjs');
+function combinationComposer() {
+  const file = path.join(__dirname, '..', '..', 'ui-web', 'tooling', 'ui-web-combination.cjs');
+  if (!fs.existsSync(file)) throw new UsageError('a combination story needs the layer stack/ui-web, which is not vendored next to stack/ui');
+  return require(file);
+}
+
 // The key of a state story: an element story (`ds`) is told from a screen or layout story (`screen`) by its kind. A story with
 // both is an element story, as the screenshot job reads it; its `screen` is ignored.
 const storyKey = (kind, owner, state) => JSON.stringify([kind, owner, state]);
@@ -374,7 +384,14 @@ function mapOfStates(states) {
   for (const id of [...states.keys()].sort(cmp)) {
     const e = states.get(id);
     if (e === null) continue;
-    const key = storyKey(e[0], e[1], e[2]);
+    // An element story whose `state` is a set of one distinct name (`pressed,pressed`) is the story of that state, as the screenshot job reads
+    // it (UI-WEB-267, UI-BRD-24); the set reading is the engine's, loaded only when a `state` holds a comma. A screen story reads one name.
+    let state = e[2];
+    if (e[0] === 'element' && state.includes(',')) {
+      const names = combinationReaders().stateNames(state);
+      if (names !== null && names.length === 1) state = names[0];
+    }
+    const key = storyKey(e[0], e[1], state);
     if (!found.has(key)) found.set(key, id);
   }
   return found;
@@ -809,6 +826,30 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
     return hit === undefined ? null : hit;
   };
 
+  // The combinations that the stories name (UI-BRD-86): element id -> token -> {token, names, story}, the story being the first by story id
+  // in byte order of those naming the combination (UI-BRD-87). The map of UI-BRD-24 holds a `state` as written, so two writings of one
+  // set meet here by their token. A set of one distinct name, a set with an empty name and one naming an undeclared state add nothing.
+  const elementsById = new Map();
+  for (const e of entries) if ((e.level === 'base' || e.level === 'block') && typeof e.id === 'string' && e.states !== null && !elementsById.has(e.id)) elementsById.set(e.id, e);
+  const combinationIndex = new Map();
+  if (webStories !== null) {
+    for (const [key, storyId] of webStories) {
+      const [kind, owner, state] = JSON.parse(key);
+      if (kind !== 'element' || !state.includes(',') || !elementsById.has(owner)) continue;
+      const readers = combinationReaders();
+      const names = readers.stateNames(state);
+      if (names === null || names.length < 2) continue;
+      const c = readers.combinationOf(elementsById.get(owner), names);
+      if (c === null) continue;
+      if (!combinationIndex.has(owner)) combinationIndex.set(owner, new Map());
+      const byToken = combinationIndex.get(owner);
+      if (!byToken.has(c.token) || cmp(storyId, byToken.get(c.token).story) < 0) byToken.set(c.token, { token: c.token, names: c.names, story: storyId });
+    }
+  }
+  const combinationsOf = (e) => (typeof e.id === 'string' && elementsById.get(e.id) === e && combinationIndex.has(e.id)
+    ? [...combinationIndex.get(e.id).values()].sort((a, b) => cmp(a.token, b.token)) : []);
+  let composer = null;
+
   // The web samples that a state names and that are copied: they get the reporter (UI-BRD-35).
   const reported = new Set(entries.flatMap((e) => e.states || []).filter((s) => stateKind(s) === 'web').map((s) => s.sample));
 
@@ -855,6 +896,20 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
     return kindOf(s.sample) === 'web' && stateKind(s) === 'web' ? `<p class="note">mockup, no component yet</p>\n${view}` : view;
   };
 
+  // A combination (UI-BRD-87, UI-BRD-88): the first story naming it, and its sample composed as the screenshot job composes it, written as
+  // a page of the board with the reporter of UI-BRD-35. A composition that is refused is one visible line with its reason and no frame.
+  const combinationPreview = (e, c, from, open) => {
+    if (composer === null) composer = combinationComposer().createComposer(root, elementsById);
+    const style = widthStyle(e, 'web', open);
+    const own = storyFrame(from, c.story, `${e.path} ${c.token}`, style);
+    const composedFile = `composed/${e.path}/${c.token}.html`;
+    // The page's own stylesheets are found from the copied folder of its base sample, as for a copied sample.
+    const r = composer(e.id, c.names, (sample) => `${encSeg(path.posix.relative(path.posix.dirname(composedFile), `files/${path.posix.dirname(sample)}`))}/`);
+    if (r.refused !== undefined) return `${own}\n<p class="note">${esc(r.refused)}</p>`;
+    pages.set(composedFile, r.html + reporter);
+    return `${own}\n<h4>sample</h4>\n${frame(relUrl(from, composedFile), `${e.path} ${c.token} sample`, style)}`;
+  };
+
   const section = (title, items) => `<section>\n<h2>${esc(title)}</h2>\n${items.length === 0 ? '<p>none</p>' : `<ul>\n${items.join('\n')}\n</ul>`}\n</section>`;
 
   for (const e of entries) {
@@ -874,8 +929,11 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
       // The switcher, the width switch and one panel per state (UI-BRD-7, UI-BRD-33). The HTML holds only the initial selection:
       // the first state is pressed and shown, and the width switch presses the platform of the first state; the page script owns the rest.
       // A state shown from a web story is a web state for the width switch, whether or not its sample is copied.
-      const kinds = e.states.map((s) => (webStoryOf(e, s) !== null ? 'web' : stateKind(s)));
-      const switcher = `<div class="switcher" role="group" aria-label="State">\n${e.states.map((s, i) => `<button type="button" data-state-button aria-pressed="${i === 0}">${esc(s.name)}</button>`).join('\n')}\n</div>`;
+      const combos = combinationsOf(e);
+      const kinds = e.states.map((s) => (webStoryOf(e, s) !== null ? 'web' : stateKind(s))).concat(combos.map(() => 'web'));
+      // The combinations come after the states (UI-BRD-86); the first button is the first state, or the first combination of an element with no state.
+      const buttons = e.states.map((s) => s.name).concat(combos.map((c) => c.token));
+      const switcher = `<div class="switcher" role="group" aria-label="State">\n${buttons.map((name, i) => `<button type="button" data-state-button aria-pressed="${i === 0}">${esc(name)}</button>`).join('\n')}\n</div>`;
       // The platform of the page is that of its first state with one (UI-BRD-9). With `boardWidths` for it, the listed widths replace the
       // two-platform switch (UI-BRD-78): a screen or a layout opens at its `viewport` width, offered first when it is not listed, a base
       // element or a block opens at "page width" (UI-BRD-79). A page of a platform without the key is built as before (UI-BRD-82).
@@ -895,7 +953,9 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
         : sized
         ? `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${VIEWPORTS.map((v) => `<button type="button" data-width-button data-platform="${v.platform}" data-width="${widths[v.platform]}" aria-pressed="${kinds[0] === v.platform}">${esc(v.label)} ${widths[v.platform]}</button>`).join('\n')}\n</div>`
         : '';
-      const panels = e.states.map((s, i) => `<div data-state-panel${sizedKind(e, kinds[i]) && listed === null ? ` data-platform="${kinds[i]}"` : ''}${i === 0 ? '' : ' hidden'}>\n${preview(e, s, file, listed === null ? null : pagePlatform)}\n</div>`);
+      const open = listed === null ? null : pagePlatform;
+      const panels = e.states.map((s, i) => `<div data-state-panel${sizedKind(e, kinds[i]) && listed === null ? ` data-platform="${kinds[i]}"` : ''}${i === 0 ? '' : ' hidden'}>\n${preview(e, s, file, open)}\n</div>`)
+        .concat(combos.map((c, j) => `<div data-state-panel${e.states.length + j === 0 ? '' : ' hidden'}>\n${combinationPreview(e, c, file, open)}\n</div>`));
       body = `<section>\n<h2>States</h2>\n${switcher}${widthSwitch}\n${panels.join('\n')}\n</section>`;
     }
     const comp = model.compositionOf.get(e.path);

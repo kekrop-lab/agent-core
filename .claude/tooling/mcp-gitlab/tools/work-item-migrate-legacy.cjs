@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.48.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.49.0 — do not edit here; open a task in agent-core
 /*
  * tools/work-item-migrate-legacy.cjs — `work_item_migrate_legacy` (#263,
  * sibling of #252's work-item family, parent #248). The ONE-OFF migration

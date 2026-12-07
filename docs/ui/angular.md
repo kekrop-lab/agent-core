@@ -291,7 +291,7 @@ The target sets `"compodoc": false` in `options` because in `@storybook/angular`
 - **kind:** req
 - **depends:** UI-WEB-16, UI-WEB-17, UI-WEB-18, UI-WEB-123, UI-ANG-38, UI-WEB-92, UI-BRD-37
 
-`stack/angular/templates/storybook-preview.ts` is the Angular copy of `stack/ui-web/templates/storybook-preview.ts` for `.storybook/preview.ts`. It has the same decorator that copies the `ds`, `screen` and `state` parameters of a story to the page (UI-WEB-123), the same import of the pseudo-locale script of `stack/ui` and the same import of the determinism module (UI-WEB-92), the same import of the height reporter (UI-BRD-37), and it has no CSS import: the token CSS and the global stylesheets come from the `styles` option of UI-ANG-38.
+`stack/angular/templates/storybook-preview.ts` is the Angular copy of `stack/ui-web/templates/storybook-preview.ts` for `.storybook/preview.ts`. It has the same decorator that copies the `ds`, `screen` and `state` parameters of a story to the page (UI-WEB-123), an array `state` included, the same import of the pseudo-locale script of `stack/ui` and the same import of the determinism module (UI-WEB-92), the same import of the height reporter (UI-BRD-37), and it has no CSS import: the token CSS and the global stylesheets come from the `styles` option of UI-ANG-38.
 A consumer of `stack/angular` copies this file and not the `stack/ui-web` one.
 
 ### UI-ANG-40 — The README install command pins `@storybook/angular` and its peer dependencies at exact versions

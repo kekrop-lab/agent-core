@@ -384,7 +384,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   fs.rmSync(path.join(root, 'result'), { recursive: true });
   put(root, 'src/ui/base/controls/btn/design/samples/hover.html', '<div data-ds="DS-BTN" data-fake="201,0,0">hover</div>\n');
   const r = compare(root);
-  eq('UI-WEB-30 a sample that differs from its baseline is STALE-BASELINE, with the largest channel difference and the count of differing pixels', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(r));
+  eq('UI-WEB-30 UI-WEB-271 a sample that differs from its baseline is STALE-BASELINE, with the largest channel difference and the count of differing pixels', 'STALE-BASELINE DS-BTN hover max-delta=1 pixels=16', out(r));
   eq('UI-WEB-26 the difference image of the sample is written', true, listing(path.join(root, 'result')).includes('diff/DS-BTN/hover.png'));
   eq('UI-WEB-26 the proposed baseline carries the new rendering', '201,0,0', pixel(path.join(root, 'result/DS-BTN/hover.png')));
   eq('UI-WEB-38 the committed baseline stays the old rendering until the Designer replaces it', '200,0,0', pixel(path.join(root, 'src/ui/base/controls/btn/design/baselines/hover.png')));
@@ -521,13 +521,13 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   const stale = (attrs, config) => { const root = adopted(config); sample(root, attrs); const r = lone(root, config); return `${r.status} ${out(r)}`; };
 
   eq('UI-WEB-28 with no tolerance key, one pixel 8 levels off passes', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="1:8"'));
-  eq('UI-WEB-28 UI-WEB-30 with no tolerance key, one pixel 9 levels off is a STALE-BASELINE with the delta and the count', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"'));
-  eq('UI-WEB-28 UI-WEB-30 with no tolerance key, 11 of 10000 pixels one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=11', stale('data-spots="11:1"'));
+  eq('UI-WEB-28 UI-WEB-30 UI-WEB-271 with no tolerance key, one pixel 9 levels off is a STALE-BASELINE with the delta and the count', '1 STALE-BASELINE DS-LONE default max-delta=9 pixels=1', stale('data-spots="1:9"'));
+  eq('UI-WEB-28 UI-WEB-30 UI-WEB-271 with no tolerance key, 11 of 10000 pixels one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=11', stale('data-spots="11:1"'));
   eq('UI-WEB-28 with no tolerance key, 10 of 10000 pixels one level off passes', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="10:1"'));
-  eq('UI-WEB-3 UI-WEB-28 both keys 0 compare exactly: one pixel one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { channelTolerance: 0, pixelTolerance: 0 }));
+  eq('UI-WEB-3 UI-WEB-28 UI-WEB-271 both keys 0 compare exactly: one pixel one level off is a STALE-BASELINE', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { channelTolerance: 0, pixelTolerance: 0 }));
   eq('UI-WEB-3 a channelTolerance of 20 lets a pixel 20 levels off pass', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="1:20"', { channelTolerance: 20 }));
   eq('UI-WEB-3 a pixelTolerance of 0.01 lets 100 of 10000 pixels one level off pass', '0 ui-web-screenshots: OK (1 images)', stale('data-spots="100:1"', { pixelTolerance: 0.01 }));
-  eq('UI-WEB-3 the keys are read together: pixelTolerance 0 with the default channels still fails on one pixel', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { pixelTolerance: 0 }));
+  eq('UI-WEB-3 UI-WEB-271 the keys are read together: pixelTolerance 0 with the default channels still fails on one pixel', '1 STALE-BASELINE DS-LONE default max-delta=1 pixels=1', stale('data-spots="1:1"', { pixelTolerance: 0 }));
   for (const [config, why] of [[{ channelTolerance: 255, pixelTolerance: 1 }, '255 and 1'], [{}, 'the defaults'], [{ channelTolerance: 0, pixelTolerance: 0 }, '0 and 0']]) {
     eq(`UI-WEB-28 UI-WEB-30 a size mismatch is a STALE-BASELINE without delta or count under ${why}`, '1 STALE-BASELINE DS-LONE default', stale('data-size="101x100"', config));
   }

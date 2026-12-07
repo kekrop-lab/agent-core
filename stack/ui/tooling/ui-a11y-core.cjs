@@ -35,7 +35,8 @@
 // rootAttr, storyAttrs: {ds, state}, appUrlVar, appUrl() } — `name` is the script's name (the prefix of every line it
 // prints), `screenshotsName` the name of the layer's screenshot script (whose `skipped` line an empty run starts with),
 // `rootAttr` the attribute that tags the root element of a story (`data-ds` for the web, `data-testid` for React
-// Native), `storyAttrs` the two attributes of <body> that carry a story's `ds` and `state`, `appUrlVar` the name of the
+// Native), `storyAttrs` the two attributes of <body> that carry a story's `ds` and `state`, the optional `combinations: true` (the web
+// layer: a `state` that holds several names is a combination story, UI-WA-2), `appUrlVar` the name of the
 // variable that holds the base URL of the application and `appUrl()` its value.
 
 'use strict';
@@ -671,14 +672,27 @@ async function runScan(p, o, createDriverFn) {
       const params = await driver.openStory(story.id, worker);
       if (!params.ds || !wanted.has(params.ds)) return out;
       if (!map.elements[params.ds].components.includes(component)) return out;
-      if (!palette.get(params.ds).states.some((s) => s.name === params.state)) return out;
-      out.covered = `${component}\n${params.ds}\n${params.state}`;
+      // UI-WA-2, UI-WEB-267: with combinations (the web layer) the state of a story is the set of names it holds, and a combination story
+      // of two or more distinct names is checked like a state story under its token; one that names an undeclared state is not checked.
+      let state = params.state;
+      let combination = false;
+      if (p.combinations) {
+        const names = core.stateNames(params.state);
+        if (names === null) return out;
+        const c = core.combinationOf(palette.get(params.ds), names);
+        if (c === null) return out;
+        state = c.token;
+        combination = names.length > 1;
+      }
+      if (!palette.get(params.ds).states.some((s) => s.name === state) && !combination) return out;
+      // A combination covers no state: it has no MISSING-STORY of its own (UI-WEB-269).
+      if (!combination) out.covered = `${component}\n${params.ds}\n${state}`;
       const result = await driver.checkStory(params.ds, worker);
-      if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${params.state}`); return out; }
+      if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${state}`); return out; }
       out.count = 1;
-      out.findings.push(...resultLines(`${component} ${params.ds} ${params.state}`, result));
-      if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `${params.ds} ${params.state} ${result.keyboard.cutOff}`;
-      core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${params.state}.json`]), JSON.stringify(result.raw, null, 2));
+      out.findings.push(...resultLines(`${component} ${params.ds} ${state}`, result));
+      if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `${params.ds} ${state} ${result.keyboard.cutOff}`;
+      core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${state}.json`]), JSON.stringify(result.raw, null, 2));
       return out;
     };
     const runScreen = async ({ screen, state, setup }, worker) => {

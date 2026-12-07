@@ -24,6 +24,8 @@ const gate = core.bind({
   loadConfig,
   rootAttr: 'data-ds',
   storyAttrs: { ds: 'data-ui-web-ds', state: 'data-ui-web-state' },
+  // UI-WA-2: a story that names several states (UI-WEB-267) is checked as a combination, under its token.
+  combinations: true,
   appUrlVar: 'UI_WEB_APP_URL',
   appUrl: () => process.env.UI_WEB_APP_URL,
 });

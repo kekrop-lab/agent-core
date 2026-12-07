@@ -56,12 +56,12 @@ Under `screens` a screen stands under the layout its passport names in `layout` 
 An entry with no level of the four, which only an entry with a problem can be (UI-ENT-4), stands in a fourth branch `unplaced`.
 Names are sorted in byte order at every depth, and each leaf is a link to the page of the entity.
 
-### UI-BRD-7 — An entity page shows one entity, its states as a switcher at the top and the selected state in place
+### UI-BRD-7 — An entity page shows one entity, its states, and on a web element or block its combinations, as a switcher at the top and the selected one in place
 - **kind:** req
-- **depends:** UI-BRD-5, UI-BRD-10, UI-BRD-35, UI-ENT-3, UI-STP-11
+- **depends:** UI-BRD-5, UI-BRD-10, UI-BRD-35, UI-BRD-86, UI-BRD-87, UI-ENT-3, UI-STP-11
 
-The page shows one entity. At its top is a switcher with one button per state of the resolved `states` of the entry (UI-ENT-3), in the passport order, each named by its state; the first state is selected when the page opens. The page also states the level, the group, the route of a screen and the `id` of a base element or a block.
-Only the selected state is shown, in place below the switcher, as the state's preview (UI-BRD-10), so a state inherited through `extends` shows the preview of the entity it comes from. Choosing another state replaces the shown one and does not scroll the page.
+The page shows one entity. At its top is a switcher with one button per state of the resolved `states` of the entry (UI-ENT-3), in the passport order, each named by its state; the first state is selected when the page opens. A web base element or block has after them one button per combination its stories name (UI-BRD-86). The page also states the level, the group, the route of a screen and the `id` of a base element or a block.
+Only the selected state is shown, in place below the switcher, as the state's preview (UI-BRD-10) or the combination's (UI-BRD-87), so a state inherited through `extends` shows the preview of the entity it comes from. Choosing another state replaces the shown one and does not scroll the page.
 A state frame takes the height of its content and has no scrollbar of its own, over http and from `file://` alike, by the report of its page (UI-BRD-35). A state is previewed once, whatever the number of its links.
 
 ### UI-BRD-8 — "Built from" lists what the template uses, and "used in" lists the entities whose template uses this one
@@ -80,11 +80,11 @@ A root may hold both kinds, as for the composition adapters (UI-SCK-1).
 
 ### UI-BRD-10 — A web state is the render of its component's story in the built Storybook, in a frame, and the board has no renderer of its own
 - **kind:** req
-- **depends:** UI-BRD-5, UI-BRD-9, UI-BRD-24, UI-BRD-25, UI-BRD-26, UI-BRD-27, UI-BRD-35, UI-BRD-37, UI-STP-11, UI-WEB-18
+- **depends:** UI-BRD-5, UI-BRD-9, UI-BRD-24, UI-BRD-25, UI-BRD-26, UI-BRD-27, UI-BRD-35, UI-BRD-37, UI-BRD-87, UI-STP-11, UI-WEB-18
 
 The preview of a web state that has a story (UI-BRD-24) is a frame onto the story page of the copied Storybook (UI-BRD-27), the page that `ui-web-renderer.cjs` opens for the screenshot comparison, so the board shows the render of the component and not a hand-written sample. The board never draws a story into an image and never rewrites the story's markup.
 The frame takes the height of its content by the report of its page (UI-BRD-35): a story page reports through the shipped preview template (UI-BRD-37), a sample page through the reporter the board adds.
-A web state with no story shows its sample with a marker (UI-BRD-25), and the sample stays reachable as a second view of every web state (UI-BRD-26).
+A web state with no story shows its sample with a marker (UI-BRD-25), and the sample stays reachable as a second view of every web state (UI-BRD-26). A combination is previewed by UI-BRD-87.
 
 ### UI-BRD-11 — An entity with a problem is listed with the problem and no preview, and a sample that is not copied shows `sample missing`
 - **kind:** req
@@ -160,16 +160,16 @@ The sample composed in the layout by UI-BRD-14 is the sample view of a screen st
 
 ### UI-BRD-25 — A web state with no story shows its sample with the visible line `mockup, no component yet`
 - **kind:** req
-- **depends:** UI-BRD-10, UI-BRD-11, UI-BRD-14, UI-BRD-24
+- **depends:** UI-BRD-10, UI-BRD-11, UI-BRD-14, UI-BRD-24, UI-BRD-86
 
 The preview of a web state with no story (UI-BRD-24), for a design-first entity whose component is not written yet, is its sample in a frame, as the sample of a screen is composed in its layout (UI-BRD-14), with the line `mockup, no component yet` above the frame. The line is on the page's own markup and not in the sample, which the board never rewrites.
-A state with a story has no such line. A state whose sample is not copied shows `sample missing` (UI-BRD-11) and no frame.
+A state with a story has no such line, and a combination, which is listed only because a story names it (UI-BRD-86), never has it. A state whose sample is not copied shows `sample missing` (UI-BRD-11) and no frame.
 
 ### UI-BRD-26 — The sample of a web state stays a second view beside its rendered state, and nothing compares the two
 - **kind:** req
-- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-11, UI-BRD-14, UI-BRD-24, UI-BRD-25, UI-BRD-35
+- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-11, UI-BRD-14, UI-BRD-24, UI-BRD-25, UI-BRD-35, UI-BRD-88
 
-Every web state with a story has two views, the rendered story (UI-BRD-10) first and the sample view second, both in the place of the selected state of UI-BRD-7: a frame onto the copied HTML sample, and for a screen the sample composed in its layout (UI-BRD-14). A state with no story has only the sample view, which is its preview (UI-BRD-25).
+Every web state with a story has two views, the rendered story (UI-BRD-10) first and the sample view second, both in the place of the selected state of UI-BRD-7: a frame onto the copied HTML sample, and for a screen the sample composed in its layout (UI-BRD-14). A state with no story has only the sample view, which is its preview (UI-BRD-25). The sample view of a combination is its composed sample: UI-BRD-88.
 The sample is drawn by the viewer's browser from the same stylesheets and files as the screenshot comparison reads. A sample that links the generated `<name>.inline.css` copy shows the icons it shows in a mockup, since the copy is one of the copied files; the board builds no copy itself.
 The board draws no sample into an image, rewrites no sample markup apart from the reporter of UI-BRD-35, and does not compare the two views: no difference image and no finding. A mismatch is for the reader's eye.
 

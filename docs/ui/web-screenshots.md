@@ -35,10 +35,10 @@ Two images are equal only when they have the same size, every channel of every p
 
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
-- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99
+- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269
 
 The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec, resolved for a derived element (UI-WEB-99): the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
-So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against.
+So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against. A combination that a story names is compared besides, as UI-WEB-269 says.
 
 ### UI-WEB-99 — A resolved state of a derived element with no sample of its own is a failing `MISSING-SAMPLE` finding
 - **kind:** req
@@ -56,17 +56,23 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; for images of the same size the line ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels, and for a difference of size or an undecodable image it carries neither), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99) and `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125).
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125) and `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268).
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
 In a run without the flag `--release` two findings are printed as non-failing debt lines (UI-WEB-62).
 
+### UI-WEB-271 — A `STALE-BASELINE` line of images of the same size ends with `max-delta` and `pixels`, and one of a difference of size or an undecodable image carries neither
+- **kind:** req
+- **depends:** UI-WEB-28, UI-WEB-30
+
+For images of the same size the `STALE-BASELINE` line of UI-WEB-30 ends with ` max-delta=<D> pixels=<K>`, D being the largest channel difference in levels and K the number of differing pixels. For a difference of size or an undecodable image the line carries neither.
+
 ### UI-WEB-62 — In a run without `--release` a `MISMATCH` and a `MISSING-STORY` of a component that declares an older version are printed as non-failing debt lines
 - **kind:** req
-- **depends:** UI-WEB-30, UI-WEB-34, UI-WEB-53, UI-WEB-61
+- **depends:** UI-WEB-30, UI-WEB-34, UI-WEB-53, UI-WEB-61, UI-WEB-268, UI-WEB-269
 
-Two exceptions to the findings of UI-WEB-30, in a run without the flag `--release`: a `MISMATCH` of a component that declares an older version of the element is printed as the non-failing `DEBT-MISMATCH` line of UI-WEB-53, and a `MISSING-STORY` of such a component as the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61.
+Two exceptions to the findings of UI-WEB-30, in a run without the flag `--release`: a `MISMATCH` of a component that declares an older version of the element is printed as the non-failing `DEBT-MISMATCH` line of UI-WEB-53, and a `MISSING-STORY` of such a component as the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61. The first holds for a combination story as for a state story, with the token of UI-WEB-268 in the state field (UI-WEB-269); a combination has no `MISSING-STORY` (UI-WEB-269).
 With `--release` (UI-WEB-34) neither exception applies, and both findings are failing.
 
 ### UI-WEB-53 — A mismatch of a component that declares an older version of the element is a non-failing DEBT-MISMATCH line, except in the release run
@@ -92,9 +98,9 @@ The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the ga
 
 ### UI-WEB-125 — A story whose `state` names no state declared for its entity is a failing `UNDECLARED-STATE` finding
 - **kind:** req
-- **depends:** UI-ENT-3, UI-PAL-11, UI-WEB-18, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-BRD-29
+- **depends:** UI-ENT-3, UI-PAL-11, UI-WEB-18, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-BRD-29, UI-WEB-267, UI-WEB-272
 
-`compare` prints `UNDECLARED-STATE <file> <entity> <state>` for a story whose `state` is not a state declared for the entity the story names: `<file>` is the story file as in `NO-ROOT`, `<entity>` is the element ID for a story with `ds` (UI-WEB-18) and the entity `path` for a story with `screen` and no `ds` (UI-BRD-29), and `<state>` is the story's `state`.
+`compare` prints `UNDECLARED-STATE <file> <entity> <state>` for a story whose `state` is not a state declared for the entity the story names: `<file>` is the story file as in `NO-ROOT`, `<entity>` is the element ID for a story with `ds` (UI-WEB-18) and the entity `path` for a story with `screen` and no `ds` (UI-BRD-29), and `<state>` is the story's `state`. A combination story (UI-WEB-267) is judged as UI-WEB-272 says.
 The states declared for an element are the resolved states of its current spec (UI-PAL-11), the set `compare` enumerates (UI-WEB-29); for a screen or a layout they are the resolved `states` of its passport (UI-ENT-3). A story that names a `ds` or a `screen` matching no element, screen or layout of the project has no declared state, so its `state` is undeclared.
 The line is a finding of UI-WEB-30, sorted with the others, and fails the run (exit 1) whenever it is reported, with and without `--release`; it is never a debt line (UI-WEB-62).
 
@@ -106,9 +112,9 @@ A run without the flag `--release` judges for UI-WEB-125 only the stories it alr
 
 ### UI-WEB-127 — The `UNDECLARED-STATE` check judges only a story that has a `state` and a `ds` or a `screen`, and is web-only
 - **kind:** req
-- **depends:** UI-BRD-24, UI-BRD-29, UI-WEB-18, UI-WEB-125, UI-WEB-126
+- **depends:** UI-BRD-24, UI-BRD-29, UI-WEB-18, UI-WEB-125, UI-WEB-126, UI-WEB-267, UI-WEB-273
 
-A story with both `ds` and `screen` is an element story and its `screen` is ignored; a story with neither is no state story and is not judged. A story with `ds` or `screen` but no `state` is no state story (UI-WEB-18): it is not judged, prints no line and is compared with no baseline, because it names no state. A story with `screen` is read for this check only and is compared with no baseline (UI-BRD-29).
+A story with both `ds` and `screen` is an element story and its `screen` is ignored; a story with neither is no state story and is not judged. A story with `ds` or `screen` but no `state` is no state story (UI-WEB-18): it is not judged, prints no line and is compared with no baseline, because it names no state. A `state` that is an array of strings is judged in a story with `ds` as UI-WEB-125 says, and so is a string holding `,` (UI-WEB-273); in a story with `screen` and no `ds` it is no state, so that story is not judged (UI-WEB-267). A story with `screen` is read for this check only and is compared with no baseline (UI-BRD-29).
 The check belongs to the web layer: the react-native screenshot job does not run it and prints no `UNDECLARED-STATE` line.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
@@ -185,9 +191,9 @@ The documented setup also lists the Storybook configuration directory `.storyboo
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
 - **kind:** info
-- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32, UI-SCB-1, UI-SCB-2, UI-WEB-141
+- **depends:** UI-WEB-26, UI-WEB-30, UI-WEB-34, UI-WEB-53, MCP-WI-32, UI-SCB-1, UI-SCB-2, UI-WEB-141, UI-WEB-268
 
-A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying each proposed baseline `<ID>/<state>.png` of the job artifact (UI-WEB-26) to `design/baselines/<state>.png` in the entity folder of the element `<ID>` (UI-SCB-1, UI-SCB-2), and committing them. Nothing pushes them automatically. The artifact is that of the full job or that of the on-demand job (UI-WEB-141).
+A red `MISSING-BASELINE` or `STALE-BASELINE` is cleared by copying each proposed baseline `<ID>/<state>.png` of the job artifact (UI-WEB-26) to `design/baselines/<state>.png` in the entity folder of the element `<ID>` (UI-SCB-1, UI-SCB-2), and committing them. A proposed baseline of a combination is `<ID>/<token>.png` and is committed as `design/baselines/<token>.png` the same way (UI-WEB-268). Nothing pushes them automatically. The artifact is that of the full job or that of the on-demand job (UI-WEB-141).
 A `MISMATCH` is cleared by changing the component, never by replacing a baseline: only the Designer's samples define a baseline. The exception is a `DEBT-MISMATCH` (UI-WEB-53) on a merge request: changing the component is the catch-up work of a later Task, which `item_close` requires to exist when the design Task closes (MCP-WI-32). The release run (UI-WEB-34) accepts no such line.
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements

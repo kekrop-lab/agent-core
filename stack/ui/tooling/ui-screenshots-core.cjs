@@ -28,6 +28,12 @@
 //          `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125) for a story whose `state` no state of its entity declares:
 //          without --release it judges the stories of the components of the selected elements, which the run opens anyway;
 //          with --release every story entry of the build, read through the renderer's `storyParams`.
+//          With the profile option `combinations` (the web layer only, UI-WEB-267..270) a story whose `state` holds several names
+//          (the preview template joins the names of an array `state` with `,`) is a combination story: for every combination that a
+//          story of a component declaring a selected element names, compare composes the sample through `combinations.createComposer`
+//          (ui-web-combination.cjs), renders it like a sample and compares it with `design/baselines/<token>.png`, the token being the
+//          distinct names in the order of the element's states joined by `,`; each story naming it is compared with the same baseline.
+//          A combination the composer refuses is the failing `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>`, compared with nothing.
 // The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the states of the run are
 // rendered by that many workers, each state serial inside, and the findings, the files and the exit code are those of the serial run
 // (UI-WEB-133, UI-LAY-9). A bad value is exit 2 naming the variable (UI-LAY-11).
@@ -43,13 +49,15 @@
 // comparison of images (ui-png.cjs `compare`): the web layer reads it from its config, the React Native layer
 // fixes both at 0 (exact). A `STALE-BASELINE` line of two images of the same size ends with
 // ` max-delta=<D> pixels=<K>`. The optional `undeclaredState: true` switches the UNDECLARED-STATE check on (the web layer sets it,
-// the React Native layer does not).
+// the React Native layer does not). The optional `combinations: { createComposer(root, palette) -> (id, names) -> {html, sample} | {refused} }`
+// switches the combination stories on (the web layer sets it); without it the engine behaves exactly as before.
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
+const os = require('os');
 const linkage = require('./ui-linkage.cjs');
 const affected = require('./ui-affected.cjs');
 const png = require('./ui-png.cjs');
@@ -263,15 +271,54 @@ function declaredStates(root, palette) {
 
 // UI-WEB-125, UI-WEB-126: the finding line for the parameters {ds, screen, state} of one story, or null when the story is
 // judged and declared or is no state story. A story with `ds` is an element story and its `screen` is ignored; a story with
-// no `state` names no state and is not judged.
-function undeclaredLine(declared, file, p) {
+// no `state` names no state and is not judged. With `combinations` (the web layer, UI-WEB-272) the `state` of a story with `ds` is read
+// as the set of names that UI-WEB-267 says: the story is undeclared when any name is, and the line names the distinct names in the order
+// written; a story with `screen` and no `ds` reads its `state` as one name (it reads no array).
+function undeclaredLine(declared, file, p, combinations) {
   if (!p || typeof p.state !== 'string' || p.state === '') return null;
   let entity;
   let names;
-  if (typeof p.ds === 'string' && p.ds !== '') { entity = p.ds; names = declared.elements.get(entity); }
-  else if (typeof p.screen === 'string' && p.screen !== '') { entity = p.screen; names = declared.entities.get(entity); }
+  let written = [p.state];
+  if (typeof p.ds === 'string' && p.ds !== '') {
+    entity = p.ds;
+    names = declared.elements.get(entity);
+    if (combinations) {
+      // UI-WEB-273: a set with an empty name (`secondary,`, `,`) is undeclared with the value as written, never reduced to its other names.
+      if (hasEmptyName(p.state)) return `UNDECLARED-STATE ${file} ${entity} ${p.state}`;
+      written = stateNames(p.state);
+    }
+  } else if (typeof p.screen === 'string' && p.screen !== '') { entity = p.screen; names = declared.entities.get(entity); }
   else return null;
-  return names !== undefined && names.has(p.state) ? null : `UNDECLARED-STATE ${file} ${entity} ${p.state}`;
+  if (written === null) return null;
+  return names !== undefined && written.every((n) => names.has(n)) ? null : `UNDECLARED-STATE ${file} ${entity} ${written.join(',')}`;
+}
+
+// UI-WEB-267: the distinct state names that the value of `data-ui-web-state` holds, in the order written (the preview template joins the
+// names of an array `state` with `,`, so a reader splits it), or null when it holds none or holds an empty name (UI-WEB-273: that set is
+// undeclared, see hasEmptyName, and is compared with nothing).
+function stateNames(value) {
+  if (typeof value !== 'string' || value === '' || hasEmptyName(value)) return null;
+  return [...new Set(value.split(','))];
+}
+
+// UI-WEB-273: whether the value is a set (it holds a `,`) with an empty name.
+function hasEmptyName(value) {
+  return typeof value === 'string' && value.includes(',') && value.split(',').some((n) => n === '');
+}
+
+// UI-WEB-268, UI-WEB-272: the combination that `names` (distinct) are for the element `el`, as {token, names} with the names in the order of
+// its resolved states and the token those names joined by `,`; null when a name is not declared for the element.
+function combinationOf(el, names) {
+  const declared = el.states.map((s) => s.name);
+  if (names.some((n) => !declared.includes(n))) return null;
+  const ordered = declared.filter((n) => names.includes(n));
+  return { token: ordered.join(','), names: ordered };
+}
+
+// Whether the value of `data-ui-web-state` stands for the one state `name` (a string `state`, or an array of one distinct name).
+function isSingle(value, name) {
+  const names = stateNames(value);
+  return names !== null && names.length === 1 && names[0] === name;
 }
 
 async function cmdCompare(profile, o) {
@@ -285,6 +332,15 @@ async function cmdCompare(profile, o) {
   const { map, palette } = loadProject(o.root);
   for (const id of wanted) if (!palette.has(id)) throw new UsageError(`--elements: ${id} is not an element of the palette`);
 
+  // The web layer's composer of the sample of a combination (UI-WEB-267..270), or null: the React Native layer has none.
+  // The composer is built at the first combination, so a run that names none never loads it.
+  let composer = null;
+  const combinations = profile.combinations ? {
+    compose: (id, names) => {
+      if (composer === null) composer = profile.combinations.createComposer(o.root, palette);
+      return composer(id, names);
+    },
+  } : null;
   const findings = [];
   let images = 0;
   const storyCache = new Map();
@@ -316,41 +372,71 @@ async function cmdCompare(profile, o) {
       const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
       const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
       if (sample === null) { found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); return { found, compared }; }
-      write(path.join(outDir, id, `${state.name}.png`), sample);
-      if (baseline === null) {
-        found.push(`MISSING-BASELINE ${id} ${state.name}`);
-      } else {
-        compared++;
-        const verdict = png.compare(sample, baseline, tolerance);
-        if (!verdict.equal) {
-          // A difference of size or an undecodable image has no delta to report.
-          const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
-          found.push(`STALE-BASELINE ${id} ${state.name}${measured}`);
-          const d = png.diff(baseline, sample);
-          if (d !== null) write(path.join(outDir, 'diff', id, `${state.name}.png`), d);
-        }
-      }
+      compared += judgeSample(id, state.name, sample, baseline, found);
       for (const component of map.elements[id].components) {
         if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
         const matches = [];
         for (const story of storyFilesOf(component, storyIndex)) {
           const info = await storyOf(story.id);
-          if (info.ds === id && info.state === state.name) matches.push({ story, info });
+          // UI-WEB-267: with combinations, a story of one distinct name stands for that state however it wrote its `state`.
+          if (info.ds === id && (combinations ? isSingle(info.state, state.name) : info.state === state.name)) matches.push({ story, info });
         }
         if (matches.length === 0) { found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`); continue; }
-        for (const { story, info } of matches) {
-          if (info.png === null) { found.push(`NO-ROOT ${story.importPath} ${id} ${state.name}`); continue; }
-          write(path.join(outDir, 'stories', ...component.split('/'), id, `${state.name}.png`), info.png);
-          // A state without a baseline compares no story: there is nothing to judge it against.
-          if (baseline === null) continue;
-          compared++;
-          if (!png.compare(info.png, baseline, tolerance).equal) {
-            found.push(debtMismatch(map, component, id, state.name, o.release) || `MISMATCH ${component} ${id} ${state.name}`);
-            const d = png.diff(baseline, info.png);
-            if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${state.name}.png`), d);
-          }
-        }
+        for (const { story, info } of matches) compared += judgeStory(component, story, info, id, state.name, baseline, found);
       }
+      return { found, compared };
+    };
+    // The sample of a state or of a combination, written to --out as the proposed baseline and compared with the baseline: returns the
+    // number of images compared (0 or 1).
+    const judgeSample = (id, name, sample, baseline, found) => {
+      write(path.join(outDir, id, `${name}.png`), sample);
+      if (baseline === null) { found.push(`MISSING-BASELINE ${id} ${name}`); return 0; }
+      const verdict = png.compare(sample, baseline, tolerance);
+      if (!verdict.equal) {
+        // A difference of size or an undecodable image has no delta to report (UI-WEB-271).
+        const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
+        found.push(`STALE-BASELINE ${id} ${name}${measured}`);
+        const d = png.diff(baseline, sample);
+        if (d !== null) write(path.join(outDir, 'diff', id, `${name}.png`), d);
+      }
+      return 1;
+    };
+    // One story that stands for the state or combination `name`: its image is written and compared with the baseline; returns 0 or 1.
+    const judgeStory = (component, story, info, id, name, baseline, found) => {
+      if (info.png === null) { found.push(`NO-ROOT ${story.importPath} ${id} ${name}`); return 0; }
+      write(path.join(outDir, 'stories', ...component.split('/'), id, `${name}.png`), info.png);
+      // A state without a baseline compares no story: there is nothing to judge it against.
+      if (baseline === null) return 0;
+      if (!png.compare(info.png, baseline, tolerance).equal) {
+        found.push(debtMismatch(map, component, id, name, o.release) || `MISMATCH ${component} ${id} ${name}`);
+        const d = png.diff(baseline, info.png);
+        if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${name}.png`), d);
+      }
+      return 1;
+    };
+    // One combination: composed, rendered and compared with its baseline, and each story that names it with the same baseline.
+    const runCombination = async (c) => {
+      const found = [];
+      let compared = 0;
+      const el = palette.get(c.id);
+      const composed = combinations.compose(c.id, c.names);
+      // UI-WEB-270: a refusal of the composer is one failing finding; the stories and the baseline are compared with nothing.
+      if (composed.refused !== undefined) { found.push(`UNCOMPOSABLE-COMBINATION ${c.id} ${c.token} ${composed.refused}`); return { found, compared }; }
+      const baselineFile = path.join(o.root, ...baselineRel(el, c.token).split('/'));
+      const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
+      // The page is written outside --out and the repository, once, and removed at once: the renderer reads it from a file.
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-combination-'));
+      let sample;
+      try {
+        const page = path.join(dir, 'sample.html');
+        fs.writeFileSync(page, composed.html);
+        sample = await renderer.sample(page, c.id);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      if (sample === null) { found.push(`NO-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
+      compared += judgeSample(c.id, c.token, sample, baseline, found);
+      for (const { component, story, info } of c.stories) compared += judgeStory(component, story, info, c.id, c.token, baseline, found);
       return { found, compared };
     };
     // The states in the serial order: the failed run names the first of them that failed (UI-LAY-10), and the findings are
@@ -359,6 +445,31 @@ async function cmdCompare(profile, o) {
     for (const id of wanted) for (const state of palette.get(id).states) states.push({ id, el: palette.get(id), state });
     const done = await runPool(states.length, workers, (i) => runState(states[i].id, states[i].el, states[i].state));
     for (const r of done) { findings.push(...r.found); images += r.compared; }
+    if (combinations !== null) {
+      // UI-WEB-269: the combinations that a story names, for the elements of the run: the stories of the components that declare an element
+      // which the loop above rendered (the cache, as for UI-WEB-126). A combination is named by its token, so the stories of one set meet.
+      if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+      const named = new Map();
+      for (const id of wanted) {
+        for (const component of map.elements[id].components) {
+          for (const story of storyFilesOf(component, storyIndex)) {
+            const info = storyCache.get(story.id);
+            if (info === undefined || info.ds !== id) continue;
+            const names = stateNames(info.state);
+            // One distinct name is a state story, and a combination story that names an undeclared state is compared with nothing (UI-WEB-272).
+            if (names === null || names.length < 2) continue;
+            const c = combinationOf(palette.get(id), names);
+            if (c === null) continue;
+            const key = `${id}\0${c.token}`;
+            if (!named.has(key)) named.set(key, { id, token: c.token, names: c.names, stories: [] });
+            named.get(key).stories.push({ component, story, info });
+          }
+        }
+      }
+      const list = [...named.values()].sort((a, b) => cmp(`${a.id} ${a.token}`, `${b.id} ${b.token}`));
+      const doneCombinations = await runPool(list.length, workers, (i) => runCombination(list[i]));
+      for (const r of doneCombinations) { findings.push(...r.found); images += r.compared; }
+    }
     if (profile.undeclaredState) {
       const declared = declaredStates(o.root, palette);
       if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
@@ -367,7 +478,7 @@ async function cmdCompare(profile, o) {
         // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
         const params = await runPool(storyIndex.length, workers, async (i) => (storyCache.has(storyIndex[i].id) ? storyCache.get(storyIndex[i].id) : renderer.storyParams(storyIndex[i].id)));
         storyIndex.forEach((story, i) => {
-          const line = undeclaredLine(declared, story.importPath, params[i]);
+          const line = undeclaredLine(declared, story.importPath, params[i], combinations !== null);
           if (line !== null) findings.push(line);
         });
       } else {
@@ -380,7 +491,7 @@ async function cmdCompare(profile, o) {
             for (const story of storyFilesOf(component, storyIndex)) {
               if (seen.has(story.id) || !storyCache.has(story.id)) continue;
               seen.add(story.id);
-              const line = undeclaredLine(declared, story.importPath, storyCache.get(story.id));
+              const line = undeclaredLine(declared, story.importPath, storyCache.get(story.id), combinations !== null);
               if (line !== null) findings.push(line);
             }
           }
@@ -460,4 +571,4 @@ async function main(profile) {
 
 // The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
 // UI-WA-2), which enumerates the same elements and stories.
-module.exports = { main, FailError, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };
+module.exports = { main, FailError, stateNames, combinationOf, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };

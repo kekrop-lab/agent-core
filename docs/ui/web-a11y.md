@@ -5,12 +5,12 @@
 The layer ships a gate that checks, in a real browser, the part of the bar of UI-A11Y-2 that a machine can judge: the rules of axe-core tagged WCAG 2.2 level AA, and a keyboard walk for reachability, visible focus and no focus trap (UI-A11Y-3, UI-A11Y-4).
 The gate is the web platform's own terms for those rules, as `stack/ui/accessibility.md#scope` leaves the mechanics to the platform layers. It follows the model of the screenshot jobs (UI-WEB-33, UI-WEB-34) wherever it can, and each fact says so where it does.
 
-### UI-WA-2 — The states checked are the state stories of the elements of the run, as the screenshot jobs enumerate them
+### UI-WA-2 — The states checked are the state stories and the combination stories of the elements of the run, as the screenshot jobs enumerate them
 - **kind:** req
-- **depends:** UI-WA-1, UI-WA-17, UI-WEB-18, UI-WEB-29, UI-WEB-31, UI-WEB-27
+- **depends:** UI-WA-1, UI-WA-17, UI-WEB-18, UI-WEB-29, UI-WEB-31, UI-WEB-27, UI-WEB-125, UI-WEB-267, UI-WEB-268
 
 The gate always checks, for each element of the run and each state of its current spec, the story with that `ds` and `state` (UI-WEB-18) of each component that declares the element, in the built Storybook, as UI-WEB-29 pairs them. The elements of the run are those of `select` (UI-WEB-31).
-A state is checked whether or not it has a baseline, because the check judges the story and not its pixels. The Designer's sample files are not checked: the gate judges the product. A screen of the application is checked besides the element states only when the consumer lists it (UI-WA-17).
+A combination story (UI-WEB-267) of such a component is checked like a state story of the element and is named by the token of UI-WEB-268; a combination story that names an undeclared state (UI-WEB-125) is not checked. A state is checked whether or not it has a baseline, because the check judges the story and not its pixels. The Designer's sample files are not checked: the gate judges the product. A screen of the application is checked besides the element states only when the consumer lists it (UI-WA-17).
 
 ### UI-WA-3 — The job `ui-web-a11y` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and `ui-web-a11y-release` on the release checkpoints, both blocking
 - **kind:** req

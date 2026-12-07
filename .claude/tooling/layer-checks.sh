@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.48.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.49.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # layer-checks.sh — runs the cheap local checks that the stack layers selected
 # by a consumer declare in the `localChecks` key of their manifest

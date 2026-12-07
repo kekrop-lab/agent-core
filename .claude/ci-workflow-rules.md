@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.48.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.49.0 — do not edit here; open a task in agent-core -->
 # Recommended `workflow:rules` for a consumer's `.gitlab-ci.yml`
 
 A consumer owns the `workflow:` section of its own `.gitlab-ci.yml`. This file ships the recommended

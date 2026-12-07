@@ -108,3 +108,51 @@ It is the same finding when the composed text breaks a rule of the marks (UI-WEB
 
 A node that one state removes and another state changes, itself or anything in it, is a conflict (UI-WEB-222); when the node lies inside the content of a slot that the instance fills, the fill stands and the conflict is cleared with no finding and no warning, as UI-WEB-223 says of any place inside a filled slot.
 A node that only one state adds has no place in the sample of the base state, so a text mark or a slot mark on it names no place there and clears no conflict of the insertion that carries it: two different insertions at one position stay a conflict unless the position lies inside a filled slot or inside the content of an overridden element.
+
+### UI-WEB-267 — A story whose `state` is an array of state names, with `ds`, is a combination story, and the array is read as a set
+- **kind:** req
+- **depends:** UI-WEB-18, UI-WEB-123, UI-WEB-125, UI-WEB-218, UI-WEB-268, UI-WEB-269, UI-WEB-273
+
+A story with `ds` and a `state` that is an array of strings is a combination story of that element. The array is read as a set of state names: the order does not matter and a repeated name counts once. An array of one distinct name is the state story of that name, exactly as a string `state` is (UI-WEB-18). A `state` that is neither a string nor an array of strings stays no state, and so does an empty array; a story with `screen` and no `ds` reads no array.
+The preview template copies an array `state` to `data-ui-web-state` as its names joined by `,` in the order the story wrote them (UI-WEB-123), and a reader splits and normalises it; a string `state` that holds `,` is read the same way (UI-WEB-273). A name that is not declared for the element is `UNDECLARED-STATE` (UI-WEB-125). A combination is named by its token and compared as UI-WEB-268 and UI-WEB-269 say.
+
+### UI-WEB-273 — A string `state` that holds `,` is read as the set of its names, and a set with an empty name is `UNDECLARED-STATE` with the value as written
+- **kind:** req
+- **depends:** UI-WEB-123, UI-WEB-125, UI-WEB-267, UI-WEB-272
+
+A declared state name holds no `,`, and the template sets `data-ui-web-state` from an array and from a string alike, so a string `state` holding `,` is read as the set of the names between the commas, as UI-WEB-267 reads an array: `'secondary,pressed'` is the combination of `secondary` and `pressed`.
+A set with an empty name (`['secondary', '']`, `','`, `'secondary,'`) is never reduced to the names that are left: the empty name is not declared, so the story is the failing `UNDECLARED-STATE` of UI-WEB-272, with `<state>` the value as written, empty names included, and it is compared with nothing.
+
+### UI-WEB-268 — A combination is named by one token, its distinct names in the palette order joined by `,`, and its baseline is `design/baselines/<token>.png`
+- **kind:** req
+- **depends:** UI-PAL-11, UI-SCB-1, UI-SCB-2, UI-WEB-25, UI-WEB-219, UI-WEB-226, UI-WEB-267, UI-WEB-269
+
+The token of a combination (UI-WEB-267) is its distinct names in the order of the resolved states of the element (UI-PAL-11, the palette order of UI-WEB-219), joined by `,` with no space: the token shape of UI-WEB-226. Every finding, every `--out` file and the baseline name a combination by this token, whatever order a story wrote the names in, so two stories of one set share one token.
+The baseline of a combination is `design/baselines/<token>.png` in the entity folder of the element (UI-SCB-1), the PNG rendering of its composed sample (UI-WEB-269), and `compare` writes the proposed baseline as `<ID>/<token>.png` in `--out` (UI-SCB-2). A baseline file named by a token is judged only when some story of the run names that combination; otherwise it is judged by nothing, as a file of an unknown name is.
+
+### UI-WEB-269 — A combination that a story names is composed as an instance of several states is and compared with its baseline, and each story naming it with the same baseline
+- **kind:** req
+- **depends:** UI-WEB-28, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-274
+
+For every element of the run and every combination that at least one state story of a component declaring the element names, `compare` composes the sample of the combination as UI-WEB-274 says. It renders that sample like any sample and compares it with the baseline of UI-WEB-268: `MISSING-BASELINE` or `STALE-BASELINE` with the token in the state field. Each story naming the combination is compared with the same baseline: `MISMATCH` with the token. A combination with no baseline compares no story (UI-WEB-29), and the debt line of UI-WEB-62 applies to a `MISMATCH` of a combination as to one of a single state.
+No combination is required: it exists for the job only because a story names it, so it has no `MISSING-STORY`. Single-state stories, their baselines, their findings and the clean OK line, N counting every image compared, are as before (UI-WEB-30).
+
+### UI-WEB-274 — The sample of a combination is composed as `ui-web-embed` composes an instance of several states, from the samples as their files hold them
+- **kind:** req
+- **depends:** UI-WEB-221, UI-WEB-269
+
+`compare` composes the sample of a combination as `ui-web-embed` composes an instance of several states: the sample of the base state plus the own changes of every named state (UI-WEB-221), each sample read as its file holds it: an instance nested in a sample is not expanded again, and `ui-web-embed check` keeps it current.
+
+### UI-WEB-272 — A combination story naming a state that is not declared for its element is `UNDECLARED-STATE`, with the names as written, and is compared with nothing
+- **kind:** req
+- **depends:** UI-WEB-125, UI-WEB-126, UI-WEB-267, UI-WEB-268, UI-WA-2
+
+A combination story (UI-WEB-267) is undeclared when any one name of its array is not declared for the element, and then `UNDECLARED-STATE <file> <entity> <state>` of UI-WEB-125 is printed with `<state>` the distinct names of the array joined by `,` in the order the story wrote them, not the token of UI-WEB-268. The check is made on the stories that UI-WEB-126 says a run judges.
+The story is compared with nothing, its combination is not composed for it, and the accessibility gate does not check it (UI-WA-2).
+
+### UI-WEB-270 — A combination that the composer refuses is a failing `UNCOMPOSABLE-COMBINATION` finding, one per element and combination
+- **kind:** req
+- **depends:** UI-WEB-30, UI-WEB-62, UI-WEB-221, UI-WEB-222, UI-WEB-224, UI-WEB-240, UI-WEB-241, UI-WEB-268, UI-WEB-269
+
+`UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` is printed once per element and combination whose sample the composer of UI-WEB-221 refuses to compose: a state conflict (UI-WEB-222), no base state (UI-WEB-224), a table that is too large (UI-WEB-240) or an unparsable source (UI-WEB-241). `<token>` is that of UI-WEB-268, and `<reason>` is the finding line of the composer for the refusal with its `<file>:<line>` position left out, so the whole is one line. When the composer reports several conflicts, `<reason>` names the one it reports first, in its own order; the others are not printed.
+The line is a finding of UI-WEB-30, sorted with the others, and fails the run (exit 1) with and without `--release`; it is never a debt line (UI-WEB-62). The stories that name the combination are compared with nothing, and so is its baseline.

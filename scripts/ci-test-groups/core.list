@@ -114,6 +114,7 @@ sh tests/ui-structure.test.sh
 sh tests/ui-board.test.sh
 sh tests/ui-board-delta.test.sh
 sh tests/ui-board-incremental.test.sh
+sh tests/ui-board-combinations.test.sh
 sh tests/ui-board-ci.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
@@ -146,6 +147,7 @@ bash tests/ui-angular-layer.test.sh
 bash tests/ui-angular-structure.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-web-embed.test.sh
+sh tests/ui-web-combination.test.sh
 sh tests/ui-web-embed-slow-host.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh

@@ -36,6 +36,10 @@ import '../.claude/stack/ui/tooling/ui-board-reporter.js';
 //    data-ui-web-state): the screenshot and accessibility jobs read the element state, the UI board reads both kinds.
 //    `state` is copied only together with `ds` or `screen`; a story with `screen` and no `ds` is no element story, so
 //    those jobs never see it and compare it with no baseline.
+//    A story that stands for a set of states of one element, a combination, lists their names in an array; the order
+//    does not matter and the screenshot job compares it with the baseline `design/baselines/<names in palette order, joined by comma>.png`:
+//      export const SecondaryPressed = { parameters: { ds: 'DS-FIELD-TEXT', state: ['secondary', 'pressed'] } };
+//    The decorator copies the names joined by `,`; an array is read only in a story with `ds`.
 type StoryContext = { parameters: Record<string, unknown> };
 
 export const decorators = [
@@ -49,7 +53,10 @@ export const decorators = [
     set('data-ui-web-ds', ds);
     set('data-ui-web-screen', screen);
     // A state means something only with the element or the screen it belongs to.
-    set('data-ui-web-state', typeof ds === 'string' || typeof screen === 'string' ? state : undefined);
+    // An array of state names (a combination story, with `ds`) is copied as its names joined by `,` in the order written; the readers
+    // split and normalise it. An empty array, an array with a name that is no string, and an array with no `ds` are no state.
+    const combination = typeof ds === 'string' && Array.isArray(state) && state.length > 0 && state.every((name) => typeof name === 'string');
+    set('data-ui-web-state', typeof ds === 'string' || typeof screen === 'string' ? (combination ? state.join(',') : state) : undefined);
     return story();
   },
 ];

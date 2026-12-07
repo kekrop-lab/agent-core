@@ -93,6 +93,44 @@ const MAX_SIZE = 1048576;
 // Arguments
 // ---------------------------------------------------------------------------
 
+// The reader of the attributes that the stylesheets read, shared by the command and by the screenshot job's composition of a combination
+// (ui-web-combination.cjs): `readSheets(id)` is the map of UI-WEB-261 for the element `id`, or null when the stylesheets cannot be read.
+function sheetReader(root, palette) {
+  // UI-WEB-249: the reads of the stylesheets behind the `styles` of every palette element, found once and only when a sample holds a
+  // declaration. null is a stylesheet that cannot be read or parsed: no declaration can then be verified, so every one is refused.
+  let sheetReads;
+  const loadSheets = () => {
+    if (sheetReads !== undefined) return sheetReads;
+    const sheets = new Set();
+    for (const el of palette.values()) {
+      for (const rel of el.styles) if (rel.endsWith('.css') && !rel.endsWith('.inline.css')) sheets.add(rel);
+    }
+    const found = [];
+    sheetReads = found;
+    for (const rel of [...sheets].sort(cmp)) {
+      try {
+        const reads = attributeReads(fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').replace(/^﻿/, ''));
+        found.push({ rel, reads });
+      } catch (e) {
+        // A file that cannot be read (a system error code) and a stylesheet that does not parse are the same fact: unverifiable.
+        if (!(e instanceof markup.ParseError) && typeof e.code !== 'string') throw e;
+        sheetReads = null;
+        break;
+      }
+    }
+    return sheetReads;
+  };
+  // UI-WEB-261, UI-WEB-262: the names blocked for the element `id` -> the reads that block each ([{rel, via}]). A read of a stylesheet blocks
+  // when it is global, and when it is local only if the resolved `styles` of the element hold the file (the element and every extender of it).
+  const blockedOf = new Map();
+  return (id) => {
+    const sheets = loadSheets();
+    if (sheets === null) return null;
+    if (!blockedOf.has(id)) blockedOf.set(id, blockedNames(sheets, palette.get(id).styles));
+    return blockedOf.get(id);
+  };
+}
+
 function parseArgs(argv) {
   const o = { command: null, root: process.cwd(), only: [], elements: null, release: false, dryRun: false };
   const value = (i, name) => {
@@ -549,39 +587,7 @@ async function run(o) {
     return r;
   };
 
-  // UI-WEB-249: the reads of the stylesheets behind the `styles` of every palette element, found once and only when a sample holds a
-  // declaration. null is a stylesheet that cannot be read or parsed: no declaration can then be verified, so every one is refused.
-  let sheetReads;
-  const loadSheets = () => {
-    if (sheetReads !== undefined) return sheetReads;
-    const sheets = new Set();
-    for (const el of palette.values()) {
-      for (const rel of el.styles) if (rel.endsWith('.css') && !rel.endsWith('.inline.css')) sheets.add(rel);
-    }
-    const found = [];
-    sheetReads = found;
-    for (const rel of [...sheets].sort(cmp)) {
-      try {
-        const reads = attributeReads(fs.readFileSync(path.join(o.root, ...rel.split('/')), 'utf8').replace(/^﻿/, ''));
-        found.push({ rel, reads });
-      } catch (e) {
-        // A file that cannot be read (a system error code) and a stylesheet that does not parse are the same fact: unverifiable.
-        if (!(e instanceof markup.ParseError) && typeof e.code !== 'string') throw e;
-        sheetReads = null;
-        break;
-      }
-    }
-    return sheetReads;
-  };
-  // UI-WEB-261, UI-WEB-262: the names blocked for the element `id` -> the reads that block each ([{rel, via}]). A read of a stylesheet blocks
-  // when it is global, and when it is local only if the resolved `styles` of the element hold the file (the element and every extender of it).
-  const blockedOf = new Map();
-  const readSheets = (id) => {
-    const sheets = loadSheets();
-    if (sheets === null) return null;
-    if (!blockedOf.has(id)) blockedOf.set(id, blockedNames(sheets, palette.get(id).styles));
-    return blockedOf.get(id);
-  };
+  const readSheets = sheetReader(o.root, palette);
   const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id);
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
@@ -991,4 +997,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL, readMarks, blockedNames, oneLine };
+module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL, readMarks, blockedNames, oneLine, sheetReader, hasDs, tagIdOf };
