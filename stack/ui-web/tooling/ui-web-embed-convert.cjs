@@ -81,7 +81,9 @@ function lineAt(f, off) {
   let a = lineStarts.get(f);
   if (a === undefined) {
     a = [0];
-    for (let i = f.text.indexOf('\n'); i >= 0; i = f.text.indexOf('\n', i + 1)) a.push(i + 1);
+    // A line break is what an editor shows as one: an LF, a CRLF (one) and a lone CR. A form feed is no break: the number is for a human to jump to.
+    const BREAK = /\r\n?|\n/g;
+    for (let m = BREAK.exec(f.text); m !== null; m = BREAK.exec(f.text)) a.push(m.index + m[0].length);
     lineStarts.set(f, a);
   }
   let lo = 0;
@@ -211,7 +213,7 @@ function convert(env) {
       const comp = new Set(g.setClasses);
       // The white space inside the value is not compared (UI-WEB-204): a copy that holds the composition's own spacing is what `refresh`
       // writes, and one with other spacing is written to it.
-      const toks = cv.split(/\s+/).filter((c) => c !== '');
+      const toks = tokens(cv);
       const own = toks.filter((c) => comp.has(c) || g.ownedX.has(c));
       const P = toks.filter((c) => !comp.has(c) && !g.ownedX.has(c));
       if (own.length !== comp.size || new Set(own).size !== own.length || own.some((c) => !comp.has(c)) || P.some((c) => !g.ownedP.has(c))) return { ok: false, off: cc.start };
@@ -244,7 +246,7 @@ function convert(env) {
     let e;
     try { e = markup.elements(tag)[0]; } catch (err) { if (err instanceof markup.ParseError) return tag; throw err; }
     if (e === undefined) return tag;
-    return `<${tag.slice(1, 1 + tag.slice(1).search(/[\s/>]/))}${e.spans.map((s) => ` ${tag.slice(s.start, s.end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
+    return `<${tag.slice(1, 1 + tag.slice(1).search(/[\t\n\f\r />]/))}${e.spans.map((s) => ` ${tag.slice(s.start, s.end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
   }
 
   // The first difference between the start tag `expected` (what the expansion has) and `cTag` (what the copy has).
@@ -511,7 +513,13 @@ function convert(env) {
     let r;
     if (reachesCycle(id, st.name) || src.fail === 'cycle') r = { kind: 'cycle' };
     else if (src.fail === 'large') r = { kind: 'large' };
-    else if (src.fail !== undefined || !src.els.every((e) => e.closed) || flagged.has(st.sample) || nestsTooDeep(src.els)) r = { kind: 'unusable' };
+    // UI-WEB-263: the reason of an unusable sample is the text that `refresh` prints for it, and `convert` prints it after `sample unusable:`.
+    else if (src.fail !== undefined && src.fileError) r = { kind: 'unusable', reason: src.reason };
+    // A file that reads but that `convert` cannot work on (an element no end tag closes where a copy is cut out) is reported as EMBED-UNPARSABLE.
+    else if (flagged.has(st.sample)) r = { kind: 'unusable', reason: `sample unparsable: the file ${st.sample} cannot be parsed` };
+    else if (src.fail !== undefined) r = { kind: 'unusable', reason: src.reason };
+    else if (!src.els.every((e) => e.closed)) r = { kind: 'unusable', reason: 'sample unparsable: an element of the sample has no end tag' };
+    else if (nestsTooDeep(src.els)) r = { kind: 'unusable', reason: `the elements of the sample nest more than ${MAX_WALK_DEPTH} levels, past the bound of the walk` };
     else r = { kind: 'ok', src, state: st.name, rel: st.sample, side: { text: src.T, els: src.els } };
     sourceCache.set(key, r);
     return r;
@@ -594,7 +602,7 @@ function convert(env) {
       else {
         const v = f.text.slice(ts.valueStart, ts.valueEnd);
         if (v[0] === '"' || v[0] === "'") {
-          if (v.slice(1, -1).trim() === '') edits.push({ start: ts.valueStart + 1, end: ts.valueEnd - 1, insert: entries.join(' ') });
+          if (markup.htmlTrim(v.slice(1, -1)) === '') edits.push({ start: ts.valueStart + 1, end: ts.valueEnd - 1, insert: entries.join(' ') });
           else edits.push({ start: ts.valueEnd - 1, end: ts.valueEnd - 1, insert: ` ${entries.join(' ')}` });
         } else edits.push({ start: ts.valueStart, end: ts.valueEnd, insert: `"${v} ${entries.join(' ')}"` });
       }
@@ -801,7 +809,7 @@ function convert(env) {
       let els;
       try { els = markup.elements(r.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
       // The composed text breaks a rule of the marks (UI-WEB-241): there is nothing to expand.
-      const marks = els.length === 0 ? { error: 'unparsable' } : readMarks(r.text, els);
+      const marks = els.length === 0 ? { error: 'unparsable' } : readMarks(r.text, els, id);
       out = marks.error !== undefined || !els[0].closed ? { kind: 'bad' } : { kind: 'ok', side: { text: r.text, els }, marks, classes: tokens(els[0].attrs.get('class')) };
     }
     compCache.set(key, out);
@@ -909,7 +917,7 @@ function convert(env) {
     if (oks.length === 0) {
       if (infos.some((s) => s.kind === 'cycle')) return unmatched('cycle');
       if (infos.some((s) => s.kind === 'large')) return unmatched('too large');
-      return unmatched('sample unusable');
+      return unmatched(`sample unusable: ${infos.find((s) => s.kind === 'unusable').reason}`);
     }
     if (sizedOut(c) > MAX_SIZE) return unmatched('too large');
     const usable = oks.filter((s) => fits(s, c.depth));

@@ -8,6 +8,7 @@
 const path = require('path');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { costRatio } = require('./cost-ratio.cjs');
 
 const embed = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs'));
 
@@ -35,26 +36,25 @@ function project(n) {
   // The only wall-clock bound: a hang guard on a real-time timer (setTimeout is not faked by tests/lib/slow-clock.cjs, Date.now is), far
   // above any host (a run of 16000 copies takes about 0.6 s here and a few seconds on a loaded CI runner).
   const guard = setTimeout(() => { process.stderr.write('FAIL [UI-WEB-209 the scale case hangs: no result after 120 s]'+String.fromCharCode(10)); process.exit(1); }, 120000);
-  // CPU time of the run, not wall-clock time, which a loaded host inflates; and a ratio between 8 times the copies and the copies:
-  // linear work gives about 8, a scan of the file per copy more than 30 (measured 6 to 13 against the figures in the MR). The ratio of two
-  // runs of one process cancels the speed of the host; the least of several runs cancels a stall in one of them.
-  const cpu = () => { const c = process.cpuUsage(); return c.user + c.system; };
-  const timed = async (n) => {
+  // CPU time of the run, not wall-clock time, which a loaded host inflates; and the cost of N copies against the cost of 8 runs of N/8
+  // copies (tests/lib/cost-ratio.cjs): linear work gives about 1 (0.63 to 1.35 over 40 runs, idle and under load), a scan of the file per copy
+  // 3.8 and more. The ratio of runs of one process cancels the speed of the host; the sum of 8 small runs cancels the step of the CPU
+  // clock; the least of 3 rounds cancels a stall in one of them.
+  let first = null;
+  const measure = async (n) => {
     const root = project(n);
     const c0 = cpu();
     const r = await embed.refresh(embed.parseArgs(['convert', '--root', root]));
-    return { r, cpuUs: cpu() - c0 };
+    const us = cpu() - c0;
+    if (first === null) first = r;
+    return us;
   };
-  const first = await timed(N);
-  eq(`UI-WEB-208 ${N} copies on one page are converted`, SUMMARY(1, N), first.r.lines[first.r.lines.length - 1]);
-  eq('UI-WEB-208 and the line of the last copy is its line', true, first.r.lines.includes(`CONVERT-COPY ${PAGE}:${N + 2} DS-BUTTON default`));
-  const big = [first, await timed(N)];
-  const small = [];
-  for (let i = 0; i < 5; i++) small.push(await timed(N / 8));
-  const least = (runs) => Math.min(...runs.map((x) => x.cpuUs));
-  const ratio = least(big) / least(small);
-  // 24 sits between the linear 8 (up to about 13) and the quadratic (30 and more).
-  check('UI-WEB-209 the work is bounded by the input: 8 times the copies cost less than 24 times the CPU time (the line of a copy is found by a search, not by a scan of the file)', ratio < 24, `ratio ${ratio.toFixed(2)} (${least(big)} us against ${least(small)} us)`);
+  const cpu = () => { const c = process.cpuUsage(); return c.user + c.system; };
+  const { ratio, whole, parts } = await costRatio(measure, N, 8, 3);
+  eq(`UI-WEB-208 ${N} copies on one page are converted`, SUMMARY(1, N), first.lines[first.lines.length - 1]);
+  eq('UI-WEB-208 and the line of the last copy is its line', true, first.lines.includes(`CONVERT-COPY ${PAGE}:${N + 2} DS-BUTTON default`));
+  // 2.5 sits between the linear 1 (up to about 1.4) and the quadratic (3.8 and more).
+  check('UI-WEB-209 the work is bounded by the input: N copies cost less than 2.5 times the CPU time of 8 runs of N/8 copies (the line of a copy is found by a search, not by a scan of the file)', ratio < 2.5, `ratio ${ratio.toFixed(2)} (${whole} us against ${parts} us)`);
   clearTimeout(guard);
-  finish('ui-web-embed convert scale (16000 copies converted, the cost of 8N copies against N copies is linear, a hang guard only)');
+  finish('ui-web-embed convert scale (16000 copies converted, N copies cost about as much as 8 runs of N/8 copies, a hang guard only)');
 })().catch((e) => { process.stderr.write(`${e && e.stack ? e.stack : e}\n`); process.exit(1); });

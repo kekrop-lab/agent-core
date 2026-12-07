@@ -32,14 +32,50 @@ const path = require('path');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
 const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { ConfigError, loadConfig, listFiles } = require('./ui-web-config.cjs');
+const { CSS_IDENT, decodeIdent, asciiLower } = require('./ui-web-class-ownership.cjs');
 
 const SUFFIX = '.inline.css';
 
 class FailError extends Error {}
 
-// A comment, or a url() with its argument bare or quoted. Matching both in one pass leaves a url() inside a
-// comment unseen, as UI-WEB-56 requires. The lookbehind keeps `myurl(...)` and `-url(` out.
-const TOKEN_RE = /\/\*[\s\S]*?\*\/|(?<![\w-])(url\(\s*)(?:"([^"]*)"|'([^']*)'|([^)\s"']*))(\s*\))/gi;
+// The tokens that the scan looks at, in one pass: a comment opener, a function name with its `(` (the identifier is read whole, so `myurl(`, `-url(`
+// and an identifier that merely ends in `url` are other functions, and `\75 rl(` is `url(`), and any other identifier (skipped whole: a pass that
+// restarted inside it would be quadratic on a long one). The function alternative holds the identifier in a lookahead and repeats it by a
+// back-reference, so a failed `(` never backtracks into the identifier. A `url()` inside a comment stays unseen, as UI-WEB-56 requires.
+const TOKEN_RE = new RegExp(`/\\*|(?=(${CSS_IDENT}))\\1\\(|${CSS_IDENT}`, 'gs');
+// The white space of CSS: a space, a tab, a newline, a carriage return and a form feed. `\s` also takes U+00A0, the byte 0xA0 that ends a UTF-8
+// letter such as U+00E0 (this file is handled as latin1 bytes): that is a character of the file name, not white space. A vertical tab is no
+// white space and no character of an unquoted url token either, so it ends the argument and the url is left as written.
+const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+// A `(` ends the argument too: an unquoted url token that holds one is a bad url (CSS Syntax), so a `url(` inside such a text starts a token of its own, and the
+// text of an unclosed `url(` is read once, not again by every `url(` in it.
+const BARE_STOP = new Set([')', '(', '"', "'", '\v', ' ', '\t', '\n', '\r', '\f']);
+
+// The argument of the url( whose `(` ends at `from`: {argFrom, quote, arg, close, end} or null when it is not an argument and a `)` (the argument is bare
+// or quoted, white space around it is kept). Index scans only, so a long run of white space is read once.
+function readUrlArgument(source, from, missing) {
+  const n = source.length;
+  let i = from;
+  while (i < n && isSpace(source[i])) i++;
+  const argFrom = i;
+  let quote = '';
+  let arg;
+  if (source[i] === '"' || source[i] === "'") {
+    quote = source[i];
+    // A quote that no later text closes is searched for once: `missing` remembers it.
+    const end = missing[quote] ? -1 : source.indexOf(quote, i + 1);
+    if (end < 0) { missing[quote] = true; return null; }
+    arg = source.slice(i + 1, end);
+    i = end + 1;
+  } else {
+    while (i < n && !BARE_STOP.has(source[i])) i++;
+    arg = source.slice(argFrom, i);
+  }
+  let j = i;
+  while (j < n && isSpace(source[j])) j++;
+  if (source[j] !== ')') return null;
+  return { argFrom, quote, arg, close: source.slice(i, j + 1), end: j + 1 };
+}
 const SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 // `.svg` in any letter case: a file named `.SVG` is an icon too and is lost from file:// just the same.
 const ICON_RE = /^[^?#]*\.svg(?:[?#].*)?$/i;
@@ -74,10 +110,32 @@ const shown = (s) => Buffer.from(s, 'latin1').toString('utf8');
 function inline(root, iconRoot, rel, source, rootName = 'the style directory') {
   const errors = [];
   const dir = path.dirname(path.join(root, ...rel.split('/')));
-  const text = source.replace(TOKEN_RE, (whole, open, dq, sq, bare, close) => {
-    if (open === undefined) return whole; // a comment
-    const quote = dq !== undefined ? '"' : (sq !== undefined ? "'" : '');
-    const arg = dq !== undefined ? dq : (sq !== undefined ? sq : bare);
+  let text = '';
+  let copied = 0;
+  const missing = {}; // the quotes that no later text closes
+  let commentsEnd = true; // false once a comment opener finds no closer: no later one can find it either
+  TOKEN_RE.lastIndex = 0;
+  for (let m = TOKEN_RE.exec(source); m !== null; m = TOKEN_RE.exec(source)) {
+    if (m[0] === '/*') {
+      // A comment is skipped to its closer; an opener with no closer is no comment (the scan goes on after it).
+      const close = commentsEnd ? source.indexOf('*/', m.index + 2) : -1;
+      if (close < 0) { commentsEnd = false; continue; }
+      TOKEN_RE.lastIndex = close + 2;
+      continue;
+    }
+    if (m[1] === undefined || asciiLower(decodeIdent(m[1])) !== 'url') continue; // another identifier or function
+    const a = readUrlArgument(source, m.index + m[0].length, missing);
+    if (a === null) continue;
+    const open = source.slice(m.index, a.argFrom);
+    const replaced = convert(open, a.quote, a.arg, a.close);
+    TOKEN_RE.lastIndex = a.end;
+    text += source.slice(copied, m.index) + replaced;
+    copied = a.end;
+  }
+  text += source.slice(copied);
+  // The text of one url(): the data: URL form, or the text as written when it is no icon or has an error.
+  function convert(open, quote, arg, close) {
+    const whole = `${open}${quote}${arg}${quote}${close}`;
     // Not an icon: absolute, scheme-carrying (http:, https:, data:, a drive letter), protocol-relative, or
     // any other file type. Passed through unchanged.
     if (arg === '' || SCHEME_RE.test(arg) || arg.startsWith('/') || !ICON_RE.test(arg)) return whole;
@@ -98,7 +156,7 @@ function inline(root, iconRoot, rel, source, rootName = 'the style directory') {
       return fail('the icon file does not exist');
     }
     return `${open}${quote}data:image/svg+xml,${encode(content)}${quote}${close}`;
-  });
+  }
   return { text, errors };
 }
 

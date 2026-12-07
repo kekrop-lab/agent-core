@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.48.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/protected-branch-shape.cjs — Task #647 (child of Issue #644):
  * extracted from tools/protected-branches-list.cjs (TASK #430) so

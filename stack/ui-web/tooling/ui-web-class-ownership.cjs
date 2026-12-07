@@ -53,6 +53,20 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
 // HTML sample -> Map owner ID -> Set of class names
 // ---------------------------------------------------------------------------
 
+// The white space of HTML: a tab, a newline, a form feed, a carriage return and a space, nothing else. `\s`, `trim()` and `split(/\s+/)` also take U+00A0,
+// the other Unicode spaces and a vertical tab, which a browser keeps inside a tag name, an attribute name and a class name. Every scan of a sample
+// uses these (the markup scanner and the embed command too), so one notion of white space and of a token serves them all. `htmlTrim` is an index
+// scan and one slice (linear); `htmlTokens` splits on a run of white space, so every text has one parse.
+const HTML_SPACE = /[\t\n\f\r ]/;
+function htmlTrim(s) {
+  let from = 0;
+  let to = s.length;
+  while (from < to && HTML_SPACE.test(s[from])) from++;
+  while (to > from && HTML_SPACE.test(s[to - 1])) to--;
+  return s.slice(from, to);
+}
+const htmlTokens = (v) => (v || '').split(/[\t\n\f\r ]+/).filter((x) => x !== '');
+
 // One tag at `i` (text[i] === '<' and a name follows): returns {name, attrs, selfClosing, end, spans}. An attribute
 // value or a tag that runs to the end of the text is a parse error, never a quiet cut. `spans` lists every attribute as
 // written, in order: {name (lower-case), start, end, valueStart, valueEnd}, offsets into `text`; the value offsets include its
@@ -60,13 +74,13 @@ const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
 function readTag(text, i) {
   let j = i + 1;
   const nameStart = j;
-  while (j < text.length && !/[\s/>]/.test(text[j])) j++;
+  while (j < text.length && !/[\t\n\f\r />]/.test(text[j])) j++;
   const name = text.slice(nameStart, j).toLowerCase();
   const attrs = new Map();
   const spans = [];
   let selfClosing = false;
   for (;;) {
-    while (j < text.length && /\s/.test(text[j])) j++;
+    while (j < text.length && HTML_SPACE.test(text[j])) j++;
     if (j >= text.length) throw new ParseError(`the tag <${name}> is not closed`);
     if (text[j] === '>') return { name, attrs, selfClosing, end: j + 1, spans };
     if (text[j] === '/') {
@@ -75,17 +89,17 @@ function readTag(text, i) {
       continue;
     }
     const s = j;
-    while (j < text.length && !/[\s=/>]/.test(text[j])) j++;
+    while (j < text.length && !/[\t\n\f\r =/>]/.test(text[j])) j++;
     if (j === s) { j++; continue; }
     const attr = text.slice(s, j).toLowerCase();
     let value = '';
     let k = j;
     let valueStart = j;
     let valueEnd = j;
-    while (k < text.length && /\s/.test(text[k])) k++;
+    while (k < text.length && HTML_SPACE.test(text[k])) k++;
     if (text[k] === '=') {
       k++;
-      while (k < text.length && /\s/.test(text[k])) k++;
+      while (k < text.length && HTML_SPACE.test(text[k])) k++;
       const q = text[k];
       if (q === '"' || q === "'") {
         const close = text.indexOf(q, k + 1);
@@ -96,7 +110,7 @@ function readTag(text, i) {
         j = close + 1;
       } else {
         const v = k;
-        while (k < text.length && !/[\s>]/.test(text[k])) k++;
+        while (k < text.length && !/[\t\n\f\r >]/.test(text[k])) k++;
         value = text.slice(v, k);
         valueStart = v;
         valueEnd = k;
@@ -134,7 +148,7 @@ function scanSample(text) {
     if (text[lt + 1] === '/') {
       const close = text.indexOf('>', lt);
       if (close < 0) throw new ParseError('an end tag is not closed');
-      const name = text.slice(lt + 2, close).trim().toLowerCase();
+      const name = htmlTrim(text.slice(lt + 2, close)).toLowerCase();
       // An end tag closes the nearest open element of that name; a stray one is ignored as a browser does.
       for (let k = stack.length - 1; k > 0; k--) {
         if (stack[k].name === name) { stack.length = k; break; }
@@ -146,21 +160,21 @@ function scanSample(text) {
     const tag = readTag(text, lt);
     let owner = stack[stack.length - 1].owner;
     if (tag.attrs.has('data-ds')) {
-      const id = tag.attrs.get('data-ds').trim().split('@')[0];
+      const id = htmlTrim(tag.attrs.get('data-ds')).split('@')[0];
       if (id !== '') {
         owner = id;
-        roots.push({ id, classes: new Set((tag.attrs.get('class') || '').split(/\s+/).filter((c) => c !== '')) });
+        roots.push({ id, classes: new Set(htmlTokens(tag.attrs.get('class'))) });
       }
     }
     if (owner !== null && tag.attrs.has('class')) {
       if (!owned.has(owner)) owned.set(owner, new Set());
-      for (const c of tag.attrs.get('class').split(/\s+/)) if (c !== '') owned.get(owner).add(c);
+      for (const c of htmlTokens(tag.attrs.get('class'))) owned.get(owner).add(c);
     }
     i = tag.end;
     if (VOID.has(tag.name) || tag.selfClosing) continue;
     if (RAW_TEXT.has(tag.name)) {
       // The content is text, not markup: skip to the end tag; its absence is a parse error.
-      const re = new RegExp(`</${tag.name}[\\s>]`, 'i');
+      const re = new RegExp(`</${tag.name}[\\t\\n\\f\\r >]`, 'i');
       const m = re.exec(text.slice(i));
       if (m === null) throw new ParseError(`<${tag.name}> is not closed`);
       i += m.index;
@@ -177,9 +191,113 @@ const ownedClasses = (text) => scanSample(text).owned;
 // CSS -> [{selector, classes}] for every rule prelude, at any depth
 // ---------------------------------------------------------------------------
 
+// The white space of CSS: a space, a tab and a newline, nothing else. `\s` and `trim()` also take U+00A0 and the other Unicode spaces, which
+// are characters of an identifier in CSS; a carriage return and a form feed are newlines, and `preprocess` turns them into one.
+// Linear: an index scan from both ends and one slice. A regular expression `[ \t\n]+$` is quadratic on a long run that is followed by text.
+function trimCss(s) {
+  const space = (code) => code === 32 || code === 9 || code === 10;
+  let from = 0;
+  let to = s.length;
+  while (from < to && space(s.charCodeAt(from))) from++;
+  while (to > from && space(s.charCodeAt(to - 1))) to--;
+  return s.slice(from, to);
+}
+
+// A CSS escape and a CSS identifier as regular-expression source, UNAMBIGUOUS: every text has exactly one way to be split into tokens, so a
+// pattern built from them never backtracks through the splits (an exponential time on a failed match). A hex escape takes its maximal run of
+// at most six hex digits and one optional white-space character after it; any other escaped character is not a hex digit (`\a` is a hex
+// escape, never also a character escape).
+const CSS_ESCAPE = String.raw`\\(?:(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{1,5}(?![0-9a-fA-F]))[ \t\n]?|[^0-9a-fA-F])`;
+const CSS_IDENT = String.raw`(?:[A-Za-z0-9_\u0080-￿-]|${CSS_ESCAPE})+`;
+// A run of white space becomes one space, except the one white-space character that ends a hex escape: it belongs to the escape, so `\73  cope`
+// (an escape, then a space) must not become `\73 cope` (the identifier `scope`). The escape unit is matched whole and kept, in one pass.
+const squeezeCss = (s) => s.replace(/\\(?:[0-9a-fA-F]{1,6}[ \t\n]?|[^])|[ \t\n]+/g, (m) => (m[0] !== '\\' ? ' ' : (/^\\[0-9a-fA-F]/.test(m) ? m.replace(/[\t\n]$/, ' ') : m)));
+
+// The input preprocessing of CSS Syntax: CRLF, a lone CR and FF are one newline, NUL is U+FFFD. Done once, where a stylesheet enters, so that
+// every reader below sees the one white-space class. Returns {text, nl}: `nl[k]` is the number of line breaks of the ORIGINAL text before the
+// character `k` of `text` (null when the text is unchanged), so that the lines a finding names are the lines of the file as written.
+// The number is for a human to jump to, so a line break is what an editor shows as one: LF, CRLF (one break) and a lone CR. FF is a newline for
+// CSS but no editor starts a new line at it, so it becomes a newline in `text` and is not counted.
+function preprocess(css) {
+  if (!/[\r\f\0]/.test(css)) return { text: css, nl: null };
+  let text = '';
+  const nl = [];
+  let n = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    nl.push(n);
+    if (c === '\r') {
+      text += '\n';
+      n++;
+      if (css[i + 1] === '\n') i++;
+    } else if (c === '\f') {
+      text += '\n';
+    } else if (c === '\0') {
+      text += '�';
+    } else {
+      text += c;
+      if (c === '\n') n++;
+    }
+  }
+  return { text, nl };
+}
+
 // Decodes the CSS escapes of an identifier: `\31 ` (hex, one optional trailing space) and `\:` (any other char).
 function decodeIdent(s) {
-  return s.replace(/\\([0-9a-fA-F]{1,6})[ \t\n]?|\\(.)/gs, (_, hex, ch) => (hex === undefined ? ch : String.fromCodePoint(Number.parseInt(hex, 16) || 0xfffd)));
+  // A hex escape of 0, of a surrogate or above U+10FFFF is U+FFFD (CSS Syntax), never an error: `fromCodePoint` throws on the last.
+  const point = (hex) => {
+    const cp = Number.parseInt(hex, 16);
+    return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? 0xfffd : cp;
+  };
+  return s.replace(/\\([0-9a-fA-F]{1,6})[ \t\n]?|\\(.)/gs, (_, hex, ch) => (hex === undefined ? ch : String.fromCodePoint(point(hex))));
+}
+
+const CLASS_NAME = new RegExp(`^${CSS_IDENT}`, 's');
+
+// Whether the identifier that ends right before `text[at]` (the `(` of a function) decodes to `name` (lower case): `\75 rl` and `U\52 L` are `url`;
+// `xurl`, `-url` and `url\ ` are not. Only the 64 characters before `at` are read: a name of three letters is at most eight characters per letter
+// long (`\000075 `), so a longer run is no such name, and a scan of the whole text at every `(` would be quadratic in a long declaration. It reads
+// the stylesheet text itself, never a buffer that is built by appending (a slice of that flattens it, again at every `(`). The identifier pattern
+// is unambiguous, so the run is found in one linear pass.
+const NAME_TAIL = 64;
+const IDENT_RUN = new RegExp(CSS_IDENT, 'gs');
+function endsWithName(text, at, name) {
+  const tail = text.slice(Math.max(0, at - NAME_TAIL), at);
+  let last = null;
+  for (const m of tail.matchAll(IDENT_RUN)) last = m;
+  return last !== null && last.index + last[0].length === tail.length && decodeIdent(last[0]).toLowerCase() === name;
+}
+
+// CSS names are ASCII case-insensitive: `toLowerCase()` would also fold U+212A (the Kelvin sign) to `k`.
+const asciiLower = (s) => s.replace(/[A-Z]+/g, (u) => u.toLowerCase());
+
+// The at-keyword that opens `text` (`@` and an identifier), decoded and lower case: {name, end} (`end` is the offset after the identifier), or null
+// when `text` does not start with `@` and an identifier. `@\73 cope` and `@S\43 OPE` are `@scope`; `@scope-x` and `@scopex` are other at-rules. The
+// identifier pattern is unambiguous, so this is one linear parse.
+const AT_KEYWORD = new RegExp(`^@(${CSS_IDENT})`, 's');
+function atKeyword(text) {
+  const m = AT_KEYWORD.exec(text);
+  return m === null ? null : { name: asciiLower(decodeIdent(m[1])), end: m[0].length };
+}
+
+// An identifier as the plain spelling of the same name, when that spelling is a plain identifier (letters, digits, `_` and `-`, not starting with a
+// digit): `data\2d ds` is `data-ds`. An identifier whose decoding is anything else stays as written, so that no escape ever changes the structure of
+// the text (a decoded `,` or `)` would).
+const PLAIN_IDENT = /^(?:--|-?[A-Za-z_])[A-Za-z0-9_-]*$/;
+// A double-quoted string, or an identifier (in a text of one parse, left to right).
+const CANON_TOKEN = new RegExp(String.raw`"((?:[^"\\\n]|\\[^])*)"|(${CSS_IDENT})`, 'gs');
+// The text of a scope root or limit with every identifier and every double-quoted string that is a plain name written as that plain name, so that
+// `[data\2d ds="DS-\43 HIP"]` compares equal to `[data-ds="DS-CHIP"]`. A string that holds an escaped quote, a backslash or a newline stays as written.
+function canonicalCss(text) {
+  return text.replace(CANON_TOKEN, (m, str, id) => {
+    if (id !== undefined) {
+      const plain = decodeIdent(id);
+      return PLAIN_IDENT.test(plain) ? plain : m;
+    }
+    if (!str.includes('\\')) return m;
+    const plain = decodeIdent(str);
+    return /["\\\n\r\f]|�/.test(plain) ? m : `"${plain}"`;
+  });
 }
 
 // The classes of one selector text; strings and attribute selectors are skipped, so a `.` inside them is no class.
@@ -203,7 +321,7 @@ function classesOf(selector) {
     } else if (c === '\\') {
       i += 2;
     } else if (c === '.') {
-      const m = /^(?:[A-Za-z0-9_\u0080-￿-]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\.)+/s.exec(selector.slice(i + 1));
+      const m = CLASS_NAME.exec(selector.slice(i + 1));
       // `.5` is a number (a keyframe offset), not a class; an identifier does not start with a digit.
       if (m !== null && !/^[0-9]/.test(m[0]) && !/^-[0-9]/.test(m[0])) {
         out.push(decodeIdent(m[0]));
@@ -236,12 +354,12 @@ function splitSelectors(prelude) {
     else if (c === ',' && depth === 0) { parts.push(prelude.slice(from, i)); from = i + 1; }
   }
   parts.push(prelude.slice(from));
-  return parts.map((p) => p.replace(/\s+/g, ' ').trim()).filter((p) => p !== '');
+  return parts.map((p) => trimCss(squeezeCss(p))).filter((p) => p !== '');
 }
 
 // True when the first non-space character at `from` is a quote (a quoted url("...") is read as a string).
 function quotedAfter(css, from) {
-  const re = /\s*["']/y;
+  const re = /[ \t\n]*["']/y;
   re.lastIndex = from;
   return re.test(css);
 }
@@ -252,37 +370,49 @@ const COMMENT_MARK_G = /\uE000/g;
 
 // Scans a stylesheet once. Returns `found` ([{selector, classes}] for every rule prelude, at any depth) and
 // `blocks` ([{prelude, depth, line}] for every block-opening prelude; depth 0 is the top level).
-function scanCss(css) {
+function scanCss(source) {
+  const { text: css, nl } = preprocess(source);
   const found = [];
   const blocks = [];
   let buf = '';
   let bufFrom = -1; // the offset of the first significant character of the current prelude (for its line)
+  let lineScanned = 0; // the offset up to which the newlines are counted, and how many there are before it (only when `nl` is null)
+  let lineSeen = 0;
   let depthBlocks = 0;
   let parens = 0;
   let i = 0;
   const flush = (opensBlock) => {
     // `buf` keeps a COMMENT_MARK where a comment stood. Every use but the scope root sees a plain space; the scope root
     // sees the mark, because a comment inside the root is not whitespace (UI-WEB-83).
-    const raw = buf.trim();
+    const raw = trimCss(buf);
     buf = buf.replace(COMMENT_MARK_G, ' ');
-    const prelude = buf.trim();
+    const prelude = trimCss(buf);
     const from = bufFrom;
     buf = '';
     bufFrom = -1;
     // A block-opening prelude at any depth, and a top-level statement at-rule (`@import ...;`, `@layer a;`): the
     // latter is no block but is judged by the same "outside the block" rule (UI-WEB-84).
     const statement = !opensBlock && depthBlocks === 0 && prelude.startsWith('@');
+    // The name of the at-rule, decoded (`@\73 cope` is `scope`), or null for a rule that is no at-rule: parsed once, here, for every reader of the blocks.
+    const at = prelude.startsWith('@') ? atKeyword(prelude) : null;
     if ((opensBlock || statement) && prelude !== '') {
       let line = 1;
-      for (let k = 0; k < from; k++) if (css.charCodeAt(k) === 10) line++;
-      blocks.push({ prelude: prelude.replace(/\s+/g, ' '), raw, depth: depthBlocks, line, statement });
+      if (nl !== null) line += from < 0 ? 0 : nl[from];
+      else if (from > 0) {
+        // The preludes come in the order of the text, so the count of newlines goes on from where the last prelude stopped: one pass
+        // over the stylesheet, not a scan from its start per block (UI-WEB-209).
+        for (; lineScanned < from; lineScanned++) if (css.charCodeAt(lineScanned) === 10) lineSeen++;
+        line += lineSeen;
+      }
+      blocks.push({ prelude: squeezeCss(prelude), raw, depth: depthBlocks, line, statement, at: at === null ? null : at.name });
     }
     // The prelude of an at-rule is no selector, except `@scope (<root>) to (<limit>)`, which holds two.
     if (!opensBlock || prelude === '') return;
-    const body = /^@scope\b/i.test(prelude) ? prelude.replace(/^@scope\b/i, '') : (prelude.startsWith('@') ? '' : prelude);
+    const isScope = at !== null && at.name === 'scope';
+    const body = isScope ? prelude.slice(at.end) : (prelude.startsWith('@') ? '' : prelude);
     // The class of a well-formed third scope selector is the element's root class (UI-WEB-110): whether it is the right
     // one is the scope rule's finding (UI-WEB-86), so the ownership check does not report the same text a second time.
-    const third = /^@scope\b/i.test(prelude) ? thirdSelectorOf(parseScopePrelude(raw).root) : null;
+    const third = isScope ? thirdSelectorOf(parseScopePrelude(raw).root) : null;
     for (const selector of splitSelectors(body)) {
       const classes = classesOf(selector);
       if (third !== null && classes.lastIndexOf(third) >= 0) classes.splice(classes.lastIndexOf(third), 1);
@@ -291,7 +421,7 @@ function scanCss(css) {
   };
   while (i < css.length) {
     const c = css[i];
-    if (bufFrom < 0 && !/[\s{};]/.test(c) && !(c === '/' && css[i + 1] === '*')) bufFrom = i;
+    if (bufFrom < 0 && !/[ \t\n{};]/.test(c) && !(c === '/' && css[i + 1] === '*')) bufFrom = i;
     if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       if (close < 0) throw new ParseError('a comment is not closed');
@@ -306,7 +436,7 @@ function scanCss(css) {
     } else if (c === '\\') {
       buf += css.slice(i, i + 2);
       i += 2;
-    } else if (c === '(' && /(?:^|[^\w-])url$/i.test(buf) && !quotedAfter(css, i + 1)) {
+    } else if (c === '(' && endsWithName(css, i, 'url') && !quotedAfter(css, i + 1)) {
       // An unquoted url(...) is one token: a "/*", a quote or a ";" inside it opens no comment, string or
       // declaration end (`url(//cdn/*.png)` is valid CSS). It ends at the first unescaped ")".
       let j = i + 1;
@@ -366,11 +496,14 @@ function readGroup(text, from) {
     } else if (c === '(') {
       depth++;
     } else if (c === ')' && --depth === 0) {
-      return { inner: text.slice(from + 1, i).trim(), end: i + 1 };
+      return { inner: trimCss(text.slice(from + 1, i)), end: i + 1 };
     }
   }
   return null;
 }
+
+// An identifier and the white space before the `(` that follows it (the keyword `to` of `@scope (<root>) to (<limit>)`), read from `lastIndex`.
+const TO_HEAD = new RegExp(`(${CSS_IDENT})[ \\t\\n]*(?=\\()`, 'ys');
 
 // Splits the prelude of an @scope rule into {root, limit, rest}: root and limit are the texts inside their
 // parentheses, or null when absent; `rest` is whatever `@scope (<root>) to (<limit>)` does not account for. `raw` is the
@@ -379,10 +512,14 @@ function readGroup(text, from) {
 function parseScopePrelude(raw) {
   const blank = raw.replace(COMMENT_MARK_G, ' ');
   const out = { root: null, limit: null, rest: '' };
-  const head = /^\s*@scope\b/i.exec(blank);
-  let pos = head === null ? 0 : head[0].length;
-  const skip = () => { while (pos < blank.length && /\s/.test(blank[pos])) pos++; };
-  const tidy = (s) => s.replace(/\s+/g, ' ').trim();
+  const skip = () => { while (pos < blank.length && /[ \t\n]/.test(blank[pos])) pos++; };
+  const tidy = (s) => trimCss(squeezeCss(s));
+  let pos = 0;
+  skip();
+  // The at-keyword is read as an identifier: only `@scope` itself (written with or without an escape) is skipped.
+  const head = atKeyword(blank.slice(pos));
+  if (head !== null && head.name === 'scope') pos += head.end;
+  else pos = 0;
   skip();
   if (blank[pos] === '(') {
     const g = readGroup(blank, pos);
@@ -391,8 +528,10 @@ function parseScopePrelude(raw) {
     pos = g.end;
   }
   skip();
-  const to = /^to\s*(?=\()/i.exec(blank.slice(pos));
-  if (to !== null) {
+  // The keyword `to` is an identifier, so it is compared decoded: `\74 o` and `T\4f` are `to`; `tox` is not.
+  TO_HEAD.lastIndex = pos;
+  const to = TO_HEAD.exec(blank);
+  if (to !== null && asciiLower(decodeIdent(to[1])) === 'to') {
     const g = readGroup(blank, pos + to[0].length);
     if (g === null) { out.rest = tidy(blank.slice(pos)); return out; }
     out.limit = tidy(g.inner);
@@ -408,7 +547,7 @@ const scopeRootOf = (id) => `[data-ds="${id}"], [data-ds^="${id}@"]`;
 
 // The third selector of UI-WEB-114: exactly `[data-ds].<one class>`; a compound, a pseudo-class, a type selector or a
 // descendant form does not match.
-const THIRD_RE = /^\[data-ds\]\.((?:[A-Za-z0-9_\u0080-￿-]|\\[0-9a-fA-F]{1,6}[ \t\n]?|\\.)+)$/s;
+const THIRD_RE = new RegExp(String.raw`^\[data-ds\]\.(${CSS_IDENT})$`, 's');
 const thirdClassOf = (part) => {
   const m = THIRD_RE.exec(part);
   // An identifier does not start with a digit (same rule as classesOf).
@@ -417,14 +556,15 @@ const thirdClassOf = (part) => {
 // The class of the well-formed third selector that ends a root list of three or more selectors, else null.
 function thirdSelectorOf(root) {
   if (root === null) return null;
-  const parts = splitSelectors(root);
+  const parts = splitSelectors(canonicalCss(root));
   return parts.length >= 3 ? thirdClassOf(parts[parts.length - 1]) : null;
 }
 
 // Reads a scope root against UI-WEB-83 and UI-WEB-86: {ok, third}; `third` is the class of the third selector or null.
 // A comment inside the root (COMMENT_MARK) is no whitespace, so it never equals the pair.
 function scopeRootState(root, id) {
-  const n = root.replace(/\s*,\s*/g, ', ');
+  // The names are compared as plain names: `[data\2d ds="DS-\43 HIP"]` is `[data-ds="DS-CHIP"]`.
+  const n = canonicalCss(root).replace(/[ \t\n]*,[ \t\n]*/g, ', ');
   const pair = scopeRootOf(id);
   if (n === pair) return { ok: true, third: null };
   if (n.startsWith(`${pair}, `)) {
@@ -435,7 +575,9 @@ function scopeRootState(root, id) {
 }
 
 // Outside the @scope block only at-rules without selectors are allowed (UI-WEB-84).
-const ALLOWED_OUTSIDE = /^@(?:-[a-z]+-)?(?:keyframes|font-face|property)\b/i;
+// The at-rule is compared by its decoded name: `@\6b eyframes` and `@-WEBKIT-keyframes` stand there, `@keyframes-x` does not.
+const ALLOWED_OUTSIDE = /^(?:-[a-z]+-)?(?:keyframes|font-face|property)$/;
+const allowedOutside = (name) => name !== null && ALLOWED_OUTSIDE.test(name);
 
 // The problems (texts after the "SCOPE <stylesheet> <ID>: " prefix) of one stylesheet's blocks (UI-WEB-85, UI-WEB-86,
 // UI-WEB-111). `ctx` carries what the third selector is judged against; without it only the form is checked:
@@ -443,7 +585,7 @@ const ALLOWED_OUTSIDE = /^@(?:-[a-z]+-)?(?:keyframes|font-face|property)\b/i;
 //   extendedBy     IDs of the elements that extend the element directly, in byte order (UI-WEB-111)
 function scopeProblems(blocks, id, ctx = {}) {
   const problems = [];
-  const isScope = (b) => /^@scope\b/i.test(b.prelude);
+  const isScope = (b) => b.at === 'scope';
   const at = (b) => ` (line ${b.line})`;
   const tops = blocks.filter((b) => b.depth === 0 && isScope(b) && !b.statement);
   if (tops.length === 0) problems.push(`no top-level @scope block, expected @scope (${scopeRootOf(id)}) to ([data-ds])`);
@@ -453,7 +595,7 @@ function scopeProblems(blocks, id, ctx = {}) {
       if (isScope(b)) problems.push(`nested @scope: "${b.prelude}"${at(b)}`);
     } else if (b.statement || !isScope(b)) {
       if (!b.prelude.startsWith('@')) problems.push(`style rule outside the @scope block: "${b.prelude}"${at(b)}`);
-      else if (!ALLOWED_OUTSIDE.test(b.prelude)) problems.push(`at-rule outside the @scope block (only @keyframes, @font-face and @property may stand there):"${b.prelude}"${at(b)}`);
+      else if (!allowedOutside(b.at)) problems.push(`at-rule outside the @scope block (only @keyframes, @font-face and @property may stand there):"${b.prelude}"${at(b)}`);
     }
   }
   for (const b of blocks.filter((x) => isScope(x) && !x.statement)) {
@@ -474,7 +616,7 @@ function scopeProblems(blocks, id, ctx = {}) {
       }
     }
     if (p.limit === null) problems.push(`scope limit is missing, expected to ([data-ds]): "${b.prelude}"${at(b)}`);
-    else if (p.limit !== '[data-ds]') problems.push(`scope limit "to (${p.limit})" is not to ([data-ds]): "${b.prelude}"${at(b)}`);
+    else if (canonicalCss(p.limit) !== '[data-ds]') problems.push(`scope limit "to (${p.limit})" is not to ([data-ds]): "${b.prelude}"${at(b)}`);
     if (p.rest !== '') problems.push(`unexpected text "${p.rest}" in the scope prelude: "${b.prelude}"${at(b)}`);
   }
   return problems;
@@ -603,7 +745,7 @@ function check(root) {
       const s = scans.get(rel);
       if (s.scan === undefined) continue;
       for (const b of s.scan.blocks) {
-        if (b.depth !== 0 || b.statement || !/^@scope\b/i.test(b.prelude)) continue;
+        if (b.depth !== 0 || b.statement || b.at !== 'scope') continue;
         const p = parseScopePrelude(b.raw);
         const st = p.root === null ? null : scopeRootState(p.root, id);
         // Only a class that is a root class of the element (UI-WEB-110) counts: any other is the scope rule's finding.
@@ -697,4 +839,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, ParseError, readTag, VOID, RAW_TEXT };
+module.exports = { check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, preprocess, trimCss, endsWithName, decodeIdent, asciiLower, canonicalCss, CSS_ESCAPE, CSS_IDENT, ParseError, readTag, htmlTrim, htmlTokens, HTML_SPACE, VOID, RAW_TEXT };

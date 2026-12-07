@@ -23,8 +23,9 @@
 //     non-failing `DEBT-EMBED-DRIFT` unless `--release`, UI-WEB-164);
 //   - an attribute that the sample declares owned (`data-ds-attr`, UI-WEB-247) is the instance's entirely: the expansion keeps the
 //     instance's own value or absence and takes nothing of it from the sample (UI-WEB-251, 252, 257); a declaration of a name that a
-//     stylesheet of the palette reads, or of class, style, hidden, a data-ds attribute or a text-valued attribute, breaks the rules of
-//     the marks (UI-WEB-248 to 250, ui-web-embed-attrs.cjs reads the stylesheets);
+//     stylesheet reads for the element (a read local to the @scope block of another element does not count, UI-WEB-261), or of class,
+//     style, hidden, a data-ds attribute or a text-valued attribute, breaks the rules of the marks (UI-WEB-248 to 250, 261, 262,
+//     ui-web-embed-attrs.cjs reads the stylesheets);
 //   - a failure is a finding that names the instance and leaves it untouched with everything inside it (UI-WEB-181, 182, 187).
 //
 // Exit: 0 no finding; 1 a finding; 2 a usage error or a bad config (UI-WEB-154). `--root` is the root of the project.
@@ -38,7 +39,7 @@ const linkage = require('../../ui/tooling/ui-linkage.cjs');
 const core = require('../../ui/tooling/ui-screenshots-core.cjs');
 const markup = require('./ui-web-markup.cjs');
 const { VOID, scanSample } = require('./ui-web-class-ownership.cjs');
-const { attributesRead } = require('./ui-web-embed-attrs.cjs');
+const { attributeReads } = require('./ui-web-embed-attrs.cjs');
 const convertModule = require('./ui-web-embed-convert.cjs');
 const { compose: composeSamples } = require('./ui-web-embed-compose.cjs');
 
@@ -53,7 +54,32 @@ const ATTRS = new Set(['value', 'placeholder', 'aria-label', 'title', 'alt']);
 // The attributes of the root of a sample that the expansion writes itself (UI-WEB-178, UI-WEB-257).
 const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot', 'data-ds-attr'];
 // UI-WEB-248: a name that no sample may declare as an attribute an instance owns, whatever the stylesheets read.
+// UI-WEB-264: the kind that a refused name is, in the reason of the finding.
+const deniedKind = (n) => (n === 'class' || n === 'style' || n === 'hidden' ? `${n} is never owned by an instance` : (n === 'data-ds' || n.startsWith('data-ds-') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text'));
+// One line, never empty: the reason ends a finding line (UI-WEB-263).
+const oneLine = (t) => String(t).replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim() || 'unusable sample';
 const deniedByName = (n) => n === 'class' || n === 'style' || n === 'hidden' || n === 'data-ds' || n.startsWith('data-ds-') || ATTRS.has(n);
+
+// UI-WEB-261, UI-WEB-262: the names that the stylesheets block for one element -> the reads that block each, [{rel, via}] in the order of the
+// stylesheets. `sheets` is [{rel, reads}] (`attributeReads` of each file), `styles` the resolved `styles` pointers of the element. A global
+// read blocks the name for every element; a local one only for an element whose `styles` hold the file (the element that owns the file and
+// every element that extends it). So the result is always a subset of the palette-wide set of names that the sheets read (UI-WEB-262).
+function blockedNames(sheets, styles) {
+  const mine = new Set(styles);
+  const blocked = new Map();
+  for (const { rel, reads } of sheets) {
+    const seen = new Set();
+    for (const r of reads) {
+      if (r.local && !mine.has(rel)) continue;
+      const key = `${r.name}\0${r.via}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!blocked.has(r.name)) blocked.set(r.name, []);
+      blocked.get(r.name).push({ rel, via: r.via });
+    }
+  }
+  return blocked;
+}
 const NO_ELEMENTS = new Set();
 // The deepest nesting of instances that is expanded (UI-WEB-180): the instances inside slot fills of one file, and the samples that embed
 // samples, each counted from 1. Deeper is EMBED-TOO-DEEP at the instance, never a crash: the recursion is bounded by it.
@@ -106,13 +132,13 @@ function parseArgs(argv) {
 // Small readers
 // ---------------------------------------------------------------------------
 
-const tagIdOf = (raw) => raw.trim().split('@')[0];
-const tokens = (v) => (v || '').split(/\s+/).filter((x) => x !== '');
+const tagIdOf = (raw) => markup.htmlTrim(raw).split('@')[0];
+const tokens = markup.htmlTokens;
 // An element tagged with a non-empty ID, as the class-ownership scanner reads `data-ds` (UI-WEB-74).
 const hasDs = (el) => el.attrs.has('data-ds') && tagIdOf(el.attrs.get('data-ds')) !== '';
 const spanOf = (el, name) => el.spans.find((s) => s.name === name);
 // Whether a `data-ds-change` value holds at least one change (UI-MCK-6): the `|`-separated parts, each trimmed, an empty one dropped.
-const hasChange = (raw) => raw.split('|').some((part) => part.trim() !== '');
+const hasChange = (raw) => raw.split('|').some((part) => markup.htmlTrim(part) !== '');
 
 // `nameEnd` and `removal` (the edit that removes an attribute with the white space before it, UI-WEB-177) live in the markup scanner,
 // shared with the composition of states.
@@ -211,7 +237,7 @@ function readInstance(file, el) {
     }
     if (e.attrs.has('data-ds-attr')) listing.push(i);
     if (e.attrs.has('data-ds-slot')) {
-      inst.fills.push({ name: e.attrs.get('data-ds-slot').trim(), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void });
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void });
       skipUntil = e.closed ? e.end : Infinity;
     }
   }
@@ -251,11 +277,12 @@ function rootEdits(T, R, parentClasses) {
 }
 
 // The marks of the sample of X, read from the markup of its root element `T` (UI-WEB-174, UI-WEB-175, UI-WEB-247): those on the elements
-// whose nearest `data-ds` ancestor-or-self is the root. `readSheets` returns the lower-case names the stylesheets of the palette read
-// (UI-WEB-250), or null when they cannot be read (UI-WEB-249); it is called only when a declaration needs it. Returns {error} when the
+// whose nearest `data-ds` ancestor-or-self is the root. `readSheets` returns, for the element `id` of the sample, a Map from each
+// lower-case name that a stylesheet blocks for that element (UI-WEB-261) to the reads that block it ([{rel, via}], UI-WEB-262), or null when
+// the stylesheets cannot be read (UI-WEB-249); it is called only when a declaration needs it. Returns {error} when the
 // sample breaks a rule of the marks, else {texts: entry -> {idx}, slots: name -> idx, slotOf: idx -> name, entriesOf: idx -> [entry],
 // owned: idx -> [declared name], ownedByPath: path -> idx, markEls: [idx]}.
-function readMarks(T, els, readSheets) {
+function readMarks(T, els, readSheets, id) {
   const owner = new Array(els.length);
   const children = new Array(els.length).fill(0);
   els.forEach((e, i) => {
@@ -272,15 +299,15 @@ function readMarks(T, els, readSheets) {
       for (const entry of list) {
         const at = entry.indexOf('@');
         const nm = at < 0 ? entry : entry.slice(0, at);
-        if (!NAME_RE.test(nm) || (at >= 0 && !ATTRS.has(entry.slice(at + 1)))) return { error: `entry ${JSON.stringify(entry)} is not <name> or <name>@<attr>` };
-        if (marks.texts.has(entry)) return { error: `entry ${JSON.stringify(entry)} occurs twice` };
+        if (!NAME_RE.test(nm) || (at >= 0 && !ATTRS.has(entry.slice(at + 1)))) return { error: `mark rule broken: entry ${JSON.stringify(entry)} is not <name> or <name>@<attr>` };
+        if (marks.texts.has(entry)) return { error: `mark rule broken: entry ${JSON.stringify(entry)} occurs twice` };
         // An attribute is the place of one entry only: two entries on it would be two edits of one span (UI-WEB-174).
-        if (at >= 0 && list.some((x) => x !== entry && x.endsWith(`@${entry.slice(at + 1)}`))) return { error: `two entries name the attribute ${entry.slice(at + 1)} of one element` };
+        if (at >= 0 && list.some((x) => x !== entry && x.endsWith(`@${entry.slice(at + 1)}`))) return { error: `mark rule broken: two entries name the attribute ${entry.slice(at + 1)} of one element` };
         if (at < 0) {
           // A text entry stands on an element that holds text only (UI-WEB-174).
-          if (!e.closed || e.void || children[i] > 0 || T.slice(e.tagEnd, e.closeStart).includes('<') || e.attrs.has('data-ds-slot')) return { error: `entry ${JSON.stringify(entry)} is not on an element that holds text only` };
+          if (!e.closed || e.void || children[i] > 0 || T.slice(e.tagEnd, e.closeStart).includes('<') || e.attrs.has('data-ds-slot')) return { error: `mark rule broken: entry ${JSON.stringify(entry)} is not on an element that holds text only` };
         } else if (!e.attrs.has(entry.slice(at + 1))) {
-          return { error: `entry ${JSON.stringify(entry)} names an attribute the element lacks` };
+          return { error: `mark rule broken: entry ${JSON.stringify(entry)} names an attribute the element lacks` };
         }
         marks.texts.set(entry, { idx: i });
       }
@@ -288,8 +315,8 @@ function readMarks(T, els, readSheets) {
       marked = true;
     }
     if (e.attrs.has('data-ds-slot')) {
-      const name = e.attrs.get('data-ds-slot').trim();
-      if (!NAME_RE.test(name) || marks.slots.has(name) || !e.closed || e.void) return { error: `slot ${JSON.stringify(name)} is not a unique name on an element with an end tag` };
+      const name = markup.htmlTrim(e.attrs.get('data-ds-slot'));
+      if (!NAME_RE.test(name) || marks.slots.has(name) || !e.closed || e.void) return { error: `mark rule broken: slot ${JSON.stringify(name)} is not a unique name on an element with an end tag` };
       marks.slots.set(name, i);
       marks.slotOf.set(i, name);
       marked = true;
@@ -297,15 +324,15 @@ function readMarks(T, els, readSheets) {
     if (e.attrs.has('data-ds-attr')) {
       const list = tokens(e.attrs.get('data-ds-attr'));
       for (const n of list) {
-        if (!NAME_RE.test(n)) return { error: `owned attribute ${JSON.stringify(n)} is not a lower-case attribute name` };
-        if (list.indexOf(n) !== list.lastIndexOf(n)) return { error: `owned attribute ${JSON.stringify(n)} occurs twice in one declaration` };
-        if (deniedByName(n)) return { error: `owned attribute ${JSON.stringify(n)} is class, style, hidden, a data-ds attribute or a text-valued attribute` };
+        if (!NAME_RE.test(n)) return { error: `mark rule broken: owned attribute ${JSON.stringify(n)} is not a lower-case attribute name` };
+        if (list.indexOf(n) !== list.lastIndexOf(n)) return { error: `mark rule broken: owned attribute ${JSON.stringify(n)} occurs twice in one declaration` };
+        if (deniedByName(n)) return { error: `owned attribute ${JSON.stringify(n)} is refused for ${id}: ${deniedKind(n)}` };
       }
       if (list.length > 0) {
-        const read = readSheets();
-        if (read === null) return { error: 'the stylesheets of the palette cannot be read, so no owned attribute can be verified' };
+        const read = readSheets(id);
+        if (read === null) return { error: `owned attribute ${JSON.stringify(list[0])} cannot be verified for ${id}: a stylesheet of the palette cannot be read or parsed` };
         const bad = list.find((n) => read.has(n));
-        if (bad !== undefined) return { error: `owned attribute ${JSON.stringify(bad)} is read by a stylesheet of the palette` };
+        if (bad !== undefined) return { error: `owned attribute ${JSON.stringify(bad)} is read for ${id} by ${read.get(bad).map((r) => `${r.rel}: ${r.via}`).join('; ')}` };
       }
       marks.owned.set(i, list);
       marked = true;
@@ -515,27 +542,28 @@ async function run(o) {
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
       r = parseFile(rel, text);
     } catch (e) {
-      if (e.code === 'ENOENT' || e.code === 'EISDIR' || e instanceof TypeError || e instanceof markup.ParseError) r = { rel, error: true };
+      if (e.code === 'ENOENT' || e.code === 'EISDIR' || e instanceof TypeError || e instanceof markup.ParseError) r = { rel, error: true, missing: e.code === 'ENOENT' || e.code === 'EISDIR' };
       else throw e;
     }
     loaded.set(rel, r);
     return r;
   };
 
-  // UI-WEB-249: the names the stylesheets behind the `styles` of every palette element read, found once and only when a sample holds a
+  // UI-WEB-249: the reads of the stylesheets behind the `styles` of every palette element, found once and only when a sample holds a
   // declaration. null is a stylesheet that cannot be read or parsed: no declaration can then be verified, so every one is refused.
   let sheetReads;
-  const readSheets = () => {
+  const loadSheets = () => {
     if (sheetReads !== undefined) return sheetReads;
     const sheets = new Set();
     for (const el of palette.values()) {
       for (const rel of el.styles) if (rel.endsWith('.css') && !rel.endsWith('.inline.css')) sheets.add(rel);
     }
-    const names = new Set();
-    sheetReads = names;
+    const found = [];
+    sheetReads = found;
     for (const rel of [...sheets].sort(cmp)) {
       try {
-        for (const n of attributesRead(fs.readFileSync(path.join(o.root, ...rel.split('/')), 'utf8').replace(/^﻿/, ''))) names.add(n);
+        const reads = attributeReads(fs.readFileSync(path.join(o.root, ...rel.split('/')), 'utf8').replace(/^﻿/, ''));
+        found.push({ rel, reads });
       } catch (e) {
         // A file that cannot be read (a system error code) and a stylesheet that does not parse are the same fact: unverifiable.
         if (!(e instanceof markup.ParseError) && typeof e.code !== 'string') throw e;
@@ -545,7 +573,16 @@ async function run(o) {
     }
     return sheetReads;
   };
-  const readMarksOf = (T, els) => readMarks(T, els, readSheets);
+  // UI-WEB-261, UI-WEB-262: the names blocked for the element `id` -> the reads that block each ([{rel, via}]). A read of a stylesheet blocks
+  // when it is global, and when it is local only if the resolved `styles` of the element hold the file (the element and every extender of it).
+  const blockedOf = new Map();
+  const readSheets = (id) => {
+    const sheets = loadSheets();
+    if (sheets === null) return null;
+    if (!blockedOf.has(id)) blockedOf.set(id, blockedNames(sheets, palette.get(id).styles));
+    return blockedOf.get(id);
+  };
+  const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id);
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
   const scans = new Map();
@@ -651,20 +688,27 @@ async function run(o) {
     return r;
   };
   const buildSource = (id, state, stack) => {
-    const rel = (palette.get(id).states.find((s) => s.name === state) || {}).sample;
-    const bad = { fail: 'source', sample: rel === undefined ? '-' : rel };
-    if (rel === undefined) return bad;
+    // The names of an instance are checked against the states first, but the `base` of an element comes from its passport as written: with an
+    // `extends` that names no element it may name a state the element lacks, so the state may be undeclared (UI-WEB-264).
+    const declared = palette.get(id).states.find((s) => s.name === state);
+    const rel = declared === undefined ? undefined : declared.sample;
+    const sample = rel === undefined ? '-' : rel;
+    const bad = (reason) => ({ fail: 'source', sample, reason: oneLine(reason) });
+    if (rel === undefined) return bad(`sample missing: ${id} declares no sample for the state ${state}`);
     const f = loadFile(rel);
-    if (f.error) return bad;
+    // `fileError` marks a file that cannot be read at all: `convert` keeps this text for it (UI-WEB-264) and says a file it could not parse
+    // (UI-WEB-266) only of a file that reads but that it cannot work on.
+    if (f.error) return { ...bad(f.missing ? `sample missing: ${rel} does not exist` : `sample unparsable: the file ${rel} is not valid UTF-8 markup`), fileError: true };
     const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
-    if (R === undefined || !R.closed) return bad;
+    if (R === undefined) return bad(`sample unparsable: no element of the file carries data-ds ${id}`);
+    if (!R.closed) return bad(`sample unparsable: the root element of ${id} has no end tag`);
     try {
       const inside = f.els.filter((e) => e.start > R.start && e.start < R.end);
       const instances = findInstances(f, R.tagEnd, R.closeStart, NO_ELEMENTS);
       // Where a sample has marks or instances, an element no end tag closes makes the nesting uncertain, as it does for a file
       // being rewritten: the sample cannot be a source.
       const marked = [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
-      if ((instances.length > 0 || marked) && inside.some((e) => !e.closed)) return bad;
+      if ((instances.length > 0 || marked) && inside.some((e) => !e.closed)) return bad('sample unparsable: an element inside the root has no end tag, so the nesting is uncertain');
       const ctx = newContext(f, 'refresh', stack, null);
       ctx.deps = [];
       const parent = { ids: [id], ents: [] };
@@ -678,7 +722,9 @@ async function run(o) {
       if (failed) {
         const cuts = ctx.deps.filter((d) => d.fail === 'cycle').map((d) => d.cut);
         if (cuts.length > 0) return { fail: 'cycle', cut: Math.min(...cuts) };
-        return ctx.deps.some((d) => d.fail === 'large') ? { fail: 'large' } : bad;
+        // UI-WEB-188: the reason is that of the nested sample, or of the nested finding when it is no source finding.
+        if (ctx.deps.some((d) => d.fail === 'large')) return { fail: 'large' };
+        return bad(ctx.sourceReason !== undefined ? ctx.sourceReason : `an instance in the sample is ${(ctx.lines[0] || 'a finding').split(' ')[0]}`);
       }
       // The size of the root with its instances expanded, known before anything is built: the sum stops the growth at the limit.
       let size = R.end - R.start;
@@ -692,11 +738,13 @@ async function run(o) {
       }
       const T = markup.applyEdits(f.text.slice(R.start, R.end), edits.map((e) => ({ start: e.start - R.start, end: e.end - R.start, insert: e.insert })));
       const els = markup.elements(T);
-      const marks = readMarksOf(T, els);
-      if (marks.error !== undefined || els.length === 0 || !els[0].closed) return bad;
+      const marks = readMarksOf(T, els, id);
+      if (marks.error !== undefined) return bad(marks.error);
+      // Defensive: the root is closed in the file and the edits lie inside instances, so the root of the expansion is closed as well.
+      if (els.length === 0 || !els[0].closed) return bad('sample unparsable: the root of the expanded sample has no end tag');
       return { T, els, marks, rootClasses: tokens(els[0].attrs.get('class')), reach, height, sample: rel };
     } catch (e) {
-      if (e instanceof markup.ParseError) return bad;
+      if (e instanceof markup.ParseError) return bad(`sample unparsable: the expansion of the sample cannot be parsed: ${e.message}`);
       throw e;
     }
   };
@@ -747,6 +795,12 @@ async function run(o) {
       return { edits: n.all, failed: false };
     }
     const fail = (line) => { ctx.finding(line); return { edits: [], failed: true }; };
+    // UI-WEB-263: an EMBED-SOURCE-UNPARSABLE finding; the first reason of a file is kept for the sample that embeds it (UI-WEB-188).
+    const unparsable = (sample, reason) => {
+      const why = oneLine(reason);
+      if (ctx.sourceReason === undefined) ctx.sourceReason = why;
+      return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${sample} ${why}`);
+    };
     if (inst.names.length === 0) {
       // The check judges an instance that names a state only (UI-WEB-171).
       if (ctx.mode === 'check') { ctx.counts.unmarked++; return { edits: [], failed: false }; }
@@ -774,7 +828,7 @@ async function run(o) {
     if (bad !== undefined) {
       if (bad.fail === 'large') return fail(`EMBED-TOO-LARGE ${tail}`);
       if (bad.fail === 'cycle') return fail(`EMBED-CYCLE ${tail}`);
-      return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${bad.sample}`);
+      return unparsable(bad.sample, bad.reason);
     }
     if (Math.max(...srcs.map((s) => s.height)) + depth - 1 > MAX_DEPTH) return fail(`EMBED-TOO-DEEP ${tail}`);
     let src = srcs[srcs.length - 1];
@@ -785,16 +839,18 @@ async function run(o) {
         slots: inst.fills.filter((f) => f.ok).map((f) => f.name),
       });
       if (composed.large) return fail(`EMBED-TOO-LARGE ${tail}`);
-      if (composed.unusable !== undefined) return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${composed.unusable.sample}`);
+      if (composed.unusable !== undefined) return unparsable(composed.unusable.sample, `sample unusable for the combination: ${composed.why}`);
       if (composed.conflicts !== undefined) {
         for (const c of composed.conflicts) ctx.finding(`EMBED-STATE-CONFLICT ${tail} ${c.place} ${c.s1} ${c.s2}`);
         return { edits: [], failed: true };
       }
       let els;
       try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
-      const marks = els.length === 0 ? { error: 'unparsable' } : readMarksOf(composed.text, els);
+      const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarksOf(composed.text, els, inst.id);
       // The composition broke a rule of the marks (UI-WEB-174): no sample to expand.
-      if (marks.error !== undefined || !els[0].closed) return fail(`EMBED-SOURCE-UNPARSABLE ${tail} ${baseSrc.sample}`);
+      if (marks.error !== undefined) return unparsable(baseSrc.sample, marks.error.replace('mark rule broken: ', 'mark rule broken in the composed text: '));
+      // Defensive, as for a sample: every sample that is composed has a closed root.
+      if (!els[0].closed) return unparsable(baseSrc.sample, 'sample unparsable: the root of the composed text has no end tag');
       src = { T: composed.text, els, marks, rootClasses: tokens(els[0].attrs.get('class')) };
     }
     const own = expand(src, inst, text, ownedOfParent(parent), ownedOfElement(inst.id), null);
@@ -810,7 +866,7 @@ async function run(o) {
       ctx.counts.compared++;
       if (!dirty) return { edits: [], failed: false };
       // UI-WEB-164: an instance tagged with an older plain-integer version is catch-up debt, tolerated unless `--release`.
-      const tag = el.attrs.get('data-ds').trim();
+      const tag = markup.htmlTrim(el.attrs.get('data-ds'));
       const declared = tag.slice(tag.indexOf('@') + 1);
       const version = element.version;
       if (!o.release && tag.includes('@') && CANONICAL_VERSION_RE.test(declared) && Number.isSafeInteger(Number(declared)) && Number.isSafeInteger(version) && Number(declared) < version) {
@@ -861,7 +917,8 @@ async function run(o) {
     try {
       bytes = fs.readFileSync(abs);
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      // A path that is no file any more (a directory put in its place after the palette was read) is a file that is not there.
+      if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
       // A file that is not there holds no marked instance: the check skips it silently (UI-WEB-172), refresh reports it.
       if (!isCheck) { failing = true; lines.push(`EMBED-UNPARSABLE ${rel}`); }
       continue;
@@ -934,4 +991,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL };
+module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL, readMarks, blockedNames, oneLine };

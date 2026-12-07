@@ -13,3 +13,4 @@ sh tests/ui-render-workers-browser.test.sh
 sh tests/ui-board-workers-browser.test.sh
 sh tests/ui-web-ondemand-browser.test.sh
 sh tests/ui-board-offset-restore.test.sh
+sh tests/ui-web-stylelint-real.test.sh

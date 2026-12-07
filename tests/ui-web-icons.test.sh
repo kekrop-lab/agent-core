@@ -8,6 +8,8 @@
 # naming the stylesheet and the URL, with nothing written; a usage error is exit 2. The cases live in
 # tests/lib/ui-web-icons-cases.cjs; the render of a copy from file:// is tests/ui-web-icons-browser.test.sh.
 #
+# The name of url( written with a CSS escape and the white space of CSS around an icon url() are in tests/lib/ui-web-icons-escape-cases.cjs.
+#
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs
 # (scripts/ci-test-groups/core.list). Needs sh and node on PATH; no network.
 #
@@ -22,4 +24,5 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 [ -f "$SCRIPT_DIR/../stack/ui-web/tooling/ui-web-icons.cjs" ] || { echo "ERROR: ui-web-icons.cjs not found" >&2; exit 1; }
 
-exec node "$SCRIPT_DIR/lib/ui-web-icons-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-icons-cases.cjs"
+exec node "$SCRIPT_DIR/lib/ui-web-icons-escape-cases.cjs"

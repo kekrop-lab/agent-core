@@ -287,10 +287,10 @@ const COMPACT_GHOST = [
     // two marks of one name break the rules of the marks (UI-WEB-174): the sample is unusable
     const broken = (s) => button({ label: 'Go', icon: '<i class="btn__icon" data-ds-text="x"></i><i class="btn__icon" data-ds-text="x"></i>' }).replace('data-ds-text="label"', `data-ds-text="label"${s}`);
     const first = project({ [PAGE]: page(btn('ghost compact')), [SAMPLE('btn', 'default')]: broken('') });
-    eq('UI-WEB-226 EMBED-SOURCE-UNPARSABLE names the sample of the base state when that is the first unusable one', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'default')}`, sumPage(await exec(first)));
+    eq('UI-WEB-226 EMBED-SOURCE-UNPARSABLE names the sample of the base state when that is the first unusable one', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'default')} mark rule broken: entry \"x\" occurs twice`, sumPage(await exec(first)));
     const second = project({ [PAGE]: page(btn('ghost compact')), [SAMPLE('btn', 'ghost')]: broken('').replace('btn btn-primary', 'btn btn-ghost'), [SAMPLE('btn', 'compact')]: broken('') });
-    eq('UI-WEB-226 else the first unusable sample of the named states in the order of the palette', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'compact')}`, sumPage(await exec(second)));
-    eq('UI-WEB-226 UI-WEB-229 check prints it too', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'compact')}`, sumPage(await exec(second, [], 'check')));
+    eq('UI-WEB-226 else the first unusable sample of the named states in the order of the palette', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'compact')} mark rule broken: entry \"x\" occurs twice`, sumPage(await exec(second)));
+    eq('UI-WEB-226 UI-WEB-229 check prints it too', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON ghost,compact ${SAMPLE('btn', 'compact')} mark rule broken: entry \"x\" occurs twice`, sumPage(await exec(second, [], 'check')));
     const debt = project({ [PAGE]: page('<button data-ds="DS-BUTTON@0" data-ds-state="ghost compact"></button>') });
     eq('UI-WEB-226 UI-WEB-164 a catch-up debt line of an instance names its states as one token too', `0 DEBT-EMBED-DRIFT ${at(3)} DS-BUTTON@0 ghost,compact, current version is 1`, sumPage(await exec(debt, [], 'check')));
   }
@@ -328,7 +328,7 @@ const COMPACT_GHOST = [
     check('UI-WEB-224 and that is the sample of `a`, not the base sample', read(withBase, PAGE).includes('title="t"') && read(withBase, PAGE).includes('\n  Go\n'));
     // a composition that breaks the rules of the marks (one name twice) has no sample to expand
     const twice = project({ [PAGE]: page('<div data-ds="DS-MARK@1" data-ds-state="a b"></div>') });
-    eq('UI-WEB-221 UI-WEB-174 UI-WEB-241 a composition in which a mark name occurs twice is EMBED-SOURCE-UNPARSABLE, naming the sample of the base state', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-MARK a,b ${SAMPLE('mark', 'default')}`, sumPage(await exec(twice)));
+    eq('UI-WEB-221 UI-WEB-174 UI-WEB-241 a composition in which a mark name occurs twice is EMBED-SOURCE-UNPARSABLE, naming the sample of the base state', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-MARK a,b ${SAMPLE('mark', 'default')} mark rule broken in the composed text: entry \"x\" occurs twice`, sumPage(await exec(twice)));
     // UI-WEB-242: a mark on a node that only one state adds names no place in the base, so it clears no insertion conflict, overridden or not
     const markless = project({ [PAGE]: page('<div data-ds="DS-MARK@1" data-ds-state="c d"></div>') });
     const conflictLine = `1 EMBED-STATE-CONFLICT ${at(3)} DS-MARK c,d node root+0 c d`;
@@ -362,10 +362,34 @@ const COMPACT_GHOST = [
     // UI-WEB-241: the causes of an unusable sample that only a composition has
     const tagRoot = (tag, cls) => `<${tag} data-ds="DS-TAGX@1" class="${cls}"><p>x</p></${tag}>\n`;
     const tagged = project({ [SAMPLE('tagx', 'default')]: tagRoot('div', 'o'), [SAMPLE('tagx', 'a')]: tagRoot('section', 'o oa'), [SAMPLE('tagx', 'b')]: tagRoot('div', 'o ob'), [PAGE]: page('<div data-ds="DS-TAGX@1" data-ds-state="b a"></div>') });
-    eq('UI-WEB-241 UI-WEB-182 UI-WEB-226 a named state whose root has another tag than the base root is EMBED-SOURCE-UNPARSABLE naming the sample of that state', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX b,a ${SAMPLE('tagx', 'a')}`, sumPage(await exec(tagged)));
-    eq('UI-WEB-241 UI-WEB-229 check prints it too', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX b,a ${SAMPLE('tagx', 'a')}`, sumPage(await exec(tagged, [], 'check')));
+    eq('UI-WEB-241 UI-WEB-182 UI-WEB-226 a named state whose root has another tag than the base root is EMBED-SOURCE-UNPARSABLE naming the sample of that state', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX b,a ${SAMPLE('tagx', 'a')} sample unusable for the combination: the root of the sample has another tag than the root of the base sample`, sumPage(await exec(tagged)));
+    eq('UI-WEB-241 UI-WEB-229 check prints it too', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX b,a ${SAMPLE('tagx', 'a')} sample unusable for the combination: the root of the sample has another tag than the root of the base sample`, sumPage(await exec(tagged, [], 'check')));
+    // UI-WEB-264: an element whose extends names no element and whose base is no state of it has no sample for the base state: a reason, never a crash
+    {
+      const noBase = project({ [PAGE]: page('<button data-ds="DS-BUTTON@1" data-ds-state="default compact"></button>') }, { 'DS-BUTTON': { extends: 'DS-NOPE@1', base: 'zzz' } });
+      const want = `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default,compact - sample missing: DS-BUTTON declares no sample for the state zzz`;
+      eq('UI-WEB-264 UI-WEB-263 a base state that the element does not declare is sample missing, naming the element and the state, with - as the sample', want, sumPage(await exec(noBase)));
+      eq('UI-WEB-263 UI-WEB-229 check prints the same text', want, sumPage(await exec(noBase, [], 'check')));
+    }
+    // a composed text that cannot be parsed is a cause of its own (UI-WEB-241, UI-WEB-264): the parser is made to fail on the one text that holds both marks
+    const markupLib = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-markup.cjs'));
+    const realElements = markupLib.elements;
+    const zz = project({ [SAMPLE('tagx', 'default')]: tagRoot('div', 'o'), [SAMPLE('tagx', 'a')]: '<div data-ds="DS-TAGX@1" class="o" data-zz1="1"><p>x</p></div>\n', [SAMPLE('tagx', 'b')]: '<div data-ds="DS-TAGX@1" class="o" data-zz2="1"><p>x</p></div>\n', [PAGE]: page('<div data-ds="DS-TAGX@1" data-ds-state="a b"></div>') });
+    markupLib.elements = function (text, ...rest) { if (typeof text === 'string' && text.includes('data-zz1') && text.includes('data-zz2')) throw new markupLib.ParseError('unreadable'); return realElements.call(this, text, ...rest); };
+    let composedBroken;
+    try { composedBroken = sumPage(await exec(zz)); } finally { markupLib.elements = realElements; }
+    eq('UI-WEB-241 UI-WEB-264 a composed text that cannot be parsed is EMBED-SOURCE-UNPARSABLE naming the sample of the base state, with that reason', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX a,b ${SAMPLE('tagx', 'default')} sample unparsable: the composed text cannot be parsed`, composedBroken);
+    // the root of a composed text that has no end tag (a guard: every composed sample has a closed root)
+    markupLib.elements = function (text, ...rest) {
+      const els = realElements.call(this, text, ...rest);
+      if (typeof text === 'string' && text.includes('data-zz1') && text.includes('data-zz2')) els[0] = { ...els[0], closed: false };
+      return els;
+    };
+    let composedOpen;
+    try { composedOpen = sumPage(await exec(zz)); } finally { markupLib.elements = realElements; }
+    eq('UI-WEB-241 UI-WEB-264 a composed text whose root has no end tag is EMBED-SOURCE-UNPARSABLE naming the sample of the base state, with that reason', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX a,b ${SAMPLE('tagx', 'default')} sample unparsable: the root of the composed text has no end tag`, composedOpen);
     const open = project({ [SAMPLE('tagx', 'default')]: tagRoot('div', 'o'), [SAMPLE('tagx', 'a')]: '<div data-ds="DS-TAGX@1" class="o oa"><ul><li>x</ul></div>\n', [SAMPLE('tagx', 'b')]: tagRoot('div', 'o ob'), [PAGE]: page('<div data-ds="DS-TAGX@1" data-ds-state="a b"></div>') });
-    eq('UI-WEB-241 a sample that holds an element no end tag closes is EMBED-SOURCE-UNPARSABLE naming that sample', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX a,b ${SAMPLE('tagx', 'a')}`, sumPage(await exec(open)));
+    eq('UI-WEB-241 a sample that holds an element no end tag closes is EMBED-SOURCE-UNPARSABLE naming that sample', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-TAGX a,b ${SAMPLE('tagx', 'a')} sample unusable for the combination: an element of the sample has no end tag`, sumPage(await exec(open)));
     const openOne = project({ [SAMPLE('tagx', 'default')]: tagRoot('div', 'o'), [SAMPLE('tagx', 'a')]: '<div data-ds="DS-TAGX@1" class="o oa"><ul><li>x</ul></div>\n', [SAMPLE('tagx', 'b')]: tagRoot('div', 'o ob'), [PAGE]: page('<div data-ds="DS-TAGX@1" data-ds-state="a"></div>') });
     eq('UI-WEB-241 UI-WEB-227 an instance of that one state is not affected by either cause', '0 ui-web-embed: OK (1 refreshed, 0 unchanged)', sum(await exec(openOne)));
 

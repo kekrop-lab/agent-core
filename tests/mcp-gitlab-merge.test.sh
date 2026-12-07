@@ -2053,6 +2053,9 @@ let discussionBodies = [];
 let graphqlChecks = [];
 let graphqlShouldFail = false;
 // agent-core Task #638 rework r1 — see RUNNER2's own identical declaration.
+// GET /pipelines/:id status reads. The wait loop of mr_merge re-reads that resource on
+// every poll, so a dry run that never waits must leave this at zero.
+let ordinaryPipelinePollCount = 0;
 let jobsGetCallCount = 0;
 let jobsGetFailOnCall = 0;
 // Task #864: the diffs repository/compare answers for the MR's base/head shas.
@@ -2197,6 +2200,12 @@ const server = http.createServer((req, res) => {
 
     if (pathname === `${mrBase}/${MR_IID}/commits` && method === 'GET') {
       return json(200, [{ id: 'commit-1', short_id: 'c1', title: 'A clean commit', message: 'A clean commit\n\nNo keyword here.' }], { 'X-Next-Page': '' });
+    }
+
+    const pipelineIdMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)$`));
+    if (pipelineIdMatch && method === 'GET') {
+      ordinaryPipelinePollCount += 1;
+      return json(200, { id: Number(pipelineIdMatch[1]), status: pipelineStatus, web_url: 'http://127.0.0.1/pipeline/' + pipelineIdMatch[1] });
     }
 
     const jobsMatch = pathname.match(new RegExp(`^/api/v4/projects/${PROJECT_ID}/pipelines/(\\d+)/jobs$`));
@@ -2488,25 +2497,24 @@ async function main() {
   // the same shape it always reported before this Task, never "not yet
   // terminal, waiting". Asserted two ways so a future regression that made
   // this dry run share mr_merge's own waiting leg would be CAUGHT, not
-  // merely slow: (a) the leg's own reported rule/status, and (b) wall-clock
-  // elapsed time is a small fraction of ANY wait budget this server ever
-  // uses (mr_merge's own real default is 40s) — a dry run that started
+  // merely slow: (a) the leg's own reported rule/status, and (b) the stub
+  // saw zero GET /pipelines/:id status polls (a wait loop re-reads it on every
+  // poll; no wall-clock bound, that flakes under load) - a dry run that started
   // blocking would make this assertion fail outright, not just run slower.
   // =====================================================================
   resetMr({ labels: ['review::approved'] });
   resetPipeline('running', { 'barrier-a': 'success' });
-  const dryRunNoWaitStartedMs = Date.now();
+  ordinaryPipelinePollCount = 0;
   const checksRes51 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
-  const dryRunNoWaitElapsedMs = Date.now() - dryRunNoWaitStartedMs;
   assertTrue('dry-run-never-waits-ok', checksRes51.isError === false, JSON.stringify(checksRes51));
   const report51 = JSON.parse(checksRes51.content[0].text);
   const pipelineLeg51 = legByName(report51, 'pipeline');
   assertTrue('dry-run-never-waits-pipeline-fails-immediately', pipelineLeg51.status === 'fail', JSON.stringify(pipelineLeg51));
   assertTrue('dry-run-never-waits-pipeline-rule', pipelineLeg51.rule === 'pipeline', JSON.stringify(pipelineLeg51));
   assertTrue(
-    'dry-run-never-waits-fast',
-    dryRunNoWaitElapsedMs < 2000,
-    'mr_merge_checks took ' + dryRunNoWaitElapsedMs + 'ms against a non-terminal head pipeline — it must never wait at all',
+    'dry-run-never-waits-no-poll',
+    ordinaryPipelinePollCount === 0,
+    'mr_merge_checks polled the pipeline status ' + ordinaryPipelinePollCount + ' time(s) against a non-terminal head pipeline - it must never wait at all',
   );
 
   // =====================================================================
@@ -2520,9 +2528,8 @@ async function main() {
   // =====================================================================
   resetMr({ labels: ['review::approved'] });
   resetPipeline('manual', { 'barrier-a': 'success', ordinary: 'manual' });
-  const dryRunAwaitingActionStartedMs = Date.now();
+  ordinaryPipelinePollCount = 0;
   const checksRes52 = await mrMergeChecks.handler({ mrIid: MR_IID, requireQaPassed: false });
-  const dryRunAwaitingActionElapsedMs = Date.now() - dryRunAwaitingActionStartedMs;
   assertTrue('awaiting-action-checks-ok', checksRes52.isError === false, JSON.stringify(checksRes52));
   const report52 = JSON.parse(checksRes52.content[0].text);
   const pipelineLeg52 = legByName(report52, 'pipeline');
@@ -2530,9 +2537,9 @@ async function main() {
   assertTrue('awaiting-action-checks-rule', pipelineLeg52.rule === 'pipeline-awaiting-action', JSON.stringify(pipelineLeg52));
   assertTrue('awaiting-action-checks-names-job', /ordinary/.test(pipelineLeg52.reason), pipelineLeg52.reason);
   assertTrue(
-    'awaiting-action-checks-still-fast',
-    dryRunAwaitingActionElapsedMs < 2000,
-    'mr_merge_checks took ' + dryRunAwaitingActionElapsedMs + 'ms against an awaiting-action head pipeline — the extra jobs read must never turn into a wait',
+    'awaiting-action-checks-still-no-poll',
+    ordinaryPipelinePollCount === 0,
+    'mr_merge_checks polled the pipeline status ' + ordinaryPipelinePollCount + ' time(s) against an awaiting-action head pipeline - the extra jobs read must never turn into a wait',
   );
   assertTrue('awaiting-action-checks-never-played', playCallCount === 0, 'play call count: ' + playCallCount);
   assertTrue('awaiting-action-checks-non-mutating', mergeCallCount === 0 && putCallCount === 0, 'merge=' + mergeCallCount + ' put=' + putCallCount);
@@ -2626,7 +2633,7 @@ async function main() {
       'evaluateBarrierLeg() throws rather than silently defaulting toward the mutating branch when its own ' +
       '"dryRun" argument is omitted entirely or given as a non-boolean truthy value, and (agent-core Task #634) ' +
       'a non-terminal head pipeline reports the pipeline leg "fail" IMMEDIATELY, never waiting — proven both by ' +
-      'the reported rule and by wall-clock elapsed time, so a future regression sharing mr_merge\'s own waiting ' +
+      'the reported rule and by a zero status-poll count, so a future regression sharing mr_merge\'s own waiting ' +
       'leg with this dry run would be caught outright, not merely observed as slower, and (agent-core Task #638) ' +
       'a head pipeline sitting "manual" because of an undeclared job reports the pipeline leg "fail" with the ' +
       'distinct rule "pipeline-awaiting-action" naming the real offender — agreeing leg-for-leg with mr_merge\'s ' +

@@ -20,25 +20,26 @@
 const markup = require('./ui-web-markup.cjs');
 
 const { nameEnd, removal, applyEdits } = markup;
-const HTML_WS = /[ \t\n\r\f]/;
+// A run of HTML white space as regular-expression source, built from the shared class so that the definition lives in one place.
+const WS_RUN = `${markup.HTML_SPACE.source}+`;
 // The most cells of the table of one pairing; a pair of child lists that needs more is refused (a finding, never a hang).
 const MAX_CELLS = 4000000;
 const SEP = '\u0000';
 
-// A sample the composition cannot read (an element no end tag closes, a root of another tag): `src` is that sample.
+// A sample the composition cannot read (an element no end tag closes, a root of another tag): `src` is that sample, `why` says which.
 class Unusable extends Error {
-  constructor(src) { super('unusable sample'); this.src = src; }
+  constructor(src, why) { super('unusable sample'); this.src = src; this.why = why; }
 }
 class TooLarge extends Error {}
 
-const tokens = (v) => (v || '').split(/\s+/).filter((x) => x !== '');
+const tokens = markup.htmlTokens;
 
 // The white space at the ends of `g` (the HTML one: a no-break space is content) and what lies between.
 function splitWs(g) {
   let a = 0;
-  while (a < g.length && HTML_WS.test(g[a])) a++;
+  while (a < g.length && markup.HTML_SPACE.test(g[a])) a++;
   let b = g.length;
-  while (b > a && HTML_WS.test(g[b - 1])) b--;
+  while (b > a && markup.HTML_SPACE.test(g[b - 1])) b--;
   return { lead: g.slice(0, a), core: g.slice(a, b), trail: g.slice(b) };
 }
 
@@ -54,7 +55,7 @@ function treeOf(src) {
   const pathOfEl = new Map();
   const build = (i, path, lead) => {
     const el = els[i];
-    if (!el.closed) throw new Unusable(src);
+    if (!el.closed) throw new Unusable(src, 'an element of the sample has no end tag');
     const node = { kind: 'el', el, name: el.name, path, lead, idx: i, children: [], trail: '' };
     pathOfEl.set(i, path);
     if (el.void) return node;
@@ -135,7 +136,7 @@ function diffOf(baseSrc, stateSrc) {
   if (per.has(baseSrc)) return per.get(baseSrc);
   const bt = treeOf(baseSrc);
   const st = treeOf(stateSrc);
-  if (bt.root.name !== st.root.name) throw new Unusable(stateSrc);
+  if (bt.root.name !== st.root.name) throw new Unusable(stateSrc, 'the root of the sample has another tag than the root of the base sample');
   const d = { added: [], removed: new Set(), attrs: new Map(), texts: new Map(), gone: new Set(), inserts: new Map(), mapEl: new Map() };
 
   const bClasses = tokens(bt.root.el.attrs.get('class'));
@@ -297,7 +298,7 @@ function markedPlaces(baseSrc, stateSrc, d) {
 }
 
 // A node as written, with the white space that UI-WEB-210 does not compare folded, for the comparison of an added node with the copy's.
-const folded = (src, nodes) => nodes.map((n) => rawOf(src, n).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim()).join('\u0001');
+const folded = (src, nodes) => nodes.map((n) => markup.htmlTrim(rawOf(src, n).replace(new RegExp(`>${WS_RUN}<`, 'g'), '><').replace(new RegExp(WS_RUN, 'g'), ' '))).join('\u0001');
 
 // Whether the sample of a state has an own change against the base sample (UI-WEB-220): {changed}, {unusable} when its root is another
 // tag than the base root, {large} when the pairing is past the bound. A state with none is never a candidate (UI-WEB-234).
@@ -371,7 +372,7 @@ function composedMarks(baseSrc, bt, chosen) {
     const m = get(path);
     const removed = ch.kind === 'remove';
     if (name === 'data-ds-text') m.texts = removed ? [] : tokens(ch.value);
-    else if (name === 'data-ds-slot') m.slot = removed ? null : ch.value.trim();
+    else if (name === 'data-ds-slot') m.slot = removed ? null : markup.htmlTrim(ch.value);
     else m.owned = removed ? null : tokens(ch.value);
   }
   return at;
@@ -408,14 +409,14 @@ function composedCover(baseSrc, srcs) {
 
 // Composes the sample of the base state `baseSrc` with the own changes of the named states `named` ([{name, src}], in the order of the
 // palette). `overrides` is {entries: the `data-ds-text` entries the instance overrides, slots: the slots it fills}.
-// Returns {text}, or {conflicts: [{place, s1, s2}]} (nothing is composed), or {unusable: src}, or {large: true}.
+// Returns {text}, or {conflicts: [{place, s1, s2}]} (nothing is composed), or {unusable: src, why}, or {large: true}.
 function compose(baseSrc, named, overrides) {
   let diffList;
   try {
     treeOf(baseSrc);
     diffList = named.map(({ src }) => diffOf(baseSrc, src));
   } catch (e) {
-    if (e instanceof Unusable) return { unusable: e.src };
+    if (e instanceof Unusable) return { unusable: e.src, why: e.why };
     if (e instanceof TooLarge) return { large: true };
     throw e;
   }

@@ -22,12 +22,8 @@
 // `position` only as sticky or static, the values token-only by the rules above. At-rules are not
 // declarations, and only @media, @container and @supports are allowed. A custom property (`--x`) matches no entry of the
 // property list, so it is a finding too (measured with stylelint 17.16.0: `property-allowed-list` reports `--*`).
-const LAYOUT_PROPERTIES = new RegExp(
-  '^(?:display|gap|row-gap|column-gap|order|grid(?:-.*)?|flex(?:-.*)?|align-.*|justify-.*|place-.*|padding(?:-.*)?|margin(?:-.*)?' +
-  '|(?:min-|max-)?(?:width|height|inline-size|block-size)|overflow(?:-.*)?|position|inset(?:-.*)?|top|bottom|left|right' +
-  '|box-sizing|container-type|container-name)$',
-  'i',
-);
+// Every name in the list is matched in every spelling CSS allows (`spell` below): `\64 isplay` is `display` to a browser, and the list is a regular
+// expression of stylelint's, so it has to hold the spellings itself. The built regular expression is `LAYOUT_PROPERTIES`, below `spell`.
 
 // The set of defined custom properties is read from `<style>/tokens.css`, from every `*.css` under `<style>` and
 // from every `*.css` under the `design/` subfolder of every entity (UI-WEB-8), of the project the command runs in
@@ -40,64 +36,272 @@ const fs = require('fs');
 const path = require('path');
 const { loadConfig, listFiles } = require('./ui-web-config.cjs');
 const { discover } = require('../../ui/tooling/ui-entities.cjs');
+const { CSS_ESCAPE, CSS_IDENT, decodeIdent, asciiLower, preprocess } = require('./ui-web-class-ownership.cjs');
 
-const UNITS = [
+// The white space of CSS in the text of a value: a space, a tab, a newline, a carriage return and a form feed (stylelint hands over the value as
+// written, so CR and FF are still there). Never `\s`, which also takes U+00A0 and the other Unicode spaces, characters of an identifier in CSS.
+const WS = '[ \\t\\n\\r\\f]';
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A regular-expression source that matches `name` in every spelling CSS allows for its characters: the character itself (a letter in either case: CSS
+// names are ASCII case-insensitive), a hex escape of its code point (up to 6 digits, one optional white-space character ends it: `\70 x` and `\000070x`
+// are `px`) and, for a character that is no hex digit and no newline, a backslash before it (`\g`). Each character is a group of its own with
+// alternatives that start differently, so a match never backtracks through the splits (an exponential time on a failed match).
+function spellChar(ch) {
+  const letter = /[A-Za-z]/.test(ch);
+  const forms = letter ? [ch.toLowerCase(), ch.toUpperCase()] : [ch];
+  const plain = letter ? `[${forms.join('')}]` : escapeRegExp(ch);
+  const hex = [];
+  for (const c of forms) {
+    const raw = c.codePointAt(0).toString(16);
+    const digits = raw.replace(/[a-f]/g, (d) => `[${d}${d.toUpperCase()}]`);
+    // Fewer than 6 digits: leading zeros are allowed and no hex digit may follow (it would be a digit of the escape); 6 digits end the escape alone.
+    if (raw.length < 6) hex.push(`0{0,${5 - raw.length}}${digits}(?![0-9a-fA-F])`, `0{${6 - raw.length}}${digits}`);
+    else hex.push(digits);
+  }
+  const escapes = [`(?:${hex.join('|')})${WS}?`];
+  if (!/[0-9a-fA-F\n\r\f]/.test(ch)) escapes.push(...forms.map(escapeRegExp));
+  return `(?:${plain}|\\\\(?:${escapes.join('|')}))`;
+}
+const spell = (name) => [...name].map(spellChar).join('');
+// Several names as one pattern, built as a trie so that names that share a start are spelled once (the pattern is small, which is its compile time, paid on
+// the first value that is judged). A run of nodes with one child each is spelled in a loop: a name of any length is no recursion.
+function spellTrie(names) {
+  const root = { next: new Map(), end: false };
+  for (const name of names) {
+    let node = root;
+    for (const c of name) {
+      if (!node.next.has(c)) node.next.set(c, { next: new Map(), end: false });
+      node = node.next.get(c);
+    }
+    node.end = true;
+  }
+  const emit = (start) => {
+    let node = start;
+    let head = '';
+    while (node.next.size === 1 && !node.end) {
+      const [[c, child]] = [...node.next];
+      head += spellChar(c);
+      node = child;
+    }
+    if (node.next.size === 0) return head;
+    const alternatives = [...node.next].map(([c, child]) => `${spellChar(c)}${emit(child)}`);
+    if (node.end) alternatives.push('');
+    return `${head}(?:${alternatives.join('|')})`;
+  };
+  return emit(root);
+}
+const spellAny = spellTrie;
+
+const UNITS = spellAny([
   'px', 'rem', 'em', 'ch', 'ex', 'vw', 'vh', 'vmin', 'vmax', 'pt', 'pc', 'cm', 'mm', 'in', 'q', 'lh', 'rlh',
   'vi', 'vb', 'svw', 'svh', 'lvw', 'lvh', 'dvw', 'dvh', 'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax',
   's', 'ms', 'deg', 'rad', 'turn', 'grad',
-].sort((a, b) => b.length - a.length).join('|');
+]);
+const VAR = spell('var');
+const URL_FUNCTION = spell('url');
+const TWO_DASHES = spell('--');
+// The characters of an identifier, an escape included: the name of a custom property written `--a\31 ` is one name.
+const NAME_CHARS = `(?:[A-Za-z0-9_\\u0080-\\uffff-]|${CSS_ESCAPE})`;
+// The names are matched in every spelling CSS allows (`spell`); a value that holds an escaped function name is judged by ESCAPED_COLOUR_FUNCTION below.
 const COLOUR_FUNCTIONS = ['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color', 'color-mix', 'light-dark'];
 const KEYWORD_FONT_FAMILIES = [
   'inherit', 'initial', 'unset', 'revert', 'revert-layer', 'serif', 'sans-serif', 'monospace', 'cursive',
   'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong',
 ];
 
-// A text position outside every quoted string, so "10px" in `content: "10px"` is not a size.
-const OUTSIDE_STRINGS = '(?=(?:[^"\']|"[^"]*"|\'[^\']*\')*$)';
+const LAYOUT_PROPERTIES = new RegExp(
+  `^(?:${spellAny(['display', 'gap', 'row-gap', 'column-gap', 'order', 'position', 'top', 'bottom', 'left', 'right', 'box-sizing', 'container-type', 'container-name'])}` +
+  // the name alone, or the name and `-` and anything
+  `|(?:${spellAny(['grid', 'flex', 'padding', 'margin', 'overflow', 'inset'])})(?:${spell('-')}[^]*)?` +
+  // the name, `-` and anything
+  `|(?:${spellAny(['align', 'justify', 'place'])})${spell('-')}[^]*` +
+  `|(?:${spellAny(['min-', 'max-'])})?(?:${spellAny(['width', 'height', 'inline-size', 'block-size'])}))$`,
+  'i',
+);
+
+// A text position outside every quoted string, so "10px" in `content: "10px"` is not a size. A backslash and the character after it are one unit,
+// inside a string and outside: an escaped quote neither ends a string nor starts one (a backslash at the very end is a unit of its own).
+const OUTSIDE_BODY = '(?:[^"\'\\\\]|\\\\[^]|\\\\(?![^])|"(?:[^"\\\\]|\\\\[^])*"|\'(?:[^\'\\\\]|\\\\[^])*\')*$';
+const OUTSIDE_STRINGS = `(?=${OUTSIDE_BODY})`;
+// The guard reads the rest of the value from the position it is asked about, so a pattern that asks it at each of many positions inside one long string (a string
+// that holds many numbers) is quadratic in the length of the value. Three readings of a value exist, and each value is read by the one that gives the finding of the guard
+// at each position (RAW_UNIT_EACH_POSITION, kept as the reference of the tests), at a cost that grows no faster with the length of the value than the guard's (see the end):
+// 1. The one-pass reading, linear. When the whole value is read from its start with every string closed (OUTSIDE_BODY holds at the start), a position is outside the
+//    strings exactly when the left-to-right reading is outside a string there, so the value is read once from the left, a string is skipped whole and a position is tried
+//    only between strings. For RAW_UNIT the value must also be read the same way by the skip of a url( body (ONE_PASS_READABLE): a url( body holds only plain characters,
+//    a backslash with the character after it, and closed strings with no `)` in them (`url("a.png")`, `url('a\'b.png')`); a string holds no url( that is closed outside it; a
+//    backslash outside a string and outside a url( body is not read (an escaped identifier).
+// 2. The reading by stretches, for a value that reading 1 does not take and that holds at most STRETCH_QUOTES quote characters. The guard gives the same answer at every
+//    position between two quote characters (the same quotes follow), so it is asked once per stretch (the text between two quote characters, or after a url( body that holds a
+//    quote) and not once per candidate: a long string with many numbers is one stretch, read in linear time. A stretch is skipped, with no guard, when no digit
+//    followed by a letter or a backslash (no possible number with a unit) is left before the next quote.
+// 3. The guard at each position, for every other value (not read by 1, and more than STRETCH_QUOTES quote characters): the pattern that was in force before, at the cost it had.
+// What stays quadratic: a value that reading 1 does not take and that holds more than STRETCH_QUOTES quote characters, when many of its strings each hold a number. The shapes
+// that reading 1 does not take are: a quote that no later quote closes; a stray quote in an unquoted url( body (`url(a")`); a url( in a string that is closed outside the
+// string; a backslash outside strings and url( bodies (an escaped identifier). They are real input: each of them reaches the rules in a real stylelint run (stylelint 17.16.0
+// parses `a { margin: url(a") "4px" "4px"; }` and `a { margin: \31 0px "4px" "4px"; }`), and the findings are those of the guard at each position in every case.
+// Cost, as measured (CPU, stylelint 17.16.0 and the patterns alone; the guard at each position is the cost before this change):
+// - Quadratic, the same as the guard at each position: that value with many strings that each hold a number (`url(a") ` + 4000 x `"4px " `: 164 ms against 154 ms for the
+//   guard at each position; `\31 0px ` + 4000 x `"4px " `: 162 against 169 ms). It grows no faster than the guard does.
+// - Linear with a higher constant than the guard: a value that reading 1 does not take, with at most STRETCH_QUOTES quote characters and no finding, where the guard at each
+//   position asks nothing (no number with a unit): it pays one reading of the value to find that out, and up to STRETCH_QUOTES + 1 reads of its rest by the guard. The factor
+//   is 1.3 to 3.65 at the pattern level on a value of 100000 characters (about 2 ms); in stylelint a value of 600000 characters costs 21 to 29 ms against 16 to 18 ms.
+// - Less than the guard: a value that reading 1 takes and that holds a long string with many numbers (the guard reads the rest of the value from each number).
+// - A small constant more, in microseconds: a short value (26 typical declaration values measured at the pattern level: 1.2 to 3.2 times the guard per value, 6.5 times for
+//   `url(a")`), because the one-pass reading reads the value once before it is judged. It does not show in stylelint: a file of 3000 typical declarations costs 55 ms against 55 ms.
+// The single shared tail below (one copy of the number and its guard) keeps the pattern small enough for the regular-expression engine to compile it to native code, which a
+// pattern of more than about 20000 characters is not (it is the reason the readings share one tail).
+// The most quote characters a value may hold for reading 2 (each can add a stretch, and a guard, to what reading 2 reads).
+const STRETCH_QUOTES = 8;
+const STRING_DOUBLE = '"(?:[^"\\\\]|\\\\[^])*"';
+const STRING_SINGLE = "'(?:[^'\\\\]|\\\\[^])*'";
 // A number that is not zero, followed by a unit; the lookbehinds skip a digit inside an identifier
 // (`--space-4px`, `h1`) and inside url(...).
 // A number may carry an exponent (`1e1px`, `1.5E1px`); the exponent needs digits, so `1em` stays a unit.
 const EXPONENT = '(?:e[+-]?\\d+)?';
+// The body of a url( is skipped whole (to its `)`, or to the end of the value when it has none) while the value is read from the left: a lookbehind for an
+// open url( at every position is quadratic in the length of the value. The skip is one atomic step (the lookahead and its back-reference), so a position
+// inside a url( is never read as the start of a number.
+const URL_START = `(?<![A-Za-z0-9_])${URL_FUNCTION}\\(`;
+const NUMBER_WITH_UNIT = `(?<![\\w.#$])(?<!\\w-)(?=0*(?:\\.0*)?[1-9])(?:\\d+(?:\\.\\d*)?|\\.\\d+)${EXPONENT}(?:${UNITS})(?![\\w%-])`;
+// Reading 3: the judgment at each position (the guard at the end of the number).
+const LOOP_EACH_POSITION = `(?:(?=(?<each>${URL_START}[^)]*\\)?))\\k<each>|(?!${URL_START})[^])*?`;
+const RAW_UNIT_EACH_POSITION = `${LOOP_EACH_POSITION}${NUMBER_WITH_UNIT}${OUTSIDE_STRINGS}`;
+// Reading 1. A string with no `)` in it (the skip of a url( ends at the first `)`, an escaped one included), and the body of a url( that the skip and the strings read alike.
+const CLOSED_STRING_NO_PAREN = (quote) => `${quote}(?:[^${quote}\\\\)]|\\\\[^)])*${quote}`;
+const NO_URL_STRING = (quote) => `${quote}(?:(?!${URL_START})(?:[^${quote}\\\\]|\\\\(?!${URL_START})[^]))*${quote}`;
+const ONE_PASS_READABLE = `(?:(?!${URL_START})[^"'\\\\]|${URL_START}(?:[^)"'\\\\]|\\\\[^)]|${CLOSED_STRING_NO_PAREN('"')}|${CLOSED_STRING_NO_PAREN("'")})*(?:\\\\?\\)|\\\\$|$)|` +
+  `${NO_URL_STRING('"')}|${NO_URL_STRING("'")})*$`;
+const LOOP_ONE_PASS = `(?:(?=(?<skip>${URL_START}[^)]*\\)?))\\k<skip>|(?!${URL_START})[^"'\\\\]|${STRING_DOUBLE}|${STRING_SINGLE})*?`;
+// Reading 2. The units are those of the skip from the left (a url( body is one unit; any other character is one, a backslash with a quote or a backslash after it is one,
+// and a backslash before a url( that starts at the character after it, or in the middle of a pair of backslashes, is a unit of its own); an event is a quote character or a
+// url( body that holds a quote. A unit has one reading.
+const NOT_URL = `(?!${URL_START})`;
+const URL_SKIP = `${URL_START}[^)]*(?:\\)|$)`;
+const URL_SKIP_WITH_QUOTE = `(?=${URL_START}[^)"']*["'])${URL_SKIP}`;
+const URL_SKIP_WITHOUT_QUOTE = `(?=${URL_START}[^)"']*(?:\\)|$))${URL_SKIP}`;
+const PLAIN_UNIT = `(?:${URL_SKIP_WITHOUT_QUOTE}|${NOT_URL}(?:\\\\["']|\\\\(?=(?!${URL_START})\\\\)\\\\|\\\\(?=\\\\)(?=${URL_START})|\\\\(?![\\\\"'])|[^"'\\\\]))`;
+const EVENT_UNIT = `(?:${URL_SKIP_WITH_QUOTE}|${NOT_URL}["'])`;
+// A text that a stretch may hold a number in: a digit, then a letter or a backslash (a point may come between). Read up to the next quote that is not escaped.
+const NUMBER_NEAR = `(?:\\\\["']|[^"'])*?\\d\\.?[A-Za-z\\\\]`;
+const LOOP_STRETCH = `(?:|(?:${EVENT_UNIT}|${PLAIN_UNIT})*?${EVENT_UNIT})(?=${NUMBER_NEAR})${OUTSIDE_STRINGS}(?:${PLAIN_UNIT})*?`;
+const FEW_QUOTES = `(?:[^"']*["']){0,${STRETCH_QUOTES}}[^"']*$`;
+// The three readings differ in the units read before the number; the number and its guard are one tail (the guard is true there under readings 1 and 2).
 const RAW_UNIT = new RegExp(
-  `(?<![\\w.#$])(?<!\\w-)(?<!\\burl\\([^)]*)(?!0*\\.?0*${EXPONENT}(?:${UNITS})(?![\\w%-]))(?:\\d+\\.?\\d*|\\.\\d+)${EXPONENT}(?:${UNITS})(?![\\w%-])${OUTSIDE_STRINGS}`,
+  `^(?:(?=${ONE_PASS_READABLE})${LOOP_ONE_PASS}|(?!${ONE_PASS_READABLE})(?:(?=${FEW_QUOTES})${LOOP_STRETCH}|(?!${FEW_QUOTES})${LOOP_EACH_POSITION}))${NUMBER_WITH_UNIT}${OUTSIDE_STRINGS}`,
   'i',
 );
 // The whole value is one number (exponent allowed) and the number is not zero.
-const RAW_BARE_NUMBER = /^\s*[+-]?(?!0*\.?0*(?:e[+-]?\d+)?\s*$)(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+const RAW_BARE_NUMBER = new RegExp(`^${WS}*[+-]?(?!0*\\.?0*(?:e[+-]?\\d+)?${WS}*$)(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?${WS}*$`, 'i');
 // A var() whose fallback (after the first comma) does not start with another var().
-const RAW_FALLBACK = /var\(\s*--[\w-]+\s*,(?!\s*var\()/;
+const RAW_FALLBACK = new RegExp(`${VAR}\\(${WS}*${TWO_DASHES}${NAME_CHARS}+${WS}*,(?!${WS}*${VAR}\\()`);
 
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A colour function whose name is written with an escape (`\72 gb(0 0 0)`). Stylelint's function rule reads the name as the value parser splits it, and
+// an escape with its white space splits it, so the text of the value is judged here. A name with no backslash is the function rule's alone (one finding,
+// not two). Outside strings, like a unit. The lookahead for the backslash reads at most 96 characters (the longest spelled name, `light-dark`, has 10
+// characters of at most 8 each, white space and the escape's own digits included), so that a long run of characters is not read again from every position.
+// Read like RAW_UNIT (the three readings, see OUTSIDE_BODY): a value with every string closed is read once from the left, where a unit is a string, a backslash with a quote or
+// a backslash, a backslash before any other character (that character is then a unit of its own, so a name may start there), or any other character; a name is tried at the
+// start of a unit, and after the first backslash of a pair of backslashes (the name's own first backslash is the second of the pair). Any other value with at most
+// STRETCH_QUOTES quote characters is read by stretches (the guard asked once per stretch between two quote characters that may hold a name, a stretch with no backslash skipped);
+// any other value is judged by the guard at each position, as before: quadratic only when many of its strings each hold a name, the cost the guard had; a value with no
+// name and at most STRETCH_QUOTES quote characters is linear with a higher constant than the guard (see the end of the comment at OUTSIDE_BODY for the measured factors).
+const ESCAPED_NAME = `(?<![A-Za-z0-9_-])(?=[^\\s(,]{0,96}\\\\)(?:${spellAny(COLOUR_FUNCTIONS)})\\(`;
+const ESCAPED_NAME_AT_UNIT = `(?:\\\\(?=\\\\))?${ESCAPED_NAME}`;
+const ESCAPED_PLAIN_UNIT = `(?:\\\\["'\\\\]|\\\\(?![\\\\"'])|[^"'\\\\])`;
+const ESCAPED_NEAR = `(?:\\\\["']|[^"'])*?\\\\`;
+const ESCAPED_LOOP_ONE_PASS = `(?:${STRING_DOUBLE}|${STRING_SINGLE}|${ESCAPED_PLAIN_UNIT})*?`;
+const ESCAPED_LOOP_STRETCH = `(?:|(?:${ESCAPED_PLAIN_UNIT}|["'])*?["'])(?=${ESCAPED_NEAR})${OUTSIDE_STRINGS}${ESCAPED_PLAIN_UNIT}*?`;
+const ESCAPED_COLOUR_FUNCTION = new RegExp(
+  `^(?:(?=${OUTSIDE_BODY})${ESCAPED_LOOP_ONE_PASS}|(?!${OUTSIDE_BODY})(?:(?=${FEW_QUOTES})${ESCAPED_LOOP_STRETCH}|(?!${FEW_QUOTES})[^]*?))${ESCAPED_NAME_AT_UNIT}${OUTSIDE_STRINGS}`,
+);
+
+// A token of a stylesheet, left to right: an at-keyword, or an identifier (an escape in it included), read whole. Strings and comments are skipped by the scan.
+const AT_KEYWORD_Y = new RegExp(`@(${CSS_IDENT})`, 'ys');
+const IDENT_Y = new RegExp(CSS_IDENT, 'ys');
+
+// The names (without the leading "--") of the custom properties that the text of a stylesheet defines, added to `names`: a declaration `--name: ...`
+// at the start of a statement and a registration `@property --name`. The name and the at-keyword are identifiers, so they are read decoded (`@\70 roperty
+// --\61 `, a declaration of the name `--a`); the white space is that of CSS (U+00A0 is a character of a name); a comment, a string and an escaped
+// character (`\/` opens no comment) are skipped. One pass, left to right.
+function definedNames(source, names) {
+  const css = preprocess(source).text;
+  const n = css.length;
+  const isSpace = (c) => c === ' ' || c === '\t' || c === '\n';
+  let i = 0;
+  let boundary = true; // a declaration may start here: after the start, white space, a comment, `;`, `{` or `}`
+  let afterProperty = false; // the last token was the at-keyword @property
+  while (i < n) {
+    const c = css[i];
+    if (isSpace(c)) {
+      i++;
+      boundary = true;
+    } else if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      if (close < 0) break; // a comment that is not closed runs to the end of the text
+      i = close + 2;
+      boundary = true;
+    } else if (c === '"' || c === "'") {
+      // A string ends at its quote, or before a newline (a string that is not closed); an escape is one unit.
+      let j = i + 1;
+      while (j < n && css[j] !== c && css[j] !== '\n') j += css[j] === '\\' ? 2 : 1;
+      i = Math.min(j + (css[j] === c ? 1 : 0), n);
+      boundary = false;
+      afterProperty = false;
+    } else if (c === '@') {
+      AT_KEYWORD_Y.lastIndex = i;
+      const m = AT_KEYWORD_Y.exec(css);
+      afterProperty = m !== null && asciiLower(decodeIdent(m[1])) === 'property';
+      i = m === null ? i + 1 : AT_KEYWORD_Y.lastIndex;
+      boundary = false;
+    } else {
+      IDENT_Y.lastIndex = i;
+      const m = IDENT_Y.exec(css);
+      if (m === null) {
+        i++;
+        boundary = c === ';' || c === '{' || c === '}';
+        afterProperty = false;
+        continue;
+      }
+      const name = decodeIdent(m[0]);
+      i = IDENT_Y.lastIndex;
+      if (name.length > 2 && name.startsWith('--')) {
+        let j = i;
+        while (j < n && isSpace(css[j])) j++;
+        if (afterProperty || (boundary && css[j] === ':')) names.add(name.slice(2));
+      }
+      boundary = false;
+      afterProperty = false;
+    }
+  }
 }
 
 // The names (without the leading "--") of the custom properties declared in the style layer.
 function definedCustomProperties(root, style) {
   const names = new Set();
-  const declared = /(?:^|[;{}\s])--([A-Za-z0-9_-]+)\s*:/g;
-  const registered = /@property\s+--([A-Za-z0-9_-]+)/g;
   // A block sets the hook of a base element nested in it, so the hooks of an entity are not private (UI-WEB-8).
   const dirs = [style, ...discover(root).entries.map((e) => `${e.path}/design`)];
   const files = [...new Set(dirs.flatMap((d) => listFiles(root, d, '.css')))];
-  for (const rel of files) {
-    const text = fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const re of [declared, registered]) {
-      re.lastIndex = 0;
-      let m;
-      while ((m = re.exec(text)) !== null) names.add(m[1]);
-    }
-  }
+  for (const rel of files) definedNames(fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8'), names);
   return [...names].sort();
 }
 
-// A var() naming anything but a defined name. With no definition at all every var() is unknown.
+// A var() naming anything but a defined name. With no definition at all every var() is unknown. The name that a var() references is compared as written, with
+// the names that the stylesheets define decoded: `var(--a\31 )` is reported as an unknown variable, and the name is spelled plain (`var(--a1)`). A pattern that
+// spelled every defined name in every spelling grows with the number of names (3000 names: a pattern too large to compile), so the escaped reference is a known
+// limit of this rule, not a case it supports.
 function unknownVariable(names) {
   const known = names.length === 0 ? '(?!)' : `(?:${names.map(escapeRegExp).join('|')})`;
-  return new RegExp(`var\\(\\s*--(?!${known}\\s*[,)])`);
+  return new RegExp(`${VAR}\\(${WS}*${TWO_DASHES}(?!${known}${WS}*[,)])`);
 }
 
 function fontFamilyPart() {
-  return `(?:var\\(\\s*--[\\w-]+\\s*(?:,\\s*var\\(\\s*--[\\w-]+\\s*\\))?\\)|${KEYWORD_FONT_FAMILIES.map(escapeRegExp).join('|')})`;
+  const reference = `${VAR}\\(${WS}*${TWO_DASHES}${NAME_CHARS}+${WS}*`;
+  return `(?:${reference}(?:,${WS}*${reference}\\))?\\)|${spellAny(KEYWORD_FONT_FAMILIES)})`;
 }
 
 // A path as literal glob text: each metacharacter goes into a one-character class. A backslash escape does not
@@ -110,11 +314,13 @@ function build(root) {
   const cfg = loadConfig(root);
   const defined = definedCustomProperties(root, cfg.style);
   const everyProperty = '/.*/';
-  const fourProperties = '/^(?:font-weight|line-height|z-index|opacity)$/i';
+  const fourProperties = `/^(?:${spellAny(['font-weight', 'line-height', 'z-index', 'opacity'])})$/i`;
   const part = fontFamilyPart();
-  const fontFamily = new RegExp(`^\\s*${part}(?:\\s*,\\s*${part})*\\s*$`, 'i');
+  const fontFamily = new RegExp(`^${WS}*${part}(?:${WS}*,${WS}*${part})*${WS}*$`, 'i');
+  // A property key of stylelint's rules is the name or a `/regular expression/`: a name would miss the spellings of the property (`\66 ont-family`).
+  const propertyKey = (name) => `/^${spell(name)}$/i`;
   const valueRules = (withFourProperties) => {
-    const list = { [everyProperty]: [RAW_UNIT, unknownVariable(defined), RAW_FALLBACK] };
+    const list = { [everyProperty]: [RAW_UNIT, unknownVariable(defined), RAW_FALLBACK, ESCAPED_COLOUR_FUNCTION] };
     if (withFourProperties) list[fourProperties] = [RAW_BARE_NUMBER];
     return list;
   };
@@ -142,9 +348,9 @@ function build(root) {
     rules: {
       'color-no-hex': true,
       'color-named': 'never',
-      'function-disallowed-list': [new RegExp(`^(?:${COLOUR_FUNCTIONS.map(escapeRegExp).join('|')})$`, 'i')],
+      'function-disallowed-list': [new RegExp(`^(?:${spellAny(COLOUR_FUNCTIONS)})$`, 'i')],
       'declaration-property-value-disallowed-list': valueRules(true),
-      'declaration-property-value-allowed-list': { 'font-family': [fontFamily] },
+      'declaration-property-value-allowed-list': { [propertyKey('font-family')]: [fontFamily] },
     },
     overrides: [
       // Stylelint refuses an override with no file: a project with no such entity has no such stylesheet.
@@ -154,7 +360,7 @@ function build(root) {
         rules: {
           'property-allowed-list': [LAYOUT_PROPERTIES],
           'at-rule-allowed-list': ['media', 'container', 'supports'],
-          'declaration-property-value-allowed-list': { position: [/^\s*(?:sticky|static)\s*$/i] },
+          'declaration-property-value-allowed-list': { [propertyKey('position')]: [new RegExp(`^${WS}*(?:${spellAny(['sticky', 'static'])})${WS}*$`, 'i')] },
         },
       }]),
       // A block stylesheet keeps its one required top-level `@scope` block (UI-WEB-83) and inside it holds layout properties
@@ -177,5 +383,15 @@ function build(root) {
 }
 
 module.exports = build(process.cwd());
-// Not enumerable, so stylelint never sees it as a config key; the tests build a config for a fixture root.
+// Not enumerable, so stylelint never sees them as config keys; the tests build a config for a fixture root.
 Object.defineProperty(module.exports, 'build', { value: build });
+// The scan of the defined names, for the cost rows of the tests (a scan of the text, with no directory to read).
+Object.defineProperty(module.exports, 'definedNames', { value: definedNames });
+// The two patterns that judge a value at each position (the judgment of RAW_UNIT and ESCAPED_COLOUR_FUNCTION before they read a value once from the left), for the
+// tests: the one-pass reading must give the same finding on every value.
+Object.defineProperty(module.exports, 'eachPosition', {
+  value: {
+    RAW_UNIT: new RegExp(`^${RAW_UNIT_EACH_POSITION}`, 'i'),
+    ESCAPED_COLOUR_FUNCTION: new RegExp(`${ESCAPED_NAME}${OUTSIDE_STRINGS}`),
+  },
+});

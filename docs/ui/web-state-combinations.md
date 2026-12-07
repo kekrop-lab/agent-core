@@ -56,10 +56,10 @@ For the parent-class rule a class that the sample of any state of X carries, nam
 
 ### UI-WEB-226 — A finding of an instance of several states names its states as one comma-joined token
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-164, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-206, UI-WEB-218, UI-WEB-241
+- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-164, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-206, UI-WEB-218, UI-WEB-241, UI-WEB-263
 
 In every finding of UI-WEB-153, UI-WEB-162, UI-WEB-181, UI-WEB-182 and UI-WEB-187 and in the line of UI-WEB-164, `<state>` is the names of the instance in the order written, joined by a comma with no space, the join of UI-WEB-206; for one name it is that name, so a line of a one-state instance is as before. In `EMBED-UNKNOWN-STATE` it is the first undeclared name, and in `EMBED-DUPLICATE-STATE` (UI-WEB-218) the first repeated one.
-In `EMBED-SOURCE-UNPARSABLE`, `<sample>` is the first unusable one of the samples that the instance reads: the sample of the base state, then those of the named states in the order of the palette; UI-WEB-241 adds the causes that name a sample of a combination.
+In `EMBED-SOURCE-UNPARSABLE`, `<sample>` is the first unusable one of the samples that the instance reads: the sample of the base state, then those of the named states in the order of the palette, and `<reason>` (UI-WEB-263) is the cause in that sample; UI-WEB-241 adds the causes that name a sample of a combination.
 
 ### UI-WEB-227 — An instance of one state is expanded exactly as before, and `--only <ID>:<state>` selects an instance that names the state, alone or in a combination
 - **kind:** req
@@ -97,10 +97,10 @@ The instance is left untouched (UI-WEB-153); exactly 4000000 cells is allowed.
 
 ### UI-WEB-241 — A named state whose root tag differs from the base root, a sample with an element that no end tag closes, and composed text that breaks the mark rules are `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-182, UI-WEB-221, UI-WEB-226, UI-WEB-228
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-182, UI-WEB-221, UI-WEB-226, UI-WEB-228, UI-WEB-263
 
 Besides the causes of UI-WEB-182, an instance of several states is `EMBED-SOURCE-UNPARSABLE` when the root of the sample of a named state has another tag name than the root of the sample of the base state (UI-WEB-228), and when a sample that the composition reads holds an element that no end tag closes. `<sample>` is the sample that has the cause, the one of the named state for a differing root (UI-WEB-226).
-It is the same finding when the composed text breaks a rule of the marks (UI-WEB-174, UI-WEB-175), for example by a mark twice on the same name: no sample is left to expand, and `<sample>` is the sample of the base state. The instance is left untouched.
+It is the same finding when the composed text breaks a rule of the marks (UI-WEB-174, UI-WEB-175), for example by a mark twice on the same name: no sample is left to expand, and `<sample>` is the sample of the base state. The instance is left untouched. For each cause the `<reason>` says which it is (UI-WEB-263).
 
 ### UI-WEB-242 — A conflict inside a filled slot between a removal of a node and another state's change of it is cleared silently, and the marks on a node that only one state adds clear no insertion conflict
 - **kind:** req

@@ -11,7 +11,7 @@
 
 'use strict';
 
-const { ParseError, readTag, VOID, RAW_TEXT } = require('./ui-web-class-ownership.cjs');
+const { ParseError, readTag, VOID, RAW_TEXT, HTML_SPACE, htmlTrim, htmlTokens } = require('./ui-web-class-ownership.cjs');
 
 // The tokens of `text` in order: {type: 'comment' | 'decl' | 'end' | 'start', start, end}; an end token has `name`; a
 // start token has `name`, `attrs` (Map, the first of a repeated name wins), `spans` (every attribute as written, see
@@ -40,7 +40,7 @@ function tokenize(text) {
     if (text[lt + 1] === '/') {
       const close = text.indexOf('>', lt);
       if (close < 0) throw new ParseError('an end tag is not closed');
-      tokens.push({ type: 'end', name: text.slice(lt + 2, close).trim().toLowerCase(), start: lt, end: close + 1 });
+      tokens.push({ type: 'end', name: htmlTrim(text.slice(lt + 2, close)).toLowerCase(), start: lt, end: close + 1 });
       i = close + 1;
       continue;
     }
@@ -51,7 +51,7 @@ function tokenize(text) {
     i = tag.end;
     if (!isVoid && RAW_TEXT.has(tag.name)) {
       // The content is text, not markup: skip to the end tag, whose absence is a parse error.
-      const m = new RegExp(`</${tag.name}[\\s>]`, 'i').exec(text.slice(i));
+      const m = new RegExp(`</${tag.name}[\\t\\n\\f\\r >]`, 'i').exec(text.slice(i));
       if (m === null) throw new ParseError(`<${tag.name}> is not closed`);
       i += m.index;
     }
@@ -96,11 +96,34 @@ function elements(text) {
   return list;
 }
 
-// The 1-based line of the offset `at` in `text`.
+// The offsets of the line breaks (an LF, a CRLF as one, a lone CR; the offset is that of the last character of the break) of the last few texts `lineOf` was asked about, so a caller that asks
+// once per element pays one pass per text (a scan from the start of the text per call is quadratic in the size of the file, UI-WEB-209).
+// Keyed by the text itself; a few entries, so a run over many files keeps no more than a few of them alive.
+const NEWLINES_KEPT = 4;
+const newlines = new Map();
+function newlinesOf(text) {
+  let a = newlines.get(text);
+  if (a === undefined) {
+    a = [];
+    // One break per CRLF (the offset of its LF), per lone CR and per LF; one pass, so the lookup stays a binary search.
+    const BREAK = /\r\n?|\n/g;
+    for (let m = BREAK.exec(text); m !== null; m = BREAK.exec(text)) a.push(m.index + m[0].length - 1);
+    if (newlines.size >= NEWLINES_KEPT) newlines.delete(newlines.keys().next().value);
+    newlines.set(text, a);
+  }
+  return a;
+}
+
+// The 1-based line of the offset `at` in `text`: one plus the number of newlines before `at`, found by a binary search.
 function lineOf(text, at) {
-  let line = 1;
-  for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) line++;
-  return line;
+  const a = newlinesOf(text);
+  let lo = 0;
+  let hi = a.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (a[mid] < at) lo = mid + 1; else hi = mid;
+  }
+  return lo + 1;
 }
 
 // `text` with the edits applied; each edit is {start, end, insert} on offsets of the original, no two overlapping. Every
@@ -120,7 +143,7 @@ function applyEdits(text, edits) {
 // The offset just after the tag name of the start tag of `el`.
 function nameEnd(text, el) {
   let j = el.start + 1;
-  while (j < text.length && !/[\s/>]/.test(text[j])) j++;
+  while (j < text.length && !/[\t\n\f\r />]/.test(text[j])) j++;
   return j;
 }
 
@@ -129,8 +152,8 @@ function removal(text, el, span) {
   let lo = nameEnd(text, el);
   for (const s of el.spans) if (s.end <= span.start && s.end > lo) lo = s.end;
   let from = span.start;
-  while (from > lo && /\s/.test(text[from - 1])) from--;
+  while (from > lo && HTML_SPACE.test(text[from - 1])) from--;
   return { start: from, end: span.end, insert: '' };
 }
 
-module.exports = { ParseError, tokenize, elements, lineOf, applyEdits, nameEnd, removal };
+module.exports = { HTML_SPACE, htmlTrim, htmlTokens, ParseError, tokenize, elements, lineOf, applyEdits, nameEnd, removal };

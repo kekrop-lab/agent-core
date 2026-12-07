@@ -14,10 +14,10 @@ The states of an instance are the names in the value of `data-ds-state` on the s
 
 ### UI-WEB-153 — The findings of `refresh` leave the instance they name untouched and are printed sorted, one per line
 - **kind:** req
-- **depends:** UI-WEB-30, UI-WEB-65, UI-WEB-80, UI-WEB-152, UI-WEB-159, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-226
+- **depends:** UI-WEB-30, UI-WEB-65, UI-WEB-80, UI-WEB-152, UI-WEB-159, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-226, UI-WEB-263
 
 A finding is `EMBED-NO-STATE <file>:<line> <ID>` (no determinable state, UI-WEB-152) or one of those of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222 and UI-WEB-224, each naming the file, the line of the start tag of the instance and the element; its `<state>` is as UI-WEB-226 says. The instance is left as it is with everything inside it, so the instances in its fills are not judged either; the other instances of the file are still rewritten.
-The lines are sorted by text in byte order, as the findings of UI-WEB-30 are. With no finding the output ends with `ui-web-embed: OK (<R> refreshed, <U> unchanged)`, after the `EMBED-EXTENSION` lines of UI-WEB-159, which are no findings.
+The lines are sorted by text in byte order, as the findings of UI-WEB-30 are, a trailing `<reason>` of UI-WEB-263 included. With no finding the output ends with `ui-web-embed: OK (<R> refreshed, <U> unchanged)`, after the `EMBED-EXTENSION` lines of UI-WEB-159, which are no findings.
 
 ### UI-WEB-154 — `refresh` exits 0 with no finding, 1 with a finding and 2 on a usage or config error, and writes nothing into a baseline folder
 - **kind:** req

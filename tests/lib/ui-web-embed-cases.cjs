@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { ratioRows } = require('./cost-ratio-rows.cjs');
 
 const SCRIPT = path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs');
 const embed = require(SCRIPT);
@@ -327,7 +328,7 @@ function tree(root) {
       ['UI-WEB-189 UI-WEB-181 a slot filled twice is EMBED-NO-SLOT, never a guess', '<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default"><div data-ds-slot="body">a</div><div data-ds-slot="body">b</div></section>', `EMBED-NO-SLOT ${at(4)} DS-ZONE default body`],
       ['UI-WEB-188 UI-WEB-180 UI-WEB-182 an instance whose element embeds it back is EMBED-CYCLE, reported at the instance being judged', '<div data-ds="DS-AAA@1" data-ds-state="default"></div>', `EMBED-CYCLE ${at(4)} DS-AAA default`],
       ['UI-WEB-180 UI-WEB-182 an element that embeds itself is EMBED-CYCLE', '<div data-ds="DS-SELF@1" data-ds-state="default"></div>', `EMBED-CYCLE ${at(4)} DS-SELF default`],
-      ['UI-WEB-182 a sample that breaks the rules of the marks is EMBED-SOURCE-UNPARSABLE, naming the sample', '<p data-ds="DS-BROKEN@1" data-ds-state="default"></p>', `EMBED-SOURCE-UNPARSABLE ${at(4)} DS-BROKEN default ${SAMPLE('broken', 'default')}`],
+      ['UI-WEB-182 a sample that breaks the rules of the marks is EMBED-SOURCE-UNPARSABLE, naming the sample', '<p data-ds="DS-BROKEN@1" data-ds-state="default"></p>', `EMBED-SOURCE-UNPARSABLE ${at(4)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: entry \"x\" occurs twice`],
       ['UI-WEB-152 an instance with no state is EMBED-NO-STATE in refresh', '<button data-ds="DS-BUTTON@1" class="btn">x</button>', `EMBED-NO-STATE ${at(4)} DS-BUTTON`],
       ['UI-WEB-152 an empty state is no state', '<button data-ds="DS-BUTTON@1" data-ds-state="  " class="btn">x</button>', `EMBED-NO-STATE ${at(4)} DS-BUTTON`],
     ];
@@ -349,22 +350,85 @@ function tree(root) {
     check('UI-WEB-153 and the container around it is rewritten, the instance in the fill as written', read(inner, PAGE_SAMPLE).includes('<h2 class="zone__title">Zone</h2>') && read(inner, PAGE_SAMPLE).includes('<i data-ds="DS-GHOST@1" data-ds-state="x">g</i>'));
     // a failing nested instance in the sample of an element makes that sample unusable
     const nestedBroken = project({ [SAMPLE('card', 'default')]: CARD.replace('data-ds-state="default"', 'data-ds-state="nope"'), [PAGE_SAMPLE]: page('<article data-ds="DS-CARD@1" class="card" data-ds-state="default"></article>') });
-    eq('UI-WEB-188 UI-WEB-182 an instance that cannot be expanded inside the sample of an element makes the sample a source that cannot be used', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${SAMPLE('card', 'default')}|EMBED-UNKNOWN-STATE ${SAMPLE('card', 'default')}:2 DS-BUTTON nope`, sum(await exec(nestedBroken)));
+    eq('UI-WEB-188 UI-WEB-182 an instance that cannot be expanded inside the sample of an element makes the sample a source that cannot be used', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${SAMPLE('card', 'default')} an instance in the sample is EMBED-UNKNOWN-STATE|EMBED-UNKNOWN-STATE ${SAMPLE('card', 'default')}:2 DS-BUTTON nope`, sum(await exec(nestedBroken)));
     // a source whose root is missing, whose sample file is missing
     const noRoot = project({ [SAMPLE('btn', 'default')]: '<button class="btn">no tag</button>\n', [PAGE_SAMPLE]: page(stale) });
-    eq('UI-WEB-182 a sample with no element tagged with the ID is EMBED-SOURCE-UNPARSABLE', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default ${SAMPLE('btn', 'default')}`, sum(await exec(noRoot)));
-    for (const [label, sample] of [
-      ['a text entry on an element with a child', '<p data-ds="DS-BROKEN@1"><b data-ds-text="x"><i>a</i></b></p>\n'],
-      ['an entry that is not a name', '<p data-ds="DS-BROKEN@1"><b data-ds-text="X_1">a</b></p>\n'],
-      ['an attribute that is no text-valued attribute', '<p data-ds="DS-BROKEN@1"><a href="#" data-ds-text="x@href">a</a></p>\n'],
-      ['an attribute entry on an element without the attribute', '<p data-ds="DS-BROKEN@1"><a data-ds-text="x@title">a</a></p>\n'],
-      ['a slot with an invalid name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="Bad Name">a</b></p>\n'],
-      ['two slots of one name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="a">a</b><b data-ds-slot="a">b</b></p>\n'],
-      ['a slot on a void element', '<p data-ds="DS-BROKEN@1"><br data-ds-slot="a"></p>\n'],
-      ['a text entry on an element that is a slot too', '<p data-ds="DS-BROKEN@1"><b data-ds-text="t" data-ds-slot="a">a</b></p>\n'],
+    eq('UI-WEB-182 a sample with no element tagged with the ID is EMBED-SOURCE-UNPARSABLE', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default ${SAMPLE('btn', 'default')} sample unparsable: no element of the file carries data-ds DS-BUTTON`, sum(await exec(noRoot)));
+    // UI-WEB-263, UI-WEB-264: the reason of the finding says which cause it is, in refresh and in check alike
+    {
+      const BTN_FILE = SAMPLE('btn', 'default');
+      const line = (reason, sample = BTN_FILE) => `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default ${sample} ${reason}`;
+      // The palette refuses a pointer to a file that does not exist (MALFORMED), so a sample is missing for the reader only when it vanishes after
+      // the palette was read: the read of that one file fails with ENOENT here, as it does for a file deleted in between.
+      const vanish = async (root, fn) => {
+        const real = fs.readFileSync;
+        const abs = path.join(root, ...BTN_FILE.split('/'));
+        fs.readFileSync = function (p, ...a) { if (typeof p === 'string' && path.resolve(p) === path.resolve(abs)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return real.call(this, p, ...a); };
+        try { return await fn(); } finally { fs.readFileSync = real; }
+      };
+      const missing = project({ [PAGE_SAMPLE]: page(stale) });
+      eq('UI-WEB-264 UI-WEB-263 a sample file that does not exist begins its reason with sample missing', line(`sample missing: ${BTN_FILE} does not exist`), sumPage(await vanish(missing, () => exec(missing))));
+      eq('UI-WEB-263 check prints the same text as refresh', line(`sample missing: ${BTN_FILE} does not exist`), sumPage(await vanish(missing, () => exec(missing, [], 'check'))));
+      const noEnd = project({ [BTN_FILE]: '<button data-ds="DS-BUTTON@1" class="btn">Go\n', [PAGE_SAMPLE]: page(stale) });
+      eq('UI-WEB-264 a sample whose root has no end tag is sample unparsable and names the root', line('sample unparsable: the root element of DS-BUTTON has no end tag'), sumPage(await exec(noEnd)));
+      // the expansion of the sample is parsed again; a text that cannot be parsed is the reason the markup parser gives
+      const markupLib = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-markup.cjs'));
+      let parseMessage = '';
+      try { markupLib.elements('<p '); } catch (e) { parseMessage = e.message; }
+      const realApply = markupLib.applyEdits;
+      markupLib.applyEdits = function (text, ...rest) { return typeof text === 'string' && text.startsWith('<button data-ds="DS-BUTTON@1"') ? '<p ' : realApply.call(this, text, ...rest); };
+      let broken;
+      try { broken = sumPage(await exec(project({ [PAGE_SAMPLE]: page(stale) }))); } finally { markupLib.applyEdits = realApply; }
+      check('UI-WEB-264 a text that cannot be parsed after the expansion is sample unparsable with the parser message', parseMessage !== '', parseMessage);
+      eq('UI-WEB-263 the reason carries the message of the markup parser', line(`sample unparsable: the expansion of the sample cannot be parsed: ${parseMessage}`), broken);
+      // a directory put in place of the sample after the palette was read is no crash: it is a sample that is missing
+      const vanishDir = async (root, fn) => {
+        const real = fs.readFileSync;
+        const abs = path.resolve(path.join(root, ...BTN_FILE.split('/')));
+        fs.readFileSync = function (p, ...a) { if (typeof p === 'string' && path.resolve(p) === abs) throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' }); return real.call(this, p, ...a); };
+        try { return await fn(); } finally { fs.readFileSync = real; }
+      };
+      const swapped = project({ [PAGE_SAMPLE]: page(stale) });
+      eq('UI-WEB-264 UI-WEB-263 a directory in place of the sample after the palette was read is sample missing, never a crash', line(`sample missing: ${BTN_FILE} does not exist`), sumPage(await vanishDir(swapped, () => exec(swapped))));
+      eq('UI-WEB-263 and check prints the same', line(`sample missing: ${BTN_FILE} does not exist`), sumPage(await vanishDir(swapped, () => exec(swapped, [], 'check'))));
+      // the root of the expanded sample has no end tag (a guard: the expansion keeps the root closed)
+      const realApply2 = markupLib.applyEdits;
+      for (const [label, text] of [['no end tag', '<button data-ds="DS-BUTTON@1" class="btn">Go'], ['no element at all', '']]) {
+        markupLib.applyEdits = function (t, ...rest) { return typeof t === 'string' && t.startsWith('<button data-ds="DS-BUTTON@1"') ? text : realApply2.call(this, t, ...rest); };
+        let got;
+        try { got = sumPage(await exec(project({ [PAGE_SAMPLE]: page(stale) }))); } finally { markupLib.applyEdits = realApply2; }
+        eq(`UI-WEB-264 an expansion with ${label} is sample unparsable, naming the root`, line('sample unparsable: the root of the expanded sample has no end tag'), got);
+      }
+      const binary = project({ [BTN_FILE]: Buffer.from([0x3c, 0x70, 0xff, 0xfe, 0x3e]), [PAGE_SAMPLE]: page(stale) });
+      eq('UI-WEB-264 a sample that is not valid UTF-8 begins its reason with sample unparsable', line(`sample unparsable: the file ${BTN_FILE} is not valid UTF-8 markup`), sumPage(await exec(binary)));
+      const open = project({ [BTN_FILE]: '<button data-ds="DS-BUTTON@1" class="btn"\n', [PAGE_SAMPLE]: page(stale) });
+      const o = { lines: (await exec(open)).lines.filter((l) => l.startsWith('EMBED-SOURCE')) };
+      check('UI-WEB-264 a sample whose markup cannot be parsed begins its reason with sample unparsable', o.lines.length === 1 && o.lines[0].startsWith(`EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default ${BTN_FILE} sample unparsable: `), o.lines.join('|'));
+      // UI-WEB-188: a failure inside a nested sample is reported at the instance, with the sample of the element that embeds it and the reason of the nested one
+      const nested = project({ [PAGE_SAMPLE]: page('<article data-ds="DS-CARD@1" class="card" data-ds-state="default"></article>') });
+      eq('UI-WEB-188 UI-WEB-263 a nested sample that is missing: the sample is that of the element that embeds it, the reason is the nested one', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${SAMPLE('card', 'default')} sample missing: ${BTN_FILE} does not exist`, sumPage(await vanish(nested, () => exec(nested))));
+      eq('UI-WEB-188 UI-WEB-263 and check prints the same', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${SAMPLE('card', 'default')} sample missing: ${BTN_FILE} does not exist`, sumPage(await vanish(nested, () => exec(nested, [], 'check'))));
+      // a reason never holds a line break and is never empty, whatever text a cause is built from
+      eq('UI-WEB-263 a line break in the text of a cause is a space', 'a b c d', embed.oneLine('a\nb\r\nc\u2028d'));
+      eq('UI-WEB-263 an empty text of a cause is still a text', 'unusable sample', embed.oneLine(' \n '));
+      // every reason is one non-empty line
+      for (const p of [missing, binary, open, nested]) {
+        const l = (await vanish(p, () => exec(p))).lines.find((x) => x.startsWith('EMBED-SOURCE-UNPARSABLE ')) || '';
+        check('UI-WEB-263 the reason is one non-empty text on the line of the finding', l.split(' ').length > 5 && !/[\r\n]/.test(l), l);
+      }
+    }
+    for (const [label, sample, why] of [
+      ['a text entry on an element with a child', '<p data-ds="DS-BROKEN@1"><b data-ds-text="x"><i>a</i></b></p>\n', 'entry "x" is not on an element that holds text only'],
+      ['an entry that is not a name', '<p data-ds="DS-BROKEN@1"><b data-ds-text="X_1">a</b></p>\n', 'entry "X_1" is not <name> or <name>@<attr>'],
+      ['an attribute that is no text-valued attribute', '<p data-ds="DS-BROKEN@1"><a href="#" data-ds-text="x@href">a</a></p>\n', 'entry "x@href" is not <name> or <name>@<attr>'],
+      ['an attribute entry on an element without the attribute', '<p data-ds="DS-BROKEN@1"><a data-ds-text="x@title">a</a></p>\n', 'entry "x@title" names an attribute the element lacks'],
+      ['a slot with an invalid name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="Bad Name">a</b></p>\n', 'slot "Bad Name" is not a unique name on an element with an end tag'],
+      ['two slots of one name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="a">a</b><b data-ds-slot="a">b</b></p>\n', 'slot "a" is not a unique name on an element with an end tag'],
+      ['a slot on a void element', '<p data-ds="DS-BROKEN@1"><br data-ds-slot="a"></p>\n', 'slot "a" is not a unique name on an element with an end tag'],
+      ['a text entry on an element that is a slot too', '<p data-ds="DS-BROKEN@1"><b data-ds-text="t" data-ds-slot="a">a</b></p>\n', 'entry "t" is not on an element that holds text only'],
     ]) {
       const p = project({ [SAMPLE('broken', 'default')]: sample, [PAGE_SAMPLE]: page('<p data-ds="DS-BROKEN@1" data-ds-state="default"></p>') });
-      eq(`UI-WEB-174 UI-WEB-175 UI-WEB-182 ${label} breaks the rules of the marks: EMBED-SOURCE-UNPARSABLE`, `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')}`, sumPage(await exec(p)));
+      eq(`UI-WEB-174 UI-WEB-175 UI-WEB-182 ${label} breaks the rules of the marks: EMBED-SOURCE-UNPARSABLE`, `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: ${why}`, sumPage(await exec(p)));
     }
     // a mark that belongs to an instance inside the sample belongs to that instance, not to the sample (UI-WEB-174)
     const inherited = project({
@@ -508,7 +572,7 @@ function tree(root) {
     eq('UI-WEB-171 an instance with no state, a blank one and an empty one are skipped: no line, no EMBED-NO-STATE, and the OK line counts them', '0 ui-web-embed: OK (1 checked, 3 unmarked)', sum(await exec(unmarked, [], 'check')));
     eq('UI-WEB-171 the same instances are EMBED-NO-STATE under refresh', 3, (await exec(unmarked)).lines.filter((l) => l.startsWith('EMBED-NO-STATE')).length);
     eq('UI-WEB-171 an instance that names a state but has no usable sample is still a finding', `1 EMBED-UNKNOWN-STATE ${at(3)} DS-BUTTON nope`, sum(await exec(project({ [PAGE_SAMPLE]: page('<button data-ds="DS-BUTTON@1" data-ds-state="nope">x</button>') }), [], 'check')));
-    eq('UI-WEB-162 the findings of refresh are printed by the check for the same causes in the same shape', `1 EMBED-CYCLE ${at(3)} DS-AAA default|EMBED-NO-SLOT ${at(4)} DS-ZONE default x|EMBED-NO-TARGET ${at(5)} DS-BUTTON default z|EMBED-SOURCE-UNPARSABLE ${at(6)} DS-BROKEN default ${SAMPLE('broken', 'default')}|EMBED-STRAY-CLASS ${at(7)} DS-BUTTON default q|EMBED-UNKNOWN-ELEMENT ${at(8)} DS-GHOST d`,
+    eq('UI-WEB-162 the findings of refresh are printed by the check for the same causes in the same shape', `1 EMBED-CYCLE ${at(3)} DS-AAA default|EMBED-NO-SLOT ${at(4)} DS-ZONE default x|EMBED-NO-TARGET ${at(5)} DS-BUTTON default z|EMBED-SOURCE-UNPARSABLE ${at(6)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: entry \"x\" occurs twice|EMBED-STRAY-CLASS ${at(7)} DS-BUTTON default q|EMBED-UNKNOWN-ELEMENT ${at(8)} DS-GHOST d`,
       sumPage(await exec(project({ [PAGE_SAMPLE]: page('<div data-ds="DS-AAA@1" data-ds-state="default"></div>', '<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default"><i data-ds-slot="x">a</i></section>', '<button data-ds="DS-BUTTON@1" class="btn" data-ds-state="default" data-ds-text="z">a</button>', '<p data-ds="DS-BROKEN@1" data-ds-state="default"></p>', '<button data-ds="DS-BUTTON@1" class="btn q" data-ds-state="default">a</button>', '<i data-ds="DS-GHOST@1" data-ds-state="d"></i>') }), [], 'check')));
 
     // UI-WEB-172
@@ -577,9 +641,9 @@ function tree(root) {
     const clash = project({ [SAMPLE('broken', 'default')]: twin, [PAGE_SAMPLE]: page(both) });
     const clashBefore = read(clash, PAGE_SAMPLE);
     const clashRun = await exec(clash);
-    eq('UI-WEB-174 UI-WEB-182 two entries on one attribute of one element make the sample EMBED-SOURCE-UNPARSABLE, exit 1, no crash', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')}`, sumPage(clashRun));
+    eq('UI-WEB-174 UI-WEB-182 two entries on one attribute of one element make the sample EMBED-SOURCE-UNPARSABLE, exit 1, no crash', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: two entries name the attribute title of one element`, sumPage(clashRun));
     eq('UI-WEB-181 the instance and the file are untouched', clashBefore, read(clash, PAGE_SAMPLE));
-    eq('UI-WEB-174 the check says the same, with no crash', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')}`, sumPage(await exec(clash, [], 'check')));
+    eq('UI-WEB-174 the check says the same, with no crash', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: two entries name the attribute title of one element`, sumPage(await exec(clash, [], 'check')));
     const fine = project({
       [SAMPLE('broken', 'default')]: '<p data-ds="DS-BROKEN@1" title="t" data-ds-text="a a@title">x</p>\n',
       [PAGE_SAMPLE]: page('<p data-ds="DS-BROKEN@1" data-ds-state="default" title="2" data-ds-text="a a@title">y</p>'),
@@ -605,11 +669,11 @@ function tree(root) {
     const refreshDeep = await exec(thousands);
     eq('UI-WEB-181 refresh does the same and leaves the file as it was for the instance too deep', 1, refreshDeep.code);
 
-    // Plain nesting around one instance is linear.
-    const plainStart = Date.now();
-    const plain = project(Object.assign({ [PAGE_SAMPLE]: `<div class="screen">${'<div>'.repeat(30000)}${zone('b')}${'</div>'.repeat(30000)}</div>\n` }, ZONE_ONLY));
-    eq('UI-WEB-182 a deep but legal page (30000 plain levels around one instance) is judged', '0 ui-web-embed: OK (1 checked, 0 unmarked)', sum(await exec(plain, [], 'check')));
-    check('UI-WEB-182 in seconds', Date.now() - plainStart < 30000, `${Date.now() - plainStart} ms`);
+    // Plain nesting around one instance is linear: the cost ratio (UI-WEB-209, tests/lib/cost-ratio-rows.cjs), not a time in milliseconds, which a
+    // loaded runner moves by a factor of 10 and more. 80000 levels is the size at which 8 runs of 10000 levels cost at least 150 ms on the host that wrote it.
+    await ratioRows([
+      { label: 'a deep but legal page (plain levels around one instance) is judged', n: 80000, build: (m) => project(Object.assign({ [PAGE_SAMPLE]: `<div class="screen">${'<div>'.repeat(m)}${zone('b')}${'</div>'.repeat(m)}</div>\n` }, ZONE_ONLY)), work: async (root) => sum(await exec(root, [], 'check')), expected: () => '0 ui-web-embed: OK (1 checked, 0 unmarked)' },
+    ], 'UI-WEB-182 UI-WEB-209', check);
 
     // Samples that embed samples: a chain of 32 elements is legal, 33 is EMBED-TOO-DEEP at the instance of the first.
     const chain = (n) => {

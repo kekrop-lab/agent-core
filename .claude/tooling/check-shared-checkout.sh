@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.47.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.48.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # check-shared-checkout.sh — Task #489: the round loop's shared-checkout
 # check, mechanized. Extended by Task #617 (half 2 of Issue #615): the

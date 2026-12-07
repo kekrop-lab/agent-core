@@ -116,6 +116,7 @@ let branchPipelines; // what GET /pipelines answers
 let versionsMode; // 'ok' | 'fail'
 let pushedAgoMs; // how long before "now" the head sha was pushed (the MR's version created_at)
 let mergeCalls;
+let requestCounts; // 'METHOD path-key' -> requests the stub saw since the last reset
 
 function pipelineUrl(id) {
   return 'http://127.0.0.1/pipeline/' + id;
@@ -129,6 +130,7 @@ function reset() {
   versionsMode = 'ok';
   pushedAgoMs = 3600 * 1000;
   mergeCalls = 0;
+  requestCounts = {};
   ctxLib.getProjectConfig().barrier = undefined;
   pipelinePoll.MR_MERGE_WAIT_BUDGET.timeoutSeconds = 1;
   pipelinePoll.MR_MERGE_WAIT_BUDGET.pollIntervalSeconds = 1;
@@ -154,6 +156,8 @@ const server = http.createServer((req, res) => {
     const urlObj = new URL(req.url, 'http://127.0.0.1');
     const p = urlObj.pathname;
     const method = req.method;
+    const countKey = method + ' ' + p.replace(/^\/api\/v4\/projects\/\d+/, '').replace(/\/\d+$/, '/:id');
+    requestCounts[countKey] = (requestCounts[countKey] || 0) + 1;
     const root = '/api/v4/projects/' + PROJECT_ID;
     const mrBase = root + '/merge_requests/' + MR_IID;
     function json(status, obj, headers) {
@@ -210,6 +214,17 @@ async function merge() {
   resetMr();
   return mrMerge.handler({ mrIid: MR_IID, requireQaPassed: false });
 }
+// Runs one merge() and returns its result with the request counts the stub saw
+// for that call alone. A skipped wait is a behaviour, not a duration: the wait
+// loop (tools/lib/pipeline-poll.cjs) re-reads GitLab on every poll, so a call
+// that never waited reads each resource once, whatever the machine load.
+async function mergeCounted() {
+  requestCounts = {};
+  const res = await merge();
+  const counts = requestCounts;
+  requestCounts = {};
+  return { res, counts };
+}
 
 async function main() {
   const port = await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -229,14 +244,16 @@ async function main() {
   reset();
   headPipeline = pipe(HEAD_ID, 'skipped', 'merge_request_event');
   branchPipelines = [pipe(BRANCH_ID, 'skipped')];
-  const t1 = Date.now();
-  const r1 = await merge();
+  const c1 = await mergeCounted();
+  const r1 = c1.res;
   assertTrue('skipped-refused', r1.isError === true && mergeCalls === 0, JSON.stringify(r1));
   assertTrue('skipped-rule', /\(pipeline-not-run\)/.test(text(r1)), text(r1));
   assertTrue('skipped-names-sha-state', text(r1).includes(HEAD_SHA) && text(r1).includes('"skipped"'), text(r1));
   assertTrue('skipped-names-id-url', text(r1).includes('#' + HEAD_ID) && text(r1).includes(pipelineUrl(HEAD_ID)), text(r1));
   assertTrue('skipped-names-next-step', text(r1).includes('mr_pipeline_create'), text(r1));
-  assertTrue('skipped-no-wait', Date.now() - t1 < 900, 'took ' + (Date.now() - t1) + ' ms');
+  // No wait: a skipped pipeline is terminal, so no pipeline status is polled and
+  // the head and branch pipeline reads happen exactly once each.
+  assertTrue('skipped-no-wait', c1.counts['GET /merge_requests/:id'] === 1 && c1.counts['GET /pipelines'] === 1 && !c1.counts['GET /pipelines/:id'], JSON.stringify(c1.counts));
   const leg1 = legOf(await checks(), 'pipeline');
   assertTrue('skipped-checks-rule', leg1.status === 'fail' && leg1.rule === 'pipeline-not-run', JSON.stringify(leg1));
   assertTrue('skipped-checks-next-step', String(leg1.reason).includes('mr_pipeline_create') && String(leg1.reason).includes(pipelineUrl(HEAD_ID)), JSON.stringify(leg1));
@@ -286,12 +303,13 @@ async function main() {
   // ===== Case 2: no pipeline, past the grace period =========================
   reset();
   pushedAgoMs = 10 * 60 * 1000;
-  const t2 = Date.now();
-  const r2 = await merge();
+  const c2 = await mergeCounted();
+  const r2 = c2.res;
   assertTrue('none-past-grace-refused', r2.isError === true && mergeCalls === 0, JSON.stringify(r2));
   assertTrue('none-past-grace-rule', /\(pipeline-not-run\)/.test(text(r2)), text(r2));
   assertTrue('none-past-grace-names-sha-next-step', text(r2).includes(HEAD_SHA) && text(r2).includes('mr_pipeline_create'), text(r2));
-  assertTrue('none-past-grace-no-wait', Date.now() - t2 < 900, 'took ' + (Date.now() - t2) + ' ms');
+  // No wait: the covered pipelines are looked up once, not re-polled until the budget ends.
+  assertTrue('none-past-grace-no-wait', c2.counts['GET /merge_requests/:id'] === 1 && c2.counts['GET /pipelines'] === 1 && !c2.counts['GET /pipelines/:id'], JSON.stringify(c2.counts));
   const leg2 = legOf(await checks(), 'pipeline');
   assertTrue('none-past-grace-checks-rule', leg2.status === 'fail' && leg2.rule === 'pipeline-not-run' && String(leg2.reason).includes(HEAD_SHA), JSON.stringify(leg2));
 

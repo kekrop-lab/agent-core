@@ -369,6 +369,48 @@ const at = (rel, n) => `${rel}:${n}`;
 
   // ---- UI-WEB-214, 205, 208: a sample nested deeper than the walk follows is `sample unusable`, never a stack that runs out -------------------------------------------
   {
+    // UI-WEB-205 UI-WEB-263: a missing sample is `sample unusable: <reason>` with the text that `refresh` prints for it
+    {
+      const gone = project({ [PAGE]: page(BTN.trim()) });
+      const real = fs.readFileSync;
+      const abs = path.join(gone, ...SAMPLE('btn').split('/'));
+      // the palette refuses a pointer to a file that does not exist, so the sample vanishes only after the palette was read: its read fails with ENOENT
+      fs.readFileSync = function (p, ...a) { if (typeof p === 'string' && path.resolve(p).startsWith(path.dirname(path.resolve(abs)))) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return real.call(this, p, ...a); };
+      let gone1;
+      try { gone1 = await conv(gone); } finally { fs.readFileSync = real; }
+      eq('UI-WEB-205 UI-WEB-263 UI-WEB-264 a copy of an element whose sample file is missing is CONVERT-UNMATCHED with the reason sample unusable: sample missing', `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BUTTON sample unusable: sample missing: ${SAMPLE('btn')} does not exist`, `1 ${gone1.lines.filter((l) => l.includes(`${PAGE}:3`)).join('|')}`);
+    }
+    // UI-WEB-264: an element whose extends names no element and whose base is no state of it: convert is no crash either
+    {
+      const sampleOf = (n) => `<button data-ds="DS-BUTTON@1" class="btn btn-${n}" title="tip">Go</button>\n`;
+      const files = {
+        [`${DIR('btn')}/design/btn.json`]: { ...passport('DS-BUTTON', DIR('btn'), 'btn', ['default', 'hover', 'compact']), extends: 'DS-NOPE@1', base: 'zzz' },
+        [SAMPLE('btn', 'compact')]: sampleOf('compact'),
+        [SAMPLE('btn', 'hover')]: sampleOf('hover'),
+        [SAMPLE('btn')]: sampleOf('default'),
+      };
+      const one = project({ ...files, [PAGE]: page('<button data-ds="DS-BUTTON@1" class="btn btn-compact" title="tip">Go</button>') });
+      eq('UI-WEB-264 a copy of one state of such an element converts', `0 CONVERT-COPY ${at(PAGE, 3)} DS-BUTTON compact|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(one)));
+      const two = project({ ...files, [PAGE]: page('<button data-ds="DS-BUTTON@1" class="btn btn-compact btn-hover" title="tip">Go</button>') });
+      const o = await conv(two);
+      check('UI-WEB-264 a copy that would need the base state of such an element is a finding, never a crash', o.code === 1 && o.lines.some((l) => l.startsWith(`CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BUTTON `)), o.lines.join('|'));
+    }
+    // UI-WEB-266: the two causes that only convert finds, each with its own text
+    {
+      const odd = { odd: ['DS-ODD', ['default']] };
+      const copy = '<div data-ds="DS-ODD@1" class="odd"><b>x</b></div>';
+      const noEnd = project({ [SAMPLE('odd')]: '<div data-ds="DS-ODD@1" class="odd"><ul><li>x</ul></div>\n', [PAGE]: page(copy) }, odd);
+      const o1 = await conv(noEnd);
+      eq('UI-WEB-266 UI-WEB-205 a sample with an element no end tag closes, and no mark or instance, is sample unusable: sample unparsable, an element has no end tag', `1 ${o1.lines.filter((l) => l.includes(`${PAGE}:3`)).join('|')}`, `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-ODD sample unusable: sample unparsable: an element of the sample has no end tag`);
+      const stray = project({ [SAMPLE('odd')]: '<div data-ds="DS-ODD@1" class="odd"><button data-ds="DS-BUTTON@1" class="btn" title="tip">Go</button></div>\n<ul><li>x</ul>\n', [PAGE]: page(copy) }, odd);
+      const o2 = await conv(stray);
+      eq('UI-WEB-266 UI-WEB-205 a sample file that convert reports as EMBED-UNPARSABLE is sample unusable: sample unparsable, naming the file', `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-ODD sample unusable: sample unparsable: the file ${SAMPLE('odd')} cannot be parsed`, `1 ${o2.lines.filter((l) => l.includes(`${PAGE}:3`)).join('|')}`);
+      // one reason per copy (UI-WEB-266): a file that convert reports as EMBED-UNPARSABLE gives its own text even when an instance in it fails too
+      const both = project({ [SAMPLE('odd')]: '<div data-ds="DS-ODD@1" class="odd"><button data-ds="DS-BUTTON@1" class="btn" data-ds-state="nope">Go</button><button data-ds="DS-BUTTON@1" class="btn" title="tip">Go</button></div>\n<ul><li>x</ul>\n', [PAGE]: page(copy) }, odd);
+      const o3 = await conv(both);
+      eq('UI-WEB-266 a flagged sample file with a failing instance in it gives the text of the file, not the failure of the instance', `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-ODD sample unusable: sample unparsable: the file ${SAMPLE('odd')} cannot be parsed`, `1 ${o3.lines.filter((l) => l.includes(`${PAGE}:3`)).join('|')}`);
+      check('UI-WEB-266 and the file itself is the EMBED-UNPARSABLE line', o2.lines.includes(`EMBED-UNPARSABLE ${SAMPLE('odd')}`), o2.lines.join('|'));
+    }
     const deep = (n, text) => '<div data-ds="DS-DEEP@1" class="deep">' + '<i>'.repeat(n) + text + '</i>'.repeat(n) + '</div>';
     const more = { deep: ['DS-DEEP', ['default']] };
     const at500 = project({ [SAMPLE('deep')]: `${deep(499, 'x')}\n`, [PAGE]: page(deep(499, 'y')) }, more);
@@ -377,7 +419,7 @@ const at = (rel, n) => `${rel}:${n}`;
       const over = project({ [SAMPLE('deep')]: `${deep(n, 'x')}\n`, [PAGE]: page(deep(n, 'y')) }, more);
       const was = read(over, PAGE);
       const o = await conv(over);
-      eq(`UI-WEB-214 UI-WEB-205 a sample nested ${n + 1} levels deep is a finding, exit 1, no crash`, `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-DEEP sample unusable|${SUMMARY(0, 0, 1, 0)}`, sum(o));
+      eq(`UI-WEB-214 UI-WEB-205 a sample nested ${n + 1} levels deep is a finding, exit 1, no crash`, `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-DEEP sample unusable: the elements of the sample nest more than 500 levels, past the bound of the walk|${SUMMARY(0, 0, 1, 0)}`, sum(o));
       eq(`UI-WEB-214 and the copy is as it was (${n + 1})`, was, read(over, PAGE));
     }
     // The bound is on the sample that is read as a source, not on the file that is converted: the walk follows the sample down only.

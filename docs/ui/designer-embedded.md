@@ -46,7 +46,7 @@ It says that a conflict at a place that the instance overrides with a `data-ds-t
 
 ### UI-DSG-77 — The Designer's instructions of the web layer say how to declare an attribute that an instance owns, what is refused and why, and that the tool never infers a declaration
 - **kind:** req
-- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-DSG-63
+- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-WEB-261, UI-DSG-63
 
 The text the web layer gives the Designer tells to declare, in the sample of a state, the attributes that an instance owns on an element: write `data-ds-attr` with their names on that element (UI-WEB-247). The instance carries each one with its own value or without it, lists the ones it carries in its own `data-ds-attr` on that element, and the sample's value is no default (UI-WEB-251). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it (UI-WEB-255).
-It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style`, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet of the palette reads with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. It is cleared by removing the name or by making the attribute a state.
+It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style`, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet reads for the element with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250, UI-WEB-261), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. It is cleared by removing the name or by making the attribute a state.

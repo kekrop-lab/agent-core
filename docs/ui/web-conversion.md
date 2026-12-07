@@ -92,9 +92,9 @@ The result is the expansion of UI-WEB-177 except for the insignificant whitespac
 
 ### UI-WEB-205 — A copy that is not converted is `CONVERT-UNMATCHED <file>:<line> <ID> <reason>`, naming the file, the line of its start tag, the element and one reason, and is left as it is
 - **kind:** req
-- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214, UI-WEB-236
+- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214, UI-WEB-236, UI-WEB-263, UI-WEB-266
 
-The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, or `root class`; `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `unknown element` (the palette has no such element); `sample unusable` (the sample of the element is missing, cannot be parsed, breaks the mark rules, as UI-WEB-182 reads it, or nests elements past the bound of UI-WEB-214); `marks without a state` (UI-WEB-193); `marks of <ID> ambiguous` (UI-WEB-201); `cycle`, `too deep` or `too large` (UI-WEB-209).
+The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, or `root class`; `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `unknown element` (the palette has no such element); `sample unusable: <reason>` (the sample of the element is missing, cannot be parsed, breaks the mark rules, as UI-WEB-182 reads it, or nests elements past the bound of UI-WEB-214; the reason is the text of UI-WEB-263, and for the causes only `convert` finds that of UI-WEB-266); `marks without a state` (UI-WEB-193); `marks of <ID> ambiguous` (UI-WEB-201); `cycle`, `too deep` or `too large` (UI-WEB-209).
 The copy itself is not changed, and the copies nested in it are judged on their own. An `EMBED-UNPARSABLE <file>` line of UI-WEB-182, for a file that cannot be parsed or read, is left whole and counts as unmatched.
 
 ### UI-WEB-206 — A copy that matches several sets of states and an inference that is ambiguous are `CONVERT-AMBIGUOUS` lines, each naming the file, the line, the element and the cause
@@ -156,9 +156,9 @@ Against a text mark that the sample already carries (UI-WEB-174), a copy whose t
 
 ### UI-WEB-214 — A sample whose elements nest more than 500 levels is unusable for `convert`: exactly 500 levels are read, 501 are `sample unusable`, and the run does not fail
 - **kind:** req
-- **depends:** UI-WEB-180, UI-WEB-205, UI-WEB-208
+- **depends:** UI-WEB-180, UI-WEB-205, UI-WEB-208, UI-WEB-266
 
-The nesting of the elements of a sample that `convert` reads as the source of a state is counted from its outermost element as level 1. Exactly 500 levels are read; with 501 or more the sample is unusable, and each copy of its element is `CONVERT-UNMATCHED` with the reason `sample unusable` (UI-WEB-205), the copy left as it is and nothing inferred from or written to that sample.
+The nesting of the elements of a sample that `convert` reads as the source of a state is counted from its outermost element as level 1. Exactly 500 levels are read; with 501 or more the sample is unusable, and each copy of its element is `CONVERT-UNMATCHED` with the reason `sample unusable: <reason>` (UI-WEB-205, UI-WEB-266), the copy left as it is and nothing inferred from or written to that sample.
 The bound is one of the tool, which keeps its own recursion bounded, and is apart from the nesting cap of instances (UI-WEB-180). Reaching it is a finding, never a crash and never a changed exit status other than the exit 1 of any finding (UI-WEB-208).
 
 ### UI-WEB-216 — Whitespace inside a start tag is not compared by `convert`: after the tag name, between attributes and before `>` or `/>`; values, order and the whitespace around `=` are

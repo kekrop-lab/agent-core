@@ -64,9 +64,9 @@ The instance is left untouched with everything inside it, as UI-WEB-153 says; th
 
 ### UI-WEB-182 — The findings for a cycle, a nesting that is too deep, an expansion that is too large, and a source or a file that cannot be used are `EMBED-CYCLE`, `EMBED-TOO-DEEP`, `EMBED-TOO-LARGE`, `EMBED-SOURCE-UNPARSABLE` and `EMBED-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191, UI-WEB-240, UI-WEB-247, UI-WEB-248
+- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191, UI-WEB-240, UI-WEB-247, UI-WEB-248, UI-WEB-263
 
-`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 or the pairing bound of UI-WEB-240 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174, UI-WEB-175 and UI-WEB-247, two entries on one attribute and a declaration refused by UI-WEB-248 included) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
+`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 or the pairing bound of UI-WEB-240 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample> <reason>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174, UI-WEB-175 and UI-WEB-247, two entries on one attribute and a declaration refused by UI-WEB-248 included; the `<reason>` of every cause is that of UI-WEB-263) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
 The instance named is left untouched with everything inside it; an `EMBED-UNPARSABLE` file is left whole. The output and the exit status are those of UI-WEB-153.
 
 ### UI-WEB-186 — For the parent-class rule an element owns the classes of UI-WEB-74 and UI-WEB-101, and a screen or a layout owns the classes on the nodes of its own samples outside every instance
@@ -85,9 +85,9 @@ The instance named is left untouched with everything inside it, so a class is ne
 
 ### UI-WEB-188 — A failure inside the sample of a nested element is reported at the instance being judged, as `EMBED-SOURCE-UNPARSABLE` naming the sample of its own element, or as `EMBED-CYCLE`
 - **kind:** req
-- **depends:** UI-WEB-177, UI-WEB-180, UI-WEB-182
+- **depends:** UI-WEB-177, UI-WEB-180, UI-WEB-182, UI-WEB-263
 
-When expanding an instance of X needs the sample of an element that X's sample embeds (UI-WEB-177) and that sample is missing, cannot be parsed or breaks the mark rules, the finding is `EMBED-SOURCE-UNPARSABLE` at the instance being judged, and its `<sample>` is the sample of X, not the nested one. A cycle met on the way is `EMBED-CYCLE` at that same instance (UI-WEB-180).
+When expanding an instance of X needs the sample of an element that X's sample embeds (UI-WEB-177) and that sample is missing, cannot be parsed or breaks the mark rules, the finding is `EMBED-SOURCE-UNPARSABLE` at the instance being judged, and its `<sample>` is the sample of X, not the nested one, while its `<reason>` is that of the nested sample (UI-WEB-263). A cycle met on the way is `EMBED-CYCLE` at that same instance (UI-WEB-180).
 
 ### UI-WEB-189 — A text entry listed on two elements of an instance is `EMBED-NO-TARGET`, and a slot filled on two elements is `EMBED-NO-SLOT`
 - **kind:** req
@@ -110,9 +110,9 @@ A nested sample that is too large makes the instance that embeds it too large, r
 
 ### UI-WEB-183 — The marks of an instance are attributes that no stylesheet and no screenshot reads, so a sample is rendered and shot as it is written
 - **kind:** info
-- **depends:** UI-WEB-25, UI-WEB-27, UI-WEB-173, UI-WEB-248
+- **depends:** UI-WEB-25, UI-WEB-27, UI-WEB-173, UI-WEB-248, UI-WEB-261
 
-`data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr` are plain attributes of the markup, and an attribute that an instance owns is one that no stylesheet of the palette reads (UI-WEB-248). The baselines come from the Designer's samples as written (UI-WEB-25) and the captured region is the first element tagged with the element ID (UI-WEB-27), instance marks or none, so an instance changes nothing about how a sample is taken as a baseline.
+`data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr` are plain attributes of the markup, and an attribute that an instance owns is one that no stylesheet reads for its element (UI-WEB-248, UI-WEB-261). The baselines come from the Designer's samples as written (UI-WEB-25) and the captured region is the first element tagged with the element ID (UI-WEB-27), instance marks or none, so an instance changes nothing about how a sample is taken as a baseline.
 
 ### UI-WEB-184 — `refresh` and `check` read samples and the palette, and the element stylesheets only for a declared owned attribute: no Storybook, no browser, no framework module, and no option or key for them
 - **kind:** req

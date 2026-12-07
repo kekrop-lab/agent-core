@@ -8,6 +8,16 @@
 # over tokens that must pass, the *.fonts.css exemption, the ignored tokens.css, the defined-name scan, and
 # the runner that picks the style and component files.
 #
+# The names a pattern of the config reads as text, written with a CSS escape (the registration of a custom property, var, a unit, url, a property
+# name, a keyword), and the white space of CSS, are in tests/lib/ui-web-stylelint-escape-cases.cjs.
+#
+# The cost of building the config for a very long list of defined names is in tests/lib/ui-web-stylelint-config-cost-cases.cjs.
+#
+# The cost of the raw-length pattern on a long value, and its findings against the pattern it replaced, are in tests/lib/ui-web-stylelint-linear-cases.cjs.
+#
+# The cost of a long string with many numbers in a value, and the findings of the one reading from the left against the judgment at each position, are in
+# tests/lib/ui-web-stylelint-strings-cases.cjs.
+#
 # CI test images have no npm packages, so the rules are evaluated as data by a copy of stylelint's matching
 # semantics; when the stylelint package is installed on the machine (NODE_PATH or a node_modules above the
 # repository) the same corpus also runs through the real stylelint.
@@ -26,4 +36,8 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 command -v node >/dev/null 2>&1 || { echo "ERROR: node not found on PATH" >&2; exit 1; }
 [ -f "$SCRIPT_DIR/../stack/ui-web/tooling/stylelint.config.cjs" ] || { echo "ERROR: stylelint.config.cjs not found" >&2; exit 1; }
 
-exec node "$SCRIPT_DIR/lib/ui-web-stylelint-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-stylelint-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-stylelint-escape-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-stylelint-config-cost-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-stylelint-linear-cases.cjs"
+exec node "$SCRIPT_DIR/lib/ui-web-stylelint-strings-cases.cjs"

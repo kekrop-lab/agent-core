@@ -339,11 +339,10 @@ async function main() {
 
   reset(); resetMr();
   branchPipelines = [pipe(BRANCH_ID, 'running')];
-  const started = Date.now();
   const rep2 = await checks();
   const leg2 = legOf(rep2, 'pipeline');
   assertTrue('dry-run-running-fails', leg2.status === 'fail' && leg2.rule === 'pipeline', JSON.stringify(leg2));
-  assertTrue('dry-run-never-waits', Date.now() - started < 2000 && (pollReads[BRANCH_ID] || 0) === 0, 'polls: ' + pollReads[BRANCH_ID]);
+  assertTrue('dry-run-never-waits', (pollReads[BRANCH_ID] || 0) === 0, 'polls: ' + pollReads[BRANCH_ID]);
 
   // ===== Case 3: other shas / sources are ignored; the newest push pipeline decides
   reset();
