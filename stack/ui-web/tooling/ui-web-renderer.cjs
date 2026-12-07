@@ -4,15 +4,27 @@
 // A renderer is a module exporting `create({viewport, storybookDir, workers})`, which returns (a promise of)
 //   sample(file, id)   the PNG buffer of the first element tagged with the element ID (its box grown by SHOT_OUTSET_PX, UI-WEB-27) in the HTML file at
 //                      the absolute path `file`, or null when the page has no such element
-//   story(storyId)     {ds, screen, state, png}: the `ds` and `state` parameters of the story (null when it has
+//   story(storyId)     {ds, screen, state, png, geometry}: the `ds` and `state` parameters of the story (null when it has
 //                      none), and the PNG buffer of the first element tagged with its `ds` (null when the
 //                      page has none). A story with `screen`, `state` and no `ds` is {ds: null, screen, state, png: null}
 //                      (read for UNDECLARED-STATE only, UI-WEB-126); any other story without both `ds` and `state` has
-//                      `screen` null
-//   storyParams(storyId)  {ds, screen, state}: the three story parameters of the story, each null when it has none;
+//                      `screen` null. `geometry` is the snapshot of the page that the geometry rules judge (ui-web-geometry.cjs, UI-WEB-275),
+//                      read from the settled page the story was captured on, for a story that is judged; null for a story with no root
+//                      (NO-ROOT) and for a story that is no state story
+//   storyParams(storyId, {geometry})  {ds, screen, state}: the three story parameters of the story, each null when it has none;
 //                      the story is waited for until it has rendered (content in the story container Storybook mounts it into, because
 //                      the render marker can come before the preview decorators ran); no `ds`-tagged root element is waited for, the page
-//                      is not settled and nothing is captured (the UI board finds the story of a state with it, UI-BRD-24, UI-BRD-48)
+//                      is not settled and nothing is captured (the UI board finds the story of a state with it when the one call is unavailable,
+//                      UI-BRD-24, UI-BRD-48). With
+//                      `geometry: true` (the release run, for a story it has not rendered otherwise, UI-WEB-275) a story that is a state story
+//                      is also settled, as story() settles it, and the result carries its `geometry`: one navigation, never a second render
+//   allStoryParams(storyIds)  {<story id>: {ds, screen, state}}: the three story parameters of every story, each null when it has none, read in
+//                      ONE call to the preview of Storybook on one page and opening no story (UI-WEB-292). It throws when the preview has no
+//                      such call or the call fails, or when it gives nothing for one of the ids; the engine and the UI board (UI-BRD-24) then
+//                      open every story (UI-WEB-293)
+//   screenStory(storyId, width)  {ds, screen, state, png, geometry}: the story of a screen or a layout state (UI-WEB-282) rendered in a window
+//                      `width` CSS px wide and as high as the viewport: `png` is the whole page, `geometry` the snapshot of the settled page;
+//                      both null for a story that is no such state story
 //   close()
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
 // of its own, all of the one browser (UI-LAY-8, UI-LAY-10). The caller never has more calls in flight than that.
@@ -28,6 +40,7 @@
 
 const { pathToFileURL } = require('url');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
+const { snapshotInPage } = require('./ui-web-geometry.cjs');
 
 const { STORY_TIMEOUT_MS } = browserLib;
 
@@ -70,13 +83,12 @@ async function create({ viewport, storybookDir, workers = 1 }) {
         await browserLib.settle(page, { hideToggle: true });
         return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX);
       }),
-      storyParams: (storyId) => pool.use(async (page) => {
+      storyParams: (storyId, { geometry = false } = {}) => pool.use(async (page) => {
         // The same wait as story() for Storybook to show the story, then for the story to have rendered, and no settle and no wait for
         // the `ds`-tagged root: the board only needs which entity and state the story stands for, and a story whose root is absent is
         // still that story (UI-BRD-34). A story whose container stays empty is a BrowserError below, never a story with no parameters.
-        // Each story is still its own navigation: Storybook has no surface to read a story's parameters inside the loaded
-        // preview that is the same in every version the layer supports (the channel events and window.__STORYBOOK_PREVIEW__
-        // are internal and differ between major versions; the story index carries none of our body attributes).
+        // Each story here is its own navigation: this is the slow lookup that the engine falls back to when allStoryParams fails or the
+        // preview has no such call (UI-WEB-293); the story index carries none of our body attributes.
         try {
           await show(page, storyId, { lookup: true });
         } catch (e) {
@@ -87,11 +99,85 @@ async function create({ viewport, storybookDir, workers = 1 }) {
             ? `the story ${storyId} shows neither its content nor an error within ${STORY_TIMEOUT_MS} ms: ${why}`
             : `the story ${storyId} cannot be shown: ${why}`);
         }
-        return page.evaluate(() => ({
+        const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-web-ds'),
           screen: document.body.getAttribute('data-ui-web-screen'),
           state: document.body.getAttribute('data-ui-web-state'),
         }));
+        if (!geometry) return params;
+        // UI-WEB-275: the page of a state story is judged by the geometry rules, so it is settled here as story() settles it; any other
+        // story, and one whose root is absent, has no geometry.
+        let snapshot = null;
+        if (params.state) {
+          if (params.ds) {
+            if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) !== null) snapshot = await page.evaluate(snapshotInPage);
+          } else if (params.screen) {
+            await browserLib.settle(page, { hideToggle: true });
+            snapshot = await page.evaluate(snapshotInPage);
+          }
+        }
+        return { ...params, geometry: snapshot };
+      }),
+      // UI-WEB-292: the parameters of all stories from the preview's own store, on one page and with no story opened. `extract` loads the story
+      // files of the build and returns the prepared stories, so the parameters are the merged ones (the preview's, the file's and the
+      // story's) that the preview decorator sees: a `screen` that a file takes from a default or from an imported object is read as the
+      // decorator reads it. The decorator's rule is repeated below, because the body attributes exist only for a story on screen.
+      allStoryParams: (storyIds) => pool.use(async (page) => {
+        const { url } = await server.get();
+        await page.goto(`${url}/iframe.html?viewMode=story`, { waitUntil: 'domcontentloaded' });
+        try {
+          // The preview object of Storybook 10 exists from the start of its bundle and offers `extract` as a method; its store is
+          // initialised a moment later, and `extract` before that is an error of the preview. A preview with no `extract` is a preview
+          // without the call, known at once; one whose store never initialises ends at the bound.
+          await page.waitForFunction(() => typeof window.__STORYBOOK_PREVIEW__ === 'object' && window.__STORYBOOK_PREVIEW__ !== null, undefined, { timeout: STORY_TIMEOUT_MS });
+          if (!(await page.evaluate(() => typeof window.__STORYBOOK_PREVIEW__.extract === 'function'))) throw new browserLib.BrowserError('the preview of Storybook has no extract call');
+          await page.waitForFunction(() => !!window.__STORYBOOK_PREVIEW__.storyStoreValue, undefined, { timeout: STORY_TIMEOUT_MS });
+        } catch (e) {
+          if (e instanceof browserLib.BrowserError) throw e;
+          if (e.name === 'TimeoutError') throw new browserLib.BrowserError(`the preview of Storybook is not ready to give the stories within ${STORY_TIMEOUT_MS} ms`);
+          throw new browserLib.BrowserError(`the preview of Storybook cannot be read: ${String(e.message).split('\n')[0]}`);
+        }
+        try {
+          // No timeout of its own: loading the story files of a large build is one wait, and a hung page ends the run with the job's own limit.
+          return await page.evaluate(async (ids) => {
+            // includeDocsOnly: a story whose parameters say docsOnly is still a story of the index.
+            const stories = await window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true });
+            const text = (v) => (typeof v === 'string' ? v : null);
+            const all = {};
+            for (const id of ids) {
+              const story = stories[id];
+              if (!story || typeof story.parameters !== 'object' || story.parameters === null) throw new Error(`extract gave no parameters for the story ${id}`);
+              const { ds, screen, state } = story.parameters;
+              // The decorator of templates/storybook-preview.ts: `state` means something only with a `ds` or a `screen`, and an array of
+              // names (a combination, with `ds`) is the names joined by a comma.
+              const combination = typeof ds === 'string' && Array.isArray(state) && state.length > 0 && state.every((n) => typeof n === 'string');
+              all[id] = { ds: text(ds), screen: text(screen), state: typeof ds === 'string' || typeof screen === 'string' ? (combination ? state.join(',') : text(state)) : null };
+            }
+            return all;
+          }, storyIds);
+        } catch (e) {
+          throw new browserLib.BrowserError(`the call to the preview of Storybook failed: ${String(e.message).split('\n')[0]}`);
+        }
+      }),
+      // UI-WEB-282: a state story of a screen or a layout in a window of the given width (the height is that of the viewport): the story is
+      // settled, its geometry read and the whole page shot, from the top to the end of the document. The page goes back to the viewport
+      // before the call ends, because the pool hands it to the next call. A story that is no state story of a screen has no image.
+      screenStory: (storyId, width) => pool.use(async (page) => {
+        await page.setViewportSize({ width, height: viewport.height });
+        try {
+          await show(page, storyId);
+          const params = await page.evaluate(() => ({
+            ds: document.body.getAttribute('data-ui-web-ds'),
+            screen: document.body.getAttribute('data-ui-web-screen'),
+            state: document.body.getAttribute('data-ui-web-state'),
+          }));
+          if (params.ds || !params.screen || !params.state) return { ...params, png: null, geometry: null };
+          const geometry = await page.evaluate(snapshotInPage);
+          const png = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', type: 'png' });
+          return { ...params, png, geometry };
+        } finally {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        }
       }),
       story: (storyId) => pool.use(async (page) => {
         await show(page, storyId);
@@ -101,11 +187,12 @@ async function create({ viewport, storybookDir, workers = 1 }) {
           state: document.body.getAttribute('data-ui-web-state'),
         }));
         // A story with `ds` is an element story and its `screen` is ignored (UI-BRD-24); one with `screen` alone has no root to capture.
-        if (!params.ds && params.screen && params.state) return { ds: null, screen: params.screen, state: params.state, png: null };
-        if (!params.ds || !params.state) return { ds: null, screen: null, state: null, png: null };
+        if (!params.ds && params.screen && params.state) return { ds: null, screen: params.screen, state: params.state, png: null, geometry: await page.evaluate(snapshotInPage) };
+        if (!params.ds || !params.state) return { ds: null, screen: null, state: null, png: null, geometry: null };
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
-        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null };
-        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX) };
+        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
+        const geometry = await page.evaluate(snapshotInPage);
+        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX), geometry };
       }),
       async close() {
         await server.close();

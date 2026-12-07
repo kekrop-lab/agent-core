@@ -38,6 +38,9 @@
 #   UI-DSG-24 — a reviewer row routes the merge request of a kind::design Task to the check that its diff stays inside the write set
 #   UI-DSG-9  — the hook judges the file-writing tools only; the role text says so
 #   UI-DSG-23 — the Architect's additions are index rows for the architect role, never core text
+#   UI-SCB-5  — one on-demand architect row routes a look-changing merge request to design.md#look-acceptance; both name mr_look_accept and the changes page
+#   UI-SCB-6  — the owner gets the link to the changes page and is asked for a verdict, never an element alone, a crop or PNG baselines
+#   UI-SCB-7  — "look accepted" only after the owner's ok for that merge request, again after a later baseline change; the baseline commit is not the acceptance
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -251,6 +254,22 @@ for (const r of rows.filter((x) => x[0] === 'architect' || x[0] === 'designer' |
   }
   check(`UI-DSG-23 ${r[1]} is read for its own role: no tracker number`, !/(^|[^&\w])#\d+\b/.test(text), r[1]);
 }
+// UI-SCB-5..7: the architect row for a look change and the section it routes to.
+const lookRows = rowsOf('architect').filter((r) => r[1] === 'design.md' && r[2].includes('design.md#look-acceptance'));
+const designText = readText(path.join(LAYER, 'design.md'));
+const lookSection = designText.includes('<!-- id: look-acceptance -->') ? designText.split('<!-- id: look-acceptance -->')[1] : '';
+check('UI-SCB-5 one on-demand architect row routes to design.md#look-acceptance', lookRows.length === 1 && lookRows[0][2].startsWith('on-demand:'), rowsOf('architect'));
+check('UI-SCB-5 the row names both triggers', lookRows.length === 1 && /diff changes a baseline/.test(lookRows[0][2]) && /changes the look of an element, a screen or a layout/.test(lookRows[0][2]), lookRows);
+check('UI-SCB-5 the row and the section name the tool mr_look_accept', lookRows.length === 1 && lookRows[0][2].includes('`mr_look_accept`') && lookSection.includes('`mr_look_accept`'), lookRows);
+check('UI-SCB-5 the section names the changes page of the board', lookSection.includes('ui-board.cjs build --changes') && lookSection.includes('changes page'), 'section');
+check('UI-SCB-5 no core file carries the row or the section', !walk(path.join(repoRoot, 'core'), []).some((f) => /look-acceptance|mr_look_accept/.test(fs.readFileSync(f, 'utf8'))), 'core');
+check('UI-SCB-6 the owner gets the link and a verdict is asked', /give the owner the link to the changes page/.test(lookSection) && /ask for a verdict/.test(lookSection), 'section');
+check('UI-SCB-6 never an element alone, a cropped region or PNG baselines', /Never show the owner an element alone, a cropped region or PNG baseline files/.test(lookSection), 'section');
+check('UI-SCB-6 the page shows whole screens as before and after', /every screen and layout that uses it, as a before and an after frame/.test(lookSection), 'section');
+check('UI-SCB-7 the record follows the owner ok for that merge request only', /only after the owner's explicit ok for that merge request in the session/.test(lookSection), 'section');
+check('UI-SCB-7 a later baseline change needs a new ok', /makes the record stale/.test(lookSection) && /only after a new ok/.test(lookSection), 'section');
+check('UI-SCB-7 never on own judgment, a hand-off or a green pipeline', /Never record it on your own judgment, on a role's hand-off or on a green pipeline/.test(lookSection), 'section');
+check('UI-SCB-7 the committed CI-artifact baselines are not the acceptance', /baselines the CI artifact proposes\. That commit is not the acceptance and does not replace showing the board/.test(lookSection), 'section');
 // No core text carries the Architect's additions: a project without the layer reads none of them.
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

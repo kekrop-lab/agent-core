@@ -5,6 +5,9 @@ sh tests/ui-rn-a11y-browser.test.sh
 sh tests/ui-browser-settle.test.sh
 sh tests/ui-web-renderer-browser.test.sh
 sh tests/ui-web-combination-browser.test.sh
+sh tests/ui-web-geometry-browser.test.sh
+sh tests/ui-web-screen-baselines-browser.test.sh
+sh tests/ui-web-story-lookup-browser.test.sh
 sh tests/ui-determinism-browser.test.sh
 sh tests/ui-browser-render-determinism.test.sh
 sh tests/ui-browser-late-root.test.sh
@@ -15,4 +18,6 @@ sh tests/ui-board-workers-browser.test.sh
 sh tests/ui-web-ondemand-browser.test.sh
 sh tests/ui-board-offset-restore.test.sh
 sh tests/ui-board-combinations-browser.test.sh
+sh tests/ui-board-changes-browser.test.sh
 sh tests/ui-web-stylelint-real.test.sh
+sh tests/ui-board-frames-browser.test.sh

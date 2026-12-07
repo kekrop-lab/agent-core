@@ -45,6 +45,7 @@
   {"kind": "tool", "name": "mr_discussions"},
   {"kind": "tool", "name": "mr_get"},
   {"kind": "tool", "name": "mr_label_verify"},
+  {"kind": "tool", "name": "mr_look_accept"},
   {"kind": "tool", "name": "mr_list"},
   {"kind": "tool", "name": "mr_merge"},
   {"kind": "tool", "name": "mr_merge_checks"},

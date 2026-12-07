@@ -12,6 +12,10 @@
 //   pixelTolerance    number 0..1, the largest share of pixels that may differ                  default 0.001
 //              (both 0 is the exact comparison, UI-WEB-28)
 //   boardWidths  list of widths of the board's width switch; read and validated by ui-board.cjs only (UI-BRD-77), accepted and ignored here
+//   screenWidths list of the window widths at which the state stories of screens and layouts are compared (UI-WEB-281): a non-empty list
+//              of distinct positive integers, no default (without it a screen is compared at the width of `viewport`). Read and validated
+//              by the screenshot job only, through loadConfig(root, {screenWidths: true}); every other reader accepts the key and
+//              ignores its value (UI-WEB-217)
 // No key says where the baselines lie: they are `design/baselines/<state>.png` in the folder of each entity (UI-SCB-1), and the
 // key `baselines` of the old layout is refused with a message that names the migration section (UI-WEB-122).
 // Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
@@ -35,6 +39,8 @@ const OLD_LAYOUT_KEYS = ['baselines'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
 // Not read here: the board validates its shape (UI-BRD-77, UI-BRD-36); this reader only must not call it unknown.
 const BOARD_KEYS = ['boardWidths'];
+// Read by the screenshot job only (UI-WEB-281); every other reader accepts the key like a board key.
+const SCREEN_WIDTH_KEY = 'screenWidths';
 const VIEWPORT_RE = /^([1-9][0-9]*)x([1-9][0-9]*)$/;
 
 class ConfigError extends Error {}
@@ -48,7 +54,18 @@ function parseViewport(value, what) {
 // UI-WA-17: the `screens` value is read by the reader shared with stack/ui-react-native (stack/ui).
 const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root);
 
-function loadConfig(root) {
+// UI-WEB-281: a non-empty list of distinct positive integers.
+function parseScreenWidths(value) {
+  const bad = (why) => new ConfigError(`config: key "${SCREEN_WIDTH_KEY}" in ${CONFIG_REL} ${why}, got ${JSON.stringify(value)}`);
+  if (!Array.isArray(value) || value.length === 0) throw bad('must be a non-empty list of distinct positive integers');
+  for (const w of value) if (!Number.isSafeInteger(w) || w <= 0) throw bad('must hold positive integers only');
+  if (new Set(value).size !== value.length) throw bad('must not repeat a width');
+  return [...value];
+}
+
+// options.screenWidths: the caller is the screenshot job, so the key is validated and returned as cfg.screenWidths (a property only when the file has the key).
+function loadConfig(root, options) {
+  const readScreenWidths = Boolean(options && options.screenWidths);
   const cfg = { style: 'design/style', tokens: 'design/tokens', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
   const file = path.join(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
@@ -76,10 +93,12 @@ function loadConfig(root) {
       cfg.screens = parseScreens(raw.screens, root);
     } else if (BOARD_KEYS.includes(key)) {
       // Read and validated by ui-board.cjs only (UI-BRD-77): every other reader accepts the key and ignores its value.
+    } else if (key === SCREEN_WIDTH_KEY) {
+      if (readScreenWidths) cfg.screenWidths = parseScreenWidths(raw[key]);
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {
-      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS].join(', ')})`);
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS, SCREEN_WIDTH_KEY].join(', ')})`);
     }
   }
   return cfg;

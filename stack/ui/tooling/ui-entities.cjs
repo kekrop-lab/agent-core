@@ -429,14 +429,18 @@ function parsePassport(root, rootReal, text, pathLevel) {
 // Discovery (UI-ENT-1, UI-ENT-3)
 // ---------------------------------------------------------------------------
 
-// The entity folders: every folder below the root, except under node_modules, that holds a `design`
-// subfolder with the passport `design/<name>.json` of that folder. The `design` folder directly under the root
-// is the global design directory (UI-STR-9), never an entity's. An entity's own `design/` is not walked.
+// The entity folders: every folder below the root, except under node_modules and under a board output directory
+// (UI-ENT-7), that holds a `design` subfolder with the passport `design/<name>.json` of that folder. The `design`
+// folder directly under the root is the global design directory (UI-STR-9), never an entity's. An entity's own
+// `design/` is not walked.
+const BOARD_MARKER = '.ui-board';
 function findEntityFolders(root) {
   const found = [];
   const visit = (rel) => {
     let entries;
     try { entries = fs.readdirSync(path.join(root, ...(rel === '' ? [] : rel.split('/'))), { withFileTypes: true }); } catch (_) { return; }
+    // A directory that holds the board marker is the output of ui-board.cjs: the passports it copied are no entities, so nothing below it is read.
+    if (entries.some((e) => e.name === BOARD_MARKER && e.isFile())) return;
     const isEntity = rel !== '' && entries.some((e) => e.isDirectory() && e.name === 'design')
       && isFile(path.join(root, ...rel.split('/'), 'design', `${path.posix.basename(rel)}.json`));
     if (isEntity) found.push(rel);

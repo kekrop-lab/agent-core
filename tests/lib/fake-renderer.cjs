@@ -26,10 +26,14 @@ function log(line) {
   if (process.env.UI_WEB_FAKE_LOG) fs.appendFileSync(process.env.UI_WEB_FAKE_LOG, `${line}\n`);
 }
 
+// The snapshot of the page of a story for the geometry rules (UI-WEB-275): the `geometry` field of the story file as it is, null when
+// there is none or when the story has a `ds` and no root (`color` null, NO-ROOT).
+const geometryOf = (data) => (data.geometry && !(data.ds && data.color === null) ? data.geometry : null);
+
 // `attribute` is the tag the element is found by: data-ds for the web layer, testID for the React Native layer.
 const build = (attribute) => ({ viewport, storybookDir }) => {
   log(`viewport ${viewport.width}x${viewport.height}`);
-  return {
+  const renderer = {
     sample(file, id) {
       log(`sample ${path.basename(file)} ${id}`);
       const html = fs.readFileSync(file, 'utf8');
@@ -41,16 +45,44 @@ const build = (attribute) => ({ viewport, storybookDir }) => {
     story(storyId) {
       log(`story ${storyId}`);
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
-      return { ds: data.ds, screen: data.screen || null, state: data.state, png: data.color === null ? null : solid(data.color) };
+      return { ds: data.ds, screen: data.screen || null, state: data.state, png: data.color === null ? null : solid(data.color), geometry: geometryOf(data) };
     },
-    // The three parameters of a story, as the web renderer's storyParams reads them (UI-WEB-123).
-    storyParams(storyId) {
+    // A state story of a screen or a layout at a window width: the image is the solid colour of `screenColors[<width>]` of the
+    // story file, else of `color`; no colour is a story that gives no page. The call is logged with its width.
+    screenStory(storyId, width) {
+      log(`screenStory ${storyId} ${width}`);
+      const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
+      const color = (data.screenColors && data.screenColors[String(width)]) || data.color;
+      if (data.ds || !data.screen || !data.state || !color) return { ds: data.ds || null, screen: data.screen || null, state: data.state || null, png: null, geometry: null };
+      return { ds: null, screen: data.screen, state: data.state, png: solid(color), geometry: data.geometry || null };
+    },
+    // The three parameters of a story, as the web renderer's storyParams reads them (UI-WEB-123); with `{geometry: true}` also its
+    // `geometry` as story() gives it (UI-WEB-275).
+    storyParams(storyId, options) {
       log(`params ${storyId}`);
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
-      return { ds: data.ds || null, screen: data.screen || null, state: data.state || null };
+      const params = { ds: data.ds || null, screen: data.screen || null, state: data.state || null };
+      return options && options.geometry ? Object.assign(params, { geometry: geometryOf(data) }) : params;
     },
     close() { log('close'); },
   };
+  // UI-WEB-292: the one call that reads the parameters of every story and opens none, logged as `allParams <n>`; the same three
+  // parameters as storyParams gives. UI_WEB_FAKE_ALL=none is a preview without the call (UI-WEB-293), UI_WEB_FAKE_ALL=fail one whose call fails
+  // with the reason `the preview has no extract call`, UI_WEB_FAKE_ALL=hole one that gives nothing for the first story.
+  if (process.env.UI_WEB_FAKE_ALL !== 'none') {
+    renderer.allStoryParams = (storyIds) => {
+      log(`allParams ${storyIds.length}`);
+      if (process.env.UI_WEB_FAKE_ALL === 'fail') throw new Error('the preview has no extract call\nsecond line of the cause');
+      const all = {};
+      for (const id of storyIds) {
+        const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${id}.story.json`), 'utf8'));
+        all[id] = { ds: data.ds || null, screen: data.screen || null, state: data.state || null };
+      }
+      if (process.env.UI_WEB_FAKE_ALL === 'hole') delete all[storyIds[0]];
+      return all;
+    };
+  }
+  return renderer;
 };
 
 module.exports = { create: build('data-ds'), build };

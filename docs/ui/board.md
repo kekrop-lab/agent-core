@@ -13,9 +13,9 @@ The board is one tree of static files that opens from `file://`: every page carr
 
 ### UI-BRD-2 — The output directory is emptied and rewritten only when the script made it, and `--out` never lies inside an entity folder
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-3, UI-ENT-1, UI-SCB-2
+- **depends:** UI-BRD-1, UI-BRD-3, UI-ENT-1, UI-ENT-7, UI-SCB-2
 
-A build writes the marker file `.ui-board` in the output directory. When the directory exists, is not empty and holds no marker, the run refuses it with exit 2 and writes nothing; when it holds the marker, the build removes the directory's content and writes the board afresh, so a removed entity leaves no page behind. The discovery skips every directory that holds the marker, so an earlier board inside the root is never read as entities.
+A build writes the marker file `.ui-board` in the output directory. When the directory exists, is not empty and holds no marker, the run refuses it with exit 2 and writes nothing; when it holds the marker, the build removes the directory's content and writes the board afresh, so a removed entity leaves no page behind. The discovery skips every directory that holds the marker (UI-ENT-7), so an earlier board inside the root is never read as entities, and a second build, `--changes` included, into the same `--out` inside the root succeeds; no build refuses an `--out` for holding an earlier board.
 `--out` inside the folder of an entity, that is a path that is or lies below a folder holding a passport (UI-ENT-1), is exit 2 too: the board is never written into the sources, and so never into a `design/baselines` folder (UI-SCB-2).
 
 ### UI-BRD-3 — `build` exits 0 with one last line, and exits 2 on a usage error
@@ -41,9 +41,9 @@ The board is generated from the entity folders and passports alone, so a committ
 
 ### UI-BRD-5 — The board is `index.html`, one page per entity and the copied design files
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-6, UI-BRD-7, UI-BRD-35, UI-BRD-42, UI-BRD-45, UI-ENT-3, UI-STR-9
+- **depends:** UI-BRD-1, UI-BRD-6, UI-BRD-7, UI-BRD-35, UI-BRD-42, UI-BRD-45, UI-BRD-90, UI-ENT-3, UI-STR-9
 
-`index.html` is the board's first page: the link to the delta page (UI-BRD-42), the tree of UI-BRD-6 and the count of entities of each level. The page of an entity is `entities/<entity path>.html`, with the `path` of the discovery entry (UI-ENT-3). Every page, of a web entity and of a React Native one alike, is made by one page shell: the whole tree on its left and the entity on its right (UI-BRD-7), and the build time (UI-BRD-45).
+`index.html` is the board's first page, except in a build with `--changes`, where it is the changes page (UI-BRD-90): the link to the delta page (UI-BRD-42), the tree of UI-BRD-6 and the count of entities of each level. The page of an entity is `entities/<entity path>.html`, with the `path` of the discovery entry (UI-ENT-3). Every page, of a web entity and of a React Native one alike, is made by one page shell: the whole tree on its left and the entity on its right (UI-BRD-7), and the build time (UI-BRD-45).
 The files a sample reads are copied byte for byte, except that a web sample gets the reporter of UI-BRD-35, at their repository paths, below `files/`: the `design/` subfolder of every entity and the `design` folder directly under the root (UI-STR-9), without any `baselines` folder. A sample link to a file outside these is not followed by the board.
 
 ### UI-BRD-6 — The tree groups base elements by group, blocks by domain and screens by layout
@@ -80,10 +80,10 @@ A root may hold both kinds, as for the composition adapters (UI-SCK-1).
 
 ### UI-BRD-10 — A web state is the render of its component's story in the built Storybook, in a frame, and the board has no renderer of its own
 - **kind:** req
-- **depends:** UI-BRD-5, UI-BRD-9, UI-BRD-24, UI-BRD-25, UI-BRD-26, UI-BRD-27, UI-BRD-35, UI-BRD-37, UI-BRD-87, UI-STP-11, UI-WEB-18
+- **depends:** UI-BRD-5, UI-BRD-9, UI-BRD-24, UI-BRD-25, UI-BRD-26, UI-BRD-27, UI-BRD-35, UI-BRD-37, UI-BRD-87, UI-BRD-99, UI-STP-11, UI-WEB-18
 
 The preview of a web state that has a story (UI-BRD-24) is a frame onto the story page of the copied Storybook (UI-BRD-27), the page that `ui-web-renderer.cjs` opens for the screenshot comparison, so the board shows the render of the component and not a hand-written sample. The board never draws a story into an image and never rewrites the story's markup.
-The frame takes the height of its content by the report of its page (UI-BRD-35): a story page reports through the shipped preview template (UI-BRD-37), a sample page through the reporter the board adds.
+The frame loads that page when it is first shown, not when the board page opens (UI-BRD-99). The frame takes the height of its content by the report of its page (UI-BRD-35): a story page reports through the shipped preview template (UI-BRD-37), a sample page through the reporter the board adds.
 A web state with no story shows its sample with a marker (UI-BRD-25), and the sample stays reachable as a second view of every web state (UI-BRD-26). A combination is previewed by UI-BRD-87.
 
 ### UI-BRD-11 — An entity with a problem is listed with the problem and no preview, and a sample that is not copied shows `sample missing`
@@ -116,32 +116,32 @@ The slot for screens is the slot of the layout passport whose `blocks` is empty 
 For each state of the screen the board writes `composed/<screen path>/<state>.html`: the layout sample with the content of the marked element replaced by a frame onto the copied screen sample, and a `<base>` element so that the relative links of the layout sample still reach the copied files.
 A layout sample with no marker, or with two, shows the layout state and the screen state side by side with the line `no slot marker`, and the build prints before its last line the line `ui-board: <layout path>: [slot-marker] <n> data-ui-slot markers in <sample file>, expected one`, with the layout's entity path and `<n>` the count found.
 
-### UI-BRD-24 — The story of a web state is found as the screenshot job finds it: the board opens every story of the built Storybook in the headless browser and reads its `ds` and `state`
+### UI-BRD-24 — The story of a web state is found as the screenshot job finds it: the board reads the `ds`, `screen` and `state` of every story of the built Storybook with one call to the Storybook preview
 - **kind:** req
-- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-16, UI-BRD-25, UI-BRD-27, UI-BRD-29, UI-BRD-34, UI-BRD-48, UI-BRD-52, UI-BRD-56, UI-ENT-3, UI-WEB-18, UI-WEB-123
+- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-16, UI-BRD-25, UI-BRD-27, UI-BRD-29, UI-BRD-34, UI-BRD-48, UI-BRD-52, UI-BRD-56, UI-ENT-3, UI-WEB-18, UI-WEB-123, UI-WEB-292, UI-WEB-293
 
-Given `--storybook` and at least one web state, the board opens each story entry of the build's `index.json` through `ui-web-renderer.cjs`, in byte order of the story id, and reads `data-ui-web-ds`, `data-ui-web-screen` and `data-ui-web-state` of its body (UI-WEB-123). A story with none of the first two is no state story.
-The story of a base element's or a block's state has `ds` equal to its `id` and `state` equal to the state name (UI-WEB-18); that of a screen's or a layout's has `screen` equal to its `path` (UI-ENT-3) and the `state` (UI-BRD-29). Both are taken from the entity the sample comes from (UI-BRD-7). Of several stories the first by story id in byte order wins. A story with both `ds` and `screen` is an element story, as the screenshot job reads it; its `screen` is ignored. No story, or no `--storybook`: UI-BRD-25. What the board takes from the browser, the cache of the lookup and its failures: UI-BRD-56.
+Given `--storybook` and a web state with a story to look up (UI-BRD-52), the board reads `ds`, `screen` and `state` of every story entry of `index.json` with the one call of UI-WEB-292 (`window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })`), opening no story. Where it is unavailable or fails (UI-WEB-293), the board opens stories as UI-BRD-48 says, after one stderr line `ui-board: slow story lookup, every story is opened: <reason>`; the call writes none. No `ds` and no `screen`: no state story.
+The story of a base element's or a block's state has `ds` equal to its `id` and `state` the state name (UI-WEB-18); that of a screen's or a layout's has `screen` equal to its `path` (UI-ENT-3) and the `state` (UI-BRD-29), both from the entity the sample comes from (UI-BRD-7). The first story by id in byte order wins. A story with both `ds` and `screen` is an element story; its `screen` is ignored. No story, or no `--storybook`: UI-BRD-25. Browser values, cache, failures: UI-BRD-56.
 
-### UI-BRD-48 — The lookup of UI-BRD-24 settles nothing: it waits for the story to render and never for fonts, images or a quiet DOM
+### UI-BRD-48 — The lookup of UI-BRD-24 settles nothing: the one call navigates to no story, and a story opened by the fallback is waited for until it has rendered and never for fonts, images or a quiet DOM
 - **kind:** req
-- **depends:** UI-BRD-16, UI-BRD-24, UI-BRD-34, UI-WEB-65, UI-WEB-123
+- **depends:** UI-BRD-16, UI-BRD-24, UI-BRD-34, UI-WEB-33, UI-WEB-65, UI-WEB-123, UI-WEB-292
 
-Nothing is captured in this lookup, so for each story it waits for the render marker of Storybook and then for the story to have rendered, and never for fonts, images or a quiet DOM to settle, and it does not wait for the load event of the page. The marker alone is not enough: Storybook can show it before an asynchronous render has run the preview decorators that set the three body attributes (UI-WEB-123). The signal that they ran for this story is content in the element Storybook mounts the story into (the story container, not the `ds`-tagged element of UI-WEB-65). It navigates once per story and reads the three parameters from the body of the rendered page, through no internal interface of Storybook. The same build gives the same story map as before. A story whose container has no content within the bound of UI-BRD-34 is exit 2 like a story that does not render, never a story with no parameters, so it never becomes a mockup.
+The one call of UI-WEB-292 renders no story, so a story that fails to render is not detected by it (its frame shows the failure to whoever opens it); the screenshot jobs render the stories they judge and fail on such a story (UI-WEB-292, UI-WEB-33). The fallback of UI-BRD-24 opens each story entry through `ui-web-renderer.cjs`, once, in byte order of the story id, and reads `data-ui-web-ds`, `data-ui-web-screen` and `data-ui-web-state` of its body (UI-WEB-123). It waits for the render marker of Storybook and for content in the element Storybook mounts the story into (the story container, not the `ds`-tagged element of UI-WEB-65), never for fonts, images, a quiet DOM or the load event. The marker alone is not enough: Storybook can show it before the decorators that set the three attributes have run. A container with no content within the bound of UI-BRD-34 is exit 2, never a story with no parameters, so it never becomes a mockup. Either lookup gives the same story map, as before.
 
 ### UI-BRD-29 — A screen or a layout gets a story of its own by naming its entity `path` as the `screen` parameter of the story
 - **kind:** info
-- **depends:** UI-BRD-24, UI-BRD-25, UI-WEB-18, UI-WEB-123, UI-WEB-125
+- **depends:** UI-BRD-24, UI-BRD-25, UI-WEB-18, UI-WEB-123, UI-WEB-125, UI-WEB-275, UI-WEB-281, UI-WEB-282
 
 For a base element or a block the story parameters of UI-WEB-18 are all the board needs, so a consumer does nothing for them. A screen or a layout has no element ID: a consumer that wants one of its states rendered from a story sets in that story's parameters `screen` to the entity's `path` and `state` to the state name, which the preview template copies to the body (UI-WEB-123). `ds` is not used for it.
-A story with `screen` and no `ds` is no element story, so the accessibility jobs never see it and no job compares it with a baseline; the screenshot job reads it only for the check of UI-WEB-125. Without it the state shows its sample with the line of UI-BRD-25.
+A story with `screen` and no `ds` is no element story, so the accessibility jobs never see it; the screenshot job reads it for the check of UI-WEB-125, judges its rendered page by the geometry rules of UI-WEB-275 and compares its whole page with a baseline of the entity at each width of UI-WEB-281, as UI-WEB-282 says. Without it the state shows its sample with the line of UI-BRD-25.
 
-### UI-BRD-34 — Finding stories needs the browser of `UI_WEB_IMAGE`; a browser that cannot start and a story that does not render are exit 2
+### UI-BRD-34 — Finding stories needs the browser of `UI_WEB_IMAGE`; a browser that cannot start and, in the fallback lookup, a story that does not render are exit 2
 - **kind:** req
-- **depends:** UI-BRD-3, UI-BRD-24, UI-WEB-35, UI-WEB-65
+- **depends:** UI-BRD-3, UI-BRD-24, UI-BRD-48, UI-WEB-35, UI-WEB-65
 
 The browser starts only when `--storybook` is given and the root has a web state; a board with no web state, or with no `--storybook`, stays browserless. The image `UI_WEB_IMAGE` carries it.
-A browser that cannot start, or a story that Storybook reports as failed to render or that shows neither its content nor an error within the renderer's own bound (a bound on the render of the story, not on the settling of fonts, images or the DOM, which this lookup does not wait for), is exit 2 with one message on standard error naming the story id, and nothing is written. The screenshot job fails its run in these cases as well, with exit 1, which the board does not have (UI-BRD-3).
+A browser that cannot start, or, in the fallback lookup of UI-BRD-24 (the one call renders no story, UI-BRD-48), a story that Storybook reports as failed to render or that shows neither its content nor an error within the renderer's own bound (a bound on the render of the story, not on the settling of fonts, images or the DOM, which this lookup does not wait for), is exit 2 with one message on standard error naming the story id, and nothing is written. The screenshot job fails its run in these cases as well, with exit 1, which the board does not have (UI-BRD-3).
 The board waits for no root element: a story whose root is absent (`NO-ROOT`, UI-WEB-65) is still the story of its state, and judging it is the screenshot job's.
 
 ### UI-BRD-27 — `--storybook` names the consumer's built Storybook for both platforms, and the board copies it below `storybook/`
@@ -198,10 +198,10 @@ The copied files are byte copies, a web sample with the same reporter bytes of U
 
 ### UI-BRD-17 — The CI job `ui-web-board` builds the board from the consumer's Storybook on merge request and default-branch pipelines and exposes it on the merge request
 - **kind:** req
-- **depends:** UI-BRD-1, UI-BRD-2, UI-BRD-18, UI-BRD-20, UI-BRD-27, UI-BRD-30, UI-BRD-50, UI-BRD-74, UI-BRD-76, UI-LAY-3, UI-WEB-35
+- **depends:** UI-BRD-1, UI-BRD-2, UI-BRD-18, UI-BRD-20, UI-BRD-27, UI-BRD-30, UI-BRD-50, UI-BRD-74, UI-BRD-76, UI-BRD-95, UI-LAY-3, UI-WEB-35
 
 `.claude/stack/ui-web/ci/ui-web-board.yml` defines `ui-web-board` in the `verify` stage on the image of the screenshot jobs, `UI_WEB_IMAGE` (UI-WEB-35), interruptible. After the steps of UI-BRD-30, or on a push to the default branch the artifact of UI-BRD-50, it runs `node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static` from the repository root, with the `--build-time` of UI-BRD-74. The job belongs to the web layer, so a project that selects the React Native layer and not the web layer never receives it; no rule of the job looks at the files of the tree to tell the platforms apart.
-It publishes the output directory as a job artifact with `expose_as`, so GitLab lists the board among the merge request's job artifacts; the board's `index.html` is opened from that listing. Which view the instance gives an HTML artifact is the instance's own, and is not checked here.
+It publishes the output directory as a job artifact with `expose_as`, so GitLab lists the board among the merge request's job artifacts; the board's `index.html` is opened from that listing, which on a merge request pipeline is the changes page (UI-BRD-95). Which view the instance gives an HTML artifact is the instance's own, and is not checked here.
 
 ### UI-BRD-18 — The CI job `ui-react-native-board` installs the consumer's dependencies, builds its Storybook with the generated stories and then the board
 - **kind:** req
@@ -317,9 +317,9 @@ The first line of the delta page (UI-BRD-42) is `No previous release tag was fou
 
 ### UI-BRD-42 — `delta.html` lists the new, changed and removed entities and names the tag, and `index.html` links to it first
 - **kind:** req
-- **depends:** UI-BRD-5, UI-BRD-6, UI-BRD-7, UI-BRD-38, UI-BRD-40, UI-BRD-41, UI-BRD-43
+- **depends:** UI-BRD-5, UI-BRD-6, UI-BRD-7, UI-BRD-38, UI-BRD-40, UI-BRD-41, UI-BRD-43, UI-BRD-90
 
-Every build that has marks (UI-BRD-43) writes `delta.html` in the output root, made by the page shell of UI-BRD-5, and the first link in the content of `index.html` is the link to it, with the text `Changes since <tag>`, or, when there is no previous release tag, the text of UI-BRD-41.
+Every build that has marks (UI-BRD-43) writes `delta.html` in the output root, made by the page shell of UI-BRD-5, and the first link in the content of `index.html` is the link to it (in a build with `--changes`, whose `index.html` is the changes page, the link follows the cause line, UI-BRD-90), with the text `Changes since <tag>`, or, when there is no previous release tag, the text of UI-BRD-41.
 The page's first line is `Compared with <tag>` or, with no tag, the line of UI-BRD-41. Then come the lists `new`, `changed` and `removed`, in this order, each with its count and its entities in byte order of path; a `new` or `changed` entry links to the entity page, a `removed` one is its path alone. A list with no entity is not shown, and no entity at all gives the line `No changes since <tag>`, or `No entities.` when there is no tag.
 The tree line of UI-BRD-6 and the top of the entity page of UI-BRD-7 carry the mark text `new` or `changed` of a marked entity.
 

@@ -72,3 +72,13 @@ The checklist below is the whole review of a `kind::design` merge request; it ad
 15. **Base samples and stories.** A sample or a story of a base element in the diff shows generic realistic content, never the data of one block that uses it (UI-DSG-48), and its visible text carries no domain word of the product (UI-DSG-50); a story of a block in the diff is not a state of a base the block is built from (UI-DSG-49). Held by review alone (UI-DSG-51).
 
 A failed item is an ordinary inline finding of the merge request, reported and cleared like any other review finding.
+
+<!-- id: look-acceptance -->
+## 6. Showing the owner a look change (Architect)
+
+* Applies to a merge request whose diff adds, changes or deletes a baseline, and to a Task that changes the look of an element, a screen or a layout.
+* Before such a merge request merges, give the owner the link to the changes page of its board (the page `ui-board.cjs build --changes` writes, the `index.html` of the build) and ask for a verdict. The page shows each changed entity and every screen and layout that uses it, as a before and an after frame.
+* Never show the owner an element alone, a cropped region or PNG baseline files as the thing to approve, and never a picture you cut out or attached in place of the page.
+* Record "look accepted" with `mr_look_accept` only after the owner's explicit ok for that merge request in the session. A later commit that changes a baseline makes the record stale: show the page again and record again only after a new ok.
+* Never record it on your own judgment, on a role's hand-off or on a green pipeline. The gate checks that a current record by the Architect exists, not that the owner looked, so this rule is what the acceptance rests on.
+* A dispatch prompt may tell the Designer to commit the baselines the CI artifact proposes. That commit is not the acceptance and does not replace showing the board.

@@ -87,7 +87,7 @@ function treeOf(html) {
 }
 // the state buttons of the switcher of a page, in the order of the page
 const statesOf = (html) => [...html.matchAll(/<button type="button" data-state-button aria-pressed="(?:true|false)">([^<]*)<\/button>/g)].map((m) => decode(m[1]));
-const frames = (html) => [...html.matchAll(/<iframe src="([^"]*)" title="([^"]*)"/g)].map((m) => [decode(m[1]), decode(m[2])]);
+const frames = (html) => [...html.matchAll(/<iframe data-src="([^"]*)" title="([^"]*)"/g)].map((m) => [decode(m[1]), decode(m[2])]);
 // the lines of a `<section>` headed `Built from` or `Used in`: the text of each list item
 function listOf(html, heading) {
   const at = html.indexOf(`<h2>${heading}</h2>`);
@@ -547,7 +547,7 @@ const widthsOf = (html) => [...html.matchAll(/<button type="button" data-width-b
 // the panels of the states of a page: [{hidden, platform, html}]
 const panelsOf = (html) => [...html.matchAll(/<div data-state-panel((?: data-platform="\w+")?)( hidden)?>\n([\s\S]*?)\n<\/div>(?=\n<div data-state-panel|\n<\/section>)/g)]
   .map((m) => ({ platform: m[1].replace(/ data-platform="(\w+)"/, '$1'), hidden: m[2] !== undefined, html: m[3] }));
-const frameStyles = (html) => [...html.matchAll(/<iframe src="[^"]*" title="[^"]*"(?: style="([^"]*)")?><\/iframe>/g)].map((m) => m[1] || null);
+const frameStyles = (html) => [...html.matchAll(/<iframe data-src="[^"]*" title="[^"]*"(?: style="([^"]*)")?><\/iframe>/g)].map((m) => m[1] || null);
 
 // UI-BRD-7, UI-BRD-13: one entity per page, its states as a switcher at the top in the passport order, the first selected and alone shown
 {

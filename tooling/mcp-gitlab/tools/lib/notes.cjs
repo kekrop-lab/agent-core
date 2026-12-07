@@ -82,9 +82,15 @@ function listNotes(client, projectId, taskIid, maxPages) {
  * (`res.text`), never a re-serialization of the parsed JSON.
  */
 async function postNote(client, projectId, taskIid, body) {
+  return postNoteAt(client, `/projects/${projectId}/issues/${taskIid}/notes`, body);
+}
+
+// The same post-and-verify for any notes collection (an issue's, a merge request's): `notesPath` is the collection URL
+// path without a trailing slash. Shared so a merge-request note tool never restates the no-id and read-back rules.
+async function postNoteAt(client, notesPath, body) {
   const res = await client.rest({
     method: 'POST',
-    path: `/projects/${projectId}/issues/${taskIid}/notes`,
+    path: notesPath,
     body: { body },
   });
   const created = res.json;
@@ -94,7 +100,7 @@ async function postNote(client, projectId, taskIid, body) {
   }
   const refetched = await client.rest({
     method: 'GET',
-    path: `/projects/${projectId}/issues/${taskIid}/notes/${noteId}`,
+    path: `${notesPath}/${noteId}`,
   });
   const expected = stripCR(body).replace(/\n+$/, '');
   const actualRaw = refetched.json && refetched.json.body;
@@ -142,4 +148,4 @@ function updateNote(client, projectId, taskIid, noteId, body) {
     .then((res) => res.json);
 }
 
-module.exports = { listNotes, postNote, createNote, updateNote };
+module.exports = { listNotes, postNote, postNoteAt, createNote, updateNote };

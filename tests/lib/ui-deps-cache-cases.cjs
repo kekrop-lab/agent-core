@@ -109,7 +109,9 @@ for (const [file, policyVar, jobs] of FRAGMENTS) {
     // UI-WEB-94: the policy by ref.
     for (const c of stores) eq(`UI-WEB-94 ${name}: the policy is a variable`, `$${policyVar}`, c.policy);
     eq(`UI-WEB-94 ${name}: the variable defaults to pull`, 'pull', job.variables[policyVar]);
-    const setters = (job.rules || []).filter((r) => r.variables);
+    // The merge request rules of the web board carry UI_WEB_BOARD_CHANGES (it asks for the changes page, and has nothing to do with the cache): a rule
+    // whose only variable is that one is no setter. Any other variable of a rule still counts, so a rule that set the policy by mistake is still found.
+    const setters = (job.rules || []).filter((r) => r.variables && Object.keys(r.variables).some((k) => k !== 'UI_WEB_BOARD_CHANGES'));
     // The React Native board has the opt-in rule and the manual rule of the default branch, both of which upload the store (UI-BRD-71): two setters.
     const wantSetters = isRelease ? 0 : (name === 'ui-react-native-board' ? 2 : 1);
     eq(`UI-WEB-94 ${name}: ${wantSetters === 0 ? 'no rule' : wantSetters === 1 ? 'exactly one rule' : 'the two rules of the default branch'} sets the policy variable`, wantSetters, setters.length);

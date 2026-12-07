@@ -1,8 +1,8 @@
 ### UI-WEB-25 — A web baseline is the approved rendering of one state sample and lies where UI-SCB-1 says
 - **kind:** req
-- **depends:** UI-PAL-6, UI-SCB-1
+- **depends:** UI-PAL-6, UI-SCB-1, UI-WEB-283
 
-The baselines of the web layer lie and are judged as UI-SCB-1 says: `design/baselines/<state>.png` in the folder of the entity of a base element or a block. Each is the PNG rendering, by the renderer of this layer, of the sample that the state names (UI-PAL-6). The Designer's samples are the only source of a baseline; a component is compared with it and never defines it.
+The baselines of the web layer lie and are judged as UI-SCB-1 says: `design/baselines/<state>.png` in the folder of the entity of a base element or a block. Each is the PNG rendering, by the renderer of this layer, of the sample that the state names (UI-PAL-6). The Designer's samples are the only source of a baseline; a component is compared with it and never defines it. The baseline of a screen or layout state is of another kind, UI-WEB-283.
 
 ### UI-WEB-26 — Baselines are produced only in the CI image, and the checking script never writes one
 - **kind:** req
@@ -35,10 +35,10 @@ Two images are equal only when they have the same size, every channel of every p
 
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
-- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269
+- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269, UI-WEB-275, UI-WEB-282
 
 The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec, resolved for a derived element (UI-WEB-99): the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
-So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against. A combination that a story names is compared besides, as UI-WEB-269 says.
+So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against; its story is still rendered for the geometry rules (UI-WEB-275). A combination that a story names is compared besides, as UI-WEB-269 says. The state stories of the screens and layouts of the run are compared with baselines of their own entities, as UI-WEB-282 says.
 
 ### UI-WEB-99 — A resolved state of a derived element with no sample of its own is a failing `MISSING-SAMPLE` finding
 - **kind:** req
@@ -56,10 +56,14 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125) and `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268).
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screen and layout states: UI-WEB-284.
 All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
+### UI-WEB-290 — In a run without `--release` two findings of UI-WEB-30 are printed as non-failing debt lines
+- **kind:** req
+- **depends:** UI-WEB-30, UI-WEB-62
+
 In a run without the flag `--release` two findings are printed as non-failing debt lines (UI-WEB-62).
 
 ### UI-WEB-271 — A `STALE-BASELINE` line of images of the same size ends with `max-delta` and `pixels`, and one of a difference of size or an undecodable image carries neither
@@ -106,29 +110,30 @@ The line is a finding of UI-WEB-30, sorted with the others, and fails the run (e
 
 ### UI-WEB-126 — A run without `--release` judges for `UNDECLARED-STATE` only the stories it already opens, the release run judges every story of the build
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-32, UI-WEB-34, UI-WEB-99, UI-WEB-125
+- **depends:** UI-BRD-24, UI-WEB-32, UI-WEB-34, UI-WEB-99, UI-WEB-125, UI-WEB-286, UI-WEB-292
 
-A run without the flag `--release` judges for UI-WEB-125 only the stories it already opens: the stories of the components of the run's selected elements, and the stories of screens and layouts that the run opens; it renders no story for this check alone, so the stories of a component of a selected element are judged only when the run rendered them: when every state of the element is skipped (`MISSING-SAMPLE`, UI-WEB-99, or a `NO-ROOT` of its sample) no story of that component is rendered and none is judged. With `--release` (UI-WEB-34) it judges every story entry of the built Storybook, found as UI-BRD-24 finds them, the same split as for `MISSING-STORY`. A run that ends at once (UI-WEB-32) reads no story.
+A run without the flag `--release` judges for UI-WEB-125 only the stories it already opens: the stories of the components of the run's selected elements, and the stories of the screens and layouts that the run selects (UI-WEB-286); it renders no story for this check alone, so the stories of a component of a selected element are judged only when the run rendered them: when every state of the element is skipped (`MISSING-SAMPLE`, UI-WEB-99, or a `NO-ROOT` of its sample) no story of that component is rendered and none is judged. With `--release` (UI-WEB-34) it judges every story entry of the built Storybook, whose parameters are read as UI-WEB-292 says (the entries found as UI-BRD-24 finds them), the same split as for `MISSING-STORY`. A run that ends at once (UI-WEB-32) reads no story.
 
 ### UI-WEB-127 — The `UNDECLARED-STATE` check judges only a story that has a `state` and a `ds` or a `screen`, and is web-only
 - **kind:** req
-- **depends:** UI-BRD-24, UI-BRD-29, UI-WEB-18, UI-WEB-125, UI-WEB-126, UI-WEB-267, UI-WEB-273
+- **depends:** UI-BRD-24, UI-BRD-29, UI-WEB-18, UI-WEB-125, UI-WEB-126, UI-WEB-267, UI-WEB-273, UI-WEB-275, UI-WEB-282
 
-A story with both `ds` and `screen` is an element story and its `screen` is ignored; a story with neither is no state story and is not judged. A story with `ds` or `screen` but no `state` is no state story (UI-WEB-18): it is not judged, prints no line and is compared with no baseline, because it names no state. A `state` that is an array of strings is judged in a story with `ds` as UI-WEB-125 says, and so is a string holding `,` (UI-WEB-273); in a story with `screen` and no `ds` it is no state, so that story is not judged (UI-WEB-267). A story with `screen` is read for this check only and is compared with no baseline (UI-BRD-29).
+A story with both `ds` and `screen` is an element story and its `screen` is ignored; a story with neither is no state story and is not judged. A story with `ds` or `screen` but no `state` is no state story (UI-WEB-18): it is not judged, prints no line and is compared with no baseline, because it names no state. A `state` that is an array of strings is judged in a story with `ds` as UI-WEB-125 says, and so is a string holding `,` (UI-WEB-273); in a story with `screen` and no `ds` it is no state, so that story is not judged (UI-WEB-267). A story with `screen` and a string `state` is read for this check, judged by the geometry rules (UI-WEB-275) and, when its screen or layout is selected, compared with the baseline of its entity at each configured width (UI-WEB-282).
 The check belongs to the web layer: the react-native screenshot job does not run it and prints no `UNDECLARED-STATE` line.
 
 ### UI-WEB-31 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req
-- **depends:** UI-AFF-4, UI-AFF-18, UI-LNK-11, UI-WEB-29, UI-WEB-39
+- **depends:** UI-AFF-4, UI-AFF-18, UI-LNK-11, UI-WEB-29, UI-WEB-39, UI-WEB-286
 
 The script's `select` command, given `--target <ref>` or `--full`, prints the elements of the run, one ID per line in byte order. With `--target` it runs `ui-affected.cjs` with that ref. The elements of the run are every element declared by a component the verdict lists, plus every element whose spec file, `styles` file or sample file is among the files that differ from the target, plus those of UI-WEB-39; with a `full run` verdict, and with `--full`, every element of the palette.
+`select` also names the screens and layouts of the run, by the rules of UI-WEB-286.
 The second part covers a new or restyled element that no component declares yet, whose baselines the Designer needs and the affected selection (which lists components) cannot name.
 
 ### UI-WEB-32 — A run with no element ends at once, before Storybook is built and before a browser starts
 - **kind:** req
-- **depends:** UI-AFF-4, UI-WEB-31, UI-WEB-39
+- **depends:** UI-AFF-4, UI-WEB-31, UI-WEB-39, UI-WEB-288
 
-When the verdict is `none` and no element file changed and no case of UI-WEB-39 applies, the set of UI-WEB-31 is empty: `select` prints the single line `ui-web-screenshots: skipped (no affected element)` and exits 0, and the job ends green without building Storybook or starting a browser.
+When the verdict is `none` and no element file changed and no case of UI-WEB-39 applies, the set of UI-WEB-31 is empty and, as UI-WEB-288 says, so is the set of screens and layouts: `select` prints the single line `ui-web-screenshots: skipped (no affected element)` and exits 0, and the job ends green without building Storybook or starting a browser.
 `select` is Node-only and takes seconds; the expensive steps follow it and only run for a non-empty set.
 
 ### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines that change one of its inputs, and is blocking
@@ -198,10 +203,10 @@ A `MISMATCH` is cleared by changing the component, never by replacing a baseline
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements
 - **kind:** req
-- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31, UI-SCB-3
+- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31, UI-SCB-3, UI-WEB-286
 
 A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport` or `style` can alter every image, and nothing else sees the change.
-A file changed in the `design/` subfolder of an entity, a baseline of UI-WEB-25 included, selects the element of that entity as UI-SCB-3 says, so a commit of baselines is itself verified. Both rules apply to `select --target` and are read from the files that differ from the target.
+A file changed in the `design/` subfolder of an entity, a baseline of UI-WEB-25 included, selects the element of that entity as UI-SCB-3 says, so a commit of baselines is itself verified. The same changed config also selects every screen and layout (UI-WEB-286). Both rules apply to `select --target` and are read from the files that differ from the target.
 
 ### UI-WEB-41 — The `--renderer <module>` flag of `compare` replaces the browser for the layer's own tests, and nothing else can
 - **kind:** req
@@ -313,16 +318,16 @@ The key `baselines` of the old layout is an unknown key of `.claude/ui-web.json`
 
 ### UI-WEB-217 — The key `boardWidths` of `.claude/ui-web.json` is read and validated by the board only, and the loader of every other job accepts it and ignores it
 - **kind:** info
-- **depends:** UI-WEB-3, UI-BRD-77, UI-BRD-36
+- **depends:** UI-WEB-3, UI-BRD-77, UI-BRD-36, UI-WEB-281
 
 `boardWidths` is the list of widths, in CSS pixels, of the board's width switch of the web pages. Only `ui-board.cjs build` reads it and checks its shape, as UI-BRD-77 says and with the exit 2 of UI-BRD-36; it has no default.
-The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. Every other key that is not one of the seven of UI-WEB-3 stays an unknown key, a key `embedCleanup` left in the file included.
+The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. The key `screenWidths` (UI-WEB-281) is likewise accepted by every job but the screenshot job. Every other key that is not one of the eight of UI-WEB-3 stays an unknown key, a key `embedCleanup` left in the file included.
 
 ### UI-WEB-132 — `compare` renders the samples and the stories with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
 - **kind:** req
-- **depends:** UI-WEB-41, UI-WEB-126, UI-WEB-133, UI-RN-72, UI-LAY-8, UI-LAY-9
+- **depends:** UI-WEB-41, UI-WEB-126, UI-WEB-133, UI-WEB-292, UI-RN-72, UI-LAY-8, UI-LAY-9
 
-`compare` of the shared engine (`ui-screenshots-core.cjs`, run by `ui-web-screenshots.cjs` and, for React Native, by `ui-rn-screenshots.cjs`, UI-RN-72) renders every sample of the selected states and every story that matches one, and with `--release` reads the parameters of every story of the build (UI-WEB-126), with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the renderer starts, each page in a browser context of its own. With the value 1 the run is the serial one.
+`compare` of the shared engine (`ui-screenshots-core.cjs`, run by `ui-web-screenshots.cjs` and, for React Native, by `ui-rn-screenshots.cjs`, UI-RN-72) renders every sample of the selected states and every story that matches one, and reads the parameters of the stories as UI-WEB-292 says (with `--release`, of every story of the build, UI-WEB-126), with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the renderer starts, each page in a browser context of its own. With the value 1 the run is the serial one.
 The renderer module is the seam (UI-WEB-41): the engine never has more than the worker count of calls to it in flight, and a renderer serves concurrent calls each on a page of its own. A story that several states match is still rendered once, and a sample, a story or a parameter lookup that failed is the same finding or the same exit 2 as in the serial run (UI-LAY-9).
 ### UI-WEB-133 — The findings, the files and the exit code of `compare` are the same for every `UI_RENDER_WORKERS`
 - **kind:** req

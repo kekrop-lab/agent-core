@@ -170,7 +170,8 @@ function digest(dir) {
     const paramsFail = { UI_FAKE_FAIL: JSON.stringify({ 'params misc--ghost': 5 }) };
     const p1 = compareRun(WEB_SHOTS, root, '1', 'pfail1', paramsFail, ['--release']);
     const p4 = compareRun(WEB_SHOTS, root, '4', 'pfail4', paramsFail, ['--release']);
-    eq('UI-WEB-132 UI-LAY-10 a parameter lookup of a release run that fails is the same failed run for 1 and 4 workers', JSON.stringify([1, '', 'ui-web-screenshots: the call params misc--ghost failed\n']), JSON.stringify([p4.r.status, p4.r.stdout, p4.r.stderr]));
+    // This renderer has no one-call read of the parameters (a preview without it, UI-WEB-293): the lookup opens every story, after the one line that says so.
+    eq('UI-WEB-132 UI-LAY-10 UI-WEB-293 a parameter lookup of a release run that fails is the same failed run for 1 and 4 workers', JSON.stringify([1, '', 'ui-web-screenshots: slow story lookup, every story is opened: the renderer has no one-call read of the story parameters\nui-web-screenshots: the call params misc--ghost failed\n']), JSON.stringify([p4.r.status, p4.r.stdout, p4.r.stderr]));
     eq('UI-LAY-9 the same for the serial run', JSON.stringify([p1.r.status, p1.r.stdout, p1.r.stderr]), JSON.stringify([p4.r.status, p4.r.stdout, p4.r.stderr]));
 
     // UI-LAY-11: a bad value is exit 2 naming the variable, before the renderer exists and with nothing written

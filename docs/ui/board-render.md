@@ -1,8 +1,8 @@
-### UI-BRD-60 — The story lookup of the web states opens the stories with up to `UI_RENDER_WORKERS` pages of one browser, and gives the same map for every count
+### UI-BRD-60 — The fallback story lookup of the web states opens the stories with up to `UI_RENDER_WORKERS` pages of one browser, and gives the same map for every count
 - **kind:** req
 - **depends:** UI-BRD-24, UI-BRD-48, UI-BRD-62, UI-LAY-8, UI-LAY-9
 
-The lookup of UI-BRD-24 opens the stories of the build with up to `UI_RENDER_WORKERS` pages (UI-LAY-8), each in a browser context of the one browser that the script starts once. With the value 1 the lookup is the serial one. The variable is read before the browser starts, and a bad value is exit 2 naming it (UI-LAY-8).
+The one call of UI-BRD-24 uses no page pool; its fallback lookup opens the stories of the build with up to `UI_RENDER_WORKERS` pages (UI-LAY-8), each in a browser context of the one browser that the script starts once. With the value 1 the lookup is the serial one. The variable is read before the browser starts, and a bad value is exit 2 naming it (UI-LAY-8).
 The map the lookup gives is the same for every legal value, the same as the serial lookup gave: the first story by id in byte order wins for a state (UI-BRD-24) whatever order the stories finished in, because each story's three parameters are placed by the story's position in the byte order of the ids, and the map is built from that order after the pages are done.
 Each story is one navigation that waits for the render marker of Storybook and settles nothing (UI-BRD-48), on the page of one worker, with the bound the serial lookup had; the contexts and their pages are closed when the lookup ends, whatever the result.
 

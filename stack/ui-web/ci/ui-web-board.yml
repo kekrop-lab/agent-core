@@ -13,6 +13,10 @@
 # request. Which view the instance gives an HTML artifact is the instance's own and is not checked here. Publishing the board of the
 # default branch is the consumer's own: its job takes this artifact with `needs: [ui-web-board]`; the layer ships nothing for it.
 # On a merge request the job takes no artifact of ui-web-screenshots and has no `needs` on it (UI-BRD-30): it builds its own Storybook.
+# It also builds the changes page (UI-BRD-95): the board of a merge request opens on the entities the merge request changes and every screen
+# and layout that uses one, each as a live before frame (the default branch's Storybook) and after frame. The before Storybook is the newest
+# `storybook-static` of ui-web-screenshots found among the last 20 default-branch pipelines, read through the API with the job token and
+# the script ui-web-board-before.cjs (UI-BRD-98); a before that is not found is a line on the page, never a failure of the job.
 # On a push to the default branch it is incremental (UI-BRD-50 to UI-BRD-54) and finishes within the 30 s the owner allows it:
 #   - it needs ui-web-screenshots with its artifacts and runs no install and no Storybook build: the build of the pipeline's own commit is
 #     the storybook-static that job published (UI-WEB-128). The rule has `when: always`, so the board still runs when the comparison of
@@ -83,6 +87,9 @@
     # instead of installing and building one, and the argument gives the build the story-map cache.
     UI_WEB_BOARD_REUSE_BUILD: ""
     UI_WEB_BOARD_STORY_CACHE_ARG: ""
+    # Set by the two merge request rules only (UI-BRD-95): "1" builds the board with the changes page, which needs the target branch and the
+    # before Storybook of the default branch (UI-BRD-98). The default-branch and release jobs leave it empty and build the board as before.
+    UI_WEB_BOARD_CHANGES: ""
     # The default-branch job installs nothing, so it never reads the dependency download stores above: its rule gives their keys a suffix
     # that no other job writes, which makes the restore a miss that downloads nothing, and leaves their policy `pull`, so nothing is
     # uploaded either. The story-map entry has a policy of its own, `pull-push` only on the default branch (UI-BRD-51).
@@ -163,6 +170,8 @@ ui-web-board:
           - '$UI_WEB_TOKENS_INPUT'
           - '$UI_WEB_SOURCE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+      variables:
+        UI_WEB_BOARD_CHANGES: "1"
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         paths:
@@ -200,6 +209,8 @@ ui-web-board:
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
       when: manual
       allow_failure: true
+      variables:
+        UI_WEB_BOARD_CHANGES: "1"
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       needs:
         - ui-web-image-build
@@ -221,9 +232,12 @@ ui-web-board:
     - '[ -z "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh reuse'
     - '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install'
     - '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build'
+    # On a merge request (UI-BRD-95, UI-BRD-98) the mode `board-changes` fetches the target branch, looks for the before Storybook of the default branch
+    # and runs the same build with --changes; a before that cannot be found is a line on the changes page, never a failure of the job.
+    - '[ -f ui-web-screenshots/no-storybook.txt ] || [ -z "$UI_WEB_BOARD_CHANGES" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh board-changes'
     # The marker of the screenshot job (no Storybook was built because nothing needs comparing, UI-WEB-129, UI-BRD-57): the reuse step already
     # printed the reason and exited 0, so no board is built and no artifact written.
-    - '[ -f ui-web-screenshots/no-storybook.txt ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG'
+    - '[ -f ui-web-screenshots/no-storybook.txt ] || [ -n "$UI_WEB_BOARD_CHANGES" ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG'
 
 # ui-web-board-release — the board of a release, automatic on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag (UI-BRD-72), like
 # ui-web-screenshots-release (UI-WEB-34): no input filter, no `when`, no `allow_failure`, so a failed build fails the job. It builds its own

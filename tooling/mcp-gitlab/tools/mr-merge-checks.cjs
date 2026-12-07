@@ -204,6 +204,11 @@ module.exports = {
       });
       legs.push(toLegEntry('not-applicable-diff', notApplicableDiffResult));
 
+      // ---- leg: a baseline change needs the Architect's "look accepted" record (stack/ui only; MCP-LOOK-4) ----
+      legs.push(toLegEntry('baseline-look-accepted', await mergeGate.evaluateBaselineLookAcceptedLeg({
+        client, projectId, mr, mrIid: a.mrIid,
+      })));
+
       // ---- leg: zero unresolved threads, COUNTED ---------------------------
       const unresolvedResult = await mergeGate.evaluateUnresolvedThreadsLeg({ client, basePath, mrIid: a.mrIid });
       legs.push(toLegEntry('unresolved-threads', unresolvedResult));

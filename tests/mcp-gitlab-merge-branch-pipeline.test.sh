@@ -42,7 +42,7 @@
 #      pipeline -> "barrier-failed" with a thread naming that pipeline; an
 #      unplayed one is played by mr_merge and only reported by mr_merge_checks;
 #      a running one is waited on.
-#   9. mr_merge_checks keeps ONE pipeline row (21 legs) that lists the covered
+#   9. mr_merge_checks keeps ONE pipeline row (24 legs) that lists the covered
 #      pipelines when it passes.
 #  10. Task #980 reproduction (Issue #976): the MR head sha is X, head_pipeline
 #      is a green pipeline of ANOTHER sha Y, and no pipeline of X exists yet ->
@@ -504,7 +504,7 @@ async function main() {
   reset();
   branchPipelines = [pipe(BRANCH_ID, 'success')];
   const rep9 = await checks();
-  assertTrue('one-pipeline-row', rep9.legs.filter((l) => l.rule === 'pipeline').length === 1 && rep9.legs.length === 23, 'legs: ' + rep9.legs.length);
+  assertTrue('one-pipeline-row', rep9.legs.filter((l) => l.rule === 'pipeline').length === 1 && rep9.legs.length === 24, 'legs: ' + rep9.legs.length);
   const leg9 = legOf(rep9, 'pipeline');
   assertTrue('covered-listed-on-pass', leg9.status === 'pass' && ((leg9.extra || {}).coveredPipelines || []).map((c) => c.id).join(',') === '100,101', JSON.stringify(leg9));
 
@@ -621,7 +621,7 @@ async function main() {
       'push pipeline decides; the head pipeline that is the push pipeline counts once; no branch pipeline behaves as ' +
       'before; canceled refuses as "pipeline", skipped as "pipeline-not-run", manual/blocked refuse as "pipeline-awaiting-action" naming the jobs; an ' +
       'unreadable branch-pipeline list refuses; barrier.jobs is looked up across both pipelines; one pipeline row ' +
-      'keeps the 21-leg report; a head pipeline of another sha is never covered: mr_merge_checks fails the leg naming ' +
+      'keeps the 24-leg report; a head pipeline of another sha is never covered: mr_merge_checks fails the leg naming ' +
       'the head sha, mr_merge waits then refuses as "pipeline-running" with no merge call, and a pipeline of the head ' +
       'sha appearing mid-wait lets one call merge; a green pipeline without a filtered heavy job passes the pipeline leg and merges)\n',
   );

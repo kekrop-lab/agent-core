@@ -259,9 +259,9 @@ The Designer has no browser on the published page, so this checks the completene
 
 ### UI-DSG-23 — The Architect's additions are rows of the layer's index for the architect role, never core text
 - **kind:** req
-- **depends:** VEN-ROLE-17, UI-DSG-15, UI-DSG-2
+- **depends:** VEN-ROLE-17, UI-DSG-15, UI-DSG-2, UI-SCB-5
 
-`stack/ui/index.md` carries rows for the role `architect`, on-demand, that route the Architect to the text on cutting implementation Tasks from an estimate and on routing a `kind::design` Task, and rows for the role `designer` that route it to the palette and mockup contracts.
+`stack/ui/index.md` carries rows for the role `architect`, on-demand, that route the Architect to the text on cutting implementation Tasks from an estimate and on routing a `kind::design` Task, and a row on showing the owner the board before a look-changing merge request merges (UI-SCB-5), and rows for the role `designer` that route it to the palette and mockup contracts.
 No core file is edited for them, so a project without the layer reads none of them.
 
 ### UI-DSG-24 — One reviewer row of the layer's index routes a design merge request to the design checklist, which keeps the write-set check

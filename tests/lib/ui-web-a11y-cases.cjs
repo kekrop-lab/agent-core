@@ -776,6 +776,30 @@ async function jobCases() {
     eq('UI-WA-5 the element list is in the artifact directory', `${SKIPPED}\n`, fs.readFileSync(path.join(root, 'ui-web-a11y/elements.txt'), 'utf8'));
   }
   {
+    // UI-WA-4, UI-WEB-286: select also prints the screens and layouts of the screenshot comparison; this job reads the element IDs only
+    const SCREEN = 'src/features/profile/screens/home';
+    const addScreen = (root) => {
+      put(root, `${SCREEN}/design/samples/default.html`, '<p></p>');
+      put(root, `${SCREEN}/design/home.json`, { level: 'screen', route: '/home', layout: 'main', builtFrom: ['DS-BTN'], states: [{ name: 'default', sample: `${SCREEN}/design/samples/default.html` }] });
+    };
+    const only = jobProject();
+    addScreen(only);
+    fx.commitAll(only, 'a screen');
+    const o = job(only, 'mr');
+    eq('UI-WA-4 a run that selects a screen and no element ends green at once (exit)', 0, o.status);
+    eq('UI-WA-4 it prints the select output and its own skipped line', `screen ${SCREEN}\nui-web-a11y: skipped (no affected element)`, o.stdout.trim());
+    eq('UI-WA-4 it installs nothing, builds nothing, runs no self-test and no scan', '', o.calls.join('\n'));
+    const both = jobProject();
+    addScreen(both);
+    put(both, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
+    fx.commitAll(both, 'a screen and a card');
+    const b = job(both, 'mr');
+    eq('UI-WA-4 UI-WA-5 a run that selects an element and a screen scans the element only', [NPM_CI, 'built', SELF, SCAN].join('\n'), b.calls.join('\n'));
+    eq('UI-WA-4 the element list holds the IDs and no screen line', 'DS-CARD\n', fs.readFileSync(path.join(both, 'ui-web-a11y/elements.txt'), 'utf8'));
+    eq('UI-WA-4 the whole output of select is kept beside it', `DS-CARD\nscreen ${SCREEN}\n`, fs.readFileSync(path.join(both, 'ui-web-a11y/select.txt'), 'utf8'));
+    eq('UI-WA-13 the exit status is that of a clean scan', 0, b.status);
+  }
+  {
     const root = jobProject();
     put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
     fx.commitAll(root, 'card');

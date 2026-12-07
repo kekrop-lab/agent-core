@@ -31,6 +31,9 @@ function elements() {
     index,
     getAttribute: (name) => (name === 'data-ds' ? e.dataDs : null),
     dataDs: e.dataDs,
+    // What the snapshot of the geometry rules reads (ui-web-geometry.cjs, UI-WEB-275): the stub page is flat and marks no end slot.
+    parentElement: null,
+    querySelectorAll: () => [],
     getBoundingClientRect: () => {
       const r = e.rect || { left: 0, top: 0, width: 10, height: 10 };
       return { left: r.left, top: r.top, right: r.left + r.width, bottom: r.top + r.height, width: r.width, height: r.height };

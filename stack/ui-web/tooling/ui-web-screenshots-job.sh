@@ -15,6 +15,8 @@
 #                                          prints `ui-web-screenshots-ondemand: phase <install|build|render> <N>s` after each step (UI-WEB-140)
 #   sh ui-web-screenshots-job.sh install   only the dependency install below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
+#   sh ui-web-screenshots-job.sh board-changes the board build of a merge request with the changes page (UI-BRD-95, UI-BRD-98): fetches the
+#                                          target branch, looks for the before Storybook of the default branch and runs ui-board.cjs build --changes
 #   sh ui-web-screenshots-job.sh reuse     only the check that storybook-static/index.json, the build another job published, is here
 #                                          (the board job of the default branch, UI-BRD-50); exit 2 naming it when it is not
 #
@@ -28,8 +30,9 @@
 # (UI-WEB-33) and then compare; the check of the instances in the samples (ui-web-embed.cjs check, UI-WEB-165) runs before the install. The pinned Playwright, pnpm and Yarn are in the job image (UI-WEB-44); Storybook is the
 # consumer's own dependency, and a tree without it is exit 2 before the build. Nothing but the consumer's lockfile
 # install runs.
-# Everything lands in ui-web-screenshots/ (the job's artifact): the element list, the proposed baselines
-# (<ID>/<state>.png), the story images and the difference images.
+# Everything lands in ui-web-screenshots/ (the job's artifact): the output of select (select.txt) split into the element list and the
+# screen and layout list, the proposed baselines (<ID>/<state>.png, and <path>/<state>@<width>.png for a screen or a layout, UI-WEB-285),
+# the story images and the difference images.
 # Exit: the exit status of select, of the check (2 ends the job before compare) or of compare (0 clean, 1 findings, 2 bad config or usage).
 #
 # The install step is shared with the accessibility jobs (ui-web-a11y-job.sh runs the `install` mode, UI-WA-5):
@@ -153,6 +156,38 @@ case "$mode" in
     fi
     exit 0
     ;;
+  board-changes)
+    # The board job of a merge request, after its Storybook build (UI-BRD-95): the changes page. The target branch is fetched as the mr mode does, since
+    # the selection is the three-dot diff of ui-affected.cjs; a target that cannot be fetched fails the job here, as there. The before Storybook is
+    # the newest default-branch one found by ui-web-board-before.cjs (UI-BRD-98), which never fails: its answer is one line, `commit <sha>` or
+    # `missing <reason>`, and the second is a line on the page.
+    branch="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+    if [ -z "$branch" ]; then
+      echo "$LABEL: CI_MERGE_REQUEST_TARGET_BRANCH_NAME is not set; the board-changes mode runs on a merge request pipeline only" >&2
+      exit 2
+    fi
+    if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+      git fetch --quiet --unshallow origin
+    fi
+    git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+    before_dir="$(mktemp -d)/storybook-before"
+    found="$(node .claude/stack/ui-web/tooling/ui-web-board-before.cjs --out "$before_dir")"
+    case "$found" in
+      "commit "*)
+        set -- --before-storybook "$before_dir" --before-commit "${found#commit }"
+        ;;
+      *)
+        reason="${found#missing }"
+        # The build refuses an empty reason; a script that answered nothing still gives the page a line.
+        if [ -z "$reason" ] || [ "$found" = "$reason" ]; then
+          reason="the search for the default-branch Storybook gave no answer"
+        fi
+        set -- --before-missing "$reason"
+        ;;
+    esac
+    echo "$LABEL: before: $found"
+    exec node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" --changes "origin/$branch" "$@"
+    ;;
   ondemand)
     # The on-demand run of one Designer iteration (UI-WEB-137): no select, no --release, no --renderer. Its stories are judged as in any
     # run without --release. The element list is checked BEFORE the install, so a refused list builds no Storybook and starts no browser.
@@ -227,7 +262,7 @@ case "$mode" in
     embed_args=""
     ;;
   *)
-    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|ondemand|install|preflight|build|reuse" >&2
+    echo "usage: sh ui-web-screenshots-job.sh mr|full|push|auto|ondemand|install|preflight|build|reuse|board-changes" >&2
     exit 2
     ;;
 esac
@@ -239,13 +274,17 @@ if [ "$mode" != push ]; then
 fi
 mkdir -p "$OUT"
 # shellcheck disable=SC2086  # select_args is two words on purpose
-node "$TOOL" select $select_args > "$OUT/elements.txt"
-cat "$OUT/elements.txt"
-if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
+node "$TOOL" select $select_args > "$OUT/select.txt"
+cat "$OUT/select.txt"
+# The output of select is the element IDs, then the `screen <path>` and `layout <path>` lines of the screens and layouts of the run (UI-WEB-286):
+# the readers of the element list (compare, the check of the instances) take the IDs, compare takes the screens and layouts from their own file.
+grep -v '^\(screen\|layout\) ' "$OUT/select.txt" > "$OUT/elements.txt" || true
+grep '^\(screen\|layout\) ' "$OUT/select.txt" > "$OUT/screens.txt" || true
+if grep -q '^ui-web-screenshots: skipped' "$OUT/select.txt"; then
   # On the default branch the board job of the pipeline takes the Storybook build of this job; with no element to compare there is none,
   # and the marker tells it that this is expected (UI-WEB-129). Only the push mode writes it: no other pipeline has a board that takes a build.
   if [ "$mode" = push ]; then
-    printf '%s\n' "no Storybook was built: no element needs comparing (the select step printed: $(head -n 1 "$OUT/elements.txt"))" > "$OUT/no-storybook.txt"
+    printf '%s\n' "no Storybook was built: no element needs comparing (the select step printed: $(head -n 1 "$OUT/select.txt"))" > "$OUT/no-storybook.txt"
   fi
   exit 0
 fi
@@ -266,7 +305,7 @@ require_storybook
 eval "$BUILD"
 compare_rc=0
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
-node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args || compare_rc=$?
+node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args || compare_rc=$?
 if [ "$compare_rc" -ne 0 ]; then
   exit "$compare_rc"
 fi

@@ -6124,6 +6124,18 @@ const NOT_COVERED = [
       'different subset (the tree `mode` of a symlink, the item `issue_type`) that no live check here compares yet — left ' +
       'PENDING for whoever next runs contract-check.cjs live, not asserted on an unverified reading.',
   },
+  {
+    // Task #1265 — the baseline look-accepted merge-gate leg and its recording tool. Readers: tools/lib/look-accepted.cjs, tools/mr-look-accept.cjs.
+    file: 'tests/mcp-gitlab-look-accepted.test.sh',
+    endpoints:
+      'GET .../merge_requests/:iid (state, sha, target_branch), GET .../merge_requests/:iid/notes (each note\'s `body`, `system` and ' +
+      '`author.username`), GET .../merge_requests/:iid/commits (`id`, `parent_ids`), GET .../repository/commits/:sha/diff (`old_path`, ' +
+      '`new_path`), GET .../repository/compare (`commits`) and GET .../repository/files/:path/raw?ref= (the layer line; a 404 means ' +
+      'absent), plus the note POST of mr_look_accept — each read a shape another reader already pins live (the commits and ' +
+      'compare reads of mr_merge, the per-commit diff and raw reads of doc-first-gate.cjs, the notes list of comments-list); ' +
+      'look-accepted.cjs reads a different subset (the MR note `author.username` and `system`) that no live check here compares ' +
+      'yet — left PENDING for whoever next runs contract-check.cjs live, not asserted on an unverified reading.',
+  },
 ];
 
 // Two of the fifteen tests/mcp-gitlab-*.test.sh files hold no GitLab-shaped

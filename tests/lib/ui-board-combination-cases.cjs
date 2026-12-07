@@ -55,7 +55,7 @@ const encSeg = (p) => p.split('/').map(encodeURIComponent).join('/');
 const relUrl = (from, to) => encSeg(path.posix.relative(path.posix.dirname(from), to));
 const statesOf = (html) => [...html.matchAll(/<button type="button" data-state-button aria-pressed="(?:true|false)">([^<]*)<\/button>/g)].map((m) => decode(m[1]));
 const pressedOf = (html) => [...html.matchAll(/data-state-button aria-pressed="(true|false)"/g)].map((m) => m[1]);
-const frames = (html) => [...html.matchAll(/<iframe src="([^"]*)" title="([^"]*)"/g)].map((m) => [decode(m[1]), decode(m[2])]);
+const frames = (html) => [...html.matchAll(/<iframe data-src="([^"]*)" title="([^"]*)"/g)].map((m) => [decode(m[1]), decode(m[2])]);
 const panelsOf = (html) => [...html.matchAll(/<div data-state-panel((?: data-platform="\w+")?)( hidden)?>\n([\s\S]*?)\n<\/div>(?=\n<div data-state-panel|\n<\/section>)/g)]
   .map((m) => ({ hidden: m[2] !== undefined, html: m[3] }));
 const storyUrl = (from, id) => `${relUrl(from, 'storybook/iframe.html')}?id=${id}&viewMode=story`;
@@ -261,7 +261,7 @@ const COMPOSED = `composed/${TOG}/${TOKEN}.html`;
   const page = pageOf(r.out, TOG);
   const panels = panelsOf(page);
   eq('UI-BRD-80 UI-BRD-87 the panel of the combination is a state panel, after those of the states', 5, panels.length);
-  eq('UI-BRD-80 UI-BRD-87 both frames of the combination open with no width of their own, like those of a state', JSON.stringify([null, null]), JSON.stringify([...(panels[4] || { html: '' }).html.matchAll(/<iframe src="[^"]*" title="[^"]*"(?: style="([^"]*)")?><\/iframe>/g)].map((m) => m[1] || null)));
+  eq('UI-BRD-80 UI-BRD-87 both frames of the combination open with no width of their own, like those of a state', JSON.stringify([null, null]), JSON.stringify([...(panels[4] || { html: '' }).html.matchAll(/<iframe data-src="[^"]*" title="[^"]*"(?: style="([^"]*)")?><\/iframe>/g)].map((m) => m[1] || null)));
   // the page script of the width switch, run against stand-in elements: it sets the width of every frame of every state panel, the
   // combination's included, and touches no panel or state button, so the selected combination stays selected
   const script = /<script>\n(\(function \(\) \{\n  var buttons = [\s\S]*?)\n<\/script>/.exec(page)[1];

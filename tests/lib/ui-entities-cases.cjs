@@ -1,4 +1,4 @@
-// tests/lib/ui-entities-cases.cjs — the cases of tests/ui-entities.test.sh (facts UI-ENT-1..6, UI-STR-15, UI-STR-16,
+// tests/lib/ui-entities-cases.cjs — the cases of tests/ui-entities.test.sh (facts UI-ENT-1..7, UI-STR-15, UI-STR-16,
 // UI-STR-17, UI-STP-2): the shared entity discovery of stack/ui/tooling/ui-entities.cjs. Node core only. Every
 // fixture is a project in the per-entity layout built in a scratch directory; the old-layout cases build the
 // directories of UI-STR-17 and expect the error that names the migration section, never a result with no entity.
@@ -335,6 +335,35 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   put(root, 'src/ui/base/controls/ds-noprint/ds-noprint.component.ts', 'export class A {}');
   put(root, 'src/ui/base/controls/ds-noprint/design/samples/default.html', '<p></p>');
   eq('UI-STR-16 a folder with code and a design folder but no passport is no entity', JSON.stringify([BASE('DS-A')]), JSON.stringify(ent.discover(root).entries.map((e) => e.path)));
+}
+
+// ---- UI-ENT-7: a directory that holds the board marker is not walked, whatever it is called or holds ---------------------------
+{
+  const root = tmp('ui-entities-board');
+  base(root, 'DS-A', 1);
+  screen(root, 'order-list');
+  const clean = ent.discover(root);
+  const names = JSON.stringify(clean.entries.map((e) => e.path));
+  // a board built into `ui-board/`: the passports it copied sit below `files/`; an entity-shaped folder sits directly in it too
+  put(root, 'ui-board/.ui-board', 'x');
+  fs.cpSync(path.join(root, BASE('DS-A')), path.join(root, 'ui-board', 'files', BASE('DS-A')), { recursive: true });
+  fs.cpSync(path.join(root, BASE('DS-A')), path.join(root, 'ui-board', ...BASE('DS-A').split('/')), { recursive: true });
+  const r = ent.discover(root);
+  eq('UI-ENT-7 the entities of a root with a board inside are those of the root without it', names, JSON.stringify(r.entries.map((e) => e.path)));
+  eq('UI-ENT-7 and no problem comes from the copied passports', JSON.stringify(clean.problems), JSON.stringify(r.problems));
+  // the marker decides, not the name: a marked directory with another name is skipped, a directory called ui-board with no marker is walked
+  put(root, 'other-name/.ui-board', 'x');
+  fs.cpSync(path.join(root, BASE('DS-A')), path.join(root, 'other-name', 'files', BASE('DS-A')), { recursive: true });
+  eq('UI-ENT-7 a marked directory with any name is skipped', names, JSON.stringify(ent.discover(root).entries.map((e) => e.path)));
+  fs.rmSync(path.join(root, 'ui-board', '.ui-board'));
+  check('UI-ENT-7 a directory called ui-board without the marker is walked', ent.discover(root).entries.some((e) => e.path === `ui-board/files/${BASE('DS-A')}`), names);
+  // a tool built on the module inherits the skip: ui-linkage check reads the same entities, with the board in the root
+  const lroot = tmp('ui-entities-board-linkage');
+  base(lroot, 'DS-A', 1);
+  put(lroot, 'ui-board/.ui-board', 'x');
+  fs.cpSync(path.join(lroot, BASE('DS-A')), path.join(lroot, 'ui-board', 'files', BASE('DS-A')), { recursive: true });
+  const lk = run(LINKAGE, ['--root', lroot, 'check']);
+  check('UI-ENT-7 ui-linkage reads one element with a board inside the root, none from the copies', /\(1 elements,/.test(lk.stdout), lk.stdout + lk.stderr);
 }
 
 // ---- UI-ENT-6, UI-STR-17: a directory of the old layout is an error that names the migration section ---------------------------

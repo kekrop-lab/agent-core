@@ -90,6 +90,9 @@ async function main() {
 var table = ${JSON.stringify(stories)};
 var id = new URLSearchParams(location.search).get('id');
 var s = table[id] || {};
+// The page of no story is the preview the one call reads (UI-WEB-292): this one has no extract, so the pool lookup under test is the fallback of
+// UI-WEB-293, not a wait for a preview that never comes.
+if (id === null) window.__STORYBOOK_PREVIEW__ = {};
 setTimeout(function () {
   // as the preview decorator of the layer does: the attributes first, then Storybook marks the story shown
   if (s.ds) document.body.setAttribute('data-ui-web-ds', s.ds);

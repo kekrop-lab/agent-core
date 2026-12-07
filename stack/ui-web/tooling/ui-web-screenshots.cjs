@@ -8,7 +8,7 @@
 // class of the failures of that renderer.
 //
 //   node ui-web-screenshots.cjs select (--target <ref> | --full) [--root <dir>]
-//   node ui-web-screenshots.cjs compare --elements <file> --out <dir> [--storybook <dir>]
+//   node ui-web-screenshots.cjs compare --elements <file> [--screens <file>] --out <dir> [--storybook <dir>]
 //                                       [--renderer <module>] [--root <dir>]
 //   node ui-web-screenshots.cjs check-elements --elements <file> [--root <dir>]
 //
@@ -29,15 +29,20 @@ if (require.main === module) {
     name: 'ui-web-screenshots',
     configRel: CONFIG_REL,
     ConfigError,
-    loadConfig,
+    // UI-WEB-281: this job alone reads and validates the key `screenWidths`.
+    loadConfig: (root) => loadConfig(root, { screenWidths: true }),
     // The bounded comparison, read from the config (on by default).
     tolerance: (cfg) => ({ channelTolerance: cfg.channelTolerance, pixelTolerance: cfg.pixelTolerance }),
     defaultRenderer: () => require('./ui-web-renderer.cjs'),
     // UI-WEB-125, UI-WEB-126: only the web layer judges the states its stories name.
     undeclaredState: true,
+    // UI-WEB-275..280: only the web layer judges the rendered page of a state story by the geometry rules, with no baseline.
+    geometry: require('./ui-web-geometry.cjs'),
     // UI-WEB-267..270: the web layer composes the sample of a combination of states that a story names.
     // Loaded at the first combination only: a run with no combination story never reads ui-web-embed.cjs.
     combinations: { createComposer: (root, palette) => require('./ui-web-combination.cjs').createComposer(root, palette) },
+    // UI-WEB-281..289: only the web layer compares the whole page of the state stories of screens and layouts at the configured widths.
+    screenBaselines: true,
     RunError: BrowserError,
   });
 }

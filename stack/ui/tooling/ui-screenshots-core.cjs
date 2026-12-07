@@ -34,6 +34,17 @@
 //          (ui-web-combination.cjs), renders it like a sample and compares it with `design/baselines/<token>.png`, the token being the
 //          distinct names in the order of the element's states joined by `,`; each story naming it is compared with the same baseline.
 //          A combination the composer refuses is the failing `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>`, compared with nothing.
+//          With the profile option `geometry` (the web layer only, UI-WEB-275..277) compare also judges the DOM of every state story page the run
+//          renders by the geometry rules, with no baseline: it prints `GEOMETRY <rule> <file> <entity> <state> <detail>` for a violation, a
+//          failing finding like MISMATCH. The renderer's `story()` returns the snapshot of the page it captured as `geometry`; the release run
+//          reads the stories it has not rendered with `storyParams(id, {geometry: true})`, one navigation each. A renderer that returns no
+//          `geometry` is not judged.
+//          With the profile option `screenBaselines` (the web layer only, UI-WEB-281..289) select also prints the screens and layouts of the run
+//          (`screen <path>` / `layout <path>` after the element IDs, UI-WEB-286) and compare reads them from `--screens <file>`: each state
+//          story of such an entity (a story with `screen`, a declared string `state`, no `ds`) is rendered by the renderer's
+//          `screenStory(storyId, width)` at every width of the config (`screenWidths`, else the width of `viewport`) and its whole page is
+//          compared with `<path>/design/baselines/<state>@<width>.png`: `MISSING-BASELINE <path> <state>@<width>` or
+//          `MISMATCH <file> <path> <state>@<width>`; the proposed baseline is written to --out as `<path>/<state>@<width>.png`.
 // The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the states of the run are
 // rendered by that many workers, each state serial inside, and the findings, the files and the exit code are those of the serial run
 // (UI-WEB-133, UI-LAY-9). A bad value is exit 2 naming the variable (UI-LAY-11).
@@ -50,7 +61,8 @@
 // fixes both at 0 (exact). A `STALE-BASELINE` line of two images of the same size ends with
 // ` max-delta=<D> pixels=<K>`. The optional `undeclaredState: true` switches the UNDECLARED-STATE check on (the web layer sets it,
 // the React Native layer does not). The optional `combinations: { createComposer(root, palette) -> (id, names) -> {html, sample} | {refused} }`
-// switches the combination stories on (the web layer sets it); without it the engine behaves exactly as before.
+// switches the combination stories on (the web layer sets it); without it the engine behaves exactly as before. The optional
+// `geometry: { judge(snapshot) -> [{rule, detail}] }` switches the geometry rules on (the web layer sets it, ui-web-geometry.cjs).
 
 'use strict';
 
@@ -131,16 +143,54 @@ function runAffected(root, target) {
   return JSON.parse(r.stdout);
 }
 
+// UI-WEB-286, UI-WEB-287: the screens and layouts a run selects, as the paths of their entity folders. `all` (a full run) selects every one.
+// Otherwise a screen or a layout is selected when a file of its folder changed (its `design/` subfolder and baselines included), when the
+// config changed, or when it uses an element of the run, directly or through any chain of `uses` of the composition record; a selected
+// layout also selects the screens that name it in `layout`, and a changed screen selects no layout.
+function selectScreens(root, { all, changed, configChanged, ids }) {
+  const everything = discover(root).entries;
+  const screens = everything.filter((e) => e.level === 'screen' || e.level === 'layout');
+  if (all) return new Set(screens.map((e) => e.path));
+  const chosen = new Set();
+  for (const e of screens) {
+    if (configChanged || [...changed].some((p) => p.startsWith(`${e.path}/`))) chosen.add(e.path);
+  }
+  if (ids.size > 0 && screens.some((e) => !chosen.has(e.path))) {
+    // The composition record is read only when an element of the run could select a screen no file of which changed.
+    const usedBy = new Map();
+    for (const { entity, composition } of require('./ui-composition.cjs').compose(root).entities) {
+      for (const u of composition.uses) {
+        if (!usedBy.has(u.path)) usedBy.set(u.path, []);
+        usedBy.get(u.path).push(entity.path);
+      }
+    }
+    const seen = new Set(everything.filter((e) => e.id !== null && e.id !== undefined && ids.has(e.id)).map((e) => e.path));
+    const queue = [...seen];
+    while (queue.length > 0) {
+      for (const user of usedBy.get(queue.pop()) || []) {
+        if (!seen.has(user)) { seen.add(user); queue.push(user); }
+      }
+    }
+    for (const e of screens) if (seen.has(e.path)) chosen.add(e.path);
+  }
+  const layoutNames = new Set(screens.filter((e) => e.level === 'layout' && chosen.has(e.path)).map((e) => e.name));
+  for (const e of screens) if (e.level === 'screen' && typeof e.layout === 'string' && layoutNames.has(e.layout)) chosen.add(e.path);
+  return chosen;
+}
+
 function cmdSelect(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   checkAffectedConfig(o.root, profile, layerCfg);
   const { map, palette, entries } = loadProject(o.root);
   const ids = new Set();
+  let screenRun = { all: true };
   if (o.full) {
     for (const id of palette.keys()) ids.add(id);
   } else {
     const verdict = runAffected(o.root, o.target);
+    screenRun = null;
     if (verdict.verdict === 'full') {
+      screenRun = { all: true };
       for (const id of palette.keys()) ids.add(id);
     } else {
       // Every element declared by a component the verdict lists.
@@ -165,12 +215,21 @@ function cmdSelect(profile, o) {
       const prefix = `${e.path}/design/`;
       for (const p of changed) if (p.startsWith(prefix)) ids.add(e.id);
     }
+    if (screenRun === null) screenRun = { all: false, changed, configChanged: changed.has(profile.configRel), ids };
   }
-  if (ids.size === 0) {
+  // UI-WEB-286: the layer that compares screens (the web one) also prints the screens and layouts of the run, `screen <path>` and
+  // `layout <path>` after the element IDs, in byte order of the path; a run with none of either ends at once (UI-WEB-288).
+  const screenLines = [];
+  if (profile.screenBaselines) {
+    const chosen = selectScreens(o.root, screenRun);
+    const level = new Map(discover(o.root).entries.map((e) => [e.path, e.level]));
+    for (const p of [...chosen].sort(cmp)) screenLines.push(`${level.get(p)} ${p}`);
+  }
+  if (ids.size === 0 && screenLines.length === 0) {
     process.stdout.write(`${profile.name}: skipped (no affected element)\n`);
     return 0;
   }
-  process.stdout.write([...ids].sort(cmp).join('\n') + '\n');
+  process.stdout.write([...[...ids].sort(cmp), ...screenLines].join('\n') + '\n');
   return 0;
 }
 
@@ -190,6 +249,27 @@ function readElements(file) {
   }
   return [...new Set(ids)].sort(cmp);
 }
+
+// UI-WEB-286, UI-WEB-288: the screens and layouts of the run, from the file of `--screens` (the `screen <path>` and `layout <path>` lines that
+// select printed): the entity folder paths, each the entity of that level. A line of another shape, or an entity that is none, is a usage error.
+function readScreens(file, root) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { throw new UsageError(`--screens ${JSON.stringify(file)} is unreadable: ${e.message}`); }
+  const levelOf = new Map(discover(root).entries.map((e) => [e.path, e.level]));
+  const paths = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const l = line.trim();
+    if (l === '') continue;
+    const m = /^(screen|layout) (\S+)$/.exec(l);
+    if (m === null) throw new UsageError(`--screens ${JSON.stringify(file)}: ${JSON.stringify(l)} is not a "screen <path>" or "layout <path>" line (a file holding lines of the output of select)`);
+    if (levelOf.get(m[2]) !== m[1]) throw new UsageError(`--screens ${JSON.stringify(file)}: ${m[2]} is not a ${m[1]} of the project`);
+    paths.add(m[2]);
+  }
+  return paths;
+}
+
+// UI-WEB-283: the repo-relative path of the baseline of one state of a screen or a layout at a window width.
+const screenBaselineRel = (entityPath, state, width) => `${entityPath}/design/baselines/${state}@${width}.png`;
 
 // check-elements (UI-WEB-138): the cheap half of compare's own refusal, with no browser and no Storybook, so a list with an unknown ID
 // is refused before anything expensive starts. It reads the linkage config and the palette passports (and the files they point at)
@@ -269,6 +349,11 @@ function declaredStates(root, palette) {
   return { elements, entities };
 }
 
+// UI-WEB-292: the one call gave this story its three parameters, each a string or null.
+function validParams(p) {
+  return typeof p === 'object' && p !== null && ['ds', 'screen', 'state'].every((k) => p[k] === null || typeof p[k] === 'string');
+}
+
 // UI-WEB-125, UI-WEB-126: the finding line for the parameters {ds, screen, state} of one story, or null when the story is
 // judged and declared or is no state story. A story with `ds` is an element story and its `screen` is ignored; a story with
 // no `state` names no state and is not judged. With `combinations` (the web layer, UI-WEB-272) the `state` of a story with `ds` is read
@@ -321,6 +406,28 @@ function isSingle(value, name) {
   return names !== null && names.length === 1 && names[0] === name;
 }
 
+// UI-WEB-275, UI-WEB-277: the `GEOMETRY <rule> <file> <entity> <state> <detail>` lines of one rendered story, from the snapshot of its page
+// (`info.geometry`, null or absent when the story was not judged: no root, no state story, or a renderer that reads none). The entity is the
+// `ds` of an element story, else the `screen` of a story with no `ds`; the state is the `state` of the story, or for a combination story
+// (UI-WEB-268) its token. `geometry` is the profile's `{judge(snapshot) -> [{rule, detail}]}`.
+function geometryLines(geometry, palette, withCombinations, file, info) {
+  if (!info || !info.geometry || typeof info.state !== 'string' || info.state === '') return [];
+  let entity;
+  let state = info.state;
+  if (typeof info.ds === 'string' && info.ds !== '') {
+    entity = info.ds;
+    if (withCombinations) {
+      const names = stateNames(info.state);
+      if (names !== null) {
+        const c = palette.has(entity) && names.length > 1 ? combinationOf(palette.get(entity), names) : null;
+        state = c !== null ? c.token : names.join(',');
+      }
+    }
+  } else if (typeof info.screen === 'string' && info.screen !== '') entity = info.screen;
+  else return [];
+  return geometry.judge(info.geometry).map((v) => `GEOMETRY ${v.rule} ${file} ${entity} ${state} ${v.detail}`);
+}
+
 async function cmdCompare(profile, o) {
   // UI-LAY-11: a bad count is exit 2 before any other work, so before a browser starts and with nothing written.
   const workers = readWorkerCount(process.env, UsageError);
@@ -331,6 +438,11 @@ async function cmdCompare(profile, o) {
   const wanted = readElements(path.resolve(o.elements));
   const { map, palette } = loadProject(o.root);
   for (const id of wanted) if (!palette.has(id)) throw new UsageError(`--elements: ${id} is not an element of the palette`);
+  // UI-WEB-288: the screens and layouts of the run; only a layer that compares them reads the file, and a run with no file compares none.
+  if (o.screens !== null && !profile.screenBaselines) throw new UsageError('--screens is an option of the web layer only');
+  const screenPaths = o.screens === null ? new Set() : readScreens(path.resolve(o.screens), o.root);
+  // UI-WEB-281: the windows of the screen comparison, the configured widths or, without the key, the width of `viewport`.
+  const screenWidths = layerCfg.screenWidths || [layerCfg.viewport.width];
 
   // The web layer's composer of the sample of a combination (UI-WEB-267..270), or null: the React Native layer has none.
   // The composer is built at the first combination, so a run that names none never loads it.
@@ -470,15 +582,106 @@ async function cmdCompare(profile, o) {
       const doneCombinations = await runPool(list.length, workers, (i) => runCombination(list[i]));
       for (const r of doneCombinations) { findings.push(...r.found); images += r.compared; }
     }
+    if (profile.undeclaredState || profile.geometry) {
+      if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+    }
+    // UI-WEB-292, UI-WEB-293: the parameters of every story of the build, read in one call to the preview of Storybook on one page and
+    // opening no story, or null when the renderer has no such call or the call fails: then the stories are opened one by one, and the
+    // one line on standard error says so, before the first of them is opened. Read at most once per run.
+    let allParams;
+    const readAllParams = async () => {
+      if (allParams !== undefined) return allParams;
+      let reason = 'the renderer has no one-call read of the story parameters';
+      if (typeof renderer.allStoryParams === 'function') {
+        try {
+          const all = await renderer.allStoryParams(storyIndex.map((s) => s.id));
+          // A story the call gives nothing for is a story it would miss: the call has failed, never a lookup with a hole in it.
+          const hole = storyIndex.find((s) => !validParams(all && all[s.id]));
+          if (hole === undefined) { allParams = all; return allParams; }
+          reason = `the call gave no usable parameters for the story ${hole.id}`;
+        } catch (e) {
+          reason = String(e && e.message !== undefined ? e.message : e).split('\n')[0];
+        }
+      }
+      process.stderr.write(`${profile.name}: slow story lookup, every story is opened: ${reason}\n`);
+      allParams = null;
+      return allParams;
+    };
+    // The parameters of story `i` for a lookup of the stories no render has read: from the cache, else from the one call, else by opening it.
+    const lookupParams = async (all, i, options) => {
+      const id = storyIndex[i].id;
+      if (storyCache.has(id)) return storyCache.get(id);
+      if (all === null) return renderer.storyParams(id, options);
+      // A story that is a state story still needs its page for the geometry rules (UI-WEB-275), which is a render, not a lookup.
+      if (options && options.geometry && all[id].state) return renderer.storyParams(id, options);
+      return options && options.geometry ? { ...all[id], geometry: null } : all[id];
+    };
+    // The release run reads every story of the build once: the stories the loop above rendered come from its result (the cache); the
+    // others come from the one call, and only a state story is opened, with the geometry of its settled page when the layer judges one
+    // (UI-WEB-275: one navigation per story).
+    let releaseInfos = null;
+    if (o.release && (profile.undeclaredState || profile.geometry)) {
+      const options = profile.geometry ? { geometry: true } : undefined;
+      const all = await readAllParams();
+      releaseInfos = await runPool(storyIndex.length, workers, (i) => lookupParams(all, i, options));
+    }
+    // UI-WEB-282..286: the state stories of the selected screens and layouts, each rendered at every configured width. The stories are
+    // found by their parameters: the release run read them above; a merge request run reads them here, with the one call for the stories
+    // no render of the loops above has read (UI-WEB-292), and no geometry is taken for any story but the ones of these screens.
+    let screenInfos = null;
+    if (screenPaths.size > 0) {
+      if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
+      if (releaseInfos !== null) screenInfos = releaseInfos;
+      else {
+        const all = await readAllParams();
+        screenInfos = await runPool(storyIndex.length, workers, (i) => lookupParams(all, i));
+      }
+      const declared = declaredStates(o.root, palette);
+      const jobs = [];
+      storyIndex.forEach((story, i) => {
+        const info = screenInfos[i];
+        if (!info || info.ds || !screenPaths.has(info.screen) || typeof info.state !== 'string' || info.state === '') return;
+        // A state the entity does not declare is the finding of UI-WEB-125 and is compared with nothing.
+        const names = declared.entities.get(info.screen);
+        if (names === undefined || !names.has(info.state)) return;
+        for (const width of screenWidths) jobs.push({ story, entity: info.screen, state: info.state, width });
+      });
+      const done = await runPool(jobs.length, workers, async (i) => {
+        const { story, entity, state, width } = jobs[i];
+        const found = [];
+        const name = `${state}@${width}`;
+        const baselineFile = path.join(o.root, ...screenBaselineRel(entity, state, width).split('/'));
+        const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
+        const shot = await renderer.screenStory(story.id, width);
+        // A story that gives no page at this width (its parameters changed between the two reads) is no screen state story: nothing to compare.
+        if (shot.png === null) { found.push(`NO-ROOT ${story.importPath} ${entity} ${name}`); return { found, compared: 0 }; }
+        write(path.join(outDir, ...entity.split('/'), `${name}.png`), shot.png);
+        // UI-WEB-282: the page is judged by the geometry rules at every width, with or without a baseline.
+        if (profile.geometry) found.push(...geometryLines(profile.geometry, palette, false, story.importPath, { ds: null, screen: entity, state, geometry: shot.geometry }));
+        if (baseline === null) { found.push(`MISSING-BASELINE ${entity} ${name}`); return { found, compared: 0 }; }
+        if (!png.compare(shot.png, baseline, tolerance).equal) {
+          found.push(`MISMATCH ${story.importPath} ${entity} ${name}`);
+          const d = png.diff(baseline, shot.png);
+          if (d !== null) write(path.join(outDir, 'diff', ...entity.split('/'), `${name}.png`), d);
+        }
+        return { found, compared: 1 };
+      });
+      for (const r of done) { findings.push(...r.found); images += r.compared; }
+    }
+    if (profile.geometry) {
+      // UI-WEB-275: every story the run rendered is judged by the geometry rules: the cache for a run without --release, the whole build with it.
+      storyIndex.forEach((story, i) => {
+        const info = releaseInfos !== null ? releaseInfos[i] : storyCache.get(story.id);
+        findings.push(...geometryLines(profile.geometry, palette, combinations !== null, story.importPath, info));
+      });
+    }
     if (profile.undeclaredState) {
       const declared = declaredStates(o.root, palette);
-      if (storyIndex === null) storyIndex = readStoryIndex(path.resolve(o.root, o.storybook));
       if (o.release) {
         // UI-WEB-126: the release run judges every story of the build.
         // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
-        const params = await runPool(storyIndex.length, workers, async (i) => (storyCache.has(storyIndex[i].id) ? storyCache.get(storyIndex[i].id) : renderer.storyParams(storyIndex[i].id)));
         storyIndex.forEach((story, i) => {
-          const line = undeclaredLine(declared, story.importPath, params[i], combinations !== null);
+          const line = undeclaredLine(declared, story.importPath, releaseInfos[i], combinations !== null);
           if (line !== null) findings.push(line);
         });
       } else {
@@ -495,6 +698,15 @@ async function cmdCompare(profile, o) {
               if (line !== null) findings.push(line);
             }
           }
+        }
+        // The stories of the selected screens and layouts (UI-WEB-126), read for the comparison above.
+        if (screenInfos !== null) {
+          storyIndex.forEach((story, i) => {
+            const info = screenInfos[i];
+            if (!info || info.ds || !screenPaths.has(info.screen)) return;
+            const line = undeclaredLine(declared, story.importPath, info, combinations !== null);
+            if (line !== null) findings.push(line);
+          });
         }
       }
     }
@@ -514,7 +726,7 @@ async function cmdCompare(profile, o) {
 // ---------------------------------------------------------------------------
 
 function parseArgs(argv) {
-  const o = { command: null, root: process.cwd(), target: null, full: false, elements: null, out: null, storybook: 'storybook-static', renderer: null, release: false };
+  const o = { command: null, root: process.cwd(), target: null, full: false, elements: null, screens: null, out: null, storybook: 'storybook-static', renderer: null, release: false };
   const value = (i, name) => {
     if (i + 1 >= argv.length) throw new UsageError(`option ${name} needs a value`);
     return argv[i + 1];
@@ -525,6 +737,7 @@ function parseArgs(argv) {
     else if (a === '--target') o.target = value(i++, a);
     else if (a === '--full') o.full = true;
     else if (a === '--elements') o.elements = value(i++, a);
+    else if (a === '--screens') o.screens = value(i++, a);
     else if (a === '--out') o.out = value(i++, a);
     else if (a === '--storybook') o.storybook = value(i++, a);
     else if (a === '--renderer') o.renderer = value(i++, a);
@@ -538,6 +751,7 @@ function parseArgs(argv) {
   }
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
   if (o.release && o.command !== 'compare') throw new UsageError('--release belongs to compare only');
+  if (o.screens !== null && o.command !== 'compare') throw new UsageError('--screens belongs to compare only');
   if (o.command === 'select') {
     if (o.full === (o.target !== null)) throw new UsageError('select needs exactly one of --target <ref> and --full');
     if (o.target !== null && (o.target === '' || o.target.startsWith('-'))) throw new UsageError(`invalid --target ${JSON.stringify(o.target)}`);
@@ -571,4 +785,4 @@ async function main(profile) {
 
 // The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
 // UI-WA-2), which enumerates the same elements and stories.
-module.exports = { main, FailError, stateNames, combinationOf, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };
+module.exports = { main, FailError, validParams, stateNames, combinationOf, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write };

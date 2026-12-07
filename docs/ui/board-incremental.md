@@ -13,11 +13,11 @@ On the default branch the job also takes the story-map cache of UI-BRD-51 and bu
 `ui-board.cjs build` takes the option `--story-cache <file>`. Without it the build neither reads nor writes a cache and looks up every story (UI-BRD-24). With it the build writes the file after a lookup, for each story id of the build, the entity state the story names (the `ds` or `screen` and the `state` of UI-BRD-24, or none), together with the commit hash `git rev-parse HEAD` printed when the build started, a marker of the format and the fingerprint of UI-BRD-58.
 The file holds no pixel, no time, no path of the host and nothing else, and its bytes depend only on the stories, that commit and that fingerprint. `ui-web-board` passes a file in the job's CI cache (the job's `cache:` entry, `pull-push` on a push to the default branch); on a merge request or release pipeline it passes none, so no such pipeline reads or writes the cache.
 
-### UI-BRD-52 — An incremental lookup looks up again the stories whose own import closure holds a changed file, the stories whose own file changed and the stories the cache lacks, and reuses the cached entity state of every other story
+### UI-BRD-52 — An incremental fallback lookup looks up again the stories whose own import closure holds a changed file, the stories whose own file changed and the stories the cache lacks, and reuses the cached entity state of every other story
 - **kind:** req
 - **depends:** UI-BRD-24, UI-BRD-53, UI-BRD-59, UI-BRD-63, UI-BRD-64, UI-BRD-69
 
-Given a usable cache (UI-BRD-53), a story entry of the build's `index.json` is opened in the browser as UI-BRD-24 says when a file of its import closure (UI-BRD-64) differs between the cached commit and the working tree or is untracked (UI-BRD-63), when its own story file is such a file, or when the cache does not hold its story id. Every other entry takes the cached entity state, with no browser use for it.
+Given a usable cache (UI-BRD-53), a build where no story needs a lookup starts no browser and makes no call. When at least one story needs it, the board makes the one call of UI-BRD-24 for all stories and uses no cache for it; only if that call is unavailable or fails does the cached fallback of UI-BRD-24 apply: a story entry of the build's `index.json` is opened in the browser by that fallback when a file of its import closure (UI-BRD-64) differs between the cached commit and the working tree or is untracked (UI-BRD-63), when its own story file is such a file, or when the cache does not hold its story id. Every other entry takes the cached entity state, with no browser use for it.
 A story is judged by its own closure alone, so a changed module that a component imports and the story does not reach re-looks up no story of it. A closure that holds a git-ignored file: UI-BRD-69.
 
 ### UI-BRD-65 — A full lookup writes the cache afresh, and a cache that fell back is never partly kept
@@ -99,11 +99,11 @@ The cache is not an input of the build in the sense of UI-BRD-47: it changes the
 `ui-react-native-board` builds a Storybook that holds the stories `ui-board.cjs stories` generates (UI-BRD-15), which `ui-react-native-screenshots` does not generate before its own build and does not publish, so a board on that build would miss the composed and the sample stories and end as UI-BRD-22 says. The reuse of UI-BRD-50 is therefore a capability of the web board alone.
 The story of a React Native state is read from the build's `index.json` with no browser (UI-BRD-12), so the story-map cache of UI-BRD-51 has nothing to hold for it. The React Native board on the default branch is not made incremental by these facts, and it is a manual job there (UI-BRD-71).
 
-### UI-BRD-56 — The lookup of UI-BRD-24 takes only the three story values from the browser, with or without the story-map cache, and its failures are those of UI-BRD-34
+### UI-BRD-56 — The lookup of UI-BRD-24 takes only the three story values from the browser, and the story-map cache applies only to its fallback; its failures are those of UI-BRD-34
 - **kind:** req
 - **depends:** UI-BRD-16, UI-BRD-24, UI-BRD-34, UI-BRD-52
 
-The board takes only these values from the browser, no pixel, size or time, so the same tree and Storybook give the same pages (UI-BRD-16). With a story-map cache the lookup opens only the stories UI-BRD-52 names and gives the same map. Failures: UI-BRD-34.
+The board takes only these values from the browser, no pixel, size or time, so the same tree and Storybook give the same pages (UI-BRD-16). The one call of UI-BRD-24 reads every story and does not use the story-map cache, and is made only when a story needs a lookup (UI-BRD-52). With a story-map cache the fallback lookup opens only the stories UI-BRD-52 names; the map is the same either way. Failures: UI-BRD-34.
 
 ### UI-BRD-57 — When the screenshot job built no Storybook because there was nothing to compare, the default-branch `ui-web-board` builds nothing, prints the reason and exits 0; a build that was expected and is missing is exit 2
 - **kind:** req

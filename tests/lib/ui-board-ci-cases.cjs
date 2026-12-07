@@ -49,7 +49,8 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
     '[ -z "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh reuse',
     '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install',
     '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build',
-    '[ -f ui-web-screenshots/no-storybook.txt ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG',
+    '[ -f ui-web-screenshots/no-storybook.txt ] || [ -z "$UI_WEB_BOARD_CHANGES" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh board-changes',
+    '[ -f ui-web-screenshots/no-storybook.txt ] || [ -n "$UI_WEB_BOARD_CHANGES" ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG',
   ]), JSON.stringify(job.script));
   eq('UI-BRD-17 it is interruptible', true, job.interruptible);
   check('UI-BRD-17 UI-BRD-70 UI-BRD-71 it has no job-level allow_failure: only the manual rule of the merge request carries one, and the push rule is automatic and blocking', job.allow_failure === undefined && job.rules.map((r) => r.allow_failure).join() === ',true,');
@@ -92,9 +93,14 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
     return { statuses, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] };
   };
   const onMr = play({});
-  eq('UI-BRD-30 UI-BRD-17 UI-BRD-74 a merge request runs the preflight, the install, the Storybook build and the board with the build time of the pipeline and no cache', JSON.stringify([[0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([onMr.statuses, onMr.calls]));
+  eq('UI-BRD-30 UI-BRD-17 UI-BRD-74 a merge request runs the preflight, the install, the Storybook build and the board with the build time of the pipeline and no cache', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([onMr.statuses, onMr.calls]));
+  // UI-BRD-95: on a merge request the rule sets the variable, and then the mode board-changes of the job script replaces the plain build of the board
+  for (const i of [0, 1]) {
+    const withChanges = play(job.rules[i].variables);
+    eq('UI-BRD-95 UI-BRD-17 a merge request rule runs the preflight, the install, the Storybook build and then the board-changes mode of the job script: the changes page, and not the plain board build (rule ' + i + ')', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', 'job ui-web-board board-changes']]), JSON.stringify([withChanges.statuses, withChanges.calls]));
+  }
   const onDefault = play(job.rules[2].variables);
-  eq('UI-BRD-50 UI-BRD-51 the default branch runs the preflight, the check of the published build and the board with the story cache: no install and no Storybook build', JSON.stringify([[0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board reuse', `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json`]]), JSON.stringify([onDefault.statuses, onDefault.calls]));
+  eq('UI-BRD-50 UI-BRD-51 the default branch runs the preflight, the check of the published build and the board with the story cache: no install and no Storybook build', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board reuse', `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json`]]), JSON.stringify([onDefault.statuses, onDefault.calls]));
   // UI-BRD-57: the script on the real job script, with the board stood in for, over the three states of the artifacts of the screenshot job
   const real = tmp('ui-board-marker');
   fs.cpSync(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), path.join(real, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), { recursive: true });
@@ -109,19 +115,20 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   };
   put(real, 'ui-web-screenshots/no-storybook.txt', 'no Storybook was built: no element needs comparing (x)\nsecond line\n');
   const marked = playReal();
-  eq('UI-BRD-57 with the marker the job ends 0 after one line naming the reason, runs no install, no build and no board', JSON.stringify([[0, 0, 0, 0, 0], 'ui-web-board: no board built: no Storybook was built: no element needs comparing (x)\n', '', '']), JSON.stringify([marked.statuses, marked.stdout, marked.stderr, marked.calls]));
+  eq('UI-BRD-57 with the marker the job ends 0 after one line naming the reason, runs no install, no build and no board', JSON.stringify([[0, 0, 0, 0, 0, 0], 'ui-web-board: no board built: no Storybook was built: no element needs comparing (x)\n', '', '']), JSON.stringify([marked.statuses, marked.stdout, marked.stderr, marked.calls]));
   check('UI-BRD-57 and writes no board', !fs.existsSync(path.join(real, 'ui-board')));
   put(real, 'storybook-static/index.json', '{"v":5,"entries":{}}');
-  eq('UI-BRD-57 the marker wins over a build that is also there: the board is not built', JSON.stringify([[0, 0, 0, 0, 0], '']), JSON.stringify([playReal().statuses, playReal().calls]));
+  eq('UI-BRD-57 the marker wins over a build that is also there: the board is not built', JSON.stringify([[0, 0, 0, 0, 0, 0], '']), JSON.stringify([playReal().statuses, playReal().calls]));
   fs.rmSync(path.join(real, 'ui-web-screenshots'), { recursive: true });
   const built = playReal();
-  eq('UI-BRD-57 UI-BRD-50 with no marker and a build the board is built on it, with the build time and the story cache', JSON.stringify([[0, 0, 0, 0, 0], `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json\n`]), JSON.stringify([built.statuses, built.calls]));
+  eq('UI-BRD-57 UI-BRD-50 with no marker and a build the board is built on it, with the build time and the story cache', JSON.stringify([[0, 0, 0, 0, 0, 0], `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json\n`]), JSON.stringify([built.statuses, built.calls]));
   fs.rmSync(path.join(real, 'storybook-static'), { recursive: true });
   const none = playReal();
   eq('UI-BRD-57 with no marker and no build the reuse step is exit 2 naming the missing build, as before', JSON.stringify([2, true]), JSON.stringify([none.statuses[1], /the Storybook build of ui-web-screenshots is missing/.test(none.stderr)]));
   // UI-BRD-56 (the lookup of the board takes only the three story values, with or without the cache) is tests/ui-board-incremental.test.sh
   check('UI-BRD-50 the board of the default branch begins with the version preflight, before anything else', job.script[0].endsWith('ui-web-screenshots-job.sh preflight'));
-  check('UI-BRD-51 only the rule of the default branch gives the build a cache: the two merge request rules set no variable and no needs', [0, 1].every((i) => job.rules[i].variables === undefined && job.rules[i].needs === undefined));
+  check('UI-BRD-51 UI-BRD-95 only the rule of the default branch gives the build a cache: the two merge request rules set no variable but UI_WEB_BOARD_CHANGES, which asks for the changes page, and no needs', [0, 1].every((i) => JSON.stringify(job.rules[i].variables) === JSON.stringify({ UI_WEB_BOARD_CHANGES: '1' }) && job.rules[i].needs === undefined));
+  check('UI-BRD-95 the default-branch rule and the release job pass no UI_WEB_BOARD_CHANGES: the variable is empty in the defaults and no other rule sets it', defaults.variables.UI_WEB_BOARD_CHANGES === '' && job.rules[2].variables.UI_WEB_BOARD_CHANGES === undefined && /--changes/.test(strip(read('stack', 'ui-web', 'ci', 'ui-web-board.yml')).split('ui-web-board-release:')[1]) === false);
   eq('UI-BRD-51 the cache entry is pull on a merge request, so no pipeline of another ref writes it', 'pull', defaults.variables.UI_WEB_CACHE_POLICY);
 
   // the mode of the job script that checks the published build: a missing one is exit 2 naming it, never a build of its own
@@ -418,7 +425,7 @@ function runJob(root, env) {
   const page = fs.readFileSync(path.join(root, 'ui-board', 'entities', ...`${fx.ENT.button.dir}.html`.split('/')), 'utf8');
   const homePage = fs.readFileSync(path.join(root, 'ui-board', 'entities', ...`${fx.ENT.home.dir}.html`.split('/')), 'utf8');
   check('UI-BRD-18 UI-BRD-15 a screen in a layout is a frame onto its composed story, found in the build the job made, and the layout and screen samples have plain stories', (homePage.match(/storybook\/iframe\.html\?id=story-\d+&amp;viewMode=story/g) || []).length === 2 && !homePage.includes('no layout'));
-  check('UI-BRD-18 a state of the board is a frame onto a story of that build', /<iframe src="[^"]*storybook\/iframe\.html\?id=story-\d+&amp;viewMode=story"/.test(page));
+  check('UI-BRD-18 a state of the board is a frame onto a story of that build', /<iframe data-src="[^"]*storybook\/iframe\.html\?id=story-\d+&amp;viewMode=story"/.test(page));
 
   const none = jobRoot({ lock: false });
   const noLock = runJob(none);

@@ -24,9 +24,9 @@ When that `viewport` width is not among the listed ones, the switch of a screen 
 
 ### UI-BRD-80 — The chosen width is the width of the frame of the selected state, unscaled and in place, in the iframe the board already uses
 - **kind:** req
-- **depends:** UI-BRD-5, UI-BRD-7, UI-BRD-13, UI-BRD-33, UI-BRD-35, UI-BRD-78, UI-BRD-79
+- **depends:** UI-BRD-5, UI-BRD-7, UI-BRD-13, UI-BRD-33, UI-BRD-35, UI-BRD-78, UI-BRD-79, UI-BRD-100
 
-A listed width sets the width of the frame of the selected state to that number of pixels, with no scaling, and "page width" gives the frame back the width it has when the page opens. The switch changes the width in place and keeps the selected state, a screen composed in its layout (UI-BRD-13) included. The chosen width applies to the frames of every state panel of the page, the hidden ones included, so a state selected later already has it.
+A listed width sets the width of the frame of the selected state to that number of pixels, with no scaling, and "page width" gives the frame back the width it has when the page opens. The switch changes the width in place and keeps the selected state, a screen composed in its layout (UI-BRD-13) included. The chosen width applies to the frames of every state panel of the page, the hidden ones included, so a state selected later already has it. A frame that has loaded keeps its page and is resized in place (UI-BRD-100).
 The frame stays the iframe of UI-BRD-5, so the viewport of the page inside it is the frame width: a media query of the page and a container query on its elements answer to the chosen width, and the height of the frame follows the page at that width (UI-BRD-35).
 
 ### UI-BRD-81 — The selected width lives in a script of the page, never in the HTML, so two builds of the same tree stay byte-identical
@@ -46,9 +46,9 @@ With the key in one file only, the pages of the other platform are unchanged in 
 
 ### UI-BRD-83 — The width switch is a view of the board only: the baselines and the screenshot comparison do not read `boardWidths`
 - **kind:** req
-- **depends:** UI-BRD-77, UI-WEB-3, UI-RN-3
+- **depends:** UI-BRD-77, UI-WEB-3, UI-RN-3, UI-WEB-281
 
-The screenshot jobs and their baselines (UI-WEB-3, UI-RN-3 `viewport`) take the size of the shot from `viewport` and from nothing the board reads. Setting, changing or removing `boardWidths` changes no baseline, no screenshot comparison and no accessibility result.
+The screenshot jobs and their baselines (UI-WEB-3, UI-RN-3 `viewport`) take the size of the shot from `viewport` and from nothing the board reads. The widths at which a web screen or layout is compared come from the separate key `screenWidths` (UI-WEB-281), never from `boardWidths`. Setting, changing or removing `boardWidths` changes no baseline, no screenshot comparison and no accessibility result.
 
 ### UI-BRD-84 — A story that pins its own width does not respond to the width switch
 - **kind:** req

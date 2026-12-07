@@ -430,6 +430,10 @@ module.exports = {
       });
       if (!notApplicableDiffResult.ok) return refusalFromLeg(notApplicableDiffResult);
 
+      // ---- leg: a baseline change needs the Architect's "look accepted" record (stack/ui only; MCP-LOOK-4) ----
+      const lookAcceptedResult = await mergeGate.evaluateBaselineLookAcceptedLeg({ client, projectId, mr, mrIid: a.mrIid });
+      if (!lookAcceptedResult.ok) return refusalFromLeg(lookAcceptedResult);
+
       // ---- leg: zero unresolved threads, COUNTED -----
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own

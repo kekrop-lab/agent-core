@@ -119,9 +119,9 @@ A changed path that is absent from the tree (UI-AFF-3), lies under a UI root, is
 
 ### UI-AFF-27 — A changed path in the `design/` subfolder of a screen or a layout seeds no component and is never a full run, and such a subfolder under a `globalBase` entry is a config error
 - **kind:** req
-- **depends:** UI-AFF-8, UI-AFF-9, UI-AFF-10, UI-AFF-12, UI-AFF-25, UI-ENT-1, UI-STR-8, UI-WA-2
+- **depends:** UI-AFF-8, UI-AFF-9, UI-AFF-10, UI-AFF-12, UI-AFF-25, UI-ENT-1, UI-STR-8, UI-WA-2, UI-WEB-286
 
-A changed path inside the `design/` subfolder (UI-STR-8) of a screen or a layout entity (UI-ENT-1), its stylesheet, passport, samples and baselines, is classified in step 3 (UI-AFF-25). It seeds no component and is never a full run, because the accessibility jobs already check every listed screen (UI-WA-2).
+A changed path inside the `design/` subfolder (UI-STR-8) of a screen or a layout entity (UI-ENT-1), its stylesheet, passport, samples and baselines, is classified in step 3 (UI-AFF-25). It seeds no component and is never a full run, because the accessibility jobs already check every listed screen (UI-WA-2). The web screenshot job selects that screen or layout itself for its own comparison (UI-WEB-286); this classification stays that of components.
 A `design/` subfolder of a screen or a layout that lies under, or equals, a `globalBase` entry (UI-AFF-12) is a config error: exit 2 with one message naming both, so the design files of a screen can never be read as global base. The order of the steps of UI-AFF-10 does not change.
 
 ### UI-AFF-11 — A changed component selects itself and every component that composes it, transitively

@@ -18,7 +18,9 @@
 # comparison that fails must not stop the board. GitLab keeps ONE expiry for the artifacts of a job, so the Storybook build expires with
 # the output directory, after the 14 days below; there is no way to give one entry of a job a shorter life.
 # Both publish the output directory (ui-web-screenshots/) as an artifact whether the job passes or fails: it holds the
-# proposed baselines (<ID>/<state>.png), the story images and the difference images. A red MISSING-BASELINE
+# proposed baselines (<ID>/<state>.png, and <path>/<state>@<width>.png for the state of a screen or a layout, UI-WEB-285), the story images
+# and the difference images. The screens and layouts of the run (UI-WEB-286) start the job as the elements do: the entity folders of both
+# are under the paths of UI_WEB_ENTITIES_INPUT and UI_WEB_SOURCE_INPUT below (UI-WEB-288). A red MISSING-BASELINE
 # or STALE-BASELINE is cleared by the Designer copying each proposed baseline `<ID>/<state>.png` to `design/baselines/<state>.png`
 # in the entity folder of the element <ID> (UI-SCB-1, UI-SCB-2); nothing pushes them. No preview of a merge request is hosted: the artifact is the only thing published.
 #

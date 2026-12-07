@@ -41,3 +41,10 @@ The module returns the problems next to the entries, each `{code, path, reason}`
 
 Before it reads any entity, the module looks under the root for the directories of UI-STR-17: `design/palette`, `design/samples`, `design/style/screens`, `src/features/<feature>/pages`, `src/features/<feature>/components` and a folder directly under `src/ui` other than `base` and `blocks`. It looks at the directory only, whatever it holds.
 When it finds one it raises an error and returns nothing, neither entities nor an empty list. The message names every directory found, relative to the root, and the section "Migrating from the old layout" of `stack/ui/README.md`. A tool that calls the module ends with that message and the exit code its own contract gives for a usage error (UI-LNK-2, UI-AFF-7), never with a result.
+
+### UI-ENT-7 — The module's walk skips every directory that holds the board's marker `.ui-board`, with everything below it
+- **kind:** req
+- **depends:** UI-ENT-1, UI-BRD-2
+
+Besides `node_modules` (UI-ENT-1), the walk of the module does not enter a directory that directly holds the file `.ui-board`, the marker a build of `ui-board.cjs` writes in its output directory (UI-BRD-2). Nothing below such a directory is read, so the passports the board copied below `files/` are never entities, for a board built into a directory inside the root.
+The skip is made by the module alone, so every tool that finds entities through it (UI-ENT-1), among them `ui-affected.cjs`, `ui-linkage.cjs` and `ui-board.cjs`, inherits it the same way; none of them has a skip of its own. It is the marker, not a name or a place, that decides: a directory without the marker is walked, whatever it is called.

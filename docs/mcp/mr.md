@@ -58,9 +58,9 @@ Each named job's own status in the covered pipelines is checked before merging (
 
 ### MCP-MR-12 — `mr_merge_checks` is a read-only dry run of the same gate that reports pass, fail or not-applicable for every leg
 - **kind:** req
-- **depends:** MCP-MR-15, MCP-MR-22, MCP-MR-29, MCP-MR-38
+- **depends:** MCP-LOOK-4, MCP-MR-15, MCP-MR-22, MCP-MR-29, MCP-MR-38
 
-A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, the covered pipelines (MCP-MR-38), declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
+A read tool sharing the decision logic of `mr_merge` through `tools/lib/merge-gate.cjs`. It evaluates MR state, the covered pipelines (MCP-MR-38), declared barrier jobs, approval and `qa::passed`, the `review::not-applicable` diff check, the doc-first legs (MCP-MR-15), the chore verdict leg (MCP-MR-22), the bug verdict leg (MCP-MR-29), with `stack/ui` selected the baseline look-accepted leg (MCP-LOOK-4), unresolved threads (counted) and closing keywords, each reported separately instead of refusing on the first failure. It never merges, un-drafts, labels, plays a job or posts a thread; an unplayed barrier job is reported as such.
 
 ### MCP-MR-13 — `mr_merge_checks` never waits for a pipeline
 - **kind:** req

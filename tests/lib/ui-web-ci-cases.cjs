@@ -234,7 +234,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   eq('UI-WEB-33 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-WEB-33 select printed the element and compare reported it', `DS-CARD\n${EMBED_OK}\nMISSING-BASELINE DS-CARD default`, r.stdout.trim());
   eq('UI-WEB-33 the job ran the lockfile install and nothing else, then built Storybook with the variable\'s command', `${NPM_CI}\nbuilt`, r.calls);
-  eq('UI-WEB-33 the artifact directory holds the element list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt stories/src/card/card.tsx/DS-CARD/default.png', (() => {
+  eq('UI-WEB-33 the artifact directory holds the output of select, the element list, the (empty) screen list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt screens.txt select.txt stories/src/card/card.tsx/DS-CARD/default.png', (() => {
     const out = [];
     const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else out.push(p); } };
     walk(path.join(root, 'ui-web-screenshots'), '');
@@ -248,6 +248,29 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   eq('UI-WEB-33 with the baseline committed the run is clean (exit)', 0, again.status);
   eq('UI-WEB-33 with the baseline committed the run is clean (output)', `DS-CARD\n${EMBED_OK}\nui-web-screenshots: OK (2 images)`, again.stdout.trim());
   check('UI-WEB-28 the renderer is started once for the run, at the configured viewport', fs.readFileSync(path.join(root, 'fake.log'), 'utf8').includes('viewport 640x480'));
+}
+{
+  // UI-WEB-286 UI-WEB-288: a merge request that changes only the file of a screen starts the comparison of that screen: select names it, the job
+  // splits the output into the element list and the screen list, builds Storybook and compare reports the screen at the width of the viewport
+  const { root } = jobProject();
+  const SCREEN = 'src/features/profile/screens/home';
+  put(root, `${SCREEN}/design/samples/default.html`, '<p></p>');
+  put(root, `${SCREEN}/design/home.json`, { level: 'screen', route: '/home', layout: 'main', builtFrom: ['DS-BTN'], states: [{ name: 'default', sample: `${SCREEN}/design/samples/default.html` }] });
+  put(root, 'storybook-static/home--default.story.json', { ds: null, screen: SCREEN, state: 'default', color: '1,2,3' });
+  const index = JSON.parse(fs.readFileSync(path.join(root, 'storybook-static/index.json'), 'utf8'));
+  index.entries['home--default'] = { type: 'story', id: 'home--default', name: 'home', title: 'home', importPath: `./${SCREEN}/home.stories.tsx` };
+  put(root, 'storybook-static/index.json', index);
+  fs.rmSync(path.join(root, '.sb-template'), { recursive: true, force: true });
+  fs.cpSync(path.join(root, 'storybook-static'), path.join(root, '.sb-template'), { recursive: true });
+  fs.rmSync(path.join(root, 'storybook-static'), { recursive: true, force: true });
+  fx.commitAll(root, 'a screen');
+  const r = job(root, 'mr');
+  eq('UI-WEB-286 UI-WEB-288 a change of a screen alone starts the job: the screen is selected, no element, and compare reports its missing baseline at the width of the viewport', `screen ${SCREEN}\n${EMBED_OK}\nMISSING-BASELINE ${SCREEN} default@640`, r.stdout.trim());
+  eq('UI-WEB-288 the job builds Storybook for a run that selects a screen and no element', `${NPM_CI}\nbuilt`, r.calls);
+  eq('UI-WEB-288 the element list of the artifact holds no screen line, the screen list holds it', `|screen ${SCREEN}\n`, `${fs.readFileSync(path.join(root, 'ui-web-screenshots/elements.txt'), 'utf8')}|${fs.readFileSync(path.join(root, 'ui-web-screenshots/screens.txt'), 'utf8')}`);
+  check('UI-WEB-285 the proposed baseline of the screen is in the artifact directory', fs.existsSync(path.join(root, 'ui-web-screenshots', ...SCREEN.split('/'), 'default@640.png')));
+  const full = job(root, 'full');
+  eq('UI-WEB-287 the release job compares every screen and layout: the screen is in its run beside every element', true, full.stdout.includes(`screen ${SCREEN}\n`) && full.stdout.includes(`MISSING-BASELINE ${SCREEN} default@640`));
 }
 {
   const { root } = jobProject();

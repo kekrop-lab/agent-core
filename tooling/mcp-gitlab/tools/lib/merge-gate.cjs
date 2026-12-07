@@ -59,6 +59,7 @@ const { checkClosingKeywords } = require('./closing-keywords.cjs');
 const policy = require('../../policy.cjs');
 const pipelinePoll = require('./pipeline-poll.cjs');
 const docFirst = require('./doc-first-gate.cjs');
+const lookAccepted = require('./look-accepted.cjs');
 
 const SHA_RE = /^[0-9a-f]{40}$/i;
 
@@ -1159,6 +1160,8 @@ module.exports = {
   evaluateClosingKeywordLeg,
   evaluateShaLeg,
   evaluateBranchCurrencyLeg,
+  // Baseline look-accepted leg (Task #1265): active only where stack/ui is selected, see look-accepted.cjs.
+  evaluateBaselineLookAcceptedLeg: lookAccepted.evaluateBaselineLookAcceptedLeg,
   // Doc-first legs (Task #749): all six legs in one call, see doc-first-gate.cjs's own header.
   evaluateDocFirstLegs: docFirst.evaluateDocFirstLegs,
 };

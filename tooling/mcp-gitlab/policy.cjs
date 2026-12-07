@@ -1921,6 +1921,10 @@ const ARCHITECT_ONLY_TOOLS = [
   // same object as mr_merge immediately above (workflow.md §6) — no
   // non-Architect role's ROLE_TOOL_MATRIX entry names it either.
   'mr_close',
+  // #1265's mr_look_accept: the "look accepted" record is worth something only because the Architect posts it after the
+  // owner agreed; the merge gate trusts a record by the Architect identity alone, so no other role's ROLE_TOOL_MATRIX entry
+  // names the tool.
+  'mr_look_accept',
   // #1081's mr_pipeline_create: starting a merge-request pipeline for a head the
   // gate refused as pipeline-not-run (skipped or never created) is the same
   // Architect authority as pipeline_retry/job_play below; no other role's

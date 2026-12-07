@@ -2487,7 +2487,7 @@ async function main() {
   const report47 = JSON.parse(checksRes47.content[0].text);
   assertTrue('host-unavailable-available-false', report47.host.available === false, JSON.stringify(report47.host));
   assertTrue('host-unavailable-error-non-empty', typeof report47.host.error === 'string' && report47.host.error.length > 0, JSON.stringify(report47.host));
-  assertTrue('host-unavailable-legs-still-full', report47.legs.length === 23, JSON.stringify(report47.legs));
+  assertTrue('host-unavailable-legs-still-full', report47.legs.length === 24, JSON.stringify(report47.legs));
   graphqlShouldFail = false;
 
   // =====================================================================

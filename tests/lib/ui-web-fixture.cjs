@@ -96,7 +96,7 @@ function storybook(root, overrides) {
   const entries = {};
   for (const [id, s] of Object.entries(stories)) {
     entries[id] = { type: 'story', id, name: id, title: id, importPath: s.importPath };
-    put(root, `storybook-static/${id}.story.json`, { ds: s.ds, screen: s.screen || null, state: s.state, color: s.color });
+    put(root, `storybook-static/${id}.story.json`, { ds: s.ds, screen: s.screen || null, state: s.state, color: s.color, geometry: s.geometry, screenColors: s.screenColors });
   }
   // a docs entry is not a story
   entries['btn--docs'] = { type: 'docs', id: 'btn--docs', name: 'Docs', title: 'btn', importPath: './src/btn/btn.stories.tsx' };

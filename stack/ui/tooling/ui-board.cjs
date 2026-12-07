@@ -8,7 +8,7 @@
 // Storybook story file that renders a React Native screen inside its layout.
 //
 // Deliberately NOT here: a renderer. A web state is a frame onto its story in the Storybook the consumer built, found by
-// opening the stories in the headless browser of the web layer (ui-web-renderer.cjs, UI-BRD-24), and, with no story, a frame
+// one call to the Storybook preview in the headless browser of the web layer (ui-web-renderer.cjs, UI-BRD-24), and, with no story, a frame
 // onto the copied HTML sample under the line "mockup, no component yet"; the sample stays a second view of a state with a
 // story. A React Native state is a frame onto its story (the lookup of ui-rn-renderer.cjs). Nothing is drawn into an image
 // and no sample is rewritten, except that the composed page of a web screen replaces the content of the slot element of
@@ -16,18 +16,21 @@
 // build still exits 0; whether it fails a pipeline is the structure check's (ui-structure.cjs).
 //
 // Also here: the marks `new` / `changed` and the page `delta.html` (UI-BRD-38 to UI-BRD-43), computed from git by
-// ui-board-delta.cjs, and the build time every page shows (UI-BRD-45).
+// ui-board-delta.cjs, and the build time every page shows (UI-BRD-45). With --changes the page `changes.html`, which is also the `index.html`
+// (UI-BRD-90 to UI-BRD-98): the selection is ui-board-changes.cjs's, the page is drawn here, and its "before" frames are frames onto the
+// Storybook of --before-storybook, copied below `storybook-before/`, which the board only frames and never opens.
 //
 // Node core only; no network but the one fetch of a shallow clone (UI-BRD-44), and a browser only to find the stories of web states: it
-// starts when --storybook is given and the root has a web state (UI-BRD-34) and opens the stories with up to UI_RENDER_WORKERS
-// pages (default 4, 1 = serial; UI-BRD-60, UI-LAY-8); the board is the same for every count (UI-BRD-61). Every page carries the one page script of the board
+// starts when --storybook is given and the root has a web state (UI-BRD-34) and reads the stories with that one call, or, where it is
+// unavailable or fails, opens them with up to UI_RENDER_WORKERS pages (default 4, 1 = serial; UI-BRD-60, UI-LAY-8); the board is the same for every count (UI-BRD-61). Every page carries the one page script of the board
 // (PAGE_SCRIPT), the same text on every page: the scroll offset of the tree, the selected state and the selected width live there and
 // never in the HTML. A page of a platform with the key boardWidths (UI-BRD-77) carries a second, small script for its width switch (WIDTH_SCRIPT).
 // Run from the project root:
 //   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>] [--build-time YYYY-MM-DDTHH:MM:SSZ] [--story-cache <file>]
+//                             [--changes <ref> [--before-storybook <dir> [--before-commit <sha>] | --before-missing <reason>]]
 //   node ui-board.cjs stories [--root <dir>]
 // --story-cache (UI-BRD-51 to UI-BRD-54): the file that keeps the entity state of every story with the commit it was looked up at. A build
-// that finds it usable opens only the stories whose story file changed since that commit (and the new ones) in the browser and writes the
+// that finds it usable starts no browser when no story needs a lookup (UI-BRD-52); otherwise the one call reads every story, and only if it fails does it open just the stories whose story file changed since that commit (and the new ones); it writes the
 // same output as a build that opens them all; any doubt about the file or about what every story depends on is a full lookup.
 // build output: the problem lines `ui-board: <passport path>: [<code>] <reason>` (UI-ENT-4 order), the lines
 // `ui-board: <layout path>: [slot-marker] ...`, then the last line `ui-board: wrote <n> entities`.
@@ -35,7 +38,8 @@
 // Exit: 0 written; 2 usage error (an unknown command or option, a --root that is not a directory, an --out the build
 // refuses, a React Native state with no story in --storybook, a UI_RENDER_WORKERS that is no whole number from 1 to 8 (UI-LAY-11), a browser that cannot start, a story that does not render, a
 // directory of the old layout, a failure of git in a git work tree or while the story-map cache is read, a --build-time of another form,
-// a --story-cache inside --out or --storybook): one message on stderr,
+// a --story-cache inside --out or --storybook, a --changes ref that ui-affected.cjs cannot read, a --before-storybook that is no directory or
+// holds no readable index.json, --before-storybook with --before-missing, --before-commit with --before-missing): one message on stderr,
 // nothing written. There is no exit 1.
 
 'use strict';
@@ -50,6 +54,7 @@ const { BrowserError } = require('./ui-browser.cjs');
 const { readWorkerCount, runPool } = require('./ui-workers.cjs');
 const deltaMod = require('./ui-board-delta.cjs');
 const storyCache = require('./ui-board-story-cache.cjs');
+const changesMod = require('./ui-board-changes.cjs');
 
 const { UsageError, cmp } = entities;
 
@@ -203,24 +208,9 @@ function codesOf(model, e) {
   return [...new Set(model.problems.filter((p) => p.path === e.passport).map((p) => p.code))].sort(cmp);
 }
 
-// True when the root-relative path lies below a directory that holds the marker of an earlier board. The discovery walks
-// the whole tree, so a board written inside the root (the default `ui-board/`) shows the passports it copied as entities
-// with no shape; they are the board's own output, never part of the project.
-function belowBoard(root, rel, memo) {
-  const segs = rel.split('/');
-  for (let i = 1; i < segs.length; i++) {
-    const dir = segs.slice(0, i).join('/');
-    if (!memo.has(dir)) memo.set(dir, entities.isFile(path.join(root, ...segs.slice(0, i), MARKER)));
-    if (memo.get(dir)) return true;
-  }
-  return false;
-}
-
 function buildModel(root) {
-  const composed = composition.compose(root);
-  const memo = new Map();
-  const list = composed.entities.filter((x) => !belowBoard(root, x.entity.path, memo));
-  const problems = composed.problems.filter((p) => !belowBoard(root, p.path, memo));
+  // The discovery skips a board written inside the root (UI-ENT-7), so nothing is filtered here.
+  const { entities: list, problems } = composition.compose(root);
   const entries = list.map((x) => x.entity);
   const compositionOf = new Map(list.map((x) => [x.entity.path, x.composition]));
   const layouts = new Map();
@@ -345,7 +335,7 @@ function storyIds(entriesOfIndex) {
 }
 
 // ---------------------------------------------------------------------------
-// Web: the story of a state, found by opening the stories in the headless browser (UI-BRD-24, UI-BRD-34)
+// Web: the story of a state, found by the one preview call, else by opening the stories in the headless browser (UI-BRD-24, UI-BRD-34)
 // ---------------------------------------------------------------------------
 
 function webRenderer() {
@@ -397,12 +387,29 @@ function mapOfStates(states) {
   return found;
 }
 
-// Opens the given stories of the build with up to `workers` pages of one browser (UI-BRD-60, UI-LAY-8) and returns the Map story id ->
-// entity state: a story is placed by its position in `ids`, so the result does not depend on the order the pages finished in (UI-BRD-61).
-// A browser that cannot start and a story that does not render are UsageErrors naming the story (exit 2), the first in the order of `ids`
+// The entity state of every story of the build that the renderer's one call gives (UI-WEB-292), or the reason the call cannot be used
+// (UI-WEB-293): the renderer has no such call, the call fails, or it gives nothing usable for a story, which is a story it would miss. The
+// call is the renderer's own `allStoryParams`, the one the screenshot jobs make; the check of what it gave is theirs too.
+async function oneCallStates(renderer, ids) {
+  if (typeof renderer.allStoryParams !== 'function') return { reason: 'the renderer has no one-call read of the story parameters' };
+  let all;
+  try {
+    all = await renderer.allStoryParams(ids);
+  } catch (e) {
+    return { reason: String(e && e.message !== undefined ? e.message : e).split('\n')[0] };
+  }
+  const hole = ids.find((id) => !combinationReaders().validParams(all && all[id]));
+  if (hole !== undefined) return { reason: `the call gave no usable parameters for the story ${hole}` };
+  return { states: new Map(ids.map((id) => [id, entityOfParams(all[id])])) };
+}
+
+// The entity states of the stories of the build the board has to look up (UI-BRD-24). With `all` (every story id of the build) the one call
+// of UI-WEB-292 reads every story and opens none, and the result holds every story of `all`, whatever `ids` is. Where the call is unavailable
+// or fails, one line on standard error says why, and the stories `ids` are opened with up to `workers` pages of one browser (UI-BRD-60,
+// UI-LAY-8): a story is placed by its position in `ids`, so the result does not depend on the order the pages finished in (UI-BRD-61). A
+// browser that cannot start and a story that does not render are UsageErrors naming the story (exit 2), the first in the order of `ids`
 // when several fail (UI-BRD-62, UI-LAY-10). Nothing is read from the page but the three parameters, so the same build gives the same states.
-async function lookupWebStories(storybookAbs, ids, workers) {
-  const found = new Map();
+async function lookupWebStories(storybookAbs, ids, workers, all) {
   let renderer;
   try {
     renderer = await webRenderer().create({ viewport: LOOKUP_VIEWPORT, storybookDir: storybookAbs, workers });
@@ -411,6 +418,10 @@ async function lookupWebStories(storybookAbs, ids, workers) {
     throw e;
   }
   try {
+    const one = await oneCallStates(renderer, all);
+    if (one.states !== undefined) return one.states;
+    process.stderr.write(`ui-board: slow story lookup, every story is opened: ${one.reason}\n`);
+    const found = new Map();
     const params = await runPool(ids.length, workers, async (i) => {
       try {
         return await renderer.storyParams(ids[i]);
@@ -420,11 +431,11 @@ async function lookupWebStories(storybookAbs, ids, workers) {
       }
     });
     ids.forEach((id, i) => found.set(id, entityOfParams(params[i])));
+    return found;
   } finally {
     // A failed close must not hide the error that ended the lookup.
     await renderer.close().catch(() => {});
   }
-  return found;
 }
 
 // The map of the stories of the web states (UI-BRD-24). Without a cache every story is opened. With one (UI-BRD-51..53) that can be
@@ -434,7 +445,7 @@ async function lookupWebStories(storybookAbs, ids, workers) {
 async function findWebStories(root, storybookAbs, indexEntries, cacheFile, workers) {
   const stories = indexEntries.filter((e) => e && e.type === 'story' && typeof e.id === 'string');
   const ids = storyIds(indexEntries);
-  if (cacheFile === null) return mapOfStates(await lookupWebStories(storybookAbs, ids, workers));
+  if (cacheFile === null) return mapOfStates(await lookupWebStories(storybookAbs, ids, workers, ids));
   const head = storyCache.headCommit(root);
   const fileOf = new Map(stories.map((e) => [e.id, typeof e.importPath === 'string' ? storyCache.importFile(e.importPath) : null]));
   const prior = storyCache.load(cacheFile, root, head, [...fileOf.values()].filter((p) => p !== null));
@@ -442,11 +453,11 @@ async function findWebStories(root, storybookAbs, indexEntries, cacheFile, worke
   if (prior.reason !== undefined) {
     // One line, on stderr (stdout ends with the line of UI-BRD-3): an operator reads why a build that was meant to be quick looked up every story.
     process.stderr.write(`ui-board: story cache not used, every story is looked up: ${prior.reason}\n`);
-    states = await lookupWebStories(storybookAbs, ids, workers);
+    states = await lookupWebStories(storybookAbs, ids, workers, ids);
   } else {
     // The file of a story is where the build's own index puts it; an entry with no importPath cannot be told unchanged, so it is opened.
     const again = ids.filter((id) => !prior.states.has(id) || fileOf.get(id) === null || prior.again(fileOf.get(id)));
-    const looked = again.length === 0 ? new Map() : await lookupWebStories(storybookAbs, again, workers);
+    const looked = again.length === 0 ? new Map() : await lookupWebStories(storybookAbs, again, workers, ids);
     states = new Map(ids.map((id) => [id, looked.has(id) ? looked.get(id) : prior.states.get(id)]));
   }
   storyCache.save(cacheFile, head, states);
@@ -555,6 +566,7 @@ function renderTree(nodes, fromFile, currentPath, marks) {
 //  - the state switcher: shows the panel of the pressed state and hides the others; a button never navigates, so the page does
 //    not scroll (the scroll position is put back anyway, since a hidden tall panel can move it).
 //  - the width switch: sets the width of the frames of the shown panel; until a width is chosen the panel's own platform counts.
+//  - the frames: a frame holds its address as data and is loaded when the panel of its state is first shown, never again (UI-BRD-99, UI-BRD-100).
 //  - the frames: sized to the height their page reports (ui-board-reporter.js), so that none has a scrollbar of its own. A message
 //    is the one channel that crosses the opaque origin of a frame opened from file://; until the first report a frame has FRAME_HEIGHT.
 const PAGE_SCRIPT = `(function () {
@@ -601,6 +613,10 @@ const PAGE_SCRIPT = `(function () {
   var current = 0;
   var chosen = null;
   function frames(panel) { return all(panel, 'iframe'); }
+  // A frame gets its src when its panel is first shown and keeps it for good (UI-BRD-99, UI-BRD-100): hiding a panel hides the element only.
+  function load(frame) {
+    if (!frame.hasAttribute('src') && frame.hasAttribute('data-src')) frame.setAttribute('src', frame.getAttribute('data-src'));
+  }
   function apply() {
     var panel = panels[current];
     if (!panel) return;
@@ -613,6 +629,7 @@ const PAGE_SCRIPT = `(function () {
     });
     frames(panel).forEach(function (frame) {
       if (width !== null) frame.style.width = width + 'px';
+      load(frame);
     });
   }
   function show(index) {
@@ -658,9 +675,48 @@ const WIDTH_SCRIPT = `(function () {
   });
 })();`;
 
+// The script of the width switch of the changes page (UI-BRD-96), added after PAGE_SCRIPT on that page only. The page shows every state of
+// every entity, so each entity has its own switch and the choice of one sets the width of every frame of that entity, the before and the
+// after frame of each state together; "page width" (an empty data value) gives each frame back the width it had when the page opened.
+const CHANGES_SCRIPT = `(function () {
+  // A frame is loaded when its entity section first scrolls into view (UI-BRD-99): every frame of the section, so that the before and the after
+  // frame of one state start together (UI-BRD-101). A loaded frame keeps its src (UI-BRD-100); a browser with no IntersectionObserver loads all.
+  function loadSection(section) {
+    Array.prototype.slice.call(section.querySelectorAll('iframe[data-src]')).forEach(function (f) {
+      if (!f.hasAttribute('src')) f.setAttribute('src', f.getAttribute('data-src'));
+    });
+  }
+  var sections = Array.prototype.slice.call(document.querySelectorAll('[data-changes-entity]'));
+  if (typeof IntersectionObserver === 'undefined') {
+    sections.forEach(loadSection);
+  } else {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        observer.unobserve(entry.target);
+        loadSection(entry.target);
+      });
+    });
+    sections.forEach(function (s) { observer.observe(s); });
+  }
+  Array.prototype.slice.call(document.querySelectorAll('[data-changes-entity]')).forEach(function (section) {
+    var buttons = Array.prototype.slice.call(section.querySelectorAll('[data-board-width]'));
+    var frames = Array.prototype.slice.call(section.querySelectorAll('iframe'));
+    var opening = frames.map(function (f) { return f.style.width; });
+    buttons.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var width = b.getAttribute('data-board-width');
+        buttons.forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+        frames.forEach(function (f, i) { f.style.width = width === '' ? opening[i] : width + 'px'; });
+      });
+    });
+  });
+})();`;
+
 // `ctx` is {marks, buildTime}: the page shell of every page (UI-BRD-5) shows the build time (UI-BRD-45) and the marks in the tree.
 // `withWidthScript` is true for the page of an entity whose platform has `boardWidths` (UI-BRD-81): decided from the key, never from the text.
-function page(file, title, tree, currentPath, mainHtml, ctx, withWidthScript) {
+// `extraScripts` are further scripts of a page, after the ones above (the changes page, UI-BRD-96).
+function page(file, title, tree, currentPath, mainHtml, ctx, withWidthScript, extraScripts) {
   return [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -680,6 +736,7 @@ function page(file, title, tree, currentPath, mainHtml, ctx, withWidthScript) {
     '</main>',
     `<script>\n${PAGE_SCRIPT}\n</script>`,
     ...(withWidthScript ? [`<script>\n${WIDTH_SCRIPT}\n</script>`] : []),
+    ...(extraScripts || []).map((text) => `<script>\n${text}\n</script>`),
     '</body>',
     '</html>',
     '',
@@ -687,13 +744,16 @@ function page(file, title, tree, currentPath, mainHtml, ctx, withWidthScript) {
 }
 
 // `style` is for a frame inside a composed page, which carries none of the board's own stylesheet.
-const frame = (src, title, style) => `<iframe src="${esc(src)}" title="${esc(title)}"${style ? ` style="${style}"` : ''}></iframe>`;
+// A frame of a board page carries its address as `data-src` and gets `src` from the page script when first shown (UI-BRD-99, UI-BRD-102); `eager`
+// is for the inner frame of a composed page, which has no board script and is itself loaded only inside a frame that was shown.
+const frame = (src, title, style, eager) => `<iframe ${eager ? 'src' : 'data-src'}="${esc(src)}" title="${esc(title)}"${style ? ` style="${style}"` : ''}></iframe>`;
 
 // ---------------------------------------------------------------------------
 // build
 // ---------------------------------------------------------------------------
 
-async function build(root, outArg, storybookArg, buildTime, cacheArg) {
+// `changes` is null, or {ref, beforeStorybook, beforeMissing, beforeCommit} of a build with --changes (UI-BRD-90, UI-BRD-97).
+async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
   const outAbs = path.resolve(root, outArg === null ? DEFAULT_OUT : outArg);
   const model = buildModel(root);
   const { entries } = model;
@@ -733,6 +793,10 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
   // marks, which is a root outside a git work tree and nothing else; a failure of git is a UsageError out of compute().
   const change = deltaMod.inGitWorkTree(root) ? deltaMod.compute(root, entries.map((e) => e.path)) : null;
   const ctx = { marks: change === null ? new Map() : change.marks, buildTime };
+  // ---- UI-BRD-90, UI-BRD-97: the selection of the changes page and the before side, read before anything is written or any browser starts,
+  // so a ref that cannot be read and a bad before directory are exit 2 with nothing written.
+  const before = changes === null ? null : changesMod.readBefore(root, changes, outAbs, storybookAbs);
+  const selection = changes === null ? null : changesMod.select(root, changes.ref, model);
 
   const files = listDesignFiles(root, entries, outAbs);
   const reporter = reporterElement();
@@ -912,6 +976,51 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
 
   const section = (title, items) => `<section>\n<h2>${esc(title)}</h2>\n${items.length === 0 ? '<p>none</p>' : `<ul>\n${items.join('\n')}\n</ul>`}\n</section>`;
 
+  // The width switch of UI-BRD-78 for the platform `pagePlatform` of an entity with the listed widths `list` (UI-BRD-79): a screen or a layout opens at
+  // its `viewport` width, offered first when it is not listed; a base element or a block opens at "page width".
+  const boardSwitch = (e, pagePlatform, list) => {
+    const open = widths[pagePlatform];
+    const choices = e.level === 'screen' || e.level === 'layout'
+      ? (list.includes(open) ? list : [open, ...list]).map((w) => ({ width: String(w), label: String(w), on: w === open }))
+      : [{ width: '', label: 'page width', on: true }, ...list.map((w) => ({ width: String(w), label: String(w), on: false }))];
+    return `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${choices.map((c) => `<button type="button" data-board-width="${c.width}" aria-pressed="${c.on}">${esc(c.label)}</button>`).join('\n')}\n</div>`;
+  };
+
+  // The changes page (UI-BRD-90 to UI-BRD-96): the cause line, the link to the delta page, the line of the before commit, and one panel per listed
+  // entity with every state as a before frame and an after frame side by side. The after frame is what the entity page previews for the state, a
+  // screen inside its layout and never cropped (UI-BRD-10, UI-BRD-13); the before frame is a frame onto the story of the same id in the
+  // copied before Storybook, or the one line of UI-BRD-93 where there is none. Both are live pages, and the board draws nothing into either.
+  const beforeNote = (reason) => `<p class="note">Before: not available (${esc(reason)})</p>`;
+  const changesEntity = (e, from) => {
+    const head = `<h2>${link(from, e)} (${esc(e.level)})</h2>`;
+    if (codesOf(model, e).length > 0 || e.states === null) return `<section data-changes-entity style="overflow-x:auto">\n${head}\n<p class="note">no states to show: see the entity page</p>\n</section>`;
+    const kinds = e.states.map((s) => (webStoryOf(e, s) !== null ? 'web' : stateKind(s)));
+    const pagePlatform = kinds.find((k) => k === 'web' || k === 'rn');
+    const listed = pagePlatform === undefined ? null : boardWidths[pagePlatform];
+    const open = listed === null ? null : pagePlatform;
+    const states = e.states.map((s, i) => {
+      // The story the after frame shows, which the before frame looks for by its id; a state with no story has none.
+      const storyId = webStoryOf(e, s);
+      let id = storyId;
+      let after;
+      if (storyId !== null) {
+        after = storyFrame(from, storyId, `${e.path} ${s.name} (after)`, widthStyle(e, 'web', open));
+      } else if (stateKind(s) === 'rn') {
+        const p = e.level === 'screen' ? plan.get(e.path).get(s.name) : null;
+        id = p !== null && p.mode === 'composed-rn' ? p.id : rnStory(e, s.sample);
+        after = sampleView(e, s, from, '', open);
+      } else {
+        after = preview(e, s, from, open);
+      }
+      let beforeCell;
+      if (before.mode === 'missing') beforeCell = beforeNote(before.reason);
+      else if (id === null || !before.ids.has(id)) beforeCell = beforeNote(changesMod.NOT_IN_BEFORE);
+      else beforeCell = `<p>Before</p>\n${frame(`${relUrl(from, 'storybook-before/iframe.html')}?id=${encodeURIComponent(id)}&viewMode=story`, `${e.path} ${s.name} (before)`, widthStyle(e, kinds[i], open))}`;
+      return `<div data-changes-state>\n<h3>${esc(s.name)}</h3>\n<div class="pair"><div>${beforeCell}</div><div><p>After</p>\n${after}</div></div>\n</div>`;
+    });
+    return `<section data-changes-entity style="overflow-x:auto">\n${head}${listed === null ? '' : boardSwitch(e, pagePlatform, listed)}\n${states.join('\n')}\n</section>`;
+  };
+
   for (const e of entries) {
     const file = `entities/${e.path}.html`;
     const own = codesOf(model, e);
@@ -941,15 +1050,8 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
       const listed = pagePlatform === undefined ? null : boardWidths[pagePlatform];
       withWidthScript = listed !== null;
       const sized = e.level === 'screen' || e.level === 'layout';
-      const boardSwitch = (list) => {
-        const open = widths[pagePlatform];
-        const choices = sized
-          ? (list.includes(open) ? list : [open, ...list]).map((w) => ({ width: String(w), label: String(w), on: w === open }))
-          : [{ width: '', label: 'page width', on: true }, ...list.map((w) => ({ width: String(w), label: String(w), on: false }))];
-        return `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${choices.map((c) => `<button type="button" data-board-width="${c.width}" aria-pressed="${c.on}">${esc(c.label)}</button>`).join('\n')}\n</div>`;
-      };
       const widthSwitch = listed !== null
-        ? boardSwitch(listed)
+        ? boardSwitch(e, pagePlatform, listed)
         : sized
         ? `\n<div class="switcher" role="group" aria-label="Width">\n<span class="label">Width</span>\n${VIEWPORTS.map((v) => `<button type="button" data-width-button data-platform="${v.platform}" data-width="${widths[v.platform]}" aria-pressed="${kinds[0] === v.platform}">${esc(v.label)} ${widths[v.platform]}</button>`).join('\n')}\n</div>`
         : '';
@@ -973,7 +1075,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
         const info = slotOf(p.layout);
         const sampleDir = path.posix.dirname(info.sample);
         const base = `${encSeg(path.posix.relative(path.posix.dirname(composedFile), `files/${sampleDir}`))}/`;
-        const inner = frame(encSeg(path.posix.relative(sampleDir, s.sample)), `${e.path} ${s.name}`, `width:100%;height:${FRAME_HEIGHT}px;border:0`);
+        const inner = frame(encSeg(path.posix.relative(sampleDir, s.sample)), `${e.path} ${s.name}`, `width:100%;height:${FRAME_HEIGHT}px;border:0`, true);
         const baseTag = `<base href="${esc(base)}">`;
         const edits = [
           { pos: info.content.start, del: info.content.end - info.content.start, ins: inner },
@@ -990,7 +1092,19 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
   // The first link of the content of the index is the link to the delta page (UI-BRD-42); with no marks the line of UI-BRD-43 stands there.
   const deltaLine = change === null ? `<p>${esc(NO_MARKS_LINE)}</p>\n`
     : `<p><a href="${esc(relUrl('index.html', 'delta.html'))}">${esc(change.tag === null ? NO_TAG_LINK : `Changes since ${change.tag}`)}</a></p>\n`;
-  pages.set('index.html', page('index.html', 'UI board', tree, null, `<h1>UI board</h1>\n${deltaLine}<p>${entries.length} entities</p>\n<ul>\n${counts.join('\n')}\n</ul>`, ctx));
+  if (changes === null) {
+    pages.set('index.html', page('index.html', 'UI board', tree, null, `<h1>UI board</h1>\n${deltaLine}<p>${entries.length} entities</p>\n<ul>\n${counts.join('\n')}\n</ul>`, ctx));
+  } else {
+    // UI-BRD-90: `changes.html` and `index.html` are one page, so the link of the merge request opens on it. Both lie in the output root, so the
+    // links of the page are the same from either name. The link to the delta page follows the cause line (UI-BRD-42) and exists with the delta page only.
+    const cause = changesMod.causeLines(selection).map((l) => `<p>${esc(l)}</p>`);
+    const deltaLink = change === null ? [] : [deltaLine.trimEnd()];
+    const commit = before.mode === 'storybook' && selection.listed.length > 0 ? [`<p>${esc(changesMod.commitLine(before))}</p>`] : [];
+    const main = ['<h1>Changes in this merge request</h1>', ...cause, ...deltaLink, ...commit, ...selection.listed.map((e) => changesEntity(e, 'changes.html'))].join('\n');
+    const html = page('changes.html', 'Changes in this merge request - UI board', tree, null, main, ctx, false, [CHANGES_SCRIPT]);
+    pages.set('changes.html', html);
+    pages.set('index.html', html);
+  }
   if (change !== null) {
     const compared = change.tag === null ? NO_TAG_LINE : `Compared with ${change.tag}`;
     const kinds = ['new', 'changed'].map((kind) => ({ kind, paths: entries.filter((e) => ctx.marks.get(e.path) === kind).map((e) => e.path).sort(cmp) }));
@@ -1024,6 +1138,8 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg) {
     fs.writeFileSync(dest, reported.has(rel) ? Buffer.concat([bytes, Buffer.from(reporter)]) : bytes);
   }
   if (storybookAbs !== null) copyTree(storybookAbs, path.join(outAbs, 'storybook'));
+  // UI-BRD-92: the before build is copied as the board's own Storybook is, below its own name.
+  if (before !== null && before.mode === 'storybook') copyTree(before.dir, path.join(outAbs, 'storybook-before'));
 
   const out = model.problems.map((p) => `ui-board: ${p.path}: [${p.code}] ${p.reason}`);
   out.push(...[...slotLines].sort((a, b) => cmp(a[0], b[0])).map((x) => x[1]));
@@ -1091,9 +1207,14 @@ async function main() {
     let command = null;
     let buildTime = null;
     let storyCache = null;
+    let changesRef = null;
+    let beforeStorybook = null;
+    let beforeMissing = null;
+    let beforeCommit = null;
     const argv = process.argv.slice(2);
+    const needs = { '--build-time': 'a time', '--story-cache': 'a file', '--changes': 'a ref', '--before-missing': 'a reason', '--before-commit': 'a commit sha' };
     const value = (i, flag) => {
-      if (i + 1 >= argv.length) throw new UsageError(`option ${flag} needs ${flag === '--build-time' ? 'a time' : flag === '--story-cache' ? 'a file' : 'a directory'}`);
+      if (i + 1 >= argv.length) throw new UsageError(`option ${flag} needs ${needs[flag] || 'a directory'}`);
       return argv[i + 1];
     };
     for (let i = 0; i < argv.length; i++) {
@@ -1103,16 +1224,32 @@ async function main() {
       else if (a === '--storybook') { storybook = value(i, a); i++; }
       else if (a === '--build-time') { buildTime = value(i, a); i++; }
       else if (a === '--story-cache') { storyCache = value(i, a); i++; }
-      else if (a.startsWith('-')) throw new UsageError(`unknown option ${a} (known: --root <dir>, --out <dir>, --storybook <dir>, --build-time <time>, --story-cache <file>)`);
+      else if (a === '--changes') { changesRef = value(i, a); i++; }
+      else if (a === '--before-storybook') { beforeStorybook = value(i, a); i++; }
+      else if (a === '--before-missing') { beforeMissing = value(i, a); i++; }
+      else if (a === '--before-commit') { beforeCommit = value(i, a); i++; }
+      else if (a.startsWith('-')) throw new UsageError(`unknown option ${a} (known: --root <dir>, --out <dir>, --storybook <dir>, --build-time <time>, --story-cache <file>, --changes <ref>, --before-storybook <dir>, --before-missing <reason>, --before-commit <sha>)`);
       else if (command === null) command = a;
       else throw new UsageError(`unexpected argument ${a}`);
     }
     if (command !== 'build' && command !== 'stories') throw new UsageError(command === null ? 'missing command (known: build, stories)' : `unknown command ${command} (known: build, stories)`);
-    if (command === 'stories' && (out !== null || storybook !== null || buildTime !== null || storyCache !== null)) throw new UsageError('the command stories takes only --root');
+    if (command === 'stories' && [out, storybook, buildTime, storyCache, changesRef, beforeStorybook, beforeMissing, beforeCommit].some((v) => v !== null)) throw new UsageError('the command stories takes only --root');
     if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
     if (command === 'build') {
+      // UI-BRD-97: the commit of a before build that is missing names nothing, so it is refused with or without --changes; the other before
+      // rules apply to a build with --changes, and without it none of the before options has an effect.
+      if (beforeCommit !== null && beforeMissing !== null) throw new UsageError('--before-commit names the commit of a --before-storybook build and cannot be given with --before-missing');
+      let changes = null;
+      if (changesRef !== null) {
+        if (changesRef === '' || changesRef.startsWith('-')) throw new UsageError(`invalid --changes ${JSON.stringify(changesRef)}`);
+        if (beforeStorybook !== null && beforeMissing !== null) throw new UsageError('--before-storybook and --before-missing cannot be given together');
+        // The reason is one line: the first line of a marker file that may carry more.
+        const reason = beforeMissing === null ? null : beforeMissing.split(/\r?\n/)[0].trim();
+        if (reason === '') throw new UsageError('--before-missing needs a reason, not an empty one');
+        changes = { ref: changesRef, beforeStorybook, beforeMissing: reason, beforeCommit };
+      }
       // The clock is read once, here, and only when no time was given (UI-BRD-45).
-      await build(root, out, storybook, buildTime === null ? clockTime() : parseBuildTime(buildTime), storyCache);
+      await build(root, out, storybook, buildTime === null ? clockTime() : parseBuildTime(buildTime), storyCache, changes);
     }
     else stories(root);
     process.exitCode = 0;

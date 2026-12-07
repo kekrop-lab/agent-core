@@ -188,8 +188,11 @@ esac
 
 mkdir -p "$OUT"
 # shellcheck disable=SC2086  # select_args is two words on purpose
-node "$SHOTS" select $select_args > "$OUT/elements.txt"
-cat "$OUT/elements.txt"
+node "$SHOTS" select $select_args > "$OUT/select.txt"
+cat "$OUT/select.txt"
+# select also prints the `screen <path>` / `layout <path>` lines of the screenshot comparison (UI-WEB-286); this job reads the element IDs only
+# (UI-WA-4), so those lines never reach `scan --elements`, and a run that selects screens and no element still ends at once.
+grep -v '^\(screen\|layout\) ' "$OUT/select.txt" > "$OUT/elements.txt" || true
 
 # The number of listed screens, read with the config reader of the layer; a bad config is exit 2.
 SCREENS="$(node -e '
@@ -203,7 +206,7 @@ try {
 }
 ')"
 ELEMENTS=yes
-if grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
+if [ ! -s "$OUT/elements.txt" ] || grep -q '^ui-web-screenshots: skipped' "$OUT/elements.txt"; then
   ELEMENTS=no
 fi
 # UI-WA-39: UI_WEB_ROUTES is the whole command that prints the routes of the application; set and not empty turns route coverage
