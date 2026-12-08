@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable
@@ -430,6 +430,10 @@ module.exports = {
         client, projectId, mr, usedNotApplicable, mrIid: a.mrIid,
       });
       if (!notApplicableDiffResult.ok) return refusalFromLeg(notApplicableDiffResult);
+
+      // ---- leg: a baseline change needs the Architect's "look accepted" record (stack/ui only; MCP-LOOK-4) ----
+      const lookAcceptedResult = await mergeGate.evaluateBaselineLookAcceptedLeg({ client, projectId, mr, mrIid: a.mrIid });
+      if (!lookAcceptedResult.ok) return refusalFromLeg(lookAcceptedResult);
 
       // ---- leg: zero unresolved threads, COUNTED -----
       // New field read here? scripts/contract-check.cjs's violationsForRest* /

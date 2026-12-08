@@ -150,13 +150,14 @@ function board(root, stories, cache, opts, ...extra) {
   const file = path.join(dir, 'stub.json');
   const settleLog = path.join(dir, 'settled.txt');
   const previewLog = path.join(dir, 'previews.txt');
+  const waitLog = path.join(dir, 'waits.txt');
   // `opts.oneCall` is the preview the stand-in browser offers (its header): absent, a preview with no one-call read, which is a test of the fallback lookup.
-  fs.writeFileSync(file, JSON.stringify({ stories: tableOf(stories), log, settleLog, previewLog, oneCall: o.oneCall, launchFail: o.launchFail === true }));
+  fs.writeFileSync(file, JSON.stringify({ stories: tableOf(stories), log, settleLog, previewLog, waitLog, oneCall: o.oneCall, launchFail: o.launchFail === true }));
   // `opts.layers` runs the board of a copy of the layers (a directory that holds stack/ui and stack/ui-web) instead of this repository's.
   const script = o.layers ? path.join(o.layers, 'stack', 'ui', 'tooling', 'ui-board.cjs') : SCRIPT;
   const args = ['--require', STUB, script, '--root', root, 'build', '--build-time', TIME, '--storybook', 'storybook-static', ...(cache === null ? [] : ['--story-cache', cache]), ...extra];
   const r = cp.spawnSync(process.execPath, args, { encoding: 'utf8', cwd: root, env: Object.assign({}, process.env, { GIT_CONFIG_GLOBAL: GIT_ENV.GIT_CONFIG_GLOBAL, UI_BOARD_STUB: file }, o.layers ? { UI_BOARD_STUB_LAYERS: o.layers } : {}) });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr, previews: fs.existsSync(previewLog) ? fs.readFileSync(previewLog, 'utf8').split('\n').filter((l) => l !== '').length : 0, opened: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l !== '') : [], settled: fs.existsSync(settleLog) ? fs.readFileSync(settleLog, 'utf8').split('\n').filter((l) => l !== '').length : 0, out: path.join(root, 'ui-board') };
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, waits: fs.existsSync(waitLog) ? fs.readFileSync(waitLog, 'utf8').split('\n').filter((l) => l !== '') : [], previews: fs.existsSync(previewLog) ? fs.readFileSync(previewLog, 'utf8').split('\n').filter((l) => l !== '').length : 0, opened: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l !== '') : [], settled: fs.existsSync(settleLog) ? fs.readFileSync(settleLog, 'utf8').split('\n').filter((l) => l !== '').length : 0, out: path.join(root, 'ui-board') };
 }
 const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 function snap(dir) {
@@ -729,6 +730,7 @@ function fallsBack(label, root, stories, reason) {
   eq('UI-BRD-24 UI-BRD-48 the one call opens no story page: no navigation to a story', JSON.stringify([]), JSON.stringify(call.opened));
   eq('UI-BRD-52 UI-BRD-56 the one call is made once, for all stories, although the cache could serve all but two', 1, call.previews);
   eq('UI-BRD-48 the one call settles no page', 0, call.settled);
+  eq('UI-WEB-297 a preview that has the object waits 5000 ms for it and keeps the bound of one story, 60000 ms, for the wait that remains', JSON.stringify(['5000', '60000']), JSON.stringify(call.waits));
 
   // The same build where the preview has no such call: the cached fallback opens the two stories of the changed file, and the board is the same.
   const viaOpen = clone(true);
@@ -752,9 +754,13 @@ function fallsBack(label, root, stories, reason) {
     ['the call fails', 'fail', 'the call to the preview of Storybook failed: extract: the store is not initialised'],
     ['the call gives nothing for a story', 'hole', 'the call to the preview of Storybook failed: extract gave no parameters for the story a-dup--disabled'],
     ['the preview has no call', 'none', 'the preview of Storybook has no extract call'],
+    ['the preview has no object', 'absent', 'the preview of Storybook has no object window.__STORYBOOK_PREVIEW__ within 5000 ms after the load of its page'],
   ]) {
     const dir = clone(true);
     const r = board(dir, stories, CACHE, { oneCall: mode });
+    // UI-WEB-297: the wait for the object is bounded by 5 s; the stand-in browser logs the timeout each wait on the page of the call asks for, so a
+    // renderer that waits the 60 s of a story for an absent object fails here without the test waiting.
+    if (mode === 'absent') eq('UI-WEB-297 UI-BRD-24 a preview with no object is waited for 5000 ms after the load of its page, and no longer', JSON.stringify(['5000']), JSON.stringify(r.waits));
     eq(`UI-BRD-24 UI-WEB-293 ${label}: one line names the reason, and the cached fallback opens only the stories of the changed file`, JSON.stringify([0, `${SLOW}${reason}\n`, AFTER]), JSON.stringify([r.status, r.stderr, r.opened]));
     eq(`UI-BRD-24 UI-BRD-48 ${label}: the board is the one the one call gives`, snap(call.out), snap(r.out));
     const whole = board(clone(false), stories, null, { oneCall: mode });

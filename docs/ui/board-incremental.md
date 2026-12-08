@@ -15,10 +15,10 @@ The file holds no pixel, no time, no path of the host and nothing else, and its 
 
 ### UI-BRD-52 — An incremental fallback lookup looks up again the stories whose own import closure holds a changed file, the stories whose own file changed and the stories the cache lacks, and reuses the cached entity state of every other story
 - **kind:** req
-- **depends:** UI-BRD-24, UI-BRD-53, UI-BRD-59, UI-BRD-63, UI-BRD-64, UI-BRD-69
+- **depends:** UI-BRD-24, UI-BRD-53, UI-BRD-59, UI-BRD-63, UI-BRD-64, UI-BRD-69, UI-WEB-297
 
 Given a usable cache (UI-BRD-53), a build where no story needs a lookup starts no browser and makes no call. When at least one story needs it, the board makes the one call of UI-BRD-24 for all stories and uses no cache for it; only if that call is unavailable or fails does the cached fallback of UI-BRD-24 apply: a story entry of the build's `index.json` is opened in the browser by that fallback when a file of its import closure (UI-BRD-64) differs between the cached commit and the working tree or is untracked (UI-BRD-63), when its own story file is such a file, or when the cache does not hold its story id. Every other entry takes the cached entity state, with no browser use for it.
-A story is judged by its own closure alone, so a changed module that a component imports and the story does not reach re-looks up no story of it. A closure that holds a git-ignored file: UI-BRD-69.
+A story is judged by its own closure alone, so a changed module that a component imports and the story does not reach re-looks up no story of it. A closure that holds a git-ignored file: UI-BRD-69. Absent preview object: UI-WEB-297.
 
 ### UI-BRD-65 — A full lookup writes the cache afresh, and a cache that fell back is never partly kept
 - **kind:** req

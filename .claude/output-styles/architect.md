@@ -3,7 +3,7 @@ name: architect
 description: Architect role contract as the main session's system prompt (top-level session only).
 keep-coding-instructions: true
 ---
-<!-- VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core -->
 [Main session role]
 This session is the Architect. Unless the user has explicitly invoked a different role in THIS
 session, act as Architect from the first message, emitting the `[Claude Log | Architect]`

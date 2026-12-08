@@ -33,10 +33,11 @@ A key outside these is ignored by the linkage check, so another reader of the pa
 
 ### UI-PAL-6 — States are named and each names a sample of that state
 - **kind:** req
-- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9, UI-PAL-11
+- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9, UI-PAL-11, UI-WEB-296
 
 `states` is an array of objects `{"name": ..., "sample": ...}`, non-empty once resolved (UI-PAL-11; the own array of a spec with `extends` may be empty, UI-PAL-4). `name` follows the naming rule of UI-PAL-5 (for example `default`, `hover`, `focus`, `disabled`, `error`) and is unique within the element.
 `sample` is the pointer of UI-PAL-9 to a sample that shows the element in exactly that state, so every state of every element is browsable and comparable.
+A state object may also carry the optional key `shotOutset`, which only the web screenshot layer reads (UI-WEB-296); it is no other reader's concern.
 
 ### UI-PAL-7 — Events are named by meaning, not by a platform event
 - **kind:** req

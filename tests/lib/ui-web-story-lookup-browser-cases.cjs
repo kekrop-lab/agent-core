@@ -1,5 +1,5 @@
 // tests/lib/ui-web-story-lookup-browser-cases.cjs — the cases of tests/ui-web-story-lookup-browser.test.sh (Task #1270; facts UI-WEB-292, UI-WEB-293,
-// UI-WEB-294, UI-WEB-123): the REAL renderer of stack/ui-web with a REAL Chromium reads the `ds`, `screen` and `state` of every story in ONE call to the
+// UI-WEB-294, UI-WEB-297, UI-WEB-123): the REAL renderer of stack/ui-web with a REAL Chromium reads the `ds`, `screen` and `state` of every story in ONE call to the
 // preview of Storybook on one page (`allStoryParams`), and the result is the same as opening each story and reading its body (`storyParams`).
 // The pages are synthetic static pages that stand for a built Storybook: one model of story files (a file's default parameters, an imported object,
 // a story's own parameters) is the source of both the `extract` of a fake preview and of the story page, whose decorator is the one of
@@ -157,6 +157,39 @@ async function main() {
       eq(`UI-WEB-293 ${label}: the story is still read by opening it`, '{"ds":null,"screen":"src/app/home","state":"default"}', JSON.stringify(await x.storyParams('home--default')));
     } finally {
       await x.close();
+    }
+  }
+
+  // UI-WEB-297: a preview with no object falls back within 5 s after the load of its page, not after the 60 s of a story; a preview that has the
+  // object but gets its store late (here after 7 s, beyond the 5 s) is not cut short.
+  const noObject = path.join(root, 'no-object');
+  put(noObject, 'iframe.html', page(''));
+  const slow = path.join(root, 'slow');
+  put(slow, 'iframe.html', page(PREVIEW.replace('}, 300);', '}, 7000);')));
+  {
+    const x = await renderer.create({ viewport: { width: 400, height: 300 }, storybookDir: noObject });
+    try {
+      let error = null;
+      const started = Date.now();
+      try { await x.allStoryParams(['home--default']); } catch (e) { error = e; }
+      const took = Date.now() - started;
+      check('UI-WEB-297 UI-WEB-293 a preview with no object is a BrowserError naming the absence of the object', error instanceof BrowserError && error.message.includes('has no object window.__STORYBOOK_PREVIEW__'), error && error.message);
+      // 5 s of the wait plus the load and the launch of the page; the 60 s story bound is far above this
+      check('UI-WEB-297 a preview with no object ends the call within the 5 s bound plus the load, not after 60 s', took >= 4500 && took <= 15000, `${took} ms`);
+      process.stdout.write(`TIMING allStoryParams, preview with no object: ${took} ms\n`);
+    } finally {
+      await x.close();
+    }
+    const y = await renderer.create({ viewport: { width: 400, height: 300 }, storybookDir: slow });
+    try {
+      const started = Date.now();
+      const got = await y.allStoryParams(['home--default']);
+      const took = Date.now() - started;
+      eq('UI-WEB-297 a preview that has the object and a slow store is not cut short: the call gives the parameters', '{"home--default":{"ds":null,"screen":"src/app/home","state":"default"}}', JSON.stringify(got));
+      check('UI-WEB-297 the call waited for the slow store beyond the 5 s bound of the object', took >= 6500, `${took} ms`);
+      process.stdout.write(`TIMING allStoryParams, preview with a store ready after 7 s: ${took} ms\n`);
+    } finally {
+      await y.close();
     }
   }
 

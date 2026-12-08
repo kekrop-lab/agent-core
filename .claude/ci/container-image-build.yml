@@ -1,4 +1,4 @@
-# VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
 # .container-image-build — the shared, hidden image-build job. It is part of core: bootstrap.sh splices it
 # into the managed block of every consumer's .gitlab-ci.yml, because the image-build jobs agent-core ships
 # extend it. A consumer job is `extends: .container-image-build` plus variables and no script of its own; it

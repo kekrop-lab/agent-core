@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
 /*
  * call-journal.cjs — the server's own call journal (Task #498's second
  * piece): one record per `tools/call`, naming which tool ran, which

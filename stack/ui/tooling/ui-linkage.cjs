@@ -129,10 +129,10 @@ function toElement(entry) {
     extends: ext,
     sizes: resolved ? entry.sizes : own.sizes, variants: resolved ? entry.variants : own.variants,
     styles: resolved ? entry.styles : own.styles,
-    states: resolved ? entry.states : own.states.map((s) => ({ name: s.name, sample: s.sample })),
+    states: resolved ? entry.states : own.states.map(entities.stateOf),
     events: resolved ? entry.events : own.events,
     textSlots: resolved ? entry.textSlots : own.textSlots,
-    ownStates: resolved ? entry.ownStates : own.states.map((s) => ({ name: s.name, sample: s.sample })),
+    ownStates: resolved ? entry.ownStates : own.states.map(entities.stateOf),
     derived: resolved ? entry.derived : [],
     builtFrom: own.builtFrom,
     // The base state that combinations of states are composed against (UI-PAL-14): the resolved one, `baseDeclared` being what
@@ -846,7 +846,7 @@ function buildMap(root) {
     // `styles`, `states`, `events` and `textSlots` are the resolved contract, in the order of resolution
     elements[id] = {
       components: [...(implementers.get(id) || [])].sort(cmp), derived: el.derived, events: el.events,
-      extends: el.extends === null ? null : el.extends.base, states: el.states, styles: el.styles,
+      extends: el.extends === null ? null : el.extends.base, states: el.states.map((s) => ({ name: s.name, sample: s.sample })), styles: el.styles,
       textSlots: el.textSlots, version: el.version,
     };
   }

@@ -1026,7 +1026,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   // a screen is keyed by its path with `screen`; a story with `ds` too is an element story (UI-BRD-24, UI-BRD-28)
   const homeFrom = `entities/${P.home}.html`;
   const home = entityPage(out, P.home);
-  eq('UI-BRD-28 UI-BRD-29 a screen state with a story (the screen parameter naming its path) is that story, its sample view is the sample composed in its layout; one with no story is the composed sample under the line', JSON.stringify([
+  eq('UI-BRD-28 UI-BRD-29 UI-BRD-103 a screen state with a story (the screen parameter naming its path) is that story, its sample view is the sample composed in its layout; one with no story is the composed sample under the line', JSON.stringify([
     [storyUrl(homeFrom, 'home--default'), `${P.home} default`],
     [relUrl(homeFrom, `composed/${P.home}/default.html`), `${P.home} default sample in ${P.main}`],
     [relUrl(homeFrom, `composed/${P.home}/empty.html`), `${P.home} empty in ${P.main}`],
@@ -1036,7 +1036,7 @@ const MARK = '<p class="note">mockup, no component yet</p>';
   check('UI-BRD-25 UI-BRD-28 the screen state with no story has the line above its composed frame, the one with a story none', (home.match(/mockup, no component yet/g) || []).length === 1 && home.indexOf(MARK) > home.indexOf('home--default') && home.indexOf(MARK) < home.indexOf(`composed/${P.home}/empty.html`.replace(/\//g, '/')));
   check('UI-BRD-14 the composed pages are still written for the sample views', fs.existsSync(path.join(out, 'composed', ...P.home.split('/'), 'default.html')) && fs.existsSync(path.join(out, 'composed', ...P.home.split('/'), 'empty.html')));
   const settings = entityPage(out, P.settings);
-  check('UI-BRD-24 a story with both ds and screen is the element story of its ds and is ignored as the story of the screen', !frames(settings).some((f) => f[0].includes('both--element')) && settings.includes(MARK));
+  check('UI-BRD-24 UI-BRD-103 a story with both ds and screen is the element story of its ds and is ignored as the story of the screen', !frames(settings).some((f) => f[0].includes('both--element')) && settings.includes(MARK));
   eq('UI-BRD-24 the element story of both ds and screen is the story of the element DS-TOGGLE', storyUrl(`entities/${P.toggle}.html`, 'both--element'), frames(entityPage(out, P.toggle))[0][0]);
   const lost = entityPage(out, P.lost);
   check('UI-BRD-25 a screen whose layout is missing and that has no story shows the line and the no layout note', lost.includes(MARK) && lost.includes('<p class="note">no layout</p>'));

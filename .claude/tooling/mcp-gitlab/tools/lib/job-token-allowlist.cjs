@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/job-token-allowlist.cjs — the shared read and endpoint paths of
  * the three job-token allowlist tools (#1114). The inbound allowlist of a

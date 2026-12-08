@@ -11,7 +11,7 @@ A `screenWidths` of another shape (not a list, an empty list, a duplicate, or an
 - **depends:** UI-BRD-29, UI-WEB-27, UI-WEB-28, UI-WEB-127, UI-WEB-275, UI-WEB-281, UI-WEB-283, UI-WEB-286, UI-WEB-292
 
 For every story with `screen`, no `ds` and a string `state` (UI-BRD-29) of a screen or a layout that the run selects (UI-WEB-286) and whose `state` is declared (UI-WEB-127), `compare` renders the story at each width of UI-WEB-281 and compares the image of the whole page, from the top to the end of the document, with the baseline of UI-WEB-283.
-It is no cropped element box: a screen has no tagged root, so the root and the outset of UI-WEB-27 do not apply. The determinism and the tolerance of UI-WEB-28 apply to this image as to every other. A story is rendered at every width, so the geometry rules judge it at every width (UI-WEB-275).
+It is no cropped element box: a screen has no tagged root, so the root, the extent and the outsets of UI-WEB-27 do not apply. The determinism and the tolerance of UI-WEB-28 apply to this image as to every other. A story is rendered at every width, so the geometry rules judge it at every width (UI-WEB-275).
 
 ### UI-WEB-283 — The baseline of a screen or layout state at a width is `design/baselines/<state>@<width>.png` in its entity folder
 - **kind:** req
@@ -80,9 +80,9 @@ A failure of the call itself, or a preview without it, gives a lookup that opens
 
 ### UI-WEB-293 — Where the one call of UI-WEB-292 is unavailable or fails, the job opens every story and prints one line saying so
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-292
+- **depends:** UI-BRD-24, UI-WEB-292, UI-WEB-297
 
-When the preview of the Storybook version of the build offers no call of UI-WEB-292, or the call itself fails, `compare` finds the state stories by opening every story entry of the build's `index.json` and reading its body as UI-BRD-24 reads it, in byte order of the story id. It filters no story by the text of its story file, so the stories found, the screens and layouts compared and the findings are those of UI-WEB-292.
+When the preview of the Storybook version of the build offers no call of UI-WEB-292, or the call itself fails, `compare` finds the state stories by opening every story entry of the build's `index.json` and reading its body as UI-BRD-24 reads it, in byte order of the story id. It filters no story by the text of its story file, so the stories found, the screens and layouts compared and the findings are those of UI-WEB-292. A preview whose object is absent within the bound of UI-WEB-297 is such a preview, and the lookup that opens every story follows at once.
 Before it opens the first story it writes one line `ui-web-screenshots: slow story lookup, every story is opened: <reason>` to standard error, with the cause as `<reason>`, and nothing else about it; a run that uses the one call writes no such line.
 
 ### UI-WEB-294 — The lookup of the state stories takes at most 5 s on a Storybook of about 870 stories, and at most about 2 minutes on one of about 8700
@@ -90,3 +90,10 @@ Before it opens the first story it writes one line `ui-web-screenshots: slow sto
 - **depends:** UI-WEB-289, UI-WEB-292
 
 These are the targets for the time of the lookup of UI-WEB-292; the lookup that opens every story, after a failed call, is held to no target. They are measured on a generated Storybook of each size in which about a fiftieth of the story files hold stories of screens and layouts. The layer sets no cut, sampling or cap to meet a target (UI-WEB-289).
+
+### UI-WEB-297 — The one call of UI-WEB-292 waits at most 5 s after the load event of the preview page for the Storybook preview object, and a build without the object falls back at once
+- **kind:** req
+- **depends:** UI-BRD-24, UI-BRD-48, UI-WEB-292, UI-WEB-293
+
+The lookup of UI-WEB-292, in the screenshot job and in the board (UI-BRD-24), waits for `window.__STORYBOOK_PREVIEW__` on the `iframe.html` page of the build for at most 5 s after the load event of that page. The 5 s is a fixed constant of the layer and no config key. When the object does not exist by then, the lookup is unavailable (UI-WEB-293): the lookup that opens every story follows at once, after the stderr line of UI-WEB-293 (for the board, the line of UI-BRD-24) that gives the absence of the object as its reason.
+Once the object exists, the waits that remain, for the call of UI-WEB-292 to be offered and for the stories of the preview, keep the bound of one story, 60 s, as a story opened by UI-BRD-48 does, so a slow preview that has the object is not cut short. The lookup on a Storybook of version 10.x, whose preview has the object, is unchanged.

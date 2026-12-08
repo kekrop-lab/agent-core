@@ -258,10 +258,17 @@ function idList(spec, key, nonEmpty, ownId) {
   return null;
 }
 
+// A state as the readers carry it: its name and sample, and the optional `shotOutset` exactly as the passport wrote it (UI-WEB-296).
+// The key is read by the web screenshot layer alone, which judges its value (UI-WEB-298); here it is only kept, and an entry that
+// has none stays {name, sample}, so no other reader sees a changed shape.
+function stateOf(s) {
+  return 'shotOutset' in s ? { name: s.name, sample: s.sample, shotOutset: s.shotOutset } : { name: s.name, sample: s.sample };
+}
+
 function statesOf(root, rootReal, spec, nonEmpty) {
   const err = objectList(root, rootReal, spec, 'states', ['sample'], [], nonEmpty);
   if (err) return { reason: err };
-  return { states: spec.states.map((s) => ({ name: s.name, sample: checkPointer(root, rootReal, s.sample).path })) };
+  return { states: spec.states.map((s) => stateOf({ ...s, sample: checkPointer(root, rootReal, s.sample).path })) };
 }
 
 // The `extends` of a base element or a block: `DS-<BASE>@<version>` with the version spelled as a canonical
@@ -497,10 +504,10 @@ function resolveBase(ownBase, inheritedDeclared, states, label) {
 function resolveContract(e, target) {
   const o = e.own;
   const res = {};
-  const states = target ? target.states.map((s) => ({ name: s.name, sample: s.sample })) : [];
+  const states = target ? target.states.map(stateOf) : [];
   mergeByName(states, o.states, true);
-  res.states = states.map((s) => ({ name: s.name, sample: s.sample }));
-  res.ownStates = states.filter((s) => s.own).map((s) => ({ name: s.name, sample: s.sample }));
+  res.states = states.map(stateOf);
+  res.ownStates = states.filter((s) => s.own).map(stateOf);
   if (e.level === 'base' || e.level === 'block') {
     const union = (a, b) => [...a, ...b.filter((x) => !a.includes(x))];
     res.sizes = union(target ? target.sizes : [], o.sizes);
@@ -708,7 +715,7 @@ function resolveDraft(palette, level, own) {
   const base = palette.elements.get(own.ext.base);
   if (!base) return { reason: `"extends" names ${own.ext.base}, which is no usable palette element` };
   if (base.level !== level) return { reason: `"extends" names ${own.ext.base}, an entity of the level ${base.level}, but extends stays within the level ${level}` };
-  const states = base.states.map((s) => ({ name: s.name, sample: s.sample }));
+  const states = base.states.map(stateOf);
   const events = [...base.events];
   const textSlots = [...base.textSlots];
   mergeByName(states, own.states, false);
@@ -720,7 +727,7 @@ function resolveDraft(palette, level, own) {
 }
 
 module.exports = {
-  discover, levelOfPath, findOldLayout, oldLayoutDirOfPath, passportPathsOf, assertNoOldLayout, parsePassport, resolveDraft,
+  discover, stateOf, levelOfPath, findOldLayout, oldLayoutDirOfPath, passportPathsOf, assertNoOldLayout, parsePassport, resolveDraft,
   UsageError, OldLayoutError, cmp, normalizeRel, isDirectory, isFile,
   ID_RE, NAME_RE, CANONICAL_VERSION_RE, LEVELS, MIGRATION,
 };

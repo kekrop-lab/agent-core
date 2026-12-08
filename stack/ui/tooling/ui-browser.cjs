@@ -209,22 +209,95 @@ async function waitForRoot(page, id, attribute, options) {
 // The PNG of the root's bounding box, or null when there is no root. `outset` (CSS px, default 0: the box itself) grows the region on
 // every side, clamped to the page, so what a box paints outside itself (a focus ring) is in the shot. The default stays 0 because the
 // shared driver also serves a layer whose captured region is the box alone (UI-RN-19); the web renderer passes its own outset (UI-WEB-27).
-async function shootRoot(page, id, attribute, outset = 0) {
+// `region` (optional, the web layer only) widens the region before the outset: `extent: true` takes the union of the root's border box and
+// the border boxes of its counted descendants (UI-WEB-295), and `extra` ({top, right, bottom, left} in CSS px) is added to the outset
+// side by side (UI-WEB-296).
+async function shootRoot(page, id, attribute, outset = 0, region = {}) {
   const root = await findRoot(page, id, attribute);
   if (root === null) return null;
   const options = { animations: 'disabled', caret: 'hide', type: 'png' };
   if (!(outset > 0)) return root.screenshot(options);
+  const extra = { top: 0, right: 0, bottom: 0, left: 0, ...(region.extra || {}) };
   // Page coordinates, whole pixels, rounded outwards so the box is never cut by a fraction; the page is as large as its scrollable
   // content (never smaller than the viewport), which is where the region stops at an edge.
-  const clip = await root.evaluate((el, grow) => {
+  const clip = await root.evaluate((el, { grow, wantExtent, more }) => {
+    const scrollX = window.scrollX || 0;
+    const scrollY = window.scrollY || 0;
     const box = el.getBoundingClientRect();
+    let { left, top, right, bottom } = box;
+    if (wantExtent) {
+      // UI-WEB-295: a descendant counts when its box has an area, it is rendered visible and its box meets the viewport; its box is
+      // clipped by its overflow-clipping ancestors and then to the viewport before the union, so a helper parked off-screen never widens the region. Not visible is: its own
+      // `visibility: hidden`, or `display: none` or `opacity: 0` on itself or on an ancestor inside the root (a visible child of an
+      // invisible parent is invisible, too).
+      // The containing block of an element (UI-WEB-300), as the nearest ancestor element that is it, or null when it is the viewport. One list of
+      // triggers (UI-WEB-301) serves absolute and fixed alike: transform, perspective, filter or backdrop-filter not none; contain with layout,
+      // paint, strict or content (size, inline-size and style alone do not); will-change naming one of those four properties. An absolute
+      // element additionally takes its nearest positioned ancestor; a fixed one otherwise has the viewport; any other one has its nearest
+      // block ancestor (not inline, not display: contents).
+      const establishes = (s) => {
+        if (['transform', 'perspective', 'filter', 'backdrop-filter'].some((p) => (s.getPropertyValue(p) || 'none') !== 'none')) return true;
+        if (s.contain.split(/\s+/).some((v) => ['layout', 'paint', 'strict', 'content'].includes(v))) return true;
+        return s.willChange.split(',').some((v) => ['transform', 'perspective', 'filter', 'backdrop-filter'].includes(v.trim()));
+      };
+      const containingBlock = (node) => {
+        const position = getComputedStyle(node).position;
+        for (let a = node.parentElement; a !== null; a = a.parentElement) {
+          const s = getComputedStyle(a);
+          if (position === 'fixed') {
+            if (establishes(s)) return a;
+          } else if (position === 'absolute') {
+            if (establishes(s) || s.position !== 'static') return a;
+          } else if (s.display !== 'inline' && s.display !== 'contents') {
+            return a;
+          }
+        }
+        return null;
+      };
+      const invisible = (node) => {
+        for (let n = node; n !== null && n !== el; n = n.parentElement) {
+          const s = getComputedStyle(n);
+          if (s.display === 'none' || Number(s.opacity) === 0) return true;
+        }
+        return false;
+      };
+      for (const child of el.querySelectorAll('*')) {
+        const b = child.getBoundingClientRect();
+        if (!(b.width > 0 && b.height > 0) || getComputedStyle(child).visibility === 'hidden' || invisible(child)) continue;
+        let l = b.left;
+        let t = b.top;
+        let r = b.right;
+        let bt = b.bottom;
+        // UI-WEB-299, UI-WEB-300: clipped by the padding box of the ancestors on its containing-block chain, up to and including the root,
+        // whose overflow is not visible on either axis; an ancestor that the chain jumps over does not clip.
+        for (let a = containingBlock(child); a !== null && el.contains(a); a = containingBlock(a)) {
+          const s = getComputedStyle(a);
+          if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+          const ab = a.getBoundingClientRect();
+          l = Math.max(l, ab.left + a.clientLeft);
+          t = Math.max(t, ab.top + a.clientTop);
+          r = Math.min(r, ab.left + a.clientLeft + a.clientWidth);
+          bt = Math.min(bt, ab.top + a.clientTop + a.clientHeight);
+        }
+        l = Math.max(l, 0);
+        t = Math.max(t, 0);
+        r = Math.min(r, window.innerWidth);
+        bt = Math.min(bt, window.innerHeight);
+        if (r > l && bt > t) {
+          left = Math.min(left, l);
+          top = Math.min(top, t);
+          right = Math.max(right, r);
+          bottom = Math.max(bottom, bt);
+        }
+      }
+    }
     const doc = document.documentElement;
-    const left = Math.max(0, Math.floor(box.left + (window.scrollX || 0) - grow));
-    const top = Math.max(0, Math.floor(box.top + (window.scrollY || 0) - grow));
-    const right = Math.min(doc.scrollWidth, Math.ceil(box.right + (window.scrollX || 0) + grow));
-    const bottom = Math.min(doc.scrollHeight, Math.ceil(box.bottom + (window.scrollY || 0) + grow));
-    return { x: left, y: top, width: right - left, height: bottom - top };
-  }, outset);
+    const x0 = Math.max(0, Math.floor(left + scrollX - grow - more.left));
+    const y0 = Math.max(0, Math.floor(top + scrollY - grow - more.top));
+    const x1 = Math.min(doc.scrollWidth, Math.ceil(right + scrollX + grow + more.right));
+    const y1 = Math.min(doc.scrollHeight, Math.ceil(bottom + scrollY + grow + more.bottom));
+    return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  }, { grow: outset, wantExtent: region.extent === true, more: extra });
   // fullPage: a clip is in page coordinates, and the root need not be inside the viewport.
   return page.screenshot({ ...options, clip, fullPage: true });
 }

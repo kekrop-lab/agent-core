@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.50.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
 /*
  * kill-by-name-rules - the matching rules of the "no termination by process
  * name or image" leg of `git-bans-guard.cjs` (#1232). A LIBRARY, not a hook:

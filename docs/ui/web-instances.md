@@ -112,7 +112,7 @@ A nested sample that is too large makes the instance that embeds it too large, r
 - **kind:** info
 - **depends:** UI-WEB-25, UI-WEB-27, UI-WEB-173, UI-WEB-248, UI-WEB-261
 
-`data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr` are plain attributes of the markup, and an attribute that an instance owns is one that no stylesheet reads for its element (UI-WEB-248, UI-WEB-261). The baselines come from the Designer's samples as written (UI-WEB-25) and the captured region is the first element tagged with the element ID (UI-WEB-27), instance marks or none, so an instance changes nothing about how a sample is taken as a baseline.
+`data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr` are plain attributes of the markup, and an attribute that an instance owns is one that no stylesheet reads for its element (UI-WEB-248, UI-WEB-261). The baselines come from the Designer's samples as written (UI-WEB-25) and the captured region starts from the first element tagged with the element ID (UI-WEB-27), instance marks or none, so an instance changes nothing about how a sample is taken as a baseline.
 
 ### UI-WEB-184 — `refresh` and `check` read samples and the palette, and the element stylesheets only for a declared owned attribute: no Storybook, no browser, no framework module, and no option or key for them
 - **kind:** req

@@ -47,6 +47,54 @@ async function main() {
   const GREEN = png.encodeRgba(8, 8, Buffer.from(Array.from({ length: 64 }, () => [0, 255, 0, 255]).flat()));
   const slow = http.createServer((req, res) => setTimeout(() => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(GREEN); }, 800));
   await new Promise((resolve) => slow.listen(0, '127.0.0.1', resolve));
+  // UI-WEB-295, UI-WEB-296: the pages of the extent cases. The root is a 100x30 box at (20, 20); what each page adds is a descendant (or
+  // a sibling, for a portal) of the stated kind. The same markup is a story of the synthetic Storybook and a sample file.
+  const ROOT_OPEN = '<div data-ds="DS-BTN@1" style="position:absolute;left:20px;top:20px;width:100px;height:30px;background:#ccc">';
+  const fixedOv = '<div style="position:fixed;left:20px;top:50px;width:200px;height:60px;background:#00f"></div>';
+  const abs = (css) => `<div style="position:absolute;${css};background:#00f"></div>`;
+  const OV = {
+    // The Oracle of #1275: a child 200x60 below the root (top: 100%), so the extent is (20, 20)-(220, 110).
+    'ov--overhang': ROOT_OPEN + abs('top:100%;left:0;width:200px;height:60px') + '</div>',
+    // A child wholly inside the box of the root: the extent is the box, the shot is the one of a root with no child.
+    'ov--inside': ROOT_OPEN + abs('top:5px;left:10px;width:20px;height:10px') + '</div>',
+    'ov--plain': ROOT_OPEN + '</div>',
+    // Counted descendants only: a helper parked off-screen on the left, one beyond the viewport on the right and below.
+    'ov--parked-left': ROOT_OPEN + abs('top:0;left:-9999px;width:10px;height:10px') + '</div>',
+    'ov--parked-right': ROOT_OPEN + abs('top:0;left:9999px;width:10px;height:10px') + abs('top:9999px;left:0;width:10px;height:10px') + '</div>',
+    // Not rendered visible: each one would overhang the root by 60 px if it counted.
+    'ov--visibility-hidden': ROOT_OPEN + abs('top:100%;left:0;width:200px;height:60px;visibility:hidden') + '</div>',
+    'ov--opacity-zero': ROOT_OPEN + abs('top:100%;left:0;width:200px;height:60px;opacity:0') + '</div>',
+    'ov--display-none': ROOT_OPEN + abs('top:100%;left:0;width:200px;height:60px;display:none') + '</div>',
+    // A visible child of an invisible parent is invisible, too.
+    'ov--under-opacity-zero': ROOT_OPEN + '<div style="opacity:0">' + abs('top:100%;left:0;width:200px;height:60px') + '</div></div>',
+    // A box with no area does not count, even with a border-less position outside the root.
+    'ov--zero-area': ROOT_OPEN + abs('top:100%;left:0;width:0;height:60px') + abs('top:100%;left:0;width:200px;height:0') + '</div>',
+    // A child that reaches past the viewport (400 px wide) is clipped to it: the extent ends at x = 400.
+    'ov--past-viewport': ROOT_OPEN + abs('top:0;left:0;width:700px;height:10px') + '</div>',
+    // UI-WEB-299: a container with overflow hidden; its child is 20x10 at 100 px in a 50 px container inside the root
+    // (wholly clipped, though it lies in the viewport and outside the root) or 300x10 (clipped to the container: the extent ends at x = 180).
+    'ov--clipped-whole': ROOT_OPEN + '<div style="position:absolute;left:0;top:0;width:50px;height:20px;overflow:hidden">' + abs('top:0;left:100px;width:20px;height:10px') + '</div></div>',
+    'ov--clipped-part': ROOT_OPEN + '<div style="position:absolute;left:60px;top:0;width:100px;height:20px;overflow:hidden">' + abs('top:0;left:0;width:300px;height:10px') + '</div></div>',
+    // UI-WEB-300: an absolute overlay whose containing block is the root (above a static overflow-hidden wrapper) escapes the wrapper.
+    'ov--escapes-static-clip': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden">' + abs('top:100%;left:0;width:200px;height:60px') + '</div></div>',
+    // A fixed overlay in a clipping root has the viewport as its containing block: the root does not clip it (its box is at (20, 50)-(220, 110)).
+    'ov--fixed-in-root-clip': '<div data-ds="DS-BTN@1" style="position:absolute;left:20px;top:20px;width:100px;height:30px;background:#ccc;overflow:hidden"><div style="position:fixed;left:20px;top:50px;width:200px;height:60px;background:#00f"></div></div>',
+    // A transform on the clipping ancestor makes it the containing block of the fixed overlay: now it clips it.
+    'ov--fixed-under-transform-clip': '<div data-ds="DS-BTN@1" style="position:absolute;left:20px;top:20px;width:100px;height:30px;background:#ccc;overflow:hidden;transform:translateX(0)"><div style="position:fixed;left:0;top:30px;width:200px;height:60px;background:#00f"></div></div>',
+    // The root itself clips: the child that overhangs it is clipped away to its padding box.
+    'ov--root-clips': '<div data-ds="DS-BTN@1" style="position:absolute;left:20px;top:20px;width:100px;height:30px;background:#ccc;overflow:hidden">' + abs('top:100%;left:0;width:200px;height:60px') + '</div>',
+    // A visible child of a hidden parent counts: visibility is the computed value of the child itself.
+    'ov--visible-in-hidden': ROOT_OPEN + '<div style="position:absolute;top:100%;left:0;width:10px;height:10px;visibility:hidden">' + abs('top:0;left:0;width:200px;height:60px;visibility:visible') + '</div></div>',
+    // UI-WEB-301: a static wrapper (50x20, overflow hidden) with one trigger; the overlay is fixed at (20, 50) or absolute below the wrapper.
+    // `contain: size` is no trigger, so the fixed overlay escapes the wrapper (the shot is 216x106); every real trigger makes the wrapper its containing block, so it clips the overlay away (116x46).
+    'ov--contain-size': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden;contain:size">' + fixedOv + '</div></div>',
+    'ov--contain-paint': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden;contain:paint">' + fixedOv + '</div></div>',
+    'ov--will-change-transform': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden;will-change:opacity, transform">' + fixedOv + '</div></div>',
+    'ov--backdrop-filter': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden;backdrop-filter:blur(1px)">' + fixedOv + '</div></div>',
+    'ov--perspective-abs': ROOT_OPEN + '<div style="width:50px;height:20px;overflow:hidden;perspective:100px">' + abs('top:100%;left:0;width:200px;height:60px') + '</div></div>',
+    // An overlay that is no descendant of the root (a portal into the body): found by no extent.
+    'ov--portal': ROOT_OPEN + '</div>' + abs('left:20px;top:60px;width:100px;height:80px'),
+  };
   const root = tmp('ui-web-renderer');
   const sb = path.join(root, 'storybook-static');
   put(sb, 'iframe.html', `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -59,11 +107,13 @@ body { margin: 0; }
 </style></head><body>
 <div id="storybook-root"></div>
 <script>
+var OV = ${JSON.stringify(OV)};
 var id = new URLSearchParams(location.search).get('id');
 var body = document.body;
 function params() { body.setAttribute('data-ui-web-ds', 'DS-BTN'); body.setAttribute('data-ui-web-state', 'default'); }
 function box(extra) { var d = document.createElement('div'); d.className = 'box' + (extra ? ' ' + extra : ''); d.setAttribute('data-ds', 'DS-BTN@1'); body.appendChild(d); }
-if (id === 'btn--now') { params(); box(); body.className = 'sb-show-main'; }
+if (OV[id] !== undefined) { params(); body.insertAdjacentHTML('beforeend', OV[id]); body.className = 'sb-show-main'; }
+else if (id === 'btn--now') { params(); box(); body.className = 'sb-show-main'; }
 else if (id === 'btn--ring') { params(); box('ring'); body.className = 'sb-show-main'; }
 else if (id === 'btn--corner') { params(); box('corner'); body.className = 'sb-show-main'; }
 else if (id === 'btn--far') { params(); box('far'); body.className = 'sb-show-main'; }
@@ -104,6 +154,70 @@ if (body.className === 'sb-show-main' && id !== 'race--late-params') document.ge
     eq('UI-WEB-27 a box at the top left corner of the page: the region stops at the page edge, 48x28 (not 56x36)', '48x28 0,255,0', `${dims(corner.png)} ${px(corner.png, 0, 0)}`);
     const far = await r.story('btn--far');
     eq('UI-WEB-27 a box at the bottom right corner of the page: the region stops at the page edge, 48x28', '48x28 0,255,0', `${dims(far.png)} ${px(far.png, 8, 8)}`);
+
+    // UI-WEB-295, UI-WEB-296: the extent of the root and the manual outset, in a window of 400x300 so the viewport does not cut the pages.
+    const wide = await renderer.create({ viewport: { width: 400, height: 300 }, storybookDir: sb, shotOutsetOf: (ds, state) => (ds === 'DS-BTN' && state === 'default' ? asked : { top: 0, right: 0, bottom: 0, left: 0 }) });
+    let asked = { top: 0, right: 0, bottom: 0, left: 0 };
+    try {
+      const shot = async (name) => {
+        const file = path.join(root, `${name}.html`);
+        put(root, `${name}.html`, `<!doctype html><html><head><meta charset="utf-8"><style>body { margin: 0; }</style></head><body>${OV[name]}</body></html>`);
+        return { story: (await wide.story(name)).png, sample: await wide.sample(file, 'DS-BTN') };
+      };
+      const both = async (label, name, expected) => {
+        const s = await shot(name);
+        eq(`${label}: the story is ${expected}`, expected, dims(s.story));
+        eq(`${label}: the sample is the same size as the story`, expected, dims(s.sample));
+        return s;
+      };
+      // The Oracle: the root alone is 116x46 (100x30 and 8 px each side); with the child it is 216x106, the child whole.
+      const over = await both('UI-WEB-295 a child 200x60 below a 100x30 root widens the shot to the extent plus 8 px on every side', 'ov--overhang', '216x106');
+      eq('UI-WEB-295 the corner of the overhanging child is in the shot, whole (blue at its last pixel)', '0,0,255', px(over.story, 215 - 8, 105 - 8));
+      eq('UI-WEB-295 the root is where it was in the region: its corner is grey 8 px in', '204,204,204', px(over.story, 8, 8));
+      await both('UI-WEB-295 a root with no child is its box plus 8 px on every side', 'ov--plain', '116x46');
+      const inside = await shot('ov--inside');
+      eq('UI-WEB-295 a child inside the box of the root changes no size: the shot is 116x46 as for a root with no child', '116x46 116x46', `${dims(inside.story)} ${dims(inside.sample)}`);
+      await both('UI-WEB-295 a helper parked off-screen on the left never widens the shot', 'ov--parked-left', '116x46');
+      await both('UI-WEB-295 a helper beyond the viewport on the right or below never widens the shot', 'ov--parked-right', '116x46');
+      await both('UI-WEB-295 a child with visibility hidden does not count', 'ov--visibility-hidden', '116x46');
+      await both('UI-WEB-295 a child with opacity 0 does not count', 'ov--opacity-zero', '116x46');
+      await both('UI-WEB-295 a child with display none does not count', 'ov--display-none', '116x46');
+      await both('UI-WEB-295 a visible child of a parent with opacity 0 does not count', 'ov--under-opacity-zero', '116x46');
+      await both('UI-WEB-295 a child with no area does not count', 'ov--zero-area', '116x46');
+      // The child is 700 px wide from x = 20 and the viewport 400: clipped to the viewport the extent ends at 400, the region at 408 (the
+      // page itself is 720 wide, so the page edge is not what stops it).
+      await both('UI-WEB-295 a child that reaches past the viewport is clipped to it before the union', 'ov--past-viewport', '396x46');
+
+      await both('UI-WEB-300 an absolute overlay whose containing block lies above a static overflow hidden wrapper escapes it', 'ov--escapes-static-clip', '216x106');
+      await both('UI-WEB-300 a fixed overlay inside a clipping root is not clipped by it', 'ov--fixed-in-root-clip', '216x106');
+      await both('UI-WEB-300 a fixed overlay under a transform ancestor with overflow hidden is clipped by it', 'ov--fixed-under-transform-clip', '116x46');
+      await both('UI-WEB-300 a child wholly clipped by an overflow hidden ancestor does not widen the shot', 'ov--clipped-whole', '116x46');
+      await both('UI-WEB-300 a child partly clipped by an overflow hidden ancestor widens the shot to the clip only (180 px, not 320)', 'ov--clipped-part', '176x46');
+      await both('UI-WEB-300 a root that clips (overflow hidden) hides its overhanging child from the extent', 'ov--root-clips', '116x46');
+      await both('UI-WEB-301 contain size does not establish a containing block: a fixed overlay escapes the clipping wrapper', 'ov--contain-size', '216x106');
+      await both('UI-WEB-301 contain paint establishes a containing block: the wrapper clips the fixed overlay', 'ov--contain-paint', '116x46');
+      await both('UI-WEB-301 will-change naming transform establishes a containing block: the wrapper clips the fixed overlay', 'ov--will-change-transform', '116x46');
+      await both('UI-WEB-301 backdrop-filter establishes a containing block: the wrapper clips the fixed overlay', 'ov--backdrop-filter', '116x46');
+      await both('UI-WEB-301 perspective establishes a containing block for an absolute overlay under a static clipping wrapper', 'ov--perspective-abs', '116x46');
+      await both('UI-WEB-299 a visible child of a visibility hidden parent counts', 'ov--visible-in-hidden', '216x106');
+
+      // UI-WEB-296: the portal is no descendant, so it is not in the extent; its manual outset is added to the region, per side.
+      await both('UI-WEB-296 an overlay outside the root is not found by the extent: 116x46 with no shotOutset', 'ov--portal', '116x46');
+      asked = { top: 0, right: 0, bottom: 100, left: 0 };
+      const portal = await shot('ov--portal');
+      portal.sample = await wide.sample(path.join(root, 'ov--portal.html'), 'DS-BTN', { shotOutset: asked });
+      eq('UI-WEB-296 a bottom shotOutset of 100 puts the whole portal in the story: 116x146', '116x146', dims(portal.story));
+      eq('UI-WEB-296 and in the sample', '116x146', dims(portal.sample));
+      eq('UI-WEB-296 the portal is in the shot (blue 16 px below the root, 12 px in from its left edge)', '0,0,255', px(portal.story, 8 + 5, 8 + 30 + 10 + 5));
+      asked = { top: 5, right: 6, bottom: 7, left: 3 };
+      const sides = await wide.sample(path.join(root, 'ov--portal.html'), 'DS-BTN', { shotOutset: asked });
+      eq('UI-WEB-296 each side of shotOutset is added to its own side: 125x58 (100+16+3+6, 30+16+5+7)', '125x58', dims(sides));
+      eq('UI-WEB-296 a story takes the shotOutset that the engine gives for its ds and state', '125x58', dims((await wide.story('ov--portal')).png));
+      asked = { top: 100, right: 0, bottom: 0, left: 100 };
+      eq('UI-WEB-296 the region stays clamped to the page: the top and left outsets stop at the page edge (12 px each)', '128x58', dims((await wide.story('ov--portal')).png));
+    } finally {
+      await wide.close();
+    }
 
     const late = await r.story('btn--late');
     eq('UI-WEB-27 UI-WEB-65 a root that appears 1.5 s after sb-show-main is waited for and captured, not NO-ROOT', 'DS-BTN default 56x36', `${late.ds} ${late.state} ${late.png === null ? null : dims(late.png)}`);

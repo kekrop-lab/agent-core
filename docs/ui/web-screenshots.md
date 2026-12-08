@@ -13,11 +13,11 @@ A pixel-exact image of one machine differs from another's in fonts and rendering
 
 ### UI-WEB-27 — The captured region is the first element tagged with the element ID, in a sample and in a story alike
 - **kind:** req
-- **depends:** UI-MCK-5, UI-WEB-25
+- **depends:** UI-MCK-5, UI-WEB-25, UI-WEB-295, UI-WEB-296
 
-The image of a sample or of a story is the bounding box of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), grown by 8 CSS px on every side and clamped to the page, cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
-The 8 CSS px outset is the same in a sample and in a story, and is a constant of the layer, not a config key. It holds a usual focus ring outside the box (an `outline` or an outset `box-shadow`, width plus offset within 8 CSS px), so a `focus` baseline shows it whole. At the page edge the region stops there, so the image is smaller than the box plus twice the outset.
-So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; beyond the outset, the page margins and the surroundings of the element never count.
+The image of a sample or of a story is the extent (UI-WEB-295) of the first element in document order whose `data-ds` value is `<ID>` or `<ID>@<version>` (UI-MCK-5), grown by 8 CSS px on every side and clamped to the page, cropped from a page rendered at the `viewport` size. A sample or story page without such an element is reported as `NO-ROOT`.
+The 8 CSS px outset is the same in a sample and in a story, and is a constant of the layer, not a config key. It holds a usual focus ring outside the box (an `outline` or an outset `box-shadow`, width plus offset within 8 CSS px), so a `focus` baseline shows it whole. At the page edge the region stops there, so the image is smaller than the extent plus twice the outset.
+So a sample is an HTML file whose element carries the tag, and a component renders the Designer's markup including it; beyond the extent and the outsets (UI-WEB-296), the page margins and the surroundings of the element never count.
 
 ### UI-WEB-65 — A story is given at most 10 s after `sb-show-main` for its root element, and `NO-ROOT` means the root is still absent after that wait
 - **kind:** req
@@ -56,10 +56,10 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284, UI-WEB-298
 
 The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screen and layout states: UI-WEB-284.
-All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config.
+All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config, or a `shotOutset` that UI-WEB-298 calls invalid.
 ### UI-WEB-290 — In a run without `--release` two findings of UI-WEB-30 are printed as non-failing debt lines
 - **kind:** req
 - **depends:** UI-WEB-30, UI-WEB-62

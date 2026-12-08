@@ -2,8 +2,9 @@
 // the stories, taken in headless Chromium (facts UI-WEB-27, UI-WEB-28, UI-WEB-65). Not a command: it is required.
 //
 // A renderer is a module exporting `create({viewport, storybookDir, workers})`, which returns (a promise of)
-//   sample(file, id)   the PNG buffer of the first element tagged with the element ID (its box grown by SHOT_OUTSET_PX, UI-WEB-27) in the HTML file at
-//                      the absolute path `file`, or null when the page has no such element
+//   sample(file, id, {shotOutset})  the PNG buffer of the first element tagged with the element ID (its extent, UI-WEB-295, grown by SHOT_OUTSET_PX and
+//                      by `shotOutset`, {top,right,bottom,left} in CSS px, UI-WEB-27, UI-WEB-296) in the HTML file at the absolute path `file`, or
+//                      null when the page has no such element
 //   story(storyId)     {ds, screen, state, png, geometry}: the `ds` and `state` parameters of the story (null when it has
 //                      none), and the PNG buffer of the first element tagged with its `ds` (null when the
 //                      page has none). A story with `screen`, `state` and no `ds` is {ds: null, screen, state, png: null}
@@ -26,6 +27,7 @@
 //                      `width` CSS px wide and as high as the viewport: `png` is the whole page, `geometry` the snapshot of the settled page;
 //                      both null for a story that is no such state story
 //   close()
+// `shotOutsetOf(ds, state)` (optional, create's argument) gives the `shotOutset` of a story once its `ds` and `state` are read (UI-WEB-296).
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
 // of its own, all of the one browser (UI-LAY-8, UI-LAY-10). The caller never has more calls in flight than that.
 // `ui-web-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison
@@ -43,13 +45,18 @@ const browserLib = require('../../ui/tooling/ui-browser.cjs');
 const { snapshotInPage } = require('./ui-web-geometry.cjs');
 
 const { STORY_TIMEOUT_MS } = browserLib;
+// UI-WEB-297: how long the one call waits for the preview object after the load event of the preview page. A fixed constant of the layer, no
+// config key: a build whose preview has no object (an unsupported version, a custom preview) falls back at once instead of after STORY_TIMEOUT_MS.
+const PREVIEW_OBJECT_MS = 5000;
 
-// UI-WEB-27: how far the captured region reaches past the root's box on every side, in CSS px. A constant of the layer, not a config
+// UI-WEB-27: how far the captured region reaches past the root's extent (UI-WEB-295) on every side, in CSS px. A constant of the layer, not a config
 // key: a sample and a story use the same one, so their comparison stays symmetric. It holds a usual focus ring (outline width plus
 // offset, or an outset shadow) that a crop to the box would cut away.
 const SHOT_OUTSET_PX = 8;
 
-async function create({ viewport, storybookDir, workers = 1 }) {
+const NO_OUTSET = { top: 0, right: 0, bottom: 0, left: 0 };
+
+async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () => NO_OUTSET }) {
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
   try {
@@ -78,10 +85,10 @@ async function create({ viewport, storybookDir, workers = 1 }) {
       await browserLib.settle(page, { hideToggle: true });
     };
     return {
-      sample: (file, id) => pool.use(async (page) => {
+      sample: (file, id, { shotOutset = NO_OUTSET } = {}) => pool.use(async (page) => {
         await page.goto(pathToFileURL(file).href);
         await browserLib.settle(page, { hideToggle: true });
-        return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX);
+        return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutset });
       }),
       storyParams: (storyId, { geometry = false } = {}) => pool.use(async (page) => {
         // The same wait as story() for Storybook to show the story, then for the story to have rendered, and no settle and no wait for
@@ -124,12 +131,19 @@ async function create({ viewport, storybookDir, workers = 1 }) {
       // decorator reads it. The decorator's rule is repeated below, because the body attributes exist only for a story on screen.
       allStoryParams: (storyIds) => pool.use(async (page) => {
         const { url } = await server.get();
-        await page.goto(`${url}/iframe.html?viewMode=story`, { waitUntil: 'domcontentloaded' });
+        // The bound of the object is counted from the load event (UI-WEB-297), so the page is waited for to load first.
+        await page.goto(`${url}/iframe.html?viewMode=story`, { waitUntil: 'load' });
         try {
           // The preview object of Storybook 10 exists from the start of its bundle and offers `extract` as a method; its store is
-          // initialised a moment later, and `extract` before that is an error of the preview. A preview with no `extract` is a preview
-          // without the call, known at once; one whose store never initialises ends at the bound.
-          await page.waitForFunction(() => typeof window.__STORYBOOK_PREVIEW__ === 'object' && window.__STORYBOOK_PREVIEW__ !== null, undefined, { timeout: STORY_TIMEOUT_MS });
+          // initialised a moment later, and `extract` before that is an error of the preview. A preview with no object is known after
+          // PREVIEW_OBJECT_MS (UI-WEB-297), one with no `extract` at once; once the object exists the waits that remain keep the bound
+          // of one story, so a slow store is not cut short, and one that never initialises ends at that bound.
+          try {
+            await page.waitForFunction(() => typeof window.__STORYBOOK_PREVIEW__ === 'object' && window.__STORYBOOK_PREVIEW__ !== null, undefined, { timeout: PREVIEW_OBJECT_MS });
+          } catch (e) {
+            if (e.name === 'TimeoutError') throw new browserLib.BrowserError(`the preview of Storybook has no object window.__STORYBOOK_PREVIEW__ within ${PREVIEW_OBJECT_MS} ms after the load of its page`);
+            throw e;
+          }
           if (!(await page.evaluate(() => typeof window.__STORYBOOK_PREVIEW__.extract === 'function'))) throw new browserLib.BrowserError('the preview of Storybook has no extract call');
           await page.waitForFunction(() => !!window.__STORYBOOK_PREVIEW__.storyStoreValue, undefined, { timeout: STORY_TIMEOUT_MS });
         } catch (e) {
@@ -192,7 +206,7 @@ async function create({ viewport, storybookDir, workers = 1 }) {
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
         if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
         const geometry = await page.evaluate(snapshotInPage);
-        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX), geometry };
+        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutsetOf(params.ds, params.state) }), geometry };
       }),
       async close() {
         await server.close();

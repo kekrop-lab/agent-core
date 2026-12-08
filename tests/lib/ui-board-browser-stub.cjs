@@ -8,7 +8,8 @@
 //   { "stories": { "<story id>": { "ds": .., "screen": .., "state": .., "error": true, "hang": true } }, "log": "<file>", "settleLog": "<file>" }
 // `oneCall` is the preview of Storybook that the one call of the renderer (UI-WEB-292) reads: absent or "none" a preview with no `extract` (the board falls
 // back to opening every story, UI-WEB-293), "ok" one whose `extract` gives the parameters of every story of the table, "fail" one whose `extract` throws,
-// "hole" one that gives nothing for the first story it is asked for. The page of the call has no story id: it is logged to `previewLog` (one line per
+// "hole" one that gives nothing for the first story it is asked for, "absent" one with no preview object at all (UI-WEB-297: its wait ends at once as a timeout, and
+// every wait the renderer makes on the page of the call is appended to `waitLog` as the timeout it asked for, in ms). The page of the call has no story id: it is logged to `previewLog` (one line per
 // navigation), never to `log`, so a test counts the story pages and the preview pages apart.
 // A story that is not in the table shows no parameter at all. `error` is a story Storybook reports as failed to render, `hang` one that
 // shows neither its content nor an error (the wait of the renderer times out), `empty` one that shows the render marker but no content in its story container (the same timeout), `crash` one whose page the browser loses while it is waited for, `evaluateFail` one whose parameters cannot be read, `delay` the milliseconds the page takes to show the story (different delays make the stories finish out of order). Every story page opened is appended to the log as one
@@ -61,7 +62,7 @@ async function runPreview(fn, arg) {
     return out;
   };
   const saved = global.window;
-  global.window = { __STORYBOOK_PREVIEW__: mode === 'none' ? {} : { extract, storyStoreValue: {} } };
+  global.window = mode === 'absent' ? {} : { __STORYBOOK_PREVIEW__: mode === 'none' ? {} : { extract, storyStoreValue: {} } };
   try { return await fn(arg); } finally { global.window = saved; }
 }
 
@@ -98,7 +99,16 @@ function makePage() {
       }
     },
     // The wait of the renderer for content in the story container (UI-BRD-48): a story with `empty` has the render marker and never any content.
-    async waitForFunction() {
+    async waitForFunction(fn, arg, options) {
+      if (preview) {
+        if (table.waitLog) fs.appendFileSync(table.waitLog, `${options && options.timeout}\n`);
+        if (!(await runPreview(fn, arg))) {
+          const e = new Error(`page.waitForFunction: Timeout ${options && options.timeout}ms exceeded.\nCall log: stub`);
+          e.name = 'TimeoutError';
+          throw e;
+        }
+        return;
+      }
       if (entry().empty) {
         end();
         const e = new Error('page.waitForFunction: Timeout 60000ms exceeded.\nCall log: stub');

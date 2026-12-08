@@ -118,10 +118,16 @@ A layout sample with no marker, or with two, shows the layout state and the scre
 
 ### UI-BRD-24 — The story of a web state is found as the screenshot job finds it: the board reads the `ds`, `screen` and `state` of every story of the built Storybook with one call to the Storybook preview
 - **kind:** req
-- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-16, UI-BRD-25, UI-BRD-27, UI-BRD-29, UI-BRD-34, UI-BRD-48, UI-BRD-52, UI-BRD-56, UI-ENT-3, UI-WEB-18, UI-WEB-123, UI-WEB-292, UI-WEB-293
+- **depends:** UI-BRD-7, UI-BRD-10, UI-BRD-16, UI-BRD-25, UI-BRD-27, UI-BRD-29, UI-BRD-34, UI-BRD-48, UI-BRD-52, UI-BRD-56, UI-BRD-103, UI-ENT-3, UI-WEB-18, UI-WEB-123, UI-WEB-292, UI-WEB-293, UI-WEB-297
 
-Given `--storybook` and a web state with a story to look up (UI-BRD-52), the board reads `ds`, `screen` and `state` of every story entry of `index.json` with the one call of UI-WEB-292 (`window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })`), opening no story. Where it is unavailable or fails (UI-WEB-293), the board opens stories as UI-BRD-48 says, after one stderr line `ui-board: slow story lookup, every story is opened: <reason>`; the call writes none. No `ds` and no `screen`: no state story.
-The story of a base element's or a block's state has `ds` equal to its `id` and `state` the state name (UI-WEB-18); that of a screen's or a layout's has `screen` equal to its `path` (UI-ENT-3) and the `state` (UI-BRD-29), both from the entity the sample comes from (UI-BRD-7). The first story by id in byte order wins. A story with both `ds` and `screen` is an element story; its `screen` is ignored. No story, or no `--storybook`: UI-BRD-25. Browser values, cache, failures: UI-BRD-56.
+Given `--storybook` and a web state with a story to look up (UI-BRD-52), the board reads `ds`, `screen` and `state` of every story entry of `index.json` with the one call of UI-WEB-292 (`window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })`), opening no story. Where it is unavailable or fails (UI-WEB-293), the board opens stories as UI-BRD-48 says, after one stderr line `ui-board: slow story lookup, every story is opened: <reason>`; the call writes none. No `ds` and no `screen`: no state story. A preview with no object gives that fallback at once: UI-WEB-297.
+The story a state looks for is given by UI-BRD-103. The first story by id in byte order wins. A story with both `ds` and `screen` is an element story; its `screen` is ignored. No story, or no `--storybook`: UI-BRD-25. Browser values, cache, failures: UI-BRD-56.
+
+### UI-BRD-103 — The story of a base element's, a block's, a screen's or a layout's state carries the entity's `id` or `path` and the state name in its `ds`, `screen` and `state`
+- **kind:** req
+- **depends:** UI-BRD-7, UI-BRD-24, UI-BRD-29, UI-ENT-3, UI-WEB-18
+
+The story of a base element's or a block's state has `ds` equal to its `id` and `state` the state name (UI-WEB-18); that of a screen's or a layout's has `screen` equal to its `path` (UI-ENT-3) and the `state` (UI-BRD-29), both from the entity the sample comes from (UI-BRD-7). Of the stories that carry them, the one found for the state is chosen as UI-BRD-24 says.
 
 ### UI-BRD-48 — The lookup of UI-BRD-24 settles nothing: the one call navigates to no story, and a story opened by the fallback is waited for until it has rendered and never for fonts, images or a quiet DOM
 - **kind:** req

@@ -63,6 +63,9 @@
 // the React Native layer does not). The optional `combinations: { createComposer(root, palette) -> (id, names) -> {html, sample} | {refused} }`
 // switches the combination stories on (the web layer sets it); without it the engine behaves exactly as before. The optional
 // `geometry: { judge(snapshot) -> [{rule, detail}] }` switches the geometry rules on (the web layer sets it, ui-web-geometry.cjs).
+// The optional `shotOutset: true` makes the engine read the key `shotOutset` of the states of the elements of the run (the web layer sets it, UI-WEB-296,
+// UI-WEB-298): a bad value is a usage error before any image is taken, and the renderer gets the outset of a sample as the option `{shotOutset}` of
+// `sample(file, id, options)` and, for a story, by asking `shotOutsetOf(ds, state)`, a function the engine passes to `create`.
 
 'use strict';
 
@@ -406,6 +409,37 @@ function isSingle(value, name) {
   return names !== null && names.length === 1 && names[0] === name;
 }
 
+const SHOT_SIDES = ['top', 'right', 'bottom', 'left'];
+const NO_SHOT_OUTSET = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
+
+// UI-WEB-298: the `shotOutset` of one state of an element as {top, right, bottom, left} in CSS px (a missing side is 0), or a UsageError
+// naming the element, the state and the key when the value is not an object, names another side or has a side that is not a
+// non-negative integer. A value is never ignored or coerced.
+function shotOutsetOfState(id, state) {
+  if (!('shotOutset' in state)) return NO_SHOT_OUTSET;
+  const v = state.shotOutset;
+  const bad = (why) => new UsageError(`element ${id}, state "${state.name}", key "shotOutset": ${why}`);
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad(`must be an object with the sides ${SHOT_SIDES.join(', ')}, got ${JSON.stringify(v)}`);
+  for (const side of Object.keys(v)) {
+    if (!SHOT_SIDES.includes(side)) throw bad(`names the unknown side ${JSON.stringify(side)} (known: ${SHOT_SIDES.join(', ')})`);
+    if (!Number.isInteger(v[side]) || v[side] < 0) throw bad(`side "${side}" must be a non-negative integer (CSS px), got ${JSON.stringify(v[side])}`);
+  }
+  return { top: v.top || 0, right: v.right || 0, bottom: v.bottom || 0, left: v.left || 0 };
+}
+
+// UI-WEB-296: the `shotOutset` of a sample or story that stands for the states `names` of the element `el`: per side the maximum over
+// those of the names the element declares (one name for a state, several for a combination). Zero for an element the palette lacks.
+function shotOutsetOfNames(el, names) {
+  const out = { top: 0, right: 0, bottom: 0, left: 0 };
+  if (!el || names === null) return out;
+  for (const state of el.states) {
+    if (!names.includes(state.name)) continue;
+    const one = shotOutsetOfState(el.id, state);
+    for (const side of SHOT_SIDES) out[side] = Math.max(out[side], one[side]);
+  }
+  return out;
+}
+
 // UI-WEB-275, UI-WEB-277: the `GEOMETRY <rule> <file> <entity> <state> <detail>` lines of one rendered story, from the snapshot of its page
 // (`info.geometry`, null or absent when the story was not judged: no root, no state story, or a renderer that reads none). The entity is the
 // `ds` of an element story, else the `screen` of a story with no `ds`; the state is the `state` of the story, or for a combination story
@@ -453,6 +487,9 @@ async function cmdCompare(profile, o) {
       return composer(id, names);
     },
   } : null;
+  // UI-WEB-298: only a layer that reads `shotOutset` (the web layer) judges it; a bad value is exit 2 before any image is taken.
+  if (profile.shotOutset) for (const id of wanted) for (const state of palette.get(id).states) shotOutsetOfState(id, state);
+  const shotOutsetFor = (id, names) => (profile.shotOutset ? shotOutsetOfNames(palette.get(id), names) : NO_SHOT_OUTSET);
   const findings = [];
   let images = 0;
   const storyCache = new Map();
@@ -461,7 +498,9 @@ async function cmdCompare(profile, o) {
   // UI-WEB-41 / UI-RN-34: --renderer is the only seam, for the tests of the layer; a relative path is resolved from the
   // current directory. No environment variable selects a renderer, and the CI jobs never pass the flag.
   const rendererModule = o.renderer === null ? profile.defaultRenderer() : require(path.resolve(process.cwd(), o.renderer));
-  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, workers });
+  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, workers,
+    // UI-WEB-296: the manual outset of a story, asked for once the renderer has read the `ds` and the `state` of the story it shows.
+    shotOutsetOf: (ds, state) => shotOutsetFor(ds, stateNames(state)) });
   try {
     // A story several states match is rendered once: the first state to ask starts it and the others wait for the same result, a
     // failure included (UI-WEB-132).
@@ -482,7 +521,7 @@ async function cmdCompare(profile, o) {
       if (!el.ownStates.some((s) => s.name === state.name)) { found.push(`MISSING-SAMPLE ${id} ${state.name}`); return { found, compared }; }
       const baselineFile = path.join(o.root, ...baselineRel(el, state.name).split('/'));
       const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
-      const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id);
+      const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id, { shotOutset: shotOutsetFor(id, [state.name]) });
       if (sample === null) { found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); return { found, compared }; }
       compared += judgeSample(id, state.name, sample, baseline, found);
       for (const component of map.elements[id].components) {
@@ -542,7 +581,7 @@ async function cmdCompare(profile, o) {
       try {
         const page = path.join(dir, 'sample.html');
         fs.writeFileSync(page, composed.html);
-        sample = await renderer.sample(page, c.id);
+        sample = await renderer.sample(page, c.id, { shotOutset: shotOutsetFor(c.id, c.names) });
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

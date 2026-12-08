@@ -150,6 +150,7 @@ bash tests/ui-angular-structure.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-web-embed.test.sh
 sh tests/ui-web-combination.test.sh
+sh tests/ui-web-shot-outset.test.sh
 sh tests/ui-web-geometry.test.sh
 sh tests/ui-web-screen-baselines.test.sh
 sh tests/ui-web-embed-slow-host.test.sh
