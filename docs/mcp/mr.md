@@ -276,3 +276,11 @@ A `skipped` pipeline of the head sha (push or MR source) counts as "not run" onl
 - **depends:** MCP-MR-8, MCP-MR-42, MCP-MR-47, MCP-PIPE-10
 
 The `pipeline-not-run` refusal names the head sha and its state (all pipelines `skipped`, or no pipeline past the grace period) and states the next step: the Architect starts a merge-request pipeline for the MR with `mr_pipeline_create` (MCP-PIPE-10) and then repeats the merge. A head with no pipeline still within the grace period keeps reading as running (MCP-MR-8, MCP-MR-42), so a pipeline GitLab is genuinely about to create is never refused early.
+
+### MCP-MR-49 — Check 4 covers a requirement of the package through the implementation facts that name it
+- **kind:** req
+- **depends:** MCP-MR-16, REQ-ANL-19, REQ-CHK-3, REQ-CHK-13
+
+An added or changed `req` fact under the package path (REQ-CHK-3) is covered when at least one fact outside the package that names it in `depends` has a test reference in the head lock. This is the coverage `docs-facts` states (REQ-CHK-13), so the two tools agree. The test may predate the MR: the MR need not add or change a test for the requirement.
+A requirement that no implementation fact names, or whose naming facts all lack a test reference at head, is refused under `doc-first-req-coverage`. The refusal names the requirement and says how to cover it: name it in the `depends` of an implementation fact and reference that fact from a test.
+A `req` fact outside the package keeps the direct rule: a test reference of its own ID at head. The exemption of a `requirements` Task (REQ-ANL-19) is unchanged.

@@ -39,7 +39,8 @@ function sampleStoryId(storybookDir, rel) {
   return hit ? hit.id : null;
 }
 
-async function create({ viewport, storybookDir, root, workers = 1 }) {
+// `storyTimeoutMs` is the bound of the waits for the completed render and the quiet DOM of a story (UI-RN-74); a test passes a short one.
+async function create({ viewport, storybookDir, root, workers = 1, storyTimeoutMs = STORY_TIMEOUT_MS }) {
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
   try {
@@ -53,6 +54,8 @@ async function create({ viewport, storybookDir, root, workers = 1 }) {
       // Storybook marks the body when the story is shown or when it failed to render.
       await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
       if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
+      // UI-RN-74: the wait for the story to have rendered and played, shared with the web layer and the a11y story scan (UI-WEB-302).
+      await browserLib.waitForStoryRendered(page, storyId, { storyTimeoutMs });
       await browserLib.settle(page, { hideToggle: true });
     };
     return {

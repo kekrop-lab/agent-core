@@ -8,6 +8,7 @@
 #   REQ-ANL-18 — an approved requirement whose stamp changed and that is still approved at head is refused under
 #                requirements-edit-returns-draft; the status comes from the fact files, never from the lock
 #   REQ-ANL-19 — for a kind::requirements Task the chore legs on covered and existing facts leave the facts of the package out
+#   MCP-MR-49  — check 4 covers a requirement of the package through a tested fact outside the package that names it in depends
 #   MCP-MR-17  — the author check reads the Tech-Writer email at the target tip and leaves a package-only commit to REQ-ANL-16
 #   MCP-MR-45  — the package-author leg takes a fact file under EITHER config, and the lock is exempt from the package only under BOTH configs
 #   MCP-MR-33  — a chore MR that edits an existing fact is refused, but the package facts of a requirements Task are left out
@@ -113,6 +114,7 @@ function lockText(spec) {
   for (const [id, v] of Object.entries(spec.facts || {})) {
     facts[id] = { fingerprint: v[0], depends: {}, kind: v[1] };
     if (v[2]) facts[id].assets = v[2];
+    for (const dep of v[3] || []) facts[id].depends[dep] = 'a'.repeat(16); // v[3]: the IDs the fact names in depends
   }
   const tests = {};
   for (const [file, ids] of Object.entries(spec.tests || {})) {
@@ -523,6 +525,32 @@ async function main() {
     check('REQ-ANL-19 without requirements.path the facts are judged as for a chore', isFail(r.byRule['doc-first-existing-facts-kept']), JSON.stringify(r.byRule['doc-first-existing-facts-kept']));
     // The kind label is read from the layer: this is the effective kind chore.
     check('REQ-ANL-19 the branch leg reports the requirements Task as a chore', r.byRule['doc-first-branch'].mode === 'chore', JSON.stringify(r.byRule['doc-first-branch']));
+  }
+
+  // ============ MCP-MR-49: check 4 covers a package requirement through the implementation facts that name it ==
+  {
+    const cov = 'doc-first-req-coverage';
+    const pkgFiles = { [PKG_FILE]: reqFile([['R-SHOP-1', 'draft']]) };
+    const base = { facts: { 'R-SHOP-1': [FP1, 'req'], 'I-CART-1': [FP1, 'info'] }, tests: {} };
+    const run = (headFacts, tests, extra) =>
+      legs(Object.assign({ taskLabels: ['kind::change'], commits: [analystCommit], baseLock: base, headLock: { facts: headFacts, tests }, pkgBase: pkgFiles, pkgHead: pkgFiles }, extra || {}));
+    // A test reference at head for the implementation fact; the test predates the MR (also present in the base lock).
+    const tested = { 'tests/cart.test.sh': ['I-CART-1'] };
+    let r = await run({ 'R-SHOP-1': [FP2, 'req'], 'I-CART-1': [FP1, 'info', null, ['R-SHOP-1']] }, tested);
+    check('MCP-MR-49 a changed package requirement covered through a tested implementation fact passes', isPass(r.byRule[cov]) && r.byRule[cov].changedReqFacts === 1, JSON.stringify(r.byRule[cov]));
+    r = await run({ 'R-SHOP-1': [FP2, 'req'], 'I-CART-1': [FP1, 'info', null, ['R-SHOP-1']] }, {});
+    check('MCP-MR-49 a package requirement named only by an untested implementation fact is refused, naming it and the cover', isFail(r.byRule[cov]) && /R-SHOP-1/.test(r.byRule[cov].reason) && /depends of an implementation fact/.test(r.byRule[cov].reason), JSON.stringify(r.byRule[cov]));
+    r = await run({ 'R-SHOP-1': [FP2, 'req'], 'I-CART-1': [FP1, 'info'] }, tested);
+    check('MCP-MR-49 a package requirement named by no implementation fact is refused even though other facts are tested', isFail(r.byRule[cov]) && /R-SHOP-1/.test(r.byRule[cov].reason), JSON.stringify(r.byRule[cov]));
+    // A fact of the package never covers another requirement, whatever references it has.
+    r = await run({ 'R-SHOP-1': [FP2, 'req'], 'R-SHOP-2': [FP1, 'req', null, ['R-SHOP-1']] }, { 'tests/cart.test.sh': ['R-SHOP-2'] }, { pkgBase: { [PKG_FILE]: reqFile([['R-SHOP-1', 'draft'], ['R-SHOP-2', 'draft']]) }, pkgHead: { [PKG_FILE]: reqFile([['R-SHOP-1', 'draft'], ['R-SHOP-2', 'draft']]) } });
+    check('MCP-MR-49 a requirement of the package does not cover another one', isFail(r.byRule[cov]) && /R-SHOP-1/.test(r.byRule[cov].reason), JSON.stringify(r.byRule[cov]));
+    // A req fact outside the package keeps the direct rule: covered through a dependent fact is not enough.
+    const ibase = { facts: { 'I-CART-2': [FP1, 'req'], 'I-CART-1': [FP1, 'info'] }, tests: {} };
+    r = await legs({ taskLabels: ['kind::change'], commits: [analystCommit], baseLock: ibase, headLock: { facts: { 'I-CART-2': [FP2, 'req'], 'I-CART-1': [FP1, 'info', null, ['I-CART-2']] }, tests: tested }, pkgBase: pkgFiles, pkgHead: pkgFiles });
+    check('MCP-MR-49 a non-package req fact without a direct test reference is still refused', isFail(r.byRule[cov]) && /I-CART-2/.test(r.byRule[cov].reason) && /names each fact ID/.test(r.byRule[cov].reason), JSON.stringify(r.byRule[cov]));
+    r = await legs({ taskLabels: ['kind::change'], commits: [analystCommit], baseLock: ibase, headLock: { facts: { 'I-CART-2': [FP2, 'req'], 'I-CART-1': [FP1, 'info'] }, tests: { 'tests/cart.test.sh': ['I-CART-2'] } }, pkgBase: pkgFiles, pkgHead: pkgFiles });
+    check('MCP-MR-49 a non-package req fact with its own test reference passes', isPass(r.byRule[cov]), JSON.stringify(r.byRule[cov]));
   }
 
   // ============ MCP-MR-17 / MCP-MR-33: the unchanged rules stay =====================

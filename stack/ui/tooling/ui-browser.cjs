@@ -193,17 +193,78 @@ const ROOT_POLL_MS = 100;
 
 // findRoot, repeated until the root appears or ROOT_WAIT_MS has passed: the root element, or null (NO-ROOT) only after that
 // wait. A root that appeared late starts its fonts and images only now, after the settle of the page that ran before it, so the
-// page is settled again (UI-WEB-28); `options` are those of settle. Also a root found at the first look is settled: it may have
+// page is settled again (UI-WEB-28); `options` are those of settle, plus `rootWaitMs`: the wait this call may take instead of ROOT_WAIT_MS,
+// for a caller that has already spent part of the shared bound (UI-WEB-302). Also a root found at the first look is settled: it may have
 // appeared while that earlier settle was running, after it had listed the images to wait for, so only a settle that starts after
 // the root is there is sure to wait for the root's images (a slow machine moves the root into that window, never out of it).
 async function waitForRoot(page, id, attribute, options) {
   let root = await findRoot(page, id, attribute);
-  for (const deadline = Date.now() + ROOT_WAIT_MS; root === null && Date.now() < deadline;) {
+  const waitMs = options && options.rootWaitMs !== undefined ? options.rootWaitMs : ROOT_WAIT_MS;
+  for (const deadline = Date.now() + waitMs; root === null && Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, ROOT_POLL_MS));
     root = await findRoot(page, id, attribute);
   }
   if (root !== null) await settle(page, options);
   return root;
+}
+
+// UI-WEB-302: the DOM of a story counts as quiet after this long with no mutation (the figure of UI-WA-47).
+const QUIET_DOM_MS = 300;
+const PHASE_POLL_MS = 50;
+
+// The wait of a story that is captured or scanned, after Storybook marked it shown (`sb-show-main`, which only says the mount STARTED),
+// shared by the screenshot renderers and the accessibility story scan (UI-WEB-302, UI-RN-74, UI-WA-55), in this order: content in the
+// story container, sharing the ROOT_WAIT_MS of UI-WEB-65 with the later wait for the root; Storybook's completed render with its `play`;
+// a DOM with no mutation for QUIET_DOM_MS. The last two are bound by `storyTimeoutMs` together. Not a settle: the caller settles
+// (UI-WEB-28) after. Returns `{ rootWaitMs }`, what is left of the shared bound, for the caller's waitForRoot. A story that fails or does not
+// get there in time is a BrowserError naming it (UI-WEB-303).
+async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIMEOUT_MS } = {}) {
+  const contentStart = Date.now();
+  const hasContainer = await page.evaluate(() => document.getElementById('storybook-root') !== null || document.getElementById('root') !== null);
+  // No container at all is a page that is no Storybook: there is nothing to wait for. An empty one is not an error either: the
+  // capture goes on after the bound and the story is judged as before (an element story with no root is NO-ROOT).
+  // #storybook-root is the container of Storybook 7+, #root the older one.
+  if (hasContainer) {
+    try {
+      await page.waitForFunction(() => [document.getElementById('storybook-root'), document.getElementById('root')]
+        .some((el) => el !== null && (el.childElementCount > 0 || el.textContent.trim() !== '')), undefined, { timeout: ROOT_WAIT_MS });
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e;
+    }
+  }
+  const rootWaitMs = Math.max(0, ROOT_WAIT_MS - (Date.now() - contentStart));
+  const deadline = Date.now() + storyTimeoutMs;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  // The render phase of the preview (Storybook 7+: currentRender.phase, 'completed' once the render and the play function are over,
+  // 'errored' when either failed). A preview with no such phase (older, custom, or no Storybook) skips this wait only.
+  let phase;
+  try {
+    phase = await page.waitForFunction(() => {
+      const preview = window.__STORYBOOK_PREVIEW__;
+      const render = preview && typeof preview === 'object' ? preview.currentRender : null;
+      if (!render || typeof render.phase !== 'string') return 'none';
+      if (render.phase === 'errored' || document.body.classList.contains('sb-show-errordisplay')) return 'errored';
+      return render.phase === 'completed' ? 'completed' : false;
+    }, undefined, { timeout: remaining(), polling: PHASE_POLL_MS });
+  } catch (e) {
+    if (e.name === 'TimeoutError') throw new BrowserError(`the story ${storyId} does not reach the completed render (its play function included) within ${storyTimeoutMs} ms`);
+    throw e;
+  }
+  if ((await phase.jsonValue()) === 'errored') throw new BrowserError(`the story ${storyId} failed to render or its play function threw`);
+  // A mutation observer from here on: the DOM is quiet once the last mutation is QUIET_DOM_MS old.
+  await page.evaluate(() => {
+    const state = { last: performance.now() };
+    window.__uiWebQuiet = state;
+    new MutationObserver(() => { state.last = performance.now(); })
+      .observe(document, { childList: true, attributes: true, characterData: true, subtree: true });
+  });
+  try {
+    await page.waitForFunction((quietMs) => performance.now() - window.__uiWebQuiet.last >= quietMs, QUIET_DOM_MS, { timeout: remaining(), polling: PHASE_POLL_MS });
+  } catch (e) {
+    if (e.name === 'TimeoutError') throw new BrowserError(`the story ${storyId} does not reach a DOM quiet for ${QUIET_DOM_MS} ms within ${storyTimeoutMs} ms`);
+    throw e;
+  }
+  return { rootWaitMs };
 }
 
 // The PNG of the root's bounding box, or null when there is no root. `outset` (CSS px, default 0: the box itself) grows the region on
@@ -384,4 +445,4 @@ function lazyServer(dir) {
   };
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, shootRoot, serveStatic, pagePool, lazyServer };
+module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, serveStatic, pagePool, lazyServer };

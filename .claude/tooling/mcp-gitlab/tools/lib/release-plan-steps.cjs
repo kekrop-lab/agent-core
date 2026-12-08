@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.52.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/release-plan-steps.cjs — the release checklist as DATA (agent-core Task #705): the ordered step
  * list `release_plan` walks, each step's instruction text, and the resolution of a project's own declared

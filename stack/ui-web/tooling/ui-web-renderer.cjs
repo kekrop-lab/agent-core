@@ -56,7 +56,8 @@ const SHOT_OUTSET_PX = 8;
 
 const NO_OUTSET = { top: 0, right: 0, bottom: 0, left: 0 };
 
-async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () => NO_OUTSET }) {
+// `storyTimeoutMs` is the bound of the waits for the completed render and the quiet DOM (UI-WEB-302); a test passes a short one.
+async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () => NO_OUTSET, storyTimeoutMs = STORY_TIMEOUT_MS }) {
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
   try {
@@ -82,7 +83,10 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           .some((el) => el !== null && (el.childElementCount > 0 || el.textContent.trim() !== '')), undefined, { timeout: STORY_TIMEOUT_MS });
         return;
       }
+      // The capture path (UI-WEB-302): the wait shared with the other renderers and the a11y story scan, then the settle of UI-WEB-28.
+      const { rootWaitMs } = await browserLib.waitForStoryRendered(page, storyId, { storyTimeoutMs });
       await browserLib.settle(page, { hideToggle: true });
+      return { rootWaitMs };
     };
     return {
       sample: (file, id, { shotOutset = NO_OUTSET } = {}) => pool.use(async (page) => {
@@ -194,7 +198,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         }
       }),
       story: (storyId) => pool.use(async (page) => {
-        await show(page, storyId);
+        const { rootWaitMs } = await show(page, storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-web-ds'),
           screen: document.body.getAttribute('data-ui-web-screen'),
@@ -204,7 +208,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         if (!params.ds && params.screen && params.state) return { ds: null, screen: params.screen, state: params.state, png: null, geometry: await page.evaluate(snapshotInPage) };
         if (!params.ds || !params.state) return { ds: null, screen: null, state: null, png: null, geometry: null };
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
-        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
+        if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true, rootWaitMs })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
         const geometry = await page.evaluate(snapshotInPage);
         return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutsetOf(params.ds, params.state) }), geometry };
       }),

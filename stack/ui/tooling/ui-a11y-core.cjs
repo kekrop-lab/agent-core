@@ -417,7 +417,9 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
     // With `wait`, a root that is absent is waited for (UI-WEB-65, browserLib.waitForRoot); null only after that.
     const checkRoot = async (w, ds, wait) => {
       const { page } = w;
-      const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true }) : await browserLib.findRoot(page, ds, p.rootAttr);
+      const { rootWaitMs } = w;
+      w.rootWaitMs = undefined;
+      const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true, rootWaitMs }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
       return checkOpenPage(p, page, viewport, rootMarkAttr);
@@ -438,6 +440,9 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         // Storybook marks the body when the story is shown or when it failed to render.
         await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
         if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
+        // UI-WA-55: the story is waited for (content, completed render with its play, quiet DOM) before it is settled, scanned and walked;
+        // what is left of the 10 s shared with the root wait goes to checkStory.
+        w.rootWaitMs = (await browserLib.waitForStoryRendered(page, storyId)).rootWaitMs;
         await browserLib.settle(page, { hideToggle: true });
         const params = await page.evaluate((attrs) => ({
           ds: document.body.getAttribute(attrs.ds),

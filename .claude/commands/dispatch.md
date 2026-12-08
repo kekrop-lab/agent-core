@@ -3,7 +3,7 @@ model: opus
 description: Human gate — authorize the Architect to dispatch the plan already agreed in this session into execution sub-sessions, for a Task, a set of Tasks, an Issue's open child Tasks, several Issues, or any mix of Task/Issue iids. Nothing is dispatched, and no work starts, until this gate is opened.
 argument-hint: [iid | iid iid ... — any mix of task and issue iids, optional]
 ---
-<!-- VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.52.0 — do not edit here; open a task in agent-core -->
 
 # /dispatch
 

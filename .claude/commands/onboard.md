@@ -3,7 +3,7 @@ model: opus
 description: Interview a freshly-bootstrapped consumer and fill in project_params.md, the seven project_patterns.md files and AGENTS.md#global-directives — infers what the repository and its git remote already show, asks only what genuinely cannot be inferred, and never invents a value. Ends with an honest list of what is still unanswered.
 argument-hint: none
 ---
-<!-- VENDORED from agent-core@v2.51.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.52.0 — do not edit here; open a task in agent-core -->
 
 # /onboard
 

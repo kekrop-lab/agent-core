@@ -52,7 +52,10 @@ async function withDocument(fn, arg) {
     fonts: { ready: Promise.resolve() },
     images: images.map((complete) => ({ complete, addEventListener: (ev, cb) => { if (ev === 'load') setTimeout(cb, 5); } })),
     querySelectorAll: (sel) => (sel === '[data-ds]' ? elements() : []),
-    body: { getAttribute: () => null },
+    // The stub page has no story container (so the capture's wait for content is skipped) and no Storybook preview (so its wait for the
+    // completed render is skipped), like a static page that is no Storybook.
+    getElementById: () => null,
+    body: { getAttribute: () => null, classList: { contains: () => false } },
     documentElement: { scrollWidth: pageSize().width, scrollHeight: pageSize().height },
   };
   const hadDocument = 'document' in globalThis;
@@ -92,6 +95,8 @@ class Page {
       const p = params[id] || {};
       return { ds: p.ds === undefined ? null : p.ds, state: p.state === undefined ? null : p.state };
     }
+    // The page's mutation observer of the quiet-DOM wait: the stub page never mutates, so there is nothing to install.
+    if (/MutationObserver/.test(String(fn))) return undefined;
     return withDocument(fn, arg);
   }
   async evaluateHandle(fn, arg) {
@@ -101,6 +106,13 @@ class Page {
       screenshot: async (opts) => { log({ call: 'element.screenshot', opts, dataDs: found.dataDs }); return PNG; },
       evaluate: (fn, arg) => withDocument((a) => fn(found, a), arg),
     } : null) };
+  }
+  // The waits of a capture after the story is shown: the predicate runs against the stub, so the render-phase wait sees a page with no
+  // preview; the quiet-DOM predicate reads a state that a MutationObserver of a real page keeps, and the stub page never mutates: it is quiet.
+  async waitForFunction(fn, arg, opts) {
+    log({ call: 'waitForFunction', opts });
+    const value = /__uiWebQuiet/.test(String(fn)) ? true : await withDocument(fn, arg);
+    return { jsonValue: async () => value };
   }
   async waitForSelector(sel, opts) { log({ call: 'waitForSelector', sel, opts }); }
   async $(sel) { log({ call: '$', sel }); return process.env.FAKE_PW_STORY_ERROR === '1' ? {} : null; }
