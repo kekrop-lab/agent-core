@@ -21608,6 +21608,12 @@
       "UI-RN-8": "647f79cf70e7d4b1",
       "UI-RN-9": "9ff09262dc4ba1e1"
     },
+    "tests/lib/ui-story-wait-phases-browser-cases.cjs": {
+      "UI-WA-55": "e614beb33d17870c",
+      "UI-WA-56": "7f736a527fe3270e",
+      "UI-WEB-302": "1e54dba3780f742d",
+      "UI-WEB-303": "c46838bf84f834a3"
+    },
     "tests/lib/ui-structure-cases.cjs": {
       "UI-DSG-39": "95c07907c7878b16",
       "UI-ENT-2": "e28bd4e487be3d15",
@@ -24149,6 +24155,12 @@
     },
     "tests/ui-rn-tokens.test.sh": {
       "UI-RN-6": "d0b94375d9bec099"
+    },
+    "tests/ui-story-wait-phases-browser.test.sh": {
+      "UI-WA-55": "e614beb33d17870c",
+      "UI-WA-56": "7f736a527fe3270e",
+      "UI-WEB-302": "1e54dba3780f742d",
+      "UI-WEB-303": "c46838bf84f834a3"
     },
     "tests/ui-structure-composition.test.sh": {
       "UI-SCK-1": "4ac66c261e9a1981",

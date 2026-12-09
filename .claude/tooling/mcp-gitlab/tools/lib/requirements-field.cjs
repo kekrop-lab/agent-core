@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.52.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.53.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/requirements-field.cjs — the FORMAT of the requirement field of an Issue description (agent-core Task
  * #974, child of Issue #973). The Issue-side twin of facts-field.cjs (the Task's Facts field) and shaped like it. Pure:

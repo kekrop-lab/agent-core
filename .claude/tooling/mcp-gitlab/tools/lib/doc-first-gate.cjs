@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.52.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.53.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -933,7 +933,17 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
       if (reqTask && inPackageId(id)) continue; // REQ-ANL-19: a requirement is not covered by a test
       if (!b || b.fingerprint !== h.fingerprint || b.kind !== h.kind || !sameAssets(assetsOf(b), assetsOf(h))) changedReq.push(id);
     }
-    const uncovered = changedReq.filter((id) => !covered.has(id)).sort();
+    // MCP-MR-49: a requirement of the package is covered through a tested fact outside the package that names it in
+    // depends (the coverage docs-facts states); a test may not name it directly. Every other fact keeps the direct rule.
+    const coveredThrough = new Set();
+    for (const [fid, f] of Object.entries(headLock.facts)) {
+      if (!covered.has(fid) || inPackageId(fid)) continue;
+      for (const dep of Object.keys((f && f.depends) || {})) coveredThrough.add(dep);
+    }
+    const isCovered = (id) => (inPackageId(id) ? coveredThrough.has(id) : covered.has(id));
+    const uncovered = changedReq.filter((id) => !isCovered(id)).sort();
+    const uncoveredPkg = uncovered.filter((id) => inPackageId(id));
+    const uncoveredDirect = uncovered.filter((id) => !inPackageId(id));
     results.push({
       leg: RULE.reqCoverage,
       result:
@@ -941,8 +951,17 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
           ? ok(RULE.reqCoverage, { changedReqFacts: changedReq.length })
           : fail(
               RULE.reqCoverage,
-              `MR !${mrIid} adds or changes req fact(s) with no test reference at head (check 4): ${listText(uncovered)}. ` +
-                'Fix: add a test that names each fact ID under a configured test path, then run docs-facts accept so the lock records the reference.',
+              `MR !${mrIid} adds or changes req fact(s) with no test coverage at head (check 4): ${listText(uncovered)}. ` +
+                [
+                  uncoveredDirect.length > 0
+                    ? `Fix for ${listText(uncoveredDirect)}: add a test that names each fact ID under a configured test path, then run docs-facts accept so the lock records the reference.`
+                    : '',
+                  uncoveredPkg.length > 0
+                    ? `Fix for ${listText(uncoveredPkg)} (a requirement of the package, which a test may not name): name it in the depends of an implementation fact outside the package and reference that fact from a test, then run docs-facts accept.`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
               { uncoveredFacts: uncovered },
             ),
     });

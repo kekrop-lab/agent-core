@@ -235,8 +235,10 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   const rootWaitMs = Math.max(0, ROOT_WAIT_MS - (Date.now() - contentStart));
   const deadline = Date.now() + storyTimeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  // The render phase of the preview (Storybook 7+: currentRender.phase, 'completed' once the render and the play function are over,
-  // 'errored' when either failed). A preview with no such phase (older, custom, or no Storybook) skips this wait only.
+  // The render phase of the preview (Storybook 7+: currentRender.phase, 'errored' when the render or the play function failed). The render
+  // and the play function are over in 'completed', 'afterEach' and 'finished': 'completed' is transient in Storybook 10, which goes on to
+  // 'afterEach' and 'finished' within a few ms, so a poll that starts late never sees it. Any other phase (playing, aborted, unknown ones)
+  // keeps waiting. A preview with no such phase (older, custom, or no Storybook) skips this wait only.
   let phase;
   try {
     phase = await page.waitForFunction(() => {
@@ -244,7 +246,7 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
       const render = preview && typeof preview === 'object' ? preview.currentRender : null;
       if (!render || typeof render.phase !== 'string') return 'none';
       if (render.phase === 'errored' || document.body.classList.contains('sb-show-errordisplay')) return 'errored';
-      return render.phase === 'completed' ? 'completed' : false;
+      return ['completed', 'afterEach', 'finished'].includes(render.phase) ? 'completed' : false;
     }, undefined, { timeout: remaining(), polling: PHASE_POLL_MS });
   } catch (e) {
     if (e.name === 'TimeoutError') throw new BrowserError(`the story ${storyId} does not reach the completed render (its play function included) within ${storyTimeoutMs} ms`);
