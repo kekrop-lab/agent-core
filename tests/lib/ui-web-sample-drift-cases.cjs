@@ -23,22 +23,25 @@ const component = (selector) => `import { Component } from '@angular/core';\n@Co
 
 // A snapshot as ui-web-geometry.cjs reads it, from a tree: `tops` are the outermost blocks `{id, left, kids}` (each kid `{id, left, kids}` is nested in the
 // one before it, and its parent element is the parent of that block's own); `container` and `area` are the boxes `[left, width]` of the parent element of
-// the first top-level block and of the parent of that element (null: none).
-function snap({ tops, container, area, scroll = 1280, client = 1280 }) {
+// the first top-level block and of the parent of that element (null: none, or no box at all: UI-WEB-379). A block with `left: null` has no box.
+// A top (or a kid) with `out: true` lies inside an element marked `data-ds-outlet` (UI-WEB-375), and so do its kids; the page holds such an element when
+// one block does, or when `outlet` says so.
+function snap({ tops, container, area, scroll = 1280, client = 1280, outlet }) {
   const blocks = [];
-  const add = (b, up, parent) => {
+  const add = (b, up, parent, inside) => {
     const index = blocks.length;
-    blocks.push({ id: b.id, parent, up, left: b.left, width: b.width === undefined ? 100 : b.width, box: null });
-    for (const kid of b.kids || []) add(kid, index, index + 1);
+    const out = inside || b.out === true;
+    blocks.push({ id: b.id, parent, up, out, left: b.left, width: b.left === null ? null : (b.width === undefined ? 100 : b.width), box: b.container === undefined || up === -1 ? null : { container: { left: b.container[0], width: b.container[1] }, area: { left: b.area[0], width: b.area[1] } } });
+    for (const kid of b.kids || []) add(kid, index, index + 1, out);
     return index;
   };
-  const roots = tops.map((t) => ({ index: add(t, -1, t.parent === undefined ? 0 : t.parent), top: t }));
+  const roots = tops.map((t) => ({ index: add(t, -1, t.parent === undefined ? 0 : t.parent, false), top: t }));
   for (const r of roots) {
     const c = r.top.container || container;
     const a = r.top.area === undefined ? area : r.top.area;
-    blocks[r.index].box = { container: { left: c[0], width: c[1] }, area: a === null ? null : { left: a[0], width: a[1] } };
+    blocks[r.index].box = { container: c === null ? null : { left: c[0], width: c[1] }, area: a === null ? null : { left: a[0], width: a[1] } };
   }
-  return { instances: [], drift: JSON.stringify({ blocks, scrollWidth: scroll, clientWidth: client }) };
+  return { instances: [], drift: JSON.stringify({ blocks, outlet: outlet === undefined ? blocks.some((b) => b.out) : outlet, scrollWidth: scroll, clientWidth: client }) };
 }
 const rows = (n) => Array.from({ length: n }, () => ({ id: 'DS-ROW', left: 232 }));
 // The story page of the screen: the blocks of the layout (a sidebar, in a column of its own) come first, then the blocks of the screen in a content area that
@@ -135,6 +138,29 @@ function pair(page, { sample, widths = [1280], extra } = {}) {
   eq('UI-WEB-307 every x is from the left edge of the content area: the same page shifted by a sidebar of any width is no difference', '', driftLines(pair(storyPage({ tops: [NAV, { id: 'DS-HEAD', left: 532 }, { id: 'DS-LIST', left: 532, kids: rows(3) }], container: [532, 936], area: [500, 1000] })).r).join('\n'));
 }
 
+// ---- UI-WEB-378, UI-WEB-379: an element with no box of its own (the browser reads the union of its rendered descendants; with none, null) -------
+{
+  const GHOST = { id: 'DS-GHOST', left: null };
+  const both = { sample: samplePage({ tops: [{ id: 'DS-HEAD', left: 32 }, GHOST, { id: 'DS-LIST@1', left: 32, kids: rows(2) }] }) };
+  const page = storyPage({ tops: [NAV, { id: 'DS-HEAD', left: 232 }, GHOST, { id: 'DS-LIST', left: 232, kids: rows(3) }] });
+  const pr = pair(page, both);
+  eq('UI-WEB-379 UI-WEB-310 a top-level block with no box and no rendered descendant gives no left edge: no columns finding where it is measured as x=0', '', driftLines(pr.r).join('\n'));
+  const d = drift.describe(page, new Set(['DS-NAV']), 1280, true);
+  eq('UI-WEB-379 UI-WEB-310 the columns are those of the other blocks alone', 'count=1 left=32', d.columns.value);
+  eq('UI-WEB-379 UI-WEB-312 the block stays in the blocks fact', 'DS-HEAD,DS-GHOST,DS-LIST,DS-ROW', d.blocks.value);
+  const only = drift.describe(snap({ tops: [GHOST], container: [0, 100], area: [0, 100] }), new Set(), 100, true);
+  eq('UI-WEB-379 UI-WEB-310 a page whose only block has no box has no column, and the block is listed', 'count=0 left= DS-GHOST', `${only.columns.value} ${only.blocks.value}`);
+  const none = drift.describe(snap({ tops: [{ id: 'DS-HEAD', left: 232 }], container: null, area: [200, 1000] }), new Set(), 1280, true);
+  eq('UI-WEB-379 UI-WEB-309 a container with no box and no rendered descendant is `none`', 'none', none.container.value);
+  const gone = pair(storyPage({ container: null }), { sample: samplePage({ container: null }) });
+  eq('UI-WEB-379 UI-WEB-309 a story and a sample whose containers have no box are no difference', '', driftLines(gone.r).filter((l) => l.includes(' container ')).join('\n'));
+  const lone = pair(storyPage({ container: null }));
+  check('UI-WEB-379 UI-WEB-309 a story container with no box against a sample with one: `none`', driftLines(lone.r).includes(line('default@1280', 'container', 'x=32 width=936', 'none')), driftLines(lone.r).join('\n'));
+  const noArea = drift.describe(snap({ tops: [{ id: 'DS-HEAD', left: 232 }], container: [232, 936], area: null }), new Set(), 1280, true);
+  eq('UI-WEB-379 UI-WEB-307 a content area with no box is the window: its width is the width of the window', 1280, noArea.areaWidth);
+  eq('UI-WEB-379 UI-WEB-307 and the left edges are measured from the left edge of the window', 'count=1 left=232', noArea.columns.value);
+}
+
 // ---- UI-WEB-310: the columns alone ------------------------------------------------------------------------------------------------------------
 {
   const { r } = pair(storyPage({ tops: [NAV, { id: 'DS-HEAD', left: 232 }, { id: 'DS-LIST', left: 632, kids: rows(3) }] }));
@@ -160,6 +186,42 @@ function pair(page, { sample, widths = [1280], extra } = {}) {
   eq('UI-WEB-312 UI-WEB-315 a block that the story has and the sample lacks is exactly one finding that names the blocks, both lists in document order', line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW', 'DS-HEAD,DS-LIST,DS-ROW,DS-FOOT'), driftLines(r).join('\n'));
   eq('UI-WEB-312 the same blocks in another order are a difference', line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW', 'DS-LIST,DS-ROW,DS-HEAD'), driftLines(pair(storyPage({ tops: [NAV, { id: 'DS-LIST', left: 232, kids: rows(3) }, { id: 'DS-HEAD', left: 232 }] })).r).join('\n'));
   eq('UI-WEB-308 the ID of a block is its data-ds value without the version: another version is no difference', '', driftLines(pair(storyPage({ tops: [NAV, { id: 'DS-HEAD@7', left: 232 }, { id: 'DS-LIST@3', left: 232, kids: rows(3) }] })).r).join('\n'));
+}
+
+// ---- UI-WEB-375, UI-WEB-308: a block of the layout inside the outlet is kept, outside it is removed, and without an outlet every listed ID is removed -------
+{
+  // The screen renders an instance of the layout's own block (DS-NAV is listed in the slots of the layout) after its list.
+  const NOTICE = { id: 'DS-NAV@2', left: 232 };
+  const withNotice = (over) => storyPage(Object.assign({ tops: [NAV, { id: 'DS-HEAD', left: 232 }, { id: 'DS-LIST', left: 232, kids: rows(3) }, NOTICE] }, over));
+  const sampleWithNotice = samplePage({ tops: [{ id: 'DS-HEAD', left: 32 }, { id: 'DS-LIST@1', left: 32, kids: rows(2) }, { id: 'DS-NAV@2', left: 32 }] });
+  const inOutlet = withNotice({ tops: [NAV, { id: 'DS-HEAD', left: 232, out: true }, { id: 'DS-LIST', left: 232, out: true, kids: rows(3) }, Object.assign({ out: true }, NOTICE)] });
+  const kept = pair(inOutlet, { sample: sampleWithNotice });
+  eq('UI-WEB-375 UI-WEB-308 a listed ID inside the outlet is kept and compared: the sample that has it matches the story, no finding', '', driftLines(kept.r).join('\n'));
+  eq('UI-WEB-375 UI-WEB-308 the layout block outside the outlet is still removed (the run is clean)', 0, kept.r.status);
+  const missing = pair(inOutlet);
+  eq('UI-WEB-375 UI-WEB-308 a listed ID inside the outlet is compared like any other block: a sample without it differs in the blocks', line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW', 'DS-HEAD,DS-LIST,DS-ROW,DS-NAV'), driftLines(missing.r).join('\n'));
+  const outside = pair(withNotice({ outlet: true }), { sample: sampleWithNotice });
+  eq('UI-WEB-375 UI-WEB-308 the same ID outside the outlet is removed (the page has an outlet, the block is not in it): the story lacks it, the blocks differ', line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW,DS-NAV', 'DS-HEAD,DS-LIST,DS-ROW'), driftLines(outside.r).join('\n'));
+  const plain = pair(withNotice(), { sample: sampleWithNotice });
+  eq('UI-WEB-308 UI-WEB-375 a page with no outlet removes every listed ID wherever it stands, as before the marker', line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW,DS-NAV', 'DS-HEAD,DS-LIST,DS-ROW'), driftLines(plain.r).join('\n'));
+  eq('UI-WEB-308 UI-WEB-375 an unlisted block outside the outlet is kept with the marker on the page', '', driftLines(pair(storyPage({ tops: [NAV, { id: 'DS-HEAD', left: 232, out: true }, { id: 'DS-LIST', left: 232, out: true, kids: rows(3) }, { id: 'DS-FOOT', left: 232 }] }), { sample: samplePage({ tops: [{ id: 'DS-HEAD', left: 32 }, { id: 'DS-LIST@1', left: 32, kids: rows(2) }, { id: 'DS-FOOT', left: 32 }] }) }).r).join('\n'));
+  // UI-WEB-376: a listed block (the sidebar of the layout) that CONTAINS the outlet is removed, but the screen's blocks inside the outlet stay, and with no kept
+  // block around them they are the top-level blocks of the story: the container is theirs, not that of the removed block.
+  const shell = storyPage({ tops: [{ id: 'DS-NAV@2', left: 0, container: [0, 1280], area: [0, 1280], kids: [{ id: 'DS-HEAD', left: 232, out: true, container: [232, 936], area: [200, 1000] }, { id: 'DS-LIST', left: 232, out: true, container: [232, 936], area: [200, 1000] }] }], outlet: true });
+  eq('UI-WEB-376 UI-WEB-308 a block inside the outlet survives the removal of the listed block that contains the outlet, and is top-level: the pair agrees', '', driftLines(pair(shell, { sample: samplePage({ tops: [{ id: 'DS-HEAD', left: 32 }, { id: 'DS-LIST@1', left: 32 }] }) }).r).join('\n'));
+  eq('UI-WEB-376 UI-WEB-308 the listed block that contains the outlet is itself removed: only the blocks inside it are compared', 'DS-HEAD,DS-LIST', drift.describe(shell, new Set(['DS-NAV']), 1280, true).blocks.value);
+  eq('UI-WEB-376 UI-WEB-308 without a marker on the page the listed block takes its descendants with it, as before', '', drift.describe(snap({ tops: [{ id: 'DS-NAV', left: 0, container: [0, 1280], area: [0, 1280], kids: [{ id: 'DS-HEAD', left: 232 }] }], outlet: false }), new Set(['DS-NAV']), 1280, true).blocks.value);
+  // UI-WEB-376: a kept block K that contains a removed listed block L that contains the outlet: the blocks inside the outlet are inside K, so only K is top-level.
+  const nested = snap({ tops: [{ id: 'DS-HEAD', left: 0, container: [0, 1280], area: [0, 1280], kids: [{ id: 'DS-NAV@2', left: 232, container: [232, 936], area: [200, 1000], kids: [{ id: 'DS-LIST', left: 232, out: true, container: [232, 936], area: [200, 1000] }] }] }], outlet: true });
+  const nestedState = drift.describe(nested, new Set(['DS-NAV']), 1280, true);
+  eq('UI-WEB-376 UI-WEB-308 a block inside the outlet whose removed listed ancestor lies inside a kept block is not top-level: one column, the kept block\'s', 'count=1 left=0|DS-HEAD,DS-LIST', `${nestedState.columns.value}|${nestedState.blocks.value}`);
+  // UI-WEB-376, UI-WEB-311: a run of repeated sibling blocks inside the outlet is still one.
+  eq('UI-WEB-376 UI-WEB-311 the repeated-sibling collapse still applies inside the outlet', 'DS-LIST,DS-ROW', drift.describe(snap({ tops: [{ id: 'DS-LIST', left: 232, out: true, kids: rows(3).map((r) => Object.assign({ out: true }, r)) }], container: [232, 936], area: [200, 1000], outlet: true }), new Set(['DS-NAV']), 1280, true).blocks.value);
+  const two = drift.describe(snap({ tops: [{ id: 'DS-NAV', left: 0, out: true, parent: 1 }, { id: 'DS-NAV', left: 0, out: true, parent: 2 }, { id: 'DS-NAV', left: 0, parent: 3 }], container: [0, 100], area: [0, 100], outlet: true }), new Set(['DS-NAV']), 100, true);
+  eq('UI-WEB-375 UI-WEB-308 with several marked elements, a listed block is kept when it is inside any of them and removed outside all of them', 'DS-NAV,DS-NAV', two.blocks.value);
+  // A sample takes no removal: its own listed block outside its own marker stays, so it still matches the story that keeps that block inside the outlet.
+  const markedSample = samplePage({ tops: [{ id: 'DS-HEAD', left: 32, out: true }, { id: 'DS-LIST@1', left: 32, out: true, kids: rows(2) }, { id: 'DS-NAV@2', left: 32 }] });
+  eq('UI-WEB-375 a marker in a sample changes nothing: the sample is judged with every block, whether inside the marker or not', '[]', JSON.stringify(drift.judge({ sample: markedSample, story: inOutlet, removed: new Set(['DS-NAV']), width: 1280, narrowest: true })));
 }
 
 // ---- UI-WEB-314: the overflow alone, at the narrowest width only ----------------------------------------------------------------------------

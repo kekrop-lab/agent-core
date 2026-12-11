@@ -159,7 +159,7 @@ rather than with one invented blanket answer.
   lint gate — run `sh scripts/cheap-gate.sh` from the repo root before every commit, whatever tree the
   change touches. It runs the drift guard (source copy) and the light CI checks (`check-task-numbers`,
   the CI-facts / script-API / MCP-matrix drift checks, `check-core-budget`, `check-references`, `check-contract-coverage`), all of them even after a
-  failure. Clean-success signature (last line): `cheap-gate: OK (9/9 checks passed)`.
+  failure. Clean-success signature (last line): the one stated in `.claude/project_params.md#quality-gate-commands`.
 * **For a change under `tooling/mcp-gitlab/**` or `tests/**`: run the test file(s) your change touches
   or that exercise the module you changed, except marked ones** (`sh tests/mcp-gitlab-<module>.test.sh`, or the specific
   file(s) your Task added/modified), from the repo root, before handoff — this is this project's

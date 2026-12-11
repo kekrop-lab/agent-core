@@ -17784,7 +17784,7 @@
         "UI-WEB-281": "ee3fb272e3803501",
         "UI-WEB-282": "1c6a9fd911a74a74",
         "UI-WEB-305": "55681809462271d7",
-        "UI-WEB-307": "ff7919c912f24ad8"
+        "UI-WEB-307": "98ca0f68424d4be8"
       },
       "fingerprint": "9bc5e21226a726a4",
       "kind": "req"
@@ -17792,28 +17792,34 @@
     "UI-WEB-307": {
       "depends": {
         "UI-WEB-278": "4cb789b09247ed1d",
-        "UI-WEB-308": "89722e24cf0391f8"
+        "UI-WEB-308": "0316a9bb21bb56ea",
+        "UI-WEB-375": "545e432ea17d1e7a",
+        "UI-WEB-378": "cabdeba09d5ea1a1",
+        "UI-WEB-379": "25d9cc0d51eece74"
       },
-      "fingerprint": "ff7919c912f24ad8",
+      "fingerprint": "98ca0f68424d4be8",
       "kind": "req"
     },
     "UI-WEB-308": {
       "depends": {
         "UI-MCK-5": "ce33ef1ad3bb67c1",
         "UI-STP-6": "780d814ad9b57b7d",
-        "UI-STP-7": "6ec641d46dbe3b0e"
+        "UI-STP-7": "6ec641d46dbe3b0e",
+        "UI-WEB-376": "2a4ba1a0614381eb"
       },
-      "fingerprint": "89722e24cf0391f8",
+      "fingerprint": "0316a9bb21bb56ea",
       "kind": "req"
     },
     "UI-WEB-309": {
       "depends": {
-        "UI-WEB-307": "ff7919c912f24ad8",
-        "UI-WEB-308": "89722e24cf0391f8",
+        "UI-WEB-307": "98ca0f68424d4be8",
+        "UI-WEB-308": "0316a9bb21bb56ea",
         "UI-WEB-313": "8ad5feadd35e62b5",
-        "UI-WEB-315": "0ef3d546ffbd2844"
+        "UI-WEB-315": "0ef3d546ffbd2844",
+        "UI-WEB-378": "cabdeba09d5ea1a1",
+        "UI-WEB-379": "25d9cc0d51eece74"
       },
-      "fingerprint": "e61b6c146a4448c1",
+      "fingerprint": "f817b1cf045df967",
       "kind": "req"
     },
     "UI-WEB-31": {
@@ -17830,26 +17836,28 @@
     },
     "UI-WEB-310": {
       "depends": {
-        "UI-WEB-308": "89722e24cf0391f8",
+        "UI-WEB-308": "0316a9bb21bb56ea",
         "UI-WEB-311": "73f7dbdd42d658d4",
         "UI-WEB-313": "8ad5feadd35e62b5",
         "UI-WEB-315": "0ef3d546ffbd2844",
-        "UI-WEB-319": "8cfd192ad2a8c5e1"
+        "UI-WEB-319": "8cfd192ad2a8c5e1",
+        "UI-WEB-378": "cabdeba09d5ea1a1",
+        "UI-WEB-379": "25d9cc0d51eece74"
       },
-      "fingerprint": "5f40e06aa10c2a28",
+      "fingerprint": "08baf505011a2813",
       "kind": "req"
     },
     "UI-WEB-311": {
       "depends": {
         "UI-MCK-5": "ce33ef1ad3bb67c1",
-        "UI-WEB-308": "89722e24cf0391f8"
+        "UI-WEB-308": "0316a9bb21bb56ea"
       },
       "fingerprint": "73f7dbdd42d658d4",
       "kind": "req"
     },
     "UI-WEB-312": {
       "depends": {
-        "UI-WEB-308": "89722e24cf0391f8",
+        "UI-WEB-308": "0316a9bb21bb56ea",
         "UI-WEB-311": "73f7dbdd42d658d4",
         "UI-WEB-315": "0ef3d546ffbd2844"
       },
@@ -17859,8 +17867,8 @@
     "UI-WEB-313": {
       "depends": {
         "UI-WEB-279": "aa143063bff07416",
-        "UI-WEB-309": "e61b6c146a4448c1",
-        "UI-WEB-310": "5f40e06aa10c2a28",
+        "UI-WEB-309": "f817b1cf045df967",
+        "UI-WEB-310": "08baf505011a2813",
         "UI-WEB-314": "4ccdcfdd72e486fd"
       },
       "fingerprint": "8ad5feadd35e62b5",
@@ -17880,8 +17888,8 @@
       "depends": {
         "UI-WEB-284": "b75f234ca475c753",
         "UI-WEB-30": "f3000cf2f024aba2",
-        "UI-WEB-309": "e61b6c146a4448c1",
-        "UI-WEB-310": "5f40e06aa10c2a28",
+        "UI-WEB-309": "f817b1cf045df967",
+        "UI-WEB-310": "08baf505011a2813",
         "UI-WEB-312": "d539c2e33f82baae",
         "UI-WEB-314": "4ccdcfdd72e486fd"
       },
@@ -18316,6 +18324,42 @@
         "UI-WEB-370": "3d12ea816bd94733"
       },
       "fingerprint": "ef4b90f441ae3dc8",
+      "kind": "req"
+    },
+    "UI-WEB-375": {
+      "depends": {
+        "UI-WEB-308": "0316a9bb21bb56ea"
+      },
+      "fingerprint": "545e432ea17d1e7a",
+      "kind": "req"
+    },
+    "UI-WEB-376": {
+      "depends": {
+        "UI-WEB-308": "0316a9bb21bb56ea",
+        "UI-WEB-375": "545e432ea17d1e7a"
+      },
+      "fingerprint": "2a4ba1a0614381eb",
+      "kind": "req"
+    },
+    "UI-WEB-378": {
+      "depends": {
+        "UI-WEB-307": "98ca0f68424d4be8",
+        "UI-WEB-308": "0316a9bb21bb56ea",
+        "UI-WEB-309": "f817b1cf045df967",
+        "UI-WEB-310": "08baf505011a2813"
+      },
+      "fingerprint": "cabdeba09d5ea1a1",
+      "kind": "req"
+    },
+    "UI-WEB-379": {
+      "depends": {
+        "UI-WEB-307": "98ca0f68424d4be8",
+        "UI-WEB-309": "f817b1cf045df967",
+        "UI-WEB-310": "08baf505011a2813",
+        "UI-WEB-312": "d539c2e33f82baae",
+        "UI-WEB-378": "cabdeba09d5ea1a1"
+      },
+      "fingerprint": "25d9cc0d51eece74",
       "kind": "req"
     },
     "UI-WEB-38": {
@@ -21396,7 +21440,8 @@
       "UI-LAY-8": "2c13bb3aef96042b"
     },
     "tests/lib/fake-playwright.cjs": {
-      "UI-WEB-275": "ec568a3ffc9d3d45"
+      "UI-WEB-275": "ec568a3ffc9d3d45",
+      "UI-WEB-375": "545e432ea17d1e7a"
     },
     "tests/lib/fake-renderer.cjs": {
       "UI-WEB-123": "76325958f8485744",
@@ -22708,7 +22753,12 @@
       "UI-WEB-277": "dbcf77612b4e33bb",
       "UI-WEB-278": "4cb789b09247ed1d",
       "UI-WEB-279": "aa143063bff07416",
-      "UI-WEB-280": "e298344af015c7b9"
+      "UI-WEB-280": "e298344af015c7b9",
+      "UI-WEB-307": "98ca0f68424d4be8",
+      "UI-WEB-309": "f817b1cf045df967",
+      "UI-WEB-310": "08baf505011a2813",
+      "UI-WEB-378": "cabdeba09d5ea1a1",
+      "UI-WEB-379": "25d9cc0d51eece74"
     },
     "tests/lib/ui-web-geometry-cases.cjs": {
       "UI-BRD-29": "98a3c5cc6507e37d",
@@ -22799,10 +22849,10 @@
     "tests/lib/ui-web-sample-drift-cases.cjs": {
       "UI-WEB-305": "55681809462271d7",
       "UI-WEB-306": "9bc5e21226a726a4",
-      "UI-WEB-307": "ff7919c912f24ad8",
-      "UI-WEB-308": "89722e24cf0391f8",
-      "UI-WEB-309": "e61b6c146a4448c1",
-      "UI-WEB-310": "5f40e06aa10c2a28",
+      "UI-WEB-307": "98ca0f68424d4be8",
+      "UI-WEB-308": "0316a9bb21bb56ea",
+      "UI-WEB-309": "f817b1cf045df967",
+      "UI-WEB-310": "08baf505011a2813",
       "UI-WEB-311": "73f7dbdd42d658d4",
       "UI-WEB-312": "d539c2e33f82baae",
       "UI-WEB-313": "8ad5feadd35e62b5",
@@ -22811,7 +22861,11 @@
       "UI-WEB-316": "b46f78473df1aba2",
       "UI-WEB-317": "3f5243c7ce5ff9a0",
       "UI-WEB-318": "51671c63bcc320a1",
-      "UI-WEB-319": "8cfd192ad2a8c5e1"
+      "UI-WEB-319": "8cfd192ad2a8c5e1",
+      "UI-WEB-375": "545e432ea17d1e7a",
+      "UI-WEB-376": "2a4ba1a0614381eb",
+      "UI-WEB-378": "cabdeba09d5ea1a1",
+      "UI-WEB-379": "25d9cc0d51eece74"
     },
     "tests/lib/ui-web-screen-baselines-browser-cases.cjs": {
       "UI-WEB-275": "ec568a3ffc9d3d45",
@@ -22820,13 +22874,15 @@
       "UI-WEB-283": "876e0de8e6bfd84f",
       "UI-WEB-289": "115e6626ee530d66",
       "UI-WEB-306": "9bc5e21226a726a4",
-      "UI-WEB-307": "ff7919c912f24ad8",
-      "UI-WEB-308": "89722e24cf0391f8",
-      "UI-WEB-310": "5f40e06aa10c2a28",
+      "UI-WEB-307": "98ca0f68424d4be8",
+      "UI-WEB-308": "0316a9bb21bb56ea",
+      "UI-WEB-310": "08baf505011a2813",
       "UI-WEB-311": "73f7dbdd42d658d4",
       "UI-WEB-314": "4ccdcfdd72e486fd",
       "UI-WEB-315": "0ef3d546ffbd2844",
-      "UI-WEB-316": "b46f78473df1aba2"
+      "UI-WEB-316": "b46f78473df1aba2",
+      "UI-WEB-375": "545e432ea17d1e7a",
+      "UI-WEB-376": "2a4ba1a0614381eb"
     },
     "tests/lib/ui-web-screen-baselines-cases.cjs": {
       "UI-AFF-27": "b339129b417c3b31",
@@ -22859,7 +22915,7 @@
       "UI-WEB-3": "9522e49f680ac2a2",
       "UI-WEB-30": "f3000cf2f024aba2",
       "UI-WEB-305": "55681809462271d7",
-      "UI-WEB-308": "89722e24cf0391f8",
+      "UI-WEB-308": "0316a9bb21bb56ea",
       "UI-WEB-31": "c3187d97bb285e6a",
       "UI-WEB-32": "ce76c5108b7fbe21",
       "UI-WEB-39": "4a0de10ee5a731f3",

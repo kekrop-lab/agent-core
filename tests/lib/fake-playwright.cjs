@@ -33,6 +33,9 @@ function elements() {
     dataDs: e.dataDs,
     // What the snapshot of the geometry rules reads (ui-web-geometry.cjs, UI-WEB-275): the stub page is flat and marks no end slot.
     parentElement: null,
+    // The snapshot also asks whether an element has a box of its own and, when it has none, walks its children; the stub elements are boxed and flat.
+    children: [],
+    getClientRects: () => [{}],
     querySelectorAll: () => [],
     getBoundingClientRect: () => {
       const r = e.rect || { left: 0, top: 0, width: 10, height: 10 };
@@ -55,6 +58,8 @@ async function withDocument(fn, arg) {
     // The stub page has no story container (so the capture's wait for content is skipped) and no Storybook preview (so its wait for the
     // completed render is skipped), like a static page that is no Storybook.
     getElementById: () => null,
+    // The snapshot asks whether the page holds a `data-ds-outlet` element (UI-WEB-375): the stub page holds none.
+    querySelector: () => null,
     body: { getAttribute: () => null, classList: { contains: () => false } },
     documentElement: { scrollWidth: pageSize().width, scrollHeight: pageSize().height },
   };

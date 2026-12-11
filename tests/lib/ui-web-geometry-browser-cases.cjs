@@ -169,6 +169,39 @@ async function main() {
     await browser.close();
   }
 
+  // UI-WEB-378, UI-WEB-379: the boxes of the drift part for an element with no box of its own (`display: contents`), in a real Chromium. Pages are
+  // static; the numbers follow from the margins and widths written in them (the page is read from the left edge of the page, no scroll).
+  const drifted = await playwright.chromium.launch({ headless: true });
+  try {
+    const page = await drifted.newPage({ viewport: { width: 400, height: 200 } });
+    const read = async (body) => {
+      await page.setContent(`<style>body{margin:0}</style>${body}`);
+      return JSON.parse((await page.evaluate(geometry.snapshotInPage)).drift);
+    };
+    const flat = (box) => (box === null ? null : `${box.left},${box.width}`);
+    // a block with display: contents: its box is the union of its children, one of which is itself display: contents (the recursion)
+    const block = await read('<div style="padding-left:20px"><div data-ds="DS-A@1" style="display:contents"><div style="margin-left:30px;width:100px;height:10px"></div><div style="display:contents"><div style="margin-left:10px;width:200px;height:10px"></div></div></div></div>');
+    eq('UI-WEB-378 UI-WEB-310 the box of a block with display: contents is the union of the border boxes of its rendered descendants, those of a nested display: contents one included: left 30, width 200 (not the first child: 50, 100)', '30,200', `${block.blocks[0].left},${block.blocks[0].width}`);
+    const sampleDrift = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-sample-drift.cjs'));
+    eq('UI-WEB-378 UI-WEB-310 the left edge of that block is its column, measured from the left edge of the window as of a block that has its own box', 'count=1 left=30', sampleDrift.describe({ drift: JSON.stringify(block) }, new Set(), 400, false).columns.value);
+    // the container with display: contents: its box is the union of its blocks, and the content area is its parent
+    const container = await read('<main style="margin-left:10px;width:300px"><section style="display:contents"><div data-ds="DS-A@1" style="margin-left:40px;width:100px;height:10px"></div><div data-ds="DS-B@1" style="margin-left:60px;width:200px;height:10px"></div></section></main>');
+    eq('UI-WEB-378 UI-WEB-309 the container with display: contents is the union of its blocks (left 50, width 220), not x=0 width=0', '50,220', flat(container.blocks[0].box.container));
+    eq('UI-WEB-307 the content area is the parent of that container, a box of its own', '10,300', flat(container.blocks[0].box.area));
+    // the content area with display: contents: the union of its children, the container among them
+    const area = await read('<div style="display:contents"><div style="margin-left:25px;width:100px"><div data-ds="DS-A@1" style="height:10px"></div></div><div style="margin-left:5px;width:300px;height:5px"></div></div>');
+    eq('UI-WEB-378 UI-WEB-307 the content area with display: contents is the union of its children (left 5, width 300)', '5,300', flat(area.blocks[0].box.area));
+    eq('UI-WEB-378 UI-WEB-309 the container of that page is a box of its own', '25,100', flat(area.blocks[0].box.container));
+    // no box and no rendered descendant: never measured as 0
+    const ghost = await read('<div data-ds="DS-A@1" style="margin-left:15px;width:50px;height:10px"></div><div data-ds="DS-G@1" style="display:contents"></div><div data-ds="DS-H@1" style="display:contents"><span style="display:none"></span></div>');
+    eq('UI-WEB-379 a block with display: contents and no rendered descendant (or only display: none ones) has no box, and is still a block of the page', 'DS-A@1,DS-G@1,DS-H@1 15,50 null,null null,null', `${ghost.blocks.map((b) => b.id).join(',')} ${ghost.blocks.map((b) => `${b.left},${b.width}`).slice(0, 1)} ${ghost.blocks.slice(1).map((b) => `${b.left},${b.width}`).join(' ')}`);
+    eq('UI-WEB-379 UI-WEB-310 those blocks give no left edge: one column, the block that has a box', 'count=1 left=15', sampleDrift.describe({ drift: JSON.stringify(ghost) }, new Set(), 400, false).columns.value);
+    const noContainer = await read('<div style="display:contents"><div data-ds="DS-G@1" style="display:none"></div></div>');
+    eq('UI-WEB-379 UI-WEB-309 a container with display: contents and no rendered descendant has no box: the container is none', 'none', sampleDrift.describe({ drift: JSON.stringify(noContainer) }, new Set(), 400, false).container.value);
+  } finally {
+    await drifted.close();
+  }
+
   finish('the real renderer reads the page of an element story and of a screen story into the snapshot of the geometry rules in a real Chromium (end slots by data-ds-end, boxes from the left edge of the page, parents, no box, nested instances), and row-end-slot fails a ragged list and passes lists aligned on their left or right edges');
 }
 

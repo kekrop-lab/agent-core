@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mergeability-checks.cjs — the HOST'S OWN mergeability-check list
  * (agent-core Task #630, child of Issue #628; the shape measured live by

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core
 /*
  * tools/variable-delete.cjs — `variable_delete` (#901). Deletes ONE project
  * CI/CD variable by key and environment scope. Served to the Architect and

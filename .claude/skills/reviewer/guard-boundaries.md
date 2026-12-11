@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core -->
 # Reviewer: guard boundaries and detectors
 
 Read when the diff touches `tooling/hooks`, `tooling/mcp-gitlab` or a drift guard. The scoring rule (a gap in a boundary is the defect, a documented gap in a detector is Minor at most) is in `SKILL.md#what-to-check`.

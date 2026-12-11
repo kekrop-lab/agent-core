@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core
 /*
  * tools/status-transition.cjs — `status_transition` (#253, one of the
  * "three owned operations" alongside item_block/item_unblock and

@@ -14,7 +14,7 @@ file only on reuse — `SKILL.md` stays untouched.
   the drift guard (`.claude/tooling/instructions-drift.sh`, the vendored copy `.gitlab-ci.yml` actually
   runs — see `tooling/instructions-drift.sh` for the source), not a compiler/lint gate.
   Before every commit run `sh scripts/cheap-gate.sh` (the drift guard from source plus the light CI
-  checks; clean-success signature `cheap-gate: OK (9/9 checks passed)`).
+  checks; clean-success signature: see `.claude/project_params.md#quality-gate-commands`).
 
 ## `instructions-drift` CI job
 * `.gitlab-ci.yml` `instructions-drift` job (mirrors the consumers' own job of the same name):

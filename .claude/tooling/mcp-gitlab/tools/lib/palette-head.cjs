@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/palette-head.cjs — reads the palette of a pushed commit from the LOCAL git object store (MCP-PIPE-13), for the
  * `ui_screenshots_run` tool. No repository archive, no working tree, no index: the commit is named by its sha, so an uncommitted edit or

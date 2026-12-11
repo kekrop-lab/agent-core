@@ -40,7 +40,17 @@ var cells = '<div class="cols"><div class="cell"></div><div class="cell"></div><
 var layout = '<div style="display:flex"><aside data-ds="DS-NAV@1" style="width:200px;height:50px">nav</aside><div style="flex:1"><div style="width:600px;margin:0 auto">'
   + '<section data-ds="DS-HEAD@1" style="height:20px">head</section><div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div></div>'
   + '</div></div></div>';
+// UI-WEB-375: the same page with the placement of the screens marked: the sidebar of the layout stands outside the marked element, and the screen renders
+// an instance of that same block (DS-NAV) inside it, after its own content.
+var outlet = '<div style="display:flex"><aside data-ds="DS-NAV@1" style="width:200px;height:50px">nav</aside><div data-ds-outlet style="flex:1"><div style="width:600px;margin:0 auto">'
+  + '<section data-ds="DS-HEAD@1" style="height:20px">head</section><div data-ds="DS-NAV@1" style="height:10px"></div>'
+  + '</div></div></div>';
+// UI-WEB-376: the listed block of the layout (DS-NAV) wraps the marked element: it is removed, the screen's blocks inside the marked element stay.
+var shell = '<div style="display:flex"><div data-ds="DS-NAV@1" style="display:flex;width:1280px"><div data-ds-outlet style="width:600px;margin:0 auto">'
+  + '<section data-ds="DS-HEAD@1" style="height:20px">head</section><section data-ds="DS-LIST@1" style="height:10px"></section></div></div></div>';
 var STORIES = {
+  'shell--default': ['screen', 'src/app/shell', 'default', shell],
+  'outlet--default': ['screen', 'src/app/outlet', 'default', outlet],
   'blocks--default': ['screen', 'src/app/blocks', 'default', layout],
   'home--default': ['screen', 'src/app/home', 'default', cells],
   'main--default': ['screen', 'src/app/layouts/main', 'default', cells],
@@ -106,6 +116,12 @@ async function main() {
     eq('UI-WEB-306 UI-WEB-307 the window of the sample is the width of the content area of the story, 1280 - 200', 1080, drift.windowWidth(blocks.geometry, removed, 1280));
     eq('UI-WEB-308 without the removal the sidebar is the first top-level block', 'DS-NAV,DS-HEAD,DS-ROW', drift.describe(blocks.geometry, new Set(), 1280, true).blocks.value);
     eq('UI-WEB-314 a page that fits its window does not overflow', 'no', story.overflow.value);
+    // UI-WEB-375: the snapshot tells which blocks lie inside the marked element; only the block of the layout outside it is removed.
+    const marked = await r.screenStory('outlet--default', 1280);
+    eq('UI-WEB-375 UI-WEB-308 a listed block inside the data-ds-outlet element is kept, the same block outside it is removed', 'DS-HEAD,DS-NAV', drift.describe(marked.geometry, removed, 1280, true).blocks.value);
+    const shelled = drift.describe((await r.screenStory('shell--default', 1280)).geometry, removed, 1280, true);
+    eq('UI-WEB-376 UI-WEB-308 a listed block that contains the outlet is removed and the blocks inside the outlet are kept as top-level blocks, their container being the marked element (x 340, width 600)', 'DS-HEAD,DS-LIST|x=340 width=600', `${shelled.blocks.value}|${shelled.container.value}`);
+    eq('UI-WEB-308 UI-WEB-375 a page with no data-ds-outlet element removes every listed block wherever it stands', 'DS-HEAD,DS-ROW', drift.describe(blocks.geometry, removed, 1280, true).blocks.value);
     const sampleFile = path.join(root, 'sample.html');
     put(root, 'sample.html', '<!doctype html><html><body style="margin:0"><div style="width:600px;margin:0 auto"><section data-ds="DS-HEAD@1" style="height:20px">head</section><div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div></div></div></body></html>');
     const sample = await r.sampleSnapshot(sampleFile, 1080);

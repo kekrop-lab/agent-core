@@ -3,10 +3,12 @@
 // four compared facts and their comparison; the browser reads of the page are `snapshotInPage` (ui-web-geometry.cjs, the `drift` part of the snapshot) and
 // `sampleSnapshot` of the renderer. Plain data in, plain data out, so that it runs without a browser.
 //
-// The `drift` part of a snapshot, as snapshotInPage reads it, is the JSON text of { blocks, scrollWidth, clientWidth }; `blocks` holds one entry per element tagged `data-ds`, in
+// The `drift` part of a snapshot, as snapshotInPage reads it, is the JSON text of { blocks, outlet, scrollWidth, clientWidth }; `blocks` holds one entry per element tagged `data-ds`, in
 // document order: { id (the attribute as written), parent (a number equal for blocks of one parent element), up (the index of the nearest block that
-// contains it, else -1), left, width (its border box, CSS px from the left edge of the page), box }; `box` is null unless `up` is -1, then it holds
-// { container: {left, width} (the parent element), area: {left, width} (the parent of the container, or null when it has none) }.
+// contains it, else -1), out (true when an ancestor element carries `data-ds-outlet`, UI-WEB-375), left, width (its border box, CSS px from the left edge of the page; for an element with no box of its own the union of its rendered
+// descendants, UI-WEB-378; both null when it has no rendered descendant either, UI-WEB-379), box }; `box` is null unless `up` is -1 or `out` is true, then it holds
+// { container: {left, width} (the parent element, or null when it has no box, UI-WEB-379), area: {left, width} (the parent of the container, or null when it has
+// none or no box) }; `outlet` is true when the page holds an element with `data-ds-outlet`.
 
 'use strict';
 
@@ -26,25 +28,39 @@ const idOf = (raw) => String(raw).split('@')[0];
 
 const near = (a, b) => Math.abs(a - b) <= TOLERANCE_PX;
 
-// UI-WEB-308, UI-WEB-311: the blocks that are kept, in document order, as indexes into `drift.blocks`: no block of the layout (`removed`, a Set of IDs, with
-// all it contains), and no block of a run of repeated siblings after the first (with all it contains).
+// UI-WEB-308, UI-WEB-311, UI-WEB-376: the blocks that are kept, in document order, as indexes into `drift.blocks`: no block of the layout (`removed`, a Set of IDs, with
+// all it contains), and no block of a run of repeated siblings after the first (with all it contains). When the page holds a `data-ds-outlet` element, a block
+// inside one is protected: it is never of the layout and never goes with a removed block that contains it (it then counts as top-level, see `topLevel`).
 function keptBlocks(drift, removed) {
-  const gone = [];
+  const layoutGone = [];
+  const runGone = [];
   const kept = [];
   const lastOfParent = new Map();
   drift.blocks.forEach((b, i) => {
+    // Without an outlet on the page `out` is ignored: every listed ID is removed wherever it stands.
+    const protectedBlock = drift.outlet === true && b.out === true;
     // A block goes with the block that contains it: the container always precedes it in document order.
-    let drop = removed.has(idOf(b.id)) || (b.up >= 0 && gone[b.up]);
-    if (!drop) {
+    layoutGone[i] = !protectedBlock && (removed.has(idOf(b.id)) || (b.up >= 0 && layoutGone[b.up]));
+    runGone[i] = b.up >= 0 && runGone[b.up];
+    if (!layoutGone[i] && !runGone[i]) {
       // A run is blocks of one parent element that follow each other: the previous one is the last block that parent element had so far.
       const previous = lastOfParent.get(b.parent);
-      if (previous !== undefined && idOf(drift.blocks[previous].id) === idOf(b.id)) drop = true;
+      if (previous !== undefined && idOf(drift.blocks[previous].id) === idOf(b.id)) runGone[i] = true;
       else lastOfParent.set(b.parent, i);
     }
-    gone[i] = drop;
-    if (!drop) kept.push(i);
+    if (!layoutGone[i] && !runGone[i]) kept.push(i);
   });
   return kept;
+}
+
+// UI-WEB-308, UI-WEB-376: the top-level blocks among the kept ones: those that no other kept block contains.
+function topLevel(drift, kept) {
+  const isKept = new Set(kept);
+  return kept.filter((i) => {
+    // The whole chain of containing blocks: a removed block (a layout block that holds the outlet) does not end the walk, a kept block above it still contains this one.
+    for (let a = drift.blocks[i].up; a >= 0; a = drift.blocks[a].up) if (isKept.has(a)) return false;
+    return true;
+  });
 }
 
 // UI-WEB-310: the ascending left edges merged into columns; an edge joins the column when it is within the tolerance of that column's smallest edge.
@@ -64,15 +80,17 @@ function columnsOf(lefts) {
 function describe(snapshot, removed, windowWidth, ownArea) {
   const drift = JSON.parse(snapshot.drift);
   const kept = keptBlocks(drift, removed);
-  const roots = kept.filter((i) => drift.blocks[i].up === -1);
+  const roots = topLevel(drift, kept);
   let container = null;
   let area = { left: 0, width: windowWidth };
   if (roots.length > 0) {
     const box = drift.blocks[roots[0]].box;
+    // UI-WEB-379: a box that is null has no box and no rendered descendant: the container is `none`, the content area the window.
     container = box.container;
     if (ownArea && box.area !== null) area = box.area;
   }
-  const columns = columnsOf(roots.map((i) => drift.blocks[i].left - area.left));
+  // UI-WEB-379: a block with no box gives no left edge (it stays in `blocks`).
+  const columns = columnsOf(roots.filter((i) => drift.blocks[i].left !== null).map((i) => drift.blocks[i].left - area.left));
   const ids = kept.map((i) => idOf(drift.blocks[i].id));
   return {
     areaWidth: Math.max(1, Math.round(area.width)),
