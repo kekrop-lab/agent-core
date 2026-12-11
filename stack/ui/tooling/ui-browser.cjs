@@ -269,6 +269,50 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   return { rootWaitMs };
 }
 
+// UI-WEB-28: a shot that never passes through a 1x1 window. Playwright's `fullPage` capture shrinks the window and restores it, and a
+// CSS anchor-positioned element keeps the position-try fallback it chose at that size; which frame lands in the PNG is a race, so one
+// source gave different images. Instead the window is grown to what the shot needs, the page is settled again for the new layout
+// (`settleOptions` are those of settle), an ordinary capture of the window follows, and the window is put back, because a pool hands
+// the page to the next call. What the shot needs: with a `clip` (page coordinates), the window up to the clip's right and bottom edge and
+// no further, so a clip inside the window changes nothing (no resize, no new measure: the clip was computed in the window it is captured
+// in); without one, the whole document, max(window, scroll size) in both directions, the extent `fullPage` covered, horizontal overflow
+// included. The window never gets smaller than it is. The page is scrolled to its origin first, so page and window coordinates are the same.
+// A window that grows relays the page out (a `min-width` media rule, `vh` sizes), so the clip given may be stale: `measure` (optional,
+// returns the clip) is called again after the settle in the grown window and its clip is the one shot. If that clip still reaches past the
+// grown window, the window grows once more to it, is settled and measured again; there it stops (bounded), and the latest clip is shot.
+async function shootPage(page, { clip, measure, settleOptions } = {}) {
+  const size = page.viewportSize();
+  if (size === null || size === undefined) throw new BrowserError('the page has no viewport size: a capture without fullPage sizes the window to what it shoots');
+  const need = clip !== undefined
+    ? { width: Math.ceil(clip.x + clip.width), height: Math.ceil(clip.y + clip.height) }
+    : await page.evaluate(() => ({ width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.documentElement.scrollHeight) }));
+  const options = { animations: 'disabled', caret: 'hide', type: 'png' };
+  if (clip !== undefined) options.clip = clip;
+  await page.evaluate(() => window.scrollTo(0, 0));
+  let width = Math.max(size.width, need.width);
+  let height = Math.max(size.height, need.height);
+  if (height === size.height && width === size.width) return page.screenshot(options);
+  await page.setViewportSize({ width, height });
+  try {
+    await settle(page, settleOptions);
+    if (clip !== undefined && measure !== undefined) {
+      options.clip = await measure();
+      const wider = Math.max(width, Math.ceil(options.clip.x + options.clip.width));
+      const higher = Math.max(height, Math.ceil(options.clip.y + options.clip.height));
+      if (wider !== width || higher !== height) {
+        width = wider;
+        height = higher;
+        await page.setViewportSize({ width, height });
+        await settle(page, settleOptions);
+        options.clip = await measure();
+      }
+    }
+    return await page.screenshot(options);
+  } finally {
+    await page.setViewportSize(size);
+  }
+}
+
 // The PNG of the root's bounding box, or null when there is no root. `outset` (CSS px, default 0: the box itself) grows the region on
 // every side, clamped to the page, so what a box paints outside itself (a focus ring) is in the shot. The default stays 0 because the
 // shared driver also serves a layer whose captured region is the box alone (UI-RN-19); the web renderer passes its own outset (UI-WEB-27).
@@ -283,7 +327,10 @@ async function shootRoot(page, id, attribute, outset = 0, region = {}) {
   const extra = { top: 0, right: 0, bottom: 0, left: 0, ...(region.extra || {}) };
   // Page coordinates, whole pixels, rounded outwards so the box is never cut by a fraction; the page is as large as its scrollable
   // content (never smaller than the viewport), which is where the region stops at an edge.
-  const clip = await root.evaluate((el, { grow, wantExtent, more }) => {
+  // A function, not a value: a window that has to grow relays the page out, so the region is measured again in the grown window (shootPage).
+  // The window UI-WEB-295 clamps to is the one the page was shown in, not the grown one: a child that reaches past it stays clipped to it.
+  const shown = page.viewportSize();
+  const measure = () => root.evaluate((el, { grow, wantExtent, more, view }) => {
     const scrollX = window.scrollX || 0;
     const scrollY = window.scrollY || 0;
     const box = el.getBoundingClientRect();
@@ -344,8 +391,8 @@ async function shootRoot(page, id, attribute, outset = 0, region = {}) {
         }
         l = Math.max(l, 0);
         t = Math.max(t, 0);
-        r = Math.min(r, window.innerWidth);
-        bt = Math.min(bt, window.innerHeight);
+        r = Math.min(r, view === null ? window.innerWidth : view.width);
+        bt = Math.min(bt, view === null ? window.innerHeight : view.height);
         if (r > l && bt > t) {
           left = Math.min(left, l);
           top = Math.min(top, t);
@@ -360,9 +407,9 @@ async function shootRoot(page, id, attribute, outset = 0, region = {}) {
     const x1 = Math.min(doc.scrollWidth, Math.ceil(right + scrollX + grow + more.right));
     const y1 = Math.min(doc.scrollHeight, Math.ceil(bottom + scrollY + grow + more.bottom));
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-  }, { grow: outset, wantExtent: region.extent === true, more: extra });
-  // fullPage: a clip is in page coordinates, and the root need not be inside the viewport.
-  return page.screenshot({ ...options, clip, fullPage: true });
+  }, { grow: outset, wantExtent: region.extent === true, more: extra, view: shown || null });
+  // The clip is in page coordinates and the root need not be inside the window: shootPage grows the window to it.
+  return shootPage(page, { clip: await measure(), measure, settleOptions: region.settle });
 }
 
 // A static file server on a local port for a built Storybook; a story page cannot load its modules from
@@ -447,4 +494,4 @@ function lazyServer(dir) {
   };
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, serveStatic, pagePool, lazyServer };
+module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, shootPage, serveStatic, pagePool, lazyServer };

@@ -52,6 +52,16 @@ const ZONE_STATES = {
 const NOTE = (id, extra) => ({ calm: `<p data-ds="${id}@1" class="note">x</p>\n`, bold: `<p data-ds="${id}@1" class="note note-bold">x</p>\n`, wide: `<p data-ds="${id}@1" class="note note-wide">x</p>\n`, ...extra });
 // A list: states that add, change and take away nodes, and one that differs by white space only.
 const LIST = (items, root = 'list') => `<ul data-ds="DS-LIST@1" class="${root}">${items.map((i) => `<li>${i}</li>`).join('')}</ul>\n`;
+// Children of one tag told apart by their class (UI-WEB-355): `x` replaces the first by another tag, `y` changes the second.
+const pair = (inner) => `<div data-ds="DS-PAIR@1" class="pr">${inner}</div>\n`;
+const PAIR_STATES = {
+  default: pair('<div class="a">A</div><div class="b">B</div>'),
+  x: pair('<span class="a">A</span><div class="b">B</div>'),
+  y: pair('<div class="a">A</div><div class="b">B2</div>'),
+  // two more samples, replaced by the cases that need them
+  s: pair('<div class="a">A</div>'),
+  t: pair('<div class="a">A</div>'),
+};
 const LIST_STATES = {
   default: LIST(['a', 'b']),
   more: LIST(['a', 'b', 'c']),
@@ -81,7 +91,7 @@ function project(files = {}, extras = {}) {
   const elements = [
     ['btn', 'DS-BUTTON', BUTTON_STATES], ['zone', 'DS-ZONE', ZONE_STATES], ['based', 'DS-BASED', NOTE('DS-BASED')], ['plain', 'DS-PLAIN', NOTE('DS-PLAIN')],
     ['list', 'DS-LIST', LIST_STATES], ['raw', 'DS-RAW', RAW_STATES], ['mark', 'DS-MARK', MARK_STATES],
-    ['tagx', 'DS-TAGX', { default: '<div data-ds="DS-TAGX@1" class="o"><p>x</p></div>\n', a: '<div data-ds="DS-TAGX@1" class="o oa"><p>x</p></div>\n', b: '<div data-ds="DS-TAGX@1" class="o ob"><p>x</p></div>\n' }],
+    ['pair', 'DS-PAIR', PAIR_STATES], ['tagx', 'DS-TAGX', { default: '<div data-ds="DS-TAGX@1" class="o"><p>x</p></div>\n', a: '<div data-ds="DS-TAGX@1" class="o oa"><p>x</p></div>\n', b: '<div data-ds="DS-TAGX@1" class="o ob"><p>x</p></div>\n' }],
   ];
   for (const [dir, id, states] of elements) {
     // a state that has no `default` takes its sample from the table all the same
@@ -358,6 +368,59 @@ const COMPACT_GHOST = [
     const pastRoot = edge(2000);
     await exec(pastRoot);
     eq('UI-WEB-240 UI-WEB-153 the file is left as written', page('<ul data-ds="DS-LIST@1" data-ds-state="more edit"></ul>'), read(pastRoot, PAGE));
+
+    // UI-WEB-355: a child that one state replaces by another tag does not take the partner of its sibling
+    const pairRoot = project({ [PAGE]: page('<div data-ds="DS-PAIR@1" data-ds-state="x y"></div>') });
+    const pairR = await exec(pairRoot);
+    eq('UI-WEB-355 UI-WEB-228 base div.a, div.b; x replaces div.a with a span, y changes div.b: the union of both, no conflict', page('<div data-ds="DS-PAIR@1" class="pr" data-ds-state="x y"><span class="a">A</span><div class="b">B2</div></div>'), read(pairRoot, PAGE));
+    eq('UI-WEB-355 and the instance is composed with exit 0', 0, pairR.code);
+    // step 2 pairs only within the gaps between the pairs of step 1: the last child of s is no partner of the first base child, which lies before the pair
+    const gapRoot = project({
+      [SAMPLE('pair', 'default')]: pair('<p class="a">A</p><u>U</u><p class="b">B</p>'),
+      [SAMPLE('pair', 's')]: pair('<p class="b">B</p><i>x</i><p class="c">y</p>'),
+      [SAMPLE('pair', 't')]: pair('<p class="a">A</p><u>U</u><p class="b">B!</p>'),
+      [PAGE]: page('<div data-ds="DS-PAIR@1" data-ds-state="s t"></div>'),
+    });
+    const gapR = await exec(gapRoot);
+    eq('UI-WEB-355 pairs never cross: the children before the pair of step 1 are removed, those after it are added, whatever their tags', page('<div data-ds="DS-PAIR@1" class="pr" data-ds-state="s t"><p class="b">B!</p><i>x</i><p class="c">y</p></div>'), read(gapRoot, PAGE));
+    eq('UI-WEB-355 and without a conflict', 0, gapR.code);
+    // the class set is compared as a set (order and repeats ignored): t pairs its second child with the first of the base in step 1, so the text
+    // change of s at that child and the first child that t adds stand together; by an ordered comparison the first child of t would take that partner
+    const setRoot = project({
+      [SAMPLE('pair', 'default')]: pair('<p class="a b">A</p><p class="c">B</p>'),
+      [SAMPLE('pair', 's')]: pair('<p class="a b">A2</p><p class="c">B</p>'),
+      [SAMPLE('pair', 't')]: pair('<p class="x">X</p><p class="b  a a">A</p>'),
+      [PAGE]: page('<div data-ds="DS-PAIR@1" data-ds-state="s t"></div>'),
+    });
+    const setR = await exec(setRoot);
+    eq('UI-WEB-355 p.a b and p.b a a are one class set: no conflict, the added node first, the class of the paired node as t writes it', page('<div data-ds="DS-PAIR@1" class="pr" data-ds-state="s t"><p class="x">X</p><p class="b  a a">A2</p></div>'), read(setRoot, PAGE));
+    eq('UI-WEB-355 and the exit status is 0', 0, setR.code);
+    // UI-WEB-240 UI-WEB-355: step 1 has its own table; children of one tag whose class sets differ are all left to the table of step 1
+    const items = (n, cls) => `<ul data-ds="DS-LIST@1" class="list">${Array.from({ length: n }, (_, i) => `<li${cls === '' ? '' : ` class="${cls}"`}>i${i}</li>`).join('')}</ul>\n`;
+    const tabled = (n) => project({
+      [SAMPLE('list', 'default')]: items(2000, ''),
+      [SAMPLE('list', 'more')]: items(n, 'k'),
+      [SAMPLE('list', 'edit')]: items(2000, '').replace('<li>i0</li>', '<li>I0</li>'),
+      [PAGE]: page('<ul data-ds="DS-LIST@1" data-ds-state="more edit"></ul>'),
+    });
+    const tabledRoot = tabled(2000);
+    const tabledAt = await exec(tabledRoot);
+    check('UI-WEB-240 UI-WEB-355 a table of exactly 4000000 cells in step 1 (2000 x 2000, every class set differs) is allowed, and step 2 then pairs all by tag', tabledAt.code === 0 && read(tabledRoot, PAGE).includes('<li class="k">I0</li>') && !sumPage(tabledAt).includes('EMBED-TOO-LARGE'), sumPage(tabledAt).slice(0, 200));
+    // a table of step 1 over the bound is skipped for the pair of nodes: the children are paired by tag as before, never refused
+    const skippedRoot = tabled(2001);
+    const skipped = await exec(skippedRoot);
+    check('UI-WEB-355 UI-WEB-240 a table of 2000 x 2001 cells in step 1 is skipped: the children pair by tag alone, the instance is composed, no EMBED-TOO-LARGE', skipped.code === 0 && !sumPage(skipped).includes('EMBED-TOO-LARGE') && read(skippedRoot, PAGE).includes('<li class="k">I0</li>') && read(skippedRoot, PAGE).includes('<li class="k">i2000</li>'), sumPage(skipped).slice(0, 200));
+    // a table of step 2 over the bound still refuses: a first child of another tag leaves all the children of both lists to step 2
+    const refuse = (n) => project({
+      [SAMPLE('list', 'default')]: items(2000, 'j'),
+      [SAMPLE('list', 'more')]: items(n, 'k').replace('<ul data-ds="DS-LIST@1" class="list">', '<ul data-ds="DS-LIST@1" class="list"><p>x</p>'),
+      [SAMPLE('list', 'edit')]: items(2000, 'j').replace('<li class="j">i0</li>', '<li class="j">I0</li>'),
+      [PAGE]: page('<ul data-ds="DS-LIST@1" data-ds-state="more edit"></ul>'),
+    });
+    eq('UI-WEB-240 UI-WEB-355 a table of step 2 of 2000 x 2001 cells is EMBED-TOO-LARGE with the token of the states', `1 EMBED-TOO-LARGE ${at(3)} DS-LIST more,edit`, sumPage(await exec(refuse(2000))));
+    const atBound = refuse(1999);
+    const atBoundR = await exec(atBound);
+    check('UI-WEB-240 UI-WEB-355 and a table of step 2 of exactly 4000000 cells (2000 x 2000) is allowed', atBoundR.code === 0 && !sumPage(atBoundR).includes('EMBED-TOO-LARGE'), sumPage(atBoundR).slice(0, 200));
 
     // UI-WEB-241: the causes of an unusable sample that only a composition has
     const tagRoot = (tag, cls) => `<${tag} data-ds="DS-TAGX@1" class="${cls}"><p>x</p></${tag}>\n`;

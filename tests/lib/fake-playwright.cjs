@@ -64,7 +64,7 @@ async function withDocument(fn, arg) {
   const hadFrame = 'requestAnimationFrame' in globalThis;
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   globalThis.document = stub;
-  const scroll = { scrollX: pageSize().scrollX || 0, scrollY: pageSize().scrollY || 0 };
+  const scroll = { scrollX: pageSize().scrollX || 0, scrollY: pageSize().scrollY || 0, scrollTo: () => {} };
   globalThis.window = process.env.FAKE_PW_PSEUDO === '1' ? { ...scroll, pseudoLocale: { enable: () => log({ call: 'pseudo.enable' }) } } : scroll;
   try {
     return await fn(arg);
@@ -76,7 +76,10 @@ async function withDocument(fn, arg) {
 }
 
 class Page {
-  constructor() { this.url = null; }
+  constructor(viewport) { this.url = null; this.size = viewport || null; }
+  // The window: what the context was opened with, then what setViewportSize last set (logged, so a test sees the order against the shots).
+  viewportSize() { return this.size === null ? null : { ...this.size }; }
+  async setViewportSize(size) { this.size = { ...size }; log({ call: 'setViewportSize', size }); }
   async goto(url) {
     this.url = url;
     log({ call: 'goto', url });
@@ -120,7 +123,7 @@ class Page {
 }
 
 class Context {
-  constructor(opts) { log({ call: 'newContext', opts }); }
+  constructor(opts) { this.opts = opts; log({ call: 'newContext', opts }); }
   async route(pattern, handler) {
     log({ call: 'route', pattern });
     const verdicts = {};
@@ -131,7 +134,7 @@ class Context {
     }
     log({ call: 'route.verdicts', verdicts });
   }
-  async newPage() { return new Page(); }
+  async newPage() { return new Page(this.opts && this.opts.viewport); }
 }
 
 module.exports = {

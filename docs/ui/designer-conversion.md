@@ -46,16 +46,16 @@ It says that this rewrites the `class` value to the same classes, in the order a
 
 ### UI-DSG-74 — The Designer's instructions of the web layer say that a copy fitting states that conflict is `CONVERT-UNMATCHED` with the conflict named, and how it is cleared
 - **kind:** req
-- **depends:** UI-WEB-236, UI-WEB-222, UI-WEB-223, UI-DSG-67, UI-DSG-72
+- **depends:** UI-WEB-236, UI-WEB-232, UI-WEB-222, UI-WEB-223, UI-DSG-67, UI-DSG-72
 
 The text the web layer gives the Designer says that a copy whose classes fit a combination of states that conflict is `CONVERT-UNMATCHED` with the reason `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), and stays as it is. It says that the place and the two states are those that `EMBED-STATE-CONFLICT` names (UI-WEB-222).
-It tells that the Designer clears it as UI-DSG-67 says: by changing the sample of one of the two states so that they no longer change one place differently (UI-DSG-72), by marking the place as a text or a slot in a sample so that the copy overrides it (UI-WEB-223), or by marking the copy as an instance by hand.
+It tells that the Designer clears it as UI-DSG-67 says: by changing the sample of one of the two states so that they no longer change one place differently (UI-DSG-72), by marking the place as a text or a slot in a sample so that the copy overrides it (UI-WEB-223), or by marking the copy as an instance by hand. A copy with more than 12 candidate states is `too large` before any conflict is judged (UI-WEB-232) and is converted by hand, the Designer writing the instance marks.
 
 ### UI-DSG-75 — The Designer's instructions of the web layer say that a copy matching several combinations of states is `CONVERT-AMBIGUOUS` with the sets named, and how it is cleared
 - **kind:** req
 - **depends:** UI-WEB-232, UI-WEB-235, UI-DSG-67
 
-The text the web layer gives the Designer says that a copy that no single state matches and that matches two combinations of states or more is `CONVERT-AMBIGUOUS` with the line `combinations <set> <set>` (UI-WEB-235), each set being names in the order of the palette joined by a comma, and that the copy stays as it is. It says that a state whose changes the other states already make is the usual cause (UI-WEB-232), and that a copy that one state matches alone is converted to that state, whatever combination it also equals.
+The text the web layer gives the Designer says that a copy that no single state matches and that matches two or more combinations of states of the same smallest size is `CONVERT-AMBIGUOUS` with the line `combinations <set> <set>` (UI-WEB-235), each set being names in the order of the palette joined by a comma, and that the copy stays as it is. It says that a combination that matches the copy with fewer states is converted in preference to a larger one (UI-WEB-232), and that a copy that one state matches alone is converted to that state, whatever combination it also equals.
 It tells that the Designer clears it as UI-DSG-67 says: by writing `data-ds-state` on the copy with the set that is meant, or by changing the samples so that only one set gives the copy, and running `convert` again.
 
 ### UI-DSG-76 — The Designer's instructions of the web layer say that a copy of a combination feeds no mark and that a text or a slot that differs there is marked in a sample by hand
@@ -64,3 +64,16 @@ It tells that the Designer clears it as UI-DSG-67 says: by writing `data-ds-stat
 
 The text the web layer gives the Designer says that `convert` infers text marks and slot marks only from copies that are aligned with one state (UI-WEB-198, UI-DSG-66), as without combinations, before any copy is compared with a combination (UI-WEB-239); a copy of a combination feeds the marks of the single state it is aligned with, or none. A copy of a combination whose text or content differs at a place that no sample marks is `CONVERT-UNMATCHED` (UI-DSG-67).
 It tells that the Designer clears it by writing the text mark or the slot mark in the sample of the base state or of one of the states by hand, and running `convert` again.
+
+### UI-WEB-327 — The Designer's instructions of the web layer say that a run of `convert` can be limited to paths, and that the trees left out stay untouched
+- **kind:** req
+- **depends:** UI-WEB-320, UI-WEB-321, UI-WEB-322, UI-WEB-323, UI-DSG-64
+
+The text the web layer gives the Designer says that `convert` and `convert --dry-run` take one or more paths, files or directories (UI-WEB-320, UI-WEB-321), and then convert, mark and report only the sample files under them, so that "run once per project" (UI-DSG-64) may be one run per tree. It says that the palette and every sample are still read in full (UI-WEB-322), that the trees left out are never written, and that a path that does not exist or lies outside the project root is a usage error that writes nothing (UI-WEB-323).
+
+### UI-WEB-328 — The Designer's instructions of the web layer say how the notice `CONVERT-MARKS-OUT-OF-SCOPE` is cleared, and that a second run holds per scope
+- **kind:** req
+- **depends:** UI-WEB-324, UI-WEB-325, UI-WEB-326, UI-DSG-68
+
+The text the web layer gives the Designer says that `CONVERT-MARKS-OUT-OF-SCOPE <file> <ID> <state>` (UI-WEB-326) is a notice and no finding: a copy in the scope was left unconverted because the marks `convert` would infer into the sample in `<file>`, outside the scope, were withheld (UI-WEB-325). The Designer clears it by running `convert` again with the path of that sample file added to the paths.
+It says that "a second run changes nothing" (UI-DSG-68) holds per scope: a second run with the same paths changes no file and prints the same lines, and the numbers of its summary line count only the files of the scope (UI-WEB-324); the trees outside the scope are converted only by a run that includes them.

@@ -54,7 +54,19 @@ const build = (attribute) => ({ viewport, storybookDir }) => {
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
       const color = (data.screenColors && data.screenColors[String(width)]) || data.color;
       if (data.ds || !data.screen || !data.state || !color) return { ds: data.ds || null, screen: data.screen || null, state: data.state || null, png: null, geometry: null };
-      return { ds: null, screen: data.screen, state: data.state, png: solid(color), geometry: data.geometry || null };
+      // A story with `fail` is one that does not render: the call throws (UI-WEB-316). `geometryAt[<width>]` is the snapshot at that width, else `geometry`.
+      if (data.fail) throw new Error(`the story ${storyId} failed to render`);
+      return { ds: null, screen: data.screen, state: data.state, png: solid(color), geometry: (data.geometryAt && data.geometryAt[String(width)]) || data.geometry || null };
+    },
+    // The snapshot of a sample alone in a window `width` wide (UI-WEB-306): the JSON of the comment `<!--drift {...}-->` of the file, an error with the
+    // reason `unreadable` for a file with the comment `<!--unreadable-->`, any other error for a file with neither. The call is logged with its width.
+    sampleSnapshot(file, width) {
+      log(`sampleSnapshot ${path.basename(file)} ${width}`);
+      const html = fs.readFileSync(file, 'utf8');
+      if (html.includes('<!--unreadable-->')) throw Object.assign(new Error('the sample cannot be loaded'), { reason: 'unreadable' });
+      const found = /<!--drift (.*?)-->/s.exec(html);
+      if (found === null) throw new Error('the sample has no snapshot');
+      return JSON.parse(found[1]);
     },
     // The three parameters of a story, as the web renderer's storyParams reads them (UI-WEB-123); with `{geometry: true}` also its
     // `geometry` as story() gives it (UI-WEB-275).

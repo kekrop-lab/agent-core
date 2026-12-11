@@ -28,6 +28,8 @@ const lines = (r) => out(r).split('\n');
 const take = (r, re) => lines(r).filter((l) => re.test(l));
 
 const component = (selector, template) => `import { Component } from '@angular/core';\n@Component({ selector: '${selector}', template: '${template}' })\nexport class C {}\n`;
+// The snapshot of a page with no block (UI-WEB-308), which the story and the sample of every screen here have, so that SAMPLE-DRIFT (UI-WEB-305) finds no difference.
+const EMPTY_PAGE = { instances: [], drift: JSON.stringify({ blocks: [], scrollWidth: 0, clientWidth: 0 }) };
 const state = (dir) => [{ name: 'default', sample: `${dir}/design/samples/default.html` }];
 
 // The palette of the fixture (three base elements) plus a block that uses `app-btn`, a screen `home` that uses that block through the layout
@@ -42,7 +44,7 @@ function project(widths) {
   put(root, `${PANEL}/design/samples/default.html`, '<div data-ds="DS-PANEL@1" data-fake="5,5,5">panel</div>\n');
   put(root, `${PANEL}/design/panel.json`, { level: 'block', id: 'DS-PANEL', version: 1, sizes: [], variants: [], states: state(PANEL), events: [], textSlots: [], styles: [`${PANEL}/design/panel.css`], builtFrom: ['DS-BTN'] });
   const screen = (dir, layout, tpl) => {
-    put(root, `${dir}/design/samples/default.html`, '<p></p>');
+    put(root, `${dir}/design/samples/default.html`, `<p></p><!--drift ${JSON.stringify(EMPTY_PAGE)}-->`);
     put(root, `${dir}/${path.posix.basename(dir)}.component.ts`, component(`app-${path.posix.basename(dir)}`, tpl));
     put(root, `${dir}/design/${path.posix.basename(dir)}.json`, { level: 'screen', route: `/${path.posix.basename(dir)}`, layout, builtFrom: ['DS-BTN'], states: state(dir) });
   };
@@ -60,7 +62,7 @@ function project(widths) {
 // The stories of the screens and layouts, on top of those of the fixture. A screen story gives the colour of its page, and per width where
 // `screenColors` says; the layout story and the story of `about` give a page of their own.
 function stories(root, overrides) {
-  const story = (entity, color, extra) => Object.assign({ importPath: `./${entity}/${path.posix.basename(entity)}.stories.tsx`, ds: null, screen: entity, state: 'default', color }, extra);
+  const story = (entity, color, extra) => Object.assign({ importPath: `./${entity}/${path.posix.basename(entity)}.stories.tsx`, ds: null, screen: entity, state: 'default', color, geometry: EMPTY_PAGE }, extra);
   fx.storybook(root, Object.assign({
     'home--default': story(HOME, '10,20,30'),
     'about--default': story(ABOUT, '40,50,60'),
@@ -219,7 +221,7 @@ function change(root, rel, text) { put(root, rel, text); fx.commitAll(root, `cha
   eq('UI-WEB-282 the clean run exits 0', 0, ok.status);
 
   // a page that changed at one width only
-  stories(root, { 'home--default': { importPath: `./${HOME_STORIES}`, ds: null, screen: HOME, state: 'default', color: '10,20,30', screenColors: { 390: '200,0,0' } } });
+  stories(root, { 'home--default': { importPath: `./${HOME_STORIES}`, ds: null, screen: HOME, state: 'default', color: '10,20,30', geometry: EMPTY_PAGE, screenColors: { 390: '200,0,0' } } });
   const bad = compare(root, ALL_SCREENS);
   eq('UI-WEB-282 UI-WEB-284 a screen whose page changed at one width is a MISMATCH at that width with the story file, the path and <state>@<width>, and nothing at the other', `MISMATCH ${HOME}/home.stories.tsx ${HOME} default@390`, out(bad));
   eq('UI-WEB-284 the MISMATCH fails the run', 1, bad.status);

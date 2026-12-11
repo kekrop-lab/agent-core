@@ -1,15 +1,15 @@
 ### UI-WEB-247 — The sample of X declares the attributes an instance owns with `data-ds-attr`, and an entry is the name of an attribute of its element
 - **kind:** req
-- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248
+- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248, UI-WEB-337, UI-WEB-370
 
 `data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples declare, and the tool holds no list of names.
-The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, as UI-WEB-174 reads a text mark, so a declaration inside an instance in the sample of X belongs to that instance and not to X. It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182).
+The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and no declaration passes through a nested root (UI-WEB-337), so a declaration inside an instance in the sample of X belongs to that instance and not to X. It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
 
 ### UI-WEB-248 — A declaration of `class`, `style`, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads for the element is refused as `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263
+- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371
 
-A declared name is refused when it is `class`, `style` or `hidden`; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case.
+A declared name is refused when it is `class`, `style` or `hidden`; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371).
 The sample is then one that breaks the rules of the marks: each instance of X is `EMBED-SOURCE-UNPARSABLE` (UI-WEB-182), and each copy of X is `CONVERT-UNMATCHED` with the reason `sample unusable: <reason>` (UI-WEB-263) (UI-WEB-205). What a stylesheet reads for the element is a visual state of the palette, shown by the samples and held by the baselines, so it is never an attribute that an instance owns; the tool names no other forbidden name and no allowed one.
 
 ### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration
@@ -139,3 +139,37 @@ A selector that holds `:scope` or `&` anywhere, inside the argument of `:is()`, 
 `refresh` and `check` have no counterpart of these three, so their `<reason>` after `sample unusable:` is not a text that `refresh` prints, and each is specified by content. A sample with an element that no end tag closes: the text begins `sample unparsable` and says that an element of the sample has no end tag. A sample file that `convert` could not parse and reports as `EMBED-UNPARSABLE`: the text begins `sample unparsable` and names that file.
 A sample whose elements nest past the bound of UI-WEB-214: the text says that the elements of the sample nest more than 500 levels, past the bound of the walk. Every other cause of a sample unusable for `convert` has the text of UI-WEB-264, the one `refresh` prints.
 A copy has one reason. When a sample file cannot be read, the reason is the text of UI-WEB-264; otherwise, when `convert` reports the file as `EMBED-UNPARSABLE`, it is the text of the file, even when an instance in that file fails too; otherwise it is the failure of the instance.
+
+### UI-WEB-370 — `check` judges the `data-ds-attr` declarations of every state sample of every palette element, whether or not an instance uses that element or state
+- **kind:** req
+- **depends:** UI-PAL-6, UI-PAL-9, UI-PAL-11, UI-WEB-182, UI-WEB-247, UI-WEB-248, UI-WEB-249
+
+The samples judged are those that the `sample` pointers (UI-PAL-9) of the resolved states (UI-PAL-11) of every element of the palette name, as UI-PAL-6 reads them, each for the declarations that belong to the element of the sample (UI-WEB-247): a declaration inside an instance in the sample belongs to that instance and is judged with that instance's own element. Each name of such a declaration is judged by UI-WEB-248, so a name refused there is refused here for the same cause, with the same `<reason>`.
+The judgement needs no instance: an element that no sample embeds and a state that no instance names are judged as any other. A sample file whose bytes contain no `data-ds-attr` is not judged and reads no stylesheet (UI-WEB-249). A missing or unparsable sample, and a declaration that breaks UI-WEB-247 without being refused by UI-WEB-248, are no findings of this judgement; an instance that reads the sample finds them (UI-WEB-182).
+
+### UI-WEB-371 — A refused declaration in a sample is `EMBED-SOURCE-UNPARSABLE` at the sample's own file and line, and it fails the run without counting in the summary
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-182, UI-WEB-226, UI-WEB-263, UI-WEB-264, UI-WEB-370
+
+The line is `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample> <reason>` of UI-WEB-182: `<file>` is the sample file, `<line>` the line of the start tag of the element that carries the first refused declaration of that sample in document order, `<ID>` the element of the sample, `<state>` the state whose `sample` pointer names it, `<sample>` that sample as UI-WEB-226 names it, and `<reason>` the text of UI-WEB-263 and UI-WEB-264 for the refused declaration. One line is printed for each state whose sample holds a refused declaration, so two states that name one file print two.
+The line sorts with the other findings (UI-WEB-162) and is a finding like them: exit status 1, and no `ui-web-embed: OK` line. The OK line counts nothing for samples: `<K>` is the instances compared and `<S>` those skipped (UI-WEB-162), a sample judged clean is in neither. An instance that reaches the same sample prints its own line at the instance (UI-WEB-182) as well, and the two are not merged.
+
+### UI-WEB-372 — `--elements` and `--only` narrow the instances `check` judges and never the declarations of the samples
+- **kind:** req
+- **depends:** UI-WEB-154, UI-WEB-162, UI-WEB-163, UI-WEB-164, UI-WEB-169, UI-WEB-370, UI-WEB-371
+
+A run with `--elements <file>` or `--only <ID>[:<state>]` still judges the declarations of every state sample of every palette element (UI-WEB-370), because a change to one element's stylesheet can newly block a name that another element's sample declares, so no element is skipped for being unlisted. An element or state named by either option that the palette lacks is exit 2 as before (UI-WEB-154, UI-WEB-162).
+`--release` changes nothing here: the finding of UI-WEB-371 is the same with and without it, since it is no drift of an instance and no debt of an older version (UI-WEB-164).
+
+### UI-WEB-373 — `refresh` reports the same finding for a refused declaration in a sample and never rewrites the sample for it
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-182, UI-WEB-370, UI-WEB-371
+
+`refresh` judges the declarations of every state sample of every palette element as UI-WEB-370 says and prints the line of UI-WEB-371 for a refused one, sorted with its other findings (UI-WEB-153), whatever its `--only`. The line is a finding, so the exit status is 1 (UI-WEB-154). The sample is left byte for byte as it is: no declaration is removed or corrected, and the instances of the other samples are still rewritten.
+What `refresh` rewrites is unchanged by this: it writes the instances of the samples as before and never writes a declaration of a sample, and an instance that reaches a sample with a refused declaration is left as it is with its own finding (UI-WEB-182).
+
+### UI-WEB-374 — Judging every sample reads each element stylesheet at most once per run, and none when no sample declares an attribute
+- **kind:** req
+- **depends:** UI-WEB-249, UI-WEB-370
+
+The stylesheets of UI-WEB-249 are read, parsed and indexed for their attribute reads once per run of `check` or `refresh`, whatever the number of samples, states and declarations, and the same result serves the instances and the samples. A run in which no sample file holds `data-ds-attr` reads no stylesheet, so the cost of UI-WEB-370 for a project that declares none is the read of each sample file for that text.

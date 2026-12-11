@@ -81,6 +81,10 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
 const at = (n) => `${PAGE}:${n}`;
 // The line of a refusal without its trailing <reason> (UI-WEB-263), for the many cases that judge the verdict and not the text.
 const shape = (s) => s.replace(/^(1 EMBED-SOURCE-UNPARSABLE \S+ \S+ \S+ \S+) .+$/, '$1');
+// A sample whose own declaration is refused is also a finding of its own, at the sample (UI-WEB-370, UI-WEB-371); the cases below that judge
+// the line of an instance leave it out, and tests/lib/ui-web-embed-sample-attr-cases.cjs judges it.
+const SELF = /^EMBED-SOURCE-UNPARSABLE (\S+):\d+ \S+ \S+ \1 /;
+const instanceOnly = (r) => ({ ...r, lines: r.lines.filter((l) => !SELF.test(l)) });
 const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never owned by an instance` : (n.startsWith('data-ds') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text'));
 
 
@@ -128,7 +132,7 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     await exec(two, 'convert');
     const expected = page('<button data-ds="DS-BUTTON@1" class="btn" type="submit" data-ds-state="default" data-ds-attr="type data-testid" data-testid="save">Go</button>');
     eq('UI-WEB-255 UI-WEB-257 convert writes the record of a root before the carried names the sample lacks, the order of the declaration', expected, read(two, PAGE));
-    eq('UI-WEB-252 UI-WEB-257 refresh writes the same bytes: the record, then each carried name the sample lacks', OK(0, 1), sum(await exec(two, 'refresh')));
+    eq('UI-WEB-252 UI-WEB-257 refresh writes the same bytes: the record, then each carried name the sample lacks', OK(0, 1), sum(instanceOnly(await exec(two, 'refresh'))));
     eq('UI-WEB-257 the bytes are the same after refresh', expected, read(two, PAGE));
     // refresh builds that start tag from a record alone
     const built = project({ [PAGE]: page('<button data-ds="DS-BUTTON@1" class="btn" data-ds-state="default" data-ds-attr="data-testid type" data-testid="save" type="submit">Go</button>') });
@@ -247,7 +251,7 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
   {
     const refused = async (decl, styles = {}, files = {}) => {
       const root = project({ [SAMPLE('link')]: `<a data-ds="DS-LINK@1" class="link" href="#" ${decl}>Go</a>\n`, [PAGE]: page(link(' data-ds-state="default"')), ...files }, styles);
-      return exec(root, 'refresh');
+      return instanceOnly(await exec(root, 'refresh'));
     };
     const REFUSED = `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-LINK default ${SAMPLE('link')}`;
     for (const name of ['class', 'style', 'hidden', 'data-ds', 'data-ds-x', 'data-ds-state', 'title', 'value', 'placeholder', 'aria-label', 'alt']) {
@@ -259,7 +263,7 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     // read by a stylesheet of the palette: an attribute selector or an attr()
     const withCss = async (css, decl) => {
       const root = project({ [CSS('link')]: css, [SAMPLE('link')]: `<a data-ds="DS-LINK@1" class="link" href="#" data-ds-attr="${decl}">Go</a>\n`, [PAGE]: page(link(' data-ds-state="default"')) });
-      return shape(sum(await exec(root, 'refresh')));
+      return shape(sum(instanceOnly(await exec(root, 'refresh'))));
     };
     eq('UI-WEB-248 UI-WEB-250 an attribute named by an attribute selector of a stylesheet of the element is refused', REFUSED, await withCss('.link[data-state="on"] { }\n', 'data-state'));
     eq('UI-WEB-250 a presence selector [name] reads the attribute too', REFUSED, await withCss('.link[data-state] { }\n', 'data-state'));
@@ -290,7 +294,7 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     // which stylesheets: the .css behind the styles of every element, not the .inline.css, a pointer that is not css left out
     const palette = async (files, styles) => {
       const root = project({ [SAMPLE('btn')]: '<button data-ds="DS-BUTTON@1" class="btn" data-ds-attr="data-state">Go</button>\n', [SAMPLE('wide')]: null, ...files, [PAGE]: page('<a data-ds="DS-LINK@1" class="link" data-ds-state="default">Go</a>') }, styles);
-      return shape(sum(await exec(root, 'refresh')));
+      return shape(sum(instanceOnly(await exec(root, 'refresh'))));
     };
     const link1 = { [SAMPLE('link')]: '<a data-ds="DS-LINK@1" class="link" href="#" data-ds-attr="data-state">Go</a>\n' };
     eq('UI-WEB-249 the stylesheets of every element of the palette are read, not only the element that declares', REFUSED, await palette({ ...link1, [CSS('btn')]: '.btn[data-state] { }\n' }, {}));
@@ -301,7 +305,16 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     eq('UI-WEB-249 a stylesheet that the parser rejects leaves every declaration unverifiable: each is refused', REFUSED, await palette({ ...link1, [CSS('btn')]: '.btn { color: red;\n' }, {}));
     eq('UI-WEB-249 a stylesheet that cannot be read does the same', REFUSED, await palette({ ...link1 }, { btn: [`${DIR('btn')}/design/missing.css`], link: [CSS('link')] }).then((s) => s.startsWith('1 ') ? REFUSED : s));
     // no declaration, no stylesheet read: an unparsable sheet is no finding of the embed commands
-    const none = project({ [CSS('btn')]: '.btn { color: red;\n', [PAGE]: page('<a data-ds="DS-LINK@1" class="link" data-ds-state="default">Go</a>'), [SAMPLE('link')]: '<a data-ds="DS-LINK@1" class="link" href="#">Go</a>\n' });
+    const none = project({
+      [CSS('btn')]: '.btn { color: red;\n',
+      [PAGE]: page('<a data-ds="DS-LINK@1" class="link" data-ds-state="default">Go</a>'),
+      [SAMPLE('link')]: '<a data-ds="DS-LINK@1" class="link" href="#">Go</a>\n',
+      [SAMPLE('link', 'hover')]: '<a data-ds="DS-LINK@1" class="link link-hover" href="#">Go</a>\n',
+      [SAMPLE('btn')]: '<button data-ds="DS-BUTTON@1" class="btn" type="button">Go</button>\n',
+      [SAMPLE('btn', 'wide')]: '<button data-ds="DS-BUTTON@1" class="btn btn-wide" type="submit">Go</button>\n',
+      [SAMPLE('btn', 'flat')]: '<button data-ds="DS-BUTTON@1" class="btn btn-flat" type="reset">Go</button>\n',
+      [SAMPLE('field')]: '<label data-ds="DS-FIELD@1" class="field"><input class="field__input" type="text"></label>\n',
+    });
     eq('UI-WEB-249 a project that declares no owned attribute reads no stylesheet', OK(1, 0), sum(await exec(none, 'refresh')));
     // refused declaration also stops convert: the copy is unmatched with the reason sample unusable
     const refusedLink = '<a data-ds="DS-LINK@1" class="link" href="#" data-ds-attr="class">Go</a>\n';
@@ -311,6 +324,13 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     const nested = project({ [SAMPLE('field')]: '<label data-ds="DS-FIELD@1" class="field"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>\n', [PAGE]: page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"></label>') });
     await exec(nested, 'refresh');
     eq('UI-WEB-247 a declaration inside an instance in the sample of X belongs to that instance, not to X: the nested href stays as that instance carries it', page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>'), read(nested, PAGE));
+    // ... and it is never passed through (UI-WEB-337): an instance of X cannot own the href of the nested link, so a value of its own there is drift
+    // and no EMBED-NO-TARGET, and refresh writes the href of the sample back
+    const own = page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/mine" data-ds-state="default" data-ds-attr="href">Go</a></label>');
+    const passed = project({ [SAMPLE('field')]: '<label data-ds="DS-FIELD@1" class="field"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>\n', [PAGE]: own });
+    eq('UI-WEB-337 UI-WEB-247 an owned attribute of a nested element is no attribute of X: the own href in an instance of X is EMBED-DRIFT', `1 EMBED-DRIFT ${at(3)} DS-FIELD default`, sum(await exec(passed, 'check')));
+    await exec(passed, 'refresh');
+    eq('UI-WEB-337 refresh writes the nested href of the sample over it', page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>'), read(passed, PAGE));
   }
 
   // ---- (d) UI-WEB-253: a listed name the sample does not declare, or the element does not carry ---------------------------------------------------
@@ -464,12 +484,12 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     const SCOPE = (body) => `@scope ([data-ds="DS-LINK"], [data-ds^="DS-LINK@"]) to ([data-ds])  {\n${body}\n}\n`;
     const files = { [SAMPLE('link')]: sample, [PAGE]: page(link(' data-ds-state="default"')) };
     const one = project({ ...files, [CSS('link')]: SCOPE('.link[data-state] { }') });
-    eq('UI-WEB-262 UI-WEB-263 refresh names the stylesheet and the selector that block the name for the element', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('link')}: selector .link[data-state]`, sum(await exec(one, 'refresh')));
-    eq('UI-WEB-263 check prints the same text', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('link')}: selector .link[data-state]`, sum(await exec(one, 'check')));
+    eq('UI-WEB-262 UI-WEB-263 refresh names the stylesheet and the selector that block the name for the element', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('link')}: selector .link[data-state]`, sum(instanceOnly(await exec(one, 'refresh'))));
+    eq('UI-WEB-263 check prints the same text', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('link')}: selector .link[data-state]`, sum(instanceOnly(await exec(one, 'check'))));
     const two = project({ ...files, [CSS('link')]: SCOPE('.link { content: attr(data-state); }'), [CSS('field')]: '@custom-selector :--b [data-state];\n.field:has([data-state]) { }\n' });
-    eq('UI-WEB-262 every stylesheet and, for each, every read that blocks the name is named: the at-rule prelude, the selector and the attr() declaration', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('field')}: @custom-selector :--b [data-state]; ${CSS('field')}: selector .field:has([data-state]); ${CSS('link')}: attr() in the declaration content: attr(data-state) of .link`, sum(await exec(two, 'refresh')));
+    eq('UI-WEB-262 every stylesheet and, for each, every read that blocks the name is named: the at-rule prelude, the selector and the attr() declaration', `${head} owned attribute "data-state" is read for DS-LINK by ${CSS('field')}: @custom-selector :--b [data-state]; ${CSS('field')}: selector .field:has([data-state]); ${CSS('link')}: attr() in the declaration content: attr(data-state) of .link`, sum(instanceOnly(await exec(two, 'refresh'))));
     const bad = project({ ...files, [CSS('btn')]: '.btn { color: red;\n' });
-    eq('UI-WEB-264 UI-WEB-249 a stylesheet that cannot be read or parsed says so', `${head} owned attribute "data-state" cannot be verified for DS-LINK: a stylesheet of the palette cannot be read or parsed`, sum(await exec(bad, 'refresh')));
+    eq('UI-WEB-264 UI-WEB-249 a stylesheet that cannot be read or parsed says so', `${head} owned attribute "data-state" cannot be verified for DS-LINK: a stylesheet of the palette cannot be read or parsed`, sum(instanceOnly(await exec(bad, 'refresh'))));
   }
 
   // ---- UI-WEB-261, UI-WEB-262: a read blocks a name for the elements that hold the stylesheet when it is local, for every element otherwise ---------------
@@ -485,7 +505,11 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     const verdict = async (el, files, styles = {}) => {
       const root = project({ [SAMPLE(el)]: SAMPLE_OF[el], [PAGE]: page(INST_OF[el]), ...files }, styles);
       const r = await exec(root, 'refresh');
-      return r.code === 0 ? 'accepted' : shape(sum(r));
+      // The sample is judged as its instance is: the same refusal, once, at the sample.
+      const own = r.lines.filter((l) => SELF.test(l)).length;
+      const viaInstance = r.lines.length - own;
+      if (own !== (r.code === 0 ? 0 : 1) || (r.code !== 0 && viaInstance !== 1)) return `MISMATCH ${sum(r)}`;
+      return r.code === 0 ? 'accepted' : shape(sum(instanceOnly(r)));
     };
     const REFUSED = { link: `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-LINK default ${SAMPLE('link')}`, btn: `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BUTTON default ${SAMPLE('btn')}` };
     const seenCss = new Set();
@@ -563,7 +587,7 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     const REFUSED2 = `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-LINK2 default ${SAMPLE('link2')}`;
     const viaA = async (css, own = '.link2 { }\n') => {
       const root = project(derived({ [CSS('link')]: css, [`${DIR('link2')}/design/link2.css`]: own }));
-      return shape(sum(await exec(root, 'refresh')));
+      return shape(sum(instanceOnly(await exec(root, 'refresh'))));
     };
     eq('UI-WEB-261 an element that extends A holds the stylesheet of A: a local read of it blocks the name for A2', REFUSED2, await viaA(SC('.link[data-state] { }')));
     eq('UI-WEB-261 and a read of it that is global blocks the name for A2 as well', REFUSED2, await viaA('.link[data-state] { }\n'));
@@ -572,7 +596,9 @@ const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never o
     const ownOnly = SC('.link2[data-state] { }').replaceAll('DS-LINK', 'DS-LINK2');
     eq('UI-WEB-261 a local read in the own stylesheet of A2 blocks the name for A2', REFUSED2, await viaA('.link { }\n', ownOnly));
     const rootA = project(derived({ [`${DIR('link2')}/design/link2.css`]: ownOnly, [PAGE]: page(INST_OF.link), [SAMPLE('link')]: SAMPLE_OF.link }));
-    eq('UI-WEB-261 UI-WEB-262 and the local read in the own stylesheet of A2 does not block the name for A, the base', 'accepted', await exec(rootA, 'refresh').then((r) => (r.code === 0 ? 'accepted' : shape(sum(r)))));
+    // The sample of A2 is refused with no instance of A2 (UI-WEB-370); nothing is said of A.
+    const forA = await exec(rootA, 'refresh');
+    eq('UI-WEB-261 UI-WEB-262 and the local read in the own stylesheet of A2 does not block the name for A, the base: only A2 is refused', `${REFUSED2.replace(at(3), `${SAMPLE('link2')}:1`)}`, shape(sum(forA)));
 
     // UI-WEB-262: the refusal names each stylesheet and, for each, what blocks the name for the element (the text of the marks error)
     const sheetOf = (rel, css) => ({ rel, reads: attributeReads(css) });

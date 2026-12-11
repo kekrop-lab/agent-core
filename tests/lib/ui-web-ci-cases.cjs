@@ -254,9 +254,11 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   // splits the output into the element list and the screen list, builds Storybook and compare reports the screen at the width of the viewport
   const { root } = jobProject();
   const SCREEN = 'src/features/profile/screens/home';
-  put(root, `${SCREEN}/design/samples/default.html`, '<p></p>');
+  // The sample and the story are two pages with no block, so SAMPLE-DRIFT (UI-WEB-305) finds no difference: the fake renderer reads the snapshots of both.
+  const EMPTY = { instances: [], drift: JSON.stringify({ blocks: [], scrollWidth: 0, clientWidth: 0 }) };
+  put(root, `${SCREEN}/design/samples/default.html`, `<p></p><!--drift ${JSON.stringify(EMPTY)}-->`);
   put(root, `${SCREEN}/design/home.json`, { level: 'screen', route: '/home', layout: 'main', builtFrom: ['DS-BTN'], states: [{ name: 'default', sample: `${SCREEN}/design/samples/default.html` }] });
-  put(root, 'storybook-static/home--default.story.json', { ds: null, screen: SCREEN, state: 'default', color: '1,2,3' });
+  put(root, 'storybook-static/home--default.story.json', { ds: null, screen: SCREEN, state: 'default', color: '1,2,3', geometry: EMPTY });
   const index = JSON.parse(fs.readFileSync(path.join(root, 'storybook-static/index.json'), 'utf8'));
   index.entries['home--default'] = { type: 'story', id: 'home--default', name: 'home', title: 'home', importPath: `./${SCREEN}/home.stories.tsx` };
   put(root, 'storybook-static/index.json', index);

@@ -115,7 +115,7 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   const go = c.find((x) => x.call === 'goto');
   check('UI-WEB-21 the file is opened from file://', go.url.startsWith('file:///') && go.url.endsWith('default.html'), go.url);
   const shotCall = c.find((x) => x.call === 'page.screenshot').opts;
-  eq('UI-WEB-21 the screenshot is of the full page', true, shotCall.fullPage);
+  eq('UI-WEB-28 the screenshot is never a full-page capture, which passes through a 1x1 window', undefined, shotCall.fullPage);
   eq('UI-WEB-28 animations are disabled in the screenshot', 'disabled', shotCall.animations);
   eq('UI-WEB-28 the caret is hidden in the screenshot', 'hide', shotCall.caret);
   const css = c.find((x) => x.call === 'addStyleTag').content;
@@ -132,6 +132,29 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   eq('UI-WEB-21 --viewport renders at that size (exit)', 0, v.status);
   const vctx = calls(root).find((x) => x.call === 'newContext').opts.viewport;
   eq('UI-WEB-21 --viewport renders at that size', '300x200', `${vctx.width}x${vctx.height}`);
+  // UI-WEB-28: a page taller than the window is shot in a window as high as the page (the width unchanged), settled again for it, and the
+  // window goes back; a page that fits the window is shot as it is.
+  fs.rmSync(path.join(root, 'pw.log'));
+  const tallPage = path.join(root, 'tall.json');
+  fs.writeFileSync(tallPage, JSON.stringify({ width: 640, height: 2000 }));
+  const tall = shot(root, [sample(root), '--out', out], { FAKE_PW_PAGE: tallPage });
+  eq('UI-WEB-28 a page taller than the window renders (exit)', 0, tall.status);
+  const tc = calls(root);
+  const sizes = tc.filter((x) => x.call === 'setViewportSize').map((x) => `${x.size.width}x${x.size.height}`);
+  eq('UI-WEB-28 the window is sized to the page height with its width unchanged, then put back', '640x2000 640x480', sizes.join(' '));
+  const at = (name, nth) => tc.reduce((found, x, i) => (x.call === name ? found.concat(i) : found), [])[nth];
+  const shotAt = at('page.screenshot', 0);
+  check('UI-WEB-28 the shot is taken in the tall window, and the window goes back after it', at('setViewportSize', 0) < shotAt && shotAt < at('setViewportSize', 1), JSON.stringify(tc.map((x) => x.call)));
+  check('UI-WEB-28 the page is settled again after the resize, before the shot', tc.slice(at('setViewportSize', 0), shotAt).some((x) => x.call === 'addStyleTag') && tc.slice(at('setViewportSize', 0), shotAt).some((x) => x.call === 'evaluate'));
+  eq('UI-WEB-28 the shot of a tall page is no full-page capture', undefined, tc.find((x) => x.call === 'page.screenshot').opts.fullPage);
+  // A page wider than the window is shot at its full scroll width, the horizontal overflow included, as a full-page capture did.
+  fs.rmSync(path.join(root, 'pw.log'));
+  fs.writeFileSync(tallPage, JSON.stringify({ width: 1000, height: 480 }));
+  shot(root, [sample(root), '--out', out], { FAKE_PW_PAGE: tallPage });
+  eq('UI-WEB-28 a page wider than the window is shot at its scroll width, then the window goes back', '1000x480 640x480', calls(root).filter((x) => x.call === 'setViewportSize').map((x) => `${x.size.width}x${x.size.height}`).join(' '));
+  fs.rmSync(path.join(root, 'pw.log'));
+  shot(root, [sample(root), '--out', out]);
+  eq('UI-WEB-28 a page that fits the window is shot without a resize', 0, calls(root).filter((x) => x.call === 'setViewportSize').length);
   fs.rmSync(path.join(root, 'pw.log'));
   const p = shot(root, [sample(root), '--out', out, '--pseudo'], { FAKE_PW_PSEUDO: '1' });
   eq('UI-WEB-17 UI-WEB-21 --pseudo on a page with the toggle script renders (exit)', 0, p.status);
@@ -163,7 +186,7 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   const GROWN = { x: 12, y: 22, width: 56, height: 36 };
   check('UI-WEB-27 the first element in document order carrying the ID (or ID@version, whitespace ignored) is captured, never DS-BTNX', shots.length >= 3 && shots.every((x) => JSON.stringify(x.opts.clip) === JSON.stringify(GROWN)), shots);
   eq('UI-WEB-27 a web shot is never a crop to the element box', 0, c.filter((x) => x.call === 'element.screenshot').length);
-  check('UI-WEB-27 the shot is of the whole page, so the clip is in page coordinates', shots.every((x) => x.opts.fullPage === true), shots);
+  check('UI-WEB-28 no shot of the comparison is a full-page capture', shots.every((x) => x.opts.fullPage === undefined), shots);
   check('UI-WEB-28 the element screenshot disables animations and hides the caret', shots.every((x) => x.opts.animations === 'disabled' && x.opts.caret === 'hide'));
   const styles = c.filter((x) => x.call === 'addStyleTag');
   check('UI-WEB-28 every page of the comparison hides the pseudo-locale toggle, sample pages and story pages alike', styles.length >= 4 && styles.every((x) => x.content.includes('[data-pseudo-skip]{display:none!important}')), styles);
@@ -201,6 +224,11 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   check('UI-WEB-27 the clip is in page coordinates: a scrolled page adds its offset', scrolled.every((x) => x === JSON.stringify({ x: 12, y: 522, width: 56, height: 36 })), scrolled);
   const fraction = edgeShots({ left: 20.4, top: 30.6, width: 40.2, height: 20 }, { width: 640, height: 480 });
   check('UI-WEB-27 a fractional box is rounded outwards to whole pixels', fraction.every((x) => x === JSON.stringify({ x: 12, y: 22, width: 57, height: 37 })), fraction);
+  // UI-WEB-28: an element whose clip lies inside the window causes no resize at all; one that reaches past the bottom edge grows the window to
+  // the clip's bottom edge and no further (the width stays), settles, shoots and puts the window back.
+  const resizes = (rect, page) => { edgeShots(rect, page); return calls(root).filter((x) => x.call === 'setViewportSize').map((x) => `${x.size.width}x${x.size.height}`).filter((v, i, all) => all.indexOf(v) === i).join(' '); };
+  eq('UI-WEB-28 a clip inside the window causes no setViewportSize call', '', resizes({ left: 20, top: 30, width: 40, height: 20 }, { width: 640, height: 2000 }));
+  eq('UI-WEB-28 a clip past the bottom edge grows the window to the clip bottom only, then puts it back', '640x488 640x480', resizes({ left: 20, top: 460, width: 40, height: 20 }, { width: 640, height: 2000 }));
   const { SHOT_OUTSET_PX } = require(path.join(fx.repo, 'stack/ui-web/tooling/ui-web-renderer.cjs'));
   eq('UI-WEB-27 the outset of the layer is 8 CSS px', 8, SHOT_OUTSET_PX);
   fs.writeFileSync(dom, '[]');

@@ -43,6 +43,8 @@ if (require.main === module) {
     combinations: { createComposer: (root, palette) => require('./ui-web-combination.cjs').createComposer(root, palette) },
     // UI-WEB-281..289: only the web layer compares the whole page of the state stories of screens and layouts at the configured widths.
     screenBaselines: true,
+    // UI-WEB-305..317: only the web layer compares the sample of a screen state with its story by structure and geometry.
+    sampleDrift: require('./ui-web-sample-drift.cjs'),
     // UI-WEB-296, UI-WEB-298: only the web layer reads and judges the `shotOutset` of a state.
     shotOutset: true,
     RunError: BrowserError,

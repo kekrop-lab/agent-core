@@ -7,6 +7,9 @@
 //   { instances: [{ id, parent, end }] }  one entry per element tagged `data-ds`, in document order. `id` is the value of the
 //   attribute as written, `parent` a number that is equal for instances with one parent element, `end` the box of the end slot
 //   `{left, right}` in CSS px from the left edge of the page (UI-WEB-278) or null when the instance marks none.
+// The snapshot also carries `drift`, which only the SAMPLE-DRIFT judgement reads (ui-web-sample-drift.cjs, UI-WEB-305..317, where its shape is described):
+// the blocks with their boxes and their nesting, and the scroll width of the document. No geometry rule reads it. It is a JSON text, not an object: the
+// browser driver copies a returned object value by value, which on a page of hundreds of blocks cost several times the read of the page itself.
 // A rule is `{name, judge(snapshot) -> [detail]}`; `judge` below turns the details into `{rule, detail}` in the order of RULES.
 
 'use strict';
@@ -21,18 +24,43 @@ const RULES = [rowEndSlot];
 function snapshotInPage() {
   const parents = new Map();
   const instances = [];
-  for (const element of Array.from(document.querySelectorAll('[data-ds]'))) {
+  const all = Array.from(document.querySelectorAll('[data-ds]'));
+  const indexOf = new Map(all.map((element, i) => [element, i]));
+  // The boxes of the parents are read once for all the blocks they hold: a page of many sibling blocks has one parent.
+  const boxes = new Map();
+  const box = (element) => {
+    if (!boxes.has(element)) {
+      const r = element.getBoundingClientRect();
+      boxes.set(element, { left: r.left + window.scrollX, width: r.width });
+    }
+    return boxes.get(element);
+  };
+  const blocks = [];
+  for (const element of all) {
     const parent = element.parentElement;
+    // UI-WEB-308: the boxes of the container and of its parent are read for an outermost block only; the layout blocks are removed later, so any
+    // outermost block may turn out to be the first one that remains.
+    const outer = parent === null ? null : parent.closest('[data-ds]');
+    const up = outer === null ? -1 : indexOf.get(outer);
     if (!parents.has(parent)) parents.set(parent, parents.size);
+    blocks.push({
+      id: element.getAttribute('data-ds'),
+      parent: parents.get(parent),
+      up,
+      left: box(element).left,
+      width: box(element).width,
+      box: up !== -1 || parent === null ? null : { container: box(parent), area: parent.parentElement === null ? null : box(parent.parentElement) },
+    });
     const marked = Array.from(element.querySelectorAll('[data-ds-end]')).find((m) => m.closest('[data-ds]') === element);
     let end = null;
     if (marked !== undefined && marked.getClientRects().length > 0) {
-      const box = marked.getBoundingClientRect();
-      end = { left: box.left + window.scrollX, right: box.right + window.scrollX };
+      const r = marked.getBoundingClientRect();
+      end = { left: r.left + window.scrollX, right: r.right + window.scrollX };
     }
     instances.push({ id: element.getAttribute('data-ds'), parent: parents.get(parent), end });
   }
-  return { instances };
+  const root = document.documentElement;
+  return { instances, drift: JSON.stringify({ blocks, scrollWidth: root.scrollWidth, clientWidth: root.clientWidth }) };
 }
 
 // The violations of a snapshot as [{rule, detail}] (UI-WEB-277).

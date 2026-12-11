@@ -68,11 +68,18 @@ In `EMBED-SOURCE-UNPARSABLE`, `<sample>` is the first unusable one of the sample
 An instance that names one state is expanded from the sample of that state alone, the base state or not (UI-WEB-173, UI-WEB-177): every instance of one state gives the same bytes, the same findings and the same exit status as without combinations, and a sample file that holds only such instances is rewritten in no byte.
 `--only <ID>:<state>` (UI-WEB-150) selects an instance of the element that names the state among its names, and an instance that names a state the element declares is selected whatever else it names. A `--only` that names a state the element does not declare is exit 2 as before (UI-WEB-154).
 
-### UI-WEB-228 — The nodes of two samples are matched from the root down, the children of two matched nodes by a longest common subsequence of their tags
+### UI-WEB-228 — The nodes of two samples are matched from the root down, and the children of two matched nodes that no class set pairs are paired by a longest common subsequence of their tags
 - **kind:** req
 - **depends:** UI-WEB-220, UI-WEB-222
 
-The root of the sample of a state is matched with the root of the sample of the base state, and the children of two matched nodes are paired by a longest common subsequence of their tag names, a run of text pairing with a run of text, the earliest pairing winning a tie: when the children from the front of the two lists agree and lie on a longest subsequence they are paired, and otherwise, where skipping a child of the base is not strictly better, the child of the state is the one left unpaired, so an earlier child of the base keeps its partner (a state that adds a first child of another tag adds a node and removes none). Whitespace at the ends of a text run is ignored, and a run of whitespace only is no node. A child of the base without a partner is removed by the state, a child of the state without a partner is added by it, at its position among the siblings.
+The root of the sample of a state is matched with the root of the sample of the base state, and the children of two matched nodes are paired in two steps, the children that the first step (tag and class set) leaves unpaired by a longest common subsequence of their tag names, a run of text pairing with a run of text, the earliest pairing winning a tie: when the children from the front of the two lists agree and lie on a longest subsequence they are paired, and otherwise, where skipping a child of the base is not strictly better, the child of the state is the one left unpaired, so an earlier child of the base keeps its partner (a state that adds a first child of another tag adds a node and removes none). Whitespace at the ends of a text run is ignored, and a run of whitespace only is no node. A child of the base without a partner is removed by the state, a child of the state without a partner is added by it, at its position among the siblings.
+
+### UI-WEB-355 — The children of two matched nodes are paired in two steps: first those whose tag and class set both match, then the rest by tag alone
+- **kind:** req
+- **depends:** UI-WEB-228
+
+Step 1 aligns the children of the two nodes whose tag name and class set both match, by a longest common subsequence; the class set of an element is its full set of classes, compared as a set, so the order of the classes and a class written twice do not matter. Step 2 pairs the children that step 1 left unpaired by the rule of UI-WEB-228 (a longest common subsequence of tag names, the earliest pairing winning a tie), only within the gaps between the pairs of step 1, so that no two pairs cross. A run of text has no classes and is paired in step 2 only.
+When the table of step 1 for two matched nodes would exceed 4000000 cells, step 1 is skipped for that pair of nodes and all their children are paired by the rule of UI-WEB-228 as one gap, so step 1 never refuses where the rule of UI-WEB-228 alone paired.
 
 ### UI-WEB-243 — A place of a change is named by a class, an attribute, a text run or a node path
 - **kind:** req
@@ -90,9 +97,9 @@ An instance that `refresh` leaves untouched with a finding, an undeclared or rep
 
 ### UI-WEB-240 — A pairing of the children of two matched nodes that needs a table of more than 4000000 cells is `EMBED-TOO-LARGE`, and the instance is left untouched
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-182, UI-WEB-191, UI-WEB-228
+- **depends:** UI-WEB-153, UI-WEB-182, UI-WEB-191, UI-WEB-228, UI-WEB-355
 
-The pairing of UI-WEB-228 skips the children at the start of the two lists that agree by tag name, and the table of the rest has as many cells as the number of remaining children of one node times that of the other. More than 4000000 cells is `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (UI-WEB-182), as the size bound of UI-WEB-191 is, so a composition never runs for a time that follows the product of two long lists of siblings.
+Each step of the pairing of UI-WEB-355 has its own table, and each skips the children at the start of the two lists that agree (by tag and class set in the first step, by tag name in the second); the table of the rest has as many cells as the number of remaining children of one node times that of the other, the second step counting only the children that the first left unpaired. The bound applies to each table, but a table of the first step over the bound only skips that step for the pair of nodes (UI-WEB-355), so more than 4000000 cells in a table of the second step is `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (UI-WEB-182), as the size bound of UI-WEB-191 is, so a composition never runs for a time that follows the product of two long lists of siblings.
 The instance is left untouched (UI-WEB-153); exactly 4000000 cells is allowed.
 
 ### UI-WEB-241 — A named state whose root tag differs from the base root, a sample with an element that no end tag closes, and composed text that breaks the mark rules are `EMBED-SOURCE-UNPARSABLE`

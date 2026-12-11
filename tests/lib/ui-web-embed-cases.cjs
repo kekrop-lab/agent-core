@@ -430,12 +430,12 @@ function tree(root) {
       const p = project({ [SAMPLE('broken', 'default')]: sample, [PAGE_SAMPLE]: page('<p data-ds="DS-BROKEN@1" data-ds-state="default"></p>') });
       eq(`UI-WEB-174 UI-WEB-175 UI-WEB-182 ${label} breaks the rules of the marks: EMBED-SOURCE-UNPARSABLE`, `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-BROKEN default ${SAMPLE('broken', 'default')} mark rule broken: ${why}`, sumPage(await exec(p)));
     }
-    // a mark that belongs to an instance inside the sample belongs to that instance, not to the sample (UI-WEB-174)
+    // a mark that belongs to an instance inside the sample stays that instance's override when the card marks the same name on its own markup (UI-WEB-338)
     const inherited = project({
       [SAMPLE('card', 'default')]: '<article data-ds="DS-CARD@1" class="card"><button data-ds="DS-BUTTON@1" data-ds-state="default" class="btn" data-ds-text="label">Go</button><b data-ds-text="label">a</b></article>\n',
       [PAGE_SAMPLE]: page('<article data-ds="DS-CARD@1" class="card" data-ds-state="default"></article>'),
     });
-    eq('UI-WEB-174 a mark inside an instance in the sample belongs to that instance: the same entry on the card itself is no duplicate', 0, (await exec(inherited)).code);
+    eq('UI-WEB-174 UI-WEB-338 a mark inside an instance in the sample belongs to that instance: the same entry on the card itself is no duplicate', 0, (await exec(inherited)).code);
     // the content of a filled slot replaces its default content: a place inside the default content is gone
     const inDefault = (zoneSample, instance) => project({ [SAMPLE('zone', 'default')]: zoneSample, [PAGE_SAMPLE]: page(instance) });
     const zoneWithText = '<section data-ds="DS-ZONE@1" class="zone"><div class="zone__body" data-ds-slot="body"><p data-ds-text="empty">Empty</p></div></section>\n';
@@ -740,6 +740,127 @@ function tree(root) {
     eq('UI-WEB-191 and refresh leaves the instance as it was', overBefore, read(over, PAGE_SAMPLE));
   }
 
+  // ---- UI-WEB-190, UI-WEB-212, UI-WEB-150, UI-WEB-152, UI-WEB-153, UI-WEB-161, UI-WEB-171: the marked instances inside an unmarked copy and inside a fill are judged ----
+  {
+    const oldBtn = '<button data-ds="DS-BUTTON@1" class="btn" data-ds-state="default">Go</button>';
+    const curBtn = '<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-state="default">Go</button>';
+    const copy = (inner) => `<section data-ds="DS-ZONE@1" class="zone">\n    <div class="zone__body">${inner}</div>\n  </section>`;
+    const zone = (inner) => `<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default">\n    <h2 class="zone__title" data-ds-text="title">T</h2>\n    <div class="zone__body" data-ds-slot="body">${inner}</div>\n  </section>`;
+    // The clean baseline of a page: what the first refresh writes, so the surrounding instances are current and only the drift under test remains.
+    const baseline = async (...inner) => { const root = project({ [PAGE_SAMPLE]: page(...inner) }); await exec(root); return read(root, PAGE_SAMPLE); };
+    // The text with the n-th current button replaced by its drifted form.
+    const drift = (text, n) => { const parts = text.split(curBtn); return parts.slice(0, n + 1).join(curBtn) + oldBtn + parts.slice(n + 1).join(curBtn); };
+
+    // an unmarked copy: the drifted instance inside it, on the line of its own start tag
+    const inCopy = project({ [PAGE_SAMPLE]: page(copy(oldBtn)) });
+    const copyBefore = read(inCopy, PAGE_SAMPLE);
+    eq('UI-WEB-152 UI-WEB-171 UI-WEB-190 check judges a marked instance inside an unmarked copy: EMBED-DRIFT at its own line, nothing for the copy', `1 EMBED-DRIFT ${at(4)} DS-BUTTON default`, sum(await exec(inCopy, [], 'check')));
+    eq('UI-WEB-153 UI-WEB-212 refresh still reports the unmarked copy as EMBED-NO-STATE and judges the instance inside it', `1 EMBED-NO-STATE ${at(3)} DS-ZONE`, sum(await exec(inCopy)));
+    eq('UI-WEB-153 UI-WEB-190 refresh rewrote exactly the instance in the copy, the markup around it is byte-identical', copyBefore.replace(oldBtn, curBtn), read(inCopy, PAGE_SAMPLE));
+    eq('UI-WEB-161 a second check is clean and counts the nested instance and the copy', '0 ui-web-embed: OK (1 checked, 1 unmarked)', sum(await exec(inCopy, [], 'check')));
+    const settled = read(inCopy, PAGE_SAMPLE);
+    await exec(inCopy);
+    eq('UI-WEB-153 a second refresh writes nothing', settled, read(inCopy, PAGE_SAMPLE));
+
+    // a copy in a copy
+    const deep = project({ [PAGE_SAMPLE]: page(copy(copy(oldBtn))) });
+    eq('UI-WEB-152 a copy inside a copy is descended into too', `1 EMBED-DRIFT ${at(5)} DS-BUTTON default`, sum(await exec(deep, [], 'check')));
+
+    // a slot fill: the instance filled is current, the one in its fill drifts
+    const fillBase = await baseline(zone(curBtn));
+    const fillDrift = project({ [PAGE_SAMPLE]: drift(fillBase, 0) });
+    eq('UI-WEB-190 UI-WEB-161 check reports a drifted instance in a fill once, as its own EMBED-DRIFT, and not as drift of the instance that is filled', `1 EMBED-DRIFT ${at(5)} DS-BUTTON default`, sum(await exec(fillDrift, [], 'check')));
+    eq('UI-WEB-190 UI-WEB-150 refresh rewrites the instance in the fill only', '0 ui-web-embed: OK (1 refreshed, 1 unchanged)', sum(await exec(fillDrift)));
+    eq('UI-WEB-190 the fill around it is byte-identical: the file is the clean baseline again', fillBase, read(fillDrift, PAGE_SAMPLE));
+    eq('UI-WEB-161 a second check is clean and counts the filled instance and the one in its fill', '0 ui-web-embed: OK (2 checked, 0 unmarked)', sum(await exec(fillDrift, [], 'check')));
+
+    // an unmarked copy inside a slot fill, with a drifted instance in it, and a second one beside it in the same fill
+    const mixedBase = await baseline(zone(`${copy(curBtn)}${curBtn}`));
+    const mixedText = drift(drift(mixedBase, 0), 0);
+    const mixed = project({ [PAGE_SAMPLE]: mixedText });
+    eq('UI-WEB-190 UI-WEB-212 check judges both instances of the fill, the one in the copy as well, each on its own line', `1 EMBED-DRIFT ${at(6)} DS-BUTTON default|EMBED-DRIFT ${at(7)} DS-BUTTON default`, sum(await exec(mixed, [], 'check')));
+    eq('UI-WEB-153 UI-WEB-212 refresh reports the copy in the fill as EMBED-NO-STATE and rewrites both instances', `1 EMBED-NO-STATE ${at(5)} DS-ZONE`, sum(await exec(mixed)));
+    eq('UI-WEB-190 the file is the clean baseline again, byte for byte', mixedBase, read(mixed, PAGE_SAMPLE));
+    check('UI-WEB-190 the drift was there before the refresh', mixedText !== mixedBase);
+    eq('UI-WEB-161 a second check is clean and counts the three instances and the copy', '0 ui-web-embed: OK (3 checked, 1 unmarked)', sum(await exec(mixed, [], 'check')));
+
+    // an instance that has a finding is left whole: the instances in its fills are not judged
+    const found = project({ [PAGE_SAMPLE]: page(zone(oldBtn).replace('data-ds-state="default">\n', 'data-ds-state="nope">\n')) });
+    eq('UI-WEB-153 an instance with a finding is left whole: the drifted instance in its fill is not judged', `1 EMBED-UNKNOWN-STATE ${at(3)} DS-ZONE nope`, sum(await exec(found, [], 'check')));
+    const foundBefore = read(found, PAGE_SAMPLE);
+    await exec(found);
+    eq('UI-WEB-153 refresh leaves it whole too', foundBefore, read(found, PAGE_SAMPLE));
+
+    // --only selects an instance in a copy on its own
+    const only = project({ [PAGE_SAMPLE]: page(copy(oldBtn)) });
+    eq('UI-WEB-150 --only on the element of the instance in a copy selects it on its own', `1 EMBED-DRIFT ${at(4)} DS-BUTTON default`, sum(await exec(only, ['--only', 'DS-BUTTON'], 'check')));
+    eq('UI-WEB-150 an --only for another element selects nothing in the copy: the instance is neither judged nor counted', '0 ui-web-embed: OK (0 checked, 0 unmarked)', sum(await exec(only, ['--only', 'DS-FIELD'], 'check')));
+    eq('UI-WEB-150 --only on the element of the copy leaves the instance in it, which is not selected, unjudged', '0 ui-web-embed: OK (0 checked, 1 unmarked)', sum(await exec(only, ['--only', 'DS-ZONE'], 'check')));
+
+    // an extension: it is never replaced, but the marked instance inside it is judged and rewritten like one in an unmarked copy
+    const ext = (inner) => `<section data-ds="DS-ZONE@1" data-ds-change="adds a frame" class="zone">\n    <div class="zone__body">${inner}</div>\n  </section>`;
+    const inExt = project({ [PAGE_SAMPLE]: page(ext(oldBtn)) });
+    const extBefore = read(inExt, PAGE_SAMPLE);
+    eq('UI-WEB-159 UI-WEB-171 check judges a marked instance inside an extension: EMBED-DRIFT at its own line, plus the extension line', `1 EMBED-DRIFT ${at(4)} DS-BUTTON default|EMBED-EXTENSION ${at(3)} DS-ZONE`, sum(await exec(inExt, [], 'check')));
+    eq('UI-WEB-159 UI-WEB-153 refresh rewrites the instance in the extension, the extension line is unchanged and not a failure', '0 EMBED-EXTENSION ' + at(3) + ' DS-ZONE|ui-web-embed: OK (1 refreshed, 1 unchanged)', sum(await exec(inExt)));
+    eq('UI-WEB-159 UI-WEB-152 refresh rewrote exactly the instance, the markup of the extension is byte-identical', extBefore.replace(oldBtn, curBtn), read(inExt, PAGE_SAMPLE));
+    eq('UI-WEB-161 a second check is clean and counts the nested instance and the extension as unchanged', `0 EMBED-EXTENSION ${at(3)} DS-ZONE|ui-web-embed: OK (1 checked, 0 unmarked)`, sum(await exec(inExt, [], 'check')));
+
+    // an extension in an extension: each prints its own line, the instance in the inner one is judged
+    const extDeep = project({ [PAGE_SAMPLE]: page(ext(ext(oldBtn))) });
+    eq('UI-WEB-159 an extension inside an extension is descended into too, each with its own extension line', `1 EMBED-DRIFT ${at(5)} DS-BUTTON default|EMBED-EXTENSION ${at(3)} DS-ZONE|EMBED-EXTENSION ${at(4)} DS-ZONE`, sum(await exec(extDeep, [], 'check')));
+    const extDeepBefore = read(extDeep, PAGE_SAMPLE);
+    await exec(extDeep);
+    eq('UI-WEB-159 UI-WEB-153 refresh rewrites only the innermost instance', extDeepBefore.replace(oldBtn, curBtn), read(extDeep, PAGE_SAMPLE));
+
+    // --only on the nested instance selects it on its own although the extension is not selected: no extension line, still judged
+    const onlyExt = project({ [PAGE_SAMPLE]: page(ext(oldBtn)) });
+    const onlyExtBefore = read(onlyExt, PAGE_SAMPLE);
+    eq('UI-WEB-150 --only on the element of an instance in an extension judges it, with no line for the extension that is not selected', `1 EMBED-DRIFT ${at(4)} DS-BUTTON default`, sum(await exec(onlyExt, ['--only', 'DS-BUTTON'], 'check')));
+    eq('UI-WEB-150 --only on the element of the extension prints its line and judges nothing inside it', `0 EMBED-EXTENSION ${at(3)} DS-ZONE|ui-web-embed: OK (0 checked, 0 unmarked)`, sum(await exec(onlyExt, ['--only', 'DS-ZONE'], 'check')));
+    eq('UI-WEB-150 refresh --only on the nested instance rewrites it alone and prints no extension line', '0 ui-web-embed: OK (1 refreshed, 0 unchanged)', sum(await exec(onlyExt, ['--only', 'DS-BUTTON'])));
+    eq('UI-WEB-150 UI-WEB-153 the extension around it is byte-identical', onlyExtBefore.replace(oldBtn, curBtn), read(onlyExt, PAGE_SAMPLE));
+
+    // an extension in a slot fill, in an unmarked copy, and an unmarked copy in an extension: check and refresh agree, exactly the button is rewritten
+    const extForms = [
+      ['in a slot fill', (b) => zone(ext(b))],
+      ['in an unmarked copy', (b) => copy(ext(b))],
+      ['around an unmarked copy', (b) => ext(copy(b))],
+    ];
+    for (const [label, form] of extForms) {
+      // the clean baseline first, so that the instance that wraps the extension is current and only the button drifts
+      const clean = await baseline(form(curBtn));
+      const root = project({ [PAGE_SAMPLE]: clean.replace(curBtn, oldBtn) });
+      const before = read(root, PAGE_SAMPLE);
+      const lines = before.split('\n');
+      const btnLine = lines.findIndex((l) => l.includes(oldBtn)) + 1;
+      const extLine = lines.findIndex((l) => l.includes('data-ds-change')) + 1;
+      const checked = await exec(root, [], 'check');
+      check(`UI-WEB-152 UI-WEB-159 check judges the instance of an extension ${label}: its own EMBED-DRIFT and the extension line`, checked.lines.includes(`EMBED-DRIFT ${at(btnLine)} DS-BUTTON default`) && checked.lines.includes(`EMBED-EXTENSION ${at(extLine)} DS-ZONE`), sum(checked));
+      await exec(root);
+      eq(`UI-WEB-153 UI-WEB-159 refresh rewrites exactly the instance of an extension ${label}`, before.replace(oldBtn, curBtn), read(root, PAGE_SAMPLE));
+      const again = await exec(root, [], 'check');
+      check(`UI-WEB-161 a second check is clean for an extension ${label}`, again.code === 0 && !again.lines.some((l) => l.startsWith('EMBED-DRIFT')), sum(again));
+    }
+
+    // a nested instance with a finding of its own: left whole, the same line from check and refresh, the extension line kept
+    const badBtn = oldBtn.replace('data-ds-state="default"', 'data-ds-state="nope"');
+    const badExt = project({ [PAGE_SAMPLE]: page(ext(badBtn)) });
+    const badBefore = read(badExt, PAGE_SAMPLE);
+    const badLines = `1 EMBED-EXTENSION ${at(3)} DS-ZONE|EMBED-UNKNOWN-STATE ${at(4)} DS-BUTTON nope`;
+    const badChecked = sum(await exec(badExt, [], 'check'));
+    eq('UI-WEB-153 UI-WEB-159 a nested instance with its own finding gives that finding and no EMBED-DRIFT, beside the extension line', badLines, badChecked);
+    eq('UI-WEB-153 refresh gives the same lines for it', badChecked, sum(await exec(badExt)));
+    eq('UI-WEB-153 UI-WEB-159 and writes nothing: the instance and the extension stay whole', badBefore, read(badExt, PAGE_SAMPLE));
+
+    // CRLF: the line of the nested instance is counted right and the markup around it is byte-identical
+    const crlf = page(ext(oldBtn)).replace(/\n/g, '\r\n');
+    const crlfRoot = project({ [PAGE_SAMPLE]: crlf });
+    eq('UI-WEB-159 UI-WEB-171 check on a CRLF file reports the nested instance on its own line', `1 EMBED-DRIFT ${at(4)} DS-BUTTON default|EMBED-EXTENSION ${at(3)} DS-ZONE`, sum(await exec(crlfRoot, [], 'check')));
+    await exec(crlfRoot);
+    eq('UI-WEB-153 UI-WEB-159 refresh on a CRLF file rewrites the button alone, every line break kept', crlf.replace(oldBtn, curBtn), read(crlfRoot, PAGE_SAMPLE));
+  }
+
   // ---- UI-WEB-3, UI-WEB-184: the config has six keys and no embedCleanup -------------------------------------------------------------------------------
   {
     const cfgRoot = tmp('ui-web-embed-config');
@@ -757,6 +878,146 @@ function tree(root) {
     eq('UI-WEB-184 the Angular cleanup module is gone from the layer', false, fs.existsSync(path.join(fx.repo, 'stack', 'angular', 'tooling', 'angular-embed-cleanup.cjs')));
     const renderer = fs.readFileSync(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'), 'utf8');
     check('UI-WEB-184 the renderer of the layer reads no story markup for the embedded copies any more', !renderer.includes('storyMarkup') && !renderer.includes('serializeWithFormState'));
+  }
+
+  // ---- UI-WEB-330 to UI-WEB-337, UI-WEB-174, UI-WEB-176: the marks of a sample pass through its nested instances and unmarked copies -----------------------
+  {
+    // The card (outer) embeds a zone (nested): the zone's text entry `title` and slot `body` are recorded by the nested instance in the sample
+    // of the card, so they are marks of the card (UI-WEB-331), and the text and content in them are its default.
+    const zoneExp = (title, body) => `<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default">\n  <h2 class="zone__title" data-ds-text="title">${title}</h2>\n  <div class="zone__body" data-ds-slot="body">${body}</div>\n</section>`;
+    const cardSample = (zone = zoneExp('Card title', '<p>Card body</p>'), cls = 'card') => `<article data-ds="DS-CARD@1" class="${cls}">\n  ${zone}\n</article>\n`;
+    const cardInst = (zone, cls = 'card') => `<article data-ds="DS-CARD@1" class="${cls}" data-ds-state="default">\n  ${zone}\n</article>`;
+    const CARD_FILE = SAMPLE('card', 'default');
+    const world = (sample, instance) => project({ [CARD_FILE]: sample, [PAGE_SAMPLE]: page(instance) });
+    const empty = '<article data-ds="DS-CARD@1" class="card" data-ds-state="default"></article>';
+    const own = cardInst(zoneExp('Mine', '<b>My body</b>'));
+    const drift = `1 EMBED-DRIFT ${at(3)} DS-CARD default`;
+    const checkOf = async (root) => { const r = await exec(root, [], 'check'); return `${r.code} ${r.lines.filter((l) => l.includes(PAGE_SAMPLE)).join('|')}`.trim(); };
+
+    // an instance with nothing of its own carries the default of the sample of the card, with both records kept on the passed-through nodes
+    const bare = world(cardSample(), empty);
+    eq('UI-WEB-330 UI-WEB-332 a sample that marks a nested heading and a nested body is usable', 0, (await exec(bare)).code);
+    eq('UI-WEB-332 the expansion of an instance with nothing of its own is the sample of the card: its default over the zone default, both records kept', page(cardInst(zoneExp('Card title', '<p>Card body</p>'))), read(bare, PAGE_SAMPLE));
+    eq('UI-WEB-333 that instance is clean', 0, (await exec(bare, [], 'check')).code);
+
+    // an instance that carries its own text and its own fill: refresh keeps them, a second run changes nothing
+    const mine = world(cardSample(), own);
+    eq('UI-WEB-176 UI-WEB-332 an instance that carries its own text and fill at the passed-through places is the expansion: check is clean', 0, (await exec(mine, [], 'check')).code);
+    const mineBefore = read(mine, PAGE_SAMPLE);
+    eq('UI-WEB-333 UI-WEB-155 refresh keeps its own text and its own fill: nothing is rewritten', '0 ui-web-embed: OK (0 refreshed, 2 unchanged)', sum(await exec(mine)));
+    eq('UI-WEB-333 the page is the same bytes', mineBefore, read(mine, PAGE_SAMPLE));
+
+    // the default text of the sample changes: an instance that carries its own text and fill at the places is no drift (its record keeps them its own)
+    const moved = world(cardSample(zoneExp('Other title', '<p>Other body</p>')), own);
+    eq('UI-WEB-333 a change of the default text in the sample is no drift for an instance that carries its own text and fill', 0, (await exec(moved, [], 'check')).code);
+
+    // the markup around the place changes (here the class of the card root): drift for an instance with its own text, and refresh keeps the text and the fill
+    const around = world(cardSample(zoneExp('Card title', '<p>Card body</p>'), 'card card--wide'), cardInst(zoneExp('Mine', '<b>My body</b>')));
+    eq('UI-WEB-333 a change of the markup around a passed-through place is drift for an instance with its own text', drift, await checkOf(around));
+    await exec(around);
+    eq('UI-WEB-333 refresh writes the new markup and keeps the own text and the own fill', page(cardInst(zoneExp('Mine', '<b>My body</b>'), 'card card--wide')), read(around, PAGE_SAMPLE));
+
+    // a missing record is drift, and refresh writes the content of the sample there
+    const noText = world(cardSample(), own.replace(' data-ds-text="title"', ''));
+    eq('UI-WEB-333 an instance that lost the record of the heading is drift', drift, await checkOf(noText));
+    await exec(noText);
+    eq('UI-WEB-333 UI-WEB-332 refresh writes the content of the sample at the heading, and the record with it', page(cardInst(zoneExp('Card title', '<b>My body</b>'))), read(noText, PAGE_SAMPLE));
+    const noSlot = world(cardSample(), own.replace(' data-ds-slot="body"', ''));
+    eq('UI-WEB-333 an instance that lost the record of the slot is drift too', drift, await checkOf(noSlot));
+    await exec(noSlot);
+    eq('UI-WEB-333 UI-WEB-332 refresh writes the content of the sample in the slot', page(cardInst(zoneExp('Mine', '<p>Card body</p>'))), read(noSlot, PAGE_SAMPLE));
+
+    // the fill of a passed-through slot is opaque: a mark inside it belongs to the instances in it, never to the card (UI-WEB-330, UI-WEB-190)
+    const fillBtn = '<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-state="default" data-ds-text="label">Own label</button>';
+    const fill = `<p data-ds-text="nothing">x</p>${fillBtn}`;
+    const filled = world(cardSample(), cardInst(zoneExp('Mine', fill)));
+    eq('UI-WEB-330 a text mark and an instance with its own override inside the fill of a passed-through slot are no entries of the card: no finding', 0, (await exec(filled)).code);
+    eq('UI-WEB-190 UI-WEB-333 the fill is kept as written, the marks inside it included', page(cardInst(zoneExp('Mine', fill))), read(filled, PAGE_SAMPLE));
+
+    // an entry or a fill at a place that the sample of the card does not mark is a finding at the instance (UI-WEB-331, UI-WEB-335)
+    const plainTitle = world(cardSample(zoneExp('Card title', '<p>Card body</p>').replace(' data-ds-text="title"', '')), cardInst(zoneExp('Mine', '<p>Card body</p>')));
+    eq('UI-WEB-331 UI-WEB-335 an entry at a place where the nested instance holds no record is no mark of the card: EMBED-NO-TARGET', `1 EMBED-NO-TARGET ${at(3)} DS-CARD default title`, sum(await exec(plainTitle)));
+    const plainBody = world(cardSample(zoneExp('Card title', '<p>Card body</p>').replace(' data-ds-slot="body"', '')), cardInst(zoneExp('Card title', '<b>x</b>')));
+    eq('UI-WEB-331 UI-WEB-335 a fill of a slot that the sample of the card does not mark is EMBED-NO-SLOT', `1 EMBED-NO-SLOT ${at(3)} DS-CARD default body`, sum(await exec(plainBody)));
+    // one entry on two nodes of an instance, the passed-through node counted
+    const twice = world(cardSample(), cardInst(zoneExp('Mine', '<p>Card body</p>')).replace('\n</article>', '<i data-ds-text="title">x</i>\n</article>'));
+    eq('UI-WEB-335 UI-WEB-189 an entry listed on a passed-through node and on another node of the instance is EMBED-NO-TARGET', `1 EMBED-NO-TARGET ${at(3)} DS-CARD default title`, sum(await exec(twice)));
+    // two nested instances that override one name: no mark of the card, no finding, the expansion is the sample as before (UI-WEB-335)
+    const btn = (text) => `<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-state="default" data-ds-text="label">${text}</button>`;
+    const dup = world(`<article data-ds="DS-CARD@1" class="card">${btn('A')}${btn('B')}</article>\n`, empty);
+    eq('UI-WEB-335 two nested instances that record the same name leave the sample a usable source: no finding', '0', String((await exec(dup)).code));
+    eq('UI-WEB-335 each keeps its own override in the expansion, as before', page(`<article data-ds="DS-CARD@1" class="card" data-ds-state="default">${btn('A')}${btn('B')}</article>`), read(dup, PAGE_SAMPLE));
+    eq('UI-WEB-335 and a second check is clean', 0, (await exec(dup, [], 'check')).code);
+    const dupListed = world(`<article data-ds="DS-CARD@1" class="card">${btn('A')}${btn('B')}</article>\n`, `<article data-ds="DS-CARD@1" class="card" data-ds-state="default">${btn('A')}${btn('B')}<i data-ds-text="label">x</i></article>`);
+    eq('UI-WEB-335 an instance that lists the duplicated name on a node of its own has no single place for it: EMBED-NO-TARGET', `1 EMBED-NO-TARGET ${at(3)} DS-CARD default label`, sum(await exec(dupListed)));
+    // an own mark and one nested record of the same name: the own mark wins, the nested instance keeps its override (UI-WEB-338)
+    const ownSample = `<article data-ds="DS-CARD@1" class="card">${btn('A')}<b data-ds-text="label">x</b></article>\n`;
+    const dupOwn = world(ownSample, empty);
+    eq('UI-WEB-338 an own mark and a nested record of one name: the sample is usable, no finding', '0', String((await exec(dupOwn)).code));
+    eq('UI-WEB-338 the nested instance keeps its override and the own mark keeps its default', page(`<article data-ds="DS-CARD@1" class="card" data-ds-state="default">${btn('A')}<b>x</b></article>`), read(dupOwn, PAGE_SAMPLE));
+    const ownMine = world(ownSample, `<article data-ds="DS-CARD@1" class="card" data-ds-state="default">${btn('A')}<b data-ds-text="label">Mine</b></article>`);
+    eq('UI-WEB-338 an entry of the instance goes to the own node, and the nested override is untouched', 0, (await exec(ownMine)).code);
+    eq('UI-WEB-338 the page after the refresh', page(`<article data-ds="DS-CARD@1" class="card" data-ds-state="default">${btn('A')}<b data-ds-text="label">Mine</b></article>`), read(ownMine, PAGE_SAMPLE));
+
+    // a record lost on a passed-through slot whose content holds nested records: drift, the records are no overrides of the card (UI-WEB-339)
+    const innerBtn = (t) => `<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-state="default" data-ds-text="label">${t}</button>`;
+    const lost = world(cardSample(zoneExp('Card title', innerBtn('Own label'))), cardInst(zoneExp('Mine', innerBtn('Other label'))).replace(' data-ds-slot="body"', ''));
+    eq('UI-WEB-339 the lost slot record with nested records in the content is EMBED-DRIFT, never EMBED-NO-TARGET', `1 EMBED-DRIFT ${at(3)} DS-CARD default`, sum(await exec(lost, [], 'check')));
+    eq('UI-WEB-339 refresh gives no finding', 0, (await exec(lost)).code);
+    eq('UI-WEB-339 UI-WEB-333 refresh writes the content of the sample and the record, and keeps the own text', page(cardInst(zoneExp('Mine', innerBtn('Own label')))), read(lost, PAGE_SAMPLE));
+
+    // a screen sample whose unmarked copy stands under a slot element outside every data-ds is EMBED-NO-STATE as before, no crash (UI-WEB-334)
+    const outside = project({ [SCREEN_SAMPLE]: '<div data-ds-slot="x"><section data-ds="DS-ZONE@1" class="zone">z</section></div>\n' });
+    eq('UI-WEB-334 a copy under a slot element outside every data-ds keeps EMBED-NO-STATE', `1 EMBED-NO-STATE ${SCREEN_SAMPLE}:1 DS-ZONE`, sum(await exec(outside)));
+
+    // an attribute entry passes through as well
+    const hint = (title) => `<button data-ds="DS-BUTTON@1" class="btn" title="${title}" data-ds-state="default" data-ds-text="hint@title">Go</button>`;
+    const hintCard = (title) => `<article data-ds="DS-CARD@1" class="card" data-ds-state="default">\n  ${hint(title)}\n</article>`;
+    const hintWorld = (instance) => project({ [CARD_FILE]: `<article data-ds="DS-CARD@1" class="card">\n  ${hint('Card hint')}\n</article>\n`, [PAGE_SAMPLE]: page(instance) });
+    const hintBare = hintWorld(empty);
+    await exec(hintBare);
+    eq('UI-WEB-174 UI-WEB-331 the attribute entry that a nested instance records is an entry of the card: its default is the attribute of the sample', page(hintCard('Card hint')), read(hintBare, PAGE_SAMPLE));
+    const hintOwn = hintWorld(hintCard('Mine hint'));
+    eq('UI-WEB-333 an instance with its own attribute value at the passed-through node is clean', 0, (await exec(hintOwn, [], 'check')).code);
+    await exec(hintOwn);
+    eq('UI-WEB-333 refresh keeps the own attribute value', page(hintCard('Mine hint')), read(hintOwn, PAGE_SAMPLE));
+    const hintGone = hintWorld(hintCard('Mine hint').replace(' data-ds-text="hint@title"', ''));
+    await exec(hintGone);
+    eq('UI-WEB-333 a missing record of the attribute entry is drift: refresh writes the attribute of the sample', page(hintCard('Card hint')), read(hintGone, PAGE_SAMPLE));
+    const hintNoAttr = project({ [CARD_FILE]: `<article data-ds="DS-CARD@1" class="card">\n  ${hint('Card hint')}\n</article>\n`.replace('title="Card hint" ', ''), [PAGE_SAMPLE]: page(empty) });
+    eq('UI-WEB-336 UI-WEB-182 an attribute entry on a node that lacks the attribute in the sample of the card is EMBED-SOURCE-UNPARSABLE', true, sumPage(await exec(hintNoAttr)).startsWith(`1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${CARD_FILE}`));
+
+    // an unmarked copy: a text or slot mark in it is a mark of the card, and a copy with no data-ds-state under it is no longer unparsable
+    const copy = (inner) => `<article data-ds="DS-CARD@1" class="card">\n  <section data-ds="DS-ZONE@1" class="zone">${inner}</section>\n</article>\n`;
+    const copyInner = '<h2 data-ds-text="title">Copy title</h2><div data-ds-slot="body"><p>Copy body</p></div>';
+    const inCopy = (title, body) => `<article data-ds="DS-CARD@1" class="card" data-ds-state="default">\n  <section data-ds="DS-ZONE@1" class="zone"><h2 data-ds-text="title">${title}</h2><div data-ds-slot="body">${body}</div></section>\n</article>`;
+    const copyBare = world(copy(copyInner), empty);
+    eq('UI-WEB-334 a sample whose marks lie inside an unmarked copy is a usable source: no EMBED-SOURCE-UNPARSABLE, no EMBED-NO-STATE', 0, (await exec(copyBare)).code);
+    eq('UI-WEB-334 the copy is plain markup in the expansion: its marks stay, their text is the default', page(inCopy('Copy title', '<p>Copy body</p>')), read(copyBare, PAGE_SAMPLE));
+    const copyOwn = world(copy(copyInner), inCopy('Mine', '<b>Mine</b>'));
+    eq('UI-WEB-334 UI-WEB-332 an instance with its own text and fill in the copy is clean', 0, (await exec(copyOwn, [], 'check')).code);
+    await exec(copyOwn);
+    eq('UI-WEB-334 UI-WEB-333 refresh keeps the own text and fill at the marks of the copy', page(inCopy('Mine', '<b>Mine</b>')), read(copyOwn, PAGE_SAMPLE));
+    const copyLost = world(copy(copyInner), inCopy('Mine', '<b>Mine</b>').replace(' data-ds-text="title"', ''));
+    eq('UI-WEB-333 UI-WEB-334 a missing record at a mark of the copy is drift', drift, await checkOf(copyLost));
+    // a copy that holds no mark of the card behaves as before
+    const copyPlain = world(copy('<h2>Plain</h2>'), empty);
+    eq('UI-WEB-334 a copy with no mark of the card keeps the finding: the source is EMBED-SOURCE-UNPARSABLE', `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${CARD_FILE} an instance in the sample is EMBED-NO-STATE`, sumPage(await exec(copyPlain)));
+    eq('UI-WEB-334 and the copy is still EMBED-NO-STATE in the sample of the card itself', true, (await exec(copyPlain)).lines.includes(`EMBED-NO-STATE ${CARD_FILE}:2 DS-ZONE`));
+    // a copy whose only records are no mark of the card (a name two copies record, a name the card marks on its own markup) holds no mark: as on master
+    const unparsable = `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${CARD_FILE} an instance in the sample is EMBED-NO-STATE`;
+    const twoCopies = world(`<article data-ds="DS-CARD@1" class="card">\n  <section data-ds="DS-ZONE@1" class="zone"><h2 data-ds-text="title">A</h2></section><section data-ds="DS-ZONE@1" class="zone"><h2 data-ds-text="title">B</h2></section>\n</article>\n`, empty);
+    eq('UI-WEB-335 UI-WEB-334 copies that only record one name between them hold no mark of the card: the finding stays', unparsable, sumPage(await exec(twoCopies)));
+    eq('UI-WEB-335 UI-WEB-334 and the copy is EMBED-NO-STATE in the sample of the card itself', true, (await exec(twoCopies)).lines.includes(`EMBED-NO-STATE ${CARD_FILE}:2 DS-ZONE`));
+    const shadowed = world(`<article data-ds="DS-CARD@1" class="card">\n  <b data-ds-text="title">own</b><section data-ds="DS-ZONE@1" class="zone"><h2 data-ds-text="title">A</h2></section>\n</article>\n`, empty);
+    eq('UI-WEB-338 UI-WEB-334 a copy whose only record is a name the card marks on its own markup holds no mark of the card: the finding stays', unparsable, sumPage(await exec(shadowed)));
+    eq('UI-WEB-338 UI-WEB-334 and the copy is EMBED-NO-STATE in the sample of the card itself', true, (await exec(shadowed)).lines.includes(`EMBED-NO-STATE ${CARD_FILE}:2 DS-ZONE`));
+    // the rules of the marks hold in the copy
+    const copyBroken = world(copy('<b data-ds-text="x"><i>a</i></b>'), empty);
+    eq('UI-WEB-336 UI-WEB-182 a text entry on a node of a copy that holds more than text is EMBED-SOURCE-UNPARSABLE',
+      `1 EMBED-SOURCE-UNPARSABLE ${at(3)} DS-CARD default ${CARD_FILE} mark rule broken: entry "x" is not on an element that holds text only`, sumPage(await exec(copyBroken)));
+    const copySlotted = world(copy('<div data-ds-slot="body"><p data-ds-text="inner">a</p></div>'), empty);
+    eq('UI-WEB-330 a mark inside the content of a slot of the copy belongs to the markup there, not to the card: the sample stays usable and the entry is no mark', 0, (await exec(copySlotted)).code);
   }
 
   // ---- UI-WEB-157, UI-WEB-168, UI-WEB-183, UI-WEB-185, UI-WEB-165 to UI-WEB-167: the text the layer carries -------------------------------------------------

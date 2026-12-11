@@ -26,6 +26,9 @@
 //   screenStory(storyId, width)  {ds, screen, state, png, geometry}: the story of a screen or a layout state (UI-WEB-282) rendered in a window
 //                      `width` CSS px wide and as high as the viewport: `png` is the whole page, `geometry` the snapshot of the settled page;
 //                      both null for a story that is no such state story
+//   sampleSnapshot(file, width)  the geometry snapshot (ui-web-geometry.cjs) of the HTML file at the absolute path `file`, alone in a window `width` CSS px
+//                      wide and as high as the viewport, settled as a sample is (UI-WEB-306). It throws an error with `reason: 'unreadable'` when the file
+//                      cannot be loaded; any other failure is an error with no reason
 //   close()
 // `shotOutsetOf(ds, state)` (optional, create's argument) gives the `shotOutset` of a story once its `ds` and `state` are read (UI-WEB-296).
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
@@ -92,7 +95,25 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
       sample: (file, id, { shotOutset = NO_OUTSET } = {}) => pool.use(async (page) => {
         await page.goto(pathToFileURL(file).href);
         await browserLib.settle(page, { hideToggle: true });
-        return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutset });
+        return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutset, settle: { hideToggle: true } });
+      }),
+      // UI-WEB-306: the sample as a page of its own in a window of the width given, for the SAMPLE-DRIFT judgement. The page goes back to the viewport
+      // before the call ends, because the pool hands it to the next call.
+      sampleSnapshot: (file, width) => pool.use(async (page) => {
+        await page.setViewportSize({ width, height: viewport.height });
+        try {
+          try {
+            await page.goto(pathToFileURL(file).href);
+          } catch (e) {
+            const failure = new browserLib.BrowserError(`the sample ${file} cannot be loaded: ${String(e.message).split('\n')[0]}`);
+            failure.reason = 'unreadable';
+            throw failure;
+          }
+          await browserLib.settle(page, { hideToggle: true });
+          return await page.evaluate(snapshotInPage);
+        } finally {
+          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        }
       }),
       storyParams: (storyId, { geometry = false } = {}) => pool.use(async (page) => {
         // The same wait as story() for Storybook to show the story, then for the story to have rendered, and no settle and no wait for
@@ -191,7 +212,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           }));
           if (params.ds || !params.screen || !params.state) return { ...params, png: null, geometry: null };
           const geometry = await page.evaluate(snapshotInPage);
-          const png = await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', type: 'png' });
+          const png = await browserLib.shootPage(page, { settleOptions: { hideToggle: true } });
           return { ...params, png, geometry };
         } finally {
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -210,7 +231,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         // A root that is still absent after the bound is NO-ROOT (png null), never a pass (UI-WEB-65).
         if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true, rootWaitMs })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
         const geometry = await page.evaluate(snapshotInPage);
-        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutsetOf(params.ds, params.state) }), geometry };
+        return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutsetOf(params.ds, params.state), settle: { hideToggle: true } }), geometry };
       }),
       async close() {
         await server.close();

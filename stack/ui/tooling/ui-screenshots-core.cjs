@@ -45,6 +45,10 @@
 //          `screenStory(storyId, width)` at every width of the config (`screenWidths`, else the width of `viewport`) and its whole page is
 //          compared with `<path>/design/baselines/<state>@<width>.png`: `MISSING-BASELINE <path> <state>@<width>` or
 //          `MISMATCH <file> <path> <state>@<width>`; the proposed baseline is written to --out as `<path>/<state>@<width>.png`.
+//          With the profile option `sampleDrift` (the web layer only, UI-WEB-305..317, ui-web-sample-drift.cjs) each such story of a screen state that also has
+//          a sample is compared with that sample by structure and geometry: the renderer's `sampleSnapshot(file, width)` reads the sample alone in a window as
+//          wide as the content area of the story, and a difference is `SAMPLE-DRIFT <path> <state>@<width> <fact> sample=<value> story=<value>`, a failing
+//          finding; a sample or story that cannot be rendered is its `render` line. No image is compared.
 // The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the states of the run are
 // rendered by that many workers, each state serial inside, and the findings, the files and the exit code are those of the serial run
 // (UI-WEB-133, UI-LAY-9). A bad value is exit 2 naming the variable (UI-LAY-11).
@@ -63,7 +67,8 @@
 // the React Native layer does not). The optional `combinations: { createComposer(root, palette) -> (id, names) -> {html, sample} | {refused} }`
 // switches the combination stories on (the web layer sets it); without it the engine behaves exactly as before. The optional
 // `geometry: { judge(snapshot) -> [{rule, detail}] }` switches the geometry rules on (the web layer sets it, ui-web-geometry.cjs).
-// The optional `shotOutset: true` makes the engine read the key `shotOutset` of the states of the elements of the run (the web layer sets it, UI-WEB-296,
+// The optional `sampleDrift: { windowWidth(snapshot, removed, width), judge({sample, story, removed, width, narrowest}) }` switches the SAMPLE-DRIFT judgement on (the web layer
+// sets it, ui-web-sample-drift.cjs). The optional `shotOutset: true` makes the engine read the key `shotOutset` of the states of the elements of the run (the web layer sets it, UI-WEB-296,
 // UI-WEB-298): a bad value is a usage error before any image is taken, and the renderer gets the outset of a sample as the option `{shotOutset}` of
 // `sample(file, id, options)` and, for a story, by asking `shotOutsetOf(ds, state)`, a function the engine passes to `create`.
 
@@ -676,6 +681,20 @@ async function cmdCompare(profile, o) {
         screenInfos = await runPool(storyIndex.length, workers, (i) => lookupParams(all, i));
       }
       const declared = declaredStates(o.root, palette);
+      const entities = discover(o.root).entries;
+      const entityAt = new Map(entities.map((e) => [e.path, e]));
+      const narrowest = Math.min(...screenWidths);
+      // UI-WEB-305, UI-WEB-308: the pair of a state of a screen that has a sample, and the IDs of the blocks of the layout that the screen names, which the story
+      // shows and the sample lacks. A layout that is missing or has no readable slots removes none.
+      const pairOf = (entity, state) => {
+        const e = entityAt.get(entity);
+        if (!profile.sampleDrift || e === undefined || e.level !== 'screen' || !Array.isArray(e.states)) return null;
+        const own = e.states.find((st) => st.name === state);
+        if (own === undefined || typeof own.sample !== 'string') return null;
+        const layout = entities.find((x) => x.level === 'layout' && x.name === e.layout);
+        const removed = layout !== undefined && Array.isArray(layout.slots) ? layout.slots.flatMap((slot) => slot.blocks) : [];
+        return { sampleFile: path.join(o.root, ...own.sample.split('/')), removed };
+      };
       const jobs = [];
       storyIndex.forEach((story, i) => {
         const info = screenInfos[i];
@@ -683,15 +702,49 @@ async function cmdCompare(profile, o) {
         // A state the entity does not declare is the finding of UI-WEB-125 and is compared with nothing.
         const names = declared.entities.get(info.screen);
         if (names === undefined || !names.has(info.state)) return;
-        for (const width of screenWidths) jobs.push({ story, entity: info.screen, state: info.state, width });
+        const pair = pairOf(info.screen, info.state);
+        for (const width of screenWidths) jobs.push({ story, entity: info.screen, state: info.state, width, pair });
       });
+      // UI-WEB-306, UI-WEB-315, UI-WEB-316: the SAMPLE-DRIFT lines of one pair at one width. The sample is rendered alone in a window as wide as the content
+      // area of the story; a side that cannot be rendered makes the one `render` line instead of the comparison.
+      const driftLines = async (entity, name, width, pair, shot, storyFailure) => {
+        const drift = profile.sampleDrift;
+        const snapshot = shot === null ? null : shot.geometry;
+        let storyWhy = storyFailure;
+        if (storyWhy === null) storyWhy = shot.png === null ? 'no-root' : !snapshot || !snapshot.drift ? 'error' : null;
+        let sample = null;
+        let sampleWhy = null;
+        try {
+          fs.readFileSync(pair.sampleFile);
+        } catch (e) { sampleWhy = 'unreadable'; }
+        if (sampleWhy === null) {
+          try {
+            if (typeof renderer.sampleSnapshot !== 'function') throw new Error('the renderer has no sampleSnapshot');
+            sample = await renderer.sampleSnapshot(pair.sampleFile, storyWhy === null ? drift.windowWidth(snapshot, new Set(pair.removed), width) : width);
+            if (!sample || !sample.drift) throw new Error('the renderer gave no snapshot');
+          } catch (e) { sampleWhy = e && e.reason === 'unreadable' ? 'unreadable' : 'error'; }
+        }
+        const label = `SAMPLE-DRIFT ${entity} ${name}`;
+        if (storyWhy !== null || sampleWhy !== null) return [`${label} render sample=${sampleWhy || 'ok'} story=${storyWhy || 'ok'}`];
+        return drift.judge({ sample, story: snapshot, removed: new Set(pair.removed), width, narrowest: width === narrowest })
+          .map((d) => `${label} ${d.fact} sample=${d.sample} story=${d.story}`);
+      };
       const done = await runPool(jobs.length, workers, async (i) => {
-        const { story, entity, state, width } = jobs[i];
+        const { story, entity, state, width, pair } = jobs[i];
         const found = [];
         const name = `${state}@${width}`;
         const baselineFile = path.join(o.root, ...screenBaselineRel(entity, state, width).split('/'));
         const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
-        const shot = await renderer.screenStory(story.id, width);
+        let shot;
+        try {
+          shot = await renderer.screenStory(story.id, width);
+        } catch (e) {
+          // UI-WEB-316: a story that does not render is the finding of its pair, never the end of the run; a state with no pair keeps the failure.
+          if (pair === null) throw e;
+          found.push(...await driftLines(entity, name, width, pair, null, 'error'));
+          return { found, compared: 0 };
+        }
+        if (pair !== null) found.push(...await driftLines(entity, name, width, pair, shot, null));
         // A story that gives no page at this width (its parameters changed between the two reads) is no screen state story: nothing to compare.
         if (shot.png === null) { found.push(`NO-ROOT ${story.importPath} ${entity} ${name}`); return { found, compared: 0 }; }
         write(path.join(outDir, ...entity.split('/'), `${name}.png`), shot.png);

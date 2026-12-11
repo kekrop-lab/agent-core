@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.53.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.53.1 — do not edit here; open a task in agent-core
 /*
  * tools/group-variable-set.cjs — `group_variable_set`. Create-or-update
  * (upsert) ONE group CI/CD variable addressed by (key, environmentScope):

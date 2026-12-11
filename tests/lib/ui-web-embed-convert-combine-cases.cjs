@@ -68,13 +68,34 @@ const BIG = { default: big('i', 'big'), a: big('b', 'big big-a'), b: big('i', 'b
 // with one space has its class rewritten to the composition's, and the rewritten tag is longer by two.
 const ws = (extra) => `<p data-ds="DS-WS@1" class="w   v"${extra}>x</p>\n`;
 const WS = { default: ws(''), a: ws(' title="1"'), b: ws(' lang="x"') };
+// Three states that share one root class and make their own insertion, and a state that adds one class (a size): the copy of a shared state
+// and the size is the composition of those two alone, which the set of all candidates and the sets less one never equal (four candidates).
+const sub = (cls, part) => `<p data-ds="DS-SUB@1" class="${cls}">x${part}</p>\n`;
+const SUB = { default: sub('sb', ''), s1: sub('sb sb-sh', '<i class="sb__1"></i>'), s2: sub('sb sb-sh', '<i class="sb__2"></i>'), s3: sub('sb sb-sh', '<i class="sb__3"></i>'), size: sub('sb sb-big', '') };
+// Two states with the same class and the same insertion, and a size: the copy of either with the size is two sets of two states.
+const sub2 = (cls, part) => `<p data-ds="DS-SUB2@1" class="${cls}">x${part}</p>\n`;
+const SUB2 = { default: sub2('sc', ''), a: sub2('sc sc-sh', '<i class="sc__1"></i>'), b: sub2('sc sc-sh', '<i class="sc__1"></i>'), size: sub2('sc sc-big', '') };
+// Thirteen states of one class each, and twelve: the bound of the search is twelve candidates.
+const many = (id, n) => { const o = { default: `<p data-ds="${id}@1" class="mn">x</p>\n` }; for (let i = 1; i <= n; i++) o[`k${String(i).padStart(2, '0')}`] = `<p data-ds="${id}@1" class="mn mn-${i}">x</p>\n`; return o; };
+// States that change attributes only, one state making two of the changes: the pruning of the subsets by the changes the copy shows.
+const att = (extra) => `<p data-ds="DS-ATT@1" class="at"${extra}>x</p>\n`;
+const ATT = { default: att(''), a: att(' title="1"'), b: att(' lang="x"'), c: att(' dir="rtl"'), d: att(' title="1" lang="x"') };
+// A state that removes a sibling shifts the position of an insertion of another state in the copy: the copy `<u></u><b></b>` pairs `<b>` with
+// the base's second child, so the insertion of `<u>` stands first in the copy and after `<i>` in the sample of `s2`.
+const rm = (cls, inner) => `<p data-ds="DS-RM@1" class="${cls}">${inner}</p>\n`;
+const RM = { default: rm('cx', '<i></i><b></b>'), s1: rm('cx', '<b></b>'), s2: rm('cx cx-x', '<i></i><u></u><b></b>'), s3: rm('cx cx-x', '<i></i><b></b>') };
+const MN13 = many('DS-MN13', 13);
+const MN12 = many('DS-MN12', 12);
+// Two children of one tag told apart by their class (UI-WEB-355): `x` replaces the first by another tag, `y` changes the second.
+const prs = (inner) => `<div data-ds="DS-PAIR@1" class="pr">${inner}</div>\n`;
+const PAIR = { default: prs('<div class="a">A</div><div class="b">B</div>'), x: prs('<span class="a">A</span><div class="b">B</div>'), y: prs('<div class="a">A</div><div class="b">B2</div>') };
 const ZONE = { default: '<section data-ds="DS-ZONE@1" class="zone"><div class="zone__body" data-ds-slot="body"><p class="zone__empty">Empty</p></div></section>\n' };
 const PAGE_SAMPLE = '<main data-ds="DS-PAGE@1" class="page">\n  <div class="page__row">row</div>\n</main>\n';
 
 const ELEMENTS = [
   ['btn', 'DS-BUTTON', BTN], ['lab', 'DS-LABELED', LAB], ['amb', 'DS-AMB', AMB], ['conf', 'DS-CONF', CONF], ['conm', 'DS-CONM', CONM],
   ['nobase', 'DS-NOBASE', NOBASE], ['noop', 'DS-NOOP', NOOP], ['feed', 'DS-FEED', FEED], ['fd2', 'DS-FD2', FD2], ['lb2', 'DS-LB2', LB2], ['amb2', 'DS-AMB2', AMB2], ['tagy', 'DS-TAGY', TAGY], ['tri', 'DS-TRI', TRI],
-  ['big', 'DS-BIG', BIG], ['ws', 'DS-WS', WS], ['zone', 'DS-ZONE', ZONE],
+  ['sub', 'DS-SUB', SUB], ['sub2', 'DS-SUB2', SUB2], ['att', 'DS-ATT', ATT], ['rm', 'DS-RM', RM], ['mn13', 'DS-MN13', MN13], ['mn12', 'DS-MN12', MN12], ['pair', 'DS-PAIR', PAIR], ['big', 'DS-BIG', BIG], ['ws', 'DS-WS', WS], ['zone', 'DS-ZONE', ZONE],
 ];
 
 function passport(id, dir, names) {
@@ -108,6 +129,14 @@ const btn = (cls, extra = '') => `<button data-ds="DS-BUTTON@1" class="${cls}" t
 const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${cls}"${extra}>${inner}</p>`;
 
 (async () => {
+  // ---- UI-WEB-355: a state that replaces a child by another tag and a state that changes its sibling are one composition ------------------------
+  {
+    const copy = '<div data-ds="DS-PAIR@1" class="pr"><span class="a">A</span><div class="b">B2</div></div>';
+    const root = project({ [PAGE]: page(copy) }, ['DS-PAIR']);
+    eq('UI-WEB-355 UI-WEB-231 UI-WEB-232 a copy of the union of x (div.a replaced by a span) and y (div.b changed) is converted to the instance of x,y', `0 CONVERT-COPY ${at(3)} DS-PAIR x,y|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(root)));
+    eq('UI-WEB-355 UI-WEB-237 the instance keeps every other byte', page(copy.replace('class="pr"', 'class="pr" data-ds-state="x y"')), read(root, PAGE));
+  }
+
   // ---- UI-WEB-230 UI-WEB-231 UI-WEB-232 UI-WEB-234 UI-WEB-237: the example of the combination ----------------------------------------------------------
   {
     const root = project({ [PAGE]: page(btn('btn btn-compact btn-ghost')) }, ['DS-BUTTON']);
@@ -162,9 +191,10 @@ const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${c
     // no single state matches, two sets do: the line names the sets, in byte order, each in palette order (UI-WEB-235)
     const amb2 = project({ [PAGE]: page(p('DS-AMB2', 'n x-b x-c', ' title="1"')) }, ['DS-AMB2']);
     const before2 = read(amb2, PAGE);
-    eq('UI-WEB-235 UI-WEB-232 a copy no single state matches that the set of all candidates and the sets less one both give is `combinations` with every matching set', `1 CONVERT-AMBIGUOUS ${at(3)} DS-AMB2 combinations b,c,t b,c,t,r b,t,r c,t,r|${SUMMARY(0, 0, 0, 1)}`, sum(await conv(amb2)));
-    eq('UI-WEB-235 the copy stays as it is: no set is picked', before2, read(amb2, PAGE));
+    eq('UI-WEB-232 UI-WEB-235 a copy no single state matches that the sets `t,r`, `b,c,t` and `b,c,t,r` all give is the instance of `t,r`: the smallest matching size decides and a larger set never beats it', `0 CONVERT-COPY ${at(3)} DS-AMB2 t,r|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(amb2)));
+    eq('UI-WEB-232 the instance names the smallest set only', page(p('DS-AMB2', 'n x-b x-c', ' title="1" data-ds-state="t r"')), read(amb2, PAGE));
     void before;
+    void before2;
     // two sets of states, no single one: the line names the sets, a state alone is not among them
     const two = project({ [PAGE]: page(p('DS-AMB', 'n x-b x-c')), [SAMPLE('amb', 'd')]: note('n x-d') }, ['DS-AMB']);
     eq('UI-WEB-235 UI-WEB-232 when the only match is the set of all candidates there is nothing to choose between and the copy is converted', `0 CONVERT-COPY ${at(3)} DS-AMB b,c|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(two)));
@@ -325,6 +355,57 @@ const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${c
     eq('UI-WEB-238 UI-WEB-204 a second convert changes nothing', `0 ${SUMMARY(0, 0, 0, 0)}`, sum(await conv(root)));
   }
 
+  // ---- UI-WEB-232 UI-WEB-235 UI-WEB-236 UI-WEB-239: the search of the subsets of the candidates, the bound of twelve --------------------------------------
+  {
+    const shared = (...names) => `<p data-ds="DS-SUB@1" class="sb sb-sh${names.includes('size') ? ' sb-big' : ''}">x${names.filter((n) => n !== 'size').map((n) => `<i class="sb__${n.slice(1)}"></i>`).join('')}</p>`;
+    const root = project({ [PAGE]: page(shared('s1', 'size')) }, ['DS-SUB']);
+    eq('UI-WEB-232 three states that share a root class and make an insertion each, and a size: a copy of the first shared state and the size is the instance of exactly that pair, though the set of all four and the sets of three do not equal it', `0 CONVERT-COPY ${at(3)} DS-SUB s1,size|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(root)));
+    eq('UI-WEB-232 the instance names that pair', page(shared('s1', 'size').replace('">x', '" data-ds-state="s1 size">x')), read(root, PAGE));
+    const calls = [];
+    const orig = composer.compose;
+    composer.compose = (...args) => { calls.push(args[1].map((s) => s.name).join(',')); return orig(...args); };
+    try { await conv(project({ [PAGE]: page(shared('s1', 'size')) }, ['DS-SUB'])); } finally { composer.compose = orig; }
+    eq('UI-WEB-232 the sets are compared by increasing size and the search stops at the first size with a match: only the three sets of two whose classes and changes can equal the copy are composed, and none of three or four', 's1,size s2,size s3,size', calls.join(' '));
+    const amb = project({ [PAGE]: page(`<p data-ds="DS-SUB2@1" class="sc sc-sh sc-big">x<i class="sc__1"></i></p>`) }, ['DS-SUB2']);
+    const before = read(amb, PAGE);
+    eq('UI-WEB-235 UI-WEB-232 two sets of the same smallest size match (`a,size` and `b,size`): an ambiguity naming those two, and not the set of three that also gives the copy', `1 CONVERT-AMBIGUOUS ${at(3)} DS-SUB2 combinations a,size b,size|${SUMMARY(0, 0, 0, 1)}`, sum(await conv(amb)));
+    eq('UI-WEB-235 the copy stays as it is', before, read(amb, PAGE));
+  }
+  {
+    // The subsets are not composed when they cannot equal the copy: a class of the copy that no state of the subset adds, or a change of the
+    // copy that no state of the subset makes (UI-WEB-232). The pruning never rejects a subset that matches: the one that passes is converted.
+    const orig = composer.compose;
+    const names = [];
+    composer.compose = (...args) => { names.push(args[1].map((s) => s.name).join(',')); return orig(...args); };
+    let r;
+    const root = project({ [PAGE]: page(p('DS-ATT', 'at', ' dir="rtl" title="1" lang="x"')) }, ['DS-ATT']);
+    try { r = await conv(root); } finally { composer.compose = orig; }
+    eq('UI-WEB-232 a copy with three attribute changes is the instance of `c,d`, the one set of two whose states make all three', `0 CONVERT-COPY ${at(3)} DS-ATT c,d|${SUMMARY(0, 1, 0, 0)}`, sum(r));
+    eq('UI-WEB-232 of the sets of two only `c,d` is composed: the others make not every change of the copy and are rejected before a composition (no set of three, for a set matched)', 'c,d', names.join(' '));
+  }
+  {
+    // The pruning of the subsets never judges a position below the root: the copy is the composition of `s1` (removes `<i>`) and `s2` (adds
+    // `cx-x`, inserts `<u>` after `<i>`), the set `s1,s2,s3` also gives its classes but not its text. A key made of the insertion position of the
+    // copy (first child) would not be one that `s2` makes (after the first child of the sample) and would reject `s1,s2`.
+    const root = project({ [PAGE]: page(p('DS-RM', 'cx cx-x', '', '<u></u><b></b>')) }, ['DS-RM']);
+    eq('UI-WEB-232 a subset whose state removes a sibling of the insertion of another state is not rejected by the pruning: the copy is the instance of `s1,s2`, not of the larger `s1,s2,s3`', `0 CONVERT-COPY ${at(3)} DS-RM s1,s2|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(root)));
+  }
+  {
+    const copy = (id, n) => p(id, `mn ${Array.from({ length: n }, (_, i) => `mn-${i + 1}`).join(' ')}`);
+    const root = project({ [PAGE]: page(copy('DS-MN13', 13)) }, ['DS-MN13']);
+    const orig = composer.compose;
+    const sets = [];
+    composer.compose = (...args) => { sets.push(args[1].length); return orig(...args); };
+    let r;
+    try { r = await conv(root); } finally { composer.compose = orig; }
+    eq('UI-WEB-232 UI-WEB-205 a copy with 13 candidates is CONVERT-UNMATCHED `too large`, though the set of all of them is its composition', `1 CONVERT-UNMATCHED ${at(3)} DS-MN13 too large|${SUMMARY(0, 0, 1, 0)}`, sum(r));
+    eq('UI-WEB-232 UI-WEB-239 no subset is searched: one composition, that of the set of all 13 candidates (the nearest set)', '13', sets.join(' '));
+    check('UI-WEB-232 the copy stays as it is', read(root, PAGE) === page(copy('DS-MN13', 13)));
+    const at12 = project({ [PAGE]: page(copy('DS-MN12', 12)) }, ['DS-MN12']);
+    const r12 = await conv(at12);
+    eq('UI-WEB-232 12 candidates are searched: the copy that is the set of all twelve is converted to it', `0 CONVERT-COPY ${at(3)} DS-MN12 ${Object.keys(MN12).filter((n) => n !== 'default').join(',')}|${SUMMARY(0, 1, 0, 0)}`, sum(r12));
+  }
+
   // ---- UI-WEB-232: the number of compositions, cached across the copies -----------------------------------------------------------------------------------
   {
     // A set whose conflict a mark clears costs three compositions: with no place covered, with every marked place covered, and with the
@@ -357,16 +438,16 @@ const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${c
     try { r = await conv(root); } finally { composer.compose = original; }
     eq('UI-WEB-232 UI-WEB-230 thirty copies of three states in three class orders are converted to `t1 t2 t3`, each by the composition of the set of all candidates', `0 ${SUMMARY(0, 30, 0, 0)}`, `${r.code} ${r.lines[r.lines.length - 1]}`);
     check('UI-WEB-232 every copy of the file is the instance of the one set', read(root, PAGE).split('data-ds-state="t1 t2 t3"').length === 31 && !read(root, PAGE).includes('tri-3 tri-1'));
-    eq('UI-WEB-232 the compositions built: the set of all three candidates and the three sets of two, once for all the copies (at most the states plus the candidates plus one = 8 for one copy)', 4, calls);
+    eq('UI-WEB-232 the compositions built: the three sets of two lack a class of the copy and are not composed, so the set of all three candidates alone, once for all the copies', 1, calls);
   }
 
   // ---- UI-DSG-73 to UI-DSG-76: the text the layer gives the Designer ---------------------------------------------------------------------------------------
   {
     const style = readText(path.join(fx.repo, 'stack', 'ui-web', 'style.md'));
     const section = style.slice(style.indexOf('<!-- id: embedded -->'), style.indexOf('<!-- id: baselines -->'));
-    check('UI-DSG-73 the text says a copy equal to the composed result of several states becomes an instance that names them (`compact ghost`), the base state never named, the classes compared as a set, the names in palette order and the root class in composition order, no screenshot changing, a second run changing nothing', /compact ghost/.test(section) && /base state is never named/.test(section) && /as a set/.test(section) && /order of the palette/.test(section) && /as the composed result holds it, spacing included/.test(section) && /no screenshot/.test(section) && /second run changes nothing/.test(section));
-    check('UI-DSG-74 the text says a copy whose classes fit states that conflict is `CONVERT-UNMATCHED` with `states conflict at <place>: <S1>,<S2>`, the place and states as EMBED-STATE-CONFLICT names them, and how it is cleared', /states conflict at <place>: <S1>,<S2>/.test(section) && /EMBED-STATE-CONFLICT/.test(section) && /no longer conflict/.test(section) && /overrides it/.test(section));
-    check('UI-DSG-75 the text says a copy that matches two sets or more is `CONVERT-AMBIGUOUS` with `combinations <set> <set>`, names in palette order joined by a comma, the usual cause, and how it is cleared', /combinations <set> <set>/.test(section) && /joined by a comma/.test(section) && /already make/.test(section) && /only one set gives the copy/.test(section) && /one state matches alone is converted to that state/.test(section));
+    check('UI-DSG-73 the text says a copy equal to the composed result of several states becomes an instance that names them (`compact ghost`), the base state never named, the classes compared as a set, the names in palette order and the root class in composition order, no screenshot changing, a second run changing nothing', /compact ghost/.test(section) && /base state is never named/.test(section) && /as a set/.test(section) && /order of the palette/.test(section) && /as the composed result holds it, spacing included/.test(section) && /no screenshot/.test(section) && /second run changes nothing/.test(section) && !/does not try every subset/.test(section));
+    check('UI-DSG-74 the text says a copy whose classes fit states that conflict is `CONVERT-UNMATCHED` with `states conflict at <place>: <S1>,<S2>`, the place and states as EMBED-STATE-CONFLICT names them, and how it is cleared', /states conflict at <place>: <S1>,<S2>/.test(section) && /EMBED-STATE-CONFLICT/.test(section) && /no longer conflict/.test(section) && /overrides it/.test(section) && /more than 12 candidate states, judged before any conflict/.test(section));
+    check('UI-DSG-75 the text says a copy that matches two sets or more is `CONVERT-AMBIGUOUS` with `combinations <set> <set>`, names in palette order joined by a comma, the usual cause, and how it is cleared', /combinations <set> <set>/.test(section) && /joined by a comma/.test(section) && /already make/.test(section) && /only one set gives the copy/.test(section) && /one state matches alone is converted to that state/.test(section) && /same smallest size/.test(section) && /fewer states is converted in preference to a larger one/.test(section));
     check('UI-DSG-76 the text says marks are inferred only from copies aligned with one state, a copy that matches a set of several states feeding none, and a place no sample marks is CONVERT-UNMATCHED cleared by a mark written by hand in the sample of the base state or of a state', /aligned with one state/.test(section) && /before any copy is compared with a set/.test(section) && /still feeds the single state/.test(section) && /no sample marks/.test(section) && /base state or of one of the states by hand/.test(section));
   }
 

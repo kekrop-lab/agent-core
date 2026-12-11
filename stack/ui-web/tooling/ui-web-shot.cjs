@@ -4,7 +4,7 @@
 //   node ui-web-shot.cjs <file.html> --out <dir> [--viewport <WxH>] [--pseudo] [--root <dir>]
 //
 // Opens the file from file:// at the viewport size (the `viewport` key of `.claude/ui-web.json`, default
-// 1280x800, or --viewport), waits for fonts and images, and writes `<dir>/<name>.png` for the full page.
+// 1280x800, or --viewport), waits for fonts and images, and writes `<dir>/<name>.png` for the full page (the window is grown to the document, never a full-page capture, UI-WEB-28).
 // --pseudo switches the pseudo-locale of the page on first (the page includes ui-pseudo-locale.js).
 // It writes nothing inside the `design/baselines` folder of any entity (exit 2, the rule of UI-SCB-2): a baseline from a local machine is never
 // valid, the CI image produces them (ui-web-screenshots.cjs).
@@ -66,7 +66,7 @@ async function run(o) {
       await browserLib.settle(page);
     }
     fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(target, await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', type: 'png' }));
+    fs.writeFileSync(target, await browserLib.shootPage(page));
   } finally {
     await browser.close();
   }

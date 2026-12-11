@@ -1,5 +1,5 @@
 // tests/lib/ui-web-screen-baselines-browser-cases.cjs — the cases of tests/ui-web-screen-baselines-browser.test.sh (Task #1266; facts UI-WEB-282,
-// UI-WEB-281, UI-WEB-283): the REAL renderer of stack/ui-web with a REAL Chromium shoots the state story of a screen and of a layout in a window of a
+// UI-WEB-281, UI-WEB-283; and, with Task #1292, UI-WEB-306 to UI-WEB-308, UI-WEB-311, UI-WEB-314: the snapshot of the blocks of a page and the sample read alone in a window): the REAL renderer of stack/ui-web with a REAL Chromium shoots the state story of a screen and of a layout in a window of a
 // given width, whole page, from the top to the end of the document. The pages are synthetic static pages that stand for a built Storybook: a page
 // whose content reflows below 600 px (two columns above, one tall column below), so the image at 390 px is narrower and taller than the one at
 // 1280 px, and a page that is no screen story. The Storybook build is NOT run here. Elements are neutral.
@@ -16,6 +16,7 @@ const { check, eq, tmp, put, finish, reached } = require('./ui-assert.cjs');
 const REPO = path.resolve(__dirname, '..', '..');
 const renderer = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-renderer.cjs'));
 const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
+const drift = require(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-sample-drift.cjs'));
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -36,7 +37,11 @@ body { margin: 0; }
 var id = new URLSearchParams(location.search).get('id');
 var body = document.body;
 var cells = '<div class="cols"><div class="cell"></div><div class="cell"></div><div class="cell"></div><div class="cell"></div></div>';
+var layout = '<div style="display:flex"><aside data-ds="DS-NAV@1" style="width:200px;height:50px">nav</aside><div style="flex:1"><div style="width:600px;margin:0 auto">'
+  + '<section data-ds="DS-HEAD@1" style="height:20px">head</section><div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div></div>'
+  + '</div></div></div>';
 var STORIES = {
+  'blocks--default': ['screen', 'src/app/blocks', 'default', layout],
   'home--default': ['screen', 'src/app/home', 'default', cells],
   'main--default': ['screen', 'src/app/layouts/main', 'default', cells],
   'home--stateless': ['screen', 'src/app/home', '', cells],
@@ -89,6 +94,29 @@ async function main() {
     check('UI-WEB-275 UI-WEB-282 the snapshot of the geometry rules is read from the page at that width', wide.geometry !== null && Array.isArray(wide.geometry.instances));
     const layout = await r.screenStory('main--default', 390);
     eq('UI-WEB-282 a layout story is shot the same way, the entity being the path of the layout', 'src/app/layouts/main 390x1200', `${layout.screen} ${size(layout.png)}`);
+
+    // UI-WEB-306..308, UI-WEB-311, UI-WEB-314: the blocks of a story and of its sample, read in a real browser. The story has a sidebar block of its layout
+    // (outermost, in a flex row of its own) and a content area 1080 px wide at a window of 1280 px, the page container in it is 600 px wide and centred.
+    const blocks = await r.screenStory('blocks--default', 1280);
+    const removed = new Set(['DS-NAV']);
+    const story = drift.describe(blocks.geometry, removed, 1280, true);
+    eq('UI-WEB-308 UI-WEB-307 the container is the parent of the first block that remains and its x is from the content area: (1080 - 600) / 2', 'x=240 width=600', story.container.value);
+    eq('UI-WEB-308 UI-WEB-311 the blocks of the layout are removed and the run of three rows is one', 'DS-HEAD,DS-ROW', story.blocks.value);
+    eq('UI-WEB-310 the top-level blocks of the story are one column', 'count=1 left=240', story.columns.value);
+    eq('UI-WEB-306 UI-WEB-307 the window of the sample is the width of the content area of the story, 1280 - 200', 1080, drift.windowWidth(blocks.geometry, removed, 1280));
+    eq('UI-WEB-308 without the removal the sidebar is the first top-level block', 'DS-NAV,DS-HEAD,DS-ROW', drift.describe(blocks.geometry, new Set(), 1280, true).blocks.value);
+    eq('UI-WEB-314 a page that fits its window does not overflow', 'no', story.overflow.value);
+    const sampleFile = path.join(root, 'sample.html');
+    put(root, 'sample.html', '<!doctype html><html><body style="margin:0"><div style="width:600px;margin:0 auto"><section data-ds="DS-HEAD@1" style="height:20px">head</section><div><div data-ds="DS-ROW@1" style="height:10px"></div><div data-ds="DS-ROW@1" style="height:10px"></div></div></div></body></html>');
+    const sample = await r.sampleSnapshot(sampleFile, 1080);
+    eq('UI-WEB-306 UI-WEB-315 the sample alone in a window as wide as that content area agrees with the story in every fact', '[]', JSON.stringify(drift.judge({ sample, story: blocks.geometry, removed, width: 1280, narrowest: true })));
+    const cramped = await r.sampleSnapshot(sampleFile, 300);
+    eq('UI-WEB-314 a sample wider than its window scrolls horizontally', 'yes', drift.describe(cramped, new Set(), 300, false).overflow.value);
+    const after = await r.story('probe--width');
+    eq('UI-WEB-306 after the sample the window of the next call is the viewport again (800 px wide)', 800, png.decode(after.png).width);
+    let failure = null;
+    try { await r.sampleSnapshot(path.join(root, 'missing.html'), 600); } catch (e) { failure = e.reason; }
+    eq('UI-WEB-316 a sample that cannot be loaded is an error with the reason unreadable', 'unreadable', failure);
 
     // The page goes back to the viewport: the next story on the pool is shot in the window of the viewport, not in the last width
     const probe = await r.story('probe--width');

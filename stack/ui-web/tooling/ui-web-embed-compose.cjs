@@ -1,16 +1,17 @@
-// ui-web-embed-compose.cjs — the composition of an instance of several states (facts UI-WEB-220 to UI-WEB-223, UI-WEB-228; the candidate states of a copy for `convert`, UI-WEB-231). Not a
+// ui-web-embed-compose.cjs — the composition of an instance of several states (facts UI-WEB-220 to UI-WEB-223, UI-WEB-228, UI-WEB-355; the candidate states of a copy for `convert`, UI-WEB-231). Not a
 // command: it is required by ui-web-embed.cjs, Node core only.
 //
 // The composed sample is the sample of the base state with the own changes of every named state applied together, like a merge of
 // several branches from one common ancestor. The own changes of a state are found by matching its sample with the sample of the base
-// state from the root down (UI-WEB-228): the children of two matched nodes are paired by a longest common subsequence of their tag
-// names (a run of text pairs with a run of text, the earliest pairing wins a tie); an unpaired child of the base is removed by the
-// state, an unpaired child of the state is added by it, at the position after the last paired child before it.
+// state from the root down (UI-WEB-228): the children of two matched nodes are paired in two steps (UI-WEB-355), first by a longest
+// common subsequence of tag and class set, then the children left unpaired, within the gaps between the first pairs, by one of tag
+// names (a run of text pairs with a run of text in the second step only, the earliest pairing wins a tie); an unpaired child of the
+// base is removed by the state, an unpaired child of the state is added by it, at the position after the last paired child before it.
 //
 // Cost: a tree is built once per sample (linear in its size). The diff of a state against the base is quadratic in the number of
-// siblings of one parent at worst (the common prefix of two child lists is skipped, the rest is a table of at most MAX_CELLS cells,
-// past which the sample is refused as too large), linear in the rest, and kept per pair of samples. The merge of m states is linear
-// in the number of changes times the depth of the tree for the removal check; nothing is exponential in the number of states or nodes.
+// siblings of one parent at worst (the common prefix of two child lists is skipped, the rest is a table of at most MAX_CELLS cells
+// in each of the two steps, past which the sample is refused as too large in step 2, and step 1 is skipped), linear in the rest, and kept per pair of samples. The
+// merge of m states is linear in the number of changes times the depth of the tree for the removal check; nothing is exponential in the number of states or nodes.
 //
 // A conflict is two named states that change one place differently; a place the instance overrides (a text entry, an attribute entry
 // or a filled slot, UI-WEB-223) is cleared and the composition goes on with one side, which the override or the fill then replaces.
@@ -88,34 +89,58 @@ function treeOf(src) {
 // The raw markup of a node of a sample, for a node a state adds.
 const rawOf = (src, n) => (n.kind === 'text' ? n.core : src.T.slice(n.el.start, n.el.end));
 
-// Pairs the children of two matched nodes (UI-WEB-228): returns, for each child of `B`, the index of its partner in `A` or -1.
-// The longest common subsequence of the tag names, a run of text pairing with a run of text; at each step the earliest pairing wins.
-function align(A, B) {
-  const key = (n) => (n.kind === 'text' ? '#' : n.name);
-  const ka = A.map(key);
-  const kb = B.map(key);
-  const partner = new Array(B.length).fill(-1);
+// The longest common subsequence of two key lists, as pairs [i, j] in order; at each step the earliest pairing wins. A null key equals
+// nothing. The agreeing children at the start of both lists are paired without a table; the table of the rest has at most MAX_CELLS cells.
+function lcsPairs(ka, kb, skipOverBound = false) {
+  const pairs = [];
   let p = 0;
-  while (p < ka.length && p < kb.length && ka[p] === kb[p]) { partner[p] = p; p++; }
+  while (p < ka.length && p < kb.length && ka[p] !== null && ka[p] === kb[p]) { pairs.push([p, p]); p++; }
   const n = ka.length - p;
   const m = kb.length - p;
-  if (n === 0 || m === 0) return partner;
-  if (n * m > MAX_CELLS) throw new TooLarge();
+  if (n === 0 || m === 0) return pairs;
+  // Step 1 over the bound is skipped for the pair of nodes (null: no pair found), never refused (UI-WEB-355); a step-2 table is refused.
+  if (n * m > MAX_CELLS) { if (skipOverBound) return null; throw new TooLarge(); }
   const w = m + 1;
   // L[i][j]: the length of the longest common subsequence of ka[p+i..] and kb[p+j..]
   const L = new Uint32Array((n + 1) * w);
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      L[i * w + j] = ka[p + i] === kb[p + j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+      L[i * w + j] = ka[p + i] !== null && ka[p + i] === kb[p + j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
     }
   }
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
-    if (ka[p + i] === kb[p + j] && L[i * w + j] === L[(i + 1) * w + j + 1] + 1) { partner[p + j] = p + i; i++; j++; }
+    if (ka[p + i] !== null && ka[p + i] === kb[p + j] && L[i * w + j] === L[(i + 1) * w + j + 1] + 1) { pairs.push([p + i, p + j]); i++; j++; }
     // On a tie the child of the state is skipped, so the earlier child of the base keeps its partner (the earliest pairing wins).
     else if (L[(i + 1) * w + j] > L[i * w + j + 1]) i++;
     else j++;
+  }
+  return pairs;
+}
+
+// The key of a child in step 1 (UI-WEB-355): its tag name and its class set (as a set: order and repeats ignored); null for a run of text.
+const tagClassKey = (n) => (n.kind === 'text' ? null : `${n.name}${SEP}${[...new Set(tokens(n.el.attrs.get('class')))].sort().join(' ')}`);
+// The key of a child in step 2 (UI-WEB-228): its tag name, a run of text pairing with a run of text.
+const tagKey = (n) => (n.kind === 'text' ? '#' : n.name);
+
+// Pairs the children of two matched nodes (UI-WEB-228, UI-WEB-355): returns, for each child of `B`, the index of its partner in `A` or -1.
+// Step 1 aligns the children whose tag and class set both match; step 2 pairs what step 1 left unpaired by tag alone, in each gap
+// between two step-1 pairs, so that no two pairs cross. Each table is bounded on its own (UI-WEB-240): a step-1 table over the bound is skipped, a step-2 one is refused.
+function align(A, B) {
+  const partner = new Array(B.length).fill(-1);
+  // A step-1 table over the bound is skipped: all the children are then one gap of step 2, as the tag-only rule paired them.
+  const first = lcsPairs(A.map(tagClassKey), B.map(tagClassKey), true) || [];
+  for (const [i, j] of first) partner[j] = i;
+  // The gaps: the children between one step-1 pair and the next, the last gap ending at the end of both lists.
+  let ia = 0;
+  let jb = 0;
+  for (const [i, j] of [...first, [A.length, B.length]]) {
+    const ga = A.slice(ia, i);
+    const gb = B.slice(jb, j);
+    for (const [x, y] of lcsPairs(ga.map(tagKey), gb.map(tagKey))) partner[jb + y] = ia + x;
+    ia = i + 1;
+    jb = j + 1;
   }
   return partner;
 }
@@ -552,4 +577,59 @@ function compose(baseSrc, named, overrides) {
   return { text: emit(bt.root) };
 }
 
-module.exports = { compose, composedCover, composedClasses, readCopy, ownChange, showsChanges };
+// The names of the attributes that a state changes on the ROOT of the sample (`class` excluded, it has its own test).
+const stateKeys = new WeakMap();
+function keysOf(baseSrc, stateSrc) {
+  let per = stateKeys.get(stateSrc);
+  if (per === undefined) { per = new Map(); stateKeys.set(stateSrc, per); }
+  if (per.has(baseSrc)) return per.get(baseSrc);
+  const d = diffOf(baseSrc, stateSrc);
+  const keys = new Set();
+  const rootPath = treeOf(baseSrc).root.path;
+  const here = d.attrs.get(rootPath);
+  if (here !== undefined) for (const name of here.keys()) keys.add(name);
+  per.set(baseSrc, keys);
+  return keys;
+}
+
+// What every set of the candidates `srcs` that equals the copy must produce, for the pruning of the subsets (UI-WEB-232): the names of
+// the attributes the copy changes on its root against the base, at places no mark of the base or of any candidate lets differ. null when
+// it cannot be told (no pruning then).
+// Why this is a necessary condition. The root of the copy is the root of the base by construction: no pairing of children is involved,
+// so the root's attribute difference of the copy against the base is read the same whatever the children are. A set equals the copy only
+// when the composed result, the base with the changes of the states of the set, has the copy's attributes on the root at every place
+// that no mark of the composed result lets the copy override; an attribute the copy changes there is therefore changed by some state of
+// the set. The marks of the base and of all the candidates together are a superset of the marks of the composed result of any subset, so
+// a name read as unmarked here is unmarked in every subset's composition: the names required are never more than a match needs.
+// Nothing below the root is judged on purpose: the path of a child, a text, a removed child and an insertion position come from the
+// pairing of the copy's children with the base's, which the composition of a subset need not reproduce (a state that removes a sibling
+// shifts every position after it), so a key there could reject a subset that matches.
+function needsOf(baseSrc, srcs, copy) {
+  try {
+    const attr = new Set();
+    for (const src of srcs) for (const a of markedPlaces(baseSrc, src, diffOf(baseSrc, src)).attr) attr.add(a);
+    const rootPath = treeOf(baseSrc).root.path;
+    const here = copy.d.attrs.get(rootPath);
+    const keys = [];
+    if (here !== undefined) for (const name of here.keys()) if (!attr.has(`${rootPath}${SEP}${name}`)) keys.push(name);
+    return { keys };
+  } catch (e) {
+    if (e instanceof Unusable || e instanceof TooLarge) return null;
+    throw e;
+  }
+}
+
+// Whether the states `srcs` produce every key that `needs` (of `needsOf`) names: a set that fails this equals no copy of those needs.
+function coversNeeds(baseSrc, srcs, needs) {
+  if (needs === null) return true;
+  try {
+    const have = new Set();
+    for (const src of srcs) for (const k of keysOf(baseSrc, src)) have.add(k);
+    return needs.keys.every((k) => have.has(k));
+  } catch (e) {
+    if (e instanceof Unusable || e instanceof TooLarge) return true;
+    throw e;
+  }
+}
+
+module.exports = { compose, composedCover, composedClasses, readCopy, ownChange, showsChanges, needsOf, coversNeeds };

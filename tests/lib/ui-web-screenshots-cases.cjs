@@ -743,4 +743,7 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   check('UI-WEB-127 the web profile switches it on', fs.readFileSync(SCRIPT, 'utf8').includes('undeclaredState: true'));
 }
 
-finish('the PNG comparison is bounded (8 levels, 0.1% by default, exact at 0/0, a size difference or an undecodable image always a difference) with the tolerance keys of the config validated, select picks the elements of the affected components and of the changed element files (and skips on an empty set), refuses a config that would screenshot too little, and compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order, writes the proposed baselines, stories and differences to --out only, and never into the baselines directory');
+// SAMPLE-DRIFT (UI-WEB-305..317): the cases register on the counters of this file
+require('./ui-web-sample-drift-cases.cjs');
+
+finish('the PNG comparison is bounded (8 levels, 0.1% by default, exact at 0/0, a size difference or an undecodable image always a difference) with the tolerance keys of the config validated, select picks the elements of the affected components and of the changed element files (and skips on an empty set), refuses a config that would screenshot too little, and compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order, writes the proposed baselines, stories and differences to --out only, and never into the baselines directory, and a sample and a story of one screen state are compared by structure and geometry with the finding SAMPLE-DRIFT');
