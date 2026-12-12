@@ -288,6 +288,23 @@ function paletteExtends(spec) {
   return { ext: { base: m[1], pin: m[2] } };
 }
 
+// UI-PAL-22, UI-PAL-23: the optional `dropStates` of a derived element, judged as far as the own spec tells: it needs `extends`, is an array
+// of state names, lists each once and never `default`. What needs the resolved states (the base state, a name the base does not resolve) is
+// judged by resolveStates, and a name that the own `states` declare by the caller once the states are read.
+function dropStatesOf(spec, hasExtends) {
+  if (!('dropStates' in spec)) return { drops: [] };
+  if (!hasExtends) return { reason: '"dropStates" is allowed only in a spec with "extends": there is no inherited state to drop' };
+  if (!Array.isArray(spec.dropStates)) return { reason: `"dropStates" must be an array of state names, got ${JSON.stringify(spec.dropStates)}` };
+  const drops = [];
+  for (const n of spec.dropStates) {
+    if (typeof n !== 'string' || !NAME_RE.test(n)) return { reason: `"dropStates" entry ${JSON.stringify(n)} must match [a-z0-9]+(-[a-z0-9]+)*` };
+    if (n === 'default') return { reason: '"dropStates" must not name "default"' };
+    if (drops.includes(n)) return { reason: `"dropStates" entry "${n}" is duplicated` };
+    drops.push(n);
+  }
+  return { drops };
+}
+
 function validatePalette(root, rootReal, spec, text, level) {
   for (const k of ['id', 'version', 'sizes', 'variants', 'states', 'events', 'textSlots', 'styles']) {
     if (!(k in spec)) return { reason: `missing required key "${k}"` };
@@ -301,6 +318,8 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   const e = paletteExtends(spec);
   if (e.reason) return { reason: e.reason };
+  const dr = dropStatesOf(spec, e.ext !== null);
+  if (dr.reason) return { reason: dr.reason };
   // UI-PAL-13: the optional `base` is a state name; that it names a declared state is judged below, or after the
   // resolution of `extends` (UI-PAL-15), because the name may be an inherited state.
   let base = null;
@@ -358,6 +377,9 @@ function validatePalette(root, rootReal, spec, text, level) {
   // own list is non-empty (or itself extends one) guarantees that.
   const st = statesOf(root, rootReal, spec, e.ext === null);
   if (st.reason) return { reason: st.reason };
+  // A name both dropped and declared would drop and declare one state at once (UI-PAL-23).
+  const both = dr.drops.find((n) => st.states.some((s) => s.name === n));
+  if (both !== undefined) return { reason: `"dropStates" names "${both}", which "states" also declares` };
   // A spec without `extends` is judged on its own states (UI-PAL-15).
   if (base !== null && e.ext === null && !st.states.some((s) => s.name === base)) {
     return { reason: `"base" names the state "${base}", which "states" does not declare` };
@@ -376,7 +398,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext, base, customProperties, ownedTags,
+      id: spec.id, version: spec.version, ext: e.ext, base, dropStates: dr.drops, customProperties, ownedTags,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),
@@ -527,13 +549,36 @@ function resolveBase(ownBase, inheritedDeclared, states, label) {
   return { declared, base: declared !== null ? declared : (states.some((s) => s.name === 'default') ? 'default' : null) };
 }
 
+// The resolved states of an element under `extends` (UI-PAL-11, UI-PAL-22): the resolved states of the element it extends minus the
+// names in its own `dropStates`, then its own entries. The one place that does it, for the palette reader and for the draft of a new
+// element alike, so no reader keeps a resolution that leaves the drop out (UI-PAL-26). {reason} for a drop the resolved states refuse
+// (UI-PAL-23): a name the extended element does not resolve, or the resolved base state, which the element then would not have.
+// `extended` is null for an element that extends nothing; `inheritedBase` is the `base` its chain declares.
+function resolveStates(extended, inheritedBase, o, mark, label) {
+  const states = extended ? extended.map(stateOf) : [];
+  const drops = o.dropStates || [];
+  // The base state in force before the drop: the own `base`, else the inherited one. `default` is never listed here, because it
+  // cannot be dropped at all (UI-PAL-23); an own `base` that names a dropped state is judged by resolveBase as a missing state.
+  const baseState = o.base !== null && o.base !== undefined ? o.base : inheritedBase;
+  for (const n of drops) {
+    if (!states.some((s) => s.name === n)) return { reason: `"dropStates" names the state "${n}", which the element extended by ${label} does not resolve` };
+    if (n === baseState && n !== o.base) return { reason: `"dropStates" names the base state "${n}" of ${label}` };
+  }
+  const kept = states.filter((s) => !drops.includes(s.name));
+  mergeByName(kept, o.states, mark);
+  // The resolved states must not be empty (UI-PAL-11): an element extending states that it all drops, with none of its own, has none.
+  if (extended && kept.length === 0) return { reason: `"dropStates" leaves ${label} no state: the resolved states must not be empty` };
+  return { states: kept };
+}
+
 // The resolved contract of an entry whose base is resolved (UI-PAL-11, UI-STP-9): the base's entries first. {reason} when the
 // contract of a base element or a block cannot stand (a `base` naming no resolved state, UI-PAL-15).
 function resolveContract(e, target) {
   const o = e.own;
   const res = {};
-  const states = target ? target.states.map(stateOf) : [];
-  mergeByName(states, o.states, true);
+  const rs = resolveStates(target ? target.states : null, target ? target.baseDeclared : null, o, true, labelOf(e));
+  if (rs.reason) return { reason: rs.reason };
+  const states = rs.states;
   res.states = states.map(stateOf);
   res.ownStates = states.filter((s) => s.own).map(stateOf);
   if (e.level === 'base' || e.level === 'block') {
@@ -743,10 +788,11 @@ function resolveDraft(palette, level, own) {
   const base = palette.elements.get(own.ext.base);
   if (!base) return { reason: `"extends" names ${own.ext.base}, which is no usable palette element` };
   if (base.level !== level) return { reason: `"extends" names ${own.ext.base}, an entity of the level ${base.level}, but extends stays within the level ${level}` };
-  const states = base.states.map(stateOf);
+  const rs = resolveStates(base.states, base.baseDeclared, own, false, own.id);
+  if (rs.reason) return { reason: rs.reason };
+  const states = rs.states;
   const events = [...base.events];
   const textSlots = [...base.textSlots];
-  mergeByName(states, own.states, false);
   mergeByName(events, own.events, false);
   mergeByName(textSlots, own.textSlots, false);
   const b = resolveBase(own.base, base.baseDeclared, states, own.id);

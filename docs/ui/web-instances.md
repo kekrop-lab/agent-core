@@ -129,22 +129,22 @@ The marks and the values of an instance (UI-WEB-176) name places and give texts,
 
 ### UI-WEB-330 — A text or slot mark inside a nested instance, or inside an unmarked copy, in the sample of X is a mark of X, and a fill stays opaque
 - **kind:** req
-- **depends:** UI-WEB-74, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-180, UI-WEB-190, UI-WEB-335, UI-WEB-338, UI-WEB-398, UI-WEB-405
+- **depends:** UI-WEB-74, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-180, UI-WEB-190, UI-WEB-335, UI-WEB-338, UI-WEB-398, UI-WEB-405, UI-WEB-430
 
-A `data-ds-text` entry or a `data-ds-slot` name written in the sample of X on a node whose nearest `data-ds` ancestor-or-self is a nested root (an instance of another element, or an unmarked copy of one, UI-WEB-152) is a mark of X when no slot fill lies between the node and that root, the slot name is not listed in `data-ds-closed-slot` on the node (UI-WEB-398) and the name is recorded by one passed-through node only and not marked on X's own markup (UI-WEB-335, UI-WEB-338): it names that node as a place of X, exactly as UI-WEB-174 and UI-WEB-175 name a node of X's own markup, and the entry syntax, the text-only rule and the once-per-name rule are theirs. It is read in every state sample of X. A node inside a fill is told by UI-WEB-405.
+A `data-ds-text` entry or a `data-ds-slot` name written in the sample of X on a node whose nearest `data-ds` ancestor-or-self is a nested root (an instance of another element, or an unmarked copy of one, UI-WEB-152) is a mark of X when no slot fill lies between the node and that root, the slot name is not listed in `data-ds-closed-slot` on the node (UI-WEB-398) and the name is recorded by one passed-through node only and not marked on X's own markup (UI-WEB-335, UI-WEB-338): it names that node as a place of X, exactly as UI-WEB-174 and UI-WEB-175 name a node of X's own markup, and the entry syntax, the text-only rule and the once-per-name rule are theirs. It is read in every state sample of X. A node inside a fill is told by UI-WEB-405, and a node inside the fill of a closed slot by UI-WEB-430.
 
 ### UI-WEB-405 — A node inside a fill keeps belonging to the nearest instance of the fill, and the slot element is no part of its fill
 - **kind:** req
-- **depends:** UI-WEB-190, UI-WEB-330
+- **depends:** UI-WEB-190, UI-WEB-330, UI-WEB-430
 
-A node inside a fill, whether the fill of an instance nested in X or of an instance nested in that fill, keeps belonging to the nearest instance of the fill (UI-WEB-190). The node that carries `data-ds-slot` is the slot element and is no part of the fill: its content is what the nested instance fills there.
+A node inside a fill, whether the fill of an instance nested in X or of an instance nested in that fill, keeps belonging to the nearest instance of the fill (UI-WEB-190). The node that carries `data-ds-slot` is the slot element and is no part of the fill: its content is what the nested instance fills there. In the fill of a closed slot the marks of the nested instances are marks of X (UI-WEB-430).
 
 ### UI-WEB-331 — A nested instance's own record of an entry or a fill at a node is the mark of X at that node, under the same name
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-181, UI-WEB-330, UI-WEB-398
+- **depends:** UI-WEB-176, UI-WEB-181, UI-WEB-330, UI-WEB-398, UI-WEB-430
 
 On a node inside an instance of Y nested in the sample of X, `data-ds-text` and `data-ds-slot` do two jobs at once: they are the record of that instance (UI-WEB-176) and they are the marks of X at that node (UI-WEB-330). An entry is the name that Y's sample marks there and X reuses it, so X exposes the place under the name Y gave it, and the text or the content that the sample of X holds there is X's default for it.
-An entry or a slot of such a node that Y's sample does not mark at that place is still `EMBED-NO-TARGET` or `EMBED-NO-SLOT` at the nested instance (UI-WEB-181), and no mark of X: a name cannot be exposed from a place that Y does not mark. A place that the nested instance neither overrides nor fills carries no record, so it is no mark of X. A slot that the sample of X lists in `data-ds-closed-slot` at that node is no mark of X either (UI-WEB-398).
+An entry or a slot of such a node that Y's sample does not mark at that place is still `EMBED-NO-TARGET` or `EMBED-NO-SLOT` at the nested instance (UI-WEB-181), and no mark of X: a name cannot be exposed from a place that Y does not mark. A place that the nested instance neither overrides nor fills carries no record, so it is no mark of X. A slot that the sample of X lists in `data-ds-closed-slot` at that node is no mark of X either (UI-WEB-398), and the records inside its fill are marks of X (UI-WEB-430).
 
 ### UI-WEB-332 — An instance of X carries its own text or fill at a passed-through place, and it wins over the sample of X, which wins over the default of the nested element
 - **kind:** req
@@ -170,9 +170,9 @@ An unmarked copy that holds no mark of X behaves as before: the marked instances
 
 ### UI-WEB-335 — A name recorded by exactly one passed-through node of the sample of X is a mark of X; a name recorded by several is no mark, and those nested instances keep their own overrides
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-181, UI-WEB-189, UI-WEB-330, UI-WEB-338, UI-WEB-398, UI-WEB-406
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-181, UI-WEB-189, UI-WEB-330, UI-WEB-338, UI-WEB-398, UI-WEB-406, UI-WEB-431
 
-A text entry or a slot name that the records of nested instances and the marks inside unmarked copies in one state sample of X write on exactly one passed-through node, a slot listed in `data-ds-closed-slot` not counted (UI-WEB-398), is a mark of X (UI-WEB-330), unless X marks the same name on its own markup (UI-WEB-338). When two or more passed-through nodes of that state sample write the same name, the name is no mark of X and no finding: each of those nested instances keeps its record as its own override or fill, as before UI-WEB-330, so a sample with two nested instances that override the same entry stays a usable source.
+A text entry or a slot name that the records of nested instances and the marks inside unmarked copies in one state sample of X write on exactly one passed-through node, a slot listed in `data-ds-closed-slot` and a node inside a closed fill not counted (UI-WEB-398, UI-WEB-431), is a mark of X (UI-WEB-330), unless X marks the same name on its own markup (UI-WEB-338). When two or more passed-through nodes of that state sample write the same name, the name is no mark of X and no finding: each of those nested instances keeps its record as its own override or fill, as before UI-WEB-330, so a sample with two nested instances that override the same entry stays a usable source.
 What an instance of X lists at a name that is no mark of X is told by UI-WEB-406.
 
 ### UI-WEB-406 — An instance of X that lists a duplicated name, a name on two nodes or a name the sample does not mark is `EMBED-NO-TARGET` or `EMBED-NO-SLOT`
@@ -189,16 +189,16 @@ A `<name>` entry on a passed-through node needs an element that holds text only,
 
 ### UI-WEB-337 — An owned attribute declared with `data-ds-attr` is never passed through a nested root
 - **kind:** req
-- **depends:** UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-412
+- **depends:** UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-412, UI-WEB-430
 
-Only `data-ds-text` and `data-ds-slot` pass through (UI-WEB-330), besides the owned root tag of UI-WEB-412. A `data-ds-attr` on a node inside a nested instance in the sample of X is the record of that instance and a declaration of Y alone (UI-WEB-247, UI-WEB-251), and an instance of X cannot carry an owned attribute of a nested element.
+Outside a closed fill only `data-ds-text` and `data-ds-slot` pass through (UI-WEB-330), besides the owned root tag of UI-WEB-412; inside a closed fill the owned attribute passes through as well (UI-WEB-430). A `data-ds-attr` on a node inside a nested instance in the sample of X is the record of that instance and a declaration of Y alone (UI-WEB-247, UI-WEB-251), and an instance of X cannot carry an owned attribute of a nested element.
 
 ### UI-WEB-338 — A name that X marks on a node of its own markup stays X's own mark, and a nested record of the same name is no mark of X and keeps its own override
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-330, UI-WEB-335
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-330, UI-WEB-335, UI-WEB-431
 
 When a text entry or a slot name stands on a node of X's own markup in a state sample (UI-WEB-174, UI-WEB-175), a passed-through node that records the same name (UI-WEB-335), one or several, is no mark of X: the own mark wins, each such nested instance keeps its record as its own override or fill exactly as before UI-WEB-330, and there is no finding, so a sample with an own mark `label` and one nested instance that overrides `label` stays a usable source.
-The marks of X in a state sample are therefore its own marks, plus the names that exactly one passed-through node records and that X's own markup does not mark. An instance of X that lists a name at a passed-through node that is no mark of X is `EMBED-NO-TARGET` or `EMBED-NO-SLOT` (UI-WEB-335).
+The marks of X in a state sample are therefore its own marks, plus the names that exactly one passed-through node records and that X's own markup does not mark. An instance of X that lists a name at a passed-through node that is no mark of X is `EMBED-NO-TARGET` or `EMBED-NO-SLOT` (UI-WEB-335). A node inside a closed fill is outside this rule (UI-WEB-431).
 
 ### UI-WEB-339 — A record lost on a passed-through slot makes the instance drift, and the nested records in the content left there are never read as overrides of X
 - **kind:** req

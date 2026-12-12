@@ -8,7 +8,8 @@
 //   - a copy is an element tagged `data-ds` that is no instance (`data-ds-state`) and no extension (`data-ds-change`); it matches a state
 //     of its element when the sample of that state, with the marks it carries, expands to the copy up to insignificant whitespace
 //     (UI-WEB-194, UI-WEB-210): the copy may differ in the texts and attribute values the marks name, in the content of a marked slot and
-//     in the classes after the class value of the root, and in nothing else;
+//     in the classes after the class value of the root, and in nothing else; the marks of the nested instances inside the fill of a closed
+//     slot are such marks too (UI-WEB-434), judged by their node like a passed-through mark, while the rest of that fill is compared as written;
 //   - the missing marks are inferred from the copies that differ from a sample only at a place that can be marked (UI-WEB-198 to
 //     UI-WEB-202), then each copy that matches one state gets the marks of its instance, inner copies first (UI-WEB-197, UI-WEB-204);
 //   - the work is done on the texts in memory in rounds until a round changes nothing, so the outcome depends on the files and the
@@ -206,7 +207,8 @@ function convert(env) {
   //   strict the marks of the sample are dropped and no difference is allowed (the default content of a slot);
   //   plain  nothing of the sample is a mark: the instance nested in a sample is one opaque child, compared as written (UI-WEB-200).
   //   nested as plain, but a node that the sample marks by pass-through (UI-WEB-330, g.marks.through) is judged as in match: the text or
-  //          slot content there may differ as at a mark on the sample's own markup (UI-WEB-197, UI-WEB-200). Entered from a match walk only.
+  //          slot content there may differ as at a mark on the sample's own markup (UI-WEB-197, UI-WEB-200). Entered from a match walk only. A
+  //          mark inside the fill of a closed slot is such a node as well (UI-WEB-434), the rest of that fill being compared as written.
   // A difference is {off: offset in the copy's file, place}; null is equal.
 
   function rootParents(g, se, ce) {
@@ -278,6 +280,15 @@ function convert(env) {
     return { off: ce.start, place: `element ${ce.name}` };
   }
 
+  // The marks at the node `si` of the sample side: those on the own markup and passed through a nested instance, by node, and those of the
+  // nested instances inside the fill of a closed slot (UI-WEB-430). The latter are places of the element as well when a copy is compared with
+  // a state (UI-WEB-434): the node is judged as a passed-through one, so the text, the content and the owned attribute there are the copy's own
+  // and the record stays what the nested instance holds. They stand apart from the name-keyed marks, which `convert` also infers and names.
+  const closedMark = (g, si) => g.marks.closedAt.get(si);
+  const entriesAt = (g, si) => g.marks.entriesOf.get(si) || (closedMark(g, si) === undefined ? [] : closedMark(g, si).entries);
+  const slotAt = (g, si) => (g.marks.slotOf.has(si) ? g.marks.slotOf.get(si) : (closedMark(g, si) === undefined || closedMark(g, si).slot === null ? undefined : closedMark(g, si).slot));
+  const ownedAt = (g, si) => g.marks.owned.get(si) || (closedMark(g, si) === undefined || closedMark(g, si).owned === null ? undefined : closedMark(g, si).owned);
+
   // The attribute `data-ds-closed-slot` of the copy's element `ce` that stands at a slot `si` of the sample, the sample's own or one passed
   // through from a nested instance (UI-WEB-404). The attribute is no difference there, and the expansion of the instance writes it back after
   // the record, so `convert` leaves it where the copy has it. Elsewhere it is a difference. A copy that carries it on its own root never gets
@@ -316,7 +327,7 @@ function convert(env) {
     }
     const isRoot = si === 0 && real;
     const attrEntry = new Map();
-    for (const x of real ? (g.marks.entriesOf.get(si) || []) : []) {
+    for (const x of real ? entriesAt(g, si) : []) {
       const at = x.indexOf('@');
       if (at >= 0) attrEntry.set(x.slice(at + 1), x);
     }
@@ -363,7 +374,7 @@ function convert(env) {
     // is the one the expansion writes for the copy as it carries the attribute (UI-WEB-252, without the record the copy has not got yet):
     // the copy's own attribute at the place of the sample's, or nothing; a carried name the sample lacks at the place of the mark (the
     // end of the start tag for a root, after the records `refresh` writes).
-    const decl = real ? g.marks.owned.get(si) : undefined;
+    const decl = real ? ownedAt(g, si) : undefined;
     if (decl !== undefined) {
       const carried = [];
       let adds = '';
@@ -479,8 +490,8 @@ function convert(env) {
     const inPre = pre || PRE.has(se.name);
     const sk = nodesOf(S, si, inPre);
     const ck = nodesOf(C, ci, inPre);
-    const slot = real ? g.marks.slotOf.get(si) : undefined;
-    const textEntry = real ? (g.marks.entriesOf.get(si) || []).find((x) => !x.includes('@')) : undefined;
+    const slot = real ? slotAt(g, si) : undefined;
+    const textEntry = real ? entriesAt(g, si).find((x) => !x.includes('@')) : undefined;
     let d = null;
     if (slot !== undefined) {
       // A marked slot takes any content; a content equal to the default is recorded as nothing (UI-WEB-176).
@@ -720,18 +731,28 @@ function convert(env) {
   const statesOf = (id) => palette.get(id).states.map((st) => stateSource(id, st));
   const fits = (s, depth) => s.src.height + depth - 1 <= MAX_DEPTH;
 
-  function inferPass() {
+  // Whether a copy that `convert` may still turn into an instance is one that the inference reads (the same filter as `byId` below).
+  const isOpenCopy = (c) => !c.marksOnly && !c.tooDeep && palette.has(c.id);
+
+  // `defer`: an element whose sample, or one of whose copies, still holds a copy nested in it waits for a later pass (UI-WEB-197, UI-WEB-395).
+  // Read before that copy is converted, the nested copy differs from the instance the sample holds at that place, and the difference would infer
+  // a slot mark for a text or content that passes through the nested instance once it is converted (UI-WEB-330). A nested copy that no state
+  // matches stays a copy for good and would hold the element back for ever, so the last pass of a round runs with `defer` off.
+  function inferPass(defer) {
     inferAmbiguity = [];
     withheld = [];
     ambiguousIds.clear();
     const byId = new Map();
+    const openIn = new Map(); // file -> whether it holds an open copy
     for (const rel of procFiles) {
       const f = loadFile(rel);
-      for (const c of scanCopies(f)) {
-        if (c.marksOnly || c.tooDeep || !palette.has(c.id)) continue;
+      const open = scanCopies(f).filter(isOpenCopy);
+      openIn.set(rel, open.length > 0);
+      // The copies are in document order, so the next one lies inside this one exactly when it starts before this one ends: one pass per file.
+      open.forEach((c, i) => {
         if (!byId.has(c.id)) byId.set(c.id, []);
-        byId.get(c.id).push({ f, c });
-      }
+        byId.get(c.id).push({ f, c, nested: i + 1 < open.length && open[i + 1].el.start < c.el.end });
+      });
     }
     const perFile = new Map();
     for (const id of [...palette.keys()].sort(cmp)) {
@@ -739,6 +760,7 @@ function convert(env) {
       if (copies === undefined) continue;
       const states = statesOf(id).filter((s) => s.kind === 'ok');
       if (states.length === 0) continue;
+      if (defer && (states.some((s) => openIn.get(s.rel) === true || (!openIn.has(s.rel) && scanCopies(loadFile(s.rel)).some(isOpenCopy))) || copies.some((x) => x.nested))) continue;
       const feed = new Map(states.map((s) => [s.state, []]));
       for (const { f, c } of copies) {
         if (sizedOut(c) > MAX_SIZE) continue;
@@ -1118,7 +1140,9 @@ function convert(env) {
     const ownedX = ownedOfElement(c.id);
     // The single states first, exactly as without combinations (UI-WEB-196): one match converts, several are the single-state
     // ambiguity, and either stands whatever sets of several states the copy also equals. Only a copy no single state matches is
-    // compared with the sets (UI-WEB-232), once the inference of the marks has settled (`useSets`).
+    // compared with the sets (UI-WEB-232), and only in a pass run with `useSets`: the early one of a round, once no single state converts and
+    // the marks that are not held back are inferred (a copy of an element held back by a nested copy is then compared before its own marks are
+    // inferred, so the nested copy converts before they are), and the last one, after the final inference.
     const hits = [];
     const misses = [];
     const show = (h) => h.names.join(',');
@@ -1204,9 +1228,14 @@ function convert(env) {
   }
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const marked = inferPass();
+    const marked = inferPass(true);
     const done = convertPass(false);
     if (marked || done) continue;
+    // Nothing is left to convert first. A nested copy that only a combination of states matches converts before the elements held back by
+    // it are inferred, whatever other copies of its element stay copies (UI-WEB-197, UI-WEB-232); a nested copy that stays a copy holds them
+    // back no longer, and they are inferred now.
+    if (convertPass(true)) continue;
+    if (inferPass(false)) continue;
     // The single states and the inference have settled: the copies they leave are compared with the sets (UI-WEB-232). A copy so
     // converted may change a sample that an enclosing copy of an earlier file is compared with (the sample file comes later), so that
     // copy matches only in a later round: the rounds go on until nothing changes.

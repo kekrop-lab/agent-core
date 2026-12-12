@@ -185,6 +185,20 @@ When the Coder adds a new component instead, it records in the description of th
 
 What is common to the whole application belongs in the design tokens and the global base stylesheets (UI-WEB-73). What several elements share is a base element, which another base element extends with `extends` (UI-PAL-10, within one level, UI-STR-15) and so inherits its styles (UI-PAL-11), or which several blocks use as a part (UI-STR-4); a rule copied into the stylesheets of several elements is not the way.
 
+### UI-DSG-94 — The Designer's instructions say when a derived element drops an inherited state with `dropStates`, and that it is no way to silence a finding
+- **kind:** req
+- **depends:** UI-PAL-10, UI-PAL-22, UI-PAL-27, UI-DSG-95, UI-WEB-99, UI-WEB-390
+
+The text the Designer gets tells that a derived element (`extends`, UI-PAL-10) lists in `dropStates` (UI-PAL-22) the inherited states that it genuinely does not have, a state of an interaction or a look that its component never renders, so that it neither needs a sample for it (`MISSING-SAMPLE`, UI-WEB-99) nor has to make it differ from another state (`EMBED-STATE-INDISTINCT`, UI-WEB-390).
+A dropped state is gone from the element and from every element that extends it, unless a further element declares a state of that name again as an own state with its own sample (UI-PAL-27). What the key must never be used for, and what makes it malformed, is told by UI-DSG-95.
+
+### UI-DSG-95 — The Designer's instructions say that `dropStates` is no way to silence a finding for a look the element has, and which names make it malformed
+- **kind:** req
+- **depends:** UI-PAL-23, UI-DSG-80, UI-DSG-94, UI-WEB-441
+
+The text the Designer gets tells that `dropStates` is never a way to silence a finding for a look the element does have: such a state gets a sample of its own, and two states that cannot be told apart are made to differ at a place no instance owns (UI-DSG-80).
+It also tells that the key is allowed only with `extends`, lists each name once, and never names `default`, the base state, a state the base does not resolve or a state the element declares itself (UI-PAL-23), and that an instance naming a dropped state is `EMBED-UNKNOWN-STATE` (UI-WEB-441).
+
 ### UI-DSG-18 — The mockup covers a state matrix, is interactive and uses tokens only
 - **kind:** info
 - **depends:** UI-MCK-1, UI-DSG-1

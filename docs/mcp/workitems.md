@@ -219,10 +219,10 @@ A project whose default branch does not select `stack/ui` (MCP-WI-31) closes eve
 
 ### MCP-WI-35 — The server's reading of the debt lines equals the linkage check's except at four points
 - **kind:** req
-- **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27, UI-PAL-16
+- **depends:** MCP-WI-31, UI-LNK-1, UI-LNK-27, UI-PAL-16, UI-PAL-25
 
 The server re-derives the `DEBT` lines (MCP-WI-31) over the GitLab API and does not run `ui-linkage.cjs check`; for everything else its reading equals the check's. It differs at four points. It cannot see whether a symlink pointer leaves the repository, so it skips a symlink (mode 120000). It fails closed on a `.claude/ui-linkage.json` that is unparsable or invalid, where the check exits 2 with a usage error. It skips the tsconfig and the import graph, because neither affects a `DEBT` line.
-It does not resolve `extends`: it rejects a `base` that is no state name, and judges the name against the declared states only for a spec without `extends` (UI-PAL-16). A spec with `extends` whose valid-looking `base` names no state of the resolved element is malformed for the check, while the server reads the element and its `DEBT` line.
+It does not resolve `extends`: it rejects a `base` that is no state name, and judges the name against the declared states only for a spec without `extends` (UI-PAL-16). It judges `dropStates` only as far as the own spec tells (UI-PAL-25), which names the three cases that only the check judges. A spec with `extends` whose valid-looking `base` names no state of the resolved element is malformed for the check, while the server reads the element and its `DEBT` line.
 
 ### MCP-WI-41 — A default branch that holds a directory of the old UI layout fails closed, naming the directory and the migration section
 - **kind:** req

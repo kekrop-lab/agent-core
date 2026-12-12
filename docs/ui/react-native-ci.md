@@ -1,9 +1,9 @@
 ### UI-RN-15 — A palette element has its stories in a file named after it, and a state story names the element and the state
 - **kind:** req
-- **depends:** UI-LNK-4, UI-WEB-15, UI-WEB-18
+- **depends:** UI-LNK-4, UI-PAL-22, UI-RN-76, UI-WEB-15, UI-WEB-18
 
 Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format, by the same rules as UI-WEB-15; the linkage scan skips such a file (UI-LNK-4).
-The story parameters `ds` and `state` mark a state story, and a component implementing an element must have one per state of the element's current spec, by the same rules as UI-WEB-18.
+The story parameters `ds` and `state` mark a state story, and a component implementing an element must have one per state of the element's current spec, by the same rules as UI-WEB-18, so none for a state that the element drops (UI-PAL-22, UI-RN-76).
 A state story writes `ds` and `state` as string literals in one parameters object with no brace between them.
 
 ### UI-RN-16 — A sample is a `*.sample.tsx` file that renders one element in one state, and the element carries its ID as `testID`
@@ -46,6 +46,13 @@ Rendering is made deterministic and two images are equal as UI-WEB-28 defines it
 
 `compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
 The findings and their order are those of UI-WEB-30 with the same names (`MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, and `MISSING-SAMPLE` for a derived element as UI-WEB-99 says; the `UNDECLARED-STATE` of UI-WEB-125 is not a finding of this run, UI-WEB-126), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+
+### UI-RN-76 — The React Native screenshot check enumerates no state for a state an element drops, as UI-WEB-440 says for the web check
+- **kind:** req
+- **depends:** UI-PAL-11, UI-PAL-22, UI-PAL-24, UI-RN-15, UI-RN-20, UI-WEB-99, UI-WEB-440
+
+`compare` of `ui-rn-screenshots.cjs` enumerates the resolved states of an element (UI-PAL-11), so a state that the element drops with `dropStates` (UI-PAL-22) has no sample, baseline or story in the run: the run prints no `MISSING-SAMPLE` (UI-WEB-99), `MISSING-BASELINE` or `MISSING-STORY` for it, and a component of the element needs no state story of it (UI-RN-15). A state that an element extending the dropping one declares again is an ordinary own state of that element.
+The enumeration is the one of the web check, so the two checks list the same states of one palette element (UI-WEB-440).
 
 ### UI-RN-21 — A merge request run covers the elements of the affected components and the elements whose own files changed
 - **kind:** req

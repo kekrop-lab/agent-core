@@ -382,6 +382,34 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
 }
 (async () => {
   {
+    // UI-WA-2, UI-PAL-22: the states checked are the resolved ones, so a state that a derived element drops is neither checked nor missing a story.
+    const root = fx.project();
+    const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+    const dir = 'src/ui/base/controls/dropper';
+    put(root, `${dir}/design/samples/default.html`, '<div data-ds="DS-DROPPER@1" data-fake="5,5,5">d</div>\n');
+    const dropper = (extra) => put(root, `${dir}/design/dropper.json`, { level: 'base', id: 'DS-DROPPER', version: 1, extends: 'DS-BTN@1', sizes: [], variants: [], states: [{ name: 'default', sample: `${dir}/design/samples/default.html` }], events: [], textSlots: [], styles: btn.styles, ...extra });
+    put(root, 'src/dropper/dropper.tsx', '// implements DS-DROPPER@1\nexport const Dropper = 1;\n');
+    put(root, 'src/dropper/dropper.stories.tsx', 'export default {};\n');
+    const stories = (withHover) => fx.storybook(root, {
+      'btn--default': null, 'btn--hover': null, 'card--default': null,
+      'dropper--default': { importPath: './src/dropper/dropper.stories.tsx', ds: 'DS-DROPPER', state: 'default', color: '5,5,5' },
+      ...(withHover ? { 'dropper--hover': { importPath: './src/dropper/dropper.stories.tsx', ds: 'DS-DROPPER', state: 'hover', color: '6,6,6' } } : {}),
+    });
+    dropper({});
+    stories(false);
+    const missing = await scan(root, 'DS-DROPPER\n', { 'dropper--default': {} });
+    eq('UI-WA-2 without the key the inherited state is a state of the element, so its missing story is MISSING-STORY', 'MISSING-STORY src/dropper/dropper.tsx DS-DROPPER hover', missing.out.lines.join('\n'));
+    dropper({ dropStates: ['hover'] });
+    const dropped = await scan(root, 'DS-DROPPER\n', { 'dropper--default': {} });
+    eq('UI-WA-2 UI-PAL-22 a state the element drops has no MISSING-STORY', '', dropped.out.lines.join('\n'));
+    eq('UI-WA-2 UI-PAL-22 and the one state that is left is checked', 1, dropped.out.count);
+    stories(true);
+    const named = await scan(root, 'DS-DROPPER\n', { 'dropper--default': {}, 'dropper--hover': {} });
+    eq('UI-WA-2 UI-PAL-22 a story that names the dropped state is not checked', 'create 640x480 open dropper--default check dropper--default DS-DROPPER open dropper--hover close', named.log.join(' '));
+    eq('UI-WA-2 UI-PAL-22 it is no finding of the gate either, and it counts for no state', '|1', `${named.out.lines.join('\n')}|${named.out.count}`);
+  }
+
+  {
     const root = fx.project();
     fx.storybook(root, {});
     const stories = {

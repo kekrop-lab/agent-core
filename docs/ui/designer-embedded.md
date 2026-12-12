@@ -66,9 +66,9 @@ The text the web layer gives the Designer tells that a declaration refused by UI
 
 ### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns
 - **kind:** req
-- **depends:** UI-WEB-391, UI-DSG-77, UI-DSG-85, UI-DSG-89
+- **depends:** UI-WEB-391, UI-WEB-433, UI-DSG-77, UI-DSG-85, UI-DSG-89
 
-The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, the content of a slot that an instance can fill or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one, and so is the fill of a closed slot (UI-DSG-85). What `EMBED-STATE-INDISTINCT` means is told by UI-DSG-89.
+The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, the content of a slot that an instance can fill or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one, and so is the fill of a closed slot outside the marks inside it (UI-DSG-85, UI-WEB-433). What `EMBED-STATE-INDISTINCT` means is told by UI-DSG-89.
 
 ### UI-DSG-89 — The Designer's instructions of the web layer say what `EMBED-STATE-INDISTINCT` means
 - **kind:** req
@@ -91,10 +91,10 @@ The text the web layer gives the Designer tells that an owned `style` (UI-DSG-78
 
 ### UI-DSG-83 — The Designer's instructions of the web layer say when to write `data-ds-closed-slot` and what it does
 - **kind:** req
-- **depends:** UI-WEB-397, UI-WEB-398, UI-WEB-399, UI-DSG-62
+- **depends:** UI-WEB-397, UI-WEB-398, UI-WEB-399, UI-WEB-330, UI-WEB-430, UI-DSG-62, UI-DSG-91
 
-The text the web layer gives the Designer tells to write `data-ds-closed-slot="<name>"`, with one slot name equal to the `data-ds-slot` name of the same element, on the slot element of a nested instance in the sample of an element X when X renders that slot itself, in every instance, instead of letting its instances fill it: the content differs between the states of X, or no instance of X is meant to change it (UI-WEB-397). It says that the fill is then X's own markup: the expansion writes it as the sample holds it, `refresh` keeps it, `check` compares it, and an instance of X lists no fill for the name (UI-WEB-398, UI-WEB-399).
-It tells that without the attribute the slot passes through as before, and that no command writes the attribute for the Designer.
+The text the web layer gives the Designer tells to write `data-ds-closed-slot="<name>"`, with one slot name equal to the `data-ds-slot` name of the same element, on the slot element of a nested instance in the sample of an element X when X renders that slot itself, in every instance, instead of letting its instances fill it: the content differs between the states of X, or no instance of X is meant to change it (UI-WEB-397). It says that the fill is then X's own markup: the expansion writes it as the sample holds it, `refresh` keeps it, `check` compares it, and an instance of X lists no fill for the name (UI-WEB-398, UI-WEB-399), while the marks of the nested instances inside the fill stay marks of X (UI-WEB-430, UI-DSG-91).
+It tells that without the attribute the slot passes through (UI-WEB-330), and that no command writes the attribute for the Designer.
 
 ### UI-DSG-84 — The Designer's instructions of the web layer say what is refused for `data-ds-closed-slot` and how each refusal is cleared
 - **kind:** req
@@ -105,9 +105,9 @@ It says that `convert` leaves an existing attribute as written and never adds on
 
 ### UI-DSG-85 — The Designer's instructions of the web layer say that the fill of a closed slot is a change of the state that no instance owns
 - **kind:** req
-- **depends:** UI-WEB-400, UI-DSG-80, UI-DSG-81, UI-DSG-83
+- **depends:** UI-WEB-400, UI-WEB-433, UI-DSG-80, UI-DSG-81, UI-DSG-83
 
-The text the web layer gives the Designer tells that two states of an element that differ only inside the fill of a closed slot are distinct (UI-WEB-400): the fill is X's own markup, so it is a change at a place no instance owns (UI-DSG-80), the one slot content that is, and writing `data-ds-closed-slot` on that slot clears `EMBED-STATE-INDISTINCT` for such a pair (UI-DSG-81). It says that this applies only when the element means to render the slot itself, and that the attribute is no way to silence the finding for a slot that instances are meant to fill (UI-DSG-83).
+The text the web layer gives the Designer tells that two states of an element that differ only inside the fill of a closed slot, at a place that is no mark of a nested instance, are distinct (UI-WEB-400, UI-WEB-433): the fill is X's own markup, so it is a change at a place no instance owns (UI-DSG-80), the one slot content that is, and writing `data-ds-closed-slot` on that slot clears `EMBED-STATE-INDISTINCT` for such a pair (UI-DSG-81). It says that this applies only when the element means to render the slot itself, and that the attribute is no way to silence the finding for a slot that instances are meant to fill (UI-DSG-83).
 
 ### UI-DSG-90 — The Designer's instructions of the web layer say how a closed slot behaves in an instance of several states and how its conflicts are cleared
 - **kind:** req
@@ -116,6 +116,26 @@ The text the web layer gives the Designer tells that two states of an element th
 The text the web layer gives the Designer tells that `data-ds-closed-slot` is an attribute of a state sample like any other in a combination of states (UI-WEB-426): it is kept when the base state and the named states agree on it, and a combination never closes or reopens a slot while another of its states changes what that slot holds (UI-WEB-428). It says that such a pair, and two states that write the attribute differently, give `EMBED-STATE-CONFLICT`, which an instance can never clear because it cannot fill a closed slot (UI-WEB-429), and that `convert` reports a set of such states as `CONVERT-UNMATCHED` with `states conflict at <place>`.
 It tells that the conflict is cleared as every other one is (UI-DSG-72): by making the states agree on the attribute, or by moving the change of the fill into the state that also closes or reopens the slot.
 
+### UI-DSG-91 — The Designer's instructions of the web layer say that a closed slot removes only the slot from the places of the element, and that the marks inside its fill are told apart by their nodes
+- **kind:** req
+- **depends:** UI-WEB-430, UI-WEB-431, UI-WEB-435, UI-DSG-83, UI-DSG-92
+
+The text the web layer gives the Designer tells that `data-ds-closed-slot` takes only the slot as a whole out of the places of the element X: the nested instances inside the fill keep their `data-ds-text`, `data-ds-slot` and `data-ds-attr` marks as marks of X, at any depth and inside a closed slot nested in the fill (UI-WEB-430, UI-WEB-435). The slots inside it are told by UI-DSG-92. It says that such a mark is told by its node in the fill and not by its name, so a heading and a text that both record `text-1` in a closed fill are two marks that collide with nothing (UI-WEB-431).
+It tells that the fill is therefore not the place to rely on a name being unique, and that a mark of that name elsewhere in X stays a separate mark (UI-DSG-83).
+
+### UI-DSG-92 — The Designer's instructions of the web layer say that `refresh` keeps an instance's values at the marks inside a closed fill and falls back to the sample's default for a value it cannot pair
+- **kind:** req
+- **depends:** UI-WEB-432, UI-WEB-436, UI-DSG-60, UI-DSG-61, UI-DSG-91
+
+The text the web layer gives the Designer tells that `refresh` writes the closed fill of an instance from the sample of the element and puts the instance's own texts, slot contents and owned attributes back at the marks inside it, paired by node (UI-WEB-432), and that `check` reports drift only outside those marks (UI-DSG-61). It says that a value whose node, tag or name matches no mark of the sample, for instance after the structure of the closed fill was changed, is not moved to another mark: the sample's default is written there and the value is dropped (UI-WEB-436), so the Designer rereads the instances after changing the structure of a closed fill and runs `refresh` (UI-DSG-60).
+
+### UI-DSG-93 — The Designer's instructions of the web layer say how the states and `convert` treat the marks inside a closed fill
+- **kind:** req
+- **depends:** UI-WEB-433, UI-WEB-434, UI-WEB-437, UI-WEB-439, UI-DSG-81, UI-DSG-85, UI-DSG-91
+
+The text the web layer gives the Designer tells that two states whose closed fills differ by an extra nested instance, a node or a text outside the marks are distinct, and that two states that differ only by the text, slot content or owned attribute value at a mark inside the fill are `EMBED-STATE-INDISTINCT`, cleared as UI-DSG-81 says by a change at a place no instance owns (UI-WEB-433, UI-DSG-85).
+It says that inside a closed fill a slot of a nested instance is a mark of the element only when its content is text only, with no child element; otherwise it is closed implicitly, its content is the element's own markup and the marks inside it pass through (UI-WEB-437).
+It says that `convert` treats those marks as places of the element; any other difference inside a closed fill leaves the copy unmatched as it stands, and an inferred slot mark at the root of the element then converts it, `CONVERT-UNMATCHED` only where none can be inferred (UI-WEB-434, UI-WEB-439).
 ### UI-DSG-86 — The Designer's instructions of the web layer say how to declare the root tags that an instance owns, what is refused, and that the tool never infers a declaration
 - **kind:** req
 - **depends:** UI-PAL-19, UI-PAL-20, UI-WEB-407, UI-WEB-410, UI-WEB-411, UI-WEB-414, UI-DSG-77

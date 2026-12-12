@@ -32,9 +32,9 @@ The fixture text takes the root attribute from the profile, so the React Native 
 
 ### UI-RNA-5 — The states checked are the state stories of the elements of the run, as the React Native screenshot jobs enumerate them
 - **kind:** req
-- **depends:** UI-RNA-1, UI-WA-2, UI-RN-15, UI-RN-19, UI-RN-20, UI-RN-21, UI-RNA-15
+- **depends:** UI-RNA-1, UI-WA-2, UI-PAL-11, UI-PAL-22, UI-RN-15, UI-RN-19, UI-RN-20, UI-RN-21, UI-RNA-15
 
-For each element of the run and each state of its current spec the gate checks the story with that `ds` and `state` (UI-RN-15) of each component that declares the element, in the built Storybook, as UI-WA-2 says. The elements are those printed by `select` of `ui-rn-screenshots.cjs` (UI-RN-21); the root of a story is the first element tagged with the element ID as UI-RN-19 defines.
+For each element of the run and each state of its current spec (the resolved states of UI-PAL-11, so no state that the element drops with `dropStates`, UI-PAL-22) the gate checks the story with that `ds` and `state` (UI-RN-15) of each component that declares the element, in the built Storybook, as UI-WA-2 says. The elements are those printed by `select` of `ui-rn-screenshots.cjs` (UI-RN-21); the root of a story is the first element tagged with the element ID as UI-RN-19 defines.
 A state is checked whether or not it has a baseline. The Designer's samples are not checked, because the gate judges the product. A story page without the tagged element is `NO-ROOT` and a state without a story is `MISSING-STORY`, printed as UI-RN-20 prints them. A screen of the application is checked besides the stories only when the consumer lists it (UI-RNA-15).
 
 ### UI-RNA-6 — The job `ui-react-native-a11y` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and `ui-react-native-a11y-release` on the release checkpoints, both blocking

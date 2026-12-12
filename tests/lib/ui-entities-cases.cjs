@@ -507,4 +507,147 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   eq('UI-PAL-19 UI-PAL-20 the palette gives its readers the own list of each element', 'p||h1 h2 h6 x-tag a1', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.ownedTags.join(' ')).join('|'));
 }
 
+// ---- UI-PAL-22 to UI-PAL-27, UI-PAL-4, UI-PAL-6, UI-PAL-10, UI-PAL-11, UI-PAL-14, UI-PAL-15, UI-ENT-3, UI-ENT-4, UI-LNK-32: the optional key `dropStates` ---
+{
+  const root = tmp('ui-entities-drop-states');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  // An element with the states `names`, each with a sample of its own file.
+  const withStates = (dir, names) => names.map((n) => { put(root, `${dir}/design/samples/${n}.html`, `<p>${n}</p>`); return { name: n, sample: `${dir}/design/samples/${n}.html` }; });
+  const el = (id, over, names, lvl) => {
+    const dir = lvl === 'block' ? BLOCK(id) : BASE(id);
+    return (lvl === 'block' ? block : base)(root, id, 1, { states: withStates(dir, names), ...over });
+  };
+  // the chain: ROOT (four states, base state `hover`) <- DERIVED (drops two) <- CHILD (adds one) and AGAIN (declares a dropped name again)
+  el('DS-ROOT', { base: 'hover' }, ['default', 'hover', 'focus', 'pressed']);
+  el('DS-DERIVED', { extends: 'DS-ROOT@1', base: 'focus', dropStates: ['hover', 'pressed'] }, []);
+  el('DS-CHILD', { extends: 'DS-DERIVED@1' }, ['active']);
+  el('DS-AGAIN', { extends: 'DS-DERIVED@1' }, ['hover']);
+  el('DS-REPLACE', { extends: 'DS-ROOT@1', base: 'focus', dropStates: ['hover'] }, ['focus']);
+  el('DS-EMPTYDROP', { extends: 'DS-ROOT@1', dropStates: [] }, []);
+  el('DS-NODROP', { extends: 'DS-ROOT@1' }, []);
+  el('DS-BLOCKROOT', {}, ['default', 'pressed'], 'block');
+  el('DS-BLOCKDROP', { extends: 'DS-BLOCKROOT@1', dropStates: ['pressed'] }, [], 'block');
+  // a derived element that drops the state its base names as the base state, while it names another one itself
+  el('DS-REBASED', { extends: 'DS-ROOT@1', base: 'default', dropStates: ['hover'] }, []);
+  el('DS-OWNKEEP', { extends: 'DS-ROOT@1', base: 'default', dropStates: ['pressed'] }, []);
+  // each malformed case of UI-PAL-23
+  const bad = {
+    'DS-NOEXT': [{ dropStates: ['hover'] }, ['default', 'hover']],
+    'DS-NOEXTEMPTY': [{ dropStates: [] }, ['default']],
+    'DS-STR': [{ extends: 'DS-ROOT@1', dropStates: 'hover' }, []],
+    'DS-OBJ': [{ extends: 'DS-ROOT@1', dropStates: { hover: 1 } }, []],
+    'DS-NULL': [{ extends: 'DS-ROOT@1', dropStates: null }, []],
+    'DS-NUMENTRY': [{ extends: 'DS-ROOT@1', dropStates: [1] }, []],
+    'DS-BADNAME': [{ extends: 'DS-ROOT@1', dropStates: ['Hover'] }, []],
+    'DS-EMPTYNAME': [{ extends: 'DS-ROOT@1', dropStates: [''] }, []],
+    'DS-REPEAT': [{ extends: 'DS-ROOT@1', base: 'default', dropStates: ['hover', 'hover'] }, []],
+    'DS-DEFAULT': [{ extends: 'DS-ROOT@1', base: 'focus', dropStates: ['default'] }, []],
+    'DS-BASESTATE': [{ extends: 'DS-ROOT@1', dropStates: ['hover'] }, []],
+    'DS-OWNBASE': [{ extends: 'DS-ROOT@1', base: 'hover', dropStates: ['hover'] }, []],
+    'DS-UNKNOWN': [{ extends: 'DS-ROOT@1', base: 'default', dropStates: ['ghost'] }, []],
+    'DS-TWICE': [{ extends: 'DS-DERIVED@1', dropStates: ['hover'] }, []],
+    'DS-ALSOOWN': [{ extends: 'DS-ROOT@1', base: 'default', dropStates: ['hover'] }, ['hover']],
+  };
+  for (const [id, [over, names]] of Object.entries(bad)) el(id, over, names);
+  el('DS-UNDERBAD', { extends: 'DS-BASESTATE@1' }, []);
+  // a base with no `default`, whose states a derived element drops all and replaces by none: the resolved states would be empty (UI-PAL-11)
+  el('DS-NODEF', {}, ['hover', 'focus']);
+  el('DS-ALLGONE', { extends: 'DS-NODEF@1', dropStates: ['hover', 'focus'] }, []);
+  el('DS-ALLGONEOK', { extends: 'DS-NODEF@1', dropStates: ['hover', 'focus'] }, ['solo']);
+  screen(root, 'with-drop', { dropStates: 'ignored' });
+  layout(root, 'with-drop', { dropStates: 7 });
+  const r = ent.discover(root);
+  const palette = require(LINKAGE).readPalette(root);
+  const states = (id) => (palette.elements.get(id).states || []).map((s) => s.name).join(' ');
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const reason = (id) => r.problems.find((x) => x.path === pp(BASE(id), id.toLowerCase())).reason;
+  const entry = (id) => r.entries.find((e) => e.id === id);
+  eq('UI-PAL-22 UI-PAL-11 the resolved states are the base\'s minus the dropped names, in the order of the base', 'default focus', states('DS-DERIVED'));
+  eq('UI-PAL-22 UI-PAL-4 the element that is extended keeps all its states', 'default hover focus pressed', states('DS-ROOT'));
+  eq('UI-PAL-22 an own state is appended after the states that are left', 'default focus active', states('DS-CHILD'));
+  eq('UI-PAL-27 a further element declares the dropped name again: an ordinary own state, appended as a new one', 'default focus hover', states('DS-AGAIN'));
+  eq('UI-PAL-27 the state declared again has the sample of its own and none of the dropped one', `${BASE('DS-AGAIN')}/design/samples/hover.html`, palette.elements.get('DS-AGAIN').states.find((s) => s.name === 'hover').sample);
+  eq('UI-PAL-27 UI-PAL-11 it is an own state of that element', 'hover', entry('DS-AGAIN').ownStates.map((s) => s.name).join(' '));
+  eq('UI-PAL-22 UI-PAL-11 an own entry with the name of a state that is left replaces it in place; the others are appended', 'default focus pressed', states('DS-REPLACE'));
+  eq('UI-PAL-11 the replacing own state carries its own sample', `${BASE('DS-REPLACE')}/design/samples/focus.html`, palette.elements.get('DS-REPLACE').states.find((s) => s.name === 'focus').sample);
+  eq('UI-PAL-22 an element that only drops has no own state', '', entry('DS-DERIVED').ownStates.map((s) => s.name).join(' '));
+  eq('UI-PAL-22 an empty array drops nothing', 'default hover focus pressed', states('DS-EMPTYDROP'));
+  eq('UI-PAL-22 an absent key drops nothing', 'default hover focus pressed', states('DS-NODROP'));
+  eq('UI-PAL-22 UI-PAL-4 a block drops an inherited state too', 'default', states('DS-BLOCKDROP'));
+  eq('UI-PAL-22 the own spec keeps the list as written', 'hover pressed', entry('DS-DERIVED').own.dropStates.join(' '));
+  eq('UI-PAL-22 an element without the key has an empty own list', '', entry('DS-ROOT').own.dropStates.join(' '));
+  for (const id of ['DS-DERIVED', 'DS-CHILD', 'DS-AGAIN', 'DS-REPLACE', 'DS-EMPTYDROP', 'DS-NODROP', 'DS-BLOCKDROP', 'DS-REBASED', 'DS-OWNKEEP']) {
+    eq(`UI-PAL-22 a valid use of the key makes no passport malformed (${id})`, '', r.problems.filter((x) => x.path.includes(`/${id.toLowerCase()}/`)).map((x) => `${x.code} ${x.reason}`).join('; '));
+  }
+  eq('UI-PAL-14 UI-PAL-22 the base state of a derived element is its own base', 'focus', entry('DS-DERIVED').base);
+  eq('UI-PAL-14 UI-PAL-22 an element that drops the inherited base state and names another keeps the other', 'default', entry('DS-REBASED').base);
+  eq('UI-PAL-14 an element that extends the dropping one takes the base state of the chain', 'focus', entry('DS-CHILD').base);
+  eq('UI-PAL-14 an element that drops other states keeps the inherited base state', 'default', entry('DS-OWNKEEP').base);
+  for (const id of Object.keys(bad)) eq(`UI-PAL-23 UI-ENT-4 the passport of ${id} is malformed`, 'malformed', code(pp(BASE(id), id.toLowerCase())));
+  eq('UI-PAL-23 UI-ENT-3 a malformed element gets no resolved contract', 'null|null', [entry('DS-BASESTATE').states, entry('DS-NOEXT').states].map(String).join('|'));
+  eq('UI-PAL-23 UI-ENT-4 a spec without extends: the reason says the key needs extends', '"dropStates" is allowed only in a spec with "extends": there is no inherited state to drop', reason('DS-NOEXT'));
+  eq('UI-PAL-23 UI-ENT-4 an empty array without extends is malformed too', '"dropStates" is allowed only in a spec with "extends": there is no inherited state to drop', reason('DS-NOEXTEMPTY'));
+  eq('UI-PAL-23 UI-ENT-4 a value that is no array', '"dropStates" must be an array of state names, got "hover"', reason('DS-STR'));
+  eq('UI-PAL-23 UI-ENT-4 an entry that is no state name', '"dropStates" entry 1 must match [a-z0-9]+(-[a-z0-9]+)*', reason('DS-NUMENTRY'));
+  eq('UI-PAL-23 UI-ENT-4 an entry spelled against UI-PAL-5', '"dropStates" entry "Hover" must match [a-z0-9]+(-[a-z0-9]+)*', reason('DS-BADNAME'));
+  eq('UI-PAL-23 UI-ENT-4 a name listed twice', '"dropStates" entry "hover" is duplicated', reason('DS-REPEAT'));
+  eq('UI-PAL-23 UI-ENT-4 the name default', '"dropStates" must not name "default"', reason('DS-DEFAULT'));
+  eq('UI-PAL-23 UI-PAL-14 UI-ENT-4 the resolved base state, inherited down the chain', '"dropStates" names the base state "hover" of DS-BASESTATE', reason('DS-BASESTATE'));
+  eq('UI-PAL-23 UI-PAL-15 UI-ENT-4 an own base that names a dropped state is the finding of a base that names a missing state', '"base" names the state "hover", which the resolved states of DS-OWNBASE do not declare', reason('DS-OWNBASE'));
+  eq('UI-PAL-23 UI-ENT-4 a name that the extended element does not resolve is never ignored', '"dropStates" names the state "ghost", which the element extended by DS-UNKNOWN does not resolve', reason('DS-UNKNOWN'));
+  eq('UI-PAL-23 UI-PAL-27 a state dropped higher in the chain cannot be dropped twice', '"dropStates" names the state "hover", which the element extended by DS-TWICE does not resolve', reason('DS-TWICE'));
+  eq('UI-PAL-23 UI-ENT-4 a name that the own states also declare', '"dropStates" names "hover", which "states" also declares', reason('DS-ALSOOWN'));
+  eq('UI-PAL-11 UI-PAL-22 UI-ENT-4 a derived element whose drops leave no resolved state is malformed', '"dropStates" leaves DS-ALLGONE no state: the resolved states must not be empty', reason('DS-ALLGONE'));
+  eq('UI-PAL-11 UI-PAL-22 and one that drops every inherited state but declares one of its own is sound', 'solo', states('DS-ALLGONEOK'));
+  eq('UI-PAL-23 UI-ENT-3 an element that extends a malformed one has no contract either', 'extends-missing', code(pp(BASE('DS-UNDERBAD'), 'ds-underbad')));
+  const sl = r.problems.filter((x) => x.path.includes('/screens/') || x.path.includes('/layouts/'));
+  check('UI-PAL-4 a screen passport and a layout passport define no such key: it is ignored, whatever its value', sl.length === 0, JSON.stringify(sl));
+  // UI-PAL-23: the finding line of the check names the passport, the key and the reason
+  const chk = run(LINKAGE, ['--root', root, 'check']);
+  check('UI-PAL-23 the finding line of the check names the passport, the key and the reason', chk.stdout.includes(`${pp(BASE('DS-BASESTATE'), 'ds-basestate')}: "dropStates" names the base state "hover" of DS-BASESTATE`), chk.stdout);
+  // UI-LNK-32 UI-PAL-24: the map lists the resolved states, so none that is dropped
+  // the map refuses a project with a malformed passport, so it reads a project of the valid chain alone
+  const root2 = tmp('ui-entities-drop-states-map');
+  for (const rel of ['DS-ROOT', 'DS-DERIVED', 'DS-CHILD']) fs.cpSync(path.join(root, BASE(rel)), path.join(root2, BASE(rel)), { recursive: true });
+  const map = JSON.parse(run(LINKAGE, ['--root', root2, 'map']).stdout);
+  eq('UI-LNK-32 UI-PAL-24 the map lists no dropped state under the element', 'default focus', map.elements['DS-DERIVED'].states.map((s) => s.name).join(' '));
+  eq('UI-LNK-32 UI-PAL-27 nor under an element that extends it', 'default focus active', map.elements['DS-CHILD'].states.map((s) => s.name).join(' '));
+  // UI-PAL-25 UI-EST-35: the draft spec of a new element is judged by the same rules
+  const draft = (over, names) => {
+    const doc = { level: 'base', id: 'DS-DRAFT', version: 1, extends: 'DS-ROOT@1', sizes: [], variants: [], states: withStates('src/ui/base/controls/ds-draft', names), events: [], textSlots: [], styles: [`${BASE('DS-ROOT')}/design/ds-root.css`], ...over };
+    for (const k of Object.keys(doc)) if (doc[k] === undefined) delete doc[k];
+    const parsed = ent.parsePassport(root, fs.realpathSync(root), JSON.stringify(doc), undefined);
+    return parsed.reason ? { reason: parsed.reason } : require(LINKAGE).resolveDraft(palette, parsed.level, parsed.own);
+  };
+  const okDraft = draft({ base: 'default', dropStates: ['hover', 'pressed'] }, ['extra']);
+  eq('UI-PAL-25 UI-PAL-22 a draft drops inherited states like the reader does', 'default focus extra', (okDraft.element.states || []).map((s) => s.name).join(' '));
+  eq('UI-PAL-25 a draft that extends nothing may not drop', '"dropStates" is allowed only in a spec with "extends": there is no inherited state to drop', draft({ extends: undefined, dropStates: ['hover'] }, ['default']).reason);
+  eq('UI-PAL-25 a draft that drops the resolved base state is malformed', '"dropStates" names the base state "hover" of DS-DRAFT', draft({ dropStates: ['hover'] }, []).reason);
+  eq('UI-PAL-25 a draft that drops a name the base does not resolve is malformed', '"dropStates" names the state "ghost", which the element extended by DS-DRAFT does not resolve', draft({ base: 'default', dropStates: ['ghost'] }, []).reason);
+  eq('UI-PAL-25 a draft that drops and declares one name is malformed', '"dropStates" names "focus", which "states" also declares', draft({ base: 'default', dropStates: ['focus'] }, ['focus']).reason);
+  eq('UI-PAL-25 a draft whose own base names a dropped state is malformed', '"base" names the state "hover", which the resolved states of DS-DRAFT do not declare', draft({ base: 'hover', dropStates: ['hover'] }, []).reason);
+  // the draft that extends a base with no `default`: dropping every state leaves none (UI-PAL-11, UI-PAL-23)
+  const emptyDraft = draft({ extends: 'DS-NODEF@1', dropStates: ['hover', 'focus'] }, []);
+  eq('UI-PAL-25 UI-PAL-23 a draft whose drops leave no resolved state and that declares none is malformed', '"dropStates" leaves DS-DRAFT no state: the resolved states must not be empty', emptyDraft.reason);
+  const soloDraft = draft({ extends: 'DS-NODEF@1', dropStates: ['hover', 'focus'] }, ['solo']);
+  eq('UI-PAL-25 UI-PAL-23 the same drops with one own state of the draft are sound', 'solo', (soloDraft.element.states || []).map((s) => s.name).join(' '));
+  eq('UI-PAL-26 a draft leaves the palette alone', 'default hover focus pressed', states('DS-ROOT'));
+}
+
+// ---- UI-DSG-94, UI-DSG-95, UI-PAL-4, UI-PAL-10, UI-PAL-11: the text of the layer about `dropStates` ---------------------------------------------------
+{
+  const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'palette.md'), 'utf8');
+  const bullet = text.split('\n').find((l) => l.startsWith('* `dropStates`: **when to use it')) || '';
+  const keyBullet = text.split('\n').find((l) => l.startsWith('* `dropStates` (optional')) || '';
+  check('UI-DSG-94 the text says a derived element lists the inherited states it genuinely does not have', /genuinely does not have/.test(bullet) && /never renders/.test(bullet), bullet);
+  check('UI-DSG-94 UI-WEB-99 it says the element then needs no sample for it (MISSING-SAMPLE) and no difference from another state (EMBED-STATE-INDISTINCT)', /`MISSING-SAMPLE`/.test(bullet) && /`EMBED-STATE-INDISTINCT`/.test(bullet), bullet);
+  check('UI-DSG-94 UI-PAL-27 it says the state is gone from every element that extends it unless a further element declares it again with a sample of its own', /every element extending it/.test(bullet) && /declares a state of that name again/.test(bullet) && /own sample/.test(bullet), bullet);
+  check('UI-DSG-95 it says the key is never a way to silence a finding for a look the element has, and what to do instead', /never a way to silence a finding/.test(bullet) && /sample of its own/.test(bullet) && /no instance owns/.test(bullet), bullet);
+  check('UI-DSG-95 UI-WEB-441 it says an instance that names a dropped state is EMBED-UNKNOWN-STATE', /`EMBED-UNKNOWN-STATE`/.test(bullet), bullet);
+  check('UI-DSG-95 UI-PAL-23 the key bullet lists what makes it malformed: no extends, no array of names, a repeated name, default, the base state, a name the base does not resolve, a name declared by the element', ['no `extends`', 'repeated', '`default`', 'resolved base state', 'no resolved state', 'also declared'].every((w) => keyBullet.includes(w)), keyBullet);
+  check('UI-PAL-4 UI-PAL-10 the section on inheritance no longer says an inherited entry cannot be removed', !/There is no syntax to remove an inherited entry/.test(text) && /only inherited entry that can be removed is a state, with `dropStates`/.test(text));
+  check('UI-PAL-11 the section on inheritance says the inherited states are the base\'s without the dropped names', /inherited ones are the base's resolved states without the names in the own `dropStates`/.test(text));
+  check('UI-PAL-24 it says the screenshot and accessibility enumeration covers no state that the element drops', /every resolved state, so no state that the element drops/.test(text));
+}
+
 finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error, the own lists of custom properties and root tags)');

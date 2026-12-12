@@ -42,10 +42,11 @@ So a component equals the Designer's sample through the baseline. A state whose 
 
 ### UI-WEB-99 — A resolved state of a derived element with no sample of its own is a failing `MISSING-SAMPLE` finding
 - **kind:** req
-- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-WEB-29, UI-WEB-30
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-22, UI-WEB-29, UI-WEB-30, UI-WEB-440
 
 For an element that extends another (UI-PAL-10), `compare` enumerates every resolved state (UI-PAL-11) and renders each from the element's own sample, never from the base's (UI-PAL-12). A resolved state for which the element's own `states` give no sample, an inherited state the element does not redefine, prints `MISSING-SAMPLE <ID> <state>`.
 The line fails the run like the other findings of UI-WEB-30 (exit 1), and such a state is neither rendered nor compared with a baseline or a story.
+An inherited state that the element drops with `dropStates` (UI-PAL-22) is not a resolved state, so it is no state without a sample of its own and gives no `MISSING-SAMPLE` (UI-WEB-440).
 
 ### UI-WEB-100 — `select` takes a derived element for any change in its resolved styles, but for a sample only its own
 - **kind:** req

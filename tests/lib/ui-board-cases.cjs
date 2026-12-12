@@ -283,6 +283,17 @@ const ALL_PAGES = Object.keys(fx.ENT).map((k) => P[k]);
     fs.writeFileSync(f, JSON.stringify(doc));
   });
   eq('UI-BRD-7 the order follows the passport, never the name', JSON.stringify(['disabled', 'default']), JSON.stringify(statesOf(entityPage(reorder.out, P.button))));
+  // UI-PAL-22, UI-PAL-24: a state that the entity drops is no state of it, so the page lists no button and no frame for it
+  const dropped = built('web', [], (root) => {
+    const f = path.join(root, ...`${P.wide}/design/field-wide.json`.split('/'));
+    const doc = JSON.parse(fs.readFileSync(f, 'utf8'));
+    doc.dropStates = ['error'];
+    fs.writeFileSync(f, JSON.stringify(doc));
+  });
+  const droppedPage = entityPage(dropped.out, P.wide);
+  eq('UI-PAL-24 UI-BRD-7 the board lists the resolved states of an entity, so no state that it drops', JSON.stringify(['default', 'wide']), JSON.stringify(statesOf(droppedPage)));
+  eq('UI-PAL-24 UI-BRD-10 and no frame onto the sample of the dropped state', JSON.stringify([`${P.wide} default`, `${P.wide} wide`]), JSON.stringify(frames(droppedPage).map((x) => x[1])));
+  eq('UI-PAL-24 the build with the key succeeds', 0, dropped.r.status);
 }
 
 // UI-BRD-8: built from and used in

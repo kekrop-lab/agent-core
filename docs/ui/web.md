@@ -180,10 +180,10 @@ This module is the one exception to "nothing else styles a story" in UI-WEB-16: 
 
 ### UI-WEB-18 — A story that stands for an element state, or for a set of its states, names the element and the state or the set in its parameters
 - **kind:** req
-- **depends:** UI-WEB-15, UI-PAL-6, UI-WEB-267, UI-WEB-273
+- **depends:** UI-WEB-15, UI-PAL-6, UI-PAL-11, UI-PAL-22, UI-WEB-267, UI-WEB-273
 
 The story parameters `ds` (an element ID) and `state` (a state name of that element) mark a story as the component in that state. A story without both is not a state story and is never compared with a baseline. A `state` that is an array of state names, with `ds`, makes a combination story instead (UI-WEB-267); an array of one distinct name is the state story of that name, and a string `state` that holds `,` is read as such a set (UI-WEB-273).
-A component implementing an element must have one such story per state of the element's current spec; a missing one is reported by the screenshot job.
+A component implementing an element must have one such story per state of the element's current spec, resolved as UI-PAL-11 says, so with no state that the element drops (UI-PAL-22); a missing one is reported by the screenshot job.
 
 ### UI-WEB-19 — No preview of a merge request is hosted
 - **kind:** info

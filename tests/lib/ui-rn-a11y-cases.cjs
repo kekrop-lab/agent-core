@@ -427,6 +427,28 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
 }
 (async () => {
   {
+    // UI-RNA-5, UI-PAL-22: the states checked are the resolved ones, so a state that a derived element drops needs no story and is not checked.
+    const root = fx.project();
+    const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+    const dir = 'src/ui/base/controls/dropper';
+    put(root, `${dir}/design/samples/default.sample.tsx`, 'export default () => <View testID="DS-DROPPER@1" data-fake="5,5,5" />;\n');
+    const dropper = (extra) => put(root, `${dir}/design/dropper.json`, { level: 'base', id: 'DS-DROPPER', version: 1, extends: 'DS-BTN@1', sizes: [], variants: [], states: [{ name: 'default', sample: `${dir}/design/samples/default.sample.tsx` }], events: [], textSlots: [], styles: btn.styles, ...extra });
+    put(root, 'src/dropper/dropper.tsx', '// implements DS-DROPPER@1\nexport const Dropper = 1;\n');
+    put(root, 'src/dropper/dropper.stories.tsx', 'export default {};\n');
+    fx.storybook(root, {
+      'btn--default': null, 'btn--hover': null, 'card--default': null,
+      'dropper--default': { importPath: './src/dropper/dropper.stories.tsx', ds: 'DS-DROPPER', state: 'default', color: '5,5,5' },
+    });
+    dropper({});
+    const missing = await scan(root, 'DS-DROPPER\n', { 'dropper--default': {} });
+    eq('UI-RNA-5 without the key the inherited state is a state of the element, so its missing story is MISSING-STORY', 'MISSING-STORY src/dropper/dropper.tsx DS-DROPPER hover', missing.out.lines.join('\n'));
+    dropper({ dropStates: ['hover'] });
+    const dropped = await scan(root, 'DS-DROPPER\n', { 'dropper--default': {} });
+    eq('UI-RNA-5 UI-PAL-22 a state the element drops has no MISSING-STORY', '', dropped.out.lines.join('\n'));
+    eq('UI-RNA-5 UI-PAL-22 and the one state that is left is checked', 1, dropped.out.count);
+  }
+
+  {
     const root = fx.project();
     fx.storybook(root, {});
     const stories = {

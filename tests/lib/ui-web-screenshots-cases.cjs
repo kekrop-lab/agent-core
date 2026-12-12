@@ -448,6 +448,50 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   eq('UI-WEB-99 UI-PAL-12 the sample of the base is never rendered for the derived element', 'DS-DERIVED/default.png', listing(path.join(root, 'result')));
 }
 {
+  // UI-PAL-22, UI-WEB-440, UI-WEB-99: a state that a derived element drops is no resolved state, so `compare` enumerates nothing for it;
+  // a story that names it is UNDECLARED-STATE; an element that extends the dropping one has none of it either.
+  const root = compareProject();
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  const sample = (dir, name, color) => { put(root, `${dir}/design/samples/${name}.html`, `<div data-ds="${dir.split('/').pop().toUpperCase()}" data-fake="${color}">d</div>\n`); return `${dir}/design/samples/${name}.html`; };
+  const dd = 'src/ui/base/controls/ds-dropper';
+  const dropper = (over) => put(root, `${dd}/design/ds-dropper.json`, JSON.stringify({
+    level: 'base', id: 'DS-DROPPER', version: 1, extends: `DS-BTN@${btn.version}`, sizes: [], variants: [],
+    states: [{ name: 'default', sample: sample(dd, 'default', '7,7,7') }], events: [], textSlots: [], styles: btn.styles, ...over,
+  }));
+  const kid = 'src/ui/base/controls/ds-kid';
+  put(root, `${kid}/design/ds-kid.json`, JSON.stringify({
+    level: 'base', id: 'DS-KID', version: 1, extends: 'DS-DROPPER@1', sizes: [], variants: [],
+    states: [{ name: 'default', sample: sample(kid, 'default', '8,8,8') }], events: [], textSlots: [], styles: btn.styles,
+  }));
+  const only = (ids) => { const f = path.join(root, 'drop-elements.txt'); fs.writeFileSync(f, `${ids.join('\n')}\n`); return f; };
+  const run1 = (ids) => shots(root, ['compare', '--elements', only(ids), '--out', path.join(root, 'result'), '--renderer', FAKE]);
+  dropper({});
+  eq('UI-WEB-99 a derived element that drops nothing: the inherited state with no sample of its own is MISSING-SAMPLE (the case that dropStates clears)', 'MISSING-BASELINE DS-DROPPER default\nMISSING-SAMPLE DS-DROPPER hover', out(run1(['DS-DROPPER'])));
+  dropper({ dropStates: ['hover'] });
+  fs.rmSync(path.join(root, 'result'), { recursive: true, force: true });
+  const dropped = run1(['DS-DROPPER']);
+  eq('UI-WEB-440 UI-WEB-99 the dropped state gives no MISSING-SAMPLE, no sample is rendered and no baseline is asked for it', 'MISSING-BASELINE DS-DROPPER default', out(dropped));
+  eq('UI-WEB-440 the run renders the sample of the state that is left and nothing of the dropped one', 'DS-DROPPER/default.png', listing(path.join(root, 'result')));
+  fs.rmSync(path.join(root, 'result'), { recursive: true, force: true });
+  eq('UI-WEB-440 UI-PAL-27 an element that extends the dropping one has the dropped state no more', 'MISSING-BASELINE DS-KID default', out(run1(['DS-KID'])));
+  // a story that names the dropped state is a story of an undeclared state
+  fx.storybook(root, { 'btn--hover': { ds: 'DS-DROPPER' } });
+  fs.rmSync(path.join(root, 'result'), { recursive: true, force: true });
+  const story = run1(['DS-BTN', 'DS-DROPPER']);
+  check('UI-WEB-440 UI-WEB-125 a story naming the dropped state is UNDECLARED-STATE naming the element and the state', out(story).split('\n').includes('UNDECLARED-STATE src/btn/btn.stories.tsx DS-DROPPER hover'), out(story));
+  eq('UI-WEB-440 UI-WEB-125 and no MISSING-SAMPLE, MISSING-BASELINE or MISSING-STORY names the dropped state', '', out(story).split('\n').filter((l) => /^MISSING-(SAMPLE|BASELINE|STORY) .*DS-DROPPER hover$/.test(l)).join('\n'));
+  // the state declared again by a further element is an ordinary own state, enumerated as any other
+  put(root, `${kid}/design/ds-kid.json`, JSON.stringify({
+    level: 'base', id: 'DS-KID', version: 1, extends: 'DS-DROPPER@1', sizes: [], variants: [],
+    states: [{ name: 'default', sample: sample(kid, 'default', '8,8,8') }, { name: 'hover', sample: sample(kid, 'hover', '9,9,9') }], events: [], textSlots: [], styles: btn.styles,
+  }));
+  fx.storybook(root, {});
+  fs.rmSync(path.join(root, 'result'), { recursive: true, force: true });
+  const again = run1(['DS-KID']);
+  eq('UI-WEB-440 UI-PAL-27 a state declared again is enumerated with the sample of its own', 'MISSING-BASELINE DS-KID default\nMISSING-BASELINE DS-KID hover', out(again));
+  eq('UI-WEB-440 UI-PAL-27 and rendered from that sample', 'DS-KID/default.png DS-KID/hover.png', listing(path.join(root, 'result')));
+}
+{
   // a state without a baseline compares no story, and several findings sort together
   const root = compareProject({ 'card--default': { color: '5,5,5' }, 'btn--hover': null });
   const r = compare(root);

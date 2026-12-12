@@ -1,29 +1,29 @@
 ### UI-WEB-397 — `data-ds-closed-slot` on a passed-through slot node in the sample of X names the slot that X fills itself
 - **kind:** req
-- **depends:** UI-WEB-175, UI-WEB-176, UI-WEB-330
+- **depends:** UI-WEB-175, UI-WEB-176, UI-WEB-330, UI-WEB-430
 
-`data-ds-closed-slot` holds one slot name, written as the names of UI-WEB-175, on the element that carries the `data-ds-slot` record of a nested instance at a place that UI-WEB-330 lets a mark pass through. The value is equal to the name of the `data-ds-slot` that the same element carries, and that slot is the one X fills itself.
-The attribute is written by the author of the sample of X: no command infers it from a duplicated name, from a pair of states or from a copy. Without it every record passes through exactly as UI-WEB-330 says.
+`data-ds-closed-slot` holds one slot name, written as the names of UI-WEB-175, on the element that carries the `data-ds-slot` record of a nested instance at a place that UI-WEB-330 or UI-WEB-430 lets a mark pass through. The value is equal to the name of the `data-ds-slot` that the same element carries, and that slot is the one X fills itself.
+The attribute is written by the author of the sample of X: no command infers it from a duplicated name, from a pair of states or from a copy. Without it every record passes through exactly as UI-WEB-330 says. With it only the slot as a whole leaves the places of X; the marks inside its fill stay marks of X (UI-WEB-430).
 
 ### UI-WEB-398 — A listed slot is no mark of X, and an instance of X carries no fill for it
 - **kind:** req
-- **depends:** UI-WEB-181, UI-WEB-330, UI-WEB-331, UI-WEB-335, UI-WEB-338, UI-WEB-397
+- **depends:** UI-WEB-181, UI-WEB-330, UI-WEB-331, UI-WEB-335, UI-WEB-338, UI-WEB-397, UI-WEB-430
 
-The `data-ds-slot` record at a node that carries `data-ds-closed-slot` is no mark of X (UI-WEB-330, UI-WEB-331): it takes no part in the count of UI-WEB-335 and never meets a mark of the same name on the own markup of X (UI-WEB-338), so two nested instances may each close a slot of one name, and a closed name may also be a mark of X elsewhere.
+The `data-ds-slot` record at a node that carries `data-ds-closed-slot` is no mark of X (UI-WEB-330, UI-WEB-331): it takes no part in the count of UI-WEB-335 and never meets a mark of the same name on the own markup of X (UI-WEB-338), so two nested instances may each close a slot of one name, and a closed name may also be a mark of X elsewhere. The marks of the nested instances inside its fill are marks of X (UI-WEB-430).
 An instance of X that fills a closed name has no place for it and is `EMBED-NO-SLOT` (UI-WEB-181), as for any slot that the sample of X does not mark.
 
-### UI-WEB-399 — The fill of a listed slot is the own markup of X: the expansion writes it, `refresh` keeps it and `check` compares it
+### UI-WEB-399 — The fill of a listed slot is the own markup of X: the expansion writes it, `refresh` keeps it and `check` compares it, outside the marks inside it
 - **kind:** req
-- **depends:** UI-WEB-161, UI-WEB-177, UI-WEB-178, UI-WEB-190, UI-WEB-332, UI-WEB-333, UI-WEB-397, UI-WEB-398
+- **depends:** UI-WEB-161, UI-WEB-177, UI-WEB-178, UI-WEB-190, UI-WEB-332, UI-WEB-333, UI-WEB-397, UI-WEB-398, UI-WEB-430, UI-WEB-432
 
-The markup between the tags of a listed slot element is written by the expansion of an instance of X as the sample of X holds it (UI-WEB-177), as any markup of X outside a mark. Both the `data-ds-slot` record and the `data-ds-closed-slot` attribute stay on the node in every expansion, in the place of the record (UI-WEB-332, UI-WEB-178).
-An instance of X whose bytes differ from that expansion inside the fill is drift (UI-WEB-161), and `refresh` writes the expansion over it; a change of the fill in the sample of X reaches every instance. The nested instances in the fill are judged on their own, as UI-WEB-190 says. No instance of X is judged for a record at the node, since X has no mark there (UI-WEB-333).
+The markup between the tags of a listed slot element is written by the expansion of an instance of X as the sample of X holds it (UI-WEB-177), as any markup of X outside a mark, and at the marks inside it (UI-WEB-430) the values of the instance stand (UI-WEB-432). Both the `data-ds-slot` record and the `data-ds-closed-slot` attribute stay on the node in every expansion, in the place of the record (UI-WEB-332, UI-WEB-178).
+An instance of X whose bytes differ from that expansion inside the fill, outside the marks, is drift (UI-WEB-161), and `refresh` writes the expansion over it; a change of the fill in the sample of X reaches every instance. The nested instances in the fill are judged on their own, as UI-WEB-190 says. No instance of X is judged for a record at the node, since X has no mark there (UI-WEB-333).
 
-### UI-WEB-400 — The fill of a listed slot is the own markup of X for `EMBED-STATE-INDISTINCT`, so two states that differ only inside it are distinct
+### UI-WEB-400 — The fill of a listed slot is the own markup of X for `EMBED-STATE-INDISTINCT`, so two states that differ inside it outside its marks are distinct
 - **kind:** req
-- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-396, UI-WEB-398, UI-WEB-399
+- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-396, UI-WEB-398, UI-WEB-399, UI-WEB-433
 
-The neutral form of the sample of a state of X (UI-WEB-391) empties no listed slot: its fill is no place that an instance of X owns, and it is compared as written, the attribute `data-ds-closed-slot` included as a mark (UI-WEB-396). Two states of X whose samples differ only inside the fill of a listed slot are distinct, so there is no `EMBED-STATE-INDISTINCT` for the pair (UI-WEB-390).
+The neutral form of the sample of a state of X (UI-WEB-391) empties no listed slot: its fill is no place that an instance of X owns, and it is compared as written, the attribute `data-ds-closed-slot` included as a mark (UI-WEB-396), but for the places of the marks inside it, which are emptied (UI-WEB-433). Two states of X whose samples differ only inside the fill of a listed slot, at a place outside those marks, are distinct, so there is no `EMBED-STATE-INDISTINCT` for the pair (UI-WEB-390).
 The same two states without the attribute are indistinct as before, since the passed-through fill is then emptied.
 
 ### UI-WEB-401 — A value that is not the slot name of its node, or an attribute outside a passed-through place, is refused as `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>`
@@ -48,9 +48,9 @@ A sample of X that holds an attribute refused by UI-WEB-401 breaks the rules of 
 
 ### UI-WEB-404 — `convert` keeps an existing `data-ds-closed-slot` as written and never writes one
 - **kind:** req
-- **depends:** UI-WEB-194, UI-WEB-397, UI-WEB-398, UI-WEB-419
+- **depends:** UI-WEB-194, UI-WEB-397, UI-WEB-398, UI-WEB-419, UI-WEB-434
 
-`convert` leaves the attribute on its element, byte for byte, in every sample it rewrites, and it writes the attribute on no copy and no instance. The attribute is no difference from the sample of its element when a copy is compared with the expansion of a state (UI-WEB-194), and it is no reason to leave the element unmatched. An element tagged with `data-ds` that carries the attribute and no `data-ds-state` is left as it is and reported as `CONVERT-UNMATCHED` with the reason `marks without a state` (UI-WEB-419).
+`convert` leaves the attribute on its element, byte for byte, in every sample it rewrites, and it writes the attribute on no copy and no instance. The attribute is no difference from the sample of its element when a copy is compared with the expansion of a state (UI-WEB-194), and it is no reason to leave the element unmatched. The marks inside the fill are compared as UI-WEB-434 says. An element tagged with `data-ds` that carries the attribute and no `data-ds-state` is left as it is and reported as `CONVERT-UNMATCHED` with the reason `marks without a state` (UI-WEB-419).
 A second run of `refresh` or `convert` over a sample that holds the attribute changes nothing.
 
 ### UI-WEB-419 — An instance, an extension and an element with marks and no state are left as they are, the last as `CONVERT-UNMATCHED` with the reason `marks without a state`
@@ -75,15 +75,85 @@ The conflict is reported for the pair of states in the order of the palette, as 
 
 ### UI-WEB-429 — A conflict at a closed slot is never cleared by an instance, and `convert` of a combination judges the attribute as it judges the other attributes
 - **kind:** req
-- **depends:** UI-WEB-223, UI-WEB-230, UI-WEB-236, UI-WEB-398, UI-WEB-404, UI-WEB-426, UI-WEB-428
+- **depends:** UI-WEB-223, UI-WEB-230, UI-WEB-236, UI-WEB-398, UI-WEB-404, UI-WEB-426, UI-WEB-428, UI-WEB-438
 
-An instance of X cannot fill a closed slot (UI-WEB-398), so the conflicts of UI-WEB-426 and UI-WEB-428, and a conflict inside the fill of a closed slot, lie at no place that the instance overrides or fills: UI-WEB-223 clears none of them, and the instance is left untouched with `EMBED-STATE-CONFLICT`.
+An instance of X cannot fill a closed slot (UI-WEB-398), so the conflicts of UI-WEB-426 and UI-WEB-428, and a conflict inside the fill of a closed slot, lie at no place that the instance overrides or fills: UI-WEB-223 clears none of them, and the instance is left untouched with `EMBED-STATE-CONFLICT`. A conflict at a mark inside the fill is told by UI-WEB-438.
 A copy of a set of several states is compared with the composed result of the set (UI-WEB-230), the attribute included where the composition keeps it, and the attribute on the copy stays as written (UI-WEB-404). A set whose states conflict at the attribute or inside a closed fill is `CONVERT-UNMATCHED` with the reason `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `convert` writes the attribute into no combination.
 
 ### UI-WEB-427 — The attribute belongs to the sample of the element whose markup holds it, and elsewhere it stands only where the expansion of an instance writes it
 - **kind:** req
-- **depends:** UI-WEB-177, UI-WEB-330, UI-WEB-397, UI-WEB-399, UI-WEB-401
+- **depends:** UI-WEB-177, UI-WEB-330, UI-WEB-397, UI-WEB-399, UI-WEB-401, UI-WEB-430
 
-`data-ds-closed-slot` is valid on the slot element of a nested instance at a place that UI-WEB-330 lets a mark pass through in the sample of the element X whose markup holds it (UI-WEB-397). Outside that sample (in a screen, in a layout, in a fill of another instance, or on a nested instance written by hand in a fill) it is valid only at the node where the expansion of an instance writes it from that instance's own sample (UI-WEB-177, UI-WEB-399): the node of the sample of the element of that instance that carries the attribute, written into the expansion as the sample holds it.
+`data-ds-closed-slot` is valid on the slot element of a nested instance at a place that UI-WEB-330 or, inside a closed fill, UI-WEB-430 lets a mark pass through in the sample of the element X whose markup holds it (UI-WEB-397). Outside that sample (in a screen, in a layout, in a fill of another instance, or on a nested instance written by hand in a fill) it is valid only at the node where the expansion of an instance writes it from that instance's own sample (UI-WEB-177, UI-WEB-399): the node of the sample of the element of that instance that carries the attribute, written into the expansion as the sample holds it.
 Anywhere else the attribute is refused as `EMBED-CLOSED-SLOT` with the reason `outside a passed-through place` (UI-WEB-401): on the own markup of X, on the record of a nested instance in a fill whose own sample does not write the attribute there, and on the markup of a screen or a layout outside the expansions of instances.
+
+### UI-WEB-430 — A `data-ds-text` entry, a `data-ds-slot` name or a `data-ds-attr` owned attribute of a nested instance inside a closed fill is a mark of X
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-336, UI-WEB-337, UI-WEB-397, UI-WEB-399, UI-WEB-437
+
+Closing a slot (UI-WEB-397) removes only the slot as a whole from the places of X. A `data-ds-text` entry, a `data-ds-slot` name or a `data-ds-attr` owned attribute written in the sample of X on a node inside the fill of a closed slot is a mark of X when the nearest `data-ds` ancestor-or-self of the node is a nested root (an instance of another element, or an unmarked copy of one) inside that fill and no fill of an open slot lies between the node and that root, as UI-WEB-330 says outside a closed fill. The nesting may be of any depth. A `data-ds-slot` name is such a mark only as UI-WEB-437 says.
+The entry syntax and the text-only rule are those of UI-WEB-174 and UI-WEB-336, a slot is that of UI-WEB-175 and an owned attribute is that of UI-WEB-247 and UI-WEB-251; it passes through here, though UI-WEB-337 lets none pass outside a closed fill. The marks are read in every state sample of X, and the markup of the fill around them stays X's own (UI-WEB-399).
+
+### UI-WEB-431 — A mark inside a closed fill is identified by its node in the fill, never by its name
+- **kind:** req
+- **depends:** UI-WEB-181, UI-WEB-335, UI-WEB-338, UI-WEB-406, UI-WEB-430, UI-WEB-432, UI-WEB-437
+
+The structure of a closed fill is X's own and fixed per state of X, so each mark of UI-WEB-430 is told by its node: the path from the outermost closed slot element, written or implicit (UI-WEB-437), down to the node, each step being the tag name and the position among the element children of its parent, together with the kind of the mark and its name. A name need not be unique: two nested instances in one closed fill that both record `text-1` are two marks of X, and neither collides with a mark of the same name on the own markup of X or at a passed-through place outside the closed fill.
+The count of UI-WEB-335 and the rule of UI-WEB-338 that the own mark wins do not apply to these marks: they are not counted, take no name from a mark outside the fill and lose none. An instance of X is never `EMBED-NO-TARGET` or `EMBED-NO-SLOT` (UI-WEB-181, UI-WEB-406) for a record at such a node; its values are paired as UI-WEB-432 says.
+
+### UI-WEB-432 — `refresh` writes a closed fill from the sample of X and puts the values of the instance back at the marks, paired by node, and `check` reports drift only outside them
+- **kind:** req
+- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-332, UI-WEB-333, UI-WEB-399, UI-WEB-430, UI-WEB-431, UI-WEB-436
+
+The expansion of an instance of X writes a closed fill as the sample of X holds it (UI-WEB-399), and at each mark of UI-WEB-430 the value of the instance: the text or attribute value of an entry, the content of a slot, the value and presence of an owned attribute (UI-WEB-332). A value is paired with a mark when the instance carries, at the same node (UI-WEB-431), the record of the same kind and name; the mark stays on the node in the expansion as the record.
+`refresh` keeps every paired value and a second run changes nothing (UI-WEB-155). `check` reports an instance as drift exactly when `refresh` would rewrite it (UI-WEB-161): a paired value that differs from the default of the sample is no drift (UI-WEB-333), and a difference anywhere else in the closed fill is. A value that cannot be paired is told by UI-WEB-436.
+
+### UI-WEB-433 — The neutral form empties the places of the marks inside a closed fill and keeps the rest of the fill as written
+- **kind:** req
+- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-396, UI-WEB-400, UI-WEB-430, UI-WEB-437
+
+The neutral form of the sample of a state of X (UI-WEB-391) empties each mark of UI-WEB-430 like any other place an instance owns: the text or the attribute value of an entry, the content of a slot, the value of an owned attribute, the mark itself staying as written (UI-WEB-396). A slot that is closed implicitly (UI-WEB-437) is emptied in no case: its content is compared as written, but for the marks inside it. The rest of the closed fill is compared as written (UI-WEB-400).
+Two states whose closed fills differ by an extra nested instance, by a node or by a text outside the marks are distinct. Two states that differ only by the text, the slot content or the owned attribute value at such a mark are indistinct (UI-WEB-390), since no instance can tell them apart by what it owns.
+
+### UI-WEB-434 — `convert` treats the marks inside a closed fill as places of X when it compares a copy with the expansion of a state
+- **kind:** req
+- **depends:** UI-WEB-190, UI-WEB-194, UI-WEB-197, UI-WEB-418, UI-WEB-430, UI-WEB-431, UI-WEB-439
+
+A difference between a copy of X and the sample of a state at a mark of UI-WEB-430 inside a closed fill is a place where the copy may differ (UI-WEB-194, UI-WEB-418), as at a mark on the own markup of X: a text, a slot content or an owned attribute value there is the copy's own, and the copy still matches. The nested copies in the closed fill are converted first (UI-WEB-197), and the records that the nested instances carry at those nodes are the records of the new instance of X, paired by node (UI-WEB-431); `convert` writes no other record there.
+Any other difference inside the closed fill, in a node, a tag, an attribute that no declaration owns or a text outside the marks, keeps the copy from matching as it stands (UI-WEB-194); what follows is told by UI-WEB-439. Unlike an open fill (UI-WEB-190), a closed fill is not opaque to X at these marks.
+
+### UI-WEB-435 — A closed slot inside a closed fill, written or implicit, follows the same rules, to any depth
+- **kind:** req
+- **depends:** UI-WEB-330, UI-WEB-397, UI-WEB-398, UI-WEB-427, UI-WEB-430, UI-WEB-431, UI-WEB-437
+
+A slot element of a nested instance inside a closed fill that carries `data-ds-closed-slot` (valid there, UI-WEB-427) or is closed implicitly (UI-WEB-437) closes that slot: its `data-ds-slot` record is no mark of X (UI-WEB-398), and the marks of the nested instances inside its fill are marks of X (UI-WEB-430), identified by their nodes counted from the outermost closed slot element (UI-WEB-431).
+The rules of UI-WEB-397 and UI-WEB-430 apply again at each such node, so closing a slot at any depth of a closed fill leaves the marks below it in place.
+The test of UI-WEB-437 is made on the content of the slot in each state sample of X and the author writes no attribute for it. Outside a closed fill a slot passes through as UI-WEB-330 says, whatever its content holds.
+
+### UI-WEB-437 — Inside a closed fill a slot of a nested instance passes through only when its content is text only, and otherwise it is closed implicitly
+- **kind:** req
+- **depends:** UI-WEB-175, UI-WEB-181, UI-WEB-397, UI-WEB-398, UI-WEB-399, UI-WEB-430, UI-WEB-433, UI-WEB-435
+
+Inside the fill of a closed slot, the `data-ds-slot` record of a nested instance is a mark of X (UI-WEB-430) only when the content that the sample of X holds in that slot element is text only: it has no child element at all, tagged `data-ds` or not, whitespace and character references being allowed, as the label slot of a button holds text only. A slot whose content holds any element is closed implicitly, exactly as if its element carried `data-ds-closed-slot` (UI-WEB-397): its record is no mark of X and an instance of X that fills its name is `EMBED-NO-SLOT` (UI-WEB-398, UI-WEB-181), its content is the own markup of X (UI-WEB-399), and the marks of the nested instances inside it are marks of X by the same rules, to any depth (UI-WEB-435).
+Why: a slot that holds elements and is emptied in the neutral form would hide the structure of the state (UI-WEB-433).
+
+### UI-WEB-436 — A value of an instance that cannot be paired with a mark falls back to the default of the sample, never to another mark
+- **kind:** req
+- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-430, UI-WEB-431, UI-WEB-432
+
+A value of an instance of X inside a closed fill is paired only with the mark of the sample that stands at the same node and has the same kind and name (UI-WEB-432). A value at a node where the sample has no mark, at a node whose tag name, position or record name differs, or in a fill whose structure differs so that the node is missing, is paired with no mark: the expansion writes the default of the sample at every mark left unpaired, and the unpaired value is dropped by the rewrite.
+No pairing is made by name alone, by order among marks of one name or by the nearest node, so a value is never moved to another mark. Such an instance is drift (UI-WEB-161) as `refresh` rewrites it, and a second `refresh` changes nothing (UI-WEB-155).
+
+### UI-WEB-438 — A conflict at a mark inside a closed fill is not cleared by the value that an instance carries there
+- **kind:** req
+- **depends:** UI-WEB-221, UI-WEB-223, UI-WEB-429, UI-WEB-430, UI-WEB-432
+
+The conflicts of UI-WEB-429 include a conflict at a mark inside a closed fill (UI-WEB-430). The value that the instance carries at such a mark is paired by node (UI-WEB-432), and the composition of UI-WEB-221 reads only the entries and the slots that the instance names, so UI-WEB-223 clears no conflict by it and the instance is left untouched with `EMBED-STATE-CONFLICT`.
+
+### UI-WEB-439 — A copy that differs inside a closed fill outside the marks is converted through an inferred slot mark, and is `CONVERT-UNMATCHED` only where no mark can be inferred
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-198, UI-WEB-199, UI-WEB-200, UI-WEB-205, UI-WEB-434
+
+A difference inside the closed fill, in a node or in a text outside the marks, keeps the copy from matching as it stands (UI-WEB-434), and it is no reason to leave the copy unmatched: the inference of UI-WEB-198 to UI-WEB-200 applies as for a difference anywhere else in X, so such a copy is converted through a slot mark inferred at the root of X in the sample.
+The copy is `CONVERT-UNMATCHED` only where no mark can be inferred, as for a tag or an attribute that no declaration owns (UI-WEB-205).
 

@@ -1125,6 +1125,23 @@ const FIXTURES = {
     [passportOf('DS-BKEXTNUM')]: extending('DS-BKEXTNUM', 1, 'DS-BUTTON@2', { base: ['default'] }),
     'src/bk.ts': '// implements DS-BKOK@1\n// implements DS-BKNUM@1\n// implements DS-BKNAME@1\n// implements DS-BKMISS@1\n',
   }),
+  // UI-PAL-22, UI-PAL-23, UI-PAL-25: the optional `dropStates` is judged by the script and the server alike as far as the own spec tells. A valid
+  // list (or an empty one) leaves the element and its DEBT line; a list on an element with no `extends`, a value that is no array of state names,
+  // a repeated name, `default`, and a name that the own `states` declare make the passport malformed for both (no element, no DEBT line).
+  'drop-states-key': Object.assign(uiRepo(), {
+    [passportOf('DS-DSBASE')]: specWith('DS-DSBASE', 2, { base: 'default', states: [{ name: 'default', sample: SAMPLE_PTR }, { name: 'hover', sample: SAMPLE_PTR }] }),
+    [passportOf('DS-DSOK')]: extending('DS-DSOK', 1, 'DS-DSBASE@1', { dropStates: ['hover'] }),
+    [passportOf('DS-DSEMPTY')]: extending('DS-DSEMPTY', 1, 'DS-DSBASE@1', { dropStates: [] }),
+    [passportOf('DS-DSNOEXT')]: specWith('DS-DSNOEXT', 2, { dropStates: ['hover'] }),
+    [passportOf('DS-DSNOEXTEMPTY')]: specWith('DS-DSNOEXTEMPTY', 2, { dropStates: [] }),
+    [passportOf('DS-DSSTR')]: extending('DS-DSSTR', 1, 'DS-DSBASE@1', { dropStates: 'hover' }),
+    [passportOf('DS-DSNUM')]: extending('DS-DSNUM', 1, 'DS-DSBASE@1', { dropStates: [1] }),
+    [passportOf('DS-DSNAME')]: extending('DS-DSNAME', 1, 'DS-DSBASE@1', { dropStates: ['Hover'] }),
+    [passportOf('DS-DSDUP')]: extending('DS-DSDUP', 1, 'DS-DSBASE@1', { dropStates: ['hover', 'hover'] }),
+    [passportOf('DS-DSDEF')]: extending('DS-DSDEF', 1, 'DS-DSBASE@1', { dropStates: ['default'] }),
+    [passportOf('DS-DSOWN')]: extending('DS-DSOWN', 1, 'DS-DSBASE@1', { dropStates: ['hover'], states: [{ name: 'hover', sample: SAMPLE_PTR }] }),
+    'src/ds.ts': '// implements DS-DSNOEXT@1\n// implements DS-DSNOEXTEMPTY@1\n',
+  }),
   'duplicate-declarations': Object.assign(uiRepo(), {
     'src/dup.ts': '// implements DS-BUTTON@1\n// implements DS-BUTTON@1\n// implements DS-BUTTON@2\n',
   }),
@@ -1201,6 +1218,35 @@ async function sharedFixtureCases() {
       assertTrue('UI-PAL-13 UI-PAL-16 E-base-key-a-base-that-is-no-name-is-malformed-for-both', !named('DS-BKNUM') && !named('DS-BKNAME') && !named('DS-BKEXTNUM'), JSON.stringify(expected));
       assertTrue('UI-PAL-15 UI-PAL-16 E-base-key-a-base-naming-an-undeclared-state-is-malformed-for-both-where-there-is-no-extends', !named('DS-BKMISS'), JSON.stringify(expected));
     }
+    if (name === 'drop-states-key') {
+      const named = (id) => expected.some((l) => new RegExp(': ' + id + '[@ ]').test(l));
+      assertTrue('UI-PAL-22 UI-PAL-25 E-drop-states-key-a-valid-list-and-an-empty-one-leave-the-element-and-its-debt', named('DS-DSOK') && named('DS-DSEMPTY'), JSON.stringify(expected));
+      for (const id of ['DS-DSNOEXT', 'DS-DSNOEXTEMPTY', 'DS-DSSTR', 'DS-DSNUM', 'DS-DSNAME', 'DS-DSDUP', 'DS-DSDEF', 'DS-DSOWN']) {
+        assertTrue('UI-PAL-23 UI-PAL-25 E-drop-states-key-' + id + '-is-malformed-for-both', !named(id), JSON.stringify(expected));
+      }
+    }
+  }
+
+  // ---- UI-PAL-25, MCP-WI-35: the two places where the server cannot reach the script's verdict on `dropStates`. A name that is the resolved base state
+  // or that no resolved state of the extended element has needs the resolution of `extends`, which the server (it reads one passport) never does: the
+  // script calls the passport MALFORMED and the server reads the element for its debt.
+  {
+    const base = specWith('DS-DSBASE', 2, { base: 'hover', states: [{ name: 'default', sample: SAMPLE_PTR }, { name: 'hover', sample: SAMPLE_PTR }] });
+    const files = Object.assign(uiRepo(), {
+      [passportOf('DS-DSBASE')]: base,
+      [passportOf('DS-DSBS')]: extending('DS-DSBS', 1, 'DS-DSBASE@1', { dropStates: ['hover'] }),
+      [passportOf('DS-DSGONE')]: extending('DS-DSGONE', 1, 'DS-DSBASE@1', { dropStates: ['ghost'] }),
+      // a base with no `default` whose states are all dropped, with no own states: the resolved states would be empty (UI-PAL-23)
+      [passportOf('DS-DSNODEF')]: specWith('DS-DSNODEF', 2, { states: [{ name: 'hover', sample: SAMPLE_PTR }, { name: 'focus', sample: SAMPLE_PTR }] }),
+      [passportOf('DS-DSEMPTYRES')]: extending('DS-DSEMPTYRES', 1, 'DS-DSNODEF@1', { dropStates: ['hover', 'focus'] }),
+    });
+    const dir = path.join(workDir, 'fixture-drop-states-unresolved');
+    writeTree(dir, files);
+    const out = childProcess.spawnSync(process.execPath, [linkageScript, '--root', dir, 'check'], { encoding: 'utf8' }).stdout;
+    assertTrue('UI-PAL-23 UI-PAL-25 MCP-WI-35 E-drop-states-unresolved-the-script-calls-the-base-state-and-the-unknown-name-and-the-empty-result-malformed', out.indexOf('MALFORMED ' + passportOf('DS-DSBS')) !== -1 && out.indexOf('MALFORMED ' + passportOf('DS-DSGONE')) !== -1 && out.indexOf('MALFORMED ' + passportOf('DS-DSEMPTYRES')) !== -1 && out.indexOf('DS-DSEMPTYRES extends') === -1 && out.indexOf('DS-DSBS extends') === -1 && out.indexOf('DS-DSGONE extends') === -1, out);
+    useRepo(files);
+    const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
+    assertTrue('UI-PAL-25 MCP-WI-35 E-drop-states-unresolved-the-server-reads-all-three-elements-for-their-debt', got.some((l) => l.indexOf('DS-DSBS extends DS-DSBASE@1') !== -1) && got.some((l) => l.indexOf('DS-DSGONE extends DS-DSBASE@1') !== -1) && got.some((l) => l.indexOf('DS-DSEMPTYRES extends DS-DSNODEF@1') !== -1), JSON.stringify(got));
   }
 
   // ---- UI-PAL-16, MCP-WI-35: the one place where the server cannot reach the script's verdict on `base`. An element with `extends` may name an

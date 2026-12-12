@@ -256,6 +256,32 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'));
   eq('UI-WEB-99 the sample of the base is never rendered for the derived element', 'DS-DERIVED/default.png', listing(path.join(root, 'result')));
 }
 {
+  // UI-RN-76, UI-PAL-22: a state that a derived element drops is no resolved state, so `compare` enumerates nothing for it, as the web check does
+  // (UI-WEB-440); the state that a further element declares again is an ordinary own state of that element.
+  const root = compareProject();
+  const btn = JSON.parse(fs.readFileSync(path.join(root, 'src/ui/base/controls/btn/design/btn.json'), 'utf8'));
+  const sample = (dir, id, name, color) => { put(root, `${dir}/design/samples/${name}.sample.tsx`, `export default () => <View testID="${id}" data-fake="${color}" />;\n`); return `${dir}/design/samples/${name}.sample.tsx`; };
+  const dd = 'src/ui/base/controls/ds-dropper';
+  const kid = 'src/ui/base/controls/ds-kid';
+  const spec = (id, extendsId, dir, states, over) => put(root, `${dir}/design/${id.toLowerCase()}.json`, JSON.stringify({
+    level: 'base', id, version: 1, extends: extendsId, sizes: [], variants: [], states, events: [], textSlots: [], styles: btn.styles, ...over,
+  }));
+  const only = (id) => { const f = path.join(root, 'drop-elements.txt'); fs.writeFileSync(f, `${id}\n`); return f; };
+  const run1 = (id) => { fs.rmSync(path.join(root, 'result'), { recursive: true, force: true }); return shots(root, ['compare', '--elements', only(id), '--out', path.join(root, 'result'), '--renderer', FAKE]); };
+  const defaults = (dir, id) => [{ name: 'default', sample: sample(dir, id, 'default', '7,7,7') }];
+  spec('DS-DROPPER', `DS-BTN@${btn.version}`, dd, defaults(dd, 'DS-DROPPER'), {});
+  eq('UI-RN-76 UI-WEB-99 without the key the inherited state with no sample of its own is MISSING-SAMPLE', 'MISSING-BASELINE DS-DROPPER default\nMISSING-SAMPLE DS-DROPPER hover', out(run1('DS-DROPPER')));
+  spec('DS-DROPPER', `DS-BTN@${btn.version}`, dd, defaults(dd, 'DS-DROPPER'), { dropStates: ['hover'] });
+  const dropped = run1('DS-DROPPER');
+  eq('UI-RN-76 the dropped state gives no MISSING-SAMPLE, MISSING-BASELINE or MISSING-STORY', 'MISSING-BASELINE DS-DROPPER default', out(dropped));
+  eq('UI-RN-76 the run renders the sample of the state that is left and nothing of the dropped one', 'DS-DROPPER/default.png', listing(path.join(root, 'result')));
+  spec('DS-KID', 'DS-DROPPER@1', kid, defaults(kid, 'DS-KID'), {});
+  eq('UI-RN-76 UI-PAL-27 an element that extends the dropping one has the dropped state no more', 'MISSING-BASELINE DS-KID default', out(run1('DS-KID')));
+  spec('DS-KID', 'DS-DROPPER@1', kid, [...defaults(kid, 'DS-KID'), { name: 'hover', sample: sample(kid, 'DS-KID', 'hover', '9,9,9') }], {});
+  eq('UI-RN-76 UI-PAL-27 a state declared again is enumerated with the sample of its own', 'MISSING-BASELINE DS-KID default\nMISSING-BASELINE DS-KID hover', out(run1('DS-KID')));
+  eq('UI-RN-76 and rendered from that sample', 'DS-KID/default.png DS-KID/hover.png', listing(path.join(root, 'result')));
+}
+{
   // STALE-BASELINE and MISMATCH
   const root = compareProject();
   compare(root);
