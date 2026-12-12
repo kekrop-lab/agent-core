@@ -56,10 +56,11 @@ const ATTRS = new Set(['value', 'placeholder', 'aria-label', 'title', 'alt']);
 const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot', 'data-ds-attr'];
 // UI-WEB-248: a name that no sample may declare as an attribute an instance owns, whatever the stylesheets read.
 // UI-WEB-264: the kind that a refused name is, in the reason of the finding.
-const deniedKind = (n) => (n === 'class' || n === 'style' || n === 'hidden' ? `${n} is never owned by an instance` : (n === 'data-ds' || n.startsWith('data-ds-') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text'));
+const deniedKind = (n) => (n === 'class' || n === 'hidden' ? `${n} is never owned by an instance` : (n === 'style' ? 'style is owned only on the root of a sample whose element lists customProperties' : (n === 'data-ds' || n.startsWith('data-ds-') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text')));
 // One line, never empty: the reason ends a finding line (UI-WEB-263).
 const oneLine = (t) => String(t).replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim() || 'unusable sample';
-const deniedByName = (n) => n === 'class' || n === 'style' || n === 'hidden' || n === 'data-ds' || n.startsWith('data-ds-') || ATTRS.has(n);
+// UI-WEB-380: `style` is admitted (`styleOk`) only on the root of a sample whose element lists custom properties; the caller decides.
+const deniedByName = (n, styleOk = false) => n === 'class' || (n === 'style' && !styleOk) || n === 'hidden' || n === 'data-ds' || n.startsWith('data-ds-') || ATTRS.has(n);
 
 // UI-WEB-261, UI-WEB-262: the names that the stylesheets block for one element -> the reads that block each, [{rel, via}] in the order of the
 // stylesheets. `sheets` is [{rel, reads}] (`attributeReads` of each file), `styles` the resolved `styles` pointers of the element. A global
@@ -125,6 +126,41 @@ function sheetRefusal(list, readSheets, id) {
   return null;
 }
 const NO_ELEMENTS = new Set();
+const NO_PROPERTIES = [];
+
+// UI-WEB-381: the first refusal of an owned `style` value against the custom properties `props` that the element lists, or null.
+// {property} is a name that is not listed or a value with a brace, {shape} a value of the wrong shape (the reason says which). The value is
+// read as declarations `<name>: <value>` separated by `;`, white space of HTML around each part and one `;` after the last allowed; what a
+// value means is never judged, so a value is anything without a brace (a `;` cannot be in it, it splits the declarations).
+function styleRefusal(value, props) {
+  // UI-WEB-389: a browser decodes character references (`&#59`, `&#x3b`, `&#58`, `&semi;`) before it reads the declarations and the tool
+  // decodes none, so any `&` could hide a declaration from this judgement: it is refused first, as a shape that names no property.
+  if (value.includes('&')) return { shape: 'the value holds "&", and a character reference is never decoded' };
+  const parts = value.split(';');
+  for (let k = 0; k < parts.length; k++) {
+    const part = markup.htmlTrim(parts[k]);
+    if (part === '') {
+      // Empty: valid as the whole value or after the last `;`; a `;` with nothing before it, or two in a row, is the wrong shape.
+      if (parts.length === 1 || k === parts.length - 1) continue;
+      return { shape: 'a ";" has no declaration before it' };
+    }
+    const colon = part.indexOf(':');
+    if (colon < 0) return { shape: `the declaration ${JSON.stringify(part)} has no ":"` };
+    const name = markup.htmlTrim(part.slice(0, colon));
+    if (name === '') return { shape: `the declaration ${JSON.stringify(part)} has no property name` };
+    // A name with white space inside is no property name (UI-WEB-389): a wrong shape, so that the entry of a finding stays one word.
+    // The line breaks of Unicode count as well, so that no entry of a finding can break its line (UI-WEB-263).
+    if (/[ \t\n\r\f\v\u0085\u2028\u2029]/.test(name)) return { shape: `the declaration ${JSON.stringify(part)} has an invalid property name` };
+    if (!props.includes(name)) return { property: name, why: 'is not listed in customProperties' };
+    if (/[{}]/.test(part.slice(colon + 1))) return { property: name, why: 'has a value that holds "{" or "}"' };
+  }
+  return null;
+}
+// The reason of a refused `style` value of a sample (UI-WEB-382), and the entry of the finding of an instance (UI-WEB-383).
+const styleReason = (r, id) => (r.property !== undefined
+  ? `owned attribute "style" is refused for ${id}: the property ${JSON.stringify(r.property)} ${r.why}`
+  : `owned attribute "style" is refused for ${id}: the value of style is unparsable, ${r.shape}`);
+const styleEntry = (r) => (r.property !== undefined ? r.property : 'style');
 // The deepest nesting of instances that is expanded (UI-WEB-180): the instances inside slot fills of one file, and the samples that embed
 // samples, each counted from 1. Deeper is EMBED-TOO-DEEP at the instance, never a crash: the recursion is bounded by it.
 const MAX_DEPTH = 32;
@@ -174,6 +210,9 @@ function sheetReader(root, palette) {
     return blockedOf.get(id);
   };
 }
+
+// The custom properties that the OWN spec of the element `id` lists (UI-PAL-17, UI-PAL-18); none for an element the palette lacks.
+const customPropertiesOf = (palette, id) => (palette.has(id) && Array.isArray(palette.get(id).customProperties) ? palette.get(id).customProperties : NO_PROPERTIES);
 
 function parseArgs(argv) {
   const o = { command: null, root: process.cwd(), only: [], elements: null, release: false, dryRun: false, paths: [] };
@@ -309,7 +348,7 @@ function readInstance(file, el) {
     extension: el.attrs.has('data-ds-change') && hasChange(el.attrs.get('data-ds-change')),
     overrides: [],
     fills: [],
-    // [{path, names, texts}]: the owned attributes listed on an element (UI-WEB-251); `texts` maps a name to the attribute as written
+    // [{path, names, texts, style}]: the owned attributes listed on an element (UI-WEB-251); `texts` maps a name to the attribute as written
     // (name to end of value, UI-WEB-252) or to null when the element has no such attribute.
     owned: [],
     classes: tokens(el.attrs.get('data-ds-class')),
@@ -361,7 +400,7 @@ function readInstance(file, el) {
         const s = spanOf(els[i], n);
         texts.set(n, s === undefined ? null : text.slice(s.start, s.end));
       }
-      inst.owned.push({ path: paths.get(i), names, texts });
+      inst.owned.push({ path: paths.get(i), names, texts, style: els[i].attrs.has('style') ? els[i].attrs.get('style') : null });
     }
   }
   return inst;
@@ -399,7 +438,7 @@ function rootEdits(T, R, parentClasses) {
 // idx -> path or null, recordPaths: Set of the paths of every passed-through node that records a text or a slot, fillPaths: [path of each
 // slot element of an instance]}. A passed-through name is a mark only when exactly one passed-through node records it and the element
 // does not mark it on its own markup (UI-WEB-335, UI-WEB-338); any other record stays the nested instance's own and is no finding.
-function readMarks(T, els, readSheets, id) {
+function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
   const owner = new Array(els.length);
   const children = new Array(els.length).fill(0);
   // `inFill[i]`: a strict ancestor of element i carries a slot mark and is an element of an instance (its content is a fill); parents
@@ -413,7 +452,7 @@ function readMarks(T, els, readSheets, id) {
       inFill[i] = inFill[e.parent] || (els[e.parent].attrs.has('data-ds-slot') && isInstance(owner[e.parent]));
     }
   });
-  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), paths: null, recordPaths: new Set(), fillPaths: [] };
+  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null };
   // The passed-through nodes outside every fill, and how many of them record each name; the names of the element's own markup.
   const passed = [];
   const count = new Map();
@@ -469,13 +508,22 @@ function readMarks(T, els, readSheets, id) {
     }
     if (!through && e.attrs.has('data-ds-attr')) {
       const list = tokens(e.attrs.get('data-ds-attr'));
+      // UI-WEB-380: `style` is admitted on the root of the sample (the first element) when the element lists custom properties.
+      const styleOk = i === 0 && customProps.length > 0;
       for (const n of list) {
         if (!NAME_RE.test(n)) return { error: `mark rule broken: owned attribute ${JSON.stringify(n)} is not a lower-case attribute name` };
         if (list.indexOf(n) !== list.lastIndexOf(n)) return { error: `mark rule broken: owned attribute ${JSON.stringify(n)} occurs twice in one declaration` };
-        if (deniedByName(n)) return { error: deniedReason(n, id) };
+        if (deniedByName(n, styleOk)) return { error: deniedReason(n, id) };
       }
       const refused = sheetRefusal(list, readSheets, id);
       if (refused !== null) return { error: refused };
+      // UI-WEB-382: a sample that declares `style` never shows a property the element does not list, though its value is no default.
+      if (list.includes('style')) {
+        const sv = e.attrs.get('style');
+        const bad = sv === undefined ? null : styleRefusal(sv, customProps);
+        if (bad !== null) return { error: styleReason(bad, id) };
+        marks.styleProps = customProps;
+      }
       marks.owned.set(i, list);
       marked = true;
     }
@@ -558,6 +606,11 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
       const written = o.texts.get(n);
       if (decl === undefined || !decl.includes(n) || written === null || mine.has(n) || covered(els[idx].start, -1)) { add('EMBED-NO-TARGET', n); continue; }
       mine.set(n, written);
+      // UI-WEB-383: a listed `style` that the sample declares carries a value the list of the element admits, else the instance is left untouched.
+      if (n === 'style' && src.marks.styleProps !== null && o.style !== null) {
+        const bad = styleRefusal(o.style, src.marks.styleProps);
+        if (bad !== null) add('EMBED-STYLE-REFUSED', styleEntry(bad));
+      }
     }
     if (mine.size > 0) carried.set(idx, mine);
   }
@@ -634,6 +687,47 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   tail += rootOwned;
   edits.push({ start: re.point, end: re.point, insert: tail });
   return { text: markup.applyEdits(T, edits) };
+}
+
+// The neutral form of a resolved state sample `src` (UI-WEB-391): its markup with every place an instance of the element owns emptied
+// and every mark and everything else as written. The places are read from the very marks the expansion uses (readMarks): the text and
+// slot marks, passed-through ones included, and the attributes declared owned, so an owned attribute of any kind (`style` among them)
+// is emptied here at its own place, with no second notion of what an instance owns.
+function neutralForm(src) {
+  const { T, els, marks } = src;
+  // The content of a slot is emptied whole, so a place inside it is no place of its own (the `covered` of expand).
+  const ranges = [...marks.slots.values()].map((idx) => ({ idx, lo: els[idx].tagEnd, hi: els[idx].closeStart }));
+  const covered = (idx) => ranges.some((r) => r.idx !== idx && els[idx].start >= r.lo && els[idx].start < r.hi);
+  const edits = [];
+  for (const [entry, { idx }] of marks.texts) {
+    if (covered(idx)) continue;
+    const e = els[idx];
+    const at = entry.indexOf('@');
+    if (at < 0) edits.push({ start: e.tagEnd, end: e.closeStart, insert: '' });
+    else {
+      const s = spanOf(e, entry.slice(at + 1));
+      edits.push({ start: s.start, end: s.end, insert: `${entry.slice(at + 1)}=""` });
+    }
+  }
+  for (const idx of marks.slots.values()) {
+    if (!covered(idx)) edits.push({ start: els[idx].tagEnd, end: els[idx].closeStart, insert: '' });
+  }
+  for (const [idx, names] of marks.owned) {
+    if (covered(idx)) continue;
+    // The attribute stays at its own place with an empty value, so where it stands in the start tag is part of the form; one the sample
+    // lacks stands where an expansion writes it, straight after the record (the `follow` of expand), so its absence is no difference.
+    const missing = [];
+    for (const n of names) {
+      const s = spanOf(els[idx], n);
+      if (s !== undefined) edits.push({ start: s.start, end: s.end, insert: `${n}=""` });
+      else missing.push(n);
+    }
+    if (missing.length > 0) {
+      const record = spanOf(els[idx], 'data-ds-attr');
+      edits.push({ start: record.end, end: record.end, insert: missing.map((n) => ` ${n}=""`).join('') });
+    }
+  }
+  return markup.applyEdits(T, edits);
 }
 
 // ---------------------------------------------------------------------------
@@ -721,7 +815,7 @@ async function run(o) {
   };
 
   const readSheets = sheetReader(o.root, palette);
-  const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id);
+  const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id, customPropertiesOf(palette, id));
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
   const scans = new Map();
@@ -1142,8 +1236,14 @@ async function run(o) {
         for (const e of f.els) {
           if (e.start < R.start || e.start >= R.end || f.owner[e.index] !== R.index || !e.attrs.has('data-ds-attr')) continue;
           const names = tokens(e.attrs.get('data-ds-attr')).filter((n) => NAME_RE.test(n));
-          const denied = names.find((n) => deniedByName(n));
-          const why = denied !== undefined ? deniedReason(denied, id) : sheetRefusal(names, readSheets, id);
+          const props = customPropertiesOf(palette, id);
+          const denied = names.find((n) => deniedByName(n, e === R && props.length > 0));
+          let why = denied !== undefined ? deniedReason(denied, id) : sheetRefusal(names, readSheets, id);
+          // UI-WEB-382: the value of a `style` that the root declares is judged as an instance judges it, whether or not one reads the sample.
+          if (why === null && names.includes('style') && e.attrs.has('style')) {
+            const bad = styleRefusal(e.attrs.get('style'), props);
+            if (bad !== null) why = styleReason(bad, id);
+          }
           if (why !== null) { refusal = { at: e, why }; break; }
         }
         if (refusal !== null) out.push(`EMBED-SOURCE-UNPARSABLE ${rel}:${markup.lineOf(f.text, refusal.at.start)} ${id} ${state.name} ${rel} ${oneLine(refusal.why)}`);
@@ -1176,6 +1276,32 @@ async function run(o) {
     });
     for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };
+  }
+
+  // UI-WEB-390 to UI-WEB-392: `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>`, one per pair of states of one element whose neutral
+  // forms are equal, at the sample of the state that comes second, with or without an instance. A sample that cannot be a source is not
+  // judged. The pairs are found by grouping the states on their neutral form, so a run costs one expansion per state, not one per pair.
+  function stateIndistinctFindings() {
+    const out = [];
+    for (const [id, element] of palette) {
+      const groups = new Map();
+      for (const state of element.states) {
+        if (typeof state.sample !== 'string') continue;
+        const src = resolveSample(id, state.name, []);
+        if (src.fail !== undefined) continue;
+        const key = neutralForm(src);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(state);
+      }
+      for (const group of groups.values()) {
+        for (let j = 1; j < group.length; j++) {
+          const f = loadFile(group[j].sample);
+          const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+          for (let i = 0; i < j; i++) out.push(`EMBED-STATE-INDISTINCT ${group[j].sample}:${markup.lineOf(f.text, R.start)} ${id} ${group[i].name} ${group[j].name}`);
+        }
+      }
+    }
+    return out;
   }
 
   // Every sample read and judged. An unparsable one is a finding and stays as it is.
@@ -1238,6 +1364,8 @@ async function run(o) {
   // instance that reads the sample, whatever `--only` and `--elements` select (UI-WEB-372). A sample cannot be rewritten for a refused
   // declaration, so this only adds findings.
   for (const line of sampleDeclarationFindings()) { failing = true; lines.push(line); }
+  // UI-WEB-390, UI-WEB-393, UI-WEB-394: every pair of states of every element, for `check` and `refresh`, whatever the options select.
+  for (const line of stateIndistinctFindings()) { failing = true; lines.push(line); }
 
   // Nothing is written before every instance is judged.
   for (const r of results) writeWhole(r.abs, r.text);

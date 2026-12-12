@@ -14,6 +14,10 @@
 # class of an instance is in tests/lib/ui-web-embed-html-whitespace-cases.cjs. The path scope of `convert` (Task #1294, UI-WEB-320 to
 # UI-WEB-328) is in tests/lib/ui-web-embed-convert-scope-cases.cjs. The judgement of the declarations of every sample with no instance
 # that reads it (Task #1302) is in tests/lib/ui-web-embed-sample-attr-cases.cjs.
+# Two states of one element that differ only at places an instance owns (Task #1315, UI-WEB-390 to UI-WEB-394) are in
+# tests/lib/ui-web-embed-indistinct-cases.cjs.
+# The custom properties an instance owns in `style` (Task #1314, UI-WEB-380 to UI-WEB-388, UI-PAL-17, UI-PAL-18) are in
+# tests/lib/ui-web-embed-style-cases.cjs.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs (scripts/ci-test-groups/core.list).
 # Needs sh and node on PATH; no network, no browser.
@@ -37,6 +41,8 @@ node "$SCRIPT_DIR/lib/ui-web-embed-convert-scope-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-check-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-sample-attr-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-indistinct-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-style-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-cost-ratio-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"

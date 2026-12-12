@@ -17,12 +17,12 @@ An ID matches `DS-[A-Z0-9]+(-[A-Z0-9]+)*`, for example `DS-FIELD-TEXT`. It is ne
 `version` is a JSON integer of 1 or more, written without a fraction or exponent. It is increased whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning.
 A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change.
 
-### UI-PAL-4 — A spec has eight required keys, `extends` and `base` are its optional keys, and every reader ignores any other key
+### UI-PAL-4 — A spec has eight required keys, `extends`, `base` and `customProperties` are its optional keys, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-STP-2, UI-STP-5
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-PAL-17, UI-STP-2, UI-STP-5
 
 The eight required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed. Besides them the passport of a base element or a block carries `level` (UI-STP-2), and that of a block `builtFrom` (UI-STP-5).
-The optional keys are `extends` (UI-PAL-10) and `base` (UI-PAL-13). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
+The optional keys are `extends` (UI-PAL-10), `base` (UI-PAL-13) and `customProperties` (UI-PAL-17). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
 A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
@@ -108,3 +108,17 @@ A spec without `extends` is judged on its own states; a spec with `extends` is j
 
 The palette reader (UI-ENT-4), the validation of the draft spec of a new element (UI-EST-35) and the validation of the passports of the default branch that the server makes for the UI-elements field (MCP-WI-30) reach the same verdict on `base`: its type and spelling, its name against the declared states, and its resolution under `extends`.
 The one exception is the server, which does not resolve `extends`: it judges the name against the declared states only for a spec without `extends`, so for a spec with `extends` a `base` that names no state of the resolved element is malformed for the reader and the draft validation but not for the server (MCP-WI-35).
+
+### UI-PAL-17 — The optional `customProperties` key of a base element or a block lists the CSS custom properties that an instance of the element may own in its `style`
+- **kind:** req
+- **depends:** UI-PAL-4, UI-STP-8, UI-ENT-4, UI-WEB-380
+
+`customProperties` is a JSON array of strings, each a custom property name: `--` followed by one or more of the letters `A-Z` and `a-z`, the digits, `-` and `_`, compared with letter case, and unique within the array. The array may be empty, which means the same as an absent key: the element lists no property. The name `--` alone is no name.
+A value that is not an array, an entry that is not a string or not such a name, or a name listed twice makes the spec malformed (UI-ENT-4). A screen passport and a layout passport define no such key and ignore it (UI-STP-8). What a non-empty list allows in a sample is told by UI-WEB-380.
+
+### UI-PAL-18 — The list `customProperties` belongs to the own spec of an element: `extends` does not inherit it, and a reader that needs it takes it from the own spec
+- **kind:** req
+- **depends:** UI-PAL-4, UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-17, UI-WEB-380
+
+An element that extends another (UI-PAL-10) has the names that its own spec lists and no name of the element it extends, to any depth, so an element that lists none has an empty list whatever the chain lists. The list is no entry of the resolved contract that UI-PAL-11 builds: it is not merged, replaced by name or removed along the chain.
+A reader that judges a sample against the list (UI-WEB-380) reads it from the own spec of the element for which the sample is read, and the palette reader reports a wrong value of the key on the own spec of the element that carries it (UI-PAL-17). A reader other than these ignores the key (UI-PAL-4).

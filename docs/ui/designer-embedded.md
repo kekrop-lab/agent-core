@@ -32,10 +32,10 @@ It says that text overrides, slot fills and parent classes are written as for an
 
 ### UI-DSG-71 — The Designer's instructions of the web layer say what the `base` key is and that a state meant for combinations holds only its own difference from the base state
 - **kind:** req
-- **depends:** UI-PAL-13, UI-PAL-14, UI-PAL-15, UI-WEB-220, UI-WEB-224
+- **depends:** UI-PAL-13, UI-PAL-14, UI-PAL-15, UI-WEB-220, UI-WEB-224, UI-WEB-392, UI-DSG-80
 
 The text the web layer gives the Designer tells that an instance of several states is composed against the base state of its element: the state named by `base` in the passport (UI-PAL-13), else `default`, and that an element with neither cannot be combined (UI-WEB-224). It says that `base` resolves under `extends` (UI-PAL-14) and that naming a state the element does not declare makes the passport malformed (UI-PAL-15).
-It tells that a state meant for combinations is a sample of the base state that differs from it only by the change of that state: the tool takes the difference from the base sample (UI-WEB-220), so a sample that changes more makes every combination carry that change.
+It tells that a state meant for combinations is a sample of the base state that differs from it only by the change of that state: the tool takes the difference from the base sample (UI-WEB-220), so a sample that changes more makes every combination carry that change. That change is at a place no instance owns (UI-DSG-80), or the state is an `EMBED-STATE-INDISTINCT` with the base state (UI-WEB-392).
 
 ### UI-DSG-72 — The Designer's instructions of the web layer say how each finding of a combination is cleared and that nonsense combinations are caught on review, not by the tool
 - **kind:** req
@@ -46,7 +46,40 @@ It says that a conflict at a place that the instance overrides with a `data-ds-t
 
 ### UI-DSG-77 — The Designer's instructions of the web layer say how to declare an attribute that an instance owns, what is refused and why, and that the tool never infers a declaration
 - **kind:** req
-- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-WEB-261, UI-DSG-63
+- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-WEB-261, UI-DSG-63, UI-DSG-78, UI-DSG-79
 
 The text the web layer gives the Designer tells to declare, in the sample of a state, the attributes that an instance owns on an element: write `data-ds-attr` with their names on that element (UI-WEB-247). The instance carries each one with its own value or without it, lists the ones it carries in its own `data-ds-attr` on that element, and the sample's value is no default (UI-WEB-251). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it (UI-WEB-255).
-It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style`, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet reads for the element with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250, UI-WEB-261), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. It is cleared by removing the name or by making the attribute a state.
+It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style` except as UI-DSG-78 tells, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet reads for the element with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250, UI-WEB-261), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. UI-DSG-79 tells how it is cleared.
+
+### UI-DSG-78 — The Designer's instructions of the web layer say how to let an instance own custom properties in `style`, and what is refused
+- **kind:** req
+- **depends:** UI-PAL-17, UI-PAL-18, UI-WEB-380, UI-WEB-381, UI-WEB-382, UI-WEB-383, UI-WEB-385, UI-WEB-389, UI-DSG-77
+
+The text the web layer gives the Designer tells that an element lets its instances own CSS custom properties through `style` in two steps: list their names in `customProperties` of the element's own passport (UI-PAL-17), and write `data-ds-attr="style"` on the root of the sample of each state that needs it (UI-WEB-380). It says that the list is not inherited, so an element that extends another lists its own names (UI-PAL-18).
+It tells what is refused: a `style` entry without the list or off the root (UI-WEB-380), and a `style` value of a sample or an instance that holds a real CSS property, a custom property outside the list, a `{`, a `}`, a `&` (a character reference is never decoded) or a declaration of the wrong shape, a name with whitespace inside it included (UI-WEB-381, UI-WEB-382, UI-WEB-383, UI-WEB-389). It says that `convert` leaves a copy with such a value unmatched (UI-WEB-385), and that the values themselves are not judged beyond that.
+
+### UI-DSG-79 — The Designer's instructions of the web layer say that a refused declaration of an owned attribute is cleared by removing the name or by making the attribute a state
+- **kind:** req
+- **depends:** UI-WEB-248, UI-DSG-77
+
+The text the web layer gives the Designer tells that a declaration refused by UI-WEB-248 is cleared by removing the name from `data-ds-attr` or by making the attribute a state of the element.
+
+### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns, and what `EMBED-STATE-INDISTINCT` means
+- **kind:** req
+- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-392, UI-DSG-61, UI-DSG-77
+
+The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, a slot content or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one.
+It says that `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>` (UI-WEB-392) means that the two named states differ only at places an instance owns, so an instance cannot be told to be in one of them rather than the other and `check` can never catch a state named wrongly (UI-WEB-390). It tells that the line is printed for the samples whether or not an instance names either state, that it fails `check` (UI-DSG-61) and `refresh`, and that only a change of a sample clears it.
+
+### UI-DSG-81 — The Designer's instructions of the web layer say how `EMBED-STATE-INDISTINCT` is cleared, and that the tool never invents the difference
+- **kind:** req
+- **depends:** UI-WEB-393, UI-WEB-394, UI-DSG-63, UI-DSG-80
+
+The text the web layer gives the Designer tells to clear the finding by editing the sample of the state named second so that it differs from the sample of the state named first at a place no instance owns (UI-DSG-80), or by removing a state that stands for no visible difference. It says that changing the default text, the default slot content or the value of an owned attribute clears nothing, and that `refresh` never writes a sample for the finding (UI-WEB-394), since the tool never guesses (UI-DSG-63).
+It tells that the finding is judged for every state sample of every element on every run, whatever `--elements`, `--only` and `--release` select (UI-WEB-393), so a sample that no Task changed is reported too, and that two states of one element that name one sample file are always a pair.
+
+### UI-DSG-82 — The Designer's instructions of the web layer say that an owned `style` is no change between two states and a `style` the sample does not declare owned is
+- **kind:** req
+- **depends:** UI-WEB-384, UI-DSG-78, UI-DSG-80
+
+The text the web layer gives the Designer tells that an owned `style` (UI-DSG-78) is an owned attribute like any other (UI-WEB-384): a difference in its value or presence between two states is no change of their own (UI-DSG-80), since an instance writes its own `style` whatever state it names. It says that a `style` that the sample does not declare owned stays part of the sample, so a difference there is such a change.

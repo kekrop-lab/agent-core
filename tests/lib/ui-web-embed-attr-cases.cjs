@@ -85,7 +85,7 @@ const shape = (s) => s.replace(/^(1 EMBED-SOURCE-UNPARSABLE \S+ \S+ \S+ \S+) .+$
 // the line of an instance leave it out, and tests/lib/ui-web-embed-sample-attr-cases.cjs judges it.
 const SELF = /^EMBED-SOURCE-UNPARSABLE (\S+):\d+ \S+ \S+ \1 /;
 const instanceOnly = (r) => ({ ...r, lines: r.lines.filter((l) => !SELF.test(l)) });
-const KIND = (n) => (['class', 'style', 'hidden'].includes(n) ? `${n} is never owned by an instance` : (n.startsWith('data-ds') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text'));
+const KIND = (n) => (n === 'style' ? 'style is owned only on the root of a sample whose element lists customProperties' : (['class', 'hidden'].includes(n) ? `${n} is never owned by an instance` : (n.startsWith('data-ds') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text')));
 
 
 (async () => {

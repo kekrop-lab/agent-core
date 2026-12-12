@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.54.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.55.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-look-accept.cjs — the "mr_look_accept" tool (Task #1265, part of Issue #1263; facts MCP-LOOK-1, MCP-LOOK-2).
  * Records, as one structured note on an open merge request, that the owner looked at its board and agreed: the note

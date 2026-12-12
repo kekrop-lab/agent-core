@@ -5,12 +5,11 @@
 `data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples declare, and the tool holds no list of names.
 The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and no declaration passes through a nested root (UI-WEB-337), so a declaration inside an instance in the sample of X belongs to that instance and not to X. It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
 
-### UI-WEB-248 — A declaration of `class`, `style`, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads for the element is refused as `EMBED-SOURCE-UNPARSABLE`
+### UI-WEB-248 — A declaration of `class`, `style` that UI-WEB-380 does not admit, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads for the element is refused as `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371
+- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371, UI-WEB-380, UI-WEB-387
 
-A declared name is refused when it is `class`, `style` or `hidden`; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371).
-The sample is then one that breaks the rules of the marks: each instance of X is `EMBED-SOURCE-UNPARSABLE` (UI-WEB-182), and each copy of X is `CONVERT-UNMATCHED` with the reason `sample unusable: <reason>` (UI-WEB-263) (UI-WEB-205). What a stylesheet reads for the element is a visual state of the palette, shown by the samples and held by the baselines, so it is never an attribute that an instance owns; the tool names no other forbidden name and no allowed one.
+A declared name is refused when it is `class` or `hidden`; when it is `style` and UI-WEB-380 does not admit it; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371). What follows from a refusal is told by UI-WEB-387.
 
 ### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration
 - **kind:** req
@@ -120,10 +119,9 @@ The text says which cause it is, as UI-WEB-264 fixes it for each. `convert` prin
 
 ### UI-WEB-264 — The `<reason>` begins `sample missing` or `sample unparsable`, or names the broken mark rule or the refused declaration with the stylesheets that block it
 - **kind:** req
-- **depends:** UI-WEB-214, UI-WEB-248, UI-WEB-249, UI-WEB-262, UI-WEB-263
+- **depends:** UI-WEB-214, UI-WEB-248, UI-WEB-249, UI-WEB-262, UI-WEB-263, UI-WEB-380, UI-WEB-382, UI-WEB-388
 
-A missing sample: the text begins `sample missing`, and for an element whose `base` names a state that its `states` lack (the case of an `extends` that names no element) it names the element and says it declares no sample for the state; a sample that cannot be parsed: `sample unparsable`. A broken mark rule: the text names the rule and the entry, slot or attribute that breaks it. A declaration refused by UI-WEB-248: the text names the attribute and the element and, for a read of a stylesheet, each blocking stylesheet with its selector, at-rule or `attr()` declaration (UI-WEB-262); for stylesheets that cannot be read (UI-WEB-249) it says so; for `class`, `style`, `hidden`, a `data-ds` or a text-valued attribute it names the kind.
-The `<reason>` of the causes that the composition of several states adds says which cause it is: a differing root tag, an element no end tag closes, or the mark rule that the composed text breaks.
+A missing sample: the text begins `sample missing`, and for an element whose `base` names a state that its `states` lack (the case of an `extends` that names no element) it names the element and says it declares no sample for the state; a sample that cannot be parsed: `sample unparsable`. A broken mark rule: the text names the rule and the entry, slot or attribute that breaks it. A declaration refused by UI-WEB-248: the text names the attribute and the element and, for a read of a stylesheet, each blocking stylesheet with its selector, at-rule or `attr()` declaration (UI-WEB-262); for stylesheets that cannot be read (UI-WEB-249) it says so; for `class`, `hidden`, a `data-ds` or a text-valued attribute, or a `style` that UI-WEB-380 does not admit, it names the kind; the text for a `style` value is that of UI-WEB-382. The causes that the composition of several states adds are told by UI-WEB-388.
 
 ### UI-WEB-265 — A read in the `of` list of `:nth-child()` is local only for single compounds, and a `:scope` or `&` inside a pseudo-class argument bounds the reads to its left
 - **kind:** req
@@ -173,3 +171,72 @@ What `refresh` rewrites is unchanged by this: it writes the instances of the sam
 - **depends:** UI-WEB-249, UI-WEB-370
 
 The stylesheets of UI-WEB-249 are read, parsed and indexed for their attribute reads once per run of `check` or `refresh`, whatever the number of samples, states and declarations, and the same result serves the instances and the samples. A run in which no sample file holds `data-ds-attr` reads no stylesheet, so the cost of UI-WEB-370 for a project that declares none is the read of each sample file for that text.
+
+### UI-WEB-380 — A `data-ds-attr` entry `style` is admitted only on the root of a state sample whose element lists custom properties, and is refused as UI-WEB-248 says everywhere else
+- **kind:** req
+- **depends:** UI-PAL-11, UI-PAL-17, UI-PAL-18, UI-WEB-247, UI-WEB-248, UI-WEB-370, UI-WEB-381
+
+`style` in a declaration of UI-WEB-247 is admitted when both hold: the element for which the sample is read, the element whose resolved states (UI-PAL-11) name that sample, has a non-empty own `customProperties` list (UI-PAL-17, UI-PAL-18), and the declaration stands on the root of the sample, the element that carries the `data-ds` of that element (UI-WEB-247). The other entries of the same declaration are judged as before.
+Any other `style` entry is refused by UI-WEB-248: one on an element that is not the root, one for an element whose own list is absent or empty, and one for an element that only extends an element with a list (UI-PAL-18). So an element without the list behaves as it did, and an element that extends another and uses its sample lists its own names to declare `style` there. The value of the admitted attribute is bound by UI-WEB-381.
+
+### UI-WEB-381 — An owned `style` value is a sequence of declarations `<name>: <value>`, every name is a custom property that the element lists, and a value holds no `;`, `{`, `}` or `&`
+- **kind:** req
+- **depends:** UI-PAL-17, UI-WEB-380, UI-WEB-382, UI-WEB-383, UI-WEB-389
+
+The value is read as declarations separated by `;`, with whitespace allowed around each name, colon, value and separator, and one `;` allowed after the last declaration. An empty value or one of whitespace only holds no declaration and is valid. A name is spelled as UI-PAL-17 spells a custom property name and must be one that the own list of the element holds, compared with letter case; a name may repeat. A value is the text after the first `:` of its declaration, may be empty and may hold `:`, and has no other restriction: the tool judges neither what it means nor what a stylesheet does with it.
+The text is judged as written, character references are never decoded, and what the tool refuses is told by UI-WEB-389.
+
+### UI-WEB-382 — A refused `style` value in the root of a sample that declares `style` is `EMBED-SOURCE-UNPARSABLE`, and its `<reason>` names the attribute, the element and the first refused property or the wrong shape
+- **kind:** req
+- **depends:** UI-WEB-248, UI-WEB-263, UI-WEB-264, UI-WEB-370, UI-WEB-371, UI-WEB-380, UI-WEB-381, UI-WEB-384
+
+A sample that declares `style` on its root (UI-WEB-380) and writes a `style` value that UI-WEB-381 refuses cannot be a source: it is `EMBED-SOURCE-UNPARSABLE` at the sample for every instance that reads it, and in the judgement of UI-WEB-370 and UI-WEB-371 with no instance. The sample's own value is no default (UI-WEB-384), but it is judged so that a sample never shows a property the element does not list.
+The `<reason>` (UI-WEB-263) names `style`, the element and, for a name not in the list or a value with `{` or `}`, the property; for a wrong shape it says the value is unparsable and does not name a property. A sample whose root writes `style` without declaring it is an ordinary sample and its `style` is not judged here.
+
+### UI-WEB-383 — An instance that lists `style` with a value that UI-WEB-381 refuses is `EMBED-STYLE-REFUSED`, naming the first refused property or `style`, and the instance is left untouched
+- **kind:** req
+- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-182, UI-WEB-251, UI-WEB-253, UI-WEB-365, UI-WEB-380, UI-WEB-381
+
+The line is `EMBED-STYLE-REFUSED <file>:<line> <ID> <state> <entry>`: `<line>` is the line of the start tag of the root of the instance, `<entry>` the name of the first refused property (UI-WEB-381), or `style` when the value has the wrong shape. It is found by `check` and by `refresh` alike, sorts and fails the run as the other findings do (UI-WEB-153, UI-WEB-162), and the instance is left untouched with everything inside it, as for UI-WEB-253.
+It is given only for an instance whose record lists `style` (UI-WEB-251) and whose sample declares it on the root: a `style` that the record does not list is not owned, and one that the sample does not declare is `EMBED-NO-TARGET` (UI-WEB-253), with no judgement of the value.
+
+### UI-WEB-384 — An owned `style` is an owned attribute like any other: the expansion takes neither its presence nor its value from the sample, `refresh` keeps it, and `check` finds no drift there
+- **kind:** req
+- **depends:** UI-WEB-155, UI-WEB-162, UI-WEB-251, UI-WEB-252, UI-WEB-256, UI-WEB-380, UI-WEB-381, UI-WEB-383
+
+When the sample declares `style` on its root (UI-WEB-380), the instance keeps its own `style` as written, or has none, and lists it in its `data-ds-attr` (UI-WEB-251); a `style` that the sample writes is no default. An instance that differs from the expansion only at a listed `style` whose value UI-WEB-381 accepts is rewritten in no byte by `refresh`, a second `refresh` changes nothing, and `check` finds no drift there (UI-WEB-256).
+When the rest of the instance is stale, `refresh` rewrites it and keeps the `style` as UI-WEB-252 places it. An instance whose `style` is refused is `EMBED-STYLE-REFUSED` (UI-WEB-383) and is not rewritten.
+
+### UI-WEB-385 — `convert` matches a copy that differs from the expansion only at the root `style` and writes the record, but never compares the value, and a copy whose value UI-WEB-381 refuses stays unmatched
+- **kind:** req
+- **depends:** UI-WEB-205, UI-WEB-254, UI-WEB-255, UI-WEB-365, UI-WEB-368, UI-WEB-380, UI-WEB-381, UI-WEB-383
+
+For an element whose sample declares `style` (UI-WEB-380), a copy may carry any `style` value on the root, or none, and still match a state or a set of states (UI-WEB-254); `convert` writes the `data-ds-attr` record with `style` among the entries (UI-WEB-255) and keeps the value as the copy has it. It does not compare the value with the sample's.
+The instance is written only when it passes the acceptance of `check` (UI-WEB-365), so a copy whose `style` UI-WEB-381 refuses is not written: it is `CONVERT-UNMATCHED` with the reason `check: EMBED-STYLE-REFUSED line <n> <ID>` (UI-WEB-368). A copy of an element whose sample does not declare `style` and that differs at `style` is `CONVERT-UNMATCHED` with the place `attribute style`, as UI-WEB-254 says for any undeclared attribute.
+
+### UI-WEB-386 — The refusal for a stylesheet read applies to `style` as to any declared name, and a use of a listed custom property with `var()` is no read
+- **kind:** req
+- **depends:** UI-WEB-248, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-380
+
+An attribute selector or an `attr()` that reads `style` and blocks it for the element (UI-WEB-250, UI-WEB-261) makes the declaration of `style` refused by UI-WEB-248 with the reason of UI-WEB-262, whether or not the element lists custom properties; a sample that declares `style` makes the stylesheets be read (UI-WEB-249).
+A `var(--<name>)` in a stylesheet reads no attribute, so a listed custom property that a stylesheet uses is no refusal. The tool does not compare the list with the custom properties that the stylesheets use or define.
+
+### UI-WEB-387 — A sample whose declaration is refused is one that breaks the rules of the marks, and what a stylesheet reads is never an attribute that an instance owns
+- **kind:** req
+- **depends:** UI-WEB-182, UI-WEB-205, UI-WEB-248, UI-WEB-263
+
+A sample with a declaration that UI-WEB-248 refuses is one that breaks the rules of the marks: each instance of X is `EMBED-SOURCE-UNPARSABLE` (UI-WEB-182), and each copy of X is `CONVERT-UNMATCHED` with the reason `sample unusable: <reason>` (UI-WEB-263) (UI-WEB-205).
+What a stylesheet reads for the element is a visual state of the palette, shown by the samples and held by the baselines, so it is never an attribute that an instance owns; the tool names no other forbidden name and no allowed one.
+
+### UI-WEB-388 — The `<reason>` of a cause that the composition of several states adds says which cause it is: a differing root tag, an element no end tag closes, or the mark rule that the composed text breaks
+- **kind:** req
+- **depends:** UI-WEB-241, UI-WEB-263, UI-WEB-264
+
+The `<reason>` of the causes that the composition of several states adds says which cause it is: a differing root tag, an element no end tag closes, or the mark rule that the composed text breaks.
+
+### UI-WEB-389 — A `style` value is refused for a name that is not in the list, for `{`, `}` or `&` in it, and for a wrong shape, and the first refusal is the one reported
+- **kind:** req
+- **depends:** UI-WEB-381, UI-WEB-382, UI-WEB-383
+
+Refused: a name that is not in the list, a real CSS property (`color`) included; a value that holds `{` or `}`; and a value of the wrong shape, that is, a declaration with no `:` or with no name, a name that holds whitespace inside it (`--a b: 1`), a `;` with no declaration before it, or two `;` in a row. The first refusal in the text of the value is the one reported (UI-WEB-382, UI-WEB-383).
+A `&` anywhere in the text of a `style` value is a wrong shape too: a browser decodes a character reference (`&#59`, `&#x3b`, `&#58`, `&semi;`) before it reads the declarations, and the tool decodes none, so a value with `&` could hide a declaration from the judgement. It is reported before any other refusal, as a wrong shape that names no property.

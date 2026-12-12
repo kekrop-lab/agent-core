@@ -150,10 +150,11 @@ A nested instance inside the expansion is expanded by its own element with those
 
 ### UI-WEB-333 — `check` and `refresh` guard a passed-through place like any other mark: a missing record is drift, and `refresh` keeps the instance's own text and fill
 - **kind:** req
-- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-176, UI-WEB-190, UI-WEB-332
+- **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-176, UI-WEB-190, UI-WEB-332, UI-WEB-390
 
 An instance of X that carries the entry or the slot at a passed-through node keeps its own text or fill on every `refresh`, with the record, and a second run changes nothing (UI-WEB-155). An instance that lacks the record at that node, or whose node differs from the sample of X in anything else, is drift (UI-WEB-161), and `refresh` writes the expansion of UI-WEB-332 over it.
 The record makes the text or the content at that place the instance's own, so a change of the default that the sample of X holds there is no drift for an instance that carries the record. When the sample of X changes the markup around a passed-through place, or the mark itself, an instance of X whose bytes differ from the new expansion is drift; the nested instances in a fill of such an instance are judged on their own, as UI-WEB-190 says.
+No instance is judged for which state it names at a passed-through place, so two states of X that differ only there are reported on their samples (UI-WEB-390).
 
 ### UI-WEB-334 — A passed-through mark in an unmarked copy is honoured, and a copy with no `data-ds-state` under it no longer makes the source `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req

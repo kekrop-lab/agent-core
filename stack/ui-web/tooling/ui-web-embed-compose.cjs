@@ -611,7 +611,9 @@ function needsOf(baseSrc, srcs, copy) {
     const rootPath = treeOf(baseSrc).root.path;
     const here = copy.d.attrs.get(rootPath);
     const keys = [];
-    if (here !== undefined) for (const name of here.keys()) if (!attr.has(`${rootPath}${SEP}${name}`)) keys.push(name);
+    // A mark attribute is the sample's own: no copy carries `data-ds-attr`, `data-ds-text` or `data-ds-slot`, so the copy always differs from a
+    // base root that has one, and no state has to make that difference. They are never a key, or every proper subset would be rejected.
+    if (here !== undefined) for (const name of here.keys()) if (!MARK_ATTRS.has(name) && !attr.has(`${rootPath}${SEP}${name}`)) keys.push(name);
     return { keys };
   } catch (e) {
     if (e instanceof Unusable || e instanceof TooLarge) return null;

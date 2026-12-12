@@ -84,6 +84,23 @@ const ATT = { default: att(''), a: att(' title="1"'), b: att(' lang="x"'), c: at
 // the base's second child, so the insertion of `<u>` stands first in the copy and after `<i>` in the sample of `s2`.
 const rm = (cls, inner) => `<p data-ds="DS-RM@1" class="${cls}">${inner}</p>\n`;
 const RM = { default: rm('cx', '<i></i><b></b>'), s1: rm('cx', '<b></b>'), s2: rm('cx cx-x', '<i></i><u></u><b></b>'), s3: rm('cx cx-x', '<i></i><b></b>') };
+// A sample-only mark on the ROOT of the base (UI-WEB-247): three states that share a root class and make an own change of their own
+// attribute, and a size. A copy of two of the shared states and the size is a proper subset of the four candidates, which the set of all four
+// never equals. No copy carries the mark. `markup` is what the root of every sample carries, `inStates` what only the states add to it.
+const mk = (id, cls, own, markup) => `<p data-ds="${id}@1" class="${cls}"${own}${markup}>x</p>\n`;
+const mkStates = (id, markup, inStates = '') => ({
+  default: mk(id, 'mk', '', markup),
+  x1: mk(id, 'mk mk-sh', ' title="1"', markup + inStates),
+  x2: mk(id, 'mk mk-sh', ' dir="rtl"', markup + inStates),
+  x3: mk(id, 'mk mk-sh', ' aria-label="c"', markup + inStates),
+  z: mk(id, 'mk mk-z', '', markup + inStates),
+});
+const MKA = mkStates('DS-MKA', ' data-ds-attr="role"');
+const MKT = mkStates('DS-MKT', ' data-ds-text="label"');
+const MKS = mkStates('DS-MKS', ' data-ds-slot="body"');
+const MKV = mkStates('DS-MKV', ' data-ds-attr="dir"');
+const MKD = mkStates('DS-MKD', '', ' data-ds-attr="role"');
+const MKN = mkStates('DS-MKN', '');
 const MN13 = many('DS-MN13', 13);
 const MN12 = many('DS-MN12', 12);
 // Two children of one tag told apart by their class (UI-WEB-355): `x` replaces the first by another tag, `y` changes the second.
@@ -96,6 +113,7 @@ const ELEMENTS = [
   ['btn', 'DS-BUTTON', BTN], ['lab', 'DS-LABELED', LAB], ['amb', 'DS-AMB', AMB], ['conf', 'DS-CONF', CONF], ['conm', 'DS-CONM', CONM],
   ['nobase', 'DS-NOBASE', NOBASE], ['noop', 'DS-NOOP', NOOP], ['feed', 'DS-FEED', FEED], ['fd2', 'DS-FD2', FD2], ['lb2', 'DS-LB2', LB2], ['amb2', 'DS-AMB2', AMB2], ['tagy', 'DS-TAGY', TAGY], ['tri', 'DS-TRI', TRI],
   ['sub', 'DS-SUB', SUB], ['sub2', 'DS-SUB2', SUB2], ['att', 'DS-ATT', ATT], ['rm', 'DS-RM', RM], ['mn13', 'DS-MN13', MN13], ['mn12', 'DS-MN12', MN12], ['pair', 'DS-PAIR', PAIR], ['big', 'DS-BIG', BIG], ['ws', 'DS-WS', WS], ['zone', 'DS-ZONE', ZONE],
+  ['mka', 'DS-MKA', MKA], ['mkt', 'DS-MKT', MKT], ['mks', 'DS-MKS', MKS], ['mkv', 'DS-MKV', MKV], ['mkd', 'DS-MKD', MKD], ['mkn', 'DS-MKN', MKN],
 ];
 
 function passport(id, dir, names) {
@@ -439,6 +457,48 @@ const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${c
     eq('UI-WEB-232 UI-WEB-230 thirty copies of three states in three class orders are converted to `t1 t2 t3`, each by the composition of the set of all candidates', `0 ${SUMMARY(0, 30, 0, 0)}`, `${r.code} ${r.lines[r.lines.length - 1]}`);
     check('UI-WEB-232 every copy of the file is the instance of the one set', read(root, PAGE).split('data-ds-state="t1 t2 t3"').length === 31 && !read(root, PAGE).includes('tri-3 tri-1'));
     eq('UI-WEB-232 the compositions built: the three sets of two lack a class of the copy and are not composed, so the set of all three candidates alone, once for all the copies', 1, calls);
+  }
+
+  // ---- UI-WEB-247 UI-WEB-232 UI-WEB-244: a mark that only the sample carries on its root is no change a state must make ----------------------------------------
+  {
+    // No copy carries a mark (it is the sample's own), so a mark on the root of the base is no difference that a state must produce: the copy of
+    // `x1`, `x2` and the size `z` (their classes and their own changes) is the instance of those three, though `x3` is a candidate too.
+    const trio = (id, extra = ' title="1" dir="rtl"') => p(id, 'mk mk-sh mk-z', extra);
+    const members = [
+      ['DS-MKN', 'no mark on the base root (control)'],
+      ['DS-MKA', 'data-ds-attr on the base root'],
+      ['DS-MKT', 'data-ds-text on the base root'],
+      ['DS-MKS', 'data-ds-slot on the base root'],
+      ['DS-MKD', 'data-ds-attr that only the states declare'],
+    ];
+    for (const [id, what] of members) {
+      const root = project({ [PAGE]: page(trio(id)) }, [id]);
+      eq(`UI-WEB-247 UI-WEB-232 UI-WEB-244 ${what}: the copy of three of four candidate states is the instance of exactly those`, `0 CONVERT-COPY ${at(3)} ${id} x1,x2,z|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(root)));
+      eq(`UI-WEB-247 ${what}: the instance keeps every other byte`, page(trio(id).replace('">x', '" data-ds-state="x1 x2 z">x')), read(root, PAGE));
+      eq(`UI-WEB-247 UI-WEB-365 ${what}: a second convert changes nothing`, `0 ${SUMMARY(0, 0, 0, 0)}`, sum(await conv(root)));
+      const chk = await exec(root, 'check');
+      check(`UI-WEB-365 ${what}: check accepts the converted instance`, chk.code === 0, chk.lines.join('|'));
+    }
+    const pair = project({ [PAGE]: page(trio('DS-MKA', ' title="1"')) }, ['DS-MKA']);
+    eq('UI-WEB-247 UI-WEB-232 data-ds-attr on the base root: the copy of two of four candidate states is the instance of that pair', `0 CONVERT-COPY ${at(3)} DS-MKA x1,z|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(pair)));
+    // A real unmarked change that no state makes is still a difference no set equals: dropping the mark keys must not drop every key.
+    for (const id of ['DS-MKA', 'DS-MKT', 'DS-MKS']) {
+      const foreign = project({ [PAGE]: page(trio(id, ' title="1" dir="rtl" lang="x"')) }, [id]);
+      const before = read(foreign, PAGE);
+      const orig = composer.compose;
+      const names = [];
+      composer.compose = (...args) => { names.push(args[1].map((x) => x.name).join(',')); return orig(...args); };
+      let fr;
+      try { fr = sum(await conv(foreign)); } finally { composer.compose = orig; }
+      check(`UI-WEB-247 UI-WEB-232 ${id}: a copy with a change no state makes (lang) beside a mark on the base root is CONVERT-UNMATCHED and never converted`, fr.startsWith(`1 CONVERT-UNMATCHED ${at(3)} ${id} `) && fr.endsWith(SUMMARY(0, 0, 1, 0)), fr);
+      eq(`UI-WEB-247 UI-WEB-232 ${id}: the change no state makes is still a key, so no subset is composed: only the set of all candidates is`, 'x1,x2,x3,z', names.join(' '));
+      eq(`UI-WEB-247 ${id}: the unmatched copy stays as it is`, before, read(foreign, PAGE));
+    }
+    // the value of an attribute that the root declares as owned, and its absence, stay free places (UI-WEB-254)
+    const val = project({ [PAGE]: page(trio('DS-MKV', ' title="1" dir="ltr"')) }, ['DS-MKV']);
+    eq('UI-WEB-247 UI-WEB-254 a copy that differs from the states at the owned attribute by value is the instance of the states that make its other changes', `0 CONVERT-COPY ${at(3)} DS-MKV x1,z|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(val)));
+    const gone = project({ [PAGE]: page(trio('DS-MKV', ' title="1"')) }, ['DS-MKV']);
+    eq('UI-WEB-247 UI-WEB-254 a copy that lacks the owned attribute that a state sets is the instance of the states that make its other changes', `0 CONVERT-COPY ${at(3)} DS-MKV x1,z|${SUMMARY(0, 1, 0, 0)}`, sum(await conv(gone)));
   }
 
   // ---- UI-DSG-73 to UI-DSG-76: the text the layer gives the Designer ---------------------------------------------------------------------------------------

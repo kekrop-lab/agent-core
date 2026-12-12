@@ -202,6 +202,8 @@ function convert(env) {
   //   infer  as match, and a difference at a place that can be marked is recorded in g.places instead (the copy is aligned, UI-WEB-198);
   //   strict the marks of the sample are dropped and no difference is allowed (the default content of a slot);
   //   plain  nothing of the sample is a mark: the instance nested in a sample is one opaque child, compared as written (UI-WEB-200).
+  //   nested as plain, but a node that the sample marks by pass-through (UI-WEB-330, g.marks.through) is judged as in match: the text or
+  //          slot content there may differ as at a mark on the sample's own markup (UI-WEB-197, UI-WEB-200). Entered from a match walk only.
   // A difference is {off: offset in the copy's file, place}; null is equal.
 
   function rootParents(g, se, ce) {
@@ -307,7 +309,8 @@ function convert(env) {
       rootPoint = re.point;
       edits.push(...re.edits);
       if (re.classTail !== '') edits.push({ start: re.point, end: re.point, insert: re.classTail });
-    } else if (mode !== 'plain') {
+    } else if (mode !== 'plain' && !(real && g.marks.through.has(si))) {
+      // The record at a passed-through node is the nested instance's own and stays in every expansion (UI-WEB-331, UI-WEB-332).
       for (const name of ['data-ds-text', 'data-ds-slot']) {
         const s = spanOf(se, name);
         if (s !== undefined) edits.push(removal(S.text, se, s));
@@ -377,7 +380,8 @@ function convert(env) {
       const sa = S.els[a.idx];
       const cb = C.els[b.idx];
       if (sa.name !== cb.name) return { off: cb.start, place: `element ${cb.name}` };
-      const d = walkEl(g, a.idx, b.idx, mode === 'plain' || hasDs(sa) ? 'plain' : mode, pre);
+      // A nested instance is walked as plain, except that the marks passing through it are honoured when the walk is a match (UI-WEB-197).
+      const d = walkEl(g, a.idx, b.idx, mode === 'nested' || (mode === 'match' && hasDs(sa)) ? 'nested' : (mode === 'plain' || hasDs(sa) ? 'plain' : mode), pre);
       if (d !== null) return d;
     }
     return null;
@@ -393,9 +397,11 @@ function convert(env) {
     const { S, C } = g;
     let paired = sameShape(g, sk, ck);
     if (paired) {
-      // A nested instance in the sample is one child: one that differs from the copy's makes the child list differ (UI-WEB-200).
+      // A nested instance in the sample is one child: one that differs from the copy's makes the child list differ (UI-WEB-200), except at a
+      // mark that passes through it, which is a mark already and so no place to infer (UI-WEB-198, UI-WEB-330): the same walk as the match, or
+      // the result would depend on which file was converted first.
       for (let i = 0; i < sk.length && paired; i++) {
-        if (sk[i].k === 'e' && hasDs(S.els[sk[i].idx]) && walkEl(g, sk[i].idx, ck[i].idx, 'plain', pre) !== null) paired = false;
+        if (sk[i].k === 'e' && hasDs(S.els[sk[i].idx]) && walkEl(g, sk[i].idx, ck[i].idx, 'nested', pre) !== null) paired = false;
       }
     }
     if (paired) {
@@ -416,10 +422,13 @@ function convert(env) {
     return null;
   }
 
-  function walkEl(g, si, ci, mode, pre) {
+  function walkEl(g, si, ci, walkMode, pre) {
     const { S, C } = g;
     const se = S.els[si];
     const ce = C.els[ci];
+    // `mode` is how this node is judged, `walkMode` how the nodes below it are: a passed-through node of a nested instance is judged as in
+    // a match and the nodes below it stay in the nested walk.
+    const mode = walkMode === 'nested' ? (g.marks.through.has(si) ? 'match' : 'plain') : walkMode;
     const real = mode === 'match' || mode === 'infer';
     const t = tagCompare(g, si, ci, mode);
     if (t.diff !== undefined) return t.diff;
@@ -443,7 +452,7 @@ function convert(env) {
     } else if (mode === 'infer') {
       d = inferChildren(g, sk, ck, inPre, si);
     } else {
-      d = pairChildren(g, sk, ck, mode, inPre, ci);
+      d = pairChildren(g, sk, ck, walkMode, inPre, ci);
     }
     if (d !== null) return d;
     if (S.text.slice(se.closeStart, se.end) !== C.text.slice(ce.closeStart, ce.end)) return { off: ce.closeStart, place: `element ${ce.name}` };
@@ -755,7 +764,8 @@ function convert(env) {
     const edits = [];
     const groups = new Map();
     for (const [si, info] of byEl) {
-      if (si === 0) continue;
+      // A passed-through node keeps the record the nested instance holds there: nothing is written (UI-WEB-331).
+      if (si === 0 || g.marks.through.has(si)) continue;
       const se = S.els[si];
       const ce = C.els[rec.pairs.get(si)];
       const ts = spanOf(se, 'data-ds-text');

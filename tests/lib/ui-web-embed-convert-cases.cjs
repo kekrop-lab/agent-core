@@ -97,6 +97,33 @@ function tree(root) {
 }
 const at = (rel, n) => `${rel}:${n}`;
 
+// UI-WEB-395, UI-WEB-197: the same copies in the order given and in the reverse order, in a file that comes before the samples and in one that
+// comes after them, with the sample of the outer element in a directory that sorts before and after the one of the nested element: the run
+// prints the same lines and leaves the same samples. `build(dir, loc, copies)` gives {files, more} for the outer element in the directory
+// `dir` and its copies, in the order given, in the file `loc`. Returns the signature of the first run of each location.
+async function inEveryOrder(label, copies, build) {
+  const sigs = [];
+  for (const loc of [PAGE, SCREEN]) {
+    const where = loc === PAGE ? 'copies after the samples' : 'copies before the samples';
+    const runs = [];
+    for (const dir of ['card', 'aard']) {
+      for (const list of [copies, [...copies].reverse()]) {
+        const { files, more } = build(dir, loc, list);
+        const root = project(files, more);
+        const r = await conv(root);
+        // Only the directory name differs between the runs, so it is normalised; the file of the copies holds them in another order.
+        runs.push(`${r.code} ${r.lines.join('|')}\n${[SAMPLE(dir), SAMPLE('btn'), SAMPLE('zone')].map((f) => read(root, f)).join('\n--\n')}`.replace(/aard/g, 'card'));
+      }
+    }
+    eq(`UI-WEB-395 UI-WEB-197 ${label}: the reverse order of the copies gives the same lines and samples (${where})`, runs[0], runs[1]);
+    eq(`UI-WEB-395 UI-WEB-197 ${label}: the sample of the outer element in the directory that sorts first gives the same lines and samples (${where})`, runs[0], runs[2]);
+    eq(`UI-WEB-395 UI-WEB-197 ${label}: both together give the same lines and samples (${where})`, runs[0], runs[3]);
+    sigs.push(runs[0]);
+  }
+  return sigs;
+}
+const wrap = (loc, items) => (loc === PAGE ? page(...items) : `<div class="screen__row">\n${items.map((x) => `  ${x}\n`).join('')}</div>\n`);
+
 (async () => {
   // ---- UI-WEB-192, 194, 198, 199, 202, 203, 204, 207, 208: two copies with different labels, an unmarked sample ------------------------------------------
   {
@@ -174,14 +201,76 @@ const at = (rel, n) => `${rel}:${n}`;
     const root = project({ [PAGE]: page(cardCopy('Card go'), cardCopy('Other')), [SAMPLE('card')]: CARD }, CARDEL);
     const r = await conv(root);
     eq('UI-WEB-197 the copies nested in a sample and in a copy are converted first: both cards become instances, the nested button of the sample is an instance too', 0, r.code);
-    eq('UI-WEB-200 a nested instance that differs from the one the sample holds makes the child list differ: the root of the card is the slot', '<article data-ds="DS-CARD@1" class="card" data-ds-slot="slot-1">\n  ' + btn('Card go', '', ' data-ds-state="default" data-ds-text="text-1"') + '\n</article>\n', read(root, SAMPLE('card')));
-    eq('UI-WEB-204 the card with the nested button as the sample holds it is no fill, the other one is', page(
+    eq('UI-WEB-330 UI-WEB-200 the text of the nested button that the sample of the card holds as an instance is a mark of the card by then, so the other card needs no slot mark: the sample of the card has none', '<article data-ds="DS-CARD@1" class="card">\n  ' + btn('Card go', '', ' data-ds-state="default" data-ds-text="text-1"') + '\n</article>\n', read(root, SAMPLE('card')));
+    eq('UI-WEB-204 both cards are instances with no record of their own: the text of the other one is the record of its nested button', page(
       '<article data-ds="DS-CARD@1" class="card" data-ds-state="default">\n    ' + btn('Card go', '', ' data-ds-state="default" data-ds-text="text-1"') + '\n  </article>',
-      '<article data-ds="DS-CARD@1" class="card" data-ds-state="default" data-ds-slot="slot-1">\n    ' + btn('Other', '', ' data-ds-state="default" data-ds-text="text-1"') + '\n  </article>'), read(root, PAGE));
+      '<article data-ds="DS-CARD@1" class="card" data-ds-state="default">\n    ' + btn('Other', '', ' data-ds-state="default" data-ds-text="text-1"') + '\n  </article>'), read(root, PAGE));
     const cardBefore = read(root, PAGE);
-    check('UI-WEB-211 the first refresh changes whitespace only (the first card has the indentation of the page)', (await exec(root, 'refresh')).lines.pop().startsWith('ui-web-embed: OK (1 refreshed,') && read(root, PAGE).replace(/\s+/g, '') === cardBefore.replace(/\s+/g, ''));
-    eq('UI-WEB-211 and the second writes nothing', '0 ui-web-embed: OK (0 refreshed, 4 unchanged)', sum(await exec(root, 'refresh')));
+    check('UI-WEB-211 the first refresh changes whitespace only (both cards have the indentation of the page)', (await exec(root, 'refresh')).lines.pop().startsWith('ui-web-embed: OK (2 refreshed,') && read(root, PAGE).replace(/\s+/g, '') === cardBefore.replace(/\s+/g, ''));
+    eq('UI-WEB-211 and the second writes nothing', '0 ui-web-embed: OK (0 refreshed, 3 unchanged)', sum(await exec(root, 'refresh')));
     eq('UI-WEB-197 the same files in the reverse order of the copies give the same marks (the outcome is a function of the files)', read(root, SAMPLE('card')), read((await (async () => { const o = project({ [PAGE]: page(cardCopy('Other'), cardCopy('Card go')), [SAMPLE('card')]: CARD }, CARDEL); await conv(o); return o; })()), SAMPLE('card')));
+  }
+
+  {
+    // The nested copy in the sample gets its record in this run: it is a passed-through mark of the card for the other copies, in any order (UI-WEB-395).
+    const cardCopy = (label) => `<article data-ds="DS-CARD@1" class="card">\n    ${btn(label)}\n  </article>`;
+    const sigs = await inEveryOrder('a nested copy in the sample of the card', [cardCopy('Card go'), cardCopy('Other'), cardCopy('Third')], (dir, loc, list) => ({ files: { [loc]: wrap(loc, list), [SAMPLE(dir)]: CARD }, more: { [dir]: ['DS-CARD', ['default']] } }));
+    check('UI-WEB-395 no slot is inferred for the card in any order, and every copy of the card is converted', sigs.every((x) => !x.includes('slot-') && x.split('CONVERT-COPY').length === 8), sigs[0]);
+  }
+
+  // ---- UI-WEB-330, UI-WEB-331, UI-WEB-197, UI-WEB-200: a mark that passes through a nested instance of the sample ----------------------------------------
+  {
+    const CARDEL = { card: ['DS-CARD', ['default']] };
+    // The sample of the button marks its text `label`; the sample of the card holds an instance of the button that records `label`: a mark of the card.
+    const BTN_LABEL = '<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-text="label">Go</button>\n';
+    const inst = (text) => btn(text, '', ' data-ds-state="default" data-ds-text="label"');
+    const CARD_TEXT = `<article data-ds="DS-CARD@1" class="card">\n  ${inst('Card go')}\n</article>\n`;
+    const cardCopy = (inner, extra = '') => `<article data-ds="DS-CARD@1" class="card">\n    ${inner}${extra}\n  </article>`;
+    const root = project({ [SAMPLE('btn')]: BTN_LABEL, [SAMPLE('card')]: CARD_TEXT, [PAGE]: page(cardCopy(inst('Other'))) }, CARDEL);
+    const r = await conv(root);
+    eq('UI-WEB-197 UI-WEB-330 a copy that differs from the sample of the card only in the text that passes through the nested button converts, and no mark is inferred for the nested difference', `0 CONVERT-COPY ${at(PAGE, 3)} DS-CARD default|${SUMMARY(0, 1, 0, 0)}`, sum(r));
+    eq('UI-WEB-331 UI-WEB-204 nothing is written at the passed-through node (the nested button holds its own record) and the sample of the card is as it was', `${page(cardCopy(inst('Other')).replace('class="card">', 'class="card" data-ds-state="default">'))}|${CARD_TEXT}`, `${read(root, PAGE)}|${read(root, SAMPLE('card'))}`);
+    const done = tree(root);
+    eq('UI-WEB-204 a second conversion changes nothing', `0 ${SUMMARY(0, 0, 0, 0)}`, sum(await conv(root)));
+    eq('UI-WEB-204 and writes no file', done, tree(root));
+    const converted = read(root, PAGE);
+    check('UI-WEB-211 the first refresh brings the layout of the sample and changes whitespace only', (await exec(root, 'refresh')).code === 0 && read(root, PAGE) !== converted && read(root, PAGE).replace(/\s+/g, '') === converted.replace(/\s+/g, ''));
+    eq('UI-WEB-365 UI-WEB-211 the check accepts the instance after it', '0 ui-web-embed: OK (2 checked, 0 unmarked)', sum(await exec(root, 'check')));
+
+    const sigsT = await inEveryOrder('text through the nested button, two copies', [cardCopy(inst('Other')), cardCopy(inst('Third'))], (dir, loc, list) => ({ files: { [SAMPLE('btn')]: BTN_LABEL, [SAMPLE(dir)]: CARD_TEXT, [loc]: wrap(loc, list) }, more: { [dir]: ['DS-CARD', ['default']] } }));
+    check('UI-WEB-395 UI-WEB-330 both copies differing only in the passed-through text convert and the card gets no slot mark', sigsT.every((x) => x.startsWith('0 CONVERT-COPY') && x.split('CONVERT-COPY').length === 3 && !x.includes('CONVERT-MARK') && !x.includes('slot-')), sigsT[0]);
+
+    // The same card with the nested button in another state: the state is no mark of the card, so the difference is compared as ever and
+    // makes the child list differ (UI-WEB-200): the root of the card is the slot.
+    const hover = project({ [SAMPLE('btn')]: BTN_LABEL, [SAMPLE('card')]: CARD_TEXT, [PAGE]: page(cardCopy(btn('Go', ' btn-hover', ' data-ds-state="hover"'))) }, CARDEL);
+    eq('UI-WEB-200 UI-WEB-330 a difference of the nested instance at a place the sample of the card does not mark is no pass-through difference: it marks the slot of the card', `0 CONVERT-COPY ${at(PAGE, 3)} DS-CARD default|CONVERT-MARK ${at(SAMPLE('card'), 1)} DS-CARD default slot slot-1|${SUMMARY(1, 1, 0, 0)}`, sum(await conv(hover)));
+
+    // A name that the card marks on its own markup stays its own mark; the nested record of that name is no mark of the card (UI-WEB-338).
+    const own = `<article data-ds="DS-CARD@1" class="card">\n  ${inst('Card go')}\n  <p class="card__note" data-ds-text="label">Note</p>\n</article>\n`;
+    const ownCopy = (text) => `<article data-ds="DS-CARD@1" class="card">\n    ${inst(text)}\n    <p class="card__note">Note</p>\n  </article>`;
+    const named = project({ [SAMPLE('btn')]: BTN_LABEL, [SAMPLE('card')]: own, [PAGE]: page(ownCopy('Other')) }, CARDEL);
+    eq('UI-WEB-338 UI-WEB-330 the text of a nested record of a name the card marks itself is compared as ever: it marks the slot of the card', `0 CONVERT-COPY ${at(PAGE, 3)} DS-CARD default|CONVERT-MARK ${at(SAMPLE('card'), 1)} DS-CARD default slot slot-1|${SUMMARY(1, 1, 0, 0)}`, sum(await conv(named)));
+  }
+
+  // ---- UI-WEB-330, UI-WEB-331: a slot mark that passes through a nested instance of the sample ----------------------------------------------------------
+  {
+    const CARDEL = { card: ['DS-CARD', ['default']] };
+    const ZONE_SLOT = '<section data-ds="DS-ZONE@1" class="zone"><h2 class="zone__title">Zone</h2><div class="zone__body" data-ds-slot="body"><p class="zone__empty">Empty</p></div></section>\n';
+    const zoneIn = (fill) => `<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default"><h2 class="zone__title">Zone</h2><div class="zone__body" data-ds-slot="body">${fill}</div></section>`;
+    const CARD_SLOT = `<article data-ds="DS-CARD@1" class="card">\n  ${zoneIn('<p class="zone__empty">Card note</p>')}\n</article>\n`;
+    const cardCopy = (inner) => `<article data-ds="DS-CARD@1" class="card">\n    ${inner}\n  </article>`;
+    const root = project({ [SAMPLE('zone')]: ZONE_SLOT, [SAMPLE('card')]: CARD_SLOT, [PAGE]: page(cardCopy(zoneIn('<b>Other</b>'))) }, CARDEL);
+    const r = await conv(root);
+    eq('UI-WEB-197 UI-WEB-330 a copy that differs from the sample of the card only in the content of the slot that passes through the nested zone converts, with no mark inferred', `0 CONVERT-COPY ${at(PAGE, 3)} DS-CARD default|${SUMMARY(0, 1, 0, 0)}`, sum(r));
+    eq('UI-WEB-331 UI-WEB-204 the fill stays the nested zone\'s own and the sample of the card is as it was', `${page(cardCopy(zoneIn('<b>Other</b>')).replace('class="card">', 'class="card" data-ds-state="default">'))}|${CARD_SLOT}`, `${read(root, PAGE)}|${read(root, SAMPLE('card'))}`);
+    const done = tree(root);
+    eq('UI-WEB-204 a second conversion changes nothing', `0 ${SUMMARY(0, 0, 0, 0)}`, sum(await conv(root)));
+    eq('UI-WEB-204 and writes no file', done, tree(root));
+    const sigsS = await inEveryOrder('slot through the nested zone, two copies', [cardCopy(zoneIn('<b>Other</b>')), cardCopy(zoneIn('<i>Third</i>'))], (dir, loc, list) => ({ files: { [SAMPLE('zone')]: ZONE_SLOT, [SAMPLE(dir)]: CARD_SLOT, [loc]: wrap(loc, list) }, more: { [dir]: ['DS-CARD', ['default']] } }));
+    check('UI-WEB-395 UI-WEB-330 both copies differing only in the passed-through fill convert and the card gets no slot mark', sigsS.every((x) => x.startsWith('0 CONVERT-COPY') && x.split('CONVERT-COPY').length === 3 && !x.includes('CONVERT-MARK') && !x.includes('slot-')), sigsS[0]);
+    const converted = read(root, PAGE);
+    check('UI-WEB-211 the first refresh brings the layout of the sample and changes whitespace only', (await exec(root, 'refresh')).code === 0 && read(root, PAGE) !== converted && read(root, PAGE).replace(/\s+/g, '') === converted.replace(/\s+/g, ''));
+    eq('UI-WEB-365 UI-WEB-211 the check accepts the instance after it', '0 ui-web-embed: OK (2 checked, 0 unmarked)', sum(await exec(root, 'check')));
   }
 
   // ---- UI-WEB-210: insignificant whitespace; pre, textarea and attribute values are significant -----------------------------------------------------

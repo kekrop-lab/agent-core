@@ -135,6 +135,9 @@ function toElement(entry) {
     ownStates: resolved ? entry.ownStates : own.states.map(entities.stateOf),
     derived: resolved ? entry.derived : [],
     builtFrom: own.builtFrom,
+    // The custom properties an instance may own in `style` (UI-PAL-17): always the own spec's list, never the chain's (UI-PAL-18). Not a
+    // key of the map: the one reader that needs it is the embed command.
+    customProperties: own.customProperties,
     // The base state that combinations of states are composed against (UI-PAL-14): the resolved one, `baseDeclared` being what
     // the spec or its chain wrote. Not a key of the map (UI-LNK-32): the one reader that needs it is the embed command.
     base: resolved ? entry.base : (own.base !== null ? own.base : (own.states.some((s) => s.name === 'default') ? 'default' : null)),

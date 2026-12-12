@@ -36,10 +36,16 @@ For the finding of no match, the nearest state is the one whose first difference
 
 ### UI-WEB-197 — A copy is judged after the copies nested in it, and the result does not depend on the order of the files or of the copies
 - **kind:** req
-- **depends:** UI-WEB-180, UI-WEB-190, UI-WEB-193, UI-WEB-194, UI-WEB-198, UI-WEB-209, UI-WEB-210
+- **depends:** UI-WEB-180, UI-WEB-190, UI-WEB-193, UI-WEB-194, UI-WEB-198, UI-WEB-209, UI-WEB-210, UI-WEB-330, UI-WEB-331, UI-WEB-335, UI-WEB-338, UI-WEB-395
 
-A copy nested in another copy is judged and converted first, so the outer copy is compared with the nested ones as the instances they became, as UI-WEB-194 compares (UI-WEB-210); a nested instance that differs from the one the sample of the outer element holds at that place differs the child list there, and a nested instance inside a slot fill is opaque (UI-WEB-190). The marks of the sample of an element are inferred before any copy of that element is converted (UI-WEB-198).
+A copy nested in another copy is judged and converted first, so the outer copy is compared with the nested ones as the instances they became, as UI-WEB-194 compares (UI-WEB-210); a nested instance is compared with the one the sample of the outer element holds at that place, and a difference at a text or slot mark of the outer element that passes through the nested instance (UI-WEB-330, UI-WEB-331, UI-WEB-335, UI-WEB-338) is allowed as at a mark on the outer element's own markup, while one that differs at any other place differs the child list there; a nested instance inside a slot fill is opaque (UI-WEB-190). When the marks of the sample of an element are read, and what a nested copy in it counts for, UI-WEB-395 says.
 The outcome is a function of the sample files and the palette: reading the files or the copies in another order gives the same marks, the same instances and the same findings. A cycle (UI-WEB-180) has no order and is reported as UI-WEB-209 says.
+
+### UI-WEB-395 — The sample of an element is read after the copies nested in it are converted, and the record a nested copy gets in the same run counts as a passed-through mark of the outer element
+- **kind:** req
+- **depends:** UI-WEB-198, UI-WEB-330, UI-WEB-331
+
+The marks of the sample of an element are inferred before any copy of that element is converted (UI-WEB-198). The sample is read after the copies nested in it are converted, so the record that a nested copy in the sample gets in the same run counts as a passed-through mark of the outer element (UI-WEB-330, UI-WEB-331), whatever the order of the files or of the copies, and no slot is inferred at that place for the other copies of the outer element.
 
 ### UI-WEB-198 — The marks missing in the sample of X for a state are inferred from the copies of X in all samples that differ from it only at places that can be marked
 - **kind:** req
@@ -57,10 +63,10 @@ Texts and values are compared as written, never decoded (UI-WEB-176), a text aft
 
 ### UI-WEB-200 — An element whose children differ between the copies and the sample becomes a slot mark, the whole child list being the slot
 - **kind:** req
-- **depends:** UI-WEB-175, UI-WEB-190, UI-WEB-198, UI-WEB-199, UI-WEB-201, UI-WEB-210, UI-WEB-213
+- **depends:** UI-WEB-175, UI-WEB-190, UI-WEB-198, UI-WEB-197, UI-WEB-199, UI-WEB-201, UI-WEB-210, UI-WEB-213, UI-WEB-330
 
 The walk goes down the sample and an aligned copy together: two elements are paired when their tags are equal, and their children are paired when both lists, without their insignificant whitespace (UI-WEB-210), hold the same number of nodes of the same kinds in the same order. The deepest element whose children are not so paired, or whose paired text holds a place of UI-WEB-199, is where they differ; the walk never marks a place above it.
-An element where the children differ and that UI-WEB-199 does not mark, because its sample content is empty or has elements or some aligned copy holds an element there, or a text there contains `<` (UI-WEB-213), gets a `<name>` slot mark (UI-WEB-175); the root may be one. A nested instance in the copy is one child node, compared byte for byte, so one that differs from the sample's marks the slot of its parent (UI-WEB-190).
+An element where the children differ and that UI-WEB-199 does not mark, because its sample content is empty or has elements or some aligned copy holds an element there, or a text there contains `<` (UI-WEB-213), gets a `<name>` slot mark (UI-WEB-175); the root may be one. A nested instance in the copy is one child node, compared as UI-WEB-197 says, so one that differs at a place no mark of the outer element covers marks the slot of its parent (UI-WEB-190); no passed-through mark (UI-WEB-330) is ever inferred.
 
 ### UI-WEB-201 — An inference that is neither a single text nor a whole child list is ambiguous: nothing is written for that element, and each copy it keeps from matching is reported
 - **kind:** req

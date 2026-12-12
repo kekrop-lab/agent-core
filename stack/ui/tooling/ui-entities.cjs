@@ -34,6 +34,8 @@ const path = require('path');
 
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// UI-PAL-17: a custom property name, `--` and at least one of A-Z a-z 0-9 - _ (letter case kept).
+const CUSTOM_PROPERTY_RE = /^--[A-Za-z0-9_-]+$/;
 const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const CANONICAL_VERSION_RE = /^(?:0|[1-9][0-9]*)$/;
 const SCREEN_REF_RE = /^[^\s/\\@]+$/;
@@ -306,6 +308,17 @@ function validatePalette(root, rootReal, spec, text, level) {
     }
     base = spec.base;
   }
+  // UI-PAL-17: the optional list of the custom properties an instance may own in its `style`; an empty list is no list. It belongs to
+  // the own spec (UI-PAL-18): `extends` does not carry it, so it stays out of the resolved contract.
+  const customProperties = [];
+  if ('customProperties' in spec) {
+    if (!Array.isArray(spec.customProperties)) return { reason: `"customProperties" must be an array of custom property names, got ${JSON.stringify(spec.customProperties)}` };
+    for (const n of spec.customProperties) {
+      if (typeof n !== 'string' || !CUSTOM_PROPERTY_RE.test(n)) return { reason: `"customProperties" entry ${JSON.stringify(n)} must be "--" followed by letters, digits, "-" or "_"` };
+      if (customProperties.includes(n)) return { reason: `"customProperties" entry ${JSON.stringify(n)} is duplicated` };
+      customProperties.push(n);
+    }
+  }
 
   for (const key of ['sizes', 'variants']) {
     const v = spec[key];
@@ -348,7 +361,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext, base,
+      id: spec.id, version: spec.version, ext: e.ext, base, customProperties,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),

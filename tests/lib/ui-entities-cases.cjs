@@ -423,4 +423,45 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   eq('UI-STR-17 the migrated project is checked', 'ui-linkage: OK (1 elements, 1 components)\n', ok.stdout);
 }
 
-finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error)');
+// ---- UI-PAL-17, UI-PAL-18, UI-ENT-4, UI-STP-8: the optional list `customProperties` of a base element or a block ------------
+{
+  const root = tmp('ui-entities-custom-properties');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  base(root, 'DS-LIST', 1, { customProperties: ['--width-chars', '--Gap_1', '---x', '--0'] });
+  base(root, 'DS-EMPTY', 1, { customProperties: [] });
+  base(root, 'DS-NONE', 1);
+  base(root, 'DS-CHILD', 1, { extends: 'DS-LIST@1' });
+  base(root, 'DS-CHILDLIST', 1, { extends: 'DS-LIST@1', customProperties: ['--own'] });
+  block(root, 'DS-BLOCKLIST', 1, { customProperties: ['--cols'] });
+  const bad = {
+    'DS-NOTARRAY': '--width', 'DS-NOTARRAYOBJ': { '--a': 1 }, 'DS-NULL': null, 'DS-NONSTRING': [1], 'DS-NOPREFIX': ['width'], 'DS-ONEDASH': ['-width'], 'DS-DASHES': ['--'],
+    'DS-SPACE': ['--a b'], 'DS-COLON': ['--a:b'], 'DS-DUP': ['--a', '--a'], 'DS-EMPTYNAME': [''], 'DS-DOT': ['--a.b'],
+  };
+  for (const [id, v] of Object.entries(bad)) base(root, id, 1, { customProperties: v });
+  base(root, 'DS-CASE', 1, { customProperties: ['--a', '--A'] });
+  block(root, 'DS-BLOCKBAD', 1, { customProperties: 'x' });
+  screen(root, 'with-list', { customProperties: 'ignored' });
+  layout(root, 'with-list', { customProperties: 7 });
+  const r = ent.discover(root);
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const own = (id) => r.entries.find((e) => e.id === id).own.customProperties.join(' ');
+  eq('UI-PAL-17 UI-PAL-4 UI-STP-4 the list is read in the order written, letter case kept, digits, "-" and "_" allowed', '--width-chars --Gap_1 ---x --0', own('DS-LIST'));
+  eq('UI-PAL-17 an empty list is the same as no key: no property', '', own('DS-EMPTY'));
+  eq('UI-PAL-17 an element without the key lists no property', '', own('DS-NONE'));
+  eq('UI-PAL-17 two names that differ in letter case are two names, not a duplicate', '', code(pp(BASE('DS-CASE'), 'ds-case')));
+  eq('UI-PAL-17 UI-PAL-4 UI-STP-5 a block carries the list too', '--cols', own('DS-BLOCKLIST'));
+  for (const id of Object.keys(bad)) eq(`UI-PAL-17 UI-ENT-4 a value or an entry that UI-PAL-17 does not describe makes the passport of ${id} malformed`, 'malformed', code(pp(BASE(id), id.toLowerCase())));
+  eq('UI-PAL-17 UI-ENT-4 UI-STP-8 a block with a value that is no array is malformed', 'malformed', code(pp(BLOCK('DS-BLOCKBAD'), 'ds-blockbad')));
+  eq('UI-PAL-17 UI-ENT-4 the reason names the key and the entry', '"customProperties" entry "--" must be "--" followed by letters, digits, "-" or "_"', r.problems.find((x) => x.path === pp(BASE('DS-DASHES'), 'ds-dashes')).reason);
+  eq('UI-PAL-17 UI-ENT-4 the reason of a duplicate names the entry', '"customProperties" entry "--a" is duplicated', r.problems.find((x) => x.path === pp(BASE('DS-DUP'), 'ds-dup')).reason);
+  const sl = r.problems.filter((x) => x.path.includes('/screens/') || x.path.includes('/layouts/'));
+  check('UI-PAL-17 UI-STP-8 a screen passport and a layout passport define no such key: it is ignored, whatever its value', sl.length === 0, JSON.stringify(sl));
+  eq('UI-PAL-18 an element that extends another has an empty own list, whatever the chain lists', '', own('DS-CHILD'));
+  eq('UI-PAL-18 an element that extends another and lists names has its own names and none of the chain', '--own', own('DS-CHILDLIST'));
+  const resolved = r.entries.find((e) => e.id === 'DS-CHILDLIST');
+  check('UI-PAL-18 the list is no entry of the resolved contract that UI-PAL-11 builds', !('customProperties' in resolved) && resolved.states !== null, 'the resolved entry carries it');
+  const el = (id) => require(LINKAGE).readPalette(root).elements.get(id);
+  eq('UI-PAL-17 UI-PAL-18 the palette gives its readers the own list of each element', '--own||--width-chars --Gap_1 ---x --0', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.customProperties.join(' ')).join('|'));
+}
+
+finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error, the own list of custom properties)');

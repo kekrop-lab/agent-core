@@ -14,9 +14,9 @@ An instance skipped for want of a state (UI-WEB-171) prints no line, and `EMBED-
 
 ### UI-WEB-163 — `check --elements <file>` judges, in every sample, the instances of the listed elements and of the elements that embed them, and the default is every instance in every sample
 - **kind:** req
-- **depends:** UI-WEB-150, UI-WEB-161, UI-WEB-177, UI-WEB-372
+- **depends:** UI-WEB-150, UI-WEB-161, UI-WEB-177, UI-WEB-372, UI-WEB-393
 
-`--elements <file>` is a file of element IDs, one per line, as the file of the screenshot `compare` is. The check then judges the instances of a listed element and of every element whose sample holds an instance of a listed one, directly or through the samples of others (UI-WEB-177), in every sample of every element, screen and layout: a changed element is found where it is embedded, not in its own sample. An ID that is no palette element is exit 2 naming it. Without the option every instance is judged. The option narrows no declaration judgement: the `data-ds-attr` of every state sample of every palette element is judged with or without it (UI-WEB-372).
+`--elements <file>` is a file of element IDs, one per line, as the file of the screenshot `compare` is. The check then judges the instances of a listed element and of every element whose sample holds an instance of a listed one, directly or through the samples of others (UI-WEB-177), in every sample of every element, screen and layout: a changed element is found where it is embedded, not in its own sample. An ID that is no palette element is exit 2 naming it. Without the option every instance is judged. The option narrows no declaration judgement: the `data-ds-attr` of every state sample of every palette element is judged with or without it (UI-WEB-372), and so is every pair of states of every element (UI-WEB-393).
 `--only` narrows the instances further by the element and state they stand for; the two options both apply.
 
 ### UI-WEB-164 — Without `--release` a drift of an instance tagged with an older plain-integer version is the non-failing line `DEBT-EMBED-DRIFT`, and with `--release` it fails

@@ -66,7 +66,7 @@ function createComposer(root, palette) {
     try {
       T = f.text.slice(R.start, R.end);
       els = markup.elements(T);
-      marks = readMarks(T, els, readSheets, id);
+      marks = readMarks(T, els, readSheets, id, palette.get(id).customProperties || []);
     } catch (e) {
       if (e instanceof markup.ParseError) return bad(`sample unparsable: the expansion of the sample cannot be parsed: ${e.message}`);
       throw e;
@@ -116,7 +116,7 @@ function createComposer(root, palette) {
     }
     let els;
     try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
-    const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(composed.text, els, readSheets, id);
+    const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(composed.text, els, readSheets, id, palette.get(id).customProperties || []);
     if (marks.error !== undefined) return unparsable(baseSrc.sample, marks.error.replace('mark rule broken: ', 'mark rule broken in the composed text: '));
     if (!els[0].closed) return unparsable(baseSrc.sample, 'sample unparsable: the root of the composed text has no end tag');
     return { html: pageOf(baseSrc, composed.text, baseFor), sample: baseSrc.sample };
