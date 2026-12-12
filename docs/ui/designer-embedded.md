@@ -64,18 +64,23 @@ It tells what is refused: a `style` entry without the list or off the root (UI-W
 
 The text the web layer gives the Designer tells that a declaration refused by UI-WEB-248 is cleared by removing the name from `data-ds-attr` or by making the attribute a state of the element.
 
-### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns, and what `EMBED-STATE-INDISTINCT` means
+### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns
 - **kind:** req
-- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-392, UI-DSG-61, UI-DSG-77
+- **depends:** UI-WEB-391, UI-DSG-77, UI-DSG-85, UI-DSG-89
 
-The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, a slot content or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one.
-It says that `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>` (UI-WEB-392) means that the two named states differ only at places an instance owns, so an instance cannot be told to be in one of them rather than the other and `check` can never catch a state named wrongly (UI-WEB-390). It tells that the line is printed for the samples whether or not an instance names either state, that it fails `check` (UI-DSG-61) and `refresh`, and that only a change of a sample clears it.
+The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, the content of a slot that an instance can fill or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one, and so is the fill of a closed slot (UI-DSG-85). What `EMBED-STATE-INDISTINCT` means is told by UI-DSG-89.
+
+### UI-DSG-89 — The Designer's instructions of the web layer say what `EMBED-STATE-INDISTINCT` means
+- **kind:** req
+- **depends:** UI-WEB-390, UI-WEB-392, UI-DSG-61, UI-DSG-80
+
+The text the web layer gives the Designer says that `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>` (UI-WEB-392) means that the two named states differ only at places an instance owns, so an instance cannot be told to be in one of them rather than the other and `check` can never catch a state named wrongly (UI-WEB-390). It tells that the line is printed for the samples whether or not an instance names either state, that it fails `check` (UI-DSG-61) and `refresh`, and that only a change of a sample clears it.
 
 ### UI-DSG-81 — The Designer's instructions of the web layer say how `EMBED-STATE-INDISTINCT` is cleared, and that the tool never invents the difference
 - **kind:** req
 - **depends:** UI-WEB-393, UI-WEB-394, UI-DSG-63, UI-DSG-80
 
-The text the web layer gives the Designer tells to clear the finding by editing the sample of the state named second so that it differs from the sample of the state named first at a place no instance owns (UI-DSG-80), or by removing a state that stands for no visible difference. It says that changing the default text, the default slot content or the value of an owned attribute clears nothing, and that `refresh` never writes a sample for the finding (UI-WEB-394), since the tool never guesses (UI-DSG-63).
+The text the web layer gives the Designer tells to clear the finding by editing the sample of the state named second so that it differs from the sample of the state named first at a place no instance owns (UI-DSG-80), or by removing a state that stands for no visible difference. It says that changing the default text, the default content of a slot that an instance can fill or the value of an owned attribute clears nothing, and that `refresh` never writes a sample for the finding (UI-WEB-394), since the tool never guesses (UI-DSG-63).
 It tells that the finding is judged for every state sample of every element on every run, whatever `--elements`, `--only` and `--release` select (UI-WEB-393), so a sample that no Task changed is reported too, and that two states of one element that name one sample file are always a pair.
 
 ### UI-DSG-82 — The Designer's instructions of the web layer say that an owned `style` is no change between two states and a `style` the sample does not declare owned is
@@ -83,3 +88,50 @@ It tells that the finding is judged for every state sample of every element on e
 - **depends:** UI-WEB-384, UI-DSG-78, UI-DSG-80
 
 The text the web layer gives the Designer tells that an owned `style` (UI-DSG-78) is an owned attribute like any other (UI-WEB-384): a difference in its value or presence between two states is no change of their own (UI-DSG-80), since an instance writes its own `style` whatever state it names. It says that a `style` that the sample does not declare owned stays part of the sample, so a difference there is such a change.
+
+### UI-DSG-83 — The Designer's instructions of the web layer say when to write `data-ds-closed-slot` and what it does
+- **kind:** req
+- **depends:** UI-WEB-397, UI-WEB-398, UI-WEB-399, UI-DSG-62
+
+The text the web layer gives the Designer tells to write `data-ds-closed-slot="<name>"`, with one slot name equal to the `data-ds-slot` name of the same element, on the slot element of a nested instance in the sample of an element X when X renders that slot itself, in every instance, instead of letting its instances fill it: the content differs between the states of X, or no instance of X is meant to change it (UI-WEB-397). It says that the fill is then X's own markup: the expansion writes it as the sample holds it, `refresh` keeps it, `check` compares it, and an instance of X lists no fill for the name (UI-WEB-398, UI-WEB-399).
+It tells that without the attribute the slot passes through as before, and that no command writes the attribute for the Designer.
+
+### UI-DSG-84 — The Designer's instructions of the web layer say what is refused for `data-ds-closed-slot` and how each refusal is cleared
+- **kind:** req
+- **depends:** UI-WEB-401, UI-WEB-402, UI-WEB-404, UI-WEB-427, UI-DSG-63, UI-DSG-83
+
+The text the web layer gives the Designer tells that `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>` (UI-WEB-401) is printed for a value that is not equal to the `data-ds-slot` name of its own element (another name, several names, an empty value), and for an attribute at a place that UI-WEB-427 does not allow: it belongs on the slot element of a nested instance in the sample of the element that fills the slot itself, and elsewhere (a screen, a layout, a fill) it stands only where the expansion of an instance writes it. It tells that each is cleared by correcting the name or by removing the attribute, that the line fails `check` and `refresh` and that `refresh` never edits the sample for it (UI-WEB-402), since the tool never guesses (UI-DSG-63).
+It says that `convert` leaves an existing attribute as written and never adds one (UI-WEB-404).
+
+### UI-DSG-85 — The Designer's instructions of the web layer say that the fill of a closed slot is a change of the state that no instance owns
+- **kind:** req
+- **depends:** UI-WEB-400, UI-DSG-80, UI-DSG-81, UI-DSG-83
+
+The text the web layer gives the Designer tells that two states of an element that differ only inside the fill of a closed slot are distinct (UI-WEB-400): the fill is X's own markup, so it is a change at a place no instance owns (UI-DSG-80), the one slot content that is, and writing `data-ds-closed-slot` on that slot clears `EMBED-STATE-INDISTINCT` for such a pair (UI-DSG-81). It says that this applies only when the element means to render the slot itself, and that the attribute is no way to silence the finding for a slot that instances are meant to fill (UI-DSG-83).
+
+### UI-DSG-90 — The Designer's instructions of the web layer say how a closed slot behaves in an instance of several states and how its conflicts are cleared
+- **kind:** req
+- **depends:** UI-WEB-426, UI-WEB-428, UI-WEB-429, UI-DSG-72, UI-DSG-83
+
+The text the web layer gives the Designer tells that `data-ds-closed-slot` is an attribute of a state sample like any other in a combination of states (UI-WEB-426): it is kept when the base state and the named states agree on it, and a combination never closes or reopens a slot while another of its states changes what that slot holds (UI-WEB-428). It says that such a pair, and two states that write the attribute differently, give `EMBED-STATE-CONFLICT`, which an instance can never clear because it cannot fill a closed slot (UI-WEB-429), and that `convert` reports a set of such states as `CONVERT-UNMATCHED` with `states conflict at <place>`.
+It tells that the conflict is cleared as every other one is (UI-DSG-72): by making the states agree on the attribute, or by moving the change of the fill into the state that also closes or reopens the slot.
+
+### UI-DSG-86 — The Designer's instructions of the web layer say how to declare the root tags that an instance owns, what is refused, and that the tool never infers a declaration
+- **kind:** req
+- **depends:** UI-PAL-19, UI-PAL-20, UI-WEB-407, UI-WEB-410, UI-WEB-411, UI-WEB-414, UI-DSG-77
+
+The text the web layer gives the Designer tells that an element lets its instances choose their root tag, a heading whose level the caller picks for example, in two steps: list the tags in `ownedTags` of the element's own passport, a non-empty array of distinct lower-case tag names (UI-PAL-19), and write the root of the sample of every state with a tag from that list (UI-WEB-410). It says that the list is not inherited, so an element that extends another lists its own tags (UI-PAL-20).
+It tells what is refused: an empty list, a repeated or ill-formed name, and a sample whose root tag is outside the list, which is judged for every state sample on every run (UI-WEB-411). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it from copies (UI-WEB-414), as it never infers an owned attribute (UI-DSG-77).
+
+### UI-DSG-87 — The Designer's instructions of the web layer say how an instance and a composite choose a root tag, that no record is written for it, and how a refused tag is cleared
+- **kind:** req
+- **depends:** UI-WEB-408, UI-WEB-409, UI-WEB-412, UI-WEB-413, UI-WEB-414, UI-DSG-63, UI-DSG-86
+
+The text the web layer gives the Designer tells that an instance of such an element writes the tag it wants on its root, and that an instance of a composite does the same at the root of a nested instance whose element lists tags, within the list of that nested element (UI-WEB-412), a node inside a slot fill excepted. It says that no record is written for the tag, since the tag at the node is the whole choice (UI-WEB-413), and that `refresh` keeps it and `check` finds no drift at it (UI-WEB-409).
+It tells that a tag outside the list is `EMBED-TAG-REFUSED <file>:<line> <ID> <state> <tag> <set>` (UI-WEB-408), which leaves the instance untouched and is cleared by choosing a tag from the named list or, by hand, by adding the tag to the list of the element, and that a copy with such a tag stays unmatched in `convert` with the place `root tag` (UI-WEB-414), since the tool never guesses (UI-DSG-63).
+
+### UI-DSG-88 — The Designer's instructions of the web layer say that an owned root tag is no change between two states
+- **kind:** req
+- **depends:** UI-WEB-416, UI-DSG-80, UI-DSG-86
+
+The text the web layer gives the Designer tells that the root tag of an element that lists `ownedTags` is an owned place like any other (UI-WEB-416): two states whose samples differ only in it are `EMBED-STATE-INDISTINCT`, since an instance writes its own tag whatever state it names, so every state of such an element needs a change of its own elsewhere (UI-DSG-80). It says that the tag of a sample inside a nested instance counts the same when the nested element lists tags.

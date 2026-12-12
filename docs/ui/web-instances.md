@@ -20,24 +20,24 @@ An element is no slot until the sample of its element marks it: a container elem
 
 ### UI-WEB-176 — An instance records its overrides, fills, parent classes and owned attributes with `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr`, and nothing else
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-179, UI-WEB-251, UI-WEB-330
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-179, UI-WEB-251, UI-WEB-330, UI-WEB-397
 
 On an element of the instance whose nearest `data-ds` ancestor-or-self is the instance root, or a nested root that UI-WEB-330 lets a mark pass through, `data-ds-text` lists exactly the entries overridden there (UI-WEB-174), and the text or the attribute value stands where the sample of X holds the default one, as written, never decoded. `data-ds-slot="<name>"` marks a filled slot, and the markup inside the element is the fill: possibly empty, possibly holding instances.
-`data-ds-class` on the root of the instance lists the parent's classes (UI-WEB-179). `data-ds-attr` on an element lists the owned attributes that it carries (UI-WEB-251). An entry or a slot that is not named here is not overridden or filled, so it takes the default of the sample of X at every rewrite.
+`data-ds-class` on the root of the instance lists the parent's classes (UI-WEB-179). `data-ds-attr` on an element lists the owned attributes that it carries (UI-WEB-251). An entry or a slot that is not named here is not overridden or filled, so it takes the default of the sample of X at every rewrite. These four record the instance; `data-ds-closed-slot` is no record of it but a statement of the sample of X at a nested instance's slot (UI-WEB-397).
 
 ### UI-WEB-177 — The expansion of an instance is the markup of the root element of the sample of X, resolved, with the overrides, fills and parent classes applied
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-180, UI-WEB-221, UI-WEB-252
+- **depends:** UI-WEB-27, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-180, UI-WEB-221, UI-WEB-252, UI-WEB-407
 
-The expansion is the markup of the first element tagged with X in the sample of X for S (the composition of UI-WEB-221 for several states), from its start tag to its end tag, byte for byte, with these changes: each instance inside it replaced by its own expansion (UI-WEB-180); each overridden value written at the place its entry marks; each filled slot's content replaced by the fill, whose instances are expanded in turn; the owned attributes written as UI-WEB-252 says, the sample's own value of an owned attribute never; every mark of X that is neither overridden nor filled removed with the whitespace before it; the start tag of the root as UI-WEB-178 says.
+The expansion is the markup of the first element tagged with X in the sample of X for S (the composition of UI-WEB-221 for several states), from its start tag to its end tag, byte for byte, with these changes: each instance inside it replaced by its own expansion (UI-WEB-180); each overridden value written at the place its entry marks; each filled slot's content replaced by the fill, whose instances are expanded in turn; the owned attributes written as UI-WEB-252 says, the sample's own value of an owned attribute never; the tag name of an owned root tag written as UI-WEB-407 says; every mark of X that is neither overridden nor filled removed with the whitespace before it; the start tag of the root as UI-WEB-178 says.
 Indentation and line breaks stay as the sample of X has them. A value is written verbatim, so the expansion is a pure function of the samples and the instance.
 
 ### UI-WEB-178 — The start tag of an expansion keeps the attributes of the sample's root in order, and its class list, state and records are written in a fixed order
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-219, UI-WEB-221, UI-WEB-252
+- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-219, UI-WEB-221, UI-WEB-252, UI-WEB-397
 
 The start tag keeps the attributes of the root of the sample of X, in order and as written (those of the composition for several states, UI-WEB-221), with `data-ds-state`, `data-ds-class`, `data-ds-text`, `data-ds-attr` and `data-ds-slot` of the sample dropped. The `class` value is the one written there, then a space and each parent class, separated by one space; with parent classes and no `class`, the attribute is added after the last one.
-Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, or the names of the states in the order of UI-WEB-219, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot.
+Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, or the names of the states in the order of UI-WEB-219, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot, and `data-ds-closed-slot` when the root is a listed slot (UI-WEB-397).
 
 ### UI-WEB-179 — A parent class on the instance root is allowed only when the parent owns it and X does not, and a class on the root that nothing accounts for is a finding
 - **kind:** req
@@ -64,9 +64,9 @@ The instance is left untouched with everything inside it, as UI-WEB-153 says; th
 
 ### UI-WEB-182 — The findings for a cycle, a nesting that is too deep, an expansion that is too large, and a source or a file that cannot be used are `EMBED-CYCLE`, `EMBED-TOO-DEEP`, `EMBED-TOO-LARGE`, `EMBED-SOURCE-UNPARSABLE` and `EMBED-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191, UI-WEB-240, UI-WEB-247, UI-WEB-248, UI-WEB-263
+- **depends:** UI-WEB-153, UI-WEB-174, UI-WEB-175, UI-WEB-180, UI-WEB-181, UI-WEB-191, UI-WEB-240, UI-WEB-247, UI-WEB-248, UI-WEB-263, UI-WEB-410
 
-`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 or the pairing bound of UI-WEB-240 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample> <reason>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174, UI-WEB-175 and UI-WEB-247, two entries on one attribute and a declaration refused by UI-WEB-248 included; the `<reason>` of every cause is that of UI-WEB-263) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
+`EMBED-CYCLE <file>:<line> <ID> <state>` (UI-WEB-180), `EMBED-TOO-DEEP <file>:<line> <ID> <state>` (the nesting cap of UI-WEB-180 is passed), `EMBED-TOO-LARGE <file>:<line> <ID> <state>` (the size bound of UI-WEB-191 or the pairing bound of UI-WEB-240 is passed), `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample> <reason>` (the sample that the state of X points to is missing, cannot be parsed or breaks the mark rules of UI-WEB-174, UI-WEB-175 and UI-WEB-247, two entries on one attribute and a declaration refused by UI-WEB-248 and a root tag outside `ownedTags` of UI-WEB-410 included; the `<reason>` of every cause is that of UI-WEB-263) and `EMBED-UNPARSABLE <file>` (the file being rewritten cannot be parsed, or the build of its output fails with an unexpected error).
 The instance named is left untouched with everything inside it; an `EMBED-UNPARSABLE` file is left whole. The output and the exit status are those of UI-WEB-153.
 
 ### UI-WEB-186 — For the parent-class rule an element owns the classes of UI-WEB-74 and UI-WEB-101, and a screen or a layout owns the classes on the nodes of its own samples outside every instance
@@ -123,23 +123,28 @@ The two commands read the sample files, every state sample of every palette elem
 
 ### UI-WEB-185 — An instance holds no condition, loop, expression or inclusion
 - **kind:** req
-- **depends:** UI-WEB-173, UI-WEB-176, UI-WEB-251
+- **depends:** UI-WEB-173, UI-WEB-176, UI-WEB-251, UI-WEB-397
 
-The marks and the values of an instance (UI-WEB-176) name places and give texts, classes and content; no attribute or text means a condition, a loop, a computed value or the inclusion of another file, and the commands evaluate none. An attribute outside those of UI-WEB-176 and not owned by the instance (UI-WEB-251) is plain markup, copied as written and read by nothing.
+The marks and the values of an instance (UI-WEB-176) name places and give texts, classes and content; no attribute or text means a condition, a loop, a computed value or the inclusion of another file, and the commands evaluate none. An attribute outside those of UI-WEB-176 and UI-WEB-397 and not owned by the instance (UI-WEB-251) is plain markup, copied as written and read by nothing.
 
 ### UI-WEB-330 — A text or slot mark inside a nested instance, or inside an unmarked copy, in the sample of X is a mark of X, and a fill stays opaque
 - **kind:** req
-- **depends:** UI-WEB-74, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-180, UI-WEB-190, UI-WEB-335, UI-WEB-338
+- **depends:** UI-WEB-74, UI-WEB-152, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-180, UI-WEB-190, UI-WEB-335, UI-WEB-338, UI-WEB-398, UI-WEB-405
 
-A `data-ds-text` entry or a `data-ds-slot` name written in the sample of X on a node whose nearest `data-ds` ancestor-or-self is a nested root (an instance of another element, or an unmarked copy of one, UI-WEB-152) is a mark of X when no slot fill lies between the node and that root and the name is recorded by one passed-through node only and not marked on X's own markup (UI-WEB-335, UI-WEB-338): it names that node as a place of X, exactly as UI-WEB-174 and UI-WEB-175 name a node of X's own markup, and the entry syntax, the text-only rule and the once-per-name rule are theirs. It is read in every state sample of X.
+A `data-ds-text` entry or a `data-ds-slot` name written in the sample of X on a node whose nearest `data-ds` ancestor-or-self is a nested root (an instance of another element, or an unmarked copy of one, UI-WEB-152) is a mark of X when no slot fill lies between the node and that root, the slot name is not listed in `data-ds-closed-slot` on the node (UI-WEB-398) and the name is recorded by one passed-through node only and not marked on X's own markup (UI-WEB-335, UI-WEB-338): it names that node as a place of X, exactly as UI-WEB-174 and UI-WEB-175 name a node of X's own markup, and the entry syntax, the text-only rule and the once-per-name rule are theirs. It is read in every state sample of X. A node inside a fill is told by UI-WEB-405.
+
+### UI-WEB-405 — A node inside a fill keeps belonging to the nearest instance of the fill, and the slot element is no part of its fill
+- **kind:** req
+- **depends:** UI-WEB-190, UI-WEB-330
+
 A node inside a fill, whether the fill of an instance nested in X or of an instance nested in that fill, keeps belonging to the nearest instance of the fill (UI-WEB-190). The node that carries `data-ds-slot` is the slot element and is no part of the fill: its content is what the nested instance fills there.
 
 ### UI-WEB-331 — A nested instance's own record of an entry or a fill at a node is the mark of X at that node, under the same name
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-181, UI-WEB-330
+- **depends:** UI-WEB-176, UI-WEB-181, UI-WEB-330, UI-WEB-398
 
 On a node inside an instance of Y nested in the sample of X, `data-ds-text` and `data-ds-slot` do two jobs at once: they are the record of that instance (UI-WEB-176) and they are the marks of X at that node (UI-WEB-330). An entry is the name that Y's sample marks there and X reuses it, so X exposes the place under the name Y gave it, and the text or the content that the sample of X holds there is X's default for it.
-An entry or a slot of such a node that Y's sample does not mark at that place is still `EMBED-NO-TARGET` or `EMBED-NO-SLOT` at the nested instance (UI-WEB-181), and no mark of X: a name cannot be exposed from a place that Y does not mark. A place that the nested instance neither overrides nor fills carries no record, so it is no mark of X.
+An entry or a slot of such a node that Y's sample does not mark at that place is still `EMBED-NO-TARGET` or `EMBED-NO-SLOT` at the nested instance (UI-WEB-181), and no mark of X: a name cannot be exposed from a place that Y does not mark. A place that the nested instance neither overrides nor fills carries no record, so it is no mark of X. A slot that the sample of X lists in `data-ds-closed-slot` at that node is no mark of X either (UI-WEB-398).
 
 ### UI-WEB-332 — An instance of X carries its own text or fill at a passed-through place, and it wins over the sample of X, which wins over the default of the nested element
 - **kind:** req
@@ -165,9 +170,15 @@ An unmarked copy that holds no mark of X behaves as before: the marked instances
 
 ### UI-WEB-335 — A name recorded by exactly one passed-through node of the sample of X is a mark of X; a name recorded by several is no mark, and those nested instances keep their own overrides
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-181, UI-WEB-189, UI-WEB-330, UI-WEB-338
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-WEB-181, UI-WEB-189, UI-WEB-330, UI-WEB-338, UI-WEB-398, UI-WEB-406
 
-A text entry or a slot name that the records of nested instances and the marks inside unmarked copies in one state sample of X write on exactly one passed-through node is a mark of X (UI-WEB-330), unless X marks the same name on its own markup (UI-WEB-338). When two or more passed-through nodes of that state sample write the same name, the name is no mark of X and no finding: each of those nested instances keeps its record as its own override or fill, as before UI-WEB-330, so a sample with two nested instances that override the same entry stays a usable source.
+A text entry or a slot name that the records of nested instances and the marks inside unmarked copies in one state sample of X write on exactly one passed-through node, a slot listed in `data-ds-closed-slot` not counted (UI-WEB-398), is a mark of X (UI-WEB-330), unless X marks the same name on its own markup (UI-WEB-338). When two or more passed-through nodes of that state sample write the same name, the name is no mark of X and no finding: each of those nested instances keeps its record as its own override or fill, as before UI-WEB-330, so a sample with two nested instances that override the same entry stays a usable source.
+What an instance of X lists at a name that is no mark of X is told by UI-WEB-406.
+
+### UI-WEB-406 — An instance of X that lists a duplicated name, a name on two nodes or a name the sample does not mark is `EMBED-NO-TARGET` or `EMBED-NO-SLOT`
+- **kind:** req
+- **depends:** UI-WEB-181, UI-WEB-189, UI-WEB-335
+
 An instance of X that lists such a duplicated name, or one that lists a name on two nodes, has no single place for it: `EMBED-NO-TARGET` for a text entry, `EMBED-NO-SLOT` for a slot (UI-WEB-189, UI-WEB-181). An entry of an instance of X that the sample of X does not mark, on a passed-through node or on any other, is `EMBED-NO-TARGET`, and a fill of a slot it does not mark is `EMBED-NO-SLOT` (UI-WEB-181).
 
 ### UI-WEB-336 — The text-only rule and the attribute rule of a text entry hold at a passed-through place as in the markup of X
@@ -178,9 +189,9 @@ A `<name>` entry on a passed-through node needs an element that holds text only,
 
 ### UI-WEB-337 — An owned attribute declared with `data-ds-attr` is never passed through a nested root
 - **kind:** req
-- **depends:** UI-WEB-247, UI-WEB-251, UI-WEB-330
+- **depends:** UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-412
 
-Only `data-ds-text` and `data-ds-slot` pass through (UI-WEB-330). A `data-ds-attr` on a node inside a nested instance in the sample of X is the record of that instance and a declaration of Y alone (UI-WEB-247, UI-WEB-251), and an instance of X cannot carry an owned attribute of a nested element.
+Only `data-ds-text` and `data-ds-slot` pass through (UI-WEB-330), besides the owned root tag of UI-WEB-412. A `data-ds-attr` on a node inside a nested instance in the sample of X is the record of that instance and a declaration of Y alone (UI-WEB-247, UI-WEB-251), and an instance of X cannot carry an owned attribute of a nested element.
 
 ### UI-WEB-338 — A name that X marks on a node of its own markup stays X's own mark, and a nested record of the same name is no mark of X and keeps its own override
 - **kind:** req

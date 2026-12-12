@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.55.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.56.0 — do not edit here; open a task in agent-core -->
 # Publish Layout Contract — Shared Directory Layout for Published Reports
 
 Portable, cross-stack contract for any CI job that publishes a browsable report (Qodana's SARIF/HTML

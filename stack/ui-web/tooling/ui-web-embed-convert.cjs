@@ -100,13 +100,16 @@ const MAX_WALK_DEPTH = 500;
 
 const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
 
+// UI-WEB-397: the attribute of the sample of an outer element at the slot of a nested instance; `convert` keeps it and never writes it.
+const CLOSED = 'data-ds-closed-slot';
+
 function convert(env) {
   const { dryRun, palette, files, shownBy, loadFile, setText, resetSources, resolveSample, ownedOfParent, ownedOfElement, parseFile, checkInstance } = env;
   // The scope of the paths (UI-WEB-320 to UI-WEB-326) is a choice of files. Everything is read, judged and rewritten in memory as in a run with
   // no path; only what is written, printed and counted is limited to the files of the scope, and the marks inferred for a sample outside it
   // are withheld.
   const inScope = env.inScope === undefined || env.inScope === null ? () => true : env.inScope;
-  const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE } = env.helpers;
+  const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan } = env.helpers;
 
   // ---------------------------------------------------------------------------
   // Copies
@@ -161,7 +164,7 @@ function convert(env) {
       depth[i] += 1;
       const rec = {
         el, id, depth: depth[i], tooDeep: depth[i] > MAX_DEPTH,
-        marksOnly: el.attrs.has('data-ds-text') || el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr'),
+        marksOnly: el.attrs.has('data-ds-text') || el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr') || el.attrs.has(CLOSED),
       };
       if (rec.tooDeep) skipEnd = el.end;
       list.push(rec);
@@ -275,12 +278,42 @@ function convert(env) {
     return { off: ce.start, place: `element ${ce.name}` };
   }
 
+  // The attribute `data-ds-closed-slot` of the copy's element `ce` that stands at a slot `si` of the sample, the sample's own or one passed
+  // through from a nested instance (UI-WEB-404). The attribute is no difference there, and the expansion of the instance writes it back after
+  // the record, so `convert` leaves it where the copy has it. Elsewhere it is a difference. A copy that carries it on its own root never gets
+  // here: it is `marks without a state` (UI-WEB-419).
+  const closedSpan = (g, si, ce, mode) => (
+    (mode === 'match' || mode === 'infer') && g.marks.slotOf.has(si) ? spanOf(ce, CLOSED) : undefined
+  );
+
+  // UI-WEB-414: the list of the owned root tags when the node `si` of the sample side is a place of one, else null. The root of the sample of an
+  // element that lists tags is one in a match or an infer walk; a nested root outside every fill whose element lists tags (UI-WEB-412) is one
+  // in the walk through a nested instance. What lies in the default content of a slot (strict) or in a fill (plain) is compared as written.
+  function tagPlaceOf(g, si, walkMode) {
+    if (si === 0 && (walkMode === 'match' || walkMode === 'infer')) return g.marks.rootTags.length > 0 ? g.marks.rootTags : null;
+    if (walkMode === 'nested' && g.marks.tagSet.has(si)) return g.marks.tagSet.get(si);
+    return null;
+  }
+  // Whether the nested root `a` of the sample may stand for the node `b` of the copy at a child position: the same tag name, or a place of an
+  // owned root tag where the copy holds the same element, whatever its tag: the walk of the node judges the tag against the list (`root tag`
+  // when it is outside) and the rest of the node, so a bad tag is no difference that could be marked as a slot.
+  const sameNameAt = (g, a, b, mode) => g.S.els[a].name === g.C.els[b].name
+    || ((mode === 'nested' || mode === 'match' || mode === 'infer') && g.marks.tagSet.has(a) && hasDs(g.C.els[b]) && tagIdOf(g.C.els[b].attrs.get('data-ds')) === tagIdOf(g.S.els[a].attrs.get('data-ds')));
+
   // The start tags of the pair: equal to the start tag of the expansion, the overridable attribute values aside. Returns {diff} or {}.
-  function tagCompare(g, si, ci, mode) {
+  function tagCompare(g, si, ci, mode, tagList) {
     const { S, C } = g;
     const se = S.els[si];
     const ce = C.els[ci];
     const real = mode === 'match' || mode === 'infer';
+    // UI-WEB-414: the tag of the copy at a place of an owned root tag is the tag the expansion writes, when the list holds it as written
+    // (and the copy is void exactly where the sample is, so that no end tag goes missing); any other tag is no match, at the place `root tag`.
+    let tagEdit = null;
+    if (tagList !== null) {
+      const written = startName(C.text, ce);
+      if (!tagList.includes(written) || (se.void === true) !== (ce.void === true)) return { diff: { off: ce.start, place: 'root tag' } };
+      tagEdit = { start: se.start + 1, end: nameEnd(S.text, se), insert: written };
+    }
     const isRoot = si === 0 && real;
     const attrEntry = new Map();
     for (const x of real ? (g.marks.entriesOf.get(si) || []) : []) {
@@ -297,7 +330,7 @@ function convert(env) {
         if (s !== undefined && c !== undefined && S.text.slice(s.start, s.end) !== C.text.slice(c.start, c.end)) cands.push(a);
       }
     }
-    const edits = [];
+    const edits = tagEdit === null ? [] : [tagEdit];
     let classEdit = null;
     let rootPoint = -1;
     if (isRoot) {
@@ -354,6 +387,11 @@ function convert(env) {
     let cTag = C.text.slice(ce.start, ce.tagEnd);
     // The copy of a set is compared with its root classes in the order of the composition, the order that is written (UI-WEB-233).
     if (classEdit !== null) cTag = markup.applyEdits(cTag, [{ start: classEdit.start - ce.start, end: classEdit.end - ce.start, insert: classEdit.insert }]);
+    const closed = closedSpan(g, si, ce, mode);
+    if (closed !== undefined) {
+      const r = removal(C.text, ce, closed);
+      cTag = markup.applyEdits(cTag, [{ start: r.start - ce.start, end: r.end - ce.start, insert: '' }]);
+    }
     if (expected !== cTag && spaced(expected) !== spaced(cTag)) return { diff: tagDiff(expected, cTag, ce, isRoot) };
     if (mode === 'match' && classEdit !== null) g.rec.classEdit = classEdit;
     if (mode === 'match') for (const entry of overridden) g.rec.overrides.push({ si, entry });
@@ -379,7 +417,7 @@ function convert(env) {
       }
       const sa = S.els[a.idx];
       const cb = C.els[b.idx];
-      if (sa.name !== cb.name) return { off: cb.start, place: `element ${cb.name}` };
+      if (!sameNameAt(g, a.idx, b.idx, mode)) return { off: cb.start, place: `element ${cb.name}` };
       // A nested instance is walked as plain, except that the marks passing through it are honoured when the walk is a match (UI-WEB-197).
       const d = walkEl(g, a.idx, b.idx, mode === 'nested' || (mode === 'match' && hasDs(sa)) ? 'nested' : (mode === 'plain' || hasDs(sa) ? 'plain' : mode), pre);
       if (d !== null) return d;
@@ -389,7 +427,7 @@ function convert(env) {
 
   const sameShape = (g, sk, ck) => sk.length === ck.length && sk.every((a, i) => {
     const b = ck[i];
-    return a.k === b.k && (a.k === 't' || g.S.els[a.idx].name === g.C.els[b.idx].name);
+    return a.k === b.k && (a.k === 't' || sameNameAt(g, a.idx, b.idx, 'infer'));
   });
 
   // The children of a pair in the infer mode: where they are not paired, or a text differs, the place is recorded (UI-WEB-199, 200, 201).
@@ -401,7 +439,11 @@ function convert(env) {
       // mark that passes through it, which is a mark already and so no place to infer (UI-WEB-198, UI-WEB-330): the same walk as the match, or
       // the result would depend on which file was converted first.
       for (let i = 0; i < sk.length && paired; i++) {
-        if (sk[i].k === 'e' && hasDs(S.els[sk[i].idx]) && walkEl(g, sk[i].idx, ck[i].idx, 'nested', pre) !== null) paired = false;
+        if (sk[i].k !== 'e' || !hasDs(S.els[sk[i].idx])) continue;
+        const nd = walkEl(g, sk[i].idx, ck[i].idx, 'nested', pre);
+        // A root tag outside the list (UI-WEB-414) is the copy's own difference, never a place for a slot mark: the copy is not matched.
+        if (nd !== null && nd.place === 'root tag') return nd;
+        if (nd !== null) paired = false;
       }
     }
     if (paired) {
@@ -430,7 +472,8 @@ function convert(env) {
     // a match and the nodes below it stay in the nested walk.
     const mode = walkMode === 'nested' ? (g.marks.through.has(si) ? 'match' : 'plain') : walkMode;
     const real = mode === 'match' || mode === 'infer';
-    const t = tagCompare(g, si, ci, mode);
+    const tagList = tagPlaceOf(g, si, walkMode);
+    const t = tagCompare(g, si, ci, mode, tagList);
     if (t.diff !== undefined) return t.diff;
     if (mode === 'match') g.rec.pairs.set(si, ci);
     const inPre = pre || PRE.has(se.name);
@@ -441,7 +484,8 @@ function convert(env) {
     let d = null;
     if (slot !== undefined) {
       // A marked slot takes any content; a content equal to the default is recorded as nothing (UI-WEB-176).
-      if (mode === 'match' && pairChildren(g, sk, ck, 'strict', inPre, ci) !== null) g.rec.fills.push({ si, name: slot });
+      // A copy that carries the attribute at the slot is a fill whatever its content: the record the instance needs for it comes with it.
+      if (mode === 'match' && (pairChildren(g, sk, ck, 'strict', inPre, ci) !== null || closedSpan(g, si, ce, mode) !== undefined)) g.rec.fills.push({ si, name: slot });
     } else if (textEntry !== undefined) {
       const firstEl = ck.find((n) => n.k === 'e');
       if (firstEl !== undefined) return { off: C.els[firstEl.idx].start, place: `element ${C.els[firstEl.idx].name}` };
@@ -455,7 +499,12 @@ function convert(env) {
       d = pairChildren(g, sk, ck, walkMode, inPre, ci);
     }
     if (d !== null) return d;
-    if (S.text.slice(se.closeStart, se.end) !== C.text.slice(ce.closeStart, ce.end)) return { off: ce.closeStart, place: `element ${ce.name}` };
+    // The end tag of an owned root tag is compared but for its name, which is the copy's own as written (UI-WEB-407).
+    const endShell = (side, e) => {
+      const span = endNameSpan(side.text, e);
+      return span === null ? side.text.slice(e.closeStart, e.end) : side.text.slice(e.closeStart, span.start) + side.text.slice(span.end, e.end);
+    };
+    if (tagList !== null ? endShell(S, se) !== endShell(C, ce) : S.text.slice(se.closeStart, se.end) !== C.text.slice(ce.closeStart, ce.end)) return { off: ce.closeStart, place: `element ${ce.name}` };
     return null;
   }
 

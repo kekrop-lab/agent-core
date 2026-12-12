@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.55.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.56.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/labels.cjs — the mandatory-label-family provisioner behind the
  * `labels_ensure` and `label_create` tools (#261, child of the mcp-gitlab

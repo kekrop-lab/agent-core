@@ -7,17 +7,22 @@ It reads the samples and the palette and nothing else, but the stylesheets of UI
 
 ### UI-WEB-193 — A copy is an element tagged with `data-ds` that is no instance and no extension and carries no instance mark, and every other `data-ds` element is left as it is
 - **kind:** req
-- **depends:** UI-WEB-152, UI-WEB-159, UI-WEB-176, UI-WEB-192, UI-WEB-205, UI-WEB-212
+- **depends:** UI-WEB-152, UI-WEB-176, UI-WEB-192, UI-WEB-397, UI-WEB-419
 
-The elements `convert` judges are those that UI-WEB-152 takes for an instance by position (an element tagged with `data-ds` that is not the own element of the sample, a second element tagged with the ID of the entity the sample shows included) and that have none of `data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr` (UI-WEB-176) and no non-empty `data-ds-change`. A copy may stand inside another copy, at any depth.
-An element with `data-ds-state` is an instance already: `convert` skips the instance itself with no line, and judges the unmarked copies in its filled slots (UI-WEB-212). An element with a non-empty `data-ds-change` is an extension (UI-WEB-159), left as it is with everything inside it, with no line. An element with `data-ds-text`, `data-ds-slot`, `data-ds-class` or `data-ds-attr` and no `data-ds-state` is left as it is and reported as `CONVERT-UNMATCHED` with the reason `marks without a state` (UI-WEB-205).
+The elements `convert` judges are those that UI-WEB-152 takes for an instance by position (an element tagged with `data-ds` that is not the own element of the sample, a second element tagged with the ID of the entity the sample shows included) and that have none of `data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class`, `data-ds-attr` (UI-WEB-176) and `data-ds-closed-slot` (UI-WEB-397) and no non-empty `data-ds-change`. A copy may stand inside another copy, at any depth. What `convert` does with every other element is told by UI-WEB-419.
 
 ### UI-WEB-194 — A copy matches one state of its element when it is byte-equal to the expansion of an instance of that state, whatever the overrides, fills and parent classes at the marks of the sample
 - **kind:** req
-- **depends:** UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-193, UI-WEB-195, UI-WEB-197, UI-WEB-199, UI-WEB-200, UI-WEB-210, UI-WEB-230, UI-WEB-254
+- **depends:** UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-193, UI-WEB-195, UI-WEB-197, UI-WEB-199, UI-WEB-200, UI-WEB-210, UI-WEB-230, UI-WEB-254, UI-WEB-418
 
 A copy of element X matches the state S of X when some choice of overrides, fills and parent classes makes the expansion of an instance of X for S (UI-WEB-177) equal to the copy byte for byte, attribute order and letter case included, except for the insignificant whitespace of UI-WEB-210, which is not compared. The marks of the sample of X are the places that may differ, the marks inferred by UI-WEB-199 and UI-WEB-200 among them (UI-WEB-174, UI-WEB-175). A copy may match a set of several states as well (UI-WEB-230).
-The copy may differ from the sample of X in exactly five kinds of place: the text of an element with a text mark; the value of the text-valued attribute of an `<name>@<attr>` entry; the content of an element with a slot mark, instances included; the classes after the root class value (UI-WEB-195); and an owned attribute (UI-WEB-254). Any other difference, in any attribute, element, tag, text or significant whitespace, keeps the copy from matching S.
+The places at which the copy may differ from the sample of X are told by UI-WEB-418.
+
+### UI-WEB-418 — A copy may differ from the sample of its element in five kinds of place and at an owned root tag, and any other difference keeps it from matching
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-195, UI-WEB-254, UI-WEB-414
+
+The copy may differ from the sample of X in exactly five kinds of place, and in an owned root tag (UI-WEB-414): the text of an element with a text mark; the value of the text-valued attribute of an `<name>@<attr>` entry; the content of an element with a slot mark, instances included; the classes after the root class value (UI-WEB-195); and an owned attribute (UI-WEB-254). Any other difference, in any attribute, element, tag, text or significant whitespace, keeps the copy from matching a state (UI-WEB-194).
 
 ### UI-WEB-195 — The classes a copy carries after the class value of the sample's root are its parent classes, and each has to pass the parent-class rule or the copy does not match
 - **kind:** req
@@ -98,9 +103,9 @@ The result is the expansion of UI-WEB-177 except for the insignificant whitespac
 
 ### UI-WEB-205 — A copy that is not converted is `CONVERT-UNMATCHED <file>:<line> <ID> <reason>`, naming the file, the line of its start tag, the element and one reason, and is left as it is
 - **kind:** req
-- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214, UI-WEB-232, UI-WEB-236, UI-WEB-263, UI-WEB-266, UI-WEB-365, UI-WEB-366, UI-WEB-367, UI-WEB-368
+- **depends:** UI-WEB-182, UI-WEB-193, UI-WEB-195, UI-WEB-196, UI-WEB-201, UI-WEB-209, UI-WEB-214, UI-WEB-232, UI-WEB-236, UI-WEB-263, UI-WEB-266, UI-WEB-365, UI-WEB-366, UI-WEB-367, UI-WEB-368, UI-WEB-414
 
-The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, or `root class`; `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `check: <code> line <n> <ID>` (UI-WEB-368); or one of those of UI-WEB-366. The ranking of the reasons is UI-WEB-367.
+The reason is one of: `no state matches; <state> first differs at line <n>: <place>`, with the nearest state (UI-WEB-196), the line of the first difference in the file and a place of `text`, `attribute <name>`, `element <tag>`, `root class` or `root tag` (UI-WEB-414); `states conflict at <place>: <S1>,<S2>` (UI-WEB-236); `check: <code> line <n> <ID>` (UI-WEB-368); or one of those of UI-WEB-366. The ranking of the reasons is UI-WEB-367.
 The copy itself is not changed, and the copies nested in it are judged on their own. An `EMBED-UNPARSABLE <file>` line of UI-WEB-182, for a file that cannot be parsed or read, is left whole and counts as unmatched.
 
 ### UI-WEB-366 — A copy is also `CONVERT-UNMATCHED` for an unknown element, an unusable sample, marks without a state, ambiguous marks, a cycle, a nesting that is too deep or an expansion that is too large

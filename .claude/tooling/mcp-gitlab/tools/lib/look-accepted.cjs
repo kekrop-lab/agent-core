@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.55.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.56.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/look-accepted.cjs — the "look accepted" record and the merge-gate leg that reads it (Task #1265, part of
  * Issue #1263; facts MCP-LOOK-1..9, UI-SCB-4).

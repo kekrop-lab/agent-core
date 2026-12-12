@@ -36,6 +36,8 @@ const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
 const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // UI-PAL-17: a custom property name, `--` and at least one of A-Z a-z 0-9 - _ (letter case kept).
 const CUSTOM_PROPERTY_RE = /^--[A-Za-z0-9_-]+$/;
+// UI-PAL-19: a root tag name of `ownedTags`: a letter a-z, then letters a-z, digits and `-`, compared with letter case.
+const OWNED_TAG_RE = /^[a-z][a-z0-9-]*$/;
 const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const CANONICAL_VERSION_RE = /^(?:0|[1-9][0-9]*)$/;
 const SCREEN_REF_RE = /^[^\s/\\@]+$/;
@@ -320,6 +322,19 @@ function validatePalette(root, rootReal, spec, text, level) {
     }
   }
 
+  // UI-PAL-19: the optional list of the root tags an instance may choose; an empty list is no list. Like `customProperties` it belongs to
+  // the own spec (UI-PAL-20) and stays out of the resolved contract.
+  const ownedTags = [];
+  if ('ownedTags' in spec) {
+    if (!Array.isArray(spec.ownedTags)) return { reason: `"ownedTags" must be an array of root tag names, got ${JSON.stringify(spec.ownedTags)}` };
+    if (spec.ownedTags.length === 0) return { reason: '"ownedTags" must not be empty: leave the key out for an element that owns no root tag' };
+    for (const n of spec.ownedTags) {
+      if (typeof n !== 'string' || !OWNED_TAG_RE.test(n)) return { reason: `"ownedTags" entry ${JSON.stringify(n)} must be a lower-case tag name: a letter a-z followed by letters a-z, digits or "-"` };
+      if (ownedTags.includes(n)) return { reason: `"ownedTags" entry ${JSON.stringify(n)} is duplicated` };
+      ownedTags.push(n);
+    }
+  }
+
   for (const key of ['sizes', 'variants']) {
     const v = spec[key];
     if (!Array.isArray(v)) return { reason: `"${key}" must be an array` };
@@ -361,7 +376,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext, base, customProperties,
+      id: spec.id, version: spec.version, ext: e.ext, base, customProperties, ownedTags,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),

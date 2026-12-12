@@ -13,9 +13,9 @@ The neutral form of the sample of a state of X is the markup of UI-WEB-177 from 
 
 ### UI-WEB-396 — The neutral form keeps every mark and everything outside the owned places as the sample writes it
 - **kind:** req
-- **depends:** UI-WEB-177, UI-WEB-252, UI-WEB-257, UI-WEB-390, UI-WEB-391
+- **depends:** UI-WEB-177, UI-WEB-252, UI-WEB-257, UI-WEB-390, UI-WEB-391, UI-WEB-416
 
-Every mark stays as written, so two samples that mark different places, or name a place differently, are not equal. The text, attributes and structure outside the owned places, and the start tag of the root as the sample writes it, are compared as they are; what the sample holds at an owned place takes no part, because the text, fill or attribute of the instance stands there. Where an owned attribute stands in the start tag is part of the form, so two states that put it at different places differ; an owned attribute that a sample lacks is no difference, since its place on an instance follows the record (UI-WEB-252, UI-WEB-257).
+Every mark stays as written, so two samples that mark different places, or name a place differently, are not equal. The text, attributes and structure outside the owned places, and the start tag of the root as the sample writes it, but for an owned root tag (UI-WEB-416), are compared as they are; what the sample holds at an owned place takes no part, because the text, fill or attribute of the instance stands there. Where an owned attribute stands in the start tag is part of the form, so two states that put it at different places differ; an owned attribute that a sample lacks is no difference, since its place on an instance follows the record (UI-WEB-252, UI-WEB-257).
 
 ### UI-WEB-392 — The finding is `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>`, one per pair, at the sample of the state that comes second, and it fails the run
 - **kind:** req

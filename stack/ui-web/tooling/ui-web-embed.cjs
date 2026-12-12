@@ -27,6 +27,13 @@
 //     stylesheet reads for the element (a read local to the @scope block of another element does not count, UI-WEB-261), or of class,
 //     style, hidden, a data-ds attribute or a text-valued attribute, breaks the rules of the marks (UI-WEB-248 to 250, 261, 262,
 //     ui-web-embed-attrs.cjs reads the stylesheets);
+//   - `data-ds-closed-slot="<name>"` on the slot element of a nested instance in the sample of X says that X fills that slot itself: it
+//     is no mark of X, its fill is X's own markup (kept by `refresh`, compared by `check`, judged by `EMBED-STATE-INDISTINCT`), and the
+//     expansion writes it back after the record. A value that is not the slot name of its node, or the attribute outside such a place,
+//     is `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>`; no command writes the attribute (UI-WEB-397 to UI-WEB-404);
+//   - a root tag that the element lists in `ownedTags` is the instance's entirely, as is the root tag of a nested instance whose element lists
+//     tags: the expansion writes the tag the instance has, with no record, and a tag outside the list is `EMBED-TAG-REFUSED` (UI-WEB-407 to
+//     UI-WEB-417);
 //   - a failure is a finding that names the instance and leaves it untouched with everything inside it (UI-WEB-181, 182, 187).
 //
 // Exit: 0 no finding; 1 a finding; 2 a usage error or a bad config (UI-WEB-154). `--root` is the root of the project.
@@ -54,6 +61,64 @@ const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const ATTRS = new Set(['value', 'placeholder', 'aria-label', 'title', 'alt']);
 // The attributes of the root of a sample that the expansion writes itself (UI-WEB-178, UI-WEB-257).
 const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot', 'data-ds-attr'];
+// UI-WEB-397: the attribute that names a slot of a nested instance that the sample of X fills itself.
+const CLOSED = 'data-ds-closed-slot';
+// The name that `e` lists as closed (UI-WEB-397): the value, when it equals the `data-ds-slot` name of the same element, else null. A value
+// that is not that name is refused where the samples are judged (UI-WEB-401), so no mark ever reads it as a closed slot.
+const closedName = (e) => {
+  if (!e.attrs.has(CLOSED) || !e.attrs.has('data-ds-slot')) return null;
+  const v = markup.htmlTrim(e.attrs.get(CLOSED));
+  return v !== '' && v === markup.htmlTrim(e.attrs.get('data-ds-slot')) ? v : null;
+};
+// UI-WEB-401: why the attribute on `e` is refused, or null. `passed` tells whether the element stands at a place that UI-WEB-330 lets a mark
+// pass through; the reason of the place wins over the reason of the value when both hold.
+const closedReason = (e, passed) => {
+  if (!passed) return 'outside a passed-through place';
+  return closedName(e) === null ? 'no slot record of that name on the node' : null;
+};
+// Whether the element `i` of `els` may carry the attribute (UI-WEB-427) in a sample whose own element is `top` (-1 when the file has none).
+// Its nearest `data-ds` ancestor-or-self `o` is a nested root, and it is no content of a slot of `o` when `o` is an instance (that content
+// is a fill and belongs to the instance, UI-WEB-190). Climbing from `o` through the instances whose expansion holds it: where the climb reaches
+// the own element of the sample, the author of that sample states it (UI-WEB-397) and the place is passed through. Where it stops at an
+// instance that stands in a fill, or at a file with no own element, the attribute is valid only at the node where that instance's own sample
+// writes it (`judge(r, i)`: the expansion of the instance at `r` writes it at the node `i`); without `judge` such a place is not judged.
+function passedPlace(els, owner, i, top, judge) {
+  const o = owner[i];
+  if (o < 0 || o === top) return false;
+  const isInstance = (x) => tokens(els[x].attrs.get('data-ds-state') || '').length > 0;
+  // `x` stands in the content of a slot element of `p`, `p` being its nearest `data-ds` ancestor.
+  const inFillOf = (x, p) => {
+    for (let a = els[x].parent; a >= p; a = els[a].parent) if (els[a].attrs.has('data-ds-slot')) return true;
+    return false;
+  };
+  if (isInstance(o) && inFillOf(i, o)) return false;
+  let r = o;
+  for (;;) {
+    const p = els[r].parent >= 0 ? owner[els[r].parent] : -1;
+    if (p < 0 || p === top) {
+      if (top >= 0) return true;
+      break;
+    }
+    if (isInstance(p) && inFillOf(r, p)) break;
+    r = p;
+  }
+  return judge === undefined || (isInstance(r) && judge(r, i));
+}
+// The elements of `els` (one parsed file, `owner` the nearest `data-ds` of each) that carry a refused `data-ds-closed-slot`, in document order:
+// [{e, why}]. `roots` are the own elements of the sample the file holds (none in a screen or a layout, where the instances written in it are
+// the nested roots); `scope` limits the judgement to the elements that start inside it, the root of one element sample.
+function closedRefusals(els, owner, roots, scope = null, judge = undefined) {
+  const out = [];
+  for (const e of els) {
+    if (!e.attrs.has(CLOSED)) continue;
+    if (scope !== null && (e.start < scope.start || e.start >= (scope.end === null ? Infinity : scope.end))) continue;
+    const R = roots.find((r) => e.start >= r.start && e.start < (r.end === null ? Infinity : r.end));
+    const passed = (R !== undefined || roots.length === 0) && passedPlace(els, owner, e.index, R === undefined ? -1 : R.index, judge);
+    const why = closedReason(e, passed);
+    if (why !== null) out.push({ e, why });
+  }
+  return out;
+}
 // UI-WEB-248: a name that no sample may declare as an attribute an instance owns, whatever the stylesheets read.
 // UI-WEB-264: the kind that a refused name is, in the reason of the finding.
 const deniedKind = (n) => (n === 'class' || n === 'hidden' ? `${n} is never owned by an instance` : (n === 'style' ? 'style is owned only on the root of a sample whose element lists customProperties' : (n === 'data-ds' || n.startsWith('data-ds-') ? 'a data-ds attribute is a mark of the layer' : 'a text-valued attribute is overridden with data-ds-text')));
@@ -127,6 +192,21 @@ function sheetRefusal(list, readSheets, id) {
 }
 const NO_ELEMENTS = new Set();
 const NO_PROPERTIES = [];
+const NO_TAGS = [];
+
+// The tag name of the start tag of `el` as written, letter case included: an owned root tag is compared and written as it stands (UI-WEB-407).
+const startName = (text, el) => text.slice(el.start + 1, markup.nameEnd(text, el));
+// The span of the name in the end tag of `el` (what the scanner matched to the start tag), or null for an element with no end tag.
+function endNameSpan(text, el) {
+  if (!el.closed || el.void) return null;
+  let from = el.closeStart + 2;
+  let to = text.indexOf('>', el.closeStart);
+  while (from < to && markup.HTML_SPACE.test(text[from])) from++;
+  while (to > from && markup.HTML_SPACE.test(text[to - 1])) to--;
+  return { start: from, end: to };
+}
+// The reason that a root tag is outside the list of its element (UI-WEB-410): it names `root tag`, the tag as written, the element and the list.
+const rootTagReason = (tag, id, list) => `root tag ${JSON.stringify(tag)} is not in ownedTags of ${id}: ${list.join(',')}`;
 
 // UI-WEB-381: the first refusal of an owned `style` value against the custom properties `props` that the element lists, or null.
 // {property} is a name that is not listed or a value with a brace, {shape} a value of the wrong shape (the reason says which). The value is
@@ -213,6 +293,8 @@ function sheetReader(root, palette) {
 
 // The custom properties that the OWN spec of the element `id` lists (UI-PAL-17, UI-PAL-18); none for an element the palette lacks.
 const customPropertiesOf = (palette, id) => (palette.has(id) && Array.isArray(palette.get(id).customProperties) ? palette.get(id).customProperties : NO_PROPERTIES);
+// The root tags that the OWN spec of the element `id` lists (UI-PAL-19, UI-PAL-20); none for an element the palette lacks.
+const ownedTagsOf = (palette, id) => (palette.has(id) && Array.isArray(palette.get(id).ownedTags) ? palette.get(id).ownedTags : NO_TAGS);
 
 function parseArgs(argv) {
   const o = { command: null, root: process.cwd(), only: [], elements: null, release: false, dryRun: false, paths: [] };
@@ -334,7 +416,7 @@ function elementPaths(els, first) {
 // What an instance written in `text` says (UI-WEB-176): its element, state, extension flag, overrides, fills, owned attributes and
 // classes. The text and slot records of the elements below the root are read wherever readMarks lets a mark pass through a nested
 // root (UI-WEB-330); a fill is opaque, so what lies inside a filled slot is not read for marks (its instances are judged on their own).
-function readInstance(file, el) {
+function readInstance(file, el, wantTags = false) {
   const { text, els, owner } = file;
   // The names of `data-ds-state` in the order written (UI-WEB-218); `state` is their comma-joined token that every finding
   // prints (UI-WEB-226), `record` what the expansion writes back (set once the names are judged: UI-WEB-219).
@@ -369,9 +451,12 @@ function readInstance(file, el) {
     return s === undefined ? null : text.slice(s.start, s.end);
   };
   let skipUntil = -1;
+  // The nested roots outside every fill (UI-WEB-412), read only when some element of the palette lists `ownedTags`.
+  const nestedRoots = [];
   for (let i = el.index; i < els.length && (i === el.index || els[i].start < el.end); i++) {
     const e = els[i];
     if (e.start < skipUntil) continue;
+    if (wantTags && i !== el.index && hasDs(e)) nestedRoots.push(i);
     // A node of a nested root outside every slot is read as well: its text and slot records are marks of this instance's element
     // too, where the sample lets them pass through (UI-WEB-176, UI-WEB-330). Owned attributes never pass through (UI-WEB-337).
     // A slot read below skips its content, so a node in a fill is never reached here.
@@ -381,7 +466,7 @@ function readInstance(file, el) {
     }
     if (own && e.attrs.has('data-ds-attr')) listing.push(i);
     if (e.attrs.has('data-ds-slot')) {
-      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i });
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: closedName(e) !== null });
       skipUntil = e.closed ? e.end : Infinity;
     }
   }
@@ -390,6 +475,18 @@ function readInstance(file, el) {
     const paths = elementPaths(els, el.index);
     for (const x of inst.overrides) if (x.at !== null) x.path = paths.get(x.at);
     for (const x of inst.fills) if (x.at !== null) x.path = paths.get(x.at);
+  }
+  // The root tag of the instance as written and the tags of its nested roots by place (UI-WEB-407, UI-WEB-412): the tag is the whole of the
+  // choice, so no record is read for it (UI-WEB-413).
+  if (wantTags) {
+    const endSpan = endNameSpan(text, el);
+    inst.rootTag = { name: startName(text, el), end: endSpan === null ? null : text.slice(endSpan.start, endSpan.end), void: el.void === true };
+    const paths = nestedRoots.length > 0 ? elementPaths(els, el.index) : null;
+    inst.tags = nestedRoots.map((i) => {
+      const e = els[i];
+      const span = endNameSpan(text, e);
+      return { index: i, path: paths.get(i), id: tagIdOf(e.attrs.get('data-ds')), name: startName(text, e), end: span === null ? null : text.slice(span.start, span.end), void: e.void === true };
+    });
   }
   if (listing.length > 0) {
     const paths = elementPaths(els, el.index);
@@ -436,9 +533,10 @@ function rootEdits(T, R, parentClasses) {
 // sample breaks a rule of the marks, else {texts: entry -> {idx}, slots: name -> idx, slotOf: idx -> name, entriesOf: idx -> [entry],
 // owned: idx -> [declared name], ownedByPath: path -> idx, markEls: [idx], through: Set of the idx of the passed-through marks, paths:
 // idx -> path or null, recordPaths: Set of the paths of every passed-through node that records a text or a slot, fillPaths: [path of each
-// slot element of an instance]}. A passed-through name is a mark only when exactly one passed-through node records it and the element
+// slot element of an instance], rootTags: the list of the own spec of `id` (UI-PAL-19), tagRoots: [{idx, id, path, list}] and tagSet: idx -> list for each
+// nested root outside every fill whose element lists tags (UI-WEB-412)}. A passed-through name is a mark only when exactly one passed-through node records it and the element
 // does not mark it on its own markup (UI-WEB-335, UI-WEB-338); any other record stays the nested instance's own and is no finding.
-function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
+function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf = () => NO_TAGS) {
   const owner = new Array(els.length);
   const children = new Array(els.length).fill(0);
   // `inFill[i]`: a strict ancestor of element i carries a slot mark and is an element of an instance (its content is a fill); parents
@@ -452,7 +550,12 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
       inFill[i] = inFill[e.parent] || (els[e.parent].attrs.has('data-ds-slot') && isInstance(owner[e.parent]));
     }
   });
-  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null };
+  // UI-WEB-401: an attribute `data-ds-closed-slot` stands on a passed-through node (outside every fill, on a node whose nearest `data-ds`
+  // ancestor-or-self is a nested root) and names the `data-ds-slot` of that node. The first refusal in document order breaks the sample
+  // (UI-WEB-403).
+  const refused = closedRefusals(els, owner, [els[0]]);
+  if (refused.length > 0) return { error: `closed slot refused: ${refused[0].why}` };
+  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null, rootTags: tagsOf(id), tagRoots: [], tagSet: new Map() };
   // The passed-through nodes outside every fill, and how many of them record each name; the names of the element's own markup.
   const passed = [];
   const count = new Map();
@@ -464,7 +567,8 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
     if (!isOwn && (owner[i] < 0 || inFill[i])) continue;
     if (!isOwn) passed.push(i);
     if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) { if (isOwn) ownNames.add(`t:${x}`); else bump(`t:${x}`); }
-    if (e.attrs.has('data-ds-slot')) { const n = markup.htmlTrim(e.attrs.get('data-ds-slot')); if (isOwn) ownNames.add(`s:${n}`); else bump(`s:${n}`); }
+    // A slot that the sample lists as closed is no mark of X and takes no part in the count (UI-WEB-398).
+    if (e.attrs.has('data-ds-slot') && closedName(e) === null) { const n = markup.htmlTrim(e.attrs.get('data-ds-slot')); if (isOwn) ownNames.add(`s:${n}`); else bump(`s:${n}`); }
   }
   const isMark = (key) => count.get(key) === 1 && !ownNames.has(key);
   const passedSet = new Set(passed);
@@ -473,7 +577,7 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
     if (!through && owner[i] !== 0) continue;
     const e = els[i];
     let marked = false;
-    let slotMark = e.attrs.has('data-ds-slot');
+    let slotMark = e.attrs.has('data-ds-slot') && closedName(e) === null;
     let list = e.attrs.has('data-ds-text') ? tokens(e.attrs.get('data-ds-text')) : null;
     if (through) {
       if (list !== null) list = list.filter((x) => isMark(`t:${x}`));
@@ -540,6 +644,14 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES) {
     for (const i of marks.owned.keys()) marks.ownedByPath.set(paths.get(i), i);
     for (const i of passed) if (els[i].attrs.has('data-ds-text') || els[i].attrs.has('data-ds-slot')) marks.recordPaths.add(paths.get(i));
     for (const i of slotEls) marks.fillPaths.push(paths.get(i));
+    // UI-WEB-412: a nested root outside every fill whose element lists `ownedTags` is a place of the tag of each instance of X. It is a
+    // passed-through node by the rule of the marks above, so the paths are there whenever one exists.
+    for (const i of passed) {
+      if (!hasDs(els[i])) continue;
+      const nid = tagIdOf(els[i].attrs.get('data-ds'));
+      const list = tagsOf(nid);
+      if (list.length > 0) { marks.tagRoots.push({ idx: i, id: nid, path: paths.get(i), list }); marks.tagSet.set(i, list); }
+    }
   }
   return marks;
 }
@@ -571,13 +683,30 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
 
   // Fills: a slot the sample marks, filled once.
   const filled = new Map();
+  // UI-WEB-399: the slot records of the instance that carry `data-ds-closed-slot`, {name, idx: the element of the sample}. The attribute
+  // is the statement of the sample of an outer element at that node, so the expansion writes it back after the record where the sample
+  // lacks it: a nested instance kept by `refresh` would lose it otherwise. A record that is no mark of the sample (a nested instance's own,
+  // UI-WEB-339) is found by its path.
+  const closedCarry = [];
+  let byPath = null;
+  const elementAt = (p) => {
+    if (byPath === null) { byPath = new Map(); for (const [i, pp] of marks.paths) byPath.set(pp, i); }
+    return byPath.get(p);
+  };
   for (const f of inst.fills) {
     const idx = marks.slots.get(f.name);
     const kind = passedKind(f, idx);
-    if (kind === 'skip') continue;
+    if (kind === 'skip') {
+      if (f.closed && f.at !== null && (marks.recordPaths.has(f.path) || marks.fillPaths.includes(f.path))) {
+        const at = elementAt(f.path);
+        if (at !== undefined) closedCarry.push({ name: f.name, idx: at });
+      }
+      continue;
+    }
     if (kind === 'none') { add('EMBED-NO-SLOT', f.name); continue; }
     if (idx === undefined || !f.ok || filled.has(f.name)) { add('EMBED-NO-SLOT', f.name); continue; }
     filled.set(f.name, { fill: f, idx });
+    if (f.closed) closedCarry.push({ name: f.name, idx });
   }
   // The content of a filled slot replaces its default content, so a place inside it is no place of the instance.
   const ranges = [...filled.values()].map(({ idx }) => ({ idx, lo: els[idx].tagEnd, hi: els[idx].closeStart }));
@@ -619,9 +748,34 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   for (const c of inst.classes) if (!(ownedP.has(c) && !ownedX.has(c))) add('EMBED-FOREIGN-CLASS', c);
   const accounted = new Set([...src.rootClasses, ...inst.classes]);
   for (const c of inst.rootClasses) if (!accounted.has(c)) add('EMBED-STRAY-CLASS', c);
+
+  // Owned root tags (UI-WEB-407, UI-WEB-412): the root of X when its own spec lists tags, and each nested root outside every fill whose element
+  // does. The tag of the instance at the same place stands, the end tag as written, and no record is read or written (UI-WEB-413). A tag outside
+  // the list is refused; so is a void tag where the sample has an end tag and the other way round, since the tag would then write markup that
+  // no end tag closes (the list is the Designer's, the tool never guesses). `node` is the element of the file for a nested root, null for the root.
+  const tagEdits = [];
+  const placeTag = (e, list, mine, node) => {
+    if (!list.includes(mine.name) || mine.void !== (e.void === true)) { findings.push({ code: 'EMBED-TAG-REFUSED', node, arg: `${mine.name} ${list.join(',')}` }); return; }
+    if (mine.name !== startName(T, e)) tagEdits.push({ start: e.start + 1, end: markup.nameEnd(T, e), insert: mine.name });
+    const span = endNameSpan(T, e);
+    if (span !== null && mine.end !== null && mine.end !== T.slice(span.start, span.end)) tagEdits.push({ start: span.start, end: span.end, insert: mine.end });
+  };
+  if (marks.rootTags.length > 0 && inst.rootTag !== undefined) placeTag(els[0], marks.rootTags, inst.rootTag, null);
+  if (marks.tagRoots.length > 0 && inst.tags !== undefined) {
+    const byPath = new Map(inst.tags.map((t) => [t.path, t]));
+    for (const t of marks.tagRoots) {
+      // The content of a slot that the instance fills is the fill's. The instance's own fill is skipped when it is read, but its slot record may stand
+      // at another place than the slot of the sample, so a node of the instance at this path may still carry a tag: it is no place then.
+      if (covered(els[t.idx].start, -1)) continue;
+      const mine = byPath.get(t.path);
+      // Another element (or none) at the place is a stale instance, no choice of a tag: the expansion writes the sample's own tag there.
+      if (mine === undefined || mine.id !== t.id) continue;
+      placeTag(els[t.idx], t.list, mine, mine.index);
+    }
+  }
   if (findings.length > 0) return { findings };
 
-  const edits = [];
+  const edits = [...tagEdits];
   let rootOwned = '';
   for (const m of marks.markEls) {
     const e = els[m];
@@ -672,6 +826,14 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
     }
   }
 
+  for (const c of closedCarry) {
+    if (c.idx === 0 || covered(els[c.idx].start, -1)) continue;
+    const e = els[c.idx];
+    const ss = spanOf(e, 'data-ds-slot');
+    // The record is kept in place wherever the instance fills the slot, and the attribute follows it; a sample that holds it already needs no second one.
+    if (ss !== undefined && spanOf(e, CLOSED) === undefined) edits.push({ start: ss.end, end: ss.end, insert: ` ${CLOSED}="${c.name}"` });
+  }
+
   // The start tag of the root (UI-WEB-178): the attributes of the sample in order, the marks of the sample dropped, the parent
   // classes on the class, then the records of the instance in a fixed order after the last kept attribute.
   const parentClasses = inst.classes.join(' ');
@@ -683,7 +845,10 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts) {
   const rootEntries = (marks.entriesOf.get(0) || []).filter((x) => overridden.has(x));
   if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
   const rootSlot = marks.slotOf.get(0);
-  if (rootSlot !== undefined && filled.has(rootSlot)) tail += ` data-ds-slot="${rootSlot}"`;
+  if (rootSlot !== undefined && filled.has(rootSlot)) {
+    tail += ` data-ds-slot="${rootSlot}"`;
+    if (closedCarry.some((c) => c.idx === 0)) tail += ` ${CLOSED}="${rootSlot}"`;
+  }
   tail += rootOwned;
   edits.push({ start: re.point, end: re.point, insert: tail });
   return { text: markup.applyEdits(T, edits) };
@@ -699,6 +864,14 @@ function neutralForm(src) {
   const ranges = [...marks.slots.values()].map((idx) => ({ idx, lo: els[idx].tagEnd, hi: els[idx].closeStart }));
   const covered = (idx) => ranges.some((r) => r.idx !== idx && els[idx].start >= r.lo && els[idx].start < r.hi);
   const edits = [];
+  // UI-WEB-416: an owned root tag is an owned place, so the name of the start and the end tag is emptied at the root and at each nested root.
+  const emptyTag = (e) => {
+    edits.push({ start: e.start + 1, end: markup.nameEnd(T, e), insert: '' });
+    const span = endNameSpan(T, e);
+    if (span !== null) edits.push({ start: span.start, end: span.end, insert: '' });
+  };
+  if (marks.rootTags.length > 0) emptyTag(els[0]);
+  for (const t of marks.tagRoots) if (!covered(t.idx)) emptyTag(els[t.idx]);
   for (const [entry, { idx }] of marks.texts) {
     if (covered(idx)) continue;
     const e = els[idx];
@@ -815,7 +988,10 @@ async function run(o) {
   };
 
   const readSheets = sheetReader(o.root, palette);
-  const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id, customPropertiesOf(palette, id));
+  const tagsOf = (id) => ownedTagsOf(palette, id);
+  // Whether any element lists `ownedTags`: where none does, no instance reads a tag and nothing below costs anything (UI-WEB-417).
+  const anyTags = [...palette.values()].some((el) => Array.isArray(el.ownedTags) && el.ownedTags.length > 0);
+  const readMarksOf = (T, els, id) => readMarks(T, els, readSheets, id, customPropertiesOf(palette, id), tagsOf);
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
   const scans = new Map();
@@ -905,6 +1081,31 @@ async function run(o) {
   // its expansion touches, height: the depth of the samples below it}. A cached result is reused when no element of its reach is on the
   // stack; a cycle that closes inside the sample itself is kept as well. `cut` is the stack position a cycle closes at.
   const sources = new Map();
+  // UI-WEB-427: whether the expansion of the instance `r` of the file `f` writes the attribute at its element `i`: the sample of its element, for
+  // one of the states it names (the base state too for a combination), holds the attribute at the element of the same path. A sample that is
+  // no source, or one being judged already (a cycle of samples), gives the instance its own finding and is not judged again here.
+  const judging = new Set();
+  const closedJudge = (f) => (r, i) => {
+    const rEl = f.els[r];
+    const id = tagIdOf(rEl.attrs.get('data-ds'));
+    const element = palette.get(id);
+    if (element === undefined) return true;
+    const names = tokens(rEl.attrs.get('data-ds-state'));
+    // The composed result carries the attribute only where no named state removes it and the base or some named state writes it (UI-WEB-426),
+    // so a named state holds it, and the base sample need not be read.
+    const wanted = new Set(names);
+    const path = elementPaths(f.els, r).get(i);
+    for (const name of wanted) {
+      const key = `${id}\0${name}`;
+      if (judging.has(key)) return true;
+      judging.add(key);
+      let src;
+      try { src = resolveSample(id, name, []); } finally { judging.delete(key); }
+      if (src.fail !== undefined) return true;
+      for (const [idx, p] of elementPaths(src.els, 0)) if (p === path && src.els[idx].attrs.has(CLOSED)) return true;
+    }
+    return false;
+  };
   const resolveSample = (id, state, stack) => {
     const at = stack.indexOf(id);
     if (at >= 0) return { fail: 'cycle', cut: at };
@@ -935,6 +1136,15 @@ async function run(o) {
     const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
     if (R === undefined) return bad(`sample unparsable: no element of the file carries data-ds ${id}`);
     if (!R.closed) return bad(`sample unparsable: the root element of ${id} has no end tag`);
+    // UI-WEB-403: an attribute that UI-WEB-401 refuses breaks the rules of the marks. It is judged on the file as written, since the expansion
+    // of a nested instance writes back only the attributes it keeps (UI-WEB-399).
+    if (f.text.includes(CLOSED)) {
+      const refused = closedRefusals(f.els, f.owner, [R], R, closedJudge(f));
+      if (refused.length > 0) return bad(`closed slot refused: ${refused[0].why}`);
+    }
+    // UI-WEB-410: the root of the sample of an element that lists `ownedTags` has a tag from the list, as written.
+    const rootList = tagsOf(id);
+    if (rootList.length > 0 && !rootList.includes(startName(f.text, R))) return bad(rootTagReason(startName(f.text, R), id, rootList));
     try {
       const inside = f.els.filter((e) => e.start > R.start && e.start < R.end);
       const instances = findInstances(f, R.tagEnd, R.closeStart, NO_ELEMENTS);
@@ -1005,7 +1215,7 @@ async function run(o) {
       const keysOf = (e) => {
         const keys = [];
         if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) keys.push(`t:${x}`);
-        if (e.attrs.has('data-ds-slot')) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
+        if (e.attrs.has('data-ds-slot') && closedName(e) === null) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
         return keys;
       };
       const rootEnd = els[root].end === null ? Infinity : els[root].end;
@@ -1030,7 +1240,7 @@ async function run(o) {
       if (blocked) continue;
       const keys = [];
       if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) keys.push(`t:${x}`);
-      if (e.attrs.has('data-ds-slot')) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
+      if (e.attrs.has('data-ds-slot') && closedName(e) === null) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
       if (keys.some((k) => names.count.get(k) === 1 && !names.own.has(k))) return true;
     }
     return false;
@@ -1050,9 +1260,18 @@ async function run(o) {
   // edits of the file (offsets of the original text, no two overlapping), failed}.
   function processInstance(ctx, el, parent, depth) {
     const { text, els, rel } = ctx.file;
-    const inst = readInstance(ctx.file, el);
+    const inst = readInstance(ctx.file, el, anyTags);
     const at = `${rel}:${markup.lineOf(text, el.start) + ctx.lineBase}`;
     const tail = `${at} ${inst.id} ${inst.state}`;
+    // UI-WEB-408: `EMBED-TAG-REFUSED <file>:<line> <ID> <state> <tag> <set>` names the node that carries the tag: the root of the instance, or a
+    // nested root with its own element, state (`-` for an unmarked copy, which has none) and line. Null for any other finding.
+    const refusedTagLine = (f) => {
+      if (f.code !== 'EMBED-TAG-REFUSED') return null;
+      if (f.node === null) return `${f.code} ${tail} ${f.arg}`;
+      const n = els[f.node];
+      const names = tokens(n.attrs.get('data-ds-state') || '');
+      return `${f.code} ${rel}:${markup.lineOf(text, n.start) + ctx.lineBase} ${tagIdOf(n.attrs.get('data-ds'))} ${names.length === 0 ? '-' : names.join(',')} ${f.arg}`;
+    };
     const selected = ctx.select === null || ctx.select(inst.id, inst.names);
     const nestedParent = { ids: palette.has(inst.id) ? [inst.id] : [], ents: [] };
     // The recursion over fills stops here (UI-WEB-180): nothing below an instance that deep is read, and it is untouched.
@@ -1167,7 +1386,7 @@ async function run(o) {
     }
     const own = expand(src, inst, text, ownedOfParent(parent), ownedOfElement(inst.id), null);
     if (own.findings !== undefined) {
-      for (const f of own.findings) ctx.finding(`${f.code} ${tail} ${f.arg}`);
+      for (const f of own.findings) ctx.finding(refusedTagLine(f) || `${f.code} ${tail} ${f.arg}`);
       return { edits: [], failed: true };
     }
     if (own.text.length > MAX_SIZE) return fail(`EMBED-TOO-LARGE ${tail}`);
@@ -1252,6 +1471,67 @@ async function run(o) {
     return out;
   }
 
+  // UI-WEB-401, UI-WEB-402: `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>`, one line per element that carries a refused
+  // `data-ds-closed-slot`, in every sample file that a command reads: the state samples of every palette element (an instance need not
+  // reach them) and the samples of the screens and layouts. A place is passed through (UI-WEB-330) where the element lies on a node whose
+  // nearest `data-ds` ancestor-or-self is a nested root, outside every fill; the own markup of the sample and a fill are none. A screen or
+  // a layout has no own element, so the instances written in it are the nested roots: the expansion of an instance carries the attribute
+  // of the element it expands (UI-WEB-399) and is judged as part of the instance, while the markup of the screen itself is no place.
+  function closedSlotFindings() {
+    const out = [];
+    // The files that hold a refused attribute: `refresh` writes none of them (UI-WEB-402).
+    const refused = new Set();
+    const rels = new Set(shownBy.keys());
+    for (const element of palette.values()) for (const st of element.states) if (typeof st.sample === 'string') rels.add(st.sample);
+    for (const rel of [...rels].sort(cmp)) {
+      let bytes = null;
+      try {
+        bytes = fs.readFileSync(path.join(o.root, ...rel.split('/')));
+      } catch (e) {
+        if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
+      }
+      // A file whose bytes lack the name holds no such attribute and is not parsed (as UI-WEB-374 does for `data-ds-attr`).
+      if (bytes === null || !bytes.toString('latin1').includes(CLOSED)) continue;
+      const f = loadFile(rel);
+      if (f.error) continue;
+      const ids = new Set((shownBy.get(rel) || []).map((e) => e.id));
+      for (const [id, element] of palette) if (element.states.some((st) => st.sample === rel)) ids.add(id);
+      const roots = [];
+      for (const id of ids) {
+        const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+        if (R !== undefined) roots.push(R);
+      }
+      for (const { e, why } of closedRefusals(f.els, f.owner, roots, null, closedJudge(f))) {
+        const written = markup.htmlTrim(e.attrs.get(CLOSED));
+        refused.add(rel);
+        out.push(`EMBED-CLOSED-SLOT ${rel}:${markup.lineOf(f.text, e.start)} ${written === '' ? '-' : oneLine(written)} ${why}`);
+      }
+    }
+    return { lines: out, refused };
+  }
+
+  // UI-WEB-411: the root tag of every state sample of every element that lists `ownedTags`, judged with or without an instance that reads
+  // the sample. `EMBED-SOURCE-UNPARSABLE <file>:<line> <ID> <state> <sample> <reason>` at the start tag of the root, one line per state; a
+  // missing or unparsable sample is no finding here (an instance that reads it finds that), and a sample is never rewritten for it.
+  function sampleTagFindings() {
+    const out = [];
+    for (const [id, element] of palette) {
+      const list = tagsOf(id);
+      if (list.length === 0) continue;
+      for (const state of element.states) {
+        const rel = state.sample;
+        if (typeof rel !== 'string') continue;
+        const f = loadFile(rel);
+        if (f.error) continue;
+        const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+        if (R === undefined || !R.closed) continue;
+        const tag = startName(f.text, R);
+        if (!list.includes(tag)) out.push(`EMBED-SOURCE-UNPARSABLE ${rel}:${markup.lineOf(f.text, R.start)} ${id} ${state.name} ${rel} ${oneLine(rootTagReason(tag, id, list))}`);
+      }
+    }
+    return out;
+  }
+
   // The conversion of copies without marks (UI-WEB-192 to UI-WEB-211) works on the same files, samples and ownership as the commands
   // above; it only needs to replace the text of a file it has marked and to forget the samples resolved from the old text.
   if (o.command === 'convert') {
@@ -1272,7 +1552,7 @@ async function run(o) {
         processInstance(ctx, el, parent, depth);
         return ctx.found;
       },
-      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE },
+      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, ownedTagsOf: tagsOf },
     });
     for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };
@@ -1357,18 +1637,24 @@ async function run(o) {
     lines.push(...ctx.lines);
     failing = failing || ctx.failed;
     for (const k of Object.keys(counts)) counts[k] += ctx.counts[k];
-    if (!isCheck && edits.length > 0) results.push({ abs, text: markup.applyEdits(f.text, edits) });
+    if (!isCheck && edits.length > 0) results.push({ abs, rel, text: markup.applyEdits(f.text, edits) });
   }
 
   // UI-WEB-370, UI-WEB-371, UI-WEB-373: the declarations of every state sample of every palette element are judged with or without an
   // instance that reads the sample, whatever `--only` and `--elements` select (UI-WEB-372). A sample cannot be rewritten for a refused
   // declaration, so this only adds findings.
   for (const line of sampleDeclarationFindings()) { failing = true; lines.push(line); }
+  // UI-WEB-401, UI-WEB-402: the same for the attribute `data-ds-closed-slot` of every sample, whatever the options select.
+  const closed = closedSlotFindings();
+  for (const line of closed.lines) { failing = true; lines.push(line); }
+  // UI-WEB-411: the root tag of every state sample of every element that lists `ownedTags`, on the same terms.
+  for (const line of sampleTagFindings()) { failing = true; lines.push(line); }
   // UI-WEB-390, UI-WEB-393, UI-WEB-394: every pair of states of every element, for `check` and `refresh`, whatever the options select.
   for (const line of stateIndistinctFindings()) { failing = true; lines.push(line); }
 
   // Nothing is written before every instance is judged.
-  for (const r of results) writeWhole(r.abs, r.text);
+  // A sample that holds a refused `data-ds-closed-slot` is left byte for byte as it is, its instances included (UI-WEB-402).
+  for (const r of results) if (!closed.refused.has(r.rel)) writeWhole(r.abs, r.text);
 
   const out = [...lines].sort(cmp);
   if (failing) return { code: 1, lines: out };

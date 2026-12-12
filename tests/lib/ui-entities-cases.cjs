@@ -464,4 +464,47 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   eq('UI-PAL-17 UI-PAL-18 the palette gives its readers the own list of each element', '--own||--width-chars --Gap_1 ---x --0', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.customProperties.join(' ')).join('|'));
 }
 
-finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error, the own list of custom properties)');
+// ---- UI-PAL-19, UI-PAL-20, UI-PAL-4, UI-ENT-4, UI-STP-4, UI-STP-5, UI-STP-8: the optional list `ownedTags` of a base element or a block -------
+{
+  const root = tmp('ui-entities-owned-tags');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  base(root, 'DS-LIST', 1, { ownedTags: ['h1', 'h2', 'h6', 'x-tag', 'a1'] });
+  base(root, 'DS-NONE', 1);
+  base(root, 'DS-CHILD', 1, { extends: 'DS-LIST@1' });
+  base(root, 'DS-CHILDLIST', 1, { extends: 'DS-LIST@1', ownedTags: ['p'] });
+  base(root, 'DS-BOTH', 1, { ownedTags: ['h1'], customProperties: ['--a'] });
+  block(root, 'DS-BLOCKLIST', 1, { ownedTags: ['section', 'div'] });
+  const bad = {
+    'DS-EMPTY': [], 'DS-NOTARRAY': 'h1', 'DS-NOTARRAYOBJ': { h1: 1 }, 'DS-NULL': null, 'DS-NUM': 7, 'DS-NONSTRING': ['h1', 1], 'DS-UPPER': ['H1'], 'DS-MIXED': ['hH'],
+    'DS-DIGIT': ['1h'], 'DS-DASH': ['-h'], 'DS-UNDER': ['h_1'], 'DS-SPACE': ['h 1'], 'DS-ANGLE': ['<h1>'], 'DS-EMPTYNAME': [''], 'DS-DUP': ['h1', 'h2', 'h1'], 'DS-NONASCII': ['hé'],
+  };
+  for (const [id, v] of Object.entries(bad)) base(root, id, 1, { ownedTags: v });
+  block(root, 'DS-BLOCKBAD', 1, { ownedTags: [] });
+  screen(root, 'with-list', { ownedTags: 'ignored' });
+  layout(root, 'with-list', { ownedTags: 7 });
+  const r = ent.discover(root);
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const reason = (p) => r.problems.find((x) => x.path === p).reason;
+  const own = (id) => r.entries.find((e) => e.id === id).own.ownedTags.join(' ');
+  eq('UI-PAL-19 UI-PAL-4 UI-STP-4 the list is read in the order written: letters, digits and "-" after the first letter', 'h1 h2 h6 x-tag a1', own('DS-LIST'));
+  eq('UI-PAL-19 an element without the key owns no root tag', '', own('DS-NONE'));
+  eq('UI-PAL-19 UI-PAL-4 UI-STP-5 a block carries the list too', 'section div', own('DS-BLOCKLIST'));
+  eq('UI-PAL-19 UI-PAL-17 the two lists are independent keys of one passport', 'h1', own('DS-BOTH'));
+  eq('UI-PAL-19 a valid list makes no passport malformed', '', code(pp(BASE('DS-LIST'), 'ds-list')));
+  for (const id of Object.keys(bad)) eq(`UI-PAL-19 UI-ENT-4 a value or an entry that UI-PAL-19 does not describe makes the passport of ${id} malformed`, 'malformed', code(pp(BASE(id), id.toLowerCase())));
+  eq('UI-PAL-19 UI-ENT-4 UI-STP-8 a block with an empty list is malformed', 'malformed', code(pp(BLOCK('DS-BLOCKBAD'), 'ds-blockbad')));
+  eq('UI-PAL-19 UI-ENT-4 an empty list has no meaning of its own and the reason says so', '"ownedTags" must not be empty: leave the key out for an element that owns no root tag', reason(pp(BASE('DS-EMPTY'), 'ds-empty')));
+  eq('UI-PAL-19 UI-ENT-4 the reason of a value that is no array names the key and the value', '"ownedTags" must be an array of root tag names, got "h1"', reason(pp(BASE('DS-NOTARRAY'), 'ds-notarray')));
+  eq('UI-PAL-19 UI-ENT-4 the reason of an upper-case name names the key and the entry: a tag is compared with letter case', '"ownedTags" entry "H1" must be a lower-case tag name: a letter a-z followed by letters a-z, digits or "-"', reason(pp(BASE('DS-UPPER'), 'ds-upper')));
+  eq('UI-PAL-19 UI-ENT-4 the reason of a duplicate names the entry', '"ownedTags" entry "h1" is duplicated', reason(pp(BASE('DS-DUP'), 'ds-dup')));
+  const sl = r.problems.filter((x) => x.path.includes('/screens/') || x.path.includes('/layouts/'));
+  check('UI-PAL-19 UI-STP-8 a screen passport and a layout passport define no such key: it is ignored, whatever its value', sl.length === 0, JSON.stringify(sl));
+  eq('UI-PAL-20 an element that extends another has an empty own list, whatever the chain lists', '', own('DS-CHILD'));
+  eq('UI-PAL-20 an element that extends another and lists tags has its own tags and none of the chain', 'p', own('DS-CHILDLIST'));
+  const resolved = r.entries.find((e) => e.id === 'DS-CHILDLIST');
+  check('UI-PAL-20 the list is no entry of the resolved contract that UI-PAL-11 builds', !('ownedTags' in resolved) && resolved.states !== null, 'the resolved entry carries it');
+  const el = (id) => require(LINKAGE).readPalette(root).elements.get(id);
+  eq('UI-PAL-19 UI-PAL-20 the palette gives its readers the own list of each element', 'p||h1 h2 h6 x-tag a1', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.ownedTags.join(' ')).join('|'));
+}
+
+finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error, the own lists of custom properties and root tags)');
