@@ -421,7 +421,6 @@ function tree(root) {
       ['a text entry on an element with a child', '<p data-ds="DS-BROKEN@1"><b data-ds-text="x"><i>a</i></b></p>\n', 'entry "x" is not on an element that holds text only'],
       ['an entry that is not a name', '<p data-ds="DS-BROKEN@1"><b data-ds-text="X_1">a</b></p>\n', 'entry "X_1" is not <name> or <name>@<attr>'],
       ['an attribute that is no text-valued attribute', '<p data-ds="DS-BROKEN@1"><a href="#" data-ds-text="x@href">a</a></p>\n', 'entry "x@href" is not <name> or <name>@<attr>'],
-      ['an attribute entry on an element without the attribute', '<p data-ds="DS-BROKEN@1"><a data-ds-text="x@title">a</a></p>\n', 'entry "x@title" names an attribute the element lacks'],
       ['a slot with an invalid name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="Bad Name">a</b></p>\n', 'slot "Bad Name" is not a unique name on an element with an end tag'],
       ['two slots of one name', '<p data-ds="DS-BROKEN@1"><b data-ds-slot="a">a</b><b data-ds-slot="a">b</b></p>\n', 'slot "a" is not a unique name on an element with an end tag'],
       ['a slot on a void element', '<p data-ds="DS-BROKEN@1"><br data-ds-slot="a"></p>\n', 'slot "a" is not a unique name on an element with an end tag'],

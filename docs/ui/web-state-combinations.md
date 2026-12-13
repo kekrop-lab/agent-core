@@ -40,6 +40,28 @@ There is a conflict when two states set different values of one attribute, or on
 The places that an instance overrides are the text or the attribute value that an entry of its `data-ds-text` names (UI-WEB-174), and the content of a slot that it fills (UI-WEB-175), the whole content inside the slot. An attribute that the declaration of the composed result names is such a place too, as UI-WEB-260 says. A conflict (UI-WEB-222) whose place is one of them, or lies inside a filled slot, is cleared: the override or the fill is written as UI-WEB-177 says, and the tool prints no finding and no warning for the cleared conflict.
 The mark that an entry or a slot names is the one that the composed result carries on that element; a mark that only the base state or one named state carries, and the composed result does not, clears nothing, so a conflict at its place stays a finding (UI-WEB-242 for a node that a state adds). Every other conflict stays a finding. The tool never judges whether a combination makes sense: that is the Designer's review (UI-DSG-72).
 
+### UI-WEB-467 — An optional `<name>@<attr>` entry is element-wide, and its attribute is no place of a state's change, so the composition sees no conflict at it
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-220, UI-WEB-221, UI-WEB-222, UI-WEB-241, UI-WEB-464, UI-WEB-465, UI-WEB-466
+
+An optional entry (UI-WEB-464) is element-wide: once any state sample of the element marks it at a node, it applies at that node, found by path, in every state and every composition whose sample holds the node and does not hold `<attr>`, and a state sample that lacks the mark does not remove it, as UI-WEB-221 does an ordinary entry. A name occurs once (UI-WEB-174); two names for one `<attr>` at one node are `EMBED-SOURCE-UNPARSABLE` (UI-WEB-241).
+The attribute is carried by an instance and by a copy, never by a state: it is no own change of a state (UI-WEB-220), and no conflict is found at it (UI-WEB-222), whatever the combination, so `EMBED-STATE-CONFLICT` is never printed for its place or for a root's `data-ds-text`.
+Where a state's own sample holds `<attr>` at that node, the entry, even marked by the base alone, is in that state, and in every composition including it, an ordinary text mark: the state's value is the default that an instance may override, and no drift arises.
+
+### UI-WEB-468 — A text-valued attribute that an aligned copy holds and the sample lacks on that element becomes an optional `<name>@<attr>` entry
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-198, UI-WEB-199, UI-WEB-202, UI-WEB-464, UI-WEB-465, UI-WEB-467
+
+Where the sample of S has an element that lacks `value`, `placeholder`, `aria-label`, `title` or `alt`, and some aligned copy holds that attribute on the element at the place of UI-WEB-465 and otherwise equals the sample there, the element gets a `<name>@<attr>` entry for it (UI-WEB-464), whatever the value, but only when no state sample of the element holds `<attr>` at that node: where one does, the attribute is that state's change or an ordinary text mark (UI-WEB-467). The entry is named and written as UI-WEB-202 says; an element that already has an entry for that attribute is not marked again.
+The entry is written into the sample of every state of the element that holds that node, found by path, and lacks the attribute, not only into that of S, so a copy matching only a combination of states can carry it. A copy that holds the attribute elsewhere in the start tag than UI-WEB-465 puts it is not aligned (UI-WEB-198). Where no copy gives the attribute, nothing is marked.
+
+### UI-WEB-466 — An optional attribute is no change of any state: a copy that carries it, with any value, matches the states and the combinations it matches without it
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-194, UI-WEB-244, UI-WEB-464, UI-WEB-465
+
+A place that holds an optional attribute (UI-WEB-464), present or absent, is a place of a mark (UI-WEB-174) in the comparison of UI-WEB-194 and in the judgement of UI-WEB-244: the copy may carry the attribute with any value, at the place of UI-WEB-465, or not carry it, and the match of the copy to a state or to a combination of states is the one it has with the attribute removed. A state whose sample lacks the attribute is never required to carry it, and a copy carrying it together with any other state still matches that state. The attribute is no new difference of UI-WEB-194, and a copy that differs from the expansion only by it, in its value or in its absence, is no mismatch.
+A copy whose attribute stands elsewhere in the start tag than UI-WEB-465 puts it is a difference as any other, since the copy has to equal the expansion byte for byte (UI-WEB-194).
+
 ### UI-WEB-224 — An instance of several states is composed against the base state of its element, and an element with no base state has no composition: `EMBED-NO-BASE`
 - **kind:** req
 - **depends:** UI-PAL-14, UI-WEB-153, UI-WEB-173, UI-WEB-219, UI-WEB-220, UI-WEB-221
@@ -88,6 +110,46 @@ When the table of step 1 for two matched nodes would exceed 4000000 cells, step 
 A node path is `root`, then `.<i>` for each level, `<i>` the zero-based index of the child among the children of its parent in the sample of the base state (UI-WEB-228). A place is `class <name>` (never the place of a conflict, since every state is compared with one base), `attribute <path> <name>`, `text <path>` or `node <path>`; for an added node `node <path>+<i>`, `<path>` the parent and `<i>` the position among its base children.
 The place is the one that `EMBED-STATE-CONFLICT` names (UI-WEB-222).
 
+### UI-WEB-458 — A node that a state inserts or changes is compared with the copy as the expansion of an instance writes it for that copy, and the places of its marks are the copy's own
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-177, UI-WEB-231, UI-WEB-244, UI-WEB-254
+
+When a copy is judged for the inserted and the changed nodes of a state without a class change (UI-WEB-244), the node of the state is compared with the node of the copy as the expansion of an instance of that state (UI-WEB-177) writes it for that copy. The text of an element with a text mark, the value of a text-valued attribute at a `<name>@<attr>` entry and an owned attribute, by value or by presence (UI-WEB-254), are the copy's own there: any text, value or presence in the copy agrees with the state, and the state is not dropped from the candidates (UI-WEB-231) for it.
+So a state that inserts an error message whose text is marked and whose `id` is owned is a candidate for a copy that holds the same message with another text and another `id`.
+
+### UI-WEB-459 — The records `data-ds-text`, `data-ds-attr` and `data-ds-slot` that the expansion writes are not required of the copy, and a copy may hold them or not
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-177, UI-WEB-254, UI-WEB-458
+
+In the comparison of UI-WEB-458 the records of marks that the sample of the state holds on an inserted or a changed node are not required of the copy: a copy that has no `data-ds-text`, `data-ds-attr` or `data-ds-slot` there, or has a list of them that is another than the one in the sample, shows the changes of the state as well as a copy that holds them alike.
+A `data-ds-attr` list on any other node of the copy is read in the same way: an owned attribute is the copy's own, so the list of the sample at that node is no ground to drop the state.
+
+### UI-WEB-460 — Any other difference in a node that a state inserts or changes still disqualifies the state
+- **kind:** req
+- **depends:** UI-WEB-244, UI-WEB-458, UI-WEB-459
+
+Outside the places of UI-WEB-458 and the records of UI-WEB-459 a node of the state has to be equal to that of the copy as UI-WEB-244 says: a tag, the name or the value of an attribute that no mark and no declaration makes free, a text at no text mark, the order or the number of the child nodes, and the position of the insert. A copy that differs there does not show the changes of the state, which is then no candidate, exactly as a copy with no mark does not.
+
+### UI-WEB-461 — When no set matches a copy that shows some but not all of the changes of a state, the reason names that state and the first change of it that does not hold
+- **kind:** req
+- **depends:** UI-WEB-205, UI-WEB-208, UI-WEB-220, UI-WEB-231, UI-WEB-232, UI-WEB-243, UI-WEB-244, UI-WEB-367, UI-WEB-458, UI-WEB-460
+
+A state of X with an own change (UI-WEB-220) is dropped for a copy when at least one of its changes holds in the copy and at least one does not, judged as UI-WEB-244 and UI-WEB-458 to UI-WEB-460 say (a place that a mark frees is not judged). A state none of whose changes holds, an unrelated state, is not dropped. When no set matches (UI-WEB-232) and at least one state is dropped, the copy is `CONVERT-UNMATCHED <file>:<line> <ID> state <S> dropped at <place>` (UI-WEB-205).
+`<S>` is the first dropped state in the order of the palette, and `<place>` the first in byte order of the places of its changes that do not hold, named as UI-WEB-243 names it; for a class change it is `class <name>`. The copy is left as it is and counts in the unmatched number (UI-WEB-208). It is given only for an element with sets (UI-WEB-232), at least two non-base states with an own change; for an element with fewer, or with no state dropped, the reasons are those of UI-WEB-367 without it, as `no state matches`.
+
+### UI-WEB-462 — The reasons of `CONVERT-UNMATCHED` rank the dropped state of UI-WEB-461 where they ranked the conflict of UI-WEB-236, and the conflict is named when no state is dropped
+- **kind:** req
+- **depends:** UI-WEB-236, UI-WEB-367, UI-WEB-461
+
+The ranking of UI-WEB-367 is: the ambiguity of marks, `too large`, `state <S> dropped at <place>` (UI-WEB-461), `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), `no state matches`, `check`. The reason `states conflict` is given to a copy for which no state is dropped, that is, none of whose states is shown in part only; otherwise the dropped state is named. A state none of whose changes holds in the copy never hides a conflict.
+
+### UI-WEB-463 — A copy that converts without UI-WEB-458 converts with the same bytes, and the instance of a copy that it admits carries the copy's own text and attributes and passes `check --release`
+- **kind:** req
+- **depends:** UI-WEB-204, UI-WEB-229, UI-WEB-234, UI-WEB-254, UI-WEB-458, UI-WEB-459, UI-WEB-460, UI-WEB-462
+
+A copy that a single state or a set matches without the rule of UI-WEB-458 is converted to the same instance as before: the candidates it had are still candidates, and a state it was not a candidate of is one only for a copy that now shows its changes. A copy unmatched before keeps its result unless the reason changes as UI-WEB-462 says.
+The instance that `convert` writes for a copy that the rule admits has the text, the values and the owned attributes of the copy in its `data-ds-text` and `data-ds-attr` records (UI-WEB-204), is the expansion of its composition (UI-WEB-229) and passes `check --release`.
+
 ### UI-WEB-229 — `check` judges an instance of several states by the expansion that `refresh` writes, and prints a finding, never a drift, for an instance that `refresh` leaves untouched
 - **kind:** req
 - **depends:** UI-WEB-155, UI-WEB-161, UI-WEB-162, UI-WEB-170, UI-WEB-218, UI-WEB-219, UI-WEB-221, UI-WEB-222, UI-WEB-224
@@ -104,10 +166,10 @@ The instance is left untouched (UI-WEB-153); exactly 4000000 cells is allowed.
 
 ### UI-WEB-241 — A named state whose root tag differs from the base root, a sample with an element that no end tag closes, and composed text that breaks the mark rules are `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-182, UI-WEB-221, UI-WEB-226, UI-WEB-228, UI-WEB-263
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-182, UI-WEB-221, UI-WEB-226, UI-WEB-228, UI-WEB-263, UI-WEB-467
 
 Besides the causes of UI-WEB-182, an instance of several states is `EMBED-SOURCE-UNPARSABLE` when the root of the sample of a named state has another tag name than the root of the sample of the base state (UI-WEB-228), and when a sample that the composition reads holds an element that no end tag closes. `<sample>` is the sample that has the cause, the one of the named state for a differing root (UI-WEB-226).
-It is the same finding when the composed text breaks a rule of the marks (UI-WEB-174, UI-WEB-175), for example by a mark twice on the same name: no sample is left to expand, and `<sample>` is the sample of the base state. The instance is left untouched. For each cause the `<reason>` says which it is (UI-WEB-263).
+It is the same finding when the composed text breaks a rule of the marks (UI-WEB-174, UI-WEB-175), for example by a mark twice on the same name: no sample is left to expand, and `<sample>` is the sample of the base state. The instance is left untouched. So is two names that mark one attribute at one node in different state samples (UI-WEB-467), the `<reason>` naming the attribute, the node and both names. For each cause the `<reason>` says which it is (UI-WEB-263).
 
 ### UI-WEB-242 — A conflict inside a filled slot between a removal of a node and another state's change of it is cleared silently, and the marks on a node that only one state adds clear no insertion conflict
 - **kind:** req

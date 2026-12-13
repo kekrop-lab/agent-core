@@ -23,6 +23,18 @@ The text the web layer gives the Designer tells how to author an instance (UI-WE
 The text the web layer gives the Designer tells to mark, in the samples of an element, the texts an instance may override and the slots it may fill (UI-WEB-174, UI-WEB-175), a container element marking its slots before its instances carry content. It tells to put a layout class on an instance only in `data-ds-class`, and only a class the parent owns and the element does not (UI-WEB-179); the parent of an instance in a screen or a layout is that screen or layout, which owns the classes on its own nodes outside every instance (UI-WEB-186). A class on an instance root that the element's sample lacks and `data-ds-class` omits is a finding, never dropped.
 It says that each finding of UI-WEB-181, UI-WEB-182 and UI-WEB-187 leaves the instance untouched and is cleared by editing the instance or the sample of its element, since the tool never guesses.
 
+### UI-DSG-104 — The Designer's instructions of the web layer say how to let an instance carry a text-valued attribute that the sample does not hold, in any state, with a `<name>@<attr>` entry
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-248, UI-WEB-464, UI-WEB-465, UI-WEB-466, UI-WEB-467, UI-WEB-468, UI-DSG-63, UI-DSG-77
+
+The text the web layer gives the Designer tells that an attribute `value`, `placeholder`, `aria-label`, `title` or `alt` that only some callers pass is marked in the sample with a `<name>@<attr>` entry on an element that lacks the attribute (UI-WEB-464): an instance lists the entry and carries the attribute with its own value, or does not list it and has no attribute. The entry applies in every state, a state sample without the mark not removing it, and a state holding the attribute there makes it an ordinary text mark (UI-WEB-467), and `convert` infers an optional entry only where no state holds it and writes it into every state sample that holds the node (UI-WEB-468). It tells that the expansion writes it at the end of the start tag (UI-WEB-465), and that it is no state, so a copy or an instance carrying it combines with any state (UI-WEB-466).
+
+### UI-DSG-105 — The Designer's instructions of the web layer say what is refused or flagged around an optional `<name>@<attr>` entry: two names, indistinct states, `hidden` and an owned text attribute
+- **kind:** req
+- **depends:** UI-WEB-396, UI-WEB-467, UI-WEB-470, UI-DSG-77, UI-DSG-104
+
+The text the web layer gives the Designer tells that two names for one attribute at one node in different state samples make the sample unparsable (UI-WEB-467), and that two states differing only by the mark of an optional entry or by its attribute's value are indistinct (UI-WEB-396). It tells that `hidden` stays a state, and that neither it nor a text-valued attribute is declared in `data-ds-attr` (UI-WEB-470, UI-DSG-77).
+
 ### UI-DSG-70 — The Designer's instructions of the web layer say how to author an instance of several states: the names of declared states in `data-ds-state`, and `refresh` writes the palette order
 - **kind:** req
 - **depends:** UI-WEB-218, UI-WEB-219, UI-WEB-221, UI-WEB-225, UI-DSG-62
@@ -64,6 +76,19 @@ It tells what is refused: a `style` entry without the list or off the root (UI-W
 
 The text the web layer gives the Designer tells that a declaration refused by UI-WEB-248 is cleared by removing the name from `data-ds-attr` or by making the attribute a state of the element.
 
+### UI-DSG-100 — The Designer's instructions of the web layer say that a composite owns the attributes that a nested instance outside every fill declares owned, and that nothing passes through an open fill
+- **kind:** req
+- **depends:** UI-WEB-337, UI-WEB-453, UI-WEB-454, UI-WEB-455, UI-WEB-456, UI-DSG-77, UI-DSG-91
+
+The text the web layer gives the Designer tells that an attribute that the sample of a composite records in `data-ds-attr` on a nested instance outside every slot fill, or on a node inside it that its element declares owned, is an owned attribute of every instance of the composite (UI-WEB-453), as inside the fill of a closed slot (UI-DSG-91): each instance carries its own value or none, lists the names it carries in the `data-ds-attr` of that node, and the value in the sample is no default. It says that `refresh` keeps it, that `check` finds no drift there (UI-WEB-454) and that `convert` matches a copy that differs only there, by value or by presence, and converts it with its own values (UI-WEB-455).
+It tells that a node inside the fill of an open slot stays the nearest instance's and that what the nested element may not own, as UI-DSG-77 tells, is no place of the composite (UI-WEB-456, UI-WEB-337).
+
+### UI-DSG-101 — The Designer's instructions of the web layer say that an owned attribute of a nested instance is no change between two states of the composite
+- **kind:** req
+- **depends:** UI-WEB-457, UI-DSG-80, UI-DSG-88, UI-DSG-100
+
+The text the web layer gives the Designer tells that an owned attribute of a nested instance outside every fill is an owned place like any other (UI-WEB-457): two states of the composite whose samples differ only in its value or presence, a link target of a nested link for example, are `EMBED-STATE-INDISTINCT`, since an instance writes its own value whatever state it names, so every state needs a change of its own elsewhere (UI-DSG-80), as for an owned root tag (UI-DSG-88). It says that the place of the attribute in the start tag still counts as a change.
+
 ### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns
 - **kind:** req
 - **depends:** UI-WEB-391, UI-WEB-433, UI-DSG-77, UI-DSG-85, UI-DSG-89
@@ -98,10 +123,10 @@ It tells that without the attribute the slot passes through (UI-WEB-330), and th
 
 ### UI-DSG-84 — The Designer's instructions of the web layer say what is refused for `data-ds-closed-slot` and how each refusal is cleared
 - **kind:** req
-- **depends:** UI-WEB-401, UI-WEB-402, UI-WEB-404, UI-WEB-427, UI-DSG-63, UI-DSG-83
+- **depends:** UI-WEB-401, UI-WEB-402, UI-WEB-404, UI-WEB-427, UI-WEB-442, UI-DSG-63, UI-DSG-83
 
 The text the web layer gives the Designer tells that `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>` (UI-WEB-401) is printed for a value that is not equal to the `data-ds-slot` name of its own element (another name, several names, an empty value), and for an attribute at a place that UI-WEB-427 does not allow: it belongs on the slot element of a nested instance in the sample of the element that fills the slot itself, and elsewhere (a screen, a layout, a fill) it stands only where the expansion of an instance writes it. It tells that each is cleared by correcting the name or by removing the attribute, that the line fails `check` and `refresh` and that `refresh` never edits the sample for it (UI-WEB-402), since the tool never guesses (UI-DSG-63).
-It says that `convert` leaves an existing attribute as written and never adds one (UI-WEB-404).
+It says that `convert` leaves an existing attribute as written and writes none into a sample or a copy; an instance it writes carries the attribute only where the expansion of its sample writes it (UI-WEB-404, UI-WEB-442).
 
 ### UI-DSG-85 — The Designer's instructions of the web layer say that the fill of a closed slot is a change of the state that no instance owns
 - **kind:** req
@@ -136,6 +161,11 @@ The text the web layer gives the Designer tells that `refresh` writes the closed
 The text the web layer gives the Designer tells that two states whose closed fills differ by an extra nested instance, a node or a text outside the marks are distinct, and that two states that differ only by the text, slot content or owned attribute value at a mark inside the fill are `EMBED-STATE-INDISTINCT`, cleared as UI-DSG-81 says by a change at a place no instance owns (UI-WEB-433, UI-DSG-85).
 It says that inside a closed fill a slot of a nested instance is a mark of the element only when its content is text only, with no child element; otherwise it is closed implicitly, its content is the element's own markup and the marks inside it pass through (UI-WEB-437).
 It says that `convert` treats those marks as places of the element; any other difference inside a closed fill leaves the copy unmatched as it stands, and an inferred slot mark at the root of the element then converts it, `CONVERT-UNMATCHED` only where none can be inferred (UI-WEB-434, UI-WEB-439).
+### UI-DSG-96 — The Designer's instructions of the web layer say that a copy at a closed slot matches with or without the attribute and the records that the expansion writes there
+- **kind:** req
+- **depends:** UI-WEB-442, UI-WEB-443, UI-WEB-444, UI-WEB-446, UI-DSG-93
+
+The text the web layer gives the Designer tells that `convert` does not require of a copy the `data-ds-closed-slot` attribute or the records that the expansion writes at a closed node and inside its fill, and that a copy that already carries them as the expansion writes them matches too (UI-WEB-442, UI-WEB-443). It says that the instance `convert` writes carries them as the expansion writes them, whether the closed slot is in the sample of the element or in the sample of an element nested in it, at any depth (UI-WEB-446), and that any other difference inside a closed fill outside the marks still keeps the copy from matching (UI-WEB-444).
 ### UI-DSG-86 — The Designer's instructions of the web layer say how to declare the root tags that an instance owns, what is refused, and that the tool never infers a declaration
 - **kind:** req
 - **depends:** UI-PAL-19, UI-PAL-20, UI-WEB-407, UI-WEB-410, UI-WEB-411, UI-WEB-414, UI-DSG-77
@@ -145,13 +175,27 @@ It tells what is refused: an empty list, a repeated or ill-formed name, and a sa
 
 ### UI-DSG-87 — The Designer's instructions of the web layer say how an instance and a composite choose a root tag, that no record is written for it, and how a refused tag is cleared
 - **kind:** req
-- **depends:** UI-WEB-408, UI-WEB-409, UI-WEB-412, UI-WEB-413, UI-WEB-414, UI-DSG-63, UI-DSG-86
+- **depends:** UI-WEB-408, UI-WEB-409, UI-WEB-412, UI-WEB-413, UI-WEB-414, UI-WEB-448, UI-DSG-63, UI-DSG-86, UI-DSG-98
 
-The text the web layer gives the Designer tells that an instance of such an element writes the tag it wants on its root, and that an instance of a composite does the same at the root of a nested instance whose element lists tags, within the list of that nested element (UI-WEB-412), a node inside a slot fill excepted. It says that no record is written for the tag, since the tag at the node is the whole choice (UI-WEB-413), and that `refresh` keeps it and `check` finds no drift at it (UI-WEB-409).
+The text the web layer gives the Designer tells that an instance of such an element writes the tag it wants on its root, and that an instance of a composite does the same at the root of a nested instance whose element lists tags, within the list of that nested element (UI-WEB-412), a node inside an open slot fill excepted, and that it does the same at a nested root inside a closed fill (UI-WEB-448, UI-DSG-98). It says that no record is written for the tag, since the tag at the node is the whole choice (UI-WEB-413), and that `refresh` keeps it and `check` finds no drift at it (UI-WEB-409).
 It tells that a tag outside the list is `EMBED-TAG-REFUSED <file>:<line> <ID> <state> <tag> <set>` (UI-WEB-408), which leaves the instance untouched and is cleared by choosing a tag from the named list or, by hand, by adding the tag to the list of the element, and that a copy with such a tag stays unmatched in `convert` with the place `root tag` (UI-WEB-414), since the tool never guesses (UI-DSG-63).
 
 ### UI-DSG-88 — The Designer's instructions of the web layer say that an owned root tag is no change between two states
 - **kind:** req
-- **depends:** UI-WEB-416, UI-DSG-80, UI-DSG-86
+- **depends:** UI-WEB-416, UI-DSG-80, UI-DSG-86, UI-DSG-99
 
-The text the web layer gives the Designer tells that the root tag of an element that lists `ownedTags` is an owned place like any other (UI-WEB-416): two states whose samples differ only in it are `EMBED-STATE-INDISTINCT`, since an instance writes its own tag whatever state it names, so every state of such an element needs a change of its own elsewhere (UI-DSG-80). It says that the tag of a sample inside a nested instance counts the same when the nested element lists tags.
+The text the web layer gives the Designer tells that the root tag of an element that lists `ownedTags` is an owned place like any other (UI-WEB-416): two states whose samples differ only in it are `EMBED-STATE-INDISTINCT`, since an instance writes its own tag whatever state it names, so every state of such an element needs a change of its own elsewhere (UI-DSG-80). It says that the tag of a sample inside a nested instance counts the same when the nested element lists tags and the instance stands outside every fill; inside a closed fill it does not (UI-DSG-99).
+
+### UI-DSG-98 — The Designer's instructions of the web layer say that a nested root inside a closed fill lets an instance choose its root tag too
+- **kind:** req
+- **depends:** UI-WEB-448, UI-WEB-449, UI-WEB-450, UI-WEB-451, UI-DSG-86, UI-DSG-87, UI-DSG-91
+
+The text the web layer gives the Designer tells that a nested instance inside the fill of a closed slot (`data-ds-closed-slot`, written or implicit), at any depth, whose element lists `ownedTags` lets an instance of the composite choose its root tag within that list (UI-WEB-448): the instance writes the tag at that node, with no record, `refresh` keeps it and `check` finds no drift at it (UI-WEB-450). It says that a node is told by its place in the fill and not by its name (UI-DSG-91).
+It tells that a tag outside the list is `EMBED-TAG-REFUSED` naming the nested element and its list (UI-WEB-449), cleared as in UI-DSG-87, and that a copy with a listed tag there is matched by `convert` with no record (UI-WEB-451). It says that a nested root inside an open fill is no such place.
+
+### UI-DSG-99 — The Designer's instructions of the web layer say that two states that differ only in a root tag inside a closed fill stay distinct
+- **kind:** req
+- **depends:** UI-WEB-452, UI-DSG-88, UI-DSG-98
+
+The text the web layer gives the Designer tells that the neutral form keeps the root tag of a nested instance inside a closed fill as written (UI-WEB-452): two states of the composite whose samples differ there only in such a tag are not `EMBED-STATE-INDISTINCT`, unlike a tag outside every fill (UI-DSG-88).
+It says that this holds although an instance of the composite may then write its own tag at that node (UI-DSG-98), so a state is not to rely on that tag to be told apart from another state.

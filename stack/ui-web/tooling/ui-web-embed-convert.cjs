@@ -105,7 +105,10 @@ const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length &&
 const CLOSED = 'data-ds-closed-slot';
 
 function convert(env) {
-  const { dryRun, palette, files, shownBy, loadFile, setText, resetSources, resolveSample, ownedOfParent, ownedOfElement, parseFile, checkInstance } = env;
+  const { dryRun, palette, files, shownBy, loadFile, setText: setTextRaw, resetSources, resolveSample, ownedOfParent, ownedOfElement, parseFile, checkInstance } = env;
+  // The index of the readers of the state samples (`readersOf`) is dropped with every text that changes.
+  let readerIndex = null;
+  const setText = (rel, text) => { readerIndex = null; setTextRaw(rel, text); };
   // The scope of the paths (UI-WEB-320 to UI-WEB-326) is a choice of files. Everything is read, judged and rewritten in memory as in a run with
   // no path; only what is written, printed and counted is limited to the files of the scope, and the marks inferred for a sample outside it
   // are withheld.
@@ -145,19 +148,30 @@ function convert(env) {
     // judge (it is no part of the expansion, UI-WEB-190 only keeps `refresh` out of it); what lies in an instance elsewhere is its expansion.
     const under = new Uint8Array(els.length);
     const inFill = new Uint8Array(els.length);
+    // `inClosed[i]`: inside a closed fill of an instance (UI-WEB-445), the own markup of the element of that instance: a copy there is placed in
+    // the sample of that element and `refresh` carries it, so it is neither converted nor reported here.
+    const inClosed = new Uint8Array(els.length);
+    // `instCount[i]`: the elements with a state among the ancestors of i and i itself. A closed slot whose nested instance stands in the sample of
+    // its own element (no instance above it) is that sample's own markup, where a copy is converted; with an instance above it, the file holds an
+    // expansion, and the fill is the markup of that instance's element.
+    const instCount = new Int32Array(els.length);
     for (let i = 0; i < els.length; i++) {
       const el = els[i];
       const p = el.parent;
       depth[i] = p >= 0 ? depth[p] : 0;
       if (p >= 0) {
         under[i] = under[p];
-        inFill[i] = inFill[p] || (under[p] && els[p].attrs.has('data-ds-slot') ? 1 : 0);
+        // A fill belongs to the nearest instance: below an instance the markup is its expansion again, and only a slot element of that instance opens a fill.
+        inFill[i] = (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') ? 1 : 0);
+        inClosed[i] = inClosed[p] || (under[p] && els[p].attrs.has('data-ds-slot') && els[p].attrs.has(CLOSED) && instCount[f.owner[p] >= 0 ? f.owner[p] : p] >= (els[f.owner[p] >= 0 ? f.owner[p] : p].attrs.has('data-ds-state') ? 2 : 1) ? 1 : 0);
       }
+      instCount[i] = (p >= 0 ? instCount[p] : 0) + (hasDs(el) && el.attrs.has('data-ds-state') ? 1 : 0);
       if (el.start < skipEnd) continue;
       if (!hasDs(el) || own.has(i)) continue;
       const id = tagIdOf(el.attrs.get('data-ds'));
       if (el.selfClosing && !VOID.has(el.name)) throw new markup.ParseError(`the copy <${el.name}> tagged ${id} is written self-closing`);
       if (!el.closed) throw new markup.ParseError(`the element <${el.name}> tagged ${id} is never closed`);
+      if (inClosed[i]) continue;
       if (el.attrs.has('data-ds-change') && hasChange(el.attrs.get('data-ds-change'))) { skipEnd = el.end; continue; }
       // An instance counts as a level of nesting like a copy does, so the cap holds after the copies above a deep one are converted.
       if (el.attrs.has('data-ds-state')) { under[i] = 1; depth[i] += 1; continue; }
@@ -260,6 +274,37 @@ function convert(env) {
     return `<${tag.slice(1, 1 + tag.slice(1).search(/[\t\n\f\r />]/))}${e.spans.map((s) => ` ${tag.slice(s.start, s.end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
   }
 
+  // The attribute and the records that the expansion writes at a closed node and at a mark inside its fill (UI-WEB-442, UI-WEB-443). Each is
+  // dropped from both tags when the copy holds it as the expansion writes it, and from the expected tag alone when the copy lacks it
+  // (`missing`: the instance then takes the expected tag). A copy that holds one written otherwise keeps it, so the tags differ there. null
+  // when a tag cannot be read.
+  const CLOSED_RECORDS = ['data-ds-text', 'data-ds-slot', 'data-ds-attr', CLOSED];
+  function dropRecords(expected, cTag) {
+    let ex;
+    let cc;
+    try { ex = markup.elements(expected)[0]; cc = markup.elements(cTag)[0]; } catch (e) { if (e instanceof markup.ParseError) return null; throw e; }
+    if (ex === undefined || cc === undefined) return null;
+    const exEdits = [];
+    const cEdits = [];
+    let missing = false;
+    for (const n of CLOSED_RECORDS) {
+      const a = spanOf(ex, n);
+      const b = spanOf(cc, n);
+      if (a === undefined) continue;
+      if (b === undefined) {
+        missing = true;
+      } else if (expected.slice(a.start, a.end) === cTag.slice(b.start, b.end)) {
+        const r = removal(cTag, cc, b);
+        cEdits.push({ start: r.start, end: r.end, insert: '' });
+      } else {
+        continue;
+      }
+      const r = removal(expected, ex, a);
+      exEdits.push({ start: r.start, end: r.end, insert: '' });
+    }
+    return { expected: markup.applyEdits(expected, exEdits), tag: markup.applyEdits(cTag, cEdits), missing };
+  }
+
   // The first difference between the start tag `expected` (what the expansion has) and `cTag` (what the copy has).
   function tagDiff(expected, cTag, ce, isRoot) {
     let ex;
@@ -331,14 +376,17 @@ function convert(env) {
       const at = x.indexOf('@');
       if (at >= 0) attrEntry.set(x.slice(at + 1), x);
     }
-    // UI-WEB-199: an attribute both hold with another value is a candidate mark.
+    // UI-WEB-199: an attribute both hold with another value is a candidate mark; so is one that the copy holds and the sample lacks
+    // (UI-WEB-468), an optional attribute, which the expected tag then carries at the end of the start tag (UI-WEB-465).
     const cands = [];
     if (mode === 'infer') {
       for (const a of ATTRS) {
         if (attrEntry.has(a)) continue;
         const s = spanOf(se, a);
         const c = spanOf(ce, a);
-        if (s !== undefined && c !== undefined && S.text.slice(s.start, s.end) !== C.text.slice(c.start, c.end)) cands.push(a);
+        if (c === undefined) continue;
+        // An attribute that a state of the element holds at this node is that state's change or an ordinary text mark, never optional (UI-WEB-468).
+        if (s === undefined) { if (g.heldBy === undefined || !g.heldBy(si, a)) cands.push(a); } else if (S.text.slice(s.start, s.end) !== C.text.slice(c.start, c.end)) cands.push(a);
       }
     }
     const edits = tagEdit === null ? [] : [tagEdit];
@@ -361,10 +409,19 @@ function convert(env) {
       }
     }
     const overridden = [];
+    // The optional attributes (UI-WEB-464) that the copy carries, as it writes them, in the order of the entries (UI-WEB-465).
+    let optional = '';
     for (const a of [...attrEntry.keys(), ...cands]) {
       const s = spanOf(se, a);
       const c = spanOf(ce, a);
-      if (s === undefined || c === undefined) continue;
+      if (s === undefined) {
+        if (c !== undefined) {
+          optional += ` ${C.text.slice(c.start, c.end)}`;
+          if (attrEntry.has(a)) overridden.push(attrEntry.get(a));
+        }
+        continue;
+      }
+      if (c === undefined) continue;
       const ct = C.text.slice(c.start, c.end);
       if (S.text.slice(s.start, s.end) === ct) continue;
       edits.push({ start: s.start, end: s.end, insert: ct });
@@ -375,6 +432,10 @@ function convert(env) {
     // the copy's own attribute at the place of the sample's, or nothing; a carried name the sample lacks at the place of the mark (the
     // end of the start tag for a root, after the records `refresh` writes).
     const decl = real ? ownedAt(g, si) : undefined;
+    // UI-WEB-455: at an owned place of a nested root the copy may already hold the record that its nested instance has there, listing the names it
+    // carries (the expansion writes that record, UI-WEB-453): `withRecord` is the start tag the expansion writes for the copy as it stands then.
+    let ownedPush = null;
+    let withRecord = null;
     if (decl !== undefined) {
       const carried = [];
       let adds = '';
@@ -388,13 +449,38 @@ function convert(env) {
       if (isRoot) {
         if (adds !== '') edits.push({ start: rootPoint, end: rootPoint, insert: adds });
       } else {
-        const r = removal(S.text, se, spanOf(se, 'data-ds-attr'));
-        edits.push({ start: r.start, end: r.end, insert: adds });
+        const as = spanOf(se, 'data-ds-attr');
+        const r = removal(S.text, se, as);
+        // The record at a mark inside a closed fill is written back by the expansion with the names the instance carries (UI-WEB-443); at
+        // the own markup of the element the copy has no record yet.
+        let record = closedMark(g, si) !== undefined && carried.length > 0 ? ` data-ds-attr="${carried.join(' ')}"` : '';
+        // A closed node that is also an owned place of a nested root (UI-WEB-442, UI-WEB-455): the expansion writes the record there as it does at
+        // every nested place, with the names of the sample that are no place kept (UI-WEB-456); the closed-node handling below drops it from both
+        // sides when the copy holds it as written, and writes it with the instance when the copy lacks it.
+        const nestedHere = g.marks.nestedOwned.has(si);
+        const closedHere = spanOf(se, CLOSED) !== undefined;
+        if (nestedHere && closedHere) {
+          const listed = tokens(se.attrs.get('data-ds-attr')).filter((n) => !decl.includes(n) || carried.includes(n));
+          record = listed.length > 0 ? ` data-ds-attr="${listed.join(' ')}"` : '';
+        }
+        const edit = { start: r.start, end: r.end, insert: record + adds };
+        edits.push(edit);
+        if (nestedHere && carried.length > 0 && !closedHere) {
+          withRecord = { edit, with: { start: r.start, end: r.end, insert: `${S.text.slice(r.start, as.start)}data-ds-attr="${carried.join(' ')}"${adds}` } };
+        }
       }
-      if (mode === 'match' && carried.length > 0) g.rec.owned.push({ si, names: carried });
+      // `hasRecord`: the record needs no write of its own, where the closed-node handling writes the whole tag with the record.
+      if (mode === 'match' && carried.length > 0) ownedPush = { si, names: carried, hasRecord: !isRoot && g.marks.nestedOwned.has(si) && spanOf(se, CLOSED) !== undefined };
+    }
+    if (optional !== '') {
+      // After the last attribute of the start tag of the sample, so after everything the expansion writes there: the records and the owned
+      // attributes (a root takes them at `rootPoint`, behind the edits pushed above, which the stable order of the edits keeps).
+      const point = isRoot ? rootPoint : se.spans.reduce((hi, x) => Math.max(hi, x.end), nameEnd(S.text, se));
+      edits.push({ start: point, end: point, insert: optional });
     }
     const base = se.start;
-    const expected = markup.applyEdits(S.text.slice(se.start, se.tagEnd), edits.map((e) => ({ start: e.start - base, end: e.end - base, insert: e.insert })));
+    const applyTo = (list) => markup.applyEdits(S.text.slice(se.start, se.tagEnd), list.map((e) => ({ start: e.start - base, end: e.end - base, insert: e.insert })));
+    const expected = applyTo(edits);
     let cTag = C.text.slice(ce.start, ce.tagEnd);
     // The copy of a set is compared with its root classes in the order of the composition, the order that is written (UI-WEB-233).
     if (classEdit !== null) cTag = markup.applyEdits(cTag, [{ start: classEdit.start - ce.start, end: classEdit.end - ce.start, insert: classEdit.insert }]);
@@ -403,7 +489,31 @@ function convert(env) {
       const r = removal(C.text, ce, closed);
       cTag = markup.applyEdits(cTag, [{ start: r.start - ce.start, end: r.end - ce.start, insert: '' }]);
     }
-    if (expected !== cTag && spaced(expected) !== spaced(cTag)) return { diff: tagDiff(expected, cTag, ce, isRoot) };
+    // UI-WEB-442, UI-WEB-443: at the closed node and at a mark inside its fill the expansion writes the attribute and the records of the
+    // nested instances, which a copy need not hold: they are no difference when the copy lacks them or holds them as written, and the
+    // instance gets the tag the expansion writes.
+    let cmpExpected = expected;
+    let cmpTag = cTag;
+    if (mode !== 'strict' && !isRoot && (spanOf(se, CLOSED) !== undefined || (real && closedMark(g, si) !== undefined))) {
+      const dropped = dropRecords(expected, cTag);
+      if (dropped !== null) {
+        cmpExpected = dropped.expected;
+        cmpTag = dropped.tag;
+        if (mode !== 'infer' && dropped.missing) {
+          if (g.rec.closedFix === undefined) g.rec.closedFix = [];
+          g.rec.closedFix.push({ ci, text: expected });
+        }
+      }
+    }
+    if (cmpExpected !== cmpTag && spaced(cmpExpected) !== spaced(cmpTag)) {
+      // The copy holds a record of its own at a nested place: it stands as the expansion writes it, or the copy differs there (UI-WEB-455).
+      const recorded = withRecord === null ? null : applyTo(edits.map((x) => (x === withRecord.edit ? withRecord.with : x)));
+      if (recorded === null || (recorded !== cmpTag && spaced(recorded) !== spaced(cmpTag))) {
+        return { diff: tagDiff(recorded !== null && spanOf(ce, 'data-ds-attr') !== undefined ? recorded : cmpExpected, cmpTag, ce, isRoot) };
+      }
+      if (ownedPush !== null) ownedPush.hasRecord = true;
+    }
+    if (ownedPush !== null) g.rec.owned.push(ownedPush);
     if (mode === 'match' && classEdit !== null) g.rec.classEdit = classEdit;
     if (mode === 'match') for (const entry of overridden) g.rec.overrides.push({ si, entry });
     if (mode === 'infer') for (const a of cands) g.places.push({ kind: 'attr', si, attr: a });
@@ -644,18 +754,24 @@ function convert(env) {
     const takenSlots = new Set(src.marks.slots.keys());
     const least = (make, set) => { for (let n = 1; ; n++) if (!set.has(make(n))) { const v = make(n); set.add(v); return v; } };
     const out = { marks: [], ambiguous: [] };
+    // The attributes to mark on the element `si`: those the sample holds, in its order, then the optional ones (UI-WEB-468) in the order of
+    // `ATTRS`, the order in which `tagCompare` expects a copy to carry them behind the entries that stand.
+    const attrsOf = (si, e) => {
+      const el = src.els[si];
+      return [...el.spans.map((x) => x.name).filter((n) => e.attrs.has(n)), ...[...ATTRS].filter((n) => e.attrs.has(n) && spanOf(el, n) === undefined)];
+    };
     for (const si of [...byEl.keys()].sort((a, b) => a - b)) {
       if (below(si)) continue;
       const e = byEl.get(si);
       if (e.kinds.has('children')) {
-        for (const a of src.els[si].spans.map((s) => s.name).filter((n) => e.attrs.has(n))) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
+        for (const a of attrsOf(si, e)) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
         out.marks.push({ si, kind: 'slot', name: least((n) => `slot-${n}`, takenSlots) });
         continue;
       }
       if (e.kinds.has('emptytext')) { out.ambiguous.push({ si, reason: 'empty element holds text' }); continue; }
       if (e.kinds.has('mixed')) { out.ambiguous.push({ si, reason: 'text beside elements' }); continue; }
       if (e.kinds.has('text')) out.marks.push({ si, kind: 'text', name: least((n) => `text-${n}`, taken) });
-      for (const a of src.els[si].spans.map((s) => s.name).filter((n) => e.attrs.has(n))) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
+      for (const a of attrsOf(si, e)) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
     }
     return out;
   }
@@ -762,6 +878,13 @@ function convert(env) {
       if (states.length === 0) continue;
       if (defer && (states.some((s) => openIn.get(s.rel) === true || (!openIn.has(s.rel) && scanCopies(loadFile(s.rel)).some(isOpenCopy))) || copies.some((x) => x.nested))) continue;
       const feed = new Map(states.map((s) => [s.state, []]));
+      // The node of a sample in another state of the element, by path (UI-WEB-468): the pairing of the two samples, cached for the pass.
+      const pairs = new Map();
+      const pairOf = (a, b) => {
+        const key = `${a.state}\0${b.state}`;
+        if (!pairs.has(key)) pairs.set(key, composer.pairedElements(a.src, b.src));
+        return pairs.get(key);
+      };
       for (const { f, c } of copies) {
         if (sizedOut(c) > MAX_SIZE) continue;
         const ownedP = ownedOf(parentOf(f, c.el));
@@ -770,10 +893,30 @@ function convert(env) {
         for (const s of states) {
           if (!fits(s, c.depth)) continue;
           const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], pairs: new Map() }, places: [] };
+          g.heldBy = (si, a) => states.some((o) => {
+            if (o === s) return false;
+            const idx = pairOf(s, o).get(si);
+            return idx !== undefined && spanOf(o.src.els[idx], a) !== undefined;
+          });
           if (walkEl(g, 0, c.el.index, 'infer', false) === null) aligned.push({ s, places: g.places });
         }
         // A copy aligned with two states or more feeds neither (UI-WEB-198); whether a set could match the copy is no part of it (UI-WEB-239).
         if (aligned.length === 1) feed.get(aligned[0].s.state).push(...aligned[0].places);
+      }
+      // An optional entry inferred for a node goes into every state sample that holds the node and lacks the attribute (UI-WEB-468), so that a
+      // copy that only a combination of states matches can carry it: the places are fed to those samples as well.
+      const fed = new Map(states.map((s) => [s.state, feed.get(s.state).slice()]));
+      for (const s of states) {
+        for (const pl of fed.get(s.state)) {
+          if (pl.kind !== 'attr' || spanOf(s.src.els[pl.si], pl.attr) !== undefined) continue;
+          for (const o of states) {
+            if (o === s) continue;
+            const idx = pairOf(s, o).get(pl.si);
+            if (idx === undefined || spanOf(o.src.els[idx], pl.attr) !== undefined) continue;
+            if ((o.src.marks.entriesOf.get(idx) || []).some((x) => x.endsWith(`@${pl.attr}`))) continue;
+            feed.get(o.state).push({ kind: 'attr', si: idx, attr: pl.attr });
+          }
+        }
       }
       const writes = [];
       const ambiguous = [];
@@ -829,14 +972,16 @@ function convert(env) {
     const at = (si) => { if (!byEl.has(si)) byEl.set(si, { mine: new Set(), slot: null, attr: null }); return byEl.get(si); };
     for (const o of rec.overrides) at(o.si).mine.add(o.entry);
     for (const f of rec.fills) at(f.si).slot = f.name;
-    for (const w of rec.owned) at(w.si).attr = w.names;
+    for (const w of rec.owned) { const x = at(w.si); x.attr = w.names; x.hasRecord = w.hasRecord === true; }
     // The carried owned names that the sample lacks on its element stand after the record of the expansion (UI-WEB-252).
     const addsOf = (si, info) => (info.attr === null ? 0 : info.attr.filter((n) => spanOf(S.els[si], n) === undefined).length);
     const edits = [];
     const groups = new Map();
     for (const [si, info] of byEl) {
-      // A passed-through node keeps the record the nested instance holds there: nothing is written (UI-WEB-331).
-      if (si === 0 || g.marks.through.has(si)) continue;
+      // A passed-through node keeps the record the nested instance holds there: nothing is written (UI-WEB-331), but for the record of the
+      // owned attributes that its nested instance does not hold yet (UI-WEB-455).
+      const through = g.marks.through.has(si);
+      if (si === 0 || (through && !(g.marks.nestedOwned.has(si) && info.attr !== null && !info.hasRecord))) continue;
       const se = S.els[si];
       const ce = C.els[rec.pairs.get(si)];
       const ts = spanOf(se, 'data-ds-text');
@@ -844,14 +989,15 @@ function convert(env) {
       const as = spanOf(se, 'data-ds-attr');
       const kept = [];
       const entries = (g.marks.entriesOf.get(si) || []).filter((x) => info.mine.has(x));
-      if (ts !== undefined && entries.length > 0) kept.push({ span: ts, text: `data-ds-text="${entries.join(' ')}"` });
-      if (ss !== undefined && info.slot !== null) kept.push({ span: ss, text: S.text.slice(ss.start, ss.end) });
+      if (!through && ts !== undefined && entries.length > 0) kept.push({ span: ts, text: `data-ds-text="${entries.join(' ')}"` });
+      if (!through && ss !== undefined && info.slot !== null) kept.push({ span: ss, text: S.text.slice(ss.start, ss.end) });
       if (as !== undefined && info.attr !== null) kept.push({ span: as, text: `data-ds-attr="${info.attr.join(' ')}"` });
       // The records stand in the order of the sample's marks, as the expansion keeps them (UI-WEB-252).
       kept.sort((a, b) => a.span.start - b.span.start);
       // The attributes of the copy that the sample's spans correspond to: not a mark, and not a declared name the copy lacks.
       const lacking = new Set((g.marks.owned.get(si) || []).filter((n) => info.attr === null || !info.attr.includes(n)));
-      const plain = se.spans.filter((s) => s.name !== 'data-ds-text' && s.name !== 'data-ds-slot' && s.name !== 'data-ds-attr' && !lacking.has(s.name));
+      // A passed-through node of the copy holds the records of its nested instance as the sample has them, so they count there.
+      const plain = se.spans.filter((s) => (through || (s.name !== 'data-ds-text' && s.name !== 'data-ds-slot')) && s.name !== 'data-ds-attr' && !lacking.has(s.name));
       const adds = addsOf(si, info);
       for (const k of kept) {
         // The whitespace before the mark as the sample has it, after the attribute the sample has before it.
@@ -868,6 +1014,8 @@ function convert(env) {
     for (const [pos, insert] of groups) edits.push({ start: pos, end: pos, insert });
     // The root classes of a copy of several states, in the order of the composition (UI-WEB-233): the one write that is no insertion.
     if (rec.classEdit !== undefined) edits.push(rec.classEdit);
+    // The closed node and the marks inside its fill that lack a record the expansion writes take the tag of the expansion (UI-WEB-442, UI-WEB-443).
+    for (const ci of new Set((rec.closedFix || []).map((x) => x.ci))) edits.push({ start: C.els[ci].start, end: C.els[ci].tagEnd, insert: rec.closedFix.find((x) => x.ci === ci).text });
     // The root: the records come last in a fixed order.
     const ce0 = C.els[c.el.index];
     const root = byEl.get(0) || { mine: new Set(), slot: null, attr: null };
@@ -878,7 +1026,9 @@ function convert(env) {
     if (root.slot !== null) tail += ` data-ds-slot="${root.slot}"`;
     if (root.attr !== null) tail += ` data-ds-attr="${root.attr.join(' ')}"`;
     // The carried names that the sample's root lacks are the last attributes of the copy, after the records (UI-WEB-257).
-    const rootAt = ce0.spans.length - addsOf(0, root) - 1;
+    // The optional attributes the copy carries (UI-WEB-464) are its very last attributes, after the carried names too (UI-WEB-465).
+    const optionalAtRoot = rec.overrides.filter((o) => o.si === 0 && o.entry.includes('@') && spanOf(S.els[0], o.entry.slice(o.entry.indexOf('@') + 1)) === undefined).length;
+    const rootAt = ce0.spans.length - optionalAtRoot - addsOf(0, root) - 1;
     const point = rootAt >= 0 ? ce0.spans[rootAt].end : nameEnd(C.text, ce0);
     edits.push({ start: point, end: point, insert: tail });
     return edits;
@@ -939,12 +1089,16 @@ function convert(env) {
     if (copy.large) return { base: baseS, cand: [], large: true };
     const cand = [];
     let large = false;
+    // The first state, in the order of the palette, that the copy shows in part only, and the first place of its changes that does not
+    // hold (UI-WEB-461): the reason of a copy no set matches.
+    let dropped = null;
     for (const s of others) {
       const r = composer.showsChanges(baseS.src, s.src, copy);
       if (r.large) large = true;
       else if (r.shows) cand.push(s);
+      else if (r.dropped !== null && dropped === null) dropped = `state ${s.state} dropped at ${r.dropped}`;
     }
-    return { base: baseS, cand, large, copy, needs: composer.needsOf(baseS.src, cand.map((s) => s.src), copy) };
+    return { base: baseS, cand, large, dropped, copy, needs: composer.needsOf(baseS.src, cand.map((s) => s.src), copy) };
   }
 
   // Whether the subset `set` of the candidates can equal the copy, judged without a composition (UI-WEB-232). Two necessary conditions,
@@ -1019,10 +1173,11 @@ function convert(env) {
   // the last, and the only one a conflict is reported for. More than 12 candidates are no search: that set alone is compared, for the
   // nearest state (UI-WEB-239), and `large` is set.
   function compareSets(f, c, usable, ownedP, ownedX) {
-    const out = { hits: [], misses: [], conflict: null, large: false };
+    const out = { hits: [], misses: [], conflict: null, dropped: null, large: false };
     const info = setsOf(f, c, usable);
     if (info === null) return out;
     out.large = info.large;
+    out.dropped = info.dropped;
     const n = info.cand.length;
     if (n < 2) return out;
     const tooMany = n > MAX_CANDIDATES;
@@ -1098,20 +1253,57 @@ function convert(env) {
   // by the code of `check` itself (`checkInstance`), the whitespace of UI-WEB-210 and UI-WEB-216 not a drift (it is compared as the comparison
   // of a copy compares it). Returns the reason `check: <code> line <n> <ID>` of the first finding in byte order, or null when it is accepted.
   // Only the copy is parsed (the edits lie in it), its line shifted back to its place in the file; an edit outside it falls back to the file.
-  function checkReason(f, c, edits) {
-    const { start, end } = c.el;
+  // The state samples that an instance reads: an unmarked copy left in the fill of an instance written there makes every reader EMBED-SOURCE-UNPARSABLE
+  // (EMBED-NO-STATE), which `check` of the instance alone does not say. Whether a sample is read is found only when a copy is about to be accepted in
+  // one, by a scan of the other files for a tag of the element that names the state; kept per sample.
+  const ownersOf = new Map();
+  for (const [id, el] of palette) {
+    for (const st of el.states) {
+      if (typeof st.sample !== 'string') continue;
+      if (!ownersOf.has(st.sample)) ownersOf.set(st.sample, []);
+      ownersOf.get(st.sample).push({ id, state: st.name });
+    }
+  }
+  // The index of the readers: element ID -> files that hold a tag of it, with the states it names (null for a copy, which may become an instance of any
+  // state: it counts as a reader, so the answer does not depend on which file is converted first). Built on the first question from the parsed
+  // files (a `>` in an attribute value is no trouble) and dropped whenever a text changes, so a round never answers from texts it has replaced.
+  const readersOf = () => {
+    if (readerIndex === null) {
+      readerIndex = new Map();
+      for (const rel of files) {
+        for (const e of loadFile(rel).els) {
+          if (!hasDs(e)) continue;
+          const id = tagIdOf(e.attrs.get('data-ds'));
+          if (!readerIndex.has(id)) readerIndex.set(id, []);
+          readerIndex.get(id).push({ rel, states: e.attrs.has('data-ds-state') ? tokens(e.attrs.get('data-ds-state')) : null });
+        }
+      }
+    }
+    return readerIndex;
+  };
+  const isReadSample = (rel) => {
+    if (!ownersOf.has(rel)) return false;
+    const index = readersOf();
+    return ownersOf.get(rel).some(({ id, state }) => (index.get(id) || []).some((r) => r.rel !== rel && (r.states === null || r.states.includes(state))));
+  };
+  // The findings of `check` for the element `node` of the file `f` with `edits` applied (the ones inside it, or the whole file).
+  function findingsAt(f, node, edits) {
+    const { start, end } = node;
     const inside = edits.every((e) => e.start >= start && e.end <= end);
     const lo = inside ? start : 0;
     const text = markup.applyEdits(f.text.slice(lo, inside ? end : f.text.length), edits.map((e) => ({ start: e.start - lo, end: e.end - lo, insert: e.insert })));
     const file = parseFile(f.rel, text);
-    const el = file.els[inside ? 0 : c.el.index];
+    const el = file.els[inside ? 0 : node.index];
     const tolerate = (own, e) => {
       let els;
       try { els = markup.elements(own); } catch (err) { if (err instanceof markup.ParseError) return false; throw err; }
       return els.length > 0 && canon({ text: own, els }, 0) === canon(file, e.index);
     };
-    const where = checkContext(f, c.el);
-    const found = checkInstance(file, el, where.parent, where.depth, fileParent(f.rel).ids, inside ? lineAt(f, start) - 1 : 0, tolerate);
+    const where = checkContext(f, node);
+    return checkInstance(file, el, where.parent, where.depth, fileParent(f.rel).ids, inside ? lineAt(f, start) - 1 : 0, tolerate, () => isReadSample(f.rel));
+  }
+  function checkReason(f, c, edits) {
+    const found = findingsAt(f, c.el, edits);
     if (found.length === 0) return null;
     const first = found.slice().sort(cmp)[0];
     const code = first.slice(0, first.indexOf(' '));
@@ -1151,7 +1343,7 @@ function convert(env) {
       const d = walkEl(g, 0, c.el.index, 'match', false);
       if (d === null) hits.push({ names: [s.state], g }); else misses.push({ key: s.state, d });
     }
-    let sets = { hits: [], misses: [], conflict: null, large: false };
+    let sets = { hits: [], misses: [], conflict: null, dropped: null, large: false };
     if (hits.length === 0 && useSets) {
       sets = compareSets(f, c, usable, ownedP, ownedX);
       hits.push(...sets.hits);
@@ -1174,6 +1366,8 @@ function convert(env) {
     }
     if (ambiguousIds.has(c.id)) return unmatched(`marks of ${c.id} ambiguous`);
     if (sets.large) return unmatched('too large');
+    // A dropped state ranks before the conflict of the set of all candidates (UI-WEB-462).
+    if (sets.dropped !== null) return unmatched(sets.dropped);
     if (sets.conflict !== null) return unmatched(sets.conflict);
     // The nearest state: the first difference that comes last in the copy, ties to the first state by byte order (UI-WEB-196). A set of
     // several states is a state here, its name the names joined by a comma (UI-WEB-239).

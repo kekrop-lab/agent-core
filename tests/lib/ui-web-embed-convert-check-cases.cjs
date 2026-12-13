@@ -177,5 +177,52 @@ const converted = (r) => r.lines.filter((l) => l.startsWith('CONVERT-COPY')).len
     eq('UI-WEB-208 and 32 copies are counted converted', 32, converted(r));
   }
 
+  // ---- UI-WEB-365 UI-WEB-445: a copy with a copy left in its fill is no instance to write in a state sample that another instance reads ------------------------
+  {
+    const BAD = '<button data-ds="DS-BUTTON@1" class="btn zzz" title="tip">Go</button>';
+    // The sample of the page is read by an instance of the page written in the sample of the run element.
+    const reader = { [SAMPLE('run')]: '<p data-ds="DS-RUN@1" class="run"><main data-ds="DS-PAGE@1" class="page" data-ds-state="default"><div class="page__row">row</div></main></p>\n' };
+    const root = project({ [PAGE]: page(zone(BAD, 'Hello')), [SAMPLE('zone')]: MARKED_ZONE, ...reader });
+    const before = read(root, PAGE);
+    const r = await exec(root, 'convert');
+    eq('UI-WEB-365 UI-WEB-445 a copy whose fill holds a copy that does not convert stays a copy with the reason of check, EMBED-NO-STATE, in a state sample that an instance reads', `1 CONVERT-UNMATCHED ${at(3)} DS-ZONE check: EMBED-NO-STATE line 5 DS-BUTTON|CONVERT-UNMATCHED ${at(5)} DS-BUTTON no state matches; default first differs at line 5: root class|${SUMMARY(0, 0, 2, 0)}`, sum(r));
+    eq('UI-WEB-365 and nothing is written', before, read(root, PAGE));
+    // In a file that no instance reads, the instance is written as before (UI-WEB-366 keeps its meaning: the copy left is no finding of the instance).
+    const alone = project({ [PAGE]: page(zone(BAD, 'Hello')), [SAMPLE('zone')]: MARKED_ZONE });
+    check('UI-WEB-365 the same copy in a file that no instance reads is converted as before', converted(await exec(alone, 'convert')) === 1);
+    const ok = project({ [PAGE]: page(zone(FILL.replace(' data-ds-state="default"', ''), 'Hello')), [SAMPLE('zone')]: MARKED_ZONE, ...reader });
+    await exec(ok, 'convert');
+    eq('UI-WEB-365 UI-WEB-445 the same copy whose nested copy converts is converted in that sample, and refresh then writes nothing and check is clean', '0|0', `${(await exec(ok, 'refresh')).code}|${(await exec(ok, 'check')).code}`);
+  }
+
+  // ---- UI-WEB-212: a copy in the expansion of an instance that stands in a fill of another is no copy of that fill -----------------------------------------------
+  {
+    // The frame's own sample holds a plain markup of the zone; an instance of the frame stands in the body slot of an instance of the zone.
+    const FRAME = '<div data-ds="DS-FRAME@1" class="frame"><section data-ds="DS-ZONE@1" class="zone"><i>plain</i></section></div>\n';
+    const inner = '<div data-ds="DS-FRAME@1" class="frame" data-ds-state="default"><section data-ds="DS-ZONE@1" class="zone"><i>plain</i></section></div>';
+    const outer = `<section data-ds="DS-ZONE@1" class="zone" data-ds-state="default">\n  <h2 class="zone__title" data-ds-text="title">Hello</h2>\n  <div class="zone__body" data-ds-slot="body">${inner}</div>\n</section>`;
+    const root = project({ [PAGE]: page(outer), [SAMPLE('zone')]: MARKED_ZONE, [`${DIR('frame')}/design/frame.json`]: passport('DS-FRAME', DIR('frame'), ['default']), [`${DIR('frame')}/design/frame.css`]: '.frame { }\n', [SAMPLE('frame')]: FRAME });
+    const before = read(root, PAGE);
+    const r = await exec(root, 'convert');
+    eq('UI-WEB-212 the zone inside the expansion of the frame instance, which stands in a fill, is not read: no copy of that file is converted or reported, and the file is as it was', 'true|true', `${r.lines.every((l) => !l.includes(`${PAGE}:`))}|${before === read(root, PAGE)}`);
+  }
+
+  // ---- UI-WEB-368: whether another file reads the sample is judged from the texts as they are, in any order of files and rounds -------------------------------
+  {
+    const BAD = '<button data-ds="DS-BUTTON@1" class="btn zzz" title="tip">Go</button>';
+    const readerCopy = '<p data-ds="DS-RUN@1" class="run"><main data-ds="DS-PAGE@1" class="page"><div class="page__row">row</div></main></p>\n';
+    const files = (reader) => ({ [PAGE]: page(zone(BAD, 'Hello')), [SAMPLE('zone')]: MARKED_ZONE, [SAMPLE('run')]: reader });
+    // The reader is a copy of the page that becomes an instance in the same run: the answer must not depend on whether it was converted yet.
+    const root = project(files(readerCopy));
+    const first = sum(await exec(root, 'convert'));
+    const textAfterFirst = read(root, PAGE);
+    const second = sum(await exec(root, 'convert'));
+    eq('UI-WEB-368 a reader converted in the same run: the zone copy stays a copy with the reason of check, in the first run and in the second', true, first.includes(`DS-ZONE check: EMBED-NO-STATE line 5 DS-BUTTON`) && second.includes(`DS-ZONE check: EMBED-NO-STATE line 5 DS-BUTTON`) && textAfterFirst === read(root, PAGE) && !textAfterFirst.includes('data-ds-state'));
+    eq('UI-WEB-368 and the second run gives the summary of the first', first.split('|').pop(), second.split('|').pop());
+    // A reader whose attribute value holds a `>` is a reader all the same.
+    const gt = project(files('<p data-ds="DS-RUN@1" class="run"><main data-ds="DS-PAGE@1" class="page" title="a>b" data-ds-state="default"><div class="page__row">row</div></main></p>\n'));
+    check('UI-WEB-368 a `>` in the value of an attribute of the reading tag does not hide the reader: the copy stays a copy', sum(await exec(gt, 'convert')).includes('DS-ZONE check: EMBED-NO-STATE') && !read(gt, PAGE).includes('data-ds-state'));
+  }
+
   finish('ui-web-embed convert acceptance of check (a copy is converted only when check would accept its instance: nested drift, slot, state conflict and unprotected text keep the copy with the reason of check, whitespace alone does not, a rejected copy still feeds the inference, dry run and real run agree, the tree is check-clean after convert apart from whitespace)');
 })().catch((e) => { process.stderr.write(`${e && e.stack ? e.stack : e}\n`); process.exit(1); });

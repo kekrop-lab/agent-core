@@ -13,9 +13,9 @@ It says that the first `refresh` may rewrite a converted copy in insignificant w
 
 ### UI-DSG-66 — The Designer's instructions of the web layer say that the tool marks the texts and slots in the samples of the elements itself and that the Designer does not write them
 - **kind:** req
-- **depends:** UI-WEB-198, UI-WEB-199, UI-WEB-200, UI-WEB-202, UI-WEB-207, UI-DSG-63, UI-DSG-65
+- **depends:** UI-WEB-198, UI-WEB-199, UI-WEB-200, UI-WEB-202, UI-WEB-207, UI-WEB-468, UI-DSG-63, UI-DSG-65
 
-The text the web layer gives the Designer says that where the sample of an element lacks the text marks and slot marks that its instances need (UI-DSG-63), `convert` infers them from how the copies of the element differ from its sample (UI-WEB-198): a text or a text-valued attribute that differs becomes a text mark (UI-WEB-199), and an element whose children differ becomes a slot (UI-WEB-200). It writes them into the sample of the element with the names of UI-WEB-202, and the Designer does not write them for the conversion.
+The text the web layer gives the Designer says that where the sample of an element lacks the text marks and slot marks that its instances need (UI-DSG-63), `convert` infers them from how the copies of the element differ from its sample (UI-WEB-198): a text or a text-valued attribute that differs, or one that a copy holds and the sample lacks (UI-WEB-468), becomes a text mark (UI-WEB-199), and an element whose children differ becomes a slot (UI-WEB-200). It writes them into the sample of the element with the names of UI-WEB-202, and the Designer does not write them for the conversion.
 It says that the `CONVERT-MARK` lines of the dry run (UI-WEB-207) list the marks it would write, and that a mark is inert, so the Designer does not retake a screenshot for it.
 
 ### UI-DSG-67 — The Designer's instructions of the web layer say how each `convert` finding is cleared by hand, the tool never guessing
@@ -46,10 +46,17 @@ It says that this rewrites the `class` value to the same classes, in the order a
 
 ### UI-DSG-74 — The Designer's instructions of the web layer say that a copy fitting states that conflict is `CONVERT-UNMATCHED` with the conflict named, and how it is cleared
 - **kind:** req
-- **depends:** UI-WEB-236, UI-WEB-232, UI-WEB-222, UI-WEB-223, UI-DSG-67, UI-DSG-72
+- **depends:** UI-WEB-236, UI-WEB-232, UI-WEB-222, UI-WEB-223, UI-DSG-67, UI-DSG-72, UI-DSG-102
 
-The text the web layer gives the Designer says that a copy whose classes fit a combination of states that conflict is `CONVERT-UNMATCHED` with the reason `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), and stays as it is. It says that the place and the two states are those that `EMBED-STATE-CONFLICT` names (UI-WEB-222).
+The text the web layer gives the Designer says that a copy whose classes fit a combination of states that conflict is `CONVERT-UNMATCHED` with the reason `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), when no state is dropped, that is, shown in part only (UI-DSG-102), and stays as it is. It says that the place and the two states are those that `EMBED-STATE-CONFLICT` names (UI-WEB-222).
 It tells that the Designer clears it as UI-DSG-67 says: by changing the sample of one of the two states so that they no longer change one place differently (UI-DSG-72), by marking the place as a text or a slot in a sample so that the copy overrides it (UI-WEB-223), or by marking the copy as an instance by hand. A copy with more than 12 candidate states is `too large` before any conflict is judged (UI-WEB-232) and is converted by hand, the Designer writing the instance marks.
+
+### UI-DSG-102 — The Designer's instructions of the web layer say that a copy that no set of states matches names the first state dropped as a candidate and the place, and how it is cleared
+- **kind:** req
+- **depends:** UI-WEB-458, UI-WEB-459, UI-WEB-461, UI-WEB-462, UI-DSG-67
+
+The text the web layer gives the Designer says that a copy of an element with sets of states that no set matches, and that shows some but not all of the changes of a state, is `CONVERT-UNMATCHED` with the reason `state <S> dropped at <place>` (UI-WEB-461), which ranks before `states conflict` (UI-WEB-462), and stays as it is. It says that a state none of whose changes holds is not such a state, and that `<S>` is the first such state in palette order and `<place>` its first change, in byte order, that does not hold.
+It tells that a node the state inserts is compared as the expansion of an instance writes it, so the marked text, the marked attribute values and the owned attributes of the copy never count against the state, and the records `data-ds-text`, `data-ds-attr` and `data-ds-slot` are not required of the copy (UI-WEB-458, UI-WEB-459). It tells that the Designer clears the finding as UI-DSG-67 says: by bringing the copy to that place, or by marking the copy as an instance by hand.
 
 ### UI-DSG-75 — The Designer's instructions of the web layer say that a copy matching several combinations of states is `CONVERT-AMBIGUOUS` with the sets named, and how it is cleared
 - **kind:** req

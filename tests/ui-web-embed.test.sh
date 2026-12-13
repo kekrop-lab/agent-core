@@ -20,13 +20,25 @@
 # the nested instances inside its fill, which stay marks of the element, told by their node (Task #1322, UI-WEB-430 to UI-WEB-436, UI-DSG-91 to UI-DSG-93).
 # The attribute that the expansion of an instance writes where that instance stands below the slot of an unmarked copy that another instance passes
 # through (UI-WEB-427) is in tests/lib/ui-web-embed-closed-slot-nested-cases.cjs.
+# The match of a copy at a closed slot, with or without the attribute and the records that the expansion writes there (Task #1335, UI-WEB-442 to
+# UI-WEB-447, UI-DSG-96), is in tests/lib/ui-web-embed-closed-slot-convert-cases.cjs.
+# The same attribute at a node outside the own element of the sample it stands in, in the fill of a layout instance (Task #1336, UI-WEB-427), is in
+# tests/lib/ui-web-embed-closed-slot-fill-cases.cjs.
 # The order of the inference of the marks against the copies nested in a copy (Task #1326) is in
 # tests/lib/ui-web-embed-convert-nested-order-cases.cjs; a nested copy that only a combination of states matches (Task #1327) is in
 # tests/lib/ui-web-embed-convert-nested-combination-cases.cjs.
+# The owned attributes that a nested instance outside every slot fill passes through to the composite that embeds it (Task #1338, UI-WEB-453 to
+# UI-WEB-457, UI-DSG-100, UI-DSG-101) are in tests/lib/ui-web-embed-nested-attr-cases.cjs.
+# The optional text-valued attribute, a `<name>@<attr>` entry on an element whose sample lacks `<attr>` (Task #1340, UI-WEB-464 to UI-WEB-470,
+# UI-DSG-104), is in tests/lib/ui-web-embed-optional-attr-cases.cjs.
+# The nodes a state inserts or changes compared as the expansion of an instance writes them, and the state dropped for a copy no set matches
+# (Task #1339, UI-WEB-458 to UI-WEB-463, UI-DSG-102) are in tests/lib/ui-web-embed-convert-marked-insert-cases.cjs.
 # The custom properties an instance owns in `style` (Task #1314, UI-WEB-380 to UI-WEB-388, UI-PAL-17, UI-PAL-18) are in
 # tests/lib/ui-web-embed-style-cases.cjs.
 # The root tag an instance owns (Task #1319, UI-WEB-407 to UI-WEB-418, UI-PAL-19, UI-PAL-20, UI-DSG-86 to UI-DSG-88) is in
 # tests/lib/ui-web-embed-tags-cases.cjs; the list `ownedTags` of a passport is read and judged in tests/lib/ui-entities-cases.cjs.
+# That tag at a nested root inside the fill of a closed slot (Task #1337, UI-WEB-448 to UI-WEB-452, UI-DSG-98, UI-DSG-99) is in
+# tests/lib/ui-web-embed-closed-tags-cases.cjs.
 # An instance that names a state its element drops with `dropStates` (Task #1325, UI-WEB-441, UI-PAL-22, UI-PAL-24, UI-PAL-27) is in
 # tests/lib/ui-web-embed-drop-cases.cjs; the key is read and judged in tests/lib/ui-entities-cases.cjs.
 #
@@ -48,18 +60,24 @@ node "$SCRIPT_DIR/lib/ui-web-embed-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-combine-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-combine-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-marked-insert-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scope-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-order-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-combination-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-check-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-nested-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-sample-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-indistinct-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-drop-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-optional-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-nested-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-convert-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-fill-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-style-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-tags-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-closed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-cost-ratio-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"

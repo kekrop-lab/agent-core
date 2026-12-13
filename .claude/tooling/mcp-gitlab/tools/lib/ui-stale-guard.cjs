@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.57.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.58.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/ui-stale-guard.cjs — the checks over the UI-elements field of a Task that read the `stack/ui` layer at the
  * project's default branch (agent-core Task #1014, child of Issue #1003; MCP-WI-30 to MCP-WI-35, MCP-WI-41). Async and
@@ -184,6 +184,22 @@ async function validatePassport(exists, pathLevel, text, relPath) {
   // `extends` (UI-PAL-15); with `extends` the name may be an inherited state, which this guard cannot resolve (it reads one
   // passport), so it is never called malformed for it.
   if ('base' in spec && (typeof spec.base !== 'string' || !NAME_RE.test(spec.base))) return { reason: 'bad "base"' };
+  // the optional `dropStates` (UI-PAL-22, UI-PAL-23), judged only as far as the own spec tells (UI-PAL-25): it needs `extends`, is an
+  // array of state names, lists each once and never `default`, and names no state the own `states` declare (checked below, with the
+  // states). Three cases need the resolution of `extends`, which this guard cannot do (it reads one passport), so it never calls the
+  // spec malformed for them: a name that is the resolved base state, a name that no resolved state of the extended element has, and a
+  // drop that leaves no resolved state in a spec with no own states.
+  if ('dropStates' in spec) {
+    if (ext === null) return { reason: '"dropStates" is allowed only in a spec with "extends"' };
+    if (!Array.isArray(spec.dropStates)) return { reason: '"dropStates" must be an array' };
+    const seenDrop = new Set();
+    for (const n of spec.dropStates) {
+      if (typeof n !== 'string' || !NAME_RE.test(n)) return { reason: `"dropStates" entry ${JSON.stringify(n)} is not a name` };
+      if (n === 'default') return { reason: '"dropStates" must not name "default"' };
+      if (seenDrop.has(n)) return { reason: `"dropStates" entry "${n}" is duplicated` };
+      seenDrop.add(n);
+    }
+  }
 
   const nameList = (key) => {
     const v = spec[key];
@@ -243,6 +259,10 @@ async function validatePassport(exists, pathLevel, text, relPath) {
   };
   let err = await objectList('states', ['sample'], [], ext === null);
   if (err) return { reason: err };
+  if ('dropStates' in spec) {
+    const both = spec.dropStates.find((n) => spec.states.some((s) => s.name === n));
+    if (both !== undefined) return { reason: `"dropStates" names "${both}", which "states" also declares` };
+  }
   if ('base' in spec && ext === null && !spec.states.some((s) => s.name === spec.base)) return { reason: `"base" names the state "${spec.base}", which "states" does not declare` };
   err = await objectList('events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };

@@ -323,14 +323,13 @@ const KIND = (n) => (n === 'style' ? 'style is owned only on the root of a sampl
     // a declaration belongs to the nearest data-ds ancestor-or-self (UI-WEB-247): one inside an instance in the sample is that instance's
     const nested = project({ [SAMPLE('field')]: '<label data-ds="DS-FIELD@1" class="field"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>\n', [PAGE]: page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"></label>') });
     await exec(nested, 'refresh');
-    eq('UI-WEB-247 a declaration inside an instance in the sample of X belongs to that instance, not to X: the nested href stays as that instance carries it', page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>'), read(nested, PAGE));
-    // ... and it is never passed through (UI-WEB-337): an instance of X cannot own the href of the nested link, so a value of its own there is drift
-    // and no EMBED-NO-TARGET, and refresh writes the href of the sample back
+    eq('UI-WEB-247 UI-WEB-453 UI-WEB-251 a declaration inside an instance in the sample of X is a declaration of that instance, and its attribute a place of X: an instance that carries no href there has none and no record, the sample is no default', page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" data-ds-state="default">Go</a></label>'), read(nested, PAGE));
+    // ... and it passes through outside every fill (UI-WEB-453, UI-WEB-337): an instance of X carries its own href there and it is no drift
     const own = page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/mine" data-ds-state="default" data-ds-attr="href">Go</a></label>');
     const passed = project({ [SAMPLE('field')]: '<label data-ds="DS-FIELD@1" class="field"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>\n', [PAGE]: own });
-    eq('UI-WEB-337 UI-WEB-247 an owned attribute of a nested element is no attribute of X: the own href in an instance of X is EMBED-DRIFT', `1 EMBED-DRIFT ${at(3)} DS-FIELD default`, sum(await exec(passed, 'check')));
+    eq('UI-WEB-337 UI-WEB-453 UI-WEB-454 an owned attribute of a nested element outside every fill is an attribute of X: the own href in an instance of X is no drift', CHECK_OK(2), sum(await exec(passed, 'check')));
     await exec(passed, 'refresh');
-    eq('UI-WEB-337 refresh writes the nested href of the sample over it', page('<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"><a data-ds="DS-LINK@1" class="link" href="/n" data-ds-state="default" data-ds-attr="href">Go</a></label>'), read(passed, PAGE));
+    eq('UI-WEB-454 UI-WEB-256 refresh keeps the own href of the instance and writes nothing', own, read(passed, PAGE));
   }
 
   // ---- (d) UI-WEB-253: a listed name the sample does not declare, or the element does not carry ---------------------------------------------------

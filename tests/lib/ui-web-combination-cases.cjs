@@ -383,5 +383,15 @@ const block273 = (async () => {
   }
 
 
+  // ---- UI-WEB-469 UI-WEB-467: the composer reads an optional entry (an entry on an element that lacks the attribute) that only the base sample marks ------------
+  {
+    const sample = (cls, mark) => page('DS-TOG@1', cls, '').replace('<span class="tog-label">', `<span class="tog-label"${mark}>`);
+    const root = world({ samples: { default: sample('tog', ' data-ds-text="tip@title"'), secondary: sample('tog tog-secondary', ''), pressed: sample('tog tog-pressed', '') } });
+    const compose = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-combination.cjs')).createComposer(root, require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-linkage.cjs')).readPalette(root).elements);
+    const composed = compose('DS-TOG', ['secondary', 'pressed']);
+    eq('UI-WEB-469 the composition of two states whose samples lack the optional entry that the base marks is composed, not refused', undefined, composed.refused);
+    check('UI-WEB-469 UI-WEB-467 the composed page has the classes of both states and keeps the entry of the base, which no state sample removes', composed.html.includes('class="tog tog-secondary tog-pressed"') && composed.html.includes('data-ds-text="tip@title"'), composed.html);
+  }
+
   finish('combination stories: the token, the baseline, the comparison, the findings, the accessibility gate and the preview templates');
 })();

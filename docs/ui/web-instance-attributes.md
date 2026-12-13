@@ -1,15 +1,21 @@
 ### UI-WEB-247 — The sample of X declares the attributes an instance owns with `data-ds-attr`, and an entry is the name of an attribute of its element
 - **kind:** req
-- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248, UI-WEB-337, UI-WEB-370
+- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248, UI-WEB-337, UI-WEB-370, UI-WEB-430, UI-WEB-453
 
 `data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples declare, and the tool holds no list of names.
-The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and no declaration passes through a nested root (UI-WEB-337), so a declaration inside an instance in the sample of X belongs to that instance and not to X. It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
+The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and a declaration inside an instance in the sample of X is a declaration of the nested element, though the attributes it records are places of X (UI-WEB-453, UI-WEB-430), none inside an open fill (UI-WEB-337). It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
 
 ### UI-WEB-248 — A declaration of `class`, `style` that UI-WEB-380 does not admit, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads for the element is refused as `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
 - **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371, UI-WEB-380, UI-WEB-387
 
 A declared name is refused when it is `class` or `hidden`; when it is `style` and UI-WEB-380 does not admit it; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371). What follows from a refusal is told by UI-WEB-387.
+
+### UI-WEB-470 — An optional text-valued attribute is a text mark, never an owned attribute: `hidden` and a text-valued attribute in `data-ds-attr` stay refused
+- **kind:** req
+- **depends:** UI-WEB-174, UI-WEB-248, UI-WEB-464
+
+Marking a text-valued attribute that the sample lacks with `<name>@<attr>` (UI-WEB-464) changes nothing in UI-WEB-248. A `data-ds-attr` that declares `hidden`, or one of `value`, `placeholder`, `aria-label`, `title`, `alt`, is refused as `EMBED-SOURCE-UNPARSABLE` as UI-WEB-248 says, whether or not the same element holds an optional entry for that attribute, and `hidden` stays a state of the element: no text entry names it, since it is none of the five attributes of UI-WEB-174.
 
 ### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration
 - **kind:** req
@@ -73,6 +79,38 @@ When the rest of the instance is stale, `refresh` rewrites it and keeps the owne
 
 The sample's own `data-ds-attr` is dropped from the root, as UI-WEB-178 drops its other marks. The attributes of the root that the sample has stay in their order, an owned attribute of them being written as UI-WEB-252 says (at its place, with the value of the instance, or left out), and the records follow in the order of UI-WEB-178: `data-ds-state`, `data-ds-class`, `data-ds-text`, `data-ds-slot`.
 After them stands `data-ds-attr` with the owned attributes that the root carries, when it carries any, and after it each of those that the sample does not have on the root, in the order of the declaration. The result is what `convert` writes into a matched copy (UI-WEB-255), so a second `convert` and a second `refresh` change nothing.
+
+### UI-WEB-453 — An owned attribute of a nested root outside every slot fill is an owned place of every instance of X
+- **kind:** req
+- **depends:** UI-WEB-152, UI-WEB-190, UI-WEB-247, UI-WEB-251, UI-WEB-252, UI-WEB-330, UI-WEB-337, UI-WEB-412, UI-WEB-430
+
+When a state sample of X holds a nested root (an instance of another element, or an unmarked copy of one, UI-WEB-152) outside every slot fill, an owned attribute that the sample of X records in `data-ds-attr` on that root, or on a node inside it that its element declares owned, is an owned place of every instance of X, by value or by presence, as UI-WEB-430 makes it inside a closed fill. The nodes are the nested roots of UI-WEB-412, a nested root of a nested root included, and the nodes whose nearest `data-ds` ancestor-or-self is such a root.
+The instance of X writes its own value at that node, or none, and the sample's value is no default (UI-WEB-251). It lists the names it carries in the `data-ds-attr` that the expansion writes on that node and writes the attribute where UI-WEB-252 puts it; no record of its own exists beyond that one. Each node is a place of its own, so one name on two nested roots is chosen independently, whether or not X declares `data-ds-attr` itself.
+
+### UI-WEB-454 — `refresh` keeps an owned attribute of a nested root as the instance has it, a second `refresh` changes nothing, and `check` finds no drift there
+- **kind:** req
+- **depends:** UI-WEB-161, UI-WEB-251, UI-WEB-252, UI-WEB-253, UI-WEB-256, UI-WEB-453
+
+The value or the absence that an instance of X has at an owned place of UI-WEB-453 is kept by `refresh` as written, quotes and letter case included (UI-WEB-252), a second `refresh` changes nothing, and `check` reports no drift at it (UI-WEB-256). An owned attribute that the instance writes there and does not list in the `data-ds-attr` of that node is not carried, so a rewrite drops it and `check` reports the instance as drift (UI-WEB-251, UI-WEB-161). A listed name that the sample of X no longer records on that node, or that the nested element does not write there, is `EMBED-NO-TARGET` with the name as `<entry>` (UI-WEB-253).
+
+### UI-WEB-455 — `convert` matches a copy that differs from a state only at an owned attribute of a nested root, by value or by presence, and converts it carrying its own values
+- **kind:** req
+- **depends:** UI-WEB-194, UI-WEB-198, UI-WEB-230, UI-WEB-254, UI-WEB-255, UI-WEB-453
+
+A copy of X that differs from the expansion of a state only at the owned places of UI-WEB-453, by value or by presence, matches that state, or a set of states, as UI-WEB-254 says for a declared attribute of X's own markup. It is converted into an instance that carries its own values there and lists the names it carries in the record of that node, as UI-WEB-255 writes the record; nothing is written into the sample. An attribute that no sample of the nested element declares owned, and that the copy differs at, is no such place: the copy is `CONVERT-UNMATCHED` with the place `attribute <name>`, as UI-WEB-254 says.
+
+### UI-WEB-456 — Inside an open slot fill an owned attribute stays the nearest instance's, and the refusals of UI-WEB-248 judge the nested declaration as before
+- **kind:** req
+- **depends:** UI-WEB-190, UI-WEB-248, UI-WEB-337, UI-WEB-405, UI-WEB-453
+
+A node inside the fill of an open slot belongs to the nearest instance of the fill (UI-WEB-190), so an owned attribute written there is no place of X, as it was before UI-WEB-453. A nested root that stands inside such a fill, and every node in it, is told by UI-WEB-405 and no attribute of it passes through.
+UI-WEB-248 judges the declaration of the nested element Y as before: a name it refuses, with the stylesheets that block it, is refused in the sample of Y, so a name that Y may not own is no place of X, and no sample or instance that was valid before UI-WEB-453 is refused because of it.
+
+### UI-WEB-457 — The neutral form empties an owned attribute of a nested root as any owned place, so two states that differ only there are `EMBED-STATE-INDISTINCT`
+- **kind:** req
+- **depends:** UI-WEB-391, UI-WEB-396, UI-WEB-416, UI-WEB-433, UI-WEB-453
+
+The owned places of UI-WEB-453 are places that an instance of X owns, so the neutral form of UI-WEB-391 replaces the value of each by a placeholder at its own place in the start tag, value and presence being the instance's, as it does for an owned root tag of a nested root (UI-WEB-416) and for an owned attribute inside a closed fill (UI-WEB-433). Two state samples of X that differ only in the value or in the presence of such an attribute are therefore `EMBED-STATE-INDISTINCT`, though the same pair was a difference of the own markup of X before UI-WEB-453, and was distinct. The place of such an attribute in the start tag stays part of the form (UI-WEB-396).
 
 ### UI-WEB-258 — A conflict at the declaration itself is cleared by nothing: two states that change `data-ds-attr` differently, or one that drops it while another changes it, are an `EMBED-STATE-CONFLICT`
 - **kind:** req

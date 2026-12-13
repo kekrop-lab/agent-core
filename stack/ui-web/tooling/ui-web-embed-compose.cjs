@@ -322,8 +322,58 @@ function markedPlaces(baseSrc, stateSrc, d) {
   return { content, attr };
 }
 
-// A node as written, with the white space that UI-WEB-210 does not compare folded, for the comparison of an added node with the copy's.
-const folded = (src, nodes) => nodes.map((n) => markup.htmlTrim(rawOf(src, n).replace(new RegExp(`>${WS_RUN}<`, 'g'), '><').replace(new RegExp(WS_RUN, 'g'), ' '))).join('\u0001');
+// The places of an element of a sample that its marks leave to the instance (UI-WEB-458): {attrs: the names of the attributes whose value
+// and presence are the instance's (an `<name>@<attr>` entry, an owned attribute), content: 'text' | 'slot' | null}. Kept per sample.
+const frees = new WeakMap();
+function freeOf(src, idx) {
+  let per = frees.get(src);
+  if (per === undefined) {
+    per = new Map();
+    const at = (i) => { if (!per.has(i)) per.set(i, { attrs: new Set(), content: null }); return per.get(i); };
+    const marks = src.marks || {};
+    for (const [entry, t] of marks.texts || []) {
+      const cut = entry.indexOf('@');
+      if (cut < 0) at(t.idx).content = 'text'; else at(t.idx).attrs.add(entry.slice(cut + 1));
+    }
+    for (const i of (marks.slots || new Map()).values()) at(i).content = 'slot';
+    for (const [i, names] of marks.owned || []) for (const n of names) at(i).attrs.add(n);
+    frees.set(src, per);
+  }
+  return per.get(idx) || { attrs: new Set(), content: null };
+}
+
+// The white space between two siblings as UI-WEB-210 compares it: none between two tags, one space where text is next to it.
+const gap = (w, prevTag, nextTag) => (w === '' ? '' : (prevTag && nextTag ? '' : ' '));
+const foldWs = (s) => s.replace(new RegExp(WS_RUN, 'g'), ' ');
+
+// Whether the node `cn` of a copy is the node `sn` of the sample `sSrc` of a state as the expansion of an instance would write it for that
+// copy (UI-WEB-458 to UI-WEB-460): the text of a text mark, the content of a slot, the value and the presence of an attribute that a
+// mark or an owned declaration leaves to the instance are the copy's own; the records of the marks are required of neither; the rest is equal.
+function sameNode(sSrc, sn, cn) {
+  if (sn.kind !== cn.kind) return false;
+  if (sn.kind === 'text') return foldWs(sn.core) === foldWs(cn.core);
+  if (sn.name !== cn.name) return false;
+  const free = freeOf(sSrc, sn.idx);
+  const keep = (n) => [...n.el.attrs].filter(([k]) => !free.attrs.has(k) && !MARK_ATTRS.has(k)).map(([k, v]) => [k, foldWs(v)]);
+  const a = keep(sn);
+  const b = keep(cn);
+  if (a.length !== b.length || a.some(([k, v], i) => k !== b[i][0] || v !== b[i][1])) return false;
+  if (free.content === 'slot') return true;
+  // A text entry stands on an element that holds text only; the instance writes the text of the copy there.
+  if (free.content === 'text') return cn.children.every((x) => x.kind === 'text');
+  if (sn.children.length !== cn.children.length) return false;
+  for (let i = 0; i < sn.children.length; i++) {
+    const s = sn.children[i];
+    const prevTag = i === 0 || sn.children[i - 1].kind === 'el';
+    if (gap(s.lead, prevTag, s.kind === 'el') !== gap(cn.children[i].lead, prevTag, s.kind === 'el')) return false;
+    if (!sameNode(sSrc, s, cn.children[i])) return false;
+  }
+  const last = sn.children[sn.children.length - 1];
+  return gap(sn.trail, last === undefined || last.kind === 'el', true) === gap(cn.trail, last === undefined || last.kind === 'el', true);
+}
+
+// The nodes that a state inserts at one place against those the copy inserts there (UI-WEB-244, UI-WEB-458): equal in number and one by one.
+const sameInsert = (ins, mine) => ins.nodes.length === mine.nodes.length && ins.nodes.every((n, i) => sameNode(ins.src, n, mine.nodes[i]));
 
 // Whether the sample of a state has an own change against the base sample (UI-WEB-220): {changed}, {unusable} when its root is another
 // tag than the base root, {large} when the pairing is past the bound. A state with none is never a candidate (UI-WEB-234).
@@ -338,49 +388,53 @@ function ownChange(baseSrc, stateSrc) {
   }
 }
 
-// Whether the copy shows the own changes of the state (UI-WEB-231): {shows}, false too for a state with no own change or an unusable
-// one, or {large} when the pairing is past the bound.
+// Whether the copy shows the own changes of the state (UI-WEB-231): {shows, dropped}; `dropped` is the first, in byte order of its text,
+// of the places of the changes that do not hold, when the copy shows some of the changes and not all (UI-WEB-461), else null. Shows is
+// false too for a state with no own change or an unusable one; {large} when the pairing is past the bound.
 function showsChanges(baseSrc, stateSrc, copy) {
   const own = ownChange(baseSrc, stateSrc);
   if (own.large) return { large: true };
-  if (!own.changed) return { shows: false };
+  if (!own.changed) return { shows: false, dropped: null };
   const d = diffOf(baseSrc, stateSrc);
+  // Every change is judged, none is skipped once one fails: the places that do not hold name the dropped state.
+  let holds = 0;
+  const fails = [];
+  const judge = (ok, place) => { if (ok) holds++; else fails.push(place); };
+  const verdict = () => ({ shows: fails.length === 0 && holds > 0, dropped: holds > 0 && fails.length > 0 ? fails.sort()[0] : null });
   if (d.added.length > 0 || d.removed.size > 0) {
     const have = new Set(copy.classes);
-    return { shows: d.added.every((c) => have.has(c)) && [...d.removed].every((c) => !have.has(c)) };
+    for (const c of d.added) judge(have.has(c), `class ${c}`);
+    for (const c of d.removed) judge(!have.has(c), `class ${c}`);
+    return verdict();
   }
   const m = markedPlaces(baseSrc, stateSrc, d);
   const inCover = (path) => { for (const p of prefixes(path)) if (p !== path && m.content.has(p)) return true; return false; };
   const here = copy.d;
   const sig = (ch) => (ch.kind === 'remove' ? '-' : `+${ch.value}`);
   // A change at a marked place is not judged and counts for nothing (UI-WEB-244): a state whose changes all lie there proves nothing
-  // about a copy, so it is no candidate (UI-WEB-231) and matches only as a single state.
-  let judged = 0;
+  // about a copy, so it is no candidate (UI-WEB-231) and matches only as a single state. The records of the marks are the expansion's
+  // to write, so a change of one is no place either (UI-WEB-459).
   for (const [path, changes] of d.attrs) {
     for (const [name, ch] of changes) {
-      if (m.attr.has(`${path}${SEP}${name}`) || inCover(path)) continue;
-      judged++;
+      if (MARK_ATTRS.has(name) || m.attr.has(`${path}${SEP}${name}`) || inCover(path)) continue;
       const mine = here.attrs.has(path) ? here.attrs.get(path).get(name) : undefined;
-      if (mine === undefined || sig(mine) !== sig(ch)) return { shows: false };
+      judge(mine !== undefined && sig(mine) === sig(ch), `attribute ${path} ${name}`);
     }
   }
   for (const [path, value] of d.texts) {
     if (inCover(path)) continue;
-    judged++;
-    if (here.texts.get(path) !== value) return { shows: false };
+    judge(here.texts.get(path) === value, `text ${path}`);
   }
   for (const path of d.gone) {
     if (inCover(path)) continue;
-    judged++;
-    if (!here.gone.has(path)) return { shows: false };
+    judge(here.gone.has(path), `node ${path}`);
   }
   for (const [key, ins] of d.inserts) {
     if (m.content.has(ins.parent) || inCover(ins.parent)) continue;
-    judged++;
     const mine = here.inserts.get(key);
-    if (mine === undefined || folded(mine.src, mine.nodes) !== folded(ins.src, ins.nodes)) return { shows: false };
+    judge(mine !== undefined && sameInsert(ins, mine), `node ${ins.parent}+${ins.k}`);
   }
-  return { shows: judged > 0 };
+  return verdict();
 }
 
 const MARK_ATTRS = new Set(['data-ds-attr', 'data-ds-text', 'data-ds-slot']);
@@ -434,6 +488,65 @@ function composedCover(baseSrc, srcs) {
   }
 }
 
+// The optional entries (UI-WEB-464) among the marks of the base and of the named states, by the place (path) of their element in the base: an
+// entry `<name>@<attr>` on an element of its sample that lacks `<attr>`, in the order of the base and then of the states. An optional entry is
+// element-wide (UI-WEB-467): it is no change of a state, and a state sample that lacks it does not remove it.
+function optionalEntries(baseSrc, bt, named, diffList) {
+  const out = new Map();
+  const add = (src, pathOf) => {
+    for (const [entry, t] of src.marks.texts) {
+      const at = entry.indexOf('@');
+      if (at < 0 || src.els[t.idx].attrs.has(entry.slice(at + 1))) continue;
+      const path = pathOf(t.idx);
+      if (path === undefined) continue;
+      if (!out.has(path)) out.set(path, []);
+      if (!out.get(path).includes(entry)) out.get(path).push(entry);
+    }
+  };
+  add(baseSrc, (i) => bt.pathOfEl.get(i));
+  named.forEach(({ src }, si) => add(src, (i) => diffList[si].mapEl.get(i)));
+  return out;
+}
+
+// The changes of `d` with the optional entries left out of every change of a `data-ds-text` (UI-WEB-467): a change that only adds, removes or
+// moves an optional entry is none, and the others keep their other entries. A copy: `d` is kept by the cache of the diffs.
+function withoutOptional(d, baseSrc, pathToBase, optional) {
+  let attrs = null;
+  for (const [path, entries] of optional) {
+    const m = d.attrs.get(path);
+    const ch = m === undefined ? undefined : m.get('data-ds-text');
+    if (ch === undefined) continue;
+    const bEl = baseSrc.els[pathToBase.get(path)];
+    const baseList = bEl.attrs.has('data-ds-text') ? tokens(bEl.attrs.get('data-ds-text')) : [];
+    const stateList = ch.kind === 'remove' ? [] : tokens(ch.value);
+    const keep = (l) => l.filter((x) => !entries.includes(x));
+    const nb = keep(baseList).join(' ');
+    const ns = keep(stateList).join(' ');
+    if (attrs === null) attrs = new Map(d.attrs);
+    const mine = new Map(attrs.get(path));
+    if (nb === ns) mine.delete('data-ds-text');
+    else mine.set('data-ds-text', { ...ch, sig: `+${ns}` });
+    if (mine.size === 0) attrs.delete(path); else attrs.set(path, mine);
+  }
+  return attrs === null ? d : { ...d, attrs };
+}
+
+// The elements of `otherSrc` that pair with the elements of `aSrc`, as a Map from an element index of `aSrc` to one of `otherSrc` (the pairing of
+// UI-WEB-228, `aSrc` standing as the base); an empty Map where the two cannot be paired. `convert` finds the node of a mark in the other states by it.
+function pairedElements(aSrc, otherSrc) {
+  const out = new Map();
+  try {
+    const at = treeOf(aSrc);
+    const byPath = new Map();
+    for (const [idx, path] of at.pathOfEl) byPath.set(path, idx);
+    for (const [idx, path] of diffOf(aSrc, otherSrc).mapEl) if (byPath.has(path)) out.set(byPath.get(path), idx);
+  } catch (e) {
+    if (!(e instanceof Unusable || e instanceof TooLarge)) throw e;
+    out.clear();
+  }
+  return out;
+}
+
 // Composes the sample of the base state `baseSrc` with the own changes of the named states `named` ([{name, src}], in the order of the
 // palette). `overrides` is {entries: the `data-ds-text` entries the instance overrides, slots: the slots it fills}.
 // Returns {text}, or {conflicts: [{place, s1, s2}]} (nothing is composed), or {unusable: src, why}, or {large: true}.
@@ -448,6 +561,10 @@ function compose(baseSrc, named, overrides) {
     throw e;
   }
   const bt = treeOf(baseSrc);
+  const optional = optionalEntries(baseSrc, bt, named, diffList);
+  const pathToBase = new Map();
+  for (const [idx, path] of bt.pathOfEl) pathToBase.set(path, idx);
+  if (optional.size > 0) diffList = diffList.map((d) => withoutOptional(d, baseSrc, pathToBase, optional));
 
   const attrG = new Map();
   const textG = new Map();
@@ -478,7 +595,8 @@ function compose(baseSrc, named, overrides) {
   };
 
   const attrsFinal = new Map();
-  const attrSig = (g) => (g.ch.kind === 'remove' ? '-' : `+${g.ch.value}`);
+  // `sig` of a `data-ds-text` change: the list as it stands without its optional entries (withoutOptional), as the change itself keeps their order.
+  const attrSig = (g) => (g.ch.sig !== undefined ? g.ch.sig : (g.ch.kind === 'remove' ? '-' : `+${g.ch.value}`));
   // The marks of the composed result (UI-WEB-223, UI-WEB-260): the base's own, then the change the composition makes to the mark
   // attributes `data-ds-attr`, `data-ds-text` and `data-ds-slot` of each element. Only what these name is a place the instance owns or
   // overrides; a mark that a state sample carries and the composition does not keep names nothing. A conflict at a mark attribute
@@ -491,6 +609,20 @@ function compose(baseSrc, named, overrides) {
     if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
     attrsFinal.get(path).set(name, chosen.ch);
     chosenMarks.push({ path, name, ch: chosen.ch });
+  }
+  // The optional entries stand in the composed `data-ds-text` of their element whatever the states write there (UI-WEB-467): after the entries
+  // that the composition keeps, those of the optional ones that are not among them.
+  for (const [path, entries] of optional) {
+    const idx = pathToBase.get(path);
+    if (idx === undefined) continue;
+    const cur = chosenMarks.find((c) => c.path === path && c.name === 'data-ds-text');
+    const texts = cur === undefined ? (baseSrc.marks.entriesOf.get(idx) || []) : (cur.ch.kind === 'remove' ? [] : tokens(cur.ch.value));
+    const final = [...texts, ...entries.filter((e) => !texts.includes(e))];
+    if (cur === undefined && final.length === texts.length) continue;
+    const ch = { kind: baseSrc.els[idx].attrs.has('data-ds-text') ? 'set' : 'add', value: final.join(' '), text: `data-ds-text="${final.join(' ')}"` };
+    if (cur !== undefined) cur.ch = ch; else chosenMarks.push({ path, name: 'data-ds-text', ch });
+    if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
+    attrsFinal.get(path).set('data-ds-text', ch);
   }
   const placed = composedMarks(baseSrc, bt, chosenMarks);
   const declared = new Map([...placed].filter(([, m]) => m.owned !== null).map(([p, m]) => [p, new Set(m.owned)]));
@@ -656,4 +788,4 @@ function coversNeeds(baseSrc, srcs, needs) {
   }
 }
 
-module.exports = { compose, composedCover, composedClasses, readCopy, ownChange, showsChanges, needsOf, coversNeeds };
+module.exports = { pairedElements, compose, composedCover, composedClasses, readCopy, ownChange, showsChanges, needsOf, coversNeeds };
