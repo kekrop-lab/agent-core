@@ -22,11 +22,17 @@
 # through (UI-WEB-427) is in tests/lib/ui-web-embed-closed-slot-nested-cases.cjs.
 # The match of a copy at a closed slot, with or without the attribute and the records that the expansion writes there (Task #1335, UI-WEB-442 to
 # UI-WEB-447, UI-DSG-96), is in tests/lib/ui-web-embed-closed-slot-convert-cases.cjs.
+# A `data-ds-slot` on a plain element inside a closed fill, a slot of the element told by its node (Task #1361, UI-WEB-499 to UI-WEB-508, UI-DSG-115 to
+# UI-DSG-118), is in tests/lib/ui-web-embed-plain-slot-cases.cjs.
+# An empty `template` with a slot name, a node slot whose default is nothing (Task #1362, UI-WEB-511 to UI-WEB-524, UI-DSG-119 to UI-DSG-123), is in
+# tests/lib/ui-web-embed-template-slot-cases.cjs.
 # The same attribute at a node outside the own element of the sample it stands in, in the fill of a layout instance (Task #1336, UI-WEB-427), is in
 # tests/lib/ui-web-embed-closed-slot-fill-cases.cjs.
 # The order of the inference of the marks against the copies nested in a copy (Task #1326) is in
 # tests/lib/ui-web-embed-convert-nested-order-cases.cjs; a nested copy that only a combination of states matches (Task #1327) is in
 # tests/lib/ui-web-embed-convert-nested-combination-cases.cjs.
+# An instance of a combination of states whose text mark inside a closed fill holds the value of the instance, written by `refresh` and read back by `convert` (Task #1360,
+# UI-WEB-194, UI-WEB-434, UI-WEB-461), is in tests/lib/ui-web-embed-convert-closed-combination-cases.cjs.
 # The owned attributes that a nested instance outside every slot fill passes through to the composite that embeds it (Task #1338, UI-WEB-453 to
 # UI-WEB-457, UI-DSG-100, UI-DSG-101) are in tests/lib/ui-web-embed-nested-attr-cases.cjs.
 # The optional text-valued attribute, a `<name>@<attr>` entry on an element whose sample lacks `<attr>` (Task #1340, UI-WEB-464 to UI-WEB-470,
@@ -47,8 +53,14 @@
 # tests/lib/ui-web-embed-node-slot-cases.cjs.
 # The node slot inside an own fill of a nested instance, an instance filling it at its place, `convert` matching a copy there (Task #1354, UI-WEB-493 to
 # UI-WEB-498, UI-DSG-113, UI-DSG-114), is in tests/lib/ui-web-embed-node-slot-own-fill-cases.cjs.
+# The instance of a combination of states whose closed fill holds a nested instance that one state turns off (Task #1363, UI-WEB-224, UI-WEB-432) is in
+# tests/lib/ui-web-embed-combination-nested-cases.cjs.
+# The own element of a sample inside the slot fill of a stage instance, never judged as an unmarked copy (Task #1359, UI-WEB-152, UI-WEB-175), is in
+# tests/lib/ui-web-embed-own-in-fill-cases.cjs.
 # The order of the attributes of a start tag in `convert`, a set compared and written in the order of the expansion (Task #1352, UI-WEB-479 to
 # UI-WEB-484, UI-DSG-108, UI-DSG-109), is in tests/lib/ui-web-embed-convert-attr-order-cases.cjs.
+# The record of the fill of a node slot or a template slot, `data-ds-fill` (Task #1364, UI-WEB-525 to UI-WEB-534, UI-DSG-124 to UI-DSG-127), is in
+# tests/lib/ui-web-embed-fill-record-cases.cjs.
 # The states with an unusable sample named in the reason `no state matches` of `convert` (Task #1351, UI-WEB-205, UI-DSG-67) are in
 # tests/lib/ui-web-embed-convert-unusable-reason-cases.cjs.
 # An instance that names a state its element drops with `dropStates` (Task #1325, UI-WEB-441, UI-PAL-22, UI-PAL-24, UI-PAL-27) is in
@@ -80,6 +92,7 @@ node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-order-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-attr-order-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-unusable-reason-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-combination-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-closed-combination-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-check-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-nested-attr-cases.cjs"
@@ -88,14 +101,19 @@ node "$SCRIPT_DIR/lib/ui-web-embed-indistinct-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-drop-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-optional-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-combination-nested-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-nested-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-convert-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-fill-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-plain-slot-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-template-slot-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-style-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-own-fill-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-fill-record-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-own-in-fill-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-cost-ratio-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"

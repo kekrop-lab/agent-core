@@ -318,6 +318,18 @@ function markedPlaces(baseSrc, stateSrc, d) {
       const p = pathOf(idx);
       if (p !== undefined) for (const n of names) attr.add(`${p}${SEP}${n}`);
     }
+    // The marks of the nested instances inside the fill of a closed slot are places of the element as well (UI-WEB-430, UI-WEB-434): a change
+    // of a state at one of them is the instance's value in a copy, as at a mark on the own markup, so it is judged for no state of a set.
+    for (const m of src.marks.closed || []) {
+      const p = pathOf(m.idx);
+      if (p === undefined) continue;
+      for (const entry of m.entries) {
+        const at = entry.indexOf('@');
+        if (at < 0) content.add(p); else attr.add(`${p}${SEP}${entry.slice(at + 1)}`);
+      }
+      if (m.slot !== null) content.add(p);
+      if (m.owned !== null) for (const n of m.owned) attr.add(`${p}${SEP}${n}`);
+    }
   }
   return { content, attr };
 }
@@ -337,6 +349,15 @@ function freeOf(src, idx) {
     }
     for (const i of (marks.slots || new Map()).values()) at(i).content = 'slot';
     for (const [i, names] of marks.owned || []) for (const n of names) at(i).attrs.add(n);
+    // The marks inside the fill of a closed slot stay the instance's places in a copy of a state (UI-WEB-434), in a node a state inserts as well.
+    for (const m of marks.closed || []) {
+      for (const entry of m.entries) {
+        const cut = entry.indexOf('@');
+        if (cut < 0) at(m.idx).content = 'text'; else at(m.idx).attrs.add(entry.slice(cut + 1));
+      }
+      if (m.slot !== null) at(m.idx).content = 'slot';
+      if (m.owned !== null) for (const n of m.owned) at(m.idx).attrs.add(n);
+    }
     frees.set(src, per);
   }
   return per.get(idx) || { attrs: new Set(), content: null };
@@ -712,10 +733,39 @@ function compose(baseSrc, named, overrides) {
   for (const ins of insFinal.values()) touch(ins.parent);
   if (classes !== null) touch('root');
 
+  // The start tag of a nested root at which exactly one state adds attributes: the nested element writes a root in the order of its own expansion, which
+  // the sample of that state holds (a sample is read expanded), while the composition appends a new attribute after the last attribute of the base. When
+  // the composition holds the same attribute names as that state tag, they stand in its order, whatever the values, so that `check` finds no drift
+  // on the nested root (UI-WEB-224). Anything else, such as a state that removes a name or two states that add, keeps the order of the composition.
+  const stateRev = new Map();
+  const nestedRootTag = (n, composed) => {
+    if (n.path === 'root' || !n.el.attrs.has('data-ds') || optional.size > 0) return composed;
+    const adders = [];
+    diffList.forEach((d, si) => { const m = d.attrs.get(n.path); if (m !== undefined && [...m.values()].some((c) => c.kind === 'add')) adders.push(si); });
+    if (adders.length !== 1) return composed;
+    const si = adders[0];
+    if (!stateRev.has(si)) {
+      const rev = new Map();
+      for (const [idx, path] of diffList[si].mapEl) rev.set(path, idx);
+      stateRev.set(si, rev);
+    }
+    const idx = stateRev.get(si).get(n.path);
+    if (idx === undefined) return composed;
+    const sEl = named[si].src.els[idx];
+    let mine;
+    try { mine = markup.elements(`${composed}</${n.el.name}>`)[0]; } catch (e) { if (e instanceof markup.ParseError) return composed; throw e; }
+    if (mine === undefined || mine.name !== sEl.name) return composed;
+    const order = sEl.spans.map((x) => x.name);
+    const have = new Map(mine.spans.map((x) => [x.name, composed.slice(x.start, x.end)]));
+    // Duplicate names, other white space than one space between the attributes, or other names than the state tag holds: the composition stands.
+    if (have.size !== mine.spans.length || new Set(order).size !== order.length || order.length !== have.size || !order.every((x) => have.has(x))) return composed;
+    for (let i = 1; i < mine.spans.length; i++) if (composed.slice(mine.spans[i - 1].end, mine.spans[i].start) !== ' ') return composed;
+    return composed.slice(0, mine.spans[0].start) + order.map((x) => have.get(x)).join(' ') + composed.slice(mine.spans[mine.spans.length - 1].end);
+  };
   const T = baseSrc.T;
   const emit = (n) => {
     if (!touched.has(n.path)) return T.slice(n.el.start, n.el.end);
-    const start = startTagOf(T, n, attrsFinal.get(n.path) || new Map(), n.path === 'root' ? classes : null);
+    const start = nestedRootTag(n, startTagOf(T, n, attrsFinal.get(n.path) || new Map(), n.path === 'root' ? classes : null));
     if (n.el.void) return start;
     let out = start;
     for (let k = 0; k <= n.children.length; k++) {

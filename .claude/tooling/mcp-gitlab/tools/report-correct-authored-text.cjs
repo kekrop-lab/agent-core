@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 /*
  * tools/report-correct-authored-text.cjs — `report_correct_authored_text`
  * (agent-core Task #447, joined by `followUps` under agent-core Task #575):

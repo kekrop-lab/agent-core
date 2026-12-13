@@ -77,6 +77,9 @@ async function exec(root, command, ...extra) {
     throw e;
   }
 }
+// What `convert` writes for the fill of a node slot is `data-ds-fill` (UI-WEB-531): the expectation of a converted instance names the fill by it, whatever form the
+// helpers of the fixture write for the instances that the cases read as input (the v2.60.0 form, still read: UI-WEB-527).
+const wrote = (t) => t.replace(/ data-ds-slot="total"/g, ' data-ds-fill="total"');
 const sum = (r) => `${r.code} ${r.lines.join('|')}`;
 const OK = (n, u = 0) => `ui-web-embed: OK (${n} checked, ${u} unmarked)`;
 const REF = (r, u) => `ui-web-embed: OK (${r} refreshed, ${u} unchanged)`;
@@ -252,7 +255,7 @@ const NSL = (rel, line, name, why) => `EMBED-NODE-SLOT ${rel}:${line} ${name} ${
     const vc = base(ROW, page(copyOf('<img class="x">')));
     const vcOut = await exec(vc, 'convert');
     eq('UI-WEB-488 UI-WEB-489 a copy that holds a void element at the place converts, the record after its last attribute', `0 CONVERT-COPY ${PAGE}:2 DS-ROW default|${SUMMARY(0, 1, 0, 0)}`, sum(vcOut));
-    eq('UI-WEB-489 the page holds the record on it', page(inst('<img class="x" data-ds-slot="total">')), read(vc, PAGE));
+    eq('UI-WEB-489 the page holds the record on it', wrote(page(inst('<img class="x" data-ds-slot="total">'))), read(vc, PAGE));
   }
 
   // ---- UI-WEB-487: a record deeper in the default node ------------------------------------------------------------------------------------
@@ -362,10 +365,10 @@ const NSL = (rel, line, name, why) => `EMBED-NODE-SLOT ${rel}:${line} ${name} ${
     eq('UI-WEB-489 the real run prints what the dry run printed', dry.lines.join('|').replace('convert --dry-run ', 'convert '), run.lines.join('|'));
     const text = read(root, PAGE).split('\n');
     eq('UI-WEB-489 UI-WEB-204 a fill equal to the default node is recorded as nothing', inst(DEFAULT_NODE), text[1].trim());
-    eq('UI-WEB-489 UI-WEB-178 an instance at the place gets the record where the expansion writes it, and the copy of the row an override of the name', inst(b(NODE), 'Other').replace('<span class="row__name">Other', '<span class="row__name" data-ds-text="name">Other'), text[2].trim());
-    eq('UI-WEB-489 UI-WEB-202 plain markup gets it after the last attribute of its start tag, no other byte of the copy changes', inst('<em class="p" data-ds-slot="total">P</em>'), text[3].trim());
+    eq('UI-WEB-489 UI-WEB-178 an instance at the place gets the record where the expansion writes it, and the copy of the row an override of the name', wrote(inst(b(NODE), 'Other').replace('<span class="row__name">Other', '<span class="row__name" data-ds-text="name">Other')), text[2].trim());
+    eq('UI-WEB-489 UI-WEB-202 plain markup gets it after the last attribute of its start tag, no other byte of the copy changes', wrote(inst('<em class="p" data-ds-slot="total">P</em>')), text[3].trim());
     eq('UI-WEB-489 UI-WEB-203 a copy that does not match is left as it was', copies[3], text[4].trim());
-    eq('UI-WEB-489 UI-WEB-212 a copy in the fill that no state matches stays a copy, with the record on it', inst('<u data-ds="DS-UNKNOWN@1" data-ds-slot="total">U</u>'), text[7].trim());
+    eq('UI-WEB-489 UI-WEB-212 a copy in the fill that no state matches stays a copy, with the record on it', wrote(inst('<u data-ds="DS-UNKNOWN@1" data-ds-slot="total">U</u>')), text[7].trim());
     const second = await exec(root, 'convert');
     eq('UI-WEB-489 UI-WEB-193 a second convert changes nothing, and the copy in the fill is reported again, the record on it no instance mark of its element', `1 CONVERT-UNMATCHED ${PAGE}:5 DS-ROW no state matches; default first differs at line 5: element em|CONVERT-UNMATCHED ${PAGE}:6 DS-ROW no state matches; default first differs at line 6: text|CONVERT-UNMATCHED ${PAGE}:7 DS-ROW no state matches; default first differs at line 7: element b|CONVERT-UNMATCHED ${PAGE}:8 DS-UNKNOWN unknown element|${SUMMARY(0, 0, 4, 0)}`, sum(second));
     eq('UI-WEB-489 and the tree is as the second run left it', text.join('\n'), read(root, PAGE));
@@ -383,7 +386,7 @@ const NSL = (rel, line, name, why) => `EMBED-NODE-SLOT ${rel}:${line} ${name} ${
     const root = base(ROW, page(copyOf('<i data-ds="DS-VALB@1" class="valb">Z</i>')));
     const out = await exec(root, 'convert');
     check('UI-WEB-489 UI-WEB-178 the copy at the place that carries a text override converts, inner copy first', out.lines.includes(`CONVERT-COPY ${PAGE}:2 DS-ROW default`) && out.lines.includes(`CONVERT-COPY ${PAGE}:2 DS-VALB default`), JSON.stringify(out.lines));
-    eq('UI-WEB-489 UI-WEB-178 the record stands after the state and the text entries of the instance that is the fill', page(inst('<i data-ds="DS-VALB@1" class="valb" data-ds-state="default" data-ds-text="label" data-ds-slot="total">Z</i>')), read(root, PAGE));
+    eq('UI-WEB-489 UI-WEB-178 the record stands after the state and the text entries of the instance that is the fill', wrote(page(inst('<i data-ds="DS-VALB@1" class="valb" data-ds-state="default" data-ds-text="label" data-ds-slot="total">Z</i>'))), read(root, PAGE));
     eq('UI-WEB-489 and refresh changes nothing at it', `0 ${REF(0, 3)}`, sum(await exec(root, 'refresh')));
     eq('UI-WEB-489 UI-WEB-211 nor does a second convert', `0 ${SUMMARY(0, 0, 0, 0)}`, sum(await exec(root, 'convert')));
   }
@@ -396,12 +399,12 @@ const NSL = (rel, line, name, why) => `EMBED-NODE-SLOT ${rel}:${line} ${name} ${
     check('UI-DSG-110 it says how: the default element shown as a nested instance, data-ds-slot="<name>" on its root, with a name that the nested element does not mark as a slot itself', /you write `data-ds-slot="<name>"` on the root of that nested instance, with a name that the nested element does not mark as a slot itself/.test(section));
     check('UI-DSG-110 UI-WEB-175 it says that the whole nested node is the default and the caller replaces it, and that a slot whose content is only the children of a wrapper is marked on the wrapper as before', /The whole nested node is then the default, and a caller replaces it with an element of its own; a slot whose content is only the children of a wrapper is marked on the wrapper as before/.test(section));
     check('UI-DSG-110 UI-WEB-488 it says that no command writes a node slot and that two states that differ only inside the default node are EMBED-STATE-INDISTINCT', /No command writes a node slot, so you write it by hand, and two states that differ only inside the default node are `EMBED-STATE-INDISTINCT`/.test(section));
-    check('UI-DSG-111 UI-WEB-486 the text says how an instance fills a node slot: one element of its own with data-ds-slot and the name, at the place of the nested node, no wrapper', /An instance fills a node slot by writing, at the place of the nested node, one element of its own that carries `data-ds-slot` with the name of the slot, with no wrapper around it: an instance of another element, a copy or plain markup/.test(section));
+    check('UI-DSG-111 UI-DSG-124 UI-WEB-486 the text says how an instance fills a node slot: one element of its own with data-ds-fill and the name, or data-ds-slot where it is read, at the place of the nested node, no wrapper', /An instance fills a node slot by writing, at the place of the nested node, one element of its own that carries `data-ds-fill` with the name of the slot \(or `data-ds-slot`, where the bullet on `data-ds-fill` below says it is read\), with no wrapper around it: an instance of another element, a copy or plain markup/.test(section));
     check('UI-DSG-111 UI-WEB-487 it says that an instance with no such element has the default node, that refresh keeps the element and judges the instances in it, and that a lost attribute is drift', /An instance that writes no such element has the default node\. `refresh` keeps the element as written and judges the instances in it on their own, and an instance that lost the attribute is drift and gets the default node back/.test(section));
-    check('UI-DSG-111 UI-WEB-488 UI-DSG-62 it says that convert matches a copy that holds exactly one element at the place and writes the attribute, and that a copy with none or several stays unmatched', /`convert` matches a copy that holds exactly one element at that place, whatever its tag, and writes the attribute on that element; a copy with no element there, or with several, stays unmatched/.test(section));
+    check('UI-DSG-111 UI-DSG-124 UI-WEB-488 UI-WEB-531 UI-DSG-62 it says that convert matches a copy that holds exactly one element at the place and writes data-ds-fill on it, and that a copy with none or several stays unmatched', /`convert` matches a copy that holds exactly one element at that place, whatever its tag, and writes `data-ds-fill` on that element; a copy with no element there, or with several, stays unmatched/.test(section));
     check('UI-DSG-112 UI-WEB-490 the text says what EMBED-NODE-SLOT is printed for and its two reasons', section.includes('`EMBED-NODE-SLOT <file>:<line> <name> <reason>` is printed for a name that is already a slot of the element (reason `name already a slot of the element`) and for a node slot whose root also carries `data-ds-closed-slot` (reason `closed slot on a node slot`)'));
     check('UI-DSG-112 UI-WEB-491 it says that the line fails check and refresh, that each instance and copy that reaches the sample is unusable, and how it is cleared', /it fails `check` and `refresh`, it is judged for every sample on every run, and each instance and copy that reaches such a sample is unusable/.test(section) && /Clear it by renaming the node slot or by removing the attribute that clashes: the tool never guesses/.test(section));
-    check('UI-DSG-112 UI-WEB-491 it says that a fill that is an instance of an element that marks the same name is EMBED-NO-SLOT, cleared by renaming the node slot', /An instance whose fill is an instance of an element that marks the same name as a slot of its own is `EMBED-NO-SLOT`, since one attribute would carry two slots; clear it by renaming the node slot/.test(section));
+    check('UI-DSG-112 UI-DSG-125 UI-WEB-491 it says that a fill recorded by data-ds-slot that is an instance of an element that marks the same name is EMBED-NO-SLOT, cleared by recording the fill as data-ds-fill or by renaming the node slot', /An instance whose fill, recorded by `data-ds-slot`, is an instance of an element that marks the same name as a slot of its own is `EMBED-NO-SLOT`, since one attribute would carry two slots; clear it by recording the fill as `data-ds-fill` or by renaming the node slot/.test(section));
     check('UI-DSG-112 UI-WEB-485 it says that a name that the nested element marks as a slot is the record of that nested instance, not a node slot', /A name that the nested element marks as a slot is not a node slot but the record of that nested instance, as it always was/.test(section));
   }
 

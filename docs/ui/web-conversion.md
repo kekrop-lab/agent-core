@@ -7,9 +7,9 @@ It reads the samples and the palette and nothing else, but the stylesheets of UI
 
 ### UI-WEB-193 — A copy is an element tagged with `data-ds` that is no instance and no extension and carries no instance mark, and every other `data-ds` element is left as it is
 - **kind:** req
-- **depends:** UI-WEB-152, UI-WEB-176, UI-WEB-192, UI-WEB-397, UI-WEB-419, UI-WEB-486
+- **depends:** UI-WEB-152, UI-WEB-176, UI-WEB-192, UI-WEB-397, UI-WEB-419, UI-WEB-486, UI-WEB-525
 
-The elements `convert` judges are those that UI-WEB-152 takes for an instance by position (an element tagged with `data-ds` that is not the own element of the sample, a second element tagged with the ID of the entity the sample shows included) and that have none of `data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class`, `data-ds-attr` (UI-WEB-176) and `data-ds-closed-slot` (UI-WEB-397) and no non-empty `data-ds-change`. A copy may stand inside another copy, at any depth. What `convert` does with every other element is told by UI-WEB-419. A `data-ds-slot` that is the fill of a node slot of the enclosing instance (UI-WEB-486) is no instance mark of the element that carries it.
+The elements `convert` judges are those that UI-WEB-152 takes for an instance by position (an element tagged with `data-ds` that is not the own element of the sample, a second element tagged with the ID of the entity the sample shows included) and that have none of `data-ds-state`, `data-ds-text`, `data-ds-slot`, `data-ds-class`, `data-ds-attr` (UI-WEB-176) and `data-ds-closed-slot` (UI-WEB-397) and no non-empty `data-ds-change`. A copy may stand inside another copy, at any depth. What `convert` does with every other element is told by UI-WEB-419. A `data-ds-slot` that is the fill of a node slot of the enclosing instance (UI-WEB-486) and a `data-ds-fill` (UI-WEB-525) are no instance mark of the element that carries them.
 
 ### UI-WEB-194 — A copy matches one state of its element when it is byte-equal to the expansion of an instance of that state, whatever the overrides, fills and parent classes at the marks of the sample
 - **kind:** req

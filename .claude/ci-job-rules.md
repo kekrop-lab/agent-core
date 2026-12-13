@@ -1,4 +1,4 @@
-<!-- VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core -->
+<!-- VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core -->
 # Rules for writing or changing a CI job
 
 Read by every role that writes or changes a CI job (DevOps and Coder) before it does.

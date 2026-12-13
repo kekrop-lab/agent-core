@@ -7,17 +7,17 @@ It tells that no command writes a node slot, so the Designer writes it by hand (
 
 ### UI-DSG-111 — The Designer's instructions of the web layer say how an instance fills a node slot, and what `refresh`, `check` and `convert` do with the fill
 - **kind:** req
-- **depends:** UI-WEB-486, UI-WEB-487, UI-WEB-488, UI-WEB-489, UI-DSG-60, UI-DSG-62, UI-DSG-110
+- **depends:** UI-WEB-486, UI-WEB-487, UI-WEB-488, UI-WEB-489, UI-WEB-527, UI-DSG-60, UI-DSG-62, UI-DSG-110, UI-DSG-124, UI-DSG-126
 
-The text the web layer gives the Designer tells that an instance fills a node slot by writing, at the place of the nested node, one element of its own that carries `data-ds-slot` with the name of the slot: an instance of another element, a copy or plain markup, with no wrapper around it (UI-WEB-486). It says that an instance that writes no such element has the default node, that `refresh` keeps the element as written and judges the instances in it on their own, and that an instance that lost the attribute is drift and gets the default node back (UI-WEB-487, UI-DSG-60).
-It tells that `convert` matches a copy that holds exactly one element at that place and writes the attribute on it (UI-WEB-488, UI-WEB-489), and that a copy with no element there, or with several, stays unmatched (UI-DSG-62).
+The text the web layer gives the Designer tells that an instance fills a node slot by writing, at the place of the nested node, one element of its own that carries `data-ds-fill` with the name of the slot, or `data-ds-slot` where UI-WEB-527 reads it (UI-DSG-124, UI-DSG-126): an instance of another element, a copy or plain markup, with no wrapper around it (UI-WEB-486). It says that an instance that writes no such element has the default node, that `refresh` keeps the element as written and judges the instances in it on their own, and that an instance that lost the attribute is drift and gets the default node back (UI-WEB-487, UI-DSG-60).
+It tells that `convert` matches a copy that holds exactly one element at that place and writes `data-ds-fill` on it (UI-WEB-488, UI-WEB-489), and that a copy with no element there, or with several, stays unmatched (UI-DSG-62).
 
 ### UI-DSG-112 — The Designer's instructions of the web layer say what is refused for a node slot and how each refusal is cleared
 - **kind:** req
-- **depends:** UI-WEB-485, UI-WEB-490, UI-WEB-491, UI-DSG-63, UI-DSG-110, UI-DSG-111
+- **depends:** UI-WEB-485, UI-WEB-490, UI-WEB-491, UI-DSG-63, UI-DSG-110, UI-DSG-111, UI-DSG-125
 
 The text the web layer gives the Designer tells that `EMBED-NODE-SLOT <file>:<line> <name> <reason>` (UI-WEB-490) is printed for a name that is already a slot of the element, or a node slot whose root also carries `data-ds-closed-slot`, that it fails `check` and `refresh`, and that each instance and copy that reaches such a sample is unusable (UI-WEB-491). It tells that it is cleared by renaming the node slot or by removing the attribute that clashes, since the tool never guesses (UI-DSG-63).
-It says that an instance whose fill is an instance of an element that marks the same name as its own slot is `EMBED-NO-SLOT` and is cleared by renaming the node slot (UI-WEB-491, UI-DSG-110), and that a name that the nested element marks as a slot, content or node, is not a node slot but the record of that nested instance (UI-WEB-485).
+It says that an instance whose fill, recorded by `data-ds-slot`, is an instance of an element that marks the same name as its own slot is `EMBED-NO-SLOT` and is cleared by recording the fill as `data-ds-fill` (UI-WEB-491, UI-DSG-125) or by renaming the node slot (UI-DSG-110), and that a name that the nested element marks as a slot, content or node, is not a node slot but the record of that nested instance (UI-WEB-485).
 
 ### UI-DSG-113 — The Designer's instructions of the web layer say that a node slot may also stand inside an own fill of the element, and what that gives
 - **kind:** req

@@ -103,6 +103,9 @@ async function exec(root, command, ...extra) {
     throw e;
   }
 }
+// What `convert` writes for the fill of a node slot is `data-ds-fill` (UI-WEB-531): the expectation of a converted instance names the fill by it, whatever form the
+// helpers of the fixture write for the instances that the cases read as input (the v2.60.0 form, still read: UI-WEB-527).
+const wrote = (t) => t.replace(/ data-ds-slot="total"/g, ' data-ds-fill="total"');
 const sum = (r) => `${r.code} ${r.lines.join('|')}`;
 const OK = (n, u = 0) => `0 ui-web-embed: OK (${n} checked, ${u} unmarked)`;
 const REF = (r, u) => `0 ui-web-embed: OK (${r} refreshed, ${u} unchanged)`;
@@ -242,9 +245,9 @@ const marks = (r) => r.lines.filter((l) => l.startsWith('CONVERT-MARK')).join('|
   for (const [kind, shape] of Object.entries(SHAPES)) {
     const row = rowS(shape.into(a(NODE)));
     const settled = async (root, label, wantPage) => {
-      eq(`UI-WEB-495 UI-WEB-489 the instance holds the record on the element of the copy at the place (${label})`, wantPage, read(root, HOST));
+      eq(`UI-WEB-495 UI-WEB-489 the instance holds the record on the element of the copy at the place (${label})`, wrote(wantPage), read(root, HOST));
       eq(`UI-WEB-495 the converted page passes check and check --release (${label})`, 'true|true', `${/^0 ui-web-embed: OK/.test(sum(await exec(root, 'check')))}|${/^0 ui-web-embed: OK/.test(sum(await exec(root, 'check', '--release')))}`);
-      eq(`UI-WEB-495 UI-WEB-204 a second convert changes nothing, and refresh keeps the page (${label})`, `0 ${SUMMARY(0, 0, 0, 0)}|${wantPage}`, `${sum(await exec(root, 'convert'))}|${(await exec(root, 'refresh'), read(root, HOST))}`);
+      eq(`UI-WEB-495 UI-WEB-204 a second convert changes nothing, and refresh keeps the page (${label})`, wrote(`0 ${SUMMARY(0, 0, 0, 0)}|${wantPage}`), `${sum(await exec(root, 'convert'))}|${(await exec(root, 'refresh'), read(root, HOST))}`);
     };
     // A copy that holds a copy of another element at the place: the nested copies convert first (UI-WEB-197).
     const copyB = base(row, host(copyOf(shape.copy('<i data-ds="DS-VALB@1" class="valb">B</i>'))));

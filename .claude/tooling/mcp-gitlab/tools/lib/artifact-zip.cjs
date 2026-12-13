@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/artifact-zip.cjs — the in-house zip reader and the local-file
  * rules behind job_artifact_get (Task #917). Deliberately NOT a tool module:

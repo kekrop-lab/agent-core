@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge-checks.cjs — the "mr_merge_checks" tool (agent-core Task
  * #630, child of Issue #628). A READ-ONLY DRY RUN of the merge gate

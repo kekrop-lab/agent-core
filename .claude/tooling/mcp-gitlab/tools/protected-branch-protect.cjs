@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 /*
  * tools/protected-branch-protect.cjs — `protected_branch_protect` (Task
  * #647, child of Issue #644). Architect-only. The one CREATE tool this

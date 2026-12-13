@@ -114,7 +114,7 @@ function convert(env) {
   // no path; only what is written, printed and counted is limited to the files of the scope, and the marks inferred for a sample outside it
   // are withheld.
   const inScope = env.inScope === undefined || env.inScope === null ? () => true : env.inScope;
-  const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, nodeFillName } = env.helpers;
+  const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, fillRecordOf, marksSlotName } = env.helpers;
 
   // ---------------------------------------------------------------------------
   // Copies
@@ -164,14 +164,17 @@ function convert(env) {
         under[i] = under[p];
         // A fill belongs to the nearest instance: below an instance the markup is its expansion again, and only a slot element of that instance opens a fill.
         // The record on an element that fills a node slot of the instance around it is no slot of that element, so its content is no fill (UI-WEB-486).
-        inFill[i] = (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') && !(hasDs(els[p]) && els[p].attrs.has('data-ds-state') && nodeFillName(f, p) !== null) ? 1 : 0);
+        inFill[i] = (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') && !(hasDs(els[p]) && els[p].attrs.has('data-ds-state') && (fillRecordOf(f, p) || {}).attr === 'data-ds-slot') ? 1 : 0);
         inClosed[i] = inClosed[p] || (under[p] && els[p].attrs.has('data-ds-slot') && els[p].attrs.has(CLOSED) && instCount[f.owner[p] >= 0 ? f.owner[p] : p] >= (els[f.owner[p] >= 0 ? f.owner[p] : p].attrs.has('data-ds-state') ? 2 : 1) ? 1 : 0);
       }
       instCount[i] = (p >= 0 ? instCount[p] : 0) + (hasDs(el) && el.attrs.has('data-ds-state') ? 1 : 0);
       if (el.start < skipEnd) continue;
       if (!hasDs(el) || own.has(i)) continue;
       // UI-WEB-193, UI-WEB-486: an element that fills a node slot of the instance around it is a copy to judge (a copy in a fill), and its record is no mark.
-      const nodeFill = p >= 0 && under[p] && el.attrs.has('data-ds-slot') ? nodeFillName(f, i) : null;
+      // UI-WEB-525: the record is `data-ds-fill`, or `data-ds-slot` where UI-WEB-527 reads it; `fillAttr` tells which one the element holds.
+      const fillRec = p >= 0 && under[p] && (el.attrs.has('data-ds-slot') || el.attrs.has('data-ds-fill')) ? fillRecordOf(f, i) : null;
+      const nodeFill = fillRec === null ? null : fillRec.name;
+      const fillAttr = fillRec === null ? null : fillRec.attr;
       if (nodeFill !== null && !el.attrs.has('data-ds-state')) inFill[i] = 1;
       const id = tagIdOf(el.attrs.get('data-ds'));
       if (el.selfClosing && !VOID.has(el.name)) throw new markup.ParseError(`the copy <${el.name}> tagged ${id} is written self-closing`);
@@ -184,8 +187,9 @@ function convert(env) {
       depth[i] += 1;
       const rec = {
         el, id, depth: depth[i], tooDeep: depth[i] > MAX_DEPTH,
-        marksOnly: el.attrs.has('data-ds-text') || (el.attrs.has('data-ds-slot') && nodeFill === null) || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr') || el.attrs.has(CLOSED),
+        marksOnly: el.attrs.has('data-ds-text') || (el.attrs.has('data-ds-slot') && fillAttr !== 'data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr') || el.attrs.has(CLOSED),
         nodeFill,
+        fillAttr,
       };
       if (rec.tooDeep) skipEnd = el.end;
       list.push(rec);
@@ -349,7 +353,8 @@ function convert(env) {
   // and the record stays what the nested instance holds. They stand apart from the name-keyed marks, which `convert` also infers and names.
   const closedMark = (g, si) => g.marks.closedAt.get(si);
   const entriesAt = (g, si) => g.marks.entriesOf.get(si) || (closedMark(g, si) === undefined ? [] : closedMark(g, si).entries);
-  const slotAt = (g, si) => (g.marks.slotOf.has(si) ? g.marks.slotOf.get(si) : (closedMark(g, si) === undefined || closedMark(g, si).slot === null ? undefined : closedMark(g, si).slot));
+  // UI-WEB-504: a plain slot of a closed fill (UI-WEB-499) is a slot of the element like one on its own markup: its content is the copy's own.
+  const slotAt = (g, si) => (g.marks.slotOf.has(si) ? g.marks.slotOf.get(si) : g.marks.plainSlots.has(si) ? g.marks.plainSlots.get(si) : (closedMark(g, si) === undefined || closedMark(g, si).slot === null ? undefined : closedMark(g, si).slot));
   const ownedAt = (g, si) => g.marks.owned.get(si) || (closedMark(g, si) === undefined || closedMark(g, si).owned === null ? undefined : closedMark(g, si).owned);
 
   // The attribute `data-ds-closed-slot` of the copy's element `ce` that stands at a slot `si` of the sample, the sample's own or one passed
@@ -417,6 +422,9 @@ function convert(env) {
       tagEdit = { start: se.start + 1, end: nameEnd(S.text, se), insert: written };
     }
     const isRoot = si === 0 && real;
+    // UI-WEB-523: a `template` of the sample that carries a `data-ds-slot` and is no template slot is plain markup, written into every instance as it stands,
+    // its attribute included, so it is compared as written.
+    const inert = se.name === 'template' && !hasDs(se) && se.attrs.has('data-ds-slot') && !g.marks.tplSlots.has(si);
     const attrEntry = new Map();
     for (const x of real ? entriesAt(g, si) : []) {
       const at = x.indexOf('@');
@@ -451,7 +459,7 @@ function convert(env) {
       // UI-WEB-488: the default node of a node slot as the expansion writes it, without the record of the slot.
       const s = spanOf(se, 'data-ds-slot');
       if (s !== undefined) edits.push(removal(S.text, se, s));
-    } else if (mode !== 'plain' && !(real && g.marks.through.has(si))) {
+    } else if (mode !== 'plain' && !inert && !(real && g.marks.through.has(si))) {
       // The record at a passed-through node is the nested instance's own and stays in every expansion (UI-WEB-331, UI-WEB-332).
       for (const name of ['data-ds-text', 'data-ds-slot']) {
         const s = spanOf(se, name);
@@ -542,7 +550,7 @@ function convert(env) {
     const cEdits = [];
     if (classEdit !== null) cEdits.push({ start: classEdit.start - ce.start, end: classEdit.end - ce.start, insert: classEdit.insert });
     if (isRoot && g.selfSlot) {
-      const ss = spanOf(ce, 'data-ds-slot');
+      const ss = spanOf(ce, g.selfSlot);
       if (ss !== undefined) { const r = removal(C.text, ce, ss); cEdits.push({ start: r.start - ce.start, end: r.end - ce.start, insert: '' }); }
     }
     if (cEdits.length > 0) cTag = markup.applyEdits(cTag, cEdits);
@@ -553,7 +561,7 @@ function convert(env) {
     // the copy, and a copy may hold them: they are compared as if the copy did not hold them. The copy's record is left out of its tag here and
     // checked against the one the expansion writes once the walk of the node knows its overrides and fills (`recordsDiffer`). A node of
     // a closed slot and a passed-through node have their own rules for the records (UI-WEB-442, UI-WEB-443, UI-WEB-331).
-    if (real && !isRoot && !g.marks.through.has(si) && spanOf(se, CLOSED) === undefined && closedMark(g, si) === undefined) {
+    if (real && !isRoot && !inert && !g.marks.through.has(si) && spanOf(se, CLOSED) === undefined && closedMark(g, si) === undefined) {
       for (const name of ['data-ds-text', 'data-ds-slot', 'data-ds-attr']) {
         const held = spanOf(ce, name);
         if (held === undefined || spanOf(se, name) === undefined) continue;
@@ -643,6 +651,165 @@ function convert(env) {
     return null;
   }
 
+  // UI-WEB-517: the children of a sample node with the template slots that the copy leaves empty set aside. A template slot stands for one element of the
+  // copy, whatever its tag, or for nothing, and the expansion with no fill removes the template with the whitespace before it (UI-WEB-514), so the sample side
+  // loses the node and the end of the text before it; the text around it is then one text, trimmed at the ends of the children as `nodesOf` trims them.
+  // Which slots are empty follows from the number of children: one fewer on the copy side per empty slot. Where that leaves a choice (several slots in one
+  // list and fewer empty ones than slots) the choice is the assignment whose walk of the children matches the copy (`trial`), in the order of the slots, so the
+  // tag of a filler never decides it (a filler may bear the tag of the fixed sibling after it). In the default content of a content slot (`strict`) the
+  // slot is never filled, so it is always empty.
+  function tplAdjust(g, sk, ck, childMode, pre, trial, gapAfter) {
+    if (g.marks.tplSlots === undefined || g.marks.tplSlots.size === 0 || childMode === 'plain') return sk;
+    const at = [];
+    sk.forEach((n, j) => { if (n.k === 'e' && g.marks.tplSlots.has(n.idx)) at.push(j); });
+    if (at.length === 0) return sk;
+    // The whitespace that stays after a slot that is removed, up to the next element or the end tag: no node of the children (it is set aside as insignificant),
+    // but a byte of the expansion, so it follows the text before the slot, which is where the removal leaves it (UI-WEB-514).
+    const gap = (j) => (j + 1 < sk.length && sk[j + 1].k === 't' ? '' : gapAfter(sk[j].idx));
+    const build = (empty) => {
+      if (empty.size === 0) return sk;
+      const out = [];
+      for (let j = 0; j < sk.length; j++) {
+        if (!empty.has(j)) { out.push(sk[j]); continue; }
+        const prev = out[out.length - 1];
+        if (prev !== undefined && prev.k === 't') {
+          let n = prev.s.length;
+          while (n > 0 && isWsChar(prev.s[n - 1])) n--;
+          out[out.length - 1] = { k: 't', s: prev.s.slice(0, n) + gap(j), off: prev.off };
+        }
+      }
+      // The texts that now touch are one text.
+      const merged = [];
+      for (const n of out) {
+        const last = merged[merged.length - 1];
+        if (n.k === 't' && last !== undefined && last.k === 't') merged[merged.length - 1] = { k: 't', s: last.s + n.s, off: last.off };
+        else merged.push(n);
+      }
+      if (!pre) {
+        if (merged.length > 0 && merged[0].k === 't') {
+          let l = 0;
+          while (l < merged[0].s.length && isWsChar(merged[0].s[l])) l++;
+          merged[0] = { k: 't', s: merged[0].s.slice(l), off: merged[0].off + l };
+        }
+        const last = merged.length - 1;
+        if (last >= 0 && merged[last].k === 't') {
+          let n = merged[last].s.length;
+          while (n > 0 && isWsChar(merged[last].s[n - 1])) n--;
+          merged[last] = { k: 't', s: merged[last].s.slice(0, n), off: merged[last].off };
+        }
+      }
+      return merged.filter((n) => n.k === 'e' || n.s !== '');
+    };
+    const extra = sk.length - ck.length;
+    if (childMode === 'strict') return build(new Set(at));
+    if (extra <= 0) return sk;
+    // The slots that stand and the slots that are empty are chosen left to right, the sample's children against the copy's. The children are the nodes that are
+    // no slot and the chains of slots that stand side by side: the slots of a chain take no position and the elements of the copy at the chain are in order, so
+    // what a chain does to the text around it depends on how many of its slots stand and on whether the first one does (an empty slot trims the whitespace at
+    // the end of the text before it), never on which of the others. A text is judged as `build` writes it: the text before an empty slot loses the whitespace
+    // at its end, the texts that an empty chain leaves side by side are one text, the texts at the ends of the list are trimmed at the ends, and a text that is
+    // empty is no node. `solve` and `run` (a run of text still open) tell whether the children from an item match the copy's from a position; the states
+    // are the item, the position of the copy and the open text (fixed by the item where the run begins), so the work is polynomial, and each pair of nodes is walked once.
+    const m = ck.length;
+    const items = [];
+    for (let j = 0; j < sk.length; j++) {
+      const slot = sk[j].k === 'e' && g.marks.tplSlots.has(sk[j].idx);
+      const last = items[items.length - 1];
+      if (slot && last !== undefined && last.chain) last.slots.push(j);
+      else if (slot) items.push({ chain: true, slots: [j] });
+      else items.push({ chain: false, j });
+    }
+    const wsEnd = (t) => { let k = t.length; while (k > 0 && isWsChar(t[k - 1])) k--; return t.slice(0, k); };
+    const wsStart = (t) => { let k = 0; while (k < t.length && isWsChar(t[k])) k++; return t.slice(k); };
+    const elementsAt = (c, f) => { if (c + f > m) return false; for (let q = 0; q < f; q++) if (ck[c + q].k !== 'e') return false; return true; };
+    // The slots of a chain that stand when `f` of them do and the first `e` are empty: the slot after those, and the last ones of the rest.
+    const standOf = (slots, e, f) => (f === 0 ? [] : [slots[e], ...slots.slice(slots.length - (f - 1))].slice(0, f));
+    // The position of the copy after the text `t` at `c`, or -1 when it does not match; a text that is empty takes no node.
+    const flush = (t, c) => {
+      let e = t;
+      if (!pre) {
+        if (c === 0) e = wsStart(e);
+        if (c === m - 1) e = wsEnd(e);
+      }
+      if (e === '') return c;
+      return c < m && ck[c].k === 't' && ck[c].s === e ? c + 1 : -1;
+    };
+    const memo = new Map();
+    const trail = [];
+    let furthest = { i: -1, c: -1, trail: [] };
+    // The furthest item reached, and at it the most of the copy used: the slots that stand there are the ones the copy has elements for.
+    const seen = (i, c) => { if (i > furthest.i || (i === furthest.i && c > furthest.c)) furthest = { i, c, trail: trail.slice() }; };
+    const via = (dec, fn) => { trail.push(dec); const r = fn(); trail.pop(); return r; };
+    const solve = (i, c) => {
+      const key = `s|${i}|${c}`;
+      if (memo.has(key)) return memo.get(key);
+      memo.set(key, null);
+      seen(i, c);
+      let res = null;
+      if (i === items.length) res = c === m ? [] : null;
+      else if (items[i].chain) {
+        const L = items[i].slots.length;
+        for (let f = 0; f <= L && res === null; f++) {
+          if (!elementsAt(c, f)) break;
+          // Nothing before the chain to trim: the slots that stand are the last ones, and all of them when they all do.
+          const dec = { slots: items[i].slots, stand: standOf(items[i].slots, L - f, f) };
+          const r = via(dec, () => solve(i + 1, c + f));
+          if (r !== null) res = [dec, ...r];
+        }
+      } else if (sk[items[i].j].k === 't') res = run(i, c, sk[items[i].j].s);
+      else if (c < m && ck[c].k === 'e' && trial([sk[items[i].j]], [ck[c]])) res = solve(i + 1, c + 1);
+      memo.set(key, res);
+      return res;
+    };
+    // The text `acc` that begins at item `i` (or went on from the items before it) is compared when the run ends: at an element, at the end, at a chain with a
+    // slot that stands, or at a chain whose slots are all empty and that no text follows.
+    const run = (i, c, acc) => {
+      const key = `r|${i}|${c}|${acc}`;
+      if (memo.has(key)) return memo.get(key);
+      memo.set(key, null);
+      seen(i, c);
+      let res = null;
+      const after = items[i + 1];
+      if (after === undefined || !after.chain) {
+        const c3 = flush(acc, c);
+        if (c3 >= 0) res = solve(i + 1, c3);
+      } else {
+        const L = after.slots.length;
+        const empty = { slots: after.slots, stand: [] };
+        const joined = items[i + 2];
+        // The text before the chain with the first `e` slots empty: the whitespace at its end goes, what stays after the last empty slot follows it.
+        const trimmed = (e) => (e === 0 ? acc : wsEnd(acc) + gap(after.slots[e - 1]));
+        if (joined !== undefined && !joined.chain && sk[joined.j].k === 't') {
+          const r = via(empty, () => run(i + 2, c, wsEnd(acc) + sk[joined.j].s));
+          if (r !== null) res = [empty, ...r];
+        } else {
+          const c3 = flush(trimmed(L), c);
+          const r = c3 < 0 ? null : via(empty, () => solve(i + 2, c3));
+          if (r !== null) res = [empty, ...r];
+        }
+        for (let f = 1; f <= L && res === null; f++) {
+          for (let e = L - f; e >= 0 && res === null; e--) {
+            const c3 = flush(trimmed(e), c);
+            if (c3 < 0 || !elementsAt(c3, f)) continue;
+            const dec = { slots: after.slots, stand: standOf(after.slots, e, f) };
+            const r = via(dec, () => solve(i + 2, c3 + f));
+            if (r !== null) res = [dec, ...r];
+          }
+        }
+      }
+      memo.set(key, res);
+      return res;
+    };
+    const emptyOf = (decs) => {
+      const empty = new Set();
+      for (const d of decs) for (const x of d.slots) if (!d.stand.includes(x)) empty.add(x);
+      return empty;
+    };
+    const found = solve(0, 0);
+    // No choice matches: the choice that matches the most of the sample, so the walk that follows names the first difference the copy has.
+    return build(emptyOf(found !== null ? found : furthest.trail));
+  }
+
   const nodeOff = (C, n) => (n.k === 'e' ? C.els[n.idx].start : n.off);
   const nodeWhat = (side, n) => (n.k === 'e' ? `element ${side.els[n.idx].name}` : 'text');
 
@@ -668,7 +835,8 @@ function convert(env) {
       if ((mode === 'match' || mode === 'nested') && isNodeSlotAt(g, a.idx)) {
         // UI-WEB-488: the element of the copy at the place of the nested node is the fill, unless it is the default node as the expansion writes it.
         g.nodeDefault = a.idx;
-        const same = cb.name === sa.name && walkEl(g, a.idx, b.idx, 'plain', pre) === null;
+        // UI-WEB-517: the one element at a template slot is always its fill, the template having no default node to equal.
+        const same = !g.marks.tplSlots.has(a.idx) && cb.name === sa.name && walkEl(g, a.idx, b.idx, 'plain', pre) === null;
         g.nodeDefault = -1;
         if (!same) (g.rec.nodeFills = g.rec.nodeFills || []).push({ si: a.idx, ci: b.idx, name: g.marks.nodeSlotOf.get(a.idx) });
         continue;
@@ -706,7 +874,7 @@ function convert(env) {
       for (let i = 0; i < sk.length; i++) {
         if (sk[i].k === 't') {
           if (sk[i].s !== ck[i].s) g.places.push({ kind: sk.length > 1 ? 'mixed' : (isPlainText(sk[i].s) && isPlainText(ck[i].s) ? 'text' : 'children'), si });
-        } else if (!hasDs(S.els[sk[i].idx])) {
+        } else if (!hasDs(S.els[sk[i].idx]) && !isNodeSlotAt(g, sk[i].idx)) {
           const d = walkEl(g, sk[i].idx, ck[i].idx, 'infer', pre);
           if (d !== null) return d;
         }
@@ -729,16 +897,29 @@ function convert(env) {
     const ce = C.els[ci];
     // `mode` is how this node is judged, `walkMode` how the nodes below it are: a passed-through node of a nested instance is judged as in
     // a match and the nodes below it stay in the nested walk.
-    const mode = walkMode === 'nested' ? (g.marks.through.has(si) ? 'match' : 'plain') : walkMode;
+    const mode = walkMode === 'nested' ? (g.marks.through.has(si) || g.marks.plainSlots.has(si) ? 'match' : 'plain') : walkMode;
     const real = mode === 'match' || mode === 'infer';
     const tagList = tagPlaceOf(g, si, walkMode);
     const t = tagCompare(g, si, ci, mode, tagList);
     if (t.diff !== undefined) return t.diff;
     if (mode === 'match') g.rec.pairs.set(si, ci);
     const inPre = pre || PRE.has(se.name);
-    const sk = nodesOf(S, si, inPre);
     const ck = nodesOf(C, ci, inPre);
     const slot = real ? slotAt(g, si) : undefined;
+    const childMode = slot !== undefined ? 'strict' : walkMode === 'infer' || mode === 'infer' ? 'infer' : walkMode;
+    // Whether the children `cand` of the sample match those of the copy, walked on a copy of the state of the walk that writes nothing into it.
+    const trial = (cand, cks = ck) => {
+      const g2 = { ...g, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: g.places === null ? null : [] };
+      const d = childMode === 'infer' ? inferChildren(g2, cand, cks, inPre, si, ci) : pairChildren(g2, cand, cks, walkMode, inPre, ci);
+      return d === null && (g2.places === null || g2.places.length === 0);
+    };
+    // The whitespace after the element `idx` of the sample up to the next child element or the end tag of `si`.
+    const gapAfter = (idx) => {
+      const kids = kidsOf(S)[si];
+      const nxt = kids[kids.indexOf(idx) + 1];
+      return S.text.slice(S.els[idx].end, nxt === undefined ? S.els[si].closeStart : S.els[nxt].start);
+    };
+    const sk = tplAdjust(g, nodesOf(S, si, inPre), ck, childMode, inPre, trial, gapAfter);
     const textEntry = real ? entriesAt(g, si).find((x) => !x.includes('@')) : undefined;
     let d = null;
     if (slot !== undefined) {
@@ -1041,7 +1222,7 @@ function convert(env) {
         const aligned = [];
         for (const s of states) {
           if (!fits(s, c.depth)) continue;
-          const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: [], selfSlot: c.nodeFill };
+          const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: [], selfSlot: c.fillAttr };
           g.heldBy = (si, a) => states.some((o) => {
             if (o === s) return false;
             const idx = pairOf(s, o).get(si);
@@ -1166,15 +1347,19 @@ function convert(env) {
     for (const [pos, insert] of groups) edits.push({ start: pos, end: pos, insert });
     // UI-WEB-489: the fill of a node slot is recorded on the element of the copy at the place: at the place of UI-WEB-178 among the records of an instance,
     // after the last attribute of the start tag of any other element (UI-WEB-202). An element that holds the record already is left as it is.
+    // UI-WEB-531: the record written is `data-ds-fill`, whether or not the element marks a slot on its root. An element that holds it already is left as it is, and
+    // so is one that holds the v2.60.0 form of the same slot where that form is read (UI-WEB-527, UI-WEB-532): no run turns one form into the other.
     for (const nf of rec.nodeFills || []) {
       const ne = C.els[nf.ci];
-      if (spanOf(ne, 'data-ds-slot') !== undefined) continue;
+      if (spanOf(ne, 'data-ds-fill') !== undefined) continue;
+      if (ne.attrs.has('data-ds-slot') && markup.htmlTrim(ne.attrs.get('data-ds-slot')) === nf.name && !marksSlotName(C, nf.ci, nf.name)) continue;
       let after = ne.spans.length > 0 ? ne.spans[ne.spans.length - 1].end : nameEnd(C.text, ne);
       if (ne.attrs.has('data-ds-state')) {
+        // UI-WEB-529, UI-WEB-178: after `data-ds-slot` and before `data-ds-closed-slot`.
         after = nameEnd(C.text, ne);
-        for (const s of ne.spans) if (['data-ds-state', 'data-ds-class', 'data-ds-text'].includes(s.name) && s.end > after) after = s.end;
+        for (const s of ne.spans) if (['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot'].includes(s.name) && s.end > after) after = s.end;
       }
-      edits.push({ start: after, end: after, insert: ` data-ds-slot="${nf.name}"` });
+      edits.push({ start: after, end: after, insert: ` data-ds-fill="${nf.name}"` });
     }
     // The root classes of a copy of several states, in the order of the composition (UI-WEB-233): the one write that is no insertion.
     if (rec.classEdit !== undefined) edits.push(rec.classEdit);
@@ -1192,14 +1377,14 @@ function convert(env) {
     const rootEntries = (g.marks.entriesOf.get(0) || []).filter((x) => root.mine.has(x));
     if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
     if (root.slot !== null) tail += ` data-ds-slot="${root.slot}"`;
-    if (c.nodeFill && !accept && spanOf(ce0, 'data-ds-slot') !== undefined) tail += ` data-ds-slot="${c.nodeFill}"`;
+    if (c.nodeFill && !accept && spanOf(ce0, c.fillAttr) !== undefined) tail += ` ${c.fillAttr}="${c.nodeFill}"`;
     if (root.attr !== null) tail += ` data-ds-attr="${root.attr.join(' ')}"`;
     // The carried names that the sample's root lacks are the last attributes of the copy, after the records (UI-WEB-257).
     // The optional attributes the copy carries (UI-WEB-464) are its very last attributes, after the carried names too (UI-WEB-465).
     const optionalAtRoot = rec.overrides.filter((o) => o.si === 0 && o.entry.includes('@') && spanOf(S.els[0], o.entry.slice(o.entry.indexOf('@') + 1)) === undefined).length;
     // A copy that fills a node slot of the instance around it carries the record of that slot: the instance it becomes writes it at the place of UI-WEB-178,
     // after the text entries and before the owned attributes. The acceptance of the instance judges it as if the record were not there (UI-WEB-486).
-    const slotSpan = c.nodeFill ? spanOf(ce0, 'data-ds-slot') : undefined;
+    const slotSpan = c.nodeFill ? spanOf(ce0, c.fillAttr) : undefined;
     const spans = slotSpan === undefined ? ce0.spans : ce0.spans.filter((s) => s !== slotSpan);
     if (slotSpan !== undefined) edits.push(removal(C.text, ce0, slotSpan));
     const rootAt = spans.length - optionalAtRoot - addsOf(0, root) - 1;
@@ -1322,7 +1507,7 @@ function convert(env) {
     if (provisional) comp = composition(c.id, info.base, set, coverAll(info.base, set), local);
     if (comp.kind !== 'ok') return comp;
     const run = (cm) => {
-      const g = { S: cm.side, C: f, marks: cm.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: null, setClasses: cm.classes, selfSlot: c.nodeFill };
+      const g = { S: cm.side, C: f, marks: cm.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: null, setClasses: cm.classes, selfSlot: c.fillAttr };
       return { g, d: walkEl(g, 0, c.el.index, 'match', false) };
     };
     let r = run(comp);
@@ -1513,7 +1698,7 @@ function convert(env) {
     const misses = [];
     const show = (h) => h.names.join(',');
     for (const s of usable) {
-      const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: null, selfSlot: c.nodeFill };
+      const g = { S: s.side, C: f, marks: s.src.marks, ownedP, ownedX, rec: { P: [], overrides: [], fills: [], owned: [], order: [], held: [], pairs: new Map() }, places: null, selfSlot: c.fillAttr };
       const d = walkEl(g, 0, c.el.index, 'match', false);
       if (d === null) hits.push({ names: [s.state], g }); else misses.push({ key: s.state, d });
     }

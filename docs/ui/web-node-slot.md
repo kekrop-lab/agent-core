@@ -5,12 +5,12 @@
 `data-ds-slot="<name>"` on the root of an instance nested in the sample of an element X, outside every fill (an element tagged with `data-ds` and `data-ds-state`, UI-WEB-152) or inside an own fill of X (UI-WEB-471, UI-WEB-493), is a node slot of X when the sample of the nested element marks no slot `<name>`, content slot or node slot (UI-WEB-175), in any state the instance names: the whole nested node, from its start tag to its end tag, is the default content of the slot `<name>` of X. `<name>` is a name of UI-WEB-174, one slot of X (UI-WEB-175).
 Every other use keeps its meaning. A name that the nested element marks as a slot is still the record of that instance (UI-WEB-176, UI-WEB-330); a value that is no name of UI-WEB-174 is no node slot and stays `EMBED-NO-SLOT` at the nested instance (UI-WEB-181); an unmarked copy, an element with no `data-ds`, the own element of a sample and a sample of a screen or a layout read it as UI-WEB-175 and UI-WEB-330 say.
 
-### UI-WEB-486 — An instance of X fills a node slot with one element that carries `data-ds-slot="<name>"` where the nested node stands, and the fill is opaque to X
+### UI-WEB-486 — An instance of X fills a node slot with one element that carries the record of the slot where the nested node stands, and the fill is opaque to X
 - **kind:** req
-- **depends:** UI-WEB-161, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-190, UI-WEB-485, UI-WEB-487
+- **depends:** UI-WEB-161, UI-WEB-176, UI-WEB-178, UI-WEB-179, UI-WEB-190, UI-WEB-485, UI-WEB-487, UI-WEB-525, UI-WEB-527
 
-The fill of a node slot is the element itself, where the fill of a content slot is the markup inside the element (UI-WEB-176): the element of the instance that carries `data-ds-slot` with the name of the slot and stands where the nested node stands in the expansion: one element, whether an instance of another element, an unmarked copy or plain markup. It is opaque to X as any fill is (UI-WEB-190): `refresh` keeps it as written, and `check` and `refresh` judge the instances in it, itself included, on their own, the parent of such an instance being X as for any instance in a fill (UI-WEB-179).
-The attribute is the record of X and no record of the element that carries it: that element is judged as if the attribute were not on it, and when it is an instance `refresh` writes the attribute at the place of `data-ds-slot` among its records (UI-WEB-178) and `check` finds no drift at it. An instance that fills no node slot carries no record and has the default nested node (UI-WEB-487).
+The fill of a node slot is the element itself, where the fill of a content slot is the markup inside the element (UI-WEB-176): the element of the instance that carries the record of the slot (UI-WEB-525, UI-WEB-527) with its name and stands where the nested node stands in the expansion: one element, whether an instance of another element, an unmarked copy or plain markup. It is opaque to X as any fill is (UI-WEB-190): `refresh` keeps it as written, and `check` and `refresh` judge the instances in it, itself included, on their own, the parent of such an instance being X as for any instance in a fill (UI-WEB-179).
+The attribute is the record of X and no record of the element that carries it: that element is judged as if the attribute were not on it, and when it is an instance `refresh` writes the attribute at its place among its records (UI-WEB-178) and `check` finds no drift at it. An instance that fills no node slot carries no record and has the default nested node (UI-WEB-487).
 
 ### UI-WEB-487 — The expansion writes the fill of a node slot in place of the nested node, and an instance that lost the record is drift
 - **kind:** req
@@ -28,9 +28,9 @@ A node slot is never inferred: no command writes it into a sample, and a differe
 
 ### UI-WEB-489 — `convert` writes the fill of a node slot as the record on the element of the copy, and a second run changes nothing
 - **kind:** req
-- **depends:** UI-WEB-178, UI-WEB-193, UI-WEB-197, UI-WEB-202, UI-WEB-203, UI-WEB-204, UI-WEB-212, UI-WEB-486, UI-WEB-488
+- **depends:** UI-WEB-178, UI-WEB-193, UI-WEB-197, UI-WEB-202, UI-WEB-203, UI-WEB-204, UI-WEB-212, UI-WEB-486, UI-WEB-488, UI-WEB-529, UI-WEB-531
 
-The converted instance records the fill of a node slot with `data-ds-slot="<name>"` on the element that the copy holds at the place (UI-WEB-488): after the last attribute of its start tag when it is plain markup (UI-WEB-202), and at the place of UI-WEB-178 among its records when it is an instance or a copy that `convert` turns into one first (UI-WEB-197, UI-WEB-486). A fill equal to the default node is recorded as nothing (UI-WEB-204), and no other byte of the copy changes (UI-WEB-203).
+The converted instance records the fill of a node slot with `data-ds-fill="<name>"` on the element that the copy holds at the place (UI-WEB-488, UI-WEB-531): after the last attribute of its start tag when it is plain markup (UI-WEB-202), and at the place of UI-WEB-529 among its records when it is an instance or a copy that `convert` turns into one first (UI-WEB-197, UI-WEB-486). A fill equal to the default node is recorded as nothing (UI-WEB-204), and no other byte of the copy changes (UI-WEB-203).
 A copy in the fill is judged as any copy in a fill (UI-WEB-212): when it stays unconverted it is reported on every run, for the record on it is no instance mark of its element (UI-WEB-193). A second `convert` finds the converted copy as an instance and changes nothing.
 
 ### UI-WEB-490 — A node slot that breaks the rules of the marks is refused as `EMBED-NODE-SLOT <file>:<line> <name> <reason>`, judged on every sample
@@ -42,10 +42,10 @@ A copy in the fill is judged as any copy in a fill (UI-WEB-212): when it stays u
 
 ### UI-WEB-491 — A sample with a refused node slot is unusable as a source, and a fill whose element marks the name itself is refused at the instance
 - **kind:** req
-- **depends:** UI-WEB-175, UI-WEB-181, UI-WEB-182, UI-WEB-205, UI-WEB-263, UI-WEB-403, UI-WEB-486, UI-WEB-490
+- **depends:** UI-WEB-175, UI-WEB-181, UI-WEB-182, UI-WEB-205, UI-WEB-263, UI-WEB-403, UI-WEB-486, UI-WEB-490, UI-WEB-526, UI-WEB-527
 
 Each instance of X that reaches a sample with a refused node slot (UI-WEB-490) is `EMBED-SOURCE-UNPARSABLE` (UI-WEB-182), and each copy of X is `CONVERT-UNMATCHED` with the reason `sample unusable: <reason>` (UI-WEB-205), the `<reason>` being `node slot refused: ` followed by the reason of UI-WEB-490 for the first refused element in document order, as UI-WEB-403 does for a closed slot (UI-WEB-263).
-An instance of X whose fill (UI-WEB-486) is an instance of an element whose sample marks the name as a slot, content or node, in a state it names would carry one attribute for two slots, so it is `EMBED-NO-SLOT` (UI-WEB-181) and left untouched.
+An instance of X whose fill, recorded by `data-ds-slot` (UI-WEB-527), is an instance of an element whose sample marks the name as a slot, content or node, in a state it names would carry one attribute for two slots, so it is `EMBED-NO-SLOT` (UI-WEB-181) and left untouched; recorded by `data-ds-fill` it is no clash (UI-WEB-526).
 
 ### UI-WEB-492 — The neutral form of a state sample empties the node of every node slot, so two states that differ only inside it are `EMBED-STATE-INDISTINCT`
 - **kind:** req
@@ -61,16 +61,16 @@ The records inside the nested node are its default content, no marks of X (UI-WE
 It is a mark of X for `check`, `refresh` and `convert`, told apart by its node as the marks of UI-WEB-472 are (UI-WEB-473): by the path of UI-WEB-431 to the root of the nested instance, with the kind `node slot` and the name. Two node slots of one sample with one name are two marks of X, and a name that another slot of X holds is no clash.
 ### UI-WEB-494 — An instance of X fills a node slot of an own fill at its place, and `refresh` keeps the fill and `check` accepts it
 - **kind:** req
-- **depends:** UI-WEB-161, UI-WEB-179, UI-WEB-486, UI-WEB-487, UI-WEB-493
+- **depends:** UI-WEB-161, UI-WEB-179, UI-WEB-486, UI-WEB-487, UI-WEB-493, UI-WEB-525, UI-WEB-527
 
-The fill of a node slot of UI-WEB-493 is the element of the instance that carries `data-ds-slot` with the name and stands where the nested node stands in the expansion, inside the own fill as the instance holds it, found by that place and not by the name alone. It is read as a fill of X although the own fill lies in the content of a slot element of the nested instance, and it is opaque to X, as UI-WEB-486 says.
+The fill of a node slot of UI-WEB-493 is the element of the instance that carries the record of the slot, `data-ds-fill` or `data-ds-slot` (UI-WEB-525, UI-WEB-527), with the name and stands where the nested node stands in the expansion, inside the own fill as the instance holds it, found by that place and not by the name alone. It is read as a fill of X although the own fill lies in the content of a slot element of the nested instance, and it is opaque to X, as UI-WEB-486 says.
 `refresh` keeps the element as written and a second run changes nothing, `check` accepts it and finds no drift at it, and the instances in it are judged on their own with X as their parent (UI-WEB-179). With no element at the place the expansion writes the default node, and an element at the place that has lost the attribute is drift, as UI-WEB-487 says.
 
 ### UI-WEB-495 — `convert` matches and writes a node slot of an own fill as it does one outside every fill
 - **kind:** req
 - **depends:** UI-WEB-197, UI-WEB-204, UI-WEB-475, UI-WEB-488, UI-WEB-489, UI-WEB-493, UI-WEB-494
 
-A copy of X that holds exactly one element at the place of a node slot of UI-WEB-493 matches there, the place being one where a copy may differ (UI-WEB-475) with every other byte of the own fill equal to the expansion. The converted instance records the element as UI-WEB-489 says, with `data-ds-slot="<name>"` on it at that place inside the own fill, and passes `check` and `check --release`.
+A copy of X that holds exactly one element at the place of a node slot of UI-WEB-493 matches there, the place being one where a copy may differ (UI-WEB-475) with every other byte of the own fill equal to the expansion. The converted instance records the element as UI-WEB-489 says, with `data-ds-fill="<name>"` on it at that place inside the own fill, and passes `check` and `check --release`.
 A copy that holds the default node there, text only, no node or several elements there, and a difference elsewhere in the own fill, are as UI-WEB-488 and UI-WEB-475 say. The nested copies are converted first (UI-WEB-197), and a second `convert` changes nothing (UI-WEB-204).
 
 ### UI-WEB-496 — A `data-ds-slot` record on a nested root in an own fill that is no node slot keeps its meaning and is no mark of X, and no node slot there is refused

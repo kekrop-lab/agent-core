@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # git-credential-agent.sh — a read-only git credential helper (#264, by-user mode #1042).
 #

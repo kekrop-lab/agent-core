@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.60.0 — do not edit here; open a task in agent-core
 /*
  * tools/tag-create.cjs — creates a release tag (#257's own Scope line:
  * "tag_create — name validated against the vX.Y.Z rule; refuses an existing

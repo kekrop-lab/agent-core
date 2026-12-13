@@ -1,7 +1,11 @@
 // tests/lib/cost-ratio-rows.cjs -- the table form of a linear-time guard: for each row, an input that is `units` repetitions of one
 // shape and a read of it, judged by the cost ratio of tests/lib/cost-ratio.cjs (the CPU time of one run of N units against the sum of 8
-// runs of N/8 units, the least of 3 rounds, bound 2.5) and never by a time in milliseconds, which a loaded host moves by a factor of
+// runs of N/8 units, the least of 3 rounds, bound 2.5; a row whose ratio lands at or above the bound is measured again, up to 3 more times, and judged by the lowest ratio of the attempts) and never by a time in milliseconds, which a loaded host moves by a factor of
 // 10 and more. Node core only.
+//
+// Why the re-measure: on a loaded single runner one stalled stretch can hold every round of one attempt high (2.55 against 2.5 was seen in
+// CI on a linear row). Work that is really quadratic gives about 8 on every attempt, so the lowest of several attempts still fails it,
+// while a stall that passes between attempts no longer fails a linear row. The bound is not raised and no time in ms is read.
 //
 // The size N of a row is chosen so that the 8 small runs of N/8 units add up to at least 150 ms on the idle host that wrote the row:
 // about ten times the step of the CPU clock (15.6 ms on Windows), so the step is a few percent of each side. A smaller N reads the
@@ -27,6 +31,7 @@ const { costRatio } = require('./cost-ratio.cjs');
 const BOUND = 2.5;
 const PARTS = 8;
 const ROUNDS = 3;
+const RETRIES = 3;
 
 const cpu = () => { const c = process.cpuUsage(); return c.user + c.system; };
 // The head of an answer, for a message: an answer of a million characters is never printed whole.
@@ -45,7 +50,13 @@ async function ratioRows(rows, prefix, check) {
       answers.set(units, typeof out === 'string' ? out : JSON.stringify(out));
       return us;
     };
-    const { ratio, whole, parts } = await costRatio(measure, n, PARTS, ROUNDS);
+    let best = await costRatio(measure, n, PARTS, ROUNDS);
+    // Only a row at or above the bound is measured again; the best attempt is the one judged.
+    for (let a = 0; a < RETRIES && best.ratio >= BOUND; a++) {
+      const again = await costRatio(measure, n, PARTS, ROUNDS);
+      if (again.ratio < best.ratio) best = again;
+    }
+    const { ratio, whole, parts } = best;
     for (const units of [n, n / PARTS]) {
       check(`${prefix} ${label}: the answer for ${units} units`, answers.get(units) === expected(units), `got ${head(answers.get(units))}, expected ${head(expected(units))}`);
     }
@@ -53,4 +64,4 @@ async function ratioRows(rows, prefix, check) {
   }
 }
 
-module.exports = { ratioRows, BOUND, PARTS, ROUNDS };
+module.exports = { ratioRows, BOUND, PARTS, ROUNDS, RETRIES };

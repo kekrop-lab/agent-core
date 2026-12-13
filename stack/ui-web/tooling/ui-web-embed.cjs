@@ -179,7 +179,10 @@ const tagSeg = (els, tagsOf) => (i) => {
 // `lenient` is for an instance written in a file: whether a slot is closed is the sample's to say, never the
 // instance's (an instance that predates the attribute, or fills a slot that the sample closes implicitly, holds other content there), so no slot
 // there is opaque and every node is read; only the nodes at the identities of the sample's marks are ever looked up.
-function closedNodes(els, owner, root, isInst, paths, lenient = false, segOf = (i) => els[i].name, ownSlot = () => false) {
+// UI-WEB-519: `skip(i)` tells an element that takes no position among the element children of its parent: 1 a template slot of the sample (an unfilled one
+// is no node of the instance, so the later siblings pair in order whether it is filled or not; it stays in `cp` and `place`), 2 an element of an instance
+// that fills a template slot (it stands at the place of the template, takes no position and is no node of a mark: it is left out of `cp`, found by `place`).
+function closedNodes(els, owner, root, isInst, paths, lenient = false, segOf = (i) => els[i].name, ownSlot = () => false, skip = null) {
   const end = els[root].end === null ? Infinity : els[root].end;
   const cp = new Map();
   // UI-WEB-494: the place of each node of a fill, the identity of its parent and its position among the element children, with no tag of its own: an
@@ -192,7 +195,8 @@ function closedNodes(els, owner, root, isInst, paths, lenient = false, segOf = (
   for (let i = root + 1; i < els.length && els[i].start < end; i++) {
     const p = els[i].parent;
     const pos = kids.get(p) || 0;
-    kids.set(p, pos + 1);
+    const skipped = skip === null ? 0 : skip(i);
+    if (skipped === 0) kids.set(p, pos + 1);
     if (dead.has(p)) { dead.add(i); continue; }
     let base = null;
     if (isFillEl(p)) {
@@ -204,7 +208,10 @@ function closedNodes(els, owner, root, isInst, paths, lenient = false, segOf = (
       }
       base = cp.has(p) ? cp.get(p) : `${paths.get(p)}<${els[p].name}>`;
     } else if (cp.has(p)) base = cp.get(p);
-    if (base !== null) { cp.set(i, `${base}/${segOf(i)}[${pos}]`); place.set(i, `${base}/[${pos}]`); }
+    if (base !== null) {
+      if (skipped !== 2) cp.set(i, `${base}/${segOf(i)}[${pos}]`);
+      place.set(i, `${base}/[${pos}]`);
+    }
   }
   const eligible = (i) => {
     const o = owner[i];
@@ -458,6 +465,45 @@ const tokens = markup.htmlTokens;
 // An element tagged with a non-empty ID, as the class-ownership scanner reads `data-ds` (UI-WEB-74).
 const hasDs = (el) => el.attrs.has('data-ds') && tagIdOf(el.attrs.get('data-ds')) !== '';
 const spanOf = (el, name) => el.spans.find((s) => s.name === name);
+// UI-WEB-511, UI-WEB-523: a `template` is never a content slot or a plain slot, whatever it holds: its `data-ds-slot` is a mark of X only as a template slot
+// (`tplSlotName`), and any other `template` that carries one stays the markup of the sample as written.
+const isTpl = (e) => e.name === 'template' && !hasDs(e);
+// The name of the template slot that the element `e` is, or null: an empty `template` with an end tag and no `data-ds` or `data-ds-closed-slot`, whose
+// `data-ds-slot` is a name of UI-WEB-174. Nothing between the tags, not even whitespace (UI-WEB-511).
+// UI-WEB-512: whether the element `i` lies inside an element of the own markup of the root `root` that carries `data-ds-slot`, a content slot of X: a `template`
+// in its default content is no template slot, since an instance replaces that content whole.
+const underOwnSlot = (els, owner, i, root) => {
+  for (let a = els[i].parent; a >= root && a >= 0; a = els[a].parent) if (els[a].attrs.has('data-ds-slot') && owner[a] === root) return true;
+  return false;
+};
+// UI-WEB-525, UI-WEB-527: the name that the element `e` records as the fill of a node slot or a template slot of the instance around it, or null: its
+// `data-ds-fill`, else its `data-ds-slot`. The second is the fill only where the element marks no slot of that name (judged by the callers that know the
+// sample of the element), and when both stand, the `data-ds-slot` is the record of the element's own sample (UI-WEB-526).
+const FILL = 'data-ds-fill';
+const fillNameOf = (e) => (e.attrs.has(FILL) ? markup.htmlTrim(e.attrs.get(FILL)) : (e.attrs.has('data-ds-slot') ? markup.htmlTrim(e.attrs.get('data-ds-slot')) : null));
+// UI-WEB-526, UI-WEB-527: set by `run` for the length of one run (its body never awaits, so no other run interleaves): whether the instance `e` is of an element whose sample
+// marks `name` as a slot, content or node; null outside a run.
+let ownMarksOfInstance = null;
+// The name of the template slot of `names` that the element `e` records a fill of, or null: an element takes no position among its siblings where it fills a template slot
+// (UI-WEB-519). A `data-ds-slot` on an instance of an element that marks that name is the record of that instance (UI-WEB-527) and the element is no filler by it.
+const skipNameOf = (e, names) => {
+  const n = fillNameOf(e);
+  if (n === null || !names.has(n)) return null;
+  if (!e.attrs.has(FILL) && ownMarksOfInstance !== null && hasDs(e) && e.attrs.has('data-ds-state') && ownMarksOfInstance(e, n)) return null;
+  return n;
+};
+const tplSlotName = (e) => {
+  if (!isTpl(e) || !e.attrs.has('data-ds-slot') || e.attrs.has(CLOSED) || !e.closed || e.void || e.tagEnd !== e.closeStart) return null;
+  const name = markup.htmlTrim(e.attrs.get('data-ds-slot'));
+  return NAME_RE.test(name) ? name : null;
+};
+// UI-WEB-514: the edit that removes a template slot that no instance fills: the template from its start tag to its end tag with the whitespace before it, as
+// the expansion removes every mark that is neither overridden nor filled (UI-WEB-177).
+const tplRemoval = (T, e) => {
+  let from = e.start;
+  while (from > 0 && markup.HTML_SPACE.test(T[from - 1])) from--;
+  return { start: from, end: e.end, insert: '' };
+};
 // Whether a `data-ds-change` value holds at least one change (UI-MCK-6): the `|`-separated parts, each trimmed, an empty one dropped.
 const hasChange = (raw) => raw.split('|').some((part) => markup.htmlTrim(part) !== '');
 
@@ -498,18 +544,29 @@ function findInstances(file, lo, hi, own) {
 // The place of every element of the one rooted at `els[first]`, as the child indices from the root: `r`, `r.0`, `r.0.2`. An element of
 // an instance and the element of the sample of X that it expands from stand at the same path (UI-WEB-177, UI-WEB-253): a path counts
 // element children only, so a fill, which replaces what lies in one element, moves no path outside it.
-function elementPaths(els, first) {
+// UI-WEB-519: `skipName(i)` is the name of a template slot that element `i` is, in the sample, or fills, in an instance, else null. Such an element takes no
+// position among its siblings, so the later siblings have one path whether the point is filled or not, and its own path carries the name (`<n>t<name>`), the
+// same in the sample and in the instance that fills it, and never equal to the path of a sibling.
+function elementPaths(els, first, skipName = null) {
   const end = els[first].end === null ? Infinity : els[first].end;
   const paths = new Map([[first, 'r']]);
   const kids = new Map();
   for (let i = first + 1; i < els.length && els[i].start < end; i++) {
     const p = els[i].parent;
     const n = kids.get(p) || 0;
-    kids.set(p, n + 1);
-    paths.set(i, `${paths.get(p)}.${n}`);
+    const t = skipName === null ? null : skipName(i);
+    if (t === null) { kids.set(p, n + 1); paths.set(i, `${paths.get(p)}.${n}`); } else paths.set(i, `${paths.get(p)}.${n}t${t}`);
   }
   return paths;
 }
+// The `skipName` of a sample (`idx`: its template slots outside every fill), and of an instance that fills the template slots `names`.
+const sampleSkip = (els, idx) => (i) => (idx.has(i) ? tplSlotName(els[i]) : null);
+// `top` holds the names of the template slots outside every fill, which an element whose parent belongs to the root `root` fills, and `fill` those inside a
+// fill, which any other element fills: a content slot of the own markup that bears a name that a template slot of a fill bears is no filler.
+const instSkip = (els, owner, root, top, fill) => (((top === undefined || top === null || top.size === 0) && (fill === undefined || fill === null || fill.size === 0)) ? null : (i) => {
+  const names = owner[els[i].parent] === root ? top : fill;
+  return names !== undefined && names !== null ? skipNameOf(els[i], names) : null;
+});
 
 // What an instance written in `text` says (UI-WEB-176): its element, state, extension flag, overrides, fills, owned attributes and
 // classes. The text and slot records of the elements below the root are read wherever readMarks lets a mark pass through a nested
@@ -539,7 +596,7 @@ function readInstance(file, el, tagsOf = null) {
   const listing = [];
   // The place of an element of the instance as the path of UI-WEB-177, found once.
   let pathMap = null;
-  inst.pathOf = (i) => { if (pathMap === null) pathMap = elementPaths(els, el.index); return pathMap.get(i); };
+  inst.pathOf = (i) => { if (pathMap === null) pathMap = elementPaths(els, el.index, instSkip(els, owner, el.index, inst.tplTop, inst.tplNames)); return pathMap.get(i); };
   const ownerIsRoot = (i) => owner[i] === el.index;
   // The place of an override in the instance: the text between the tags of its element, or the attribute as written there. A
   // null value is an entry whose place holds no text or no such attribute (EMBED-NO-TARGET).
@@ -569,9 +626,17 @@ function readInstance(file, el, tagsOf = null) {
       for (const entry of tokens(e.attrs.get('data-ds-text'))) inst.overrides.push({ entry, value: valueOf(e, entry), at: own ? null : i });
     }
     if (e.attrs.has('data-ds-attr')) listing.push(i);
+    // UI-WEB-525: `data-ds-fill` on an element whose parent belongs to the own markup of this instance is the record of a fill of a node slot or a template slot
+    // of the sample; below a nested root it is the record of that root's instance (UI-WEB-533, UI-WEB-534), and on the root itself it is the record of the
+    // instance around this one. The element is the fill whole, so what lies in it is read by no one here.
+    const fillHere = i !== el.index && e.attrs.has(FILL) && e.parent >= 0 && owner[e.parent] === el.index;
     if (e.attrs.has('data-ds-slot')) {
       // `idx`, `es` and `ee`: the element itself, which is the fill of a node slot of the sample (UI-WEB-486); An element with no end tag never gets here: it refuses the file (nothing is cut on a guess).
-      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: closedName(e) !== null, idx: i, es: e.start, ee: e.end });
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: closedName(e) !== null, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'slot', alsoFill: fillHere });
+      skipUntil = e.closed ? e.end : Infinity;
+    }
+    if (fillHere) {
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get(FILL)), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: false, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'fill', alsoFill: false });
       skipUntil = e.closed ? e.end : Infinity;
     }
   }
@@ -581,6 +646,15 @@ function readInstance(file, el, tagsOf = null) {
     for (const x of inst.overrides) if (x.at !== null) x.path = paths.get(x.at);
     for (const x of inst.fills) if (x.at !== null) x.path = paths.get(x.at);
   }
+  // UI-WEB-519: the paths again once the template slots of the sample are known (`inst.tplNames`), where an element that fills one takes no position.
+  inst.repath = () => {
+    pathMap = null;
+    const paths = elementPaths(els, el.index, instSkip(els, owner, el.index, inst.tplTop, inst.tplNames));
+    for (const x of inst.overrides) if (x.at !== null) x.path = paths.get(x.at);
+    for (const x of inst.fills) if (x.at !== null) x.path = paths.get(x.at);
+    if (inst.tags !== undefined) for (const t of inst.tags) t.path = paths.get(t.index);
+    for (const o of inst.owned) o.path = paths.get(o.at);
+  };
   // The root tag of the instance as written and the tags of its nested roots by place (UI-WEB-407, UI-WEB-412): the tag is the whole of the
   // choice, so no record is read for it (UI-WEB-413).
   if (wantTags) {
@@ -603,7 +677,7 @@ function readInstance(file, el, tagsOf = null) {
         texts.set(n, s === undefined ? null : text.slice(s.start, s.end));
       }
       // `nested`: the record of a node below a nested root, which is the nested instance's own wherever the sample passes no name through.
-      inst.owned.push({ path: paths.get(i), names, texts, style: els[i].attrs.has('style') ? els[i].attrs.get('style') : null, nested: i !== el.index && owner[i] !== el.index, tag: els[i].name, ds: hasDs(els[i]) ? tagIdOf(els[i].attrs.get('data-ds')) : null });
+      inst.owned.push({ at: i, path: paths.get(i), names, texts, style: els[i].attrs.has('style') ? els[i].attrs.get('style') : null, nested: i !== el.index && owner[i] !== el.index, tag: els[i].name, ds: hasDs(els[i]) ? tagIdOf(els[i].attrs.get('data-ds')) : null });
     }
   }
   // UI-WEB-430, UI-WEB-432: what the instance holds at each node of a closed fill that may carry a mark of X, by the identity of the node
@@ -616,19 +690,22 @@ function readInstance(file, el, tagsOf = null) {
     if (cRec !== null) return cRec;
     cRec = new Map();
     const isInst = (o) => o >= 0 && o !== el.index && tokens(els[o].attrs.get('data-ds-state') || '').length > 0;
-    const cn = closedNodes(els, owner, el.index, isInst, elementPaths(els, el.index), true, tagSeg(els, tagsOf));
+    const cn = closedNodes(els, owner, el.index, isInst, elementPaths(els, el.index, instSkip(els, owner, el.index, inst.tplTop, inst.tplNames)), true, tagSeg(els, tagsOf), () => false, fillSkip(els, inst.tplNames));
     for (const [i, at] of cn.cp) {
       const strict = cn.eligible(i);
       if (!strict && !cn.eligibleOwn(i)) continue;
       const e = els[i];
-      const rec = { texts: new Map(), slot: null, attrs: new Map(), tag: null };
+      // `fill`: the name of a `data-ds-fill` at the node, which names no plain slot or content slot of the sample (UI-WEB-528).
+      const rec = { texts: new Map(), slot: null, attrs: new Map(), tag: null, fill: e.attrs.has(FILL) ? markup.htmlTrim(e.attrs.get(FILL)) : null };
       // UI-WEB-448: the tag of a nested root as written, paired with a place of the sample by the identity of the node.
       if (wantTags && hasDs(e)) {
         const span = endNameSpan(text, e);
         rec.tag = { index: i, id: tagIdOf(e.attrs.get('data-ds')), name: startName(text, e), end: span === null ? null : text.slice(span.start, span.end), void: e.void === true };
       }
       if (e.attrs.has('data-ds-text')) for (const entry of tokens(e.attrs.get('data-ds-text'))) if (!rec.texts.has(entry)) rec.texts.set(entry, valueOf(e, entry));
-      if (strict && e.attrs.has('data-ds-slot') && closedName(e) === null) rec.slot = { name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void };
+      // UI-WEB-502: an element that carries no `data-ds` of its own inside the fill is the place of a plain slot of the sample (UI-WEB-499), so its record is read
+      // as well; `plain` tells it from the slot of a nested instance, whose content the instance in it refreshes itself (UI-WEB-432).
+      if ((strict || !hasDs(e)) && e.attrs.has('data-ds-slot') && closedName(e) === null) rec.slot = { name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, plain: !strict };
       if (e.attrs.has('data-ds-attr')) {
         for (const n of tokens(e.attrs.get('data-ds-attr'))) {
           const sp = spanOf(e, n);
@@ -646,13 +723,22 @@ function readInstance(file, el, tagsOf = null) {
   inst.nodePlaces = () => {
     if (nPlaces !== null) return nPlaces;
     nPlaces = new Map();
-    const placeOf = ownFillPlaces(els, owner, el.index, tagsOf);
+    const tplOrder = new Map();
+    const placeOf = ownFillPlaces(els, owner, el.index, tagsOf, inst.tplNames, inst.tplTop);
     const end = el.end === null ? Infinity : el.end;
     for (let i = el.index + 1; i < els.length && els[i].start < end; i++) {
       const e = els[i];
-      if (!e.attrs.has('data-ds-slot') || e.end === null) continue;
+      const name = fillNameOf(e);
+      if (name === null || e.end === null) continue;
       const p = placeOf(i);
-      if (p !== undefined && !nPlaces.has(p)) nPlaces.set(p, { name: markup.htmlTrim(e.attrs.get('data-ds-slot')), idx: i, es: e.start, ee: e.end });
+      if (p === undefined) continue;
+      const f = { name, idx: i, es: e.start, ee: e.end, rec: e.attrs.has(FILL) ? 'fill' : 'slot' };
+      if (!nPlaces.has(p)) nPlaces.set(p, f);
+      // UI-WEB-519: a template slot is told by its place and its name, since two of them may stand at one place (they take no position).
+      const order = `${p}#${name}`;
+      const k = tplOrder.get(order) || 0;
+      tplOrder.set(order, k + 1);
+      nPlaces.set(`${order}#${k}`, f);
     }
     return nPlaces;
   };
@@ -661,9 +747,11 @@ function readInstance(file, el, tagsOf = null) {
 // UI-WEB-494: `placeOf(i)` for the instance `I` of one parsed file: the place of element `i` in an own fill of `I` (the identity of its parent in the fill
 // and its position, UI-WEB-431, no tag of its own), or undefined. The content of a slot of `I` itself is no own fill, even where a nested instance stands
 // in it: it is a fill of `I`.
-function ownFillPlaces(els, owner, I, tagsOf) {
+// UI-WEB-519: `fillSkip(els, names)`, the `skip` of an instance: an element that carries the name of a template slot of the sample takes no position.
+const fillSkip = (els, names) => (names === undefined || names === null || names.size === 0 ? null : (i) => (skipNameOf(els[i], names) !== null ? 2 : 0));
+function ownFillPlaces(els, owner, I, tagsOf, tplNames, tplTop) {
   const isInst = (o) => o >= 0 && o !== I && tokens(els[o].attrs.get('data-ds-state') || '').length > 0;
-  const { place } = closedNodes(els, owner, I, isInst, elementPaths(els, I), true, tagSeg(els, tagsOf));
+  const { place } = closedNodes(els, owner, I, isInst, elementPaths(els, I, instSkip(els, owner, I, tplTop, tplNames)), true, tagSeg(els, tagsOf), () => false, fillSkip(els, tplNames));
   return (i) => {
     const p = place.get(i);
     if (p === undefined) return undefined;
@@ -754,7 +842,22 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
       if (nodeSlotOf(e)) nodeEls.set(i, markup.htmlTrim(e.attrs.get('data-ds-slot')));
     }
   }
-  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), nestedOwned: new Set(), nestedProps: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), closed: [], closedAt: new Map(), nodeSlots: new Map(), nodeSlotOf: new Map(), nodeSlotPaths: new Map(), ownNodes: [], paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null, rootTags: tagsOf(id), tagRoots: [], tagSet: new Map(), closedTags: [] };
+  // UI-WEB-511, UI-WEB-512: an empty `template` of the own markup of X outside every fill is a node slot whose default content is nothing: told by its
+  // name, among the node slots, and a mark of X whatever the nested instances do. A `template` in the content of a slot of X is judged as any mark there.
+  const tplIdx = new Set();
+  for (let i = 1; i < els.length; i++) {
+    const e = els[i];
+    if (owner[i] !== 0 || tplSlotName(e) === null || underOwnSlot(els, owner, i, 0)) continue;
+    nodeEls.set(i, tplSlotName(e));
+    tplIdx.add(i);
+  }
+  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), nestedOwned: new Set(), nestedProps: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), closed: [], closedAt: new Map(), plainSlots: new Map(), tplSlots: new Set(), tplNames: new Set(), tplTop: new Set(), inertTpl: null, nodeSlots: new Map(), nodeSlotOf: new Map(), nodeSlotPaths: new Map(), ownNodes: [], paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null, rootTags: tagsOf(id), tagRoots: [], tagSet: new Map(), closedTags: [] };
+  for (const i of tplIdx) { marks.tplSlots.add(i); marks.tplTop.add(tplSlotName(els[i])); }
+  marks.tplTopIdx = tplIdx;
+  // UI-WEB-523: a `template` of the own markup that carries `data-ds-slot` and is no template slot is no mark of any kind, and the expansion writes it as the
+  // sample has it: the instance that holds it is no fill of that name, found by the path of the element (`inertTpl`, filled with the paths below).
+  const inertIdx = [];
+  for (let i = 1; i < els.length; i++) if (owner[i] === 0 && isTpl(els[i]) && els[i].attrs.has('data-ds-slot') && !tplIdx.has(i)) inertIdx.push(i);
   // UI-WEB-453: the owned places of a passed-through node: `nestedPlaceNames` of its record, for the element that owns the node.
   const nestedProps = new Map();
   const nestedPlaces = (i) => {
@@ -777,7 +880,7 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
     if (!isOwn) passed.push(i);
     if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) { if (isOwn) ownNames.add(`t:${x}`); else bump(`t:${x}`); }
     // A slot that the sample lists as closed is no mark of X and takes no part in the count (UI-WEB-398).
-    if (e.attrs.has('data-ds-slot') && closedName(e) === null) { const n = markup.htmlTrim(e.attrs.get('data-ds-slot')); if (isOwn) ownNames.add(`s:${n}`); else bump(`s:${n}`); }
+    if (e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e)) { const n = markup.htmlTrim(e.attrs.get('data-ds-slot')); if (isOwn) ownNames.add(`s:${n}`); else bump(`s:${n}`); }
   }
   const isMark = (key) => count.get(key) === 1 && !ownNames.has(key);
   // UI-WEB-490: a node slot holds its name alone, among the slots of the own markup, the records that pass through a nested root and the other node slots.
@@ -791,9 +894,11 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
   for (let i = 0; i < els.length; i++) {
     const through = passedSet.has(i);
     if (!through && owner[i] !== 0) continue;
+    // A template slot is a node slot, no content slot (UI-WEB-511): it has no mark of its own to read here.
+    if (nodeEls.has(i)) continue;
     const e = els[i];
     let marked = false;
-    let slotMark = e.attrs.has('data-ds-slot') && closedName(e) === null;
+    let slotMark = e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e);
     let list = e.attrs.has('data-ds-text') ? tokens(e.attrs.get('data-ds-text')) : null;
     // The owned attributes that a nested root outside every fill, or a node in it, passes through to X (UI-WEB-453, UI-WEB-337).
     const places = through && e.attrs.has('data-ds-attr') ? nestedPlaces(i) : null;
@@ -860,14 +965,15 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
     }
   }
   const slotEls = [];
-  for (let i = 0; i < els.length; i++) if (els[i].attrs.has('data-ds-slot') && isInstance(owner[i])) slotEls.push(i);
-  if (marks.owned.size > 0 || passed.length > 0 || slotEls.length > 0) {
-    const paths = elementPaths(els, 0);
+  for (let i = 0; i < els.length; i++) if (els[i].attrs.has('data-ds-slot') && isInstance(owner[i]) && !isTpl(els[i])) slotEls.push(i);
+  if (marks.owned.size > 0 || passed.length > 0 || slotEls.length > 0 || nodeEls.size > 0 || inertIdx.length > 0) {
+    const paths = elementPaths(els, 0, sampleSkip(els, tplIdx));
     marks.paths = paths;
     for (const i of marks.owned.keys()) marks.ownedByPath.set(paths.get(i), i);
     for (const i of passed) if (els[i].attrs.has('data-ds-text') || els[i].attrs.has('data-ds-slot')) marks.recordPaths.add(paths.get(i));
     for (const i of slotEls) marks.fillPaths.push(paths.get(i));
     for (const [i, name] of nodeEls) { marks.nodeSlots.set(name, i); marks.nodeSlotOf.set(i, name); marks.nodeSlotPaths.set(paths.get(i), name); }
+    if (inertIdx.length > 0) marks.inertTpl = new Set(inertIdx.map((i) => paths.get(i)));
     // UI-WEB-412: a nested root outside every fill whose element lists `ownedTags` is a place of the tag of each instance of X. It is a
     // passed-through node by the rule of the marks above, so the paths are there whenever one exists.
     for (const i of passed) {
@@ -889,7 +995,7 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
     if (e.attrs.has('data-ds-slot') && closedName(e) === null && isInstance(owner[i]) && !isMark(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`)) ownSlots.add(i);
   }
   if (T.includes(CLOSED) || ownSlots.size > 0) {
-    const cn = closedNodes(els, owner, 0, isInstance, elementPaths(els, 0), false, tagSeg(els, tagsOf), (p) => ownSlots.has(p));
+    const cn = closedNodes(els, owner, 0, isInstance, elementPaths(els, 0, sampleSkip(els, tplIdx)), false, tagSeg(els, tagsOf), (p) => ownSlots.has(p), (i) => (tplSlotName(els[i]) !== null ? 1 : 0));
     // Whether an explicitly closed slot lies above the element: the marks of an own fill outside every closed fill are no place that the neutral
     // form empties (UI-WEB-476).
     const underClosed = (i) => { for (let a = els[i].parent; a >= 0; a = els[a].parent) if (els[a].attrs.has('data-ds-slot') && closedName(els[a]) !== null) return true; return false; };
@@ -913,11 +1019,41 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
     }
     // The elements at or below the root of such a node slot: no mark of X (a text entry or an owned attribute there is the nested node's own).
     const inOwnNode = (i) => ownNodeEnds.some(([lo, hi]) => els[i].start >= lo && els[i].start < hi);
+    // UI-WEB-499: a `data-ds-slot` on a plain element (no `data-ds` of its own, an end tag, a name) inside the fill of an explicitly closed slot, at any depth,
+    // is a slot of X, told by its node like the marks above (UI-WEB-500); what the sample writes inside it is its default content. The marks below it
+    // are the default content's own and no marks of X, since an instance replaces the content whole and the neutral form empties it (UI-WEB-503).
+    // A slot of a nested instance has the nested root as its owner with no slot element between, so it is `strict` and stays what it was.
+    const tplOrder = new Map();
+    const plainEnds = [];
+    const inPlain = (i) => plainEnds.some(([lo, hi]) => els[i].start > lo && els[i].start < hi);
     for (const [i, at] of cn.cp) {
       if (ownNodeEnds.length > 0 && inOwnNode(i)) continue;
+      if (plainEnds.length > 0 && inPlain(i)) continue;
       const strict = cn.eligible(i);
       if (!strict && !cn.eligibleOwn(i)) continue;
       const e = els[i];
+      // UI-WEB-512: an empty `template` that carries a name inside an own fill or a closed fill, at any depth, is a template slot of X, told by its node like
+      // the node slot of UI-WEB-493 (`place`: no tag of its own, since an instance writes any element there). It has no content, so nothing below it is read.
+      const tplName = tplSlotName(e);
+      if (tplName !== null) {
+        // UI-WEB-519: the template slots of one name at one place (they take no position) pair in order with the elements of the instance that carry the name.
+        const same = `${cn.place.get(i)}#${tplName}`;
+        const k = tplOrder.get(same) || 0;
+        tplOrder.set(same, k + 1);
+        marks.ownNodes.push({ idx: i, at, place: `${same}#${k}`, name: tplName, tpl: true });
+        marks.tplNames.add(tplName);
+        marks.nodeSlotOf.set(i, tplName);
+        marks.tplSlots.add(i);
+        continue;
+      }
+      if (!strict && !hasDs(e) && !isTpl(e) && e.attrs.has('data-ds-slot') && closedName(e) === null && e.closed && !e.void && underClosed(i)) {
+        const name = markup.htmlTrim(e.attrs.get('data-ds-slot'));
+        if (NAME_RE.test(name)) {
+          marks.closed.push({ idx: i, at, entries: [], slot: name, owned: null, plain: true });
+          marks.plainSlots.set(i, name);
+          plainEnds.push([e.start, e.end]);
+        }
+      }
       if (!strict || !underClosed(i)) {
         // UI-WEB-472: a text entry or an owned attribute of a node that the nested instance owns inside an own fill; an entry that is no entry
         // (UI-WEB-174, UI-WEB-336) and a name that its element refuses (UI-WEB-456) are no mark, and no finding.
@@ -953,7 +1089,7 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
         if (tl.length > 0) { marks.closedTags.push({ idx: i, at, id: nid, list: tl }); marks.tagSet.set(i, tl); }
       }
       const entries = e.attrs.has('data-ds-text') ? [...new Set(tokens(e.attrs.get('data-ds-text')))] : [];
-      const slot = e.attrs.has('data-ds-slot') && closedName(e) === null && !cn.implicit.has(i) && e.closed && !e.void ? markup.htmlTrim(e.attrs.get('data-ds-slot')) : null;
+      const slot = e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e) && !cn.implicit.has(i) && e.closed && !e.void ? markup.htmlTrim(e.attrs.get('data-ds-slot')) : null;
       const owned = e.attrs.has('data-ds-attr') ? [...new Set(tokens(e.attrs.get('data-ds-attr')))] : null;
       if (entries.length === 0 && slot === null && owned === null) continue;
       const node = { idx: i, at, entries, slot, owned };
@@ -975,6 +1111,9 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
 // fill `f` of a node slot is an instance whose own sample marks the name of the slot (UI-WEB-491).
 function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null) {
   const { T, els, marks } = src;
+  inst.tplNames = marks.tplNames;
+  inst.tplTop = marks.tplTop;
+  if (marks.tplNames.size > 0 || marks.tplTop.size > 0) inst.repath();
   const findings = [];
   const seen = new Set();
   const add = (code, arg) => { if (!seen.has(`${code} ${arg}`)) { seen.add(`${code} ${arg}`); findings.push({ code, arg }); } };
@@ -1021,12 +1160,40 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     const places = inst.nodePlaces();
     for (const n of marks.ownNodes) {
       const f = places.get(n.place);
-      if (f === undefined || f.name !== n.name) continue;
-      if (nodeFillMarks !== null && nodeFillMarks(f)) add('EMBED-NO-SLOT', f.name);
+      if (f === undefined) continue;
+      // UI-WEB-528: a `data-ds-fill` at the place of a node slot under another name names no slot of that place.
+      if (f.name !== n.name) { if (f.rec === 'fill' && n.tpl !== true) add('EMBED-NO-SLOT', f.name); continue; }
+      // UI-WEB-526: the fill recorded by `data-ds-fill` is no clash with the record of the element's own sample.
+      if (f.rec !== 'fill' && nodeFillMarks !== null && nodeFillMarks(f)) add('EMBED-NO-SLOT', f.name);
       else ownFilled.set(n.idx, f);
     }
   }
+  // UI-WEB-528: a `data-ds-fill` at the node of a slot of a closed fill (a plain slot, UI-WEB-499, or the slot of a nested instance) with the name of that slot is
+  // no fill: such a slot is filled by `data-ds-slot` only.
+  if (marks.closed.length > 0) {
+    const rec = inst.closedRec();
+    for (const cm of marks.closed) {
+      const r = rec.get(cm.at);
+      if (cm.slot !== null && r !== undefined && r.fill === cm.slot) add('EMBED-NO-SLOT', cm.slot);
+    }
+  }
+  // UI-WEB-535: a `data-ds-fill` with the name of a node or template slot at no place of that slot records nothing: it is drift, and the expansion drops it.
+  const stray = [];
   for (const f of inst.fills) {
+    // UI-WEB-523: a `template` that the sample holds with a `data-ds-slot` that marks nothing is written into every instance as the sample has it, so the
+    // element of the instance at its place is that markup and no fill.
+    if (f.rec === 'fill') {
+      // UI-WEB-525, UI-WEB-528: the record names the node slot or the template slot at the place of the element, and one slot is recorded once.
+      const nodeName = nodeAt.get(inst.pathOf(f.idx));
+      if (nodeName === f.name && !nodeFilled.has(nodeName)) nodeFilled.set(nodeName, f);
+      else if (nodeName !== f.name && [...nodeAt.values()].includes(f.name)) stray.push(f.name);
+      else add('EMBED-NO-SLOT', f.name);
+      continue;
+    }
+    // UI-WEB-526: on an element that carries `data-ds-fill` the `data-ds-slot` is the record of the element's own sample, unless it is the fill by `data-ds-slot`
+    // of the same slot as well (UI-WEB-527), which records the slot twice.
+    if (f.alsoFill && !(nodeAt.get(inst.pathOf(f.idx)) === f.name && !(nodeFillMarks !== null && nodeFillMarks(f)))) continue;
+    if (marks.inertTpl !== null && f.tag === 'template' && f.at === null && f.idx !== undefined && marks.inertTpl.has(inst.pathOf(f.idx))) continue;
     if (nodeAt.size > 0 && f.idx !== undefined) {
       const nodeName = nodeAt.get(inst.pathOf(f.idx));
       if (nodeName !== undefined) {
@@ -1050,6 +1217,8 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     filled.set(f.name, { fill: f, idx });
     if (f.closed) closedCarry.push({ name: f.name, idx });
   }
+  // UI-WEB-528: but a slot recorded twice, a stray record beside the fill or a second stray one, is refused.
+  for (const [i, name] of stray.entries()) if (nodeFilled.has(name) || stray.indexOf(name) !== i) add('EMBED-NO-SLOT', name);
   // The content of a filled slot replaces its default content, so a place inside it is no place of the instance.
   const ranges = [...filled.values()].map(({ idx }) => ({ idx, lo: els[idx].tagEnd, hi: els[idx].closeStart }));
   const covered = (start, except) => ranges.some((r) => r.idx !== except && start >= r.lo && start < r.hi);
@@ -1217,6 +1386,9 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     if (nodeFilled.has(name)) {
       const f = nodeFilled.get(name);
       edits.push({ start: e.start, end: e.end, insert: fillTexts === null ? text.slice(f.es, f.ee) : fillTexts.get(`n:${name}`) });
+    } else if (marks.tplSlots.has(idx)) {
+      // UI-WEB-514: a template slot that nothing fills is written as nothing, with the whitespace before it.
+      edits.push(tplRemoval(T, e));
     } else {
       const ss = spanOf(e, 'data-ds-slot');
       if (ss !== undefined) edits.push(removal(T, e, ss));
@@ -1231,6 +1403,8 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     const f = ownFilled.get(n.idx);
     if (f !== undefined) {
       edits.push({ start: e.start, end: e.end, insert: fillTexts === null ? text.slice(f.es, f.ee) : fillTexts.get(`o:${n.place}`) });
+    } else if (n.tpl === true) {
+      edits.push(tplRemoval(T, e));
     } else {
       const ss = spanOf(e, 'data-ds-slot');
       if (ss !== undefined) edits.push(removal(T, e, ss));
@@ -1254,6 +1428,19 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     const e = els[cm.idx];
     if (covered(e.start, -1)) continue;
     const rec = closedRec.get(cm.at);
+    // UI-WEB-501, UI-WEB-502: a plain slot is the record of X alone, so the element keeps it only where the instance fills the node (its record of the same
+    // name at the node of the same identity, UI-WEB-431) and writes the fill in place of the default content; any other instance gets the default content and
+    // no record, as every mark that is neither overridden nor filled (UI-WEB-177). The marks below it are none of X's (UI-WEB-503).
+    if (cm.plain === true) {
+      if (rec !== undefined && rec.slot !== null && rec.slot.name === cm.slot && rec.slot.ok) {
+        const fill = fillTexts === null ? undefined : fillTexts.get(`s:${cm.slot}@${cm.at}`);
+        edits.push({ start: e.tagEnd, end: e.closeStart, insert: fill === undefined ? text.slice(rec.slot.lo, rec.slot.hi) : fill });
+      } else {
+        const ss = spanOf(e, 'data-ds-slot');
+        if (ss !== undefined) edits.push(removal(T, e, ss));
+      }
+      continue;
+    }
     if (rec === undefined) continue;
     for (const entry of cm.entries) {
       const v = rec.texts.get(entry);
@@ -1298,10 +1485,11 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
   const rootEntries = (marks.entriesOf.get(0) || []).filter((x) => overridden.has(x));
   if (rootEntries.length > 0) tail += ` data-ds-text="${rootEntries.join(' ')}"`;
   const rootSlot = marks.slotOf.get(0);
-  if (rootSlot !== undefined && filled.has(rootSlot)) {
-    tail += ` data-ds-slot="${rootSlot}"`;
-    if (closedCarry.some((c) => c.idx === 0)) tail += ` ${CLOSED}="${rootSlot}"`;
-  }
+  if (rootSlot !== undefined && filled.has(rootSlot)) tail += ` data-ds-slot="${rootSlot}"`;
+  // UI-WEB-529, UI-WEB-178: the fill record of the instance that stands at the place of a node slot or a template slot, after `data-ds-slot` and before
+  // `data-ds-closed-slot`.
+  if (inst.fillRecord !== undefined) tail += ` ${FILL}="${inst.fillRecord}"`;
+  if (rootSlot !== undefined && filled.has(rootSlot) && closedCarry.some((c) => c.idx === 0)) tail += ` ${CLOSED}="${rootSlot}"`;
   // UI-WEB-486: the root of an instance that stands in the place of a node slot, or is the nested node of one, keeps the record of the slot there.
   if (inst.nodeRecord !== undefined) tail += ` data-ds-slot="${inst.nodeRecord}"`;
   tail += rootOwned;
@@ -1351,12 +1539,13 @@ function neutralForm(src) {
     if (!covered(idx)) edits.push({ start: els[idx].tagEnd, end: els[idx].closeStart, insert: '' });
   }
   // UI-WEB-492: the whole nested node of a node slot is emptied, since an instance may replace it by an element of its own.
+  // UI-WEB-520: a template slot is kept as written, it has no default content to empty.
   for (const idx of marks.nodeSlots.values()) {
-    if (!covered(idx)) edits.push({ start: els[idx].start, end: els[idx].end, insert: '' });
+    if (!covered(idx) && !marks.tplSlots.has(idx)) edits.push({ start: els[idx].start, end: els[idx].end, insert: '' });
   }
   // UI-WEB-497: the same for a node slot inside an own fill, the own fill around it kept.
   for (const n of marks.ownNodes) {
-    if (!covered(n.idx)) edits.push({ start: els[n.idx].start, end: els[n.idx].end, insert: '' });
+    if (!covered(n.idx) && n.tpl !== true) edits.push({ start: els[n.idx].start, end: els[n.idx].end, insert: '' });
   }
   // UI-WEB-433: the places of the marks inside a closed fill are emptied like any other place an instance owns, and the rest of the fill stays
   // as written; the mark itself stays as written (UI-WEB-396).
@@ -1415,6 +1604,7 @@ function writeWhole(abs, text) {
 // nothing). Returns {code, lines}: the output (the sorted finding and extension lines, then the OK line when there is no finding).
 // Throws UsageError and ConfigError (exit 2) before anything is written, and FailError (exit 1).
 async function run(o) {
+  ownMarksOfInstance = null;
   const isCheck = o.command === 'check';
   // Every usage error is decided before a file is read or written (UI-WEB-323).
   const inScope = o.command === 'convert' ? pathScope(o.root, o.paths) : null;
@@ -1611,14 +1801,15 @@ async function run(o) {
     const slotted = [];
     for (let i = R.index; i < els.length && els[i].start < end; i++) if (els[i].attrs.has('data-ds-slot')) slotted.push(els[i]);
     if (slotted.length === 0) return [];
-    const isCandidate = (e) => e.index !== R.index && hasDs(e) && e.closed && !e.void && e.parent >= 0 && owner[e.parent] === R.index && nodeSlotOf(e, stack);
+    // UI-WEB-522: a template slot of the own markup counts as a node slot among the holders of a name; any other `template` holds none (UI-WEB-523).
+    const isCandidate = (e) => e.index !== R.index && e.parent >= 0 && owner[e.parent] === R.index && ((tplSlotName(e) !== null && !underOwnSlot(els, owner, e.index, R.index)) || (hasDs(e) && e.closed && !e.void && nodeSlotOf(e, stack)));
     const candidates = new Set(slotted.filter(isCandidate));
     if (candidates.size === 0) return [];
     // `isFill(a)`: a slot element of an instance, whose content is a fill (a node slot root included): nothing below it passes through.
     const isFill = (a) => a !== R.index && els[a].attrs.has('data-ds-slot') && owner[a] >= 0 && owner[a] !== R.index && els[owner[a]].attrs.has('data-ds-state');
     const held = new Set();
     for (const e of slotted) {
-      if (candidates.has(e) || closedName(e) !== null) continue;
+      if (candidates.has(e) || closedName(e) !== null || isTpl(e)) continue;
       let blocked = false;
       for (let a = e.parent; a > R.index && !blocked; a = els[a].parent) blocked = isFill(a);
       if (!blocked) held.add(markup.htmlTrim(e.attrs.get('data-ds-slot')));
@@ -1640,10 +1831,12 @@ async function run(o) {
     const list = consulted(id, tokens(e.attrs.get('data-ds-state') || ''));
     if (list === null) return null;
     const out = new Map();
+    out.tpl = new Set();
     for (const n of list) {
       const src = resolveSample(id, n, []);
       if (src.fail !== undefined) return null;
       for (const [name, idx] of src.marks.nodeSlots) out.set(src.marks.paths.get(idx), name);
+      for (const x of src.marks.tplTop) out.tpl.add(x);
     }
     return out.size > 0 ? out : null;
   };
@@ -1651,11 +1844,25 @@ async function run(o) {
   const fillMarksName = (file, f) => {
     const e = file.els[f.idx];
     if (!hasDs(e) || !e.attrs.has('data-ds-state')) return false;
+    return marksOwnName(e, f.name);
+  };
+  // The samples being read by the hook, so that a cycle of samples ends it (the answer is then no mark).
+  const reading = new Set();
+  const marksOwnName = (e, name) => {
     const id = tagIdOf(e.attrs.get('data-ds'));
     const list = consulted(id, tokens(e.attrs.get('data-ds-state')));
     if (list === null) return false;
-    return list.some((n) => { const s = resolveSample(id, n, []); return s.fail === undefined && (s.marks.slots.has(f.name) || s.marks.nodeSlots.has(f.name)); });
+    return list.some((n) => {
+      const key = `${id}\0${n}`;
+      if (reading.has(key)) return false;
+      reading.add(key);
+      try {
+        const s = resolveSample(id, n, []);
+        return s.fail === undefined && (s.marks.slots.has(name) || s.marks.nodeSlots.has(name));
+      } finally { reading.delete(key); }
+    });
   };
+  ownMarksOfInstance = marksOwnName;
   // UI-WEB-486: the name of the node slot that the element `i` of `file` fills, or null: it carries `data-ds-slot` with the name of a node slot of the instance
   // that is its nearest `data-ds` ancestor, stands where the nested node of that slot stands and lies in no fill of the instance.
   const nodeFills = new WeakMap();
@@ -1672,22 +1879,26 @@ async function run(o) {
     const list = consulted(id, tokens(e.attrs.get('data-ds-state') || ''));
     if (list !== null) {
       const places = new Map();
+      const tplNames = new Set();
+      const tplTop = new Set();
       let usable = true;
       for (const n of list) {
         const src = resolveSample(id, n, []);
         if (src.fail !== undefined) { usable = false; break; }
         for (const node of src.marks.ownNodes) places.set(node.place, node.name);
+        for (const x of src.marks.tplNames) tplNames.add(x);
+        for (const x of src.marks.tplTop) tplTop.add(x);
       }
-      if (usable && places.size > 0) out = { places, placeOf: ownFillPlaces(file.els, file.owner, I, anyTags ? tagsOf : null) };
+      if (usable && places.size > 0) out = { places, placeOf: ownFillPlaces(file.els, file.owner, I, anyTags ? tagsOf : null, tplNames, tplTop) };
     }
     cache.set(I, out);
     return out;
   };
   // The name of the node slot of an own fill that the element `i` fills, or null: it carries `data-ds-slot` with the name of a node slot of an instance
   // that holds it in an own fill, at the place of the nested node (the nearest such instance outward wins).
-  const ownFillName = (file, i) => {
+  const ownFillName = (file, i, attr) => {
     const e = file.els[i];
-    const written = markup.htmlTrim(e.attrs.get('data-ds-slot'));
+    const written = markup.htmlTrim(e.attrs.get(attr));
     for (let a = e.parent; a >= 0;) {
       const I = file.owner[a];
       if (I < 0) return null;
@@ -1697,19 +1908,42 @@ async function run(o) {
         if (own !== null) {
           const p = own.placeOf(i);
           if (p !== undefined && own.places.get(p) === written) return written;
+          // The order of the element among those that carry the name at that place pairs it with a template slot (UI-WEB-519).
+          if (p !== undefined) {
+            let m = 0;
+            for (let j = file.els[i].parent + 1; j < i; j++) {
+              const x = file.els[j];
+              if (x.parent === e.parent && fillNameOf(x) === written && own.placeOf(j) === p) m++;
+            }
+            if (own.places.get(`${p}#${written}#${m}`) === written) return written;
+          }
         }
       }
       a = eI.parent;
     }
     return null;
   };
-  const nodeFillName = (file, i) => {
+  // `attr` is the record that is read: `data-ds-slot` (UI-WEB-486, UI-WEB-527) or `data-ds-fill` (UI-WEB-525).
+  const nodeFillName = (file, i, attr) => {
     const e = file.els[i];
-    if (!e.attrs.has('data-ds-slot') || e.parent < 0) return null;
-    const top = topFillName(file, i);
-    return top !== null ? top : ownFillName(file, i);
+    if (!e.attrs.has(attr) || e.parent < 0) return null;
+    const top = topFillName(file, i, attr);
+    return top !== null ? top : ownFillName(file, i, attr);
   };
-  const topFillName = (file, i) => {
+  // UI-WEB-525, UI-WEB-526: the record by which the element `i` of `file` fills a node slot or a template slot of the instance around it, {name, attr}, or null:
+  // `data-ds-fill` first, since the `data-ds-slot` that stands beside it is the record of the element's own sample.
+  const fillRecordOf = (file, i) => {
+    const e = file.els[i];
+    for (const attr of [FILL, 'data-ds-slot']) {
+      const name = e.attrs.has(attr) ? nodeFillName(file, i, attr) : null;
+      if (name !== null) return { name, attr };
+    }
+    return null;
+  };
+  // UI-WEB-527: whether the element `i` of `file` is an instance of an element whose sample marks `name` as a slot, content or node (the name is then the record of
+  // that instance when it stands in `data-ds-slot`).
+  const marksSlotName = (file, i, name) => fillMarksName(file, { idx: i, name });
+  const topFillName = (file, i, attr) => {
     const e = file.els[i];
     const I = file.owner[e.parent];
     if (I < 0 || !hasDs(file.els[I]) || !file.els[I].attrs.has('data-ds-state')) return null;
@@ -1719,9 +1953,9 @@ async function run(o) {
     if (!cache.has(I)) cache.set(I, { paths: nodeSlotPathsOf(file, I), of: null });
     const slot = cache.get(I);
     if (slot.paths === null) return null;
-    if (slot.of === null) slot.of = elementPaths(file.els, I);
+    if (slot.of === null) slot.of = elementPaths(file.els, I, instSkip(file.els, file.owner, I, slot.paths.tpl, null));
     const name = slot.paths.get(slot.of.get(i));
-    return name !== undefined && name === markup.htmlTrim(e.attrs.get('data-ds-slot')) ? name : null;
+    return name !== undefined && name === markup.htmlTrim(e.attrs.get(attr)) ? name : null;
   };
   // UI-WEB-427: whether the expansion of the instance `r` of the file `f` writes the attribute at its element `i`: the sample of its element, for
   // one of the states it names (the base state too for a combination), holds the attribute at the element of the same path. A sample that is
@@ -1736,7 +1970,6 @@ async function run(o) {
     // The composed result carries the attribute only where no named state removes it and the base or some named state writes it (UI-WEB-426),
     // so a named state holds it, and the base sample need not be read.
     const wanted = new Set(names);
-    const path = elementPaths(f.els, r).get(i);
     for (const name of wanted) {
       const key = `${id}\0${name}`;
       if (judging.has(key)) return true;
@@ -1744,7 +1977,9 @@ async function run(o) {
       let src;
       try { src = resolveSample(id, name, []); } finally { judging.delete(key); }
       if (src.fail !== undefined) return true;
-      for (const [idx, p] of elementPaths(src.els, 0)) if (p === path && src.els[idx].attrs.has(CLOSED)) return true;
+      // UI-WEB-519: a template slot takes no position on either side, so the element after it is at one path whether the point is filled or not.
+      const path = elementPaths(f.els, r, instSkip(f.els, f.owner, r, src.marks.tplTop, src.marks.tplNames)).get(i);
+      for (const [idx, p] of elementPaths(src.els, 0, sampleSkip(src.els, src.marks.tplTopIdx))) if (p === path && src.els[idx].attrs.has(CLOSED)) return true;
     }
     return false;
   };
@@ -1809,7 +2044,7 @@ async function run(o) {
         // finding is that of the sample of the state that comes second in the palette, so the first state stays a source of its own.
         const clash = (own.marks.entriesOf.get(mine) || []).find((x) => x !== entry && x.endsWith(`@${attr}`));
         if (clash !== undefined) {
-          if (order.indexOf(st.name) < order.indexOf(state)) return bad(`mark rule broken: two names mark the attribute ${attr} at the node ${elementPaths(own.els, 0).get(mine)} (<${e.name}>): ${entry} in the sample of ${st.name} and ${clash} in the sample of ${state}`);
+          if (order.indexOf(st.name) < order.indexOf(state)) return bad(`mark rule broken: two names mark the attribute ${attr} at the node ${elementPaths(own.els, 0, sampleSkip(own.els, own.marks.tplTopIdx)).get(mine)} (<${e.name}>): ${entry} in the sample of ${st.name} and ${clash} in the sample of ${state}`);
           continue;
         }
         if (own.marks.texts.has(entry)) continue;
@@ -1926,7 +2161,7 @@ async function run(o) {
       const rootEnd = els[root].end === null ? Infinity : els[root].end;
       for (let i = root + 1; i < els.length && els[i].start < rootEnd; i++) {
         const e = els[i];
-        if (!e.attrs.has('data-ds-slot') || closedName(e) !== null || owner[i] < 0) continue;
+        if (!e.attrs.has('data-ds-slot') || closedName(e) !== null || isTpl(e) || owner[i] < 0) continue;
         let blocked = false;
         for (let a = e.parent; a > root && !blocked; a = els[a].parent) blocked = isFill(a);
         if (blocked) continue;
@@ -1945,7 +2180,7 @@ async function run(o) {
   const holdsThrough = (ctx, el) => {
     if (!ctx.roots || ctx.roots.size === 0) return false;
     // The element that fills a node slot of the instance around it is a fill, whatever it holds (UI-WEB-486).
-    if (el.attrs.has('data-ds-slot') && nodeFillName(ctx.file, el.index) !== null) return false;
+    if (fillRecordOf(ctx.file, el.index) !== null) return false;
     const { els, owner } = ctx.file;
     // A slot of an instance holds a fill; the slot of an unmarked copy or of the element itself holds a default.
     const isFill = (a) => owner[a] >= 0 && els[a].attrs.has('data-ds-slot') && tokens(els[owner[a]].attrs.get('data-ds-state') || '').length > 0;
@@ -1967,7 +2202,7 @@ async function run(o) {
     if (inClosed) {
       for (let i = el.index; i < els.length && els[i].start < el.end; i++) {
         const e = els[i];
-        if (!e.attrs.has('data-ds-text') && !e.attrs.has('data-ds-attr') && !(e.attrs.has('data-ds-slot') && closedName(e) === null)) continue;
+        if (!e.attrs.has('data-ds-text') && !e.attrs.has('data-ds-attr') && !(e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e))) continue;
         let blocked = false;
         for (let a = e.parent; i !== el.index && a >= el.index && !blocked; a = els[a].parent) blocked = isFill(a);
         if (!blocked) return true;
@@ -1982,7 +2217,7 @@ async function run(o) {
       const keysOf = (e) => {
         const keys = [];
         if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) keys.push(`t:${x}`);
-        if (e.attrs.has('data-ds-slot') && closedName(e) === null) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
+        if (e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e)) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
         return keys;
       };
       const rootEnd = els[root].end === null ? Infinity : els[root].end;
@@ -2009,7 +2244,7 @@ async function run(o) {
       if (e.attrs.has('data-ds-attr') && nestedPlaceNames(tokens(e.attrs.get('data-ds-attr')), hasDs(e), nestedOf(tagIdOf(els[owner[i]].attrs.get('data-ds')))).length > 0) return true;
       const keys = [];
       if (e.attrs.has('data-ds-text')) for (const x of tokens(e.attrs.get('data-ds-text'))) keys.push(`t:${x}`);
-      if (e.attrs.has('data-ds-slot') && closedName(e) === null) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
+      if (e.attrs.has('data-ds-slot') && closedName(e) === null && !isTpl(e)) keys.push(`s:${markup.htmlTrim(e.attrs.get('data-ds-slot'))}`);
       if (keys.some((k) => names.count.get(k) === 1 && !names.own.has(k))) return true;
     }
     return false;
@@ -2025,6 +2260,9 @@ async function run(o) {
     return ctx;
   }
 
+  // The own element of the sample the file holds is no instance and no unmarked copy wherever it stands, inside a slot fill at any depth too
+  // (UI-WEB-152): every walk into a fill or a copy skips it, as the walk of the file does. A context with no own element (a screen, a layout) has none.
+  const ownOf = (ctx) => ctx.roots || NO_ELEMENTS;
   // Judges, and in `refresh` rewrites, the instance `el` of the file of `ctx` and the instances in its fills. Returns {edits: the
   // edits of the file (offsets of the original text, no two overlapping), failed}.
   function processInstance(ctx, el, parent, depth) {
@@ -2041,11 +2279,14 @@ async function run(o) {
     const inst = readInstance(ctx.file, el, anyTags ? tagsOf : null);
     // UI-WEB-486: the element that fills a node slot of the instance around it is judged as if the record of the slot were not on it, and the expansion
     // writes the record back at the place of UI-WEB-178.
-    if (el.attrs.has('data-ds-slot')) {
-      const filled = nodeFillName(ctx.file, el.index);
-      if (filled !== null) {
+    // UI-WEB-525: the same for the element that carries `data-ds-fill`, which is no `data-ds-slot` of its own sample (UI-WEB-526): the expansion writes the
+    // record back at the place of UI-WEB-529.
+    const fillRec = fillRecordOf(ctx.file, el.index);
+    if (fillRec !== null) {
+      if (fillRec.attr === FILL) inst.fillRecord = fillRec.name;
+      else {
         inst.fills = inst.fills.filter((f) => !(f.at === null && f.idx === el.index));
-        inst.nodeRecord = filled;
+        inst.nodeRecord = fillRec.name;
       }
     }
     const at = `${rel}:${markup.lineOf(text, el.start) + ctx.lineBase}`;
@@ -2073,9 +2314,11 @@ async function run(o) {
       // UI-WEB-486: the element of a fill of a node slot is judged whole (it may itself be an instance), where a content slot is judged inside.
       const nodePaths = inst.fills.some((f) => f.idx !== el.index) ? nodeSlotPathsOf(ctx.file, el.index) : null;
       for (const f of inst.fills) {
+        // UI-WEB-526: a `data-ds-slot` that stands beside a `data-ds-fill` is judged with the element, and its content is no fill of this instance.
+        if (f.alsoFill) continue;
         if (nodePaths !== null && f.idx !== el.index && nodePaths.get(inst.pathOf(f.idx)) === f.name) {
           const edits = [];
-          for (const n of findInstances(ctx.file, f.es, f.ee, NO_ELEMENTS)) {
+          for (const n of findInstances(ctx.file, f.es, f.ee, ownOf(ctx))) {
             const r = processInstance(ctx, n, nestedParent, depth + 1);
             edits.push(...r.edits);
             failed = failed || r.failed;
@@ -2083,9 +2326,11 @@ async function run(o) {
           if (!per.has(`n:${f.name}`)) per.set(`n:${f.name}`, { f, edits, node: true });
           continue;
         }
+        // UI-WEB-533: a fill recorded by `data-ds-fill` is judged whole above; one that names no slot of the sample fills nothing.
+        if (f.rec === 'fill') continue;
         if (!f.ok) continue;
         const edits = [];
-        for (const n of findInstances(ctx.file, f.lo, f.hi, NO_ELEMENTS)) {
+        for (const n of findInstances(ctx.file, f.lo, f.hi, ownOf(ctx))) {
           const r = processInstance(ctx, n, nestedParent, depth + 1);
           edits.push(...r.edits);
           failed = failed || r.failed;
@@ -2105,7 +2350,7 @@ async function run(o) {
       const edits = [];
       let failed = false;
       if (el.closed && !el.void) {
-        for (const n of findInstances(ctx.file, el.tagEnd, el.closeStart, NO_ELEMENTS)) {
+        for (const n of findInstances(ctx.file, el.tagEnd, el.closeStart, ownOf(ctx))) {
           const r = processInstance(ctx, n, parent, depth);
           edits.push(...r.edits);
           failed = failed || r.failed;
@@ -2183,7 +2428,7 @@ async function run(o) {
       // Several samples: the composition of UI-WEB-221, in which a conflict at a place the instance overrides or fills is cleared.
       const composed = composeSamples(baseSrc, named.map((name, i) => ({ name, src: srcs[i + 1] })), {
         entries: inst.overrides.filter((x) => x.value !== null).map((x) => x.entry),
-        slots: inst.fills.filter((f) => f.ok).map((f) => f.name),
+        slots: inst.fills.filter((f) => f.ok && f.rec !== 'fill').map((f) => f.name),
       });
       if (composed.large) return fail(`EMBED-TOO-LARGE ${tail}`);
       if (composed.unusable !== undefined) return unparsable(composed.unusable.sample, `sample unusable for the combination: ${composed.why}`);
@@ -2214,7 +2459,7 @@ async function run(o) {
         const f = places.get(nd.place);
         if (f === undefined || f.name !== nd.name) continue;
         ownNodeFills.push({ nd, f });
-        for (const x of findInstances(ctx.file, f.es, f.ee, NO_ELEMENTS)) ctx.nodeParents.set(x.index, nestedParent);
+        for (const x of findInstances(ctx.file, f.es, f.ee, ownOf(ctx))) ctx.nodeParents.set(x.index, nestedParent);
       }
     }
     const n = nested();
@@ -2246,13 +2491,22 @@ async function run(o) {
     // The content of a slot that is a mark inside a closed fill (UI-WEB-432): the instance's own, its instances refreshed as in any fill.
     for (const [at, rec] of src.marks.closed.length > 0 ? inst.closedRec() : []) {
       if (rec.slot === null || !rec.slot.ok) continue;
-      const edits = ctx.regions.get(rec.slot.lo) || [];
+      let edits = ctx.regions.get(rec.slot.lo) || [];
+      // The fill of a plain slot is the content of an element that is no instance, so no fill of an instance names it: the instances in it were refreshed
+      // as part of the fill of the closed slot around it, and each stands in `ctx.done` (UI-WEB-501).
+      if (rec.slot.plain === true) {
+        edits = [];
+        for (const x of findInstances(ctx.file, rec.slot.lo, rec.slot.hi, NO_ELEMENTS)) {
+          const d = ctx.done.get(x.start);
+          if (d !== undefined) edits.push(...d.edits);
+        }
+      }
       fillTexts.set(`s:${rec.slot.name}@${at}`, markup.applyEdits(text.slice(rec.slot.lo, rec.slot.hi), edits.map((e) => ({ start: e.start - rec.slot.lo, end: e.end - rec.slot.lo, insert: e.insert }))));
     }
     // The element of a node slot of an own fill, as the instances in it were refreshed (UI-WEB-494).
     for (const { nd, f } of ownNodeFills) {
       const edits = [];
-      for (const x of findInstances(ctx.file, f.es, f.ee, NO_ELEMENTS)) {
+      for (const x of findInstances(ctx.file, f.es, f.ee, ownOf(ctx))) {
         const d = ctx.done.get(x.start);
         if (d !== undefined) edits.push(...d.edits);
       }
@@ -2441,7 +2695,7 @@ async function run(o) {
         // `asSource` is asked last: whether a sample is read costs a scan of the project, paid only for an instance that holds such a copy.
         return noState.length > 0 && asSource() ? ctx.found.concat(noState) : ctx.found;
       },
-      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, ownedTagsOf: tagsOf, nodeFillName },
+      helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, ownedTagsOf: tagsOf, fillRecordOf, marksSlotName },
     });
     for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };

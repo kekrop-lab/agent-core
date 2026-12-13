@@ -33,15 +33,15 @@ The embed, the conversion and the composition of states, and every other tool or
 
 ### UI-WEB-175 — The sample of X marks the slots an instance may fill with `data-ds-slot="<name>"`, and the markup inside the marked element is the default content
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-485
+- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-485, UI-WEB-511
 
 `data-ds-slot` holds one name, written as the names of UI-WEB-174, on an element that has an end tag; the markup between its start and end tags in the sample of X is the default content of the slot and may be empty. The element may be the root of the sample. A slot name occurs once among the marks that belong to X (UI-WEB-174).
-The root of an instance nested in the sample of X may carry the name too, as a node slot whose default content is the nested node (UI-WEB-485).
+The root of an instance nested in the sample of X may carry the name too, as a node slot whose default content is the nested node (UI-WEB-485), and an empty `template` may carry it as a template slot whose default content is nothing (UI-WEB-511); a `template` is no slot of this kind.
 An element is no slot until the sample of its element marks it: a container element has to mark its slots before an instance of it can carry content, and an instance fills only a slot that the sample marks (UI-WEB-182).
 
-### UI-WEB-176 — An instance records its overrides, fills, parent classes and owned attributes with `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr`, and nothing else
+### UI-WEB-176 — An instance records its overrides, fills, parent classes and owned attributes with `data-ds-text`, `data-ds-slot`, `data-ds-class` and `data-ds-attr`, and nothing else but the fill record `data-ds-fill` of UI-WEB-525
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-179, UI-WEB-251, UI-WEB-330, UI-WEB-397, UI-WEB-464, UI-WEB-465
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-179, UI-WEB-251, UI-WEB-330, UI-WEB-397, UI-WEB-464, UI-WEB-465, UI-WEB-525
 
 On an element of the instance whose nearest `data-ds` ancestor-or-self is the instance root, or a nested root that UI-WEB-330 lets a mark pass through, `data-ds-text` lists exactly the entries overridden there (UI-WEB-174), and the text or the attribute value stands where the sample of X holds the default one, as written, never decoded; an optional attribute (UI-WEB-464) stands where UI-WEB-465 puts it. `data-ds-slot="<name>"` marks a filled slot, and the markup inside the element is the fill: possibly empty, possibly holding instances.
 `data-ds-class` on the root of the instance lists the parent's classes (UI-WEB-179). `data-ds-attr` on an element lists the owned attributes that it carries (UI-WEB-251). An entry or a slot that is not named here is not overridden or filled, so it takes the default of the sample of X at every rewrite. These four record the instance; `data-ds-closed-slot` is no record of it but a statement of the sample of X at a nested instance's slot (UI-WEB-397).
@@ -55,10 +55,10 @@ Indentation and line breaks stay as the sample of X has them. A value is written
 
 ### UI-WEB-178 — The start tag of an expansion keeps the attributes of the sample's root in order, and its class list, state and records are written in a fixed order
 - **kind:** req
-- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-219, UI-WEB-221, UI-WEB-252, UI-WEB-397
+- **depends:** UI-WEB-176, UI-WEB-177, UI-WEB-179, UI-WEB-219, UI-WEB-221, UI-WEB-252, UI-WEB-397, UI-WEB-525
 
 The start tag keeps the attributes of the root of the sample of X, in order and as written (those of the composition for several states, UI-WEB-221), with `data-ds-state`, `data-ds-class`, `data-ds-text`, `data-ds-attr` and `data-ds-slot` of the sample dropped. The `class` value is the one written there, then a space and each parent class, separated by one space; with parent classes and no `class`, the attribute is added after the last one.
-Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, or the names of the states in the order of UI-WEB-219, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot, and `data-ds-closed-slot` when the root is a listed slot (UI-WEB-397).
+Then, each only when it has a value and written as ` <name>="<value>"` with double quotes, in this order: `data-ds-state` with the state, or the names of the states in the order of UI-WEB-219, `data-ds-class` with the parent classes, `data-ds-text` with the overridden entries of the root itself, `data-ds-slot` with the name when the root is a filled slot, `data-ds-fill` with the name when the root is the fill of a node slot or a template slot (UI-WEB-525), and `data-ds-closed-slot` when the root is a listed slot (UI-WEB-397).
 
 ### UI-WEB-179 — A parent class on the instance root is allowed only when the parent owns it and X does not, and a class on the root that nothing accounts for is a finding
 - **kind:** req
