@@ -12,9 +12,9 @@ The text the web layer gives the Designer (the file its index routes to the desi
 
 ### UI-DSG-62 — The Designer's instructions of the web layer say how to author an instance: the state, then text overrides and slot fills at the places the sample of the element marks
 - **kind:** req
-- **depends:** UI-WEB-152, UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-DSG-60, UI-DSG-77
+- **depends:** UI-WEB-152, UI-WEB-173, UI-WEB-174, UI-WEB-175, UI-WEB-176, UI-DSG-60, UI-DSG-77, UI-DSG-111
 
-The text the web layer gives the Designer tells how to author an instance (UI-WEB-173): write the element tagged with `data-ds` and `data-ds-state` (UI-WEB-152) and run `refresh` to expand it. To override a text, write the new text, or the new attribute value, at the place the sample of the element marks with that entry, and name the entry in `data-ds-text` on that element (UI-WEB-174, UI-WEB-176). To fill a slot, write `data-ds-slot` with its name on the element the sample marks with it and put the content inside, instances included (UI-WEB-175). To give an attribute that the sample declares as owned its own value or no value, write it on the element and list it in `data-ds-attr` (UI-DSG-77). A second `refresh` then changes nothing.
+The text the web layer gives the Designer tells how to author an instance (UI-WEB-173): write the element tagged with `data-ds` and `data-ds-state` (UI-WEB-152) and run `refresh` to expand it. To override a text, write the new text, or the new attribute value, at the place the sample of the element marks with that entry, and name the entry in `data-ds-text` on that element (UI-WEB-174, UI-WEB-176). To fill a slot, write `data-ds-slot` with its name on the element the sample marks with it and put the content inside, instances included (UI-WEB-175). To give an attribute that the sample declares as owned its own value or no value, write it on the element and list it in `data-ds-attr` (UI-DSG-77). A node slot is filled as UI-DSG-111 says. A second `refresh` then changes nothing.
 
 ### UI-DSG-63 — The Designer's instructions of the web layer say to mark texts and slots in the own sample, to give parent classes only through `data-ds-class`, and how each finding is cleared
 - **kind:** req
@@ -161,6 +161,13 @@ The text the web layer gives the Designer tells that `refresh` writes the closed
 The text the web layer gives the Designer tells that two states whose closed fills differ by an extra nested instance, a node or a text outside the marks are distinct, and that two states that differ only by the text, slot content or owned attribute value at a mark inside the fill are `EMBED-STATE-INDISTINCT`, cleared as UI-DSG-81 says by a change at a place no instance owns (UI-WEB-433, UI-DSG-85).
 It says that inside a closed fill a slot of a nested instance is a mark of the element only when its content is text only, with no child element; otherwise it is closed implicitly, its content is the element's own markup and the marks inside it pass through (UI-WEB-437).
 It says that `convert` treats those marks as places of the element; any other difference inside a closed fill leaves the copy unmatched as it stands, and an inferred slot mark at the root of the element then converts it, `CONVERT-UNMATCHED` only where none can be inferred (UI-WEB-434, UI-WEB-439).
+### UI-DSG-106 — The Designer's instructions of the web layer say that a text entry or an owned attribute inside an own fill of a nested instance is a mark of the element
+- **kind:** req
+- **depends:** UI-WEB-471, UI-WEB-472, UI-WEB-473, UI-WEB-474, UI-WEB-475, UI-WEB-476, UI-DSG-91
+
+The text the web layer gives the Designer tells that the fill of a slot of a nested instance that is no mark of the element (listed in `data-ds-closed-slot`, closed implicitly, or a name recorded on several nodes or marked on the element's own markup) is the element's own markup, built into the nested element's state sample or written in the sample (UI-WEB-471). It says that a `data-ds-text` entry or a `data-ds-attr` owned attribute written in the sample on a node inside such a fill is a mark of the element when valid and accepted by the element, told by its node and not by its name (UI-WEB-472, UI-WEB-473).
+It says that an instance overrides such a mark, that `refresh` keeps the value and `check` accepts it, that `convert` lets a copy differ there, and that any other difference in the fill leaves it unmatched (UI-WEB-474, UI-WEB-475). It says that two states that differ only at such a mark stay distinct, and are `EMBED-STATE-INDISTINCT` below a listed slot (UI-WEB-476).
+
 ### UI-DSG-96 — The Designer's instructions of the web layer say that a copy at a closed slot matches with or without the attribute and the records that the expansion writes there
 - **kind:** req
 - **depends:** UI-WEB-442, UI-WEB-443, UI-WEB-444, UI-WEB-446, UI-DSG-93

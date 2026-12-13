@@ -50,17 +50,17 @@ Where a state's own sample holds `<attr>` at that node, the entry, even marked b
 
 ### UI-WEB-468 — A text-valued attribute that an aligned copy holds and the sample lacks on that element becomes an optional `<name>@<attr>` entry
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-198, UI-WEB-199, UI-WEB-202, UI-WEB-464, UI-WEB-465, UI-WEB-467
+- **depends:** UI-WEB-174, UI-WEB-198, UI-WEB-199, UI-WEB-202, UI-WEB-464, UI-WEB-465, UI-WEB-467, UI-WEB-483
 
 Where the sample of S has an element that lacks `value`, `placeholder`, `aria-label`, `title` or `alt`, and some aligned copy holds that attribute on the element at the place of UI-WEB-465 and otherwise equals the sample there, the element gets a `<name>@<attr>` entry for it (UI-WEB-464), whatever the value, but only when no state sample of the element holds `<attr>` at that node: where one does, the attribute is that state's change or an ordinary text mark (UI-WEB-467). The entry is named and written as UI-WEB-202 says; an element that already has an entry for that attribute is not marked again.
-The entry is written into the sample of every state of the element that holds that node, found by path, and lacks the attribute, not only into that of S, so a copy matching only a combination of states can carry it. A copy that holds the attribute elsewhere in the start tag than UI-WEB-465 puts it is not aligned (UI-WEB-198). Where no copy gives the attribute, nothing is marked.
+The entry is written into the sample of every state of the element that holds that node, found by path, and lacks the attribute, not only into that of S, so a copy matching only a combination of states can carry it. A copy that holds the attribute elsewhere in the start tag than UI-WEB-465 puts it is aligned in any order (UI-WEB-483). Where no copy gives the attribute, nothing is marked.
 
 ### UI-WEB-466 — An optional attribute is no change of any state: a copy that carries it, with any value, matches the states and the combinations it matches without it
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-194, UI-WEB-244, UI-WEB-464, UI-WEB-465
+- **depends:** UI-WEB-174, UI-WEB-194, UI-WEB-244, UI-WEB-464, UI-WEB-465, UI-WEB-479, UI-WEB-481
 
 A place that holds an optional attribute (UI-WEB-464), present or absent, is a place of a mark (UI-WEB-174) in the comparison of UI-WEB-194 and in the judgement of UI-WEB-244: the copy may carry the attribute with any value, at the place of UI-WEB-465, or not carry it, and the match of the copy to a state or to a combination of states is the one it has with the attribute removed. A state whose sample lacks the attribute is never required to carry it, and a copy carrying it together with any other state still matches that state. The attribute is no new difference of UI-WEB-194, and a copy that differs from the expansion only by it, in its value or in its absence, is no mismatch.
-A copy whose attribute stands elsewhere in the start tag than UI-WEB-465 puts it is a difference as any other, since the copy has to equal the expansion byte for byte (UI-WEB-194).
+A copy whose attribute stands elsewhere in the start tag than UI-WEB-465 puts it is no difference, since the order of attributes is not compared (UI-WEB-479); `convert` writes the attribute where UI-WEB-465 puts it (UI-WEB-481).
 
 ### UI-WEB-224 — An instance of several states is composed against the base state of its element, and an element with no base state has no composition: `EMBED-NO-BASE`
 - **kind:** req

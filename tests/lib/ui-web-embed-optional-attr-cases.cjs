@@ -198,10 +198,11 @@ const CHECK_OK = (n) => `0 ui-web-embed: OK (${n} checked, 0 unmarked)`;
     const without = project({ [PAGE]: page('<p data-ds="DS-CNF@1" class="c c-a c-b">x</p>') }, ['DS-CNF']);
     eq('UI-WEB-466 the same copy without the attribute matches the same combination', `0 CONVERT-COPY ${at(3)} DS-CNF a,b|${SUMMARY(0, 1, 0, 0)}`, sum(await exec(without, 'convert')));
     eq('UI-WEB-466 and its instance lists no entry and carries no attribute', page('<p data-ds="DS-CNF@1" class="c c-a c-b" data-ds-state="a b">x</p>'), read(without, PAGE));
-    // a copy that carries the attribute elsewhere in the start tag is a difference as any other
+    // a copy that carries the attribute elsewhere in the start tag is no difference: the order of attributes is not compared (UI-WEB-479), the attribute is written where UI-WEB-465 puts it
     const elsewhere = project({ [PAGE]: page('<p data-ds="DS-CNF@1" title="Q" class="c c-a c-b">x</p>') }, ['DS-CNF']);
     const r = await exec(elsewhere, 'convert');
-    check('UI-WEB-466 UI-WEB-465 a copy that carries the attribute elsewhere than the end of the start tag does not match', r.lines.some((l) => l.startsWith(`CONVERT-UNMATCHED ${at(3)} DS-CNF`)) && !r.lines.some((l) => l.startsWith('CONVERT-COPY')), sum(r));
+    eq('UI-WEB-466 UI-WEB-479 a copy that carries the attribute elsewhere than the end of the start tag matches the combination all the same', `0 CONVERT-COPY ${at(3)} DS-CNF a,b|${SUMMARY(0, 1, 0, 0)}`, sum(r));
+    eq('UI-WEB-466 UI-WEB-481 and its instance carries the attribute where UI-WEB-465 puts it, at the end', page('<p data-ds="DS-CNF@1" class="c c-a c-b" data-ds-state="a b" data-ds-text="tip@title" title="Q">x</p>'), read(elsewhere, PAGE));
   }
 
   // ---- UI-WEB-467: where a state's own sample holds the attribute at the node, the entry is an ordinary text mark there and in every composition ----------
@@ -248,11 +249,11 @@ const CHECK_OK = (n) => `0 ui-web-embed: OK (${n} checked, 0 unmarked)`;
     const bare = project({ [PAGE]: page('<button data-ds="DS-PLN@1" class="pl">Go</button>') }, ['DS-PLN']);
     await exec(bare, 'convert');
     eq('UI-WEB-468 a sample that no copy gives the attribute is left unmarked', pln('pl'), read(bare, SAMPLE('pln')));
-    // a copy that holds the attribute elsewhere than the end of the start tag is not aligned, so nothing is marked
+    // a copy that holds the attribute elsewhere than the end of the start tag is aligned all the same (UI-WEB-483): the entry is written and the copy converted
     const elsewhere = project({ [PAGE]: page('<button data-ds="DS-PLN@1" aria-label="Save" class="pl">Go</button>') }, ['DS-PLN']);
     const e = await exec(elsewhere, 'convert');
-    eq('UI-WEB-468 UI-WEB-198 a copy that holds the attribute elsewhere than at the end of the start tag is not aligned: no mark is written', pln('pl'), read(elsewhere, SAMPLE('pln')));
-    check('UI-WEB-468 and the copy is unmatched', e.lines.some((l) => l.startsWith(`CONVERT-UNMATCHED ${at(3)} DS-PLN`)), sum(e));
+    eq('UI-WEB-468 UI-WEB-483 a copy that holds the attribute elsewhere than at the end of the start tag is aligned: the entry is written', '<button data-ds="DS-PLN@1" class="pl" data-ds-text="aria-label-1@aria-label">Go</button>\n', read(elsewhere, SAMPLE('pln')));
+    check('UI-WEB-468 UI-WEB-481 and the copy is converted, with the attribute at the end of its start tag', e.lines.some((l) => l.startsWith(`CONVERT-COPY ${at(3)} DS-PLN`)) && read(elsewhere, PAGE).includes('<button data-ds="DS-PLN@1" class="pl" data-ds-state="default" data-ds-text="aria-label-1@aria-label" aria-label="Save">Go</button>'), sum(e) + read(elsewhere, PAGE));
     // an element that already has an entry for the attribute is not marked again
     const marked = project({ [PAGE]: page('<button data-ds="DS-PLN@1" class="pl" aria-label="Save">Go</button>'), [SAMPLE('pln')]: '<button data-ds="DS-PLN@1" class="pl" data-ds-text="own@aria-label">Go</button>\n' }, ['DS-PLN']);
     await exec(marked, 'convert');

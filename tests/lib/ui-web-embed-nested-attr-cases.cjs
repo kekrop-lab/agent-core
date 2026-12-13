@@ -196,9 +196,11 @@ async function verdicts(root) {
   {
     eq('UI-WEB-456 UI-WEB-337 an instance of the pair that holds the sample\'s href in the fills is no drift', CHECK_OK, sum(await exec(project({ [PAGE]: page(pairInst('/n')) }), 'check')));
     const own = project({ [PAGE]: page(pairInst('/mine')) });
-    eq('UI-WEB-456 UI-WEB-337 a value of its own in the fill of a box is no place of the pair: EMBED-DRIFT, and no EMBED-NO-TARGET', `1 EMBED-DRIFT ${at(3)} DS-PAIR default`, sum(await exec(own, 'check')));
+    // The two boxes record one slot name, so each fill is an own fill of the pair (UI-WEB-471) and the owned `href` of the link in it is a mark of the
+    // pair (UI-WEB-472): the value of the instance is its own, no drift and no EMBED-NO-TARGET, and refresh keeps it.
+    eq('UI-WEB-472 UI-WEB-456 a value of its own in the own fill of a box is a mark of the pair: no drift, and no EMBED-NO-TARGET', CHECK_OK, sum(await exec(own, 'check')));
     await exec(own, 'refresh');
-    eq('UI-WEB-456 refresh writes the href of the sample back', page(pairInst('/n')), read(own, PAGE));
+    eq('UI-WEB-472 UI-WEB-474 refresh keeps the href of the instance', page(pairInst('/mine')), read(own, PAGE));
     // A node of the instance that stands where the sample holds a node of a fill (the instance wrote the box without the record of its slot, so
     // the node is no fill of it) is no place of the pair, whatever it lists: drift, and no EMBED-NO-TARGET (UI-WEB-456, UI-WEB-337).
     const noRecord = `<div data-ds="DS-PAIR@1" class="pair" data-ds-state="default"><div data-ds="DS-BOX@1" class="box" data-ds-state="default"><div class="box__body">${ownLink('/n').replace('href="/n"', 'href="/n" id="z"').replace('data-ds-attr="href"', 'data-ds-attr="href id"')}</div></div></div>`;
@@ -293,9 +295,9 @@ async function verdicts(root) {
     eq('UI-WEB-457 UI-WEB-251 two states that differ only in the presence of the attribute are EMBED-STATE-INDISTINCT', JSON.stringify([IND('field', 'loading', 'default', 'loading')]), indistinct(byPresence));
     const byPlace = await exec(two(withHref, copyLink(' href="/a" data-ds-attr="href"').replace('class="link" href="/a"', 'href="/a" class="link"')), 'check');
     eq('UI-WEB-457 UI-WEB-396 the place of the attribute in the start tag stays part of the form: states that differ in it are distinct', '[]', indistinct(byPlace));
-    // The same two samples at a place that no element may own are distinct: the value is no place of the pair's fill.
+    // The same two samples at a mark of an own fill outside a closed fill are distinct: the neutral form keeps that mark (UI-WEB-476).
     const inFill = project({ [SAMPLE('pair')]: pairSample('/a'), [SAMPLE('pair', 'loading')]: pairSample('/b') }, { pair: ['default', 'loading'] });
-    eq('UI-WEB-456 UI-WEB-457 the href in the fill of a box is no place of the pair: the two states stay distinct', '[]', indistinct(await exec(inFill, 'check')));
+    eq('UI-WEB-476 UI-WEB-457 the href in the own fill of a box is a mark of the pair that the neutral form keeps: the two states stay distinct', '[]', indistinct(await exec(inFill, 'check')));
   }
 
   // ---- UI-WEB-455: convert matches a copy that differs from a state only at such an attribute --------------------------------------------------------

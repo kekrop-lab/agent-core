@@ -338,11 +338,13 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
     const to = await exec(through, 'convert');
     check('UI-WEB-404 UI-WEB-330 a copy whose slot passes through a nested instance, with the attribute there, is converted', to.code === 0 && to.lines.some((l) => l.startsWith('CONVERT-COPY') && l.endsWith('DS-DUO default')), JSON.stringify(to.lines));
     eq('UI-WEB-404 the attribute is kept at that slot, and check is clean', 'true|0', `${read(through, SAMPLE('panel')).includes('data-ds-slot="body" data-ds-closed-slot="body">a</div>')}|${(await exec(through, 'check')).code}`);
-    // The attribute written before the other attributes of the slot element is not what the expansion writes: the instance would drift, so the
-    // copy is left as it is (convert writes an instance only when check accepts it).
+    // The attribute written before the other attributes of the slot element is no difference (UI-WEB-479): the copy converts, and the attribute is
+    // written where the expansion writes it, after the record (UI-WEB-481).
     const early = project({ default: panel('  <div data-ds="DS-BOX@1" class="box"><span class="box__label">Box</span><div data-ds-closed-slot="body" class="box__body">A</div></div>') });
     const eo = await exec(early, 'convert');
-    check('UI-WEB-404 UI-WEB-365 a copy with the attribute ahead of the class of its slot element is not converted, since its instance would not be accepted by check', eo.lines.some((l) => l.startsWith('CONVERT-UNMATCHED') && l.includes('check:')) && !read(early, SAMPLE('panel')).includes('data-ds-state'), JSON.stringify(eo.lines));
+    check('UI-WEB-404 UI-WEB-479 a copy with the attribute ahead of the class of its slot element is converted', eo.code === 0 && eo.lines.some((l) => l.startsWith('CONVERT-COPY')), JSON.stringify(eo.lines));
+    check('UI-WEB-404 UI-WEB-481 and its slot element is written in the order of the expansion: class, record, attribute', read(early, SAMPLE('panel')).includes('<div class="box__body" data-ds-slot="body" data-ds-closed-slot="body">A</div>'), read(early, SAMPLE('panel')));
+    eq('UI-WEB-404 UI-WEB-482 and check is clean, a second convert changes nothing', '0|0', `${(await exec(early, 'check')).code}|${(await exec(early, 'convert')).code}`);
   }
 
   // ---- UI-WEB-178, UI-WEB-399: the root of a nested instance may be the slot, and a record that is no mark of the panel keeps its attribute ----

@@ -99,11 +99,11 @@ The value or the absence that an instance of X has at an owned place of UI-WEB-4
 
 A copy of X that differs from the expansion of a state only at the owned places of UI-WEB-453, by value or by presence, matches that state, or a set of states, as UI-WEB-254 says for a declared attribute of X's own markup. It is converted into an instance that carries its own values there and lists the names it carries in the record of that node, as UI-WEB-255 writes the record; nothing is written into the sample. An attribute that no sample of the nested element declares owned, and that the copy differs at, is no such place: the copy is `CONVERT-UNMATCHED` with the place `attribute <name>`, as UI-WEB-254 says.
 
-### UI-WEB-456 — Inside an open slot fill an owned attribute stays the nearest instance's, and the refusals of UI-WEB-248 judge the nested declaration as before
+### UI-WEB-456 — Inside the fill of a slot that is a mark of X an owned attribute stays the nearest instance's, and the refusals of UI-WEB-248 judge the nested declaration as before
 - **kind:** req
-- **depends:** UI-WEB-190, UI-WEB-248, UI-WEB-337, UI-WEB-405, UI-WEB-453
+- **depends:** UI-WEB-190, UI-WEB-248, UI-WEB-337, UI-WEB-405, UI-WEB-453, UI-WEB-472
 
-A node inside the fill of an open slot belongs to the nearest instance of the fill (UI-WEB-190), so an owned attribute written there is no place of X, as it was before UI-WEB-453. A nested root that stands inside such a fill, and every node in it, is told by UI-WEB-405 and no attribute of it passes through.
+A node inside the fill of an open slot belongs to the nearest instance of the fill (UI-WEB-190), so an owned attribute written there is no place of X, as it was before UI-WEB-453; in an own fill it is a mark of X (UI-WEB-472). A nested root that stands inside such a fill, and every node in it, is told by UI-WEB-405 and no attribute of it passes through.
 UI-WEB-248 judges the declaration of the nested element Y as before: a name it refuses, with the stylesheets that block it, is refused in the sample of Y, so a name that Y may not own is no place of X, and no sample or instance that was valid before UI-WEB-453 is refused because of it.
 
 ### UI-WEB-457 — The neutral form empties an owned attribute of a nested root as any owned place, so two states that differ only there are `EMBED-STATE-INDISTINCT`

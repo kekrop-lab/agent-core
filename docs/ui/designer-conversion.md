@@ -22,7 +22,7 @@ It says that the `CONVERT-MARK` lines of the dry run (UI-WEB-207) list the marks
 - **kind:** req
 - **depends:** UI-WEB-205, UI-WEB-206, UI-WEB-195, UI-WEB-201, UI-DSG-65, UI-DSG-74, UI-DSG-75
 
-The text the web layer gives the Designer tells how a `CONVERT-UNMATCHED` (UI-WEB-205) is cleared, a conflict of states and an ambiguity of combinations being cleared as UI-DSG-74 and UI-DSG-75 say: the line names the first place where the copy differs from the nearest state, and the Designer either brings the copy to that state, adds the state or the mark to the sample of the element, or marks the copy as an instance or an extension by hand. A `root class` is cleared by moving a layout class to `data-ds-class`, if the parent owns it and the element does not (UI-WEB-195).
+The text the web layer gives the Designer tells how a `CONVERT-UNMATCHED` (UI-WEB-205) is cleared, a conflict of states and an ambiguity of combinations being cleared as UI-DSG-74 and UI-DSG-75 say: the line names the first place where the copy differs from the nearest state, and the Designer either brings the copy to that state, adds the state or the mark to the sample of the element, or marks the copy as an instance or an extension by hand. The `unusable:` list names the states left out of that comparison, cleared by making the named samples usable. A `root class` is cleared by moving a layout class to `data-ds-class`, if the parent owns it and the element does not (UI-WEB-195).
 It tells how a `CONVERT-AMBIGUOUS` (UI-WEB-206) is cleared: a copy that matches several states by writing `data-ds-state` on it; an inference that is ambiguous by writing the text mark or the slot mark in the sample of the element by hand (UI-WEB-201), and running `convert` again.
 
 ### UI-DSG-68 — The Designer's instructions of the web layer say that a second run of `convert` changes nothing and prints the same findings
@@ -84,3 +84,16 @@ The text the web layer gives the Designer says that `convert` and `convert --dry
 
 The text the web layer gives the Designer says that `CONVERT-MARKS-OUT-OF-SCOPE <file> <ID> <state>` (UI-WEB-326) is a notice and no finding: a copy in the scope was left unconverted because the marks `convert` would infer into the sample in `<file>`, outside the scope, were withheld (UI-WEB-325). The Designer clears it by running `convert` again with the path of that sample file added to the paths.
 It says that "a second run changes nothing" (UI-DSG-68) holds per scope: a second run with the same paths changes no file and prints the same lines, and the numbers of its summary line count only the files of the scope (UI-WEB-324); the trees outside the scope are converted only by a run that includes them.
+
+### UI-DSG-108 — The Designer's instructions of the web layer say that the order of attributes does not matter to `convert`, and that it writes the order of the expansion
+- **kind:** req
+- **depends:** UI-WEB-479, UI-WEB-481, UI-WEB-482, UI-DSG-65
+
+The text the web layer gives the Designer says that `convert` compares the attributes of a start tag as a set, so a copy whose attributes stand in another order than the sample writes them is converted all the same (UI-WEB-479), and that the order is never the reason of a finding. It says that `convert` writes each such start tag with its attributes in the order of the expansion, every value byte for byte, and keeps the whitespace of the tag where the copy has it (UI-WEB-481).
+It says that the converted copy is then the expansion up to insignificant whitespace, that a second run changes nothing, that the first `refresh` writes whitespace only (UI-WEB-482), and that no screenshot baseline is retaken (UI-DSG-65).
+
+### UI-DSG-109 — The Designer's instructions of the web layer say that a start tag that repeats an attribute name is compared as written, and how that is cleared
+- **kind:** req
+- **depends:** UI-WEB-480, UI-DSG-67, UI-DSG-108
+
+The text the web layer gives the Designer says that the rule of UI-DSG-108 does not cover a start tag that holds one attribute name twice: it is compared as written, order included, so such a copy is converted only when its attributes stand in the order of the sample (UI-WEB-480). It tells that the Designer clears a copy left unconverted for that reason as UI-DSG-67 says, by removing the repeated attribute, or by marking the copy as an instance by hand.

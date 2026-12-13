@@ -89,10 +89,10 @@ Anywhere else the attribute is refused as `EMBED-CLOSED-SLOT` with the reason `o
 
 ### UI-WEB-430 — A `data-ds-text` entry, a `data-ds-slot` name or a `data-ds-attr` owned attribute of a nested instance inside a closed fill is a mark of X
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-336, UI-WEB-337, UI-WEB-397, UI-WEB-399, UI-WEB-437, UI-WEB-453
+- **depends:** UI-WEB-174, UI-WEB-175, UI-WEB-247, UI-WEB-251, UI-WEB-330, UI-WEB-336, UI-WEB-337, UI-WEB-397, UI-WEB-399, UI-WEB-437, UI-WEB-453, UI-WEB-472
 
 Closing a slot (UI-WEB-397) removes only the slot as a whole from the places of X. A `data-ds-text` entry, a `data-ds-slot` name or a `data-ds-attr` owned attribute written in the sample of X on a node inside the fill of a closed slot is a mark of X when the nearest `data-ds` ancestor-or-self of the node is a nested root (an instance of another element, or an unmarked copy of one) inside that fill and no fill of an open slot lies between the node and that root, as UI-WEB-330 says outside a closed fill. The nesting may be of any depth. A `data-ds-slot` name is such a mark only as UI-WEB-437 says.
-The entry syntax and the text-only rule are those of UI-WEB-174 and UI-WEB-336, a slot is that of UI-WEB-175 and an owned attribute is that of UI-WEB-247 and UI-WEB-251; it passes through here as outside every fill (UI-WEB-453), and none inside an open fill (UI-WEB-337). The marks are read in every state sample of X, and the markup of the fill around them stays X's own (UI-WEB-399).
+The entry syntax and the text-only rule are those of UI-WEB-174 and UI-WEB-336, a slot is that of UI-WEB-175 and an owned attribute is that of UI-WEB-247 and UI-WEB-251; it passes through here as outside every fill (UI-WEB-453), and inside an own fill by UI-WEB-472. The marks are read in every state sample of X, and the markup of the fill around them stays X's own (UI-WEB-399).
 
 ### UI-WEB-431 — A mark inside a closed fill is identified by its node in the fill, never by its name
 - **kind:** req
@@ -117,10 +117,10 @@ Two states whose closed fills differ by an extra nested instance, by a node or b
 
 ### UI-WEB-434 — `convert` treats the marks inside a closed fill as places of X when it compares a copy with the expansion of a state
 - **kind:** req
-- **depends:** UI-WEB-190, UI-WEB-194, UI-WEB-197, UI-WEB-418, UI-WEB-430, UI-WEB-431, UI-WEB-439, UI-WEB-443
+- **depends:** UI-WEB-190, UI-WEB-194, UI-WEB-197, UI-WEB-418, UI-WEB-430, UI-WEB-431, UI-WEB-439, UI-WEB-443, UI-WEB-471, UI-WEB-472, UI-WEB-475
 
 A difference between a copy of X and the sample of a state at a mark of UI-WEB-430 inside a closed fill is a place where the copy may differ (UI-WEB-194, UI-WEB-418), as at a mark on the own markup of X: a text, a slot content or an owned attribute value there is the copy's own, and the copy still matches. The nested copies in the closed fill are converted first (UI-WEB-197), and the records that the nested instances carry at those nodes are the records of the new instance of X, paired by node (UI-WEB-431); the records that the expansion writes there and the copy lacks are told by UI-WEB-443.
-Any other difference inside the closed fill, in a node, a tag, an attribute that no declaration owns or a text outside the marks, keeps the copy from matching as it stands (UI-WEB-194); what follows is told by UI-WEB-439. Unlike an open fill (UI-WEB-190), a closed fill is not opaque to X at these marks.
+Any other difference inside the closed fill, in a node, a tag, an attribute that no declaration owns or a text outside the marks, keeps the copy from matching as it stands (UI-WEB-194); what follows is told by UI-WEB-439. Unlike an open fill (UI-WEB-190), a closed fill is not opaque to X at these marks; an own fill that is not closed is told by UI-WEB-472 and UI-WEB-475.
 
 ### UI-WEB-435 — A closed slot inside a closed fill, written or implicit, follows the same rules, to any depth
 - **kind:** req

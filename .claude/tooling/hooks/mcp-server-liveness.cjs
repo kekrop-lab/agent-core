@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.58.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.59.0 — do not edit here; open a task in agent-core
 /*
  * mcp-server-liveness — reads a role's own MCP server liveness out of the
  * supervisor log (`tooling/mcp-gitlab/supervisor.cjs`), for

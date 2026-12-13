@@ -451,7 +451,7 @@ const wrap = (loc, items) => (loc === PAGE ? page(...items) : `<div class="scree
     check('UI-WEB-211 the first refresh changes whitespace only', (await exec(root, 'refresh')).code === 0 && read(root, PAGE) !== before && read(root, PAGE).replace(/\s+/g, '') === before.replace(/\s+/g, ''));
     eq('UI-WEB-211 and the second writes nothing', '0 ui-web-embed: OK (0 refreshed, 2 unchanged)', sum(await exec(root, 'refresh')));
     const order = project({ [PAGE]: page('<button\n    class="btn"\n    data-ds="DS-BUTTON@1"\n    title="tip"\n  >Add</button>') });
-    eq('UI-WEB-216 the order of the attributes stays significant', 1, (await conv(order)).code);
+    eq('UI-WEB-216 UI-WEB-479 the order of the attributes is no part of the comparison: the copy converts (tests/lib/ui-web-embed-convert-attr-order-cases.cjs)', 0, (await conv(order)).code);
     const gap = project({ [PAGE]: page('<button data-ds="DS-BUTTON@1" class = "btn" title="tip">Add</button>') });
     eq('UI-WEB-216 whitespace inside an attribute (around the =) stays significant', 1, (await conv(gap)).code);
   }

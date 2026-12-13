@@ -33,12 +33,24 @@
 # UI-DSG-104), is in tests/lib/ui-web-embed-optional-attr-cases.cjs.
 # The nodes a state inserts or changes compared as the expansion of an instance writes them, and the state dropped for a copy no set matches
 # (Task #1339, UI-WEB-458 to UI-WEB-463, UI-DSG-102) are in tests/lib/ui-web-embed-convert-marked-insert-cases.cjs.
+# A copy that holds the records of its expansion at its inner nodes (Task #1349, UI-WEB-459) is in tests/lib/ui-web-embed-convert-copy-records-cases.cjs.
+# The text entries and owned attributes inside an own fill of a nested instance (Task #1348, UI-WEB-471 to UI-WEB-476, UI-DSG-106) are in
+# tests/lib/ui-web-embed-convert-fill-places-cases.cjs.
 # The custom properties an instance owns in `style` (Task #1314, UI-WEB-380 to UI-WEB-388, UI-PAL-17, UI-PAL-18) are in
 # tests/lib/ui-web-embed-style-cases.cjs.
 # The root tag an instance owns (Task #1319, UI-WEB-407 to UI-WEB-418, UI-PAL-19, UI-PAL-20, UI-DSG-86 to UI-DSG-88) is in
 # tests/lib/ui-web-embed-tags-cases.cjs; the list `ownedTags` of a passport is read and judged in tests/lib/ui-entities-cases.cjs.
 # That tag at a nested root inside the fill of a closed slot (Task #1337, UI-WEB-448 to UI-WEB-452, UI-DSG-98, UI-DSG-99) is in
 # tests/lib/ui-web-embed-closed-tags-cases.cjs.
+# The node slot, `data-ds-slot` on the root of a nested instance whose element marks no slot of that name, the whole nested node being the default that an
+# instance replaces with one element of its own (Task #1353, UI-WEB-485 to UI-WEB-492, UI-DSG-110 to UI-DSG-112), is in
+# tests/lib/ui-web-embed-node-slot-cases.cjs.
+# The node slot inside an own fill of a nested instance, an instance filling it at its place, `convert` matching a copy there (Task #1354, UI-WEB-493 to
+# UI-WEB-498, UI-DSG-113, UI-DSG-114), is in tests/lib/ui-web-embed-node-slot-own-fill-cases.cjs.
+# The order of the attributes of a start tag in `convert`, a set compared and written in the order of the expansion (Task #1352, UI-WEB-479 to
+# UI-WEB-484, UI-DSG-108, UI-DSG-109), is in tests/lib/ui-web-embed-convert-attr-order-cases.cjs.
+# The states with an unusable sample named in the reason `no state matches` of `convert` (Task #1351, UI-WEB-205, UI-DSG-67) are in
+# tests/lib/ui-web-embed-convert-unusable-reason-cases.cjs.
 # An instance that names a state its element drops with `dropStates` (Task #1325, UI-WEB-441, UI-PAL-22, UI-PAL-24, UI-PAL-27) is in
 # tests/lib/ui-web-embed-drop-cases.cjs; the key is read and judged in tests/lib/ui-entities-cases.cjs.
 #
@@ -61,8 +73,12 @@ node "$SCRIPT_DIR/lib/ui-web-embed-combine-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-combine-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-marked-insert-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-copy-records-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-fill-places-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scope-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-order-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-attr-order-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-unusable-reason-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-combination-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-check-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
@@ -78,6 +94,8 @@ node "$SCRIPT_DIR/lib/ui-web-embed-closed-slot-fill-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-style-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-tags-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-own-fill-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-cost-ratio-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"
