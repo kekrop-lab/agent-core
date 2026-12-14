@@ -104,6 +104,8 @@ const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length &&
 
 // UI-WEB-397: the attribute of the sample of an outer element at the slot of a nested instance; `convert` keeps it and never writes it.
 const CLOSED = 'data-ds-closed-slot';
+// UI-WEB-537: the attribute that opens the slot of a nested instance inside a closed fill; like the closed one it is kept and never written by `convert` (UI-WEB-548).
+const OPEN = 'data-ds-open-slot';
 
 function convert(env) {
   const { dryRun, palette, files, shownBy, loadFile, setText: setTextRaw, resetSources, resolveSample, ownedOfParent, ownedOfElement, parseFile, checkInstance } = env;
@@ -165,7 +167,8 @@ function convert(env) {
         // A fill belongs to the nearest instance: below an instance the markup is its expansion again, and only a slot element of that instance opens a fill.
         // The record on an element that fills a node slot of the instance around it is no slot of that element, so its content is no fill (UI-WEB-486).
         inFill[i] = (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') && !(hasDs(els[p]) && els[p].attrs.has('data-ds-state') && (fillRecordOf(f, p) || {}).attr === 'data-ds-slot') ? 1 : 0);
-        inClosed[i] = inClosed[p] || (under[p] && els[p].attrs.has('data-ds-slot') && els[p].attrs.has(CLOSED) && instCount[f.owner[p] >= 0 ? f.owner[p] : p] >= (els[f.owner[p] >= 0 ? f.owner[p] : p].attrs.has('data-ds-state') ? 2 : 1) ? 1 : 0);
+        // UI-WEB-540: the content of a slot that `data-ds-open-slot` opens is the instance's own fill: a copy there is judged as in any open fill.
+        inClosed[i] = (inClosed[p] && !(els[p].attrs.has('data-ds-slot') && els[p].attrs.has(OPEN))) || (under[p] && els[p].attrs.has('data-ds-slot') && els[p].attrs.has(CLOSED) && instCount[f.owner[p] >= 0 ? f.owner[p] : p] >= (els[f.owner[p] >= 0 ? f.owner[p] : p].attrs.has('data-ds-state') ? 2 : 1) ? 1 : 0);
       }
       instCount[i] = (p >= 0 ? instCount[p] : 0) + (hasDs(el) && el.attrs.has('data-ds-state') ? 1 : 0);
       if (el.start < skipEnd) continue;
@@ -187,7 +190,7 @@ function convert(env) {
       depth[i] += 1;
       const rec = {
         el, id, depth: depth[i], tooDeep: depth[i] > MAX_DEPTH,
-        marksOnly: el.attrs.has('data-ds-text') || (el.attrs.has('data-ds-slot') && fillAttr !== 'data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr') || el.attrs.has(CLOSED),
+        marksOnly: el.attrs.has('data-ds-text') || (el.attrs.has('data-ds-slot') && fillAttr !== 'data-ds-slot') || el.attrs.has('data-ds-class') || el.attrs.has('data-ds-attr') || el.attrs.has(CLOSED) || el.attrs.has(OPEN),
         nodeFill,
         fillAttr,
       };
@@ -296,7 +299,7 @@ function convert(env) {
   // dropped from both tags when the copy holds it as the expansion writes it, and from the expected tag alone when the copy lacks it
   // (`missing`: the instance then takes the expected tag). A copy that holds one written otherwise keeps it, so the tags differ there. null
   // when a tag cannot be read.
-  const CLOSED_RECORDS = ['data-ds-text', 'data-ds-slot', 'data-ds-attr', CLOSED];
+  const CLOSED_RECORDS = ['data-ds-text', 'data-ds-slot', 'data-ds-attr', CLOSED, OPEN];
   function dropRecords(expected, cTag) {
     let ex;
     let cc;
@@ -396,6 +399,7 @@ function convert(env) {
     // The expansion writes the closed-slot attribute after the records it writes at the node, so where the tag of the expansion does not hold it
     // yet (the sample leaves it to the instance) it is the last attribute (UI-WEB-404, UI-WEB-481).
     if (!rank.has(CLOSED)) rank.set(CLOSED, ex.spans.length);
+    if (!rank.has(OPEN)) rank.set(OPEN, ex.spans.length);
     const places = ce.spans.map((x, i) => i).filter((i) => rank.has(ce.spans[i].name));
     const wanted = places.slice().sort((p, q) => rank.get(ce.spans[p].name) - rank.get(ce.spans[q].name));
     if (places.every((p, i) => p === wanted[i])) return false;
@@ -521,7 +525,7 @@ function convert(env) {
         // every nested place, with the names of the sample that are no place kept (UI-WEB-456); the closed-node handling below drops it from both
         // sides when the copy holds it as written, and writes it with the instance when the copy lacks it.
         const nestedHere = g.marks.nestedOwned.has(si);
-        const closedHere = spanOf(se, CLOSED) !== undefined;
+        const closedHere = spanOf(se, CLOSED) !== undefined || spanOf(se, OPEN) !== undefined;
         if (nestedHere && closedHere) {
           const listed = tokens(se.attrs.get('data-ds-attr')).filter((n) => !decl.includes(n) || carried.includes(n));
           record = listed.length > 0 ? ` data-ds-attr="${listed.join(' ')}"` : '';
@@ -533,7 +537,7 @@ function convert(env) {
         }
       }
       // `hasRecord`: the record needs no write of its own, where the closed-node handling writes the whole tag with the record.
-      if (mode === 'match' && carried.length > 0) ownedPush = { si, names: carried, hasRecord: !isRoot && g.marks.nestedOwned.has(si) && spanOf(se, CLOSED) !== undefined };
+      if (mode === 'match' && carried.length > 0) ownedPush = { si, names: carried, hasRecord: !isRoot && g.marks.nestedOwned.has(si) && (spanOf(se, CLOSED) !== undefined || spanOf(se, OPEN) !== undefined) };
     }
     if (optional !== '') {
       // After the last attribute of the start tag of the sample, so after everything the expansion writes there: the records and the owned
@@ -561,7 +565,7 @@ function convert(env) {
     // the copy, and a copy may hold them: they are compared as if the copy did not hold them. The copy's record is left out of its tag here and
     // checked against the one the expansion writes once the walk of the node knows its overrides and fills (`recordsDiffer`). A node of
     // a closed slot and a passed-through node have their own rules for the records (UI-WEB-442, UI-WEB-443, UI-WEB-331).
-    if (real && !isRoot && !inert && !g.marks.through.has(si) && spanOf(se, CLOSED) === undefined && closedMark(g, si) === undefined) {
+    if (real && !isRoot && !inert && !g.marks.through.has(si) && spanOf(se, CLOSED) === undefined && spanOf(se, OPEN) === undefined && closedMark(g, si) === undefined) {
       for (const name of ['data-ds-text', 'data-ds-slot', 'data-ds-attr']) {
         const held = spanOf(ce, name);
         if (held === undefined || spanOf(se, name) === undefined) continue;
@@ -579,7 +583,7 @@ function convert(env) {
     // instance gets the tag the expansion writes.
     let cmpExpected = expected;
     let cmpTag = cTag;
-    if (mode !== 'strict' && !isRoot && (spanOf(se, CLOSED) !== undefined || (real && closedMark(g, si) !== undefined))) {
+    if (mode !== 'strict' && !isRoot && (spanOf(se, CLOSED) !== undefined || spanOf(se, OPEN) !== undefined || (real && closedMark(g, si) !== undefined))) {
       const dropped = dropRecords(expected, cTag);
       if (dropped !== null) {
         cmpExpected = dropped.expected;

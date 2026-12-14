@@ -156,10 +156,10 @@ The text the web layer gives the Designer tells that `refresh` writes the closed
 
 ### UI-DSG-93 — The Designer's instructions of the web layer say how the states and `convert` treat the marks inside a closed fill
 - **kind:** req
-- **depends:** UI-WEB-433, UI-WEB-434, UI-WEB-437, UI-WEB-439, UI-DSG-81, UI-DSG-85, UI-DSG-91
+- **depends:** UI-WEB-433, UI-WEB-434, UI-WEB-437, UI-WEB-439, UI-DSG-81, UI-DSG-85, UI-DSG-91, UI-DSG-131
 
 The text the web layer gives the Designer tells that two states whose closed fills differ by an extra nested instance, a node or a text outside the marks are distinct, and that two states that differ only by the text, slot content or owned attribute value at a mark inside the fill are `EMBED-STATE-INDISTINCT`, cleared as UI-DSG-81 says by a change at a place no instance owns (UI-WEB-433, UI-DSG-85).
-It says that inside a closed fill a slot of a nested instance is a mark of the element only when its content is text only, with no child element; otherwise it is closed implicitly, its content is the element's own markup and the marks inside it pass through (UI-WEB-437).
+The slot rule inside a closed fill is told by UI-DSG-131.
 It says that `convert` treats those marks as places of the element; any other difference inside a closed fill leaves the copy unmatched as it stands, and an inferred slot mark at the root of the element then converts it, `CONVERT-UNMATCHED` only where none can be inferred (UI-WEB-434, UI-WEB-439).
 ### UI-DSG-106 — The Designer's instructions of the web layer say that a text entry or an owned attribute inside an own fill of a nested instance is a mark of the element
 - **kind:** req

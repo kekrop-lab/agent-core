@@ -461,6 +461,9 @@ function showsChanges(baseSrc, stateSrc, copy) {
 const MARK_ATTRS = new Set(['data-ds-attr', 'data-ds-text', 'data-ds-slot']);
 // UI-WEB-426: the attribute of the sample of an outer element at the slot of a nested instance; it is no mark and no override clears it.
 const CLOSED_ATTR = 'data-ds-closed-slot';
+// UI-WEB-546, UI-WEB-547: the attribute of the sample that opens the slot of a nested instance inside a closed fill; it composes and conflicts as the closed one.
+const OPEN_ATTR = 'data-ds-open-slot';
+const SLOT_ATTRS = new Set([CLOSED_ATTR, OPEN_ATTR]);
 
 // The marks of the composed result as {path -> {texts: entries, slot: name | null, owned: declared names | null}}: those of the base
 // sample, then each chosen change (`chosen`: [{path, name, ch}]) of a mark attribute applied (UI-WEB-223, UI-WEB-260).
@@ -672,13 +675,13 @@ function compose(baseSrc, named, overrides) {
     if (!attrsFinal.has(path)) attrsFinal.set(path, new Map());
     attrsFinal.get(path).set(name, chosen.ch);
   }
-  // UI-WEB-426, UI-WEB-428: `data-ds-closed-slot` composes as any attribute (the groups above judge two states that write it differently), and a state
-  // that adds it to a slot element or removes it conflicts with any other named state that changes anything inside that element: a
+  // UI-WEB-426, UI-WEB-428, UI-WEB-546, UI-WEB-547: `data-ds-closed-slot` and `data-ds-open-slot` compose as any attribute (the groups above judge two states that
+  // write it differently), and a state that adds it to a slot element or removes it conflicts with any other named state that changes anything inside that element: a
   // combination never closes or reopens a slot while another of its states changes what the slot holds. No override or fill clears it, since an
   // instance cannot fill a closed slot (UI-WEB-429).
   for (const group of attrG.values()) {
     const { path, name } = group[0];
-    if (name !== CLOSED_ATTR) continue;
+    if (!SLOT_ATTRS.has(name)) continue;
     const within = (p) => p.startsWith(`${path}.`);
     for (const g of group) {
       if (g.ch.kind === 'set') continue;

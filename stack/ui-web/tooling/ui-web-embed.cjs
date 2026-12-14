@@ -37,6 +37,11 @@
 //     by their node in the fill and never by their name: `refresh` puts an instance's values back at them, paired by node, and a value that
 //     pairs with no node falls back to the sample's default (UI-WEB-430 to UI-WEB-436). A value that is not the slot name of its node, or the
 //     attribute outside such a place, is `EMBED-CLOSED-SLOT <file>:<line> <name> <reason>`; no command writes the attribute (UI-WEB-397 to UI-WEB-404);
+//   - `data-ds-open-slot="<name>"` on the slot element of a nested instance inside a closed fill of X opens that slot: it is a mark of X though its content
+//     holds elements (UI-WEB-437 would close it implicitly); an instance fills it with any content, `refresh` keeps it, `convert` lets a copy hold any content
+//     there, the neutral form empties it, and the marks inside the content are the instance's own. A value that is not the slot name of its node, an element
+//     that also carries `data-ds-closed-slot`, or the attribute outside such a place, is `EMBED-OPEN-SLOT <file>:<line> <name> <reason>`; no command writes
+//     the attribute (UI-WEB-537 to UI-WEB-548);
 //   - `data-ds-slot="<name>"` on the root of an instance nested at the top of the sample of X, where the nested element marks no slot of that name, is a
 //     node slot: the whole nested node is the default content of the slot, and an instance of X fills it with one element of its own that carries the
 //     name at the place of the nested node (an instance, a copy or plain markup, opaque to X as any fill). The expansion writes the fill in place of the
@@ -75,11 +80,20 @@ const ATTRS = new Set(['value', 'placeholder', 'aria-label', 'title', 'alt']);
 const OWN_MARKS = ['data-ds-state', 'data-ds-class', 'data-ds-text', 'data-ds-slot', 'data-ds-attr'];
 // UI-WEB-397: the attribute that names a slot of a nested instance that the sample of X fills itself.
 const CLOSED = 'data-ds-closed-slot';
+// UI-WEB-537: the attribute that opens the slot of a nested instance inside a closed fill, so that its content (elements included) is the instance's own.
+const OPEN = 'data-ds-open-slot';
 // The name that `e` lists as closed (UI-WEB-397): the value, when it equals the `data-ds-slot` name of the same element, else null. A value
 // that is not that name is refused where the samples are judged (UI-WEB-401), so no mark ever reads it as a closed slot.
 const closedName = (e) => {
   if (!e.attrs.has(CLOSED) || !e.attrs.has('data-ds-slot')) return null;
   const v = markup.htmlTrim(e.attrs.get(CLOSED));
+  return v !== '' && v === markup.htmlTrim(e.attrs.get('data-ds-slot')) ? v : null;
+};
+// UI-WEB-537: the name that `e` opens, the value when it equals the `data-ds-slot` name of the same element, else null (a value that is not that name is
+// refused where the samples are judged, UI-WEB-543, so no mark ever reads it as an opened slot).
+const openName = (e) => {
+  if (!e.attrs.has(OPEN) || !e.attrs.has('data-ds-slot')) return null;
+  const v = markup.htmlTrim(e.attrs.get(OPEN));
   return v !== '' && v === markup.htmlTrim(e.attrs.get('data-ds-slot')) ? v : null;
 };
 // UI-WEB-401: why the attribute on `e` is refused, or null. `passed` tells whether the element stands at a place that UI-WEB-330 lets a mark
@@ -94,7 +108,7 @@ const closedReason = (e, passed) => {
 // the own element of the sample, the author of that sample states it (UI-WEB-397) and the place is passed through. Where it stops at an
 // instance that stands in a fill, or at a file with no own element, the attribute is valid only at the node where that instance's own sample
 // writes it (`judge(r, i)`: the expansion of the instance at `r` writes it at the node `i`); without `judge` such a place is not judged.
-function passedPlace(els, owner, i, top, judge) {
+function passedPlace(els, owner, i, top, judge, needClosed = false) {
   const o = owner[i];
   if (o < 0 || o === top) return false;
   const isInstance = (x) => tokens(els[x].attrs.get('data-ds-state') || '').length > 0;
@@ -113,7 +127,8 @@ function passedPlace(els, owner, i, top, judge) {
     for (let a = els[x].parent; a >= 0; a = els[a].parent) if (els[a].attrs.has('data-ds-slot')) chain.push(a);
     let closed = false;
     for (let k = chain.length - 1; k >= 0; k--) {
-      closed = closed || closedName(els[chain[k]]) !== null;
+      // UI-WEB-538: a slot that opens (`data-ds-open-slot`) inside a closed fill holds a fill that is open again, the instance's own.
+      closed = closedName(els[chain[k]]) !== null || (closed && openName(els[chain[k]]) === null);
       if (chain[k] >= p && !closed) return true;
     }
     return false;
@@ -126,9 +141,12 @@ function passedPlace(els, owner, i, top, judge) {
   let viaSlot = false;
   let inFill = false;
   for (;;) {
+    // An instance that fills a node slot or a template slot of an instance around it (UI-WEB-525) is where the climb stops: what stands in the fill belongs to the
+    // filling instance and not to the instance whose expansion holds the place, so the filling instance is the one that writes the attribute.
+    if (judge !== undefined && judge.isFill !== undefined && isInstance(r) && judge.isFill(r)) { inFill = true; inst = r; break; }
     const p = els[r].parent >= 0 ? owner[els[r].parent] : -1;
     if (p < 0 || p === top) {
-      if (top >= 0) return true;
+      if (top >= 0) return needClosed ? inClosedFill(els, i, top) : true;
       break;
     }
     if (isInstance(p)) {
@@ -141,6 +159,52 @@ function passedPlace(els, owner, i, top, judge) {
   }
   if (judge === undefined) return true;
   return inFill ? inst >= 0 && judge(inst, i) : isInstance(r) && judge(r, i);
+}
+// UI-WEB-542: whether the element `i` lies inside the fill of a closed slot of the sample whose own element is `top`, written or implicit (UI-WEB-435), with
+// no fill of an opened slot between it and `top`. The slots that hold `i` are read from the outermost down: a slot with `data-ds-closed-slot` starts a
+// closed fill, a slot inside a closed fill stays closed (it holds an element, so it is closed implicitly, UI-WEB-437) unless it carries
+// `data-ds-open-slot`, and any other slot is an open fill, whose content is the instance's own and stays open down to `i`.
+function inClosedFill(els, i, top) {
+  const chain = [];
+  for (let a = els[i].parent; a > top; a = els[a].parent) if (els[a].attrs.has('data-ds-slot')) chain.push(a);
+  let state = 'none';
+  for (let k = chain.length - 1; k >= 0; k--) {
+    const e = els[chain[k]];
+    if (state === 'open') break;
+    if (state === 'none') state = closedName(e) !== null ? 'closed' : 'open';
+    else if (closedName(e) === null && openName(e) !== null) state = 'open';
+  }
+  return state === 'closed';
+}
+// UI-WEB-543: why the attribute `data-ds-open-slot` on `e` is refused, or null: the first of three reasons that holds. `passed` tells whether the element stands
+// at a place of UI-WEB-542 and UI-WEB-544.
+const openReason = (e, passed) => {
+  if (!passed) return 'outside a closed fill';
+  if (e.attrs.has(CLOSED)) return 'closed and opened on one node';
+  return openName(e) === null ? 'no slot record of that name on the node' : null;
+};
+// The elements of `els` (one parsed file, `owner` the nearest `data-ds` of each) that carry a refused `data-ds-open-slot`, in document order: [{e, why}].
+// `roots`, `scope` and `judge` are those of closedRefusals; `judge` here asks whether the expansion of an instance writes the open attribute at the node.
+function openRefusals(els, owner, roots, scope = null, judge = undefined) {
+  const out = [];
+  for (const e of els) {
+    if (!e.attrs.has(OPEN)) continue;
+    if (scope !== null && (e.start < scope.start || e.start >= (scope.end === null ? Infinity : scope.end))) continue;
+    const R = roots.find((r) => e.start >= r.start && e.start < (r.end === null ? Infinity : r.end));
+    const passed = passedPlace(els, owner, e.index, R === undefined ? -1 : R.index, judge, true);
+    const why = openReason(e, passed);
+    if (why !== null) out.push({ e, why });
+  }
+  return out;
+}
+// UI-WEB-403, UI-WEB-545: the first refusal of either attribute in document order, a refused closed slot before a refused open slot on one element: {kind, why}
+// or null. `kind` is the text that names the attribute in the reason of a sample that is no source.
+function firstSlotRefusal(els, owner, roots, scope = null, closedJudgeFn = undefined, openJudgeFn = undefined) {
+  const list = [];
+  for (const r of closedRefusals(els, owner, roots, scope, closedJudgeFn)) list.push({ at: r.e.start, rank: 0, kind: 'closed', why: r.why });
+  for (const r of openRefusals(els, owner, roots, scope, openJudgeFn)) list.push({ at: r.e.start, rank: 1, kind: 'open', why: r.why });
+  list.sort((a, b) => a.at - b.at || a.rank - b.rank);
+  return list.length === 0 ? null : list[0];
 }
 // The elements of `els` (one parsed file, `owner` the nearest `data-ds` of each) that carry a refused `data-ds-closed-slot`, in document order:
 // [{e, why}]. `roots` are the own elements of the sample the file holds (none in a screen or a layout, where the instances written in it are
@@ -200,6 +264,8 @@ function closedNodes(els, owner, root, isInst, paths, lenient = false, segOf = (
     if (dead.has(p)) { dead.add(i); continue; }
     let base = null;
     if (isFillEl(p)) {
+      // UI-WEB-538: the content of a slot that `data-ds-open-slot` opens is the instance's own and opaque to X, as the content of an open fill.
+      if (!lenient && openName(els[p]) !== null && closedName(els[p]) === null) { dead.add(i); continue; }
       if (!lenient && closedName(els[p]) === null && !ownSlot(p)) {
         // A child element below a slot inside a closed fill: the slot holds an element, so it is closed implicitly (UI-WEB-437); a slot of text
         // only has no child element, so this line is never reached for it and it stays a mark.
@@ -632,11 +698,11 @@ function readInstance(file, el, tagsOf = null) {
     const fillHere = i !== el.index && e.attrs.has(FILL) && e.parent >= 0 && owner[e.parent] === el.index;
     if (e.attrs.has('data-ds-slot')) {
       // `idx`, `es` and `ee`: the element itself, which is the fill of a node slot of the sample (UI-WEB-486); An element with no end tag never gets here: it refuses the file (nothing is cut on a guess).
-      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: closedName(e) !== null, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'slot', alsoFill: fillHere });
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get('data-ds-slot')), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: closedName(e) !== null, open: openName(e) !== null, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'slot', alsoFill: fillHere });
       skipUntil = e.closed ? e.end : Infinity;
     }
     if (fillHere) {
-      inst.fills.push({ name: markup.htmlTrim(e.attrs.get(FILL)), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: false, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'fill', alsoFill: false });
+      inst.fills.push({ name: markup.htmlTrim(e.attrs.get(FILL)), lo: e.tagEnd, hi: e.closeStart, ok: e.closed && !e.void, at: own ? null : i, closed: false, open: false, idx: i, es: e.start, ee: e.end, tag: e.name, rec: 'fill', alsoFill: false });
       skipUntil = e.closed ? e.end : Infinity;
     }
   }
@@ -830,8 +896,9 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
   // UI-WEB-401: an attribute `data-ds-closed-slot` stands on a passed-through node (outside every fill, on a node whose nearest `data-ds`
   // ancestor-or-self is a nested root) and names the `data-ds-slot` of that node. The first refusal in document order breaks the sample
   // (UI-WEB-403).
-  const refused = closedRefusals(els, owner, [els[0]]);
-  if (refused.length > 0) return { error: `closed slot refused: ${refused[0].why}` };
+  // UI-WEB-543, UI-WEB-545: the same for `data-ds-open-slot`; the first refusal in document order breaks the sample, a closed one before an open one on a node.
+  const refused = firstSlotRefusal(els, owner, [els[0]]);
+  if (refused !== null) return { error: `${refused.kind} slot refused: ${refused.why}` };
   // UI-WEB-485: the node slots are the roots of the instances nested at the top of the sample (the nearest `data-ds` ancestor of the parent is the
   // root) that carry a `data-ds-slot` which the nested element does not mark. Their nodes are default content: nothing in them is a mark of X.
   const nodeEls = new Map();
@@ -1206,16 +1273,16 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     const kind = passedKind(f, idx);
     if (kind === 'skip') {
       if (f.at !== null && f.path !== undefined && inNode(f.path) && !heldBySample(f.path, 'data-ds-slot', f.name)) add('EMBED-NO-SLOT', f.name);
-      if (f.closed && f.at !== null && (marks.recordPaths.has(f.path) || marks.fillPaths.includes(f.path))) {
+      if ((f.closed || f.open) && f.at !== null && (marks.recordPaths.has(f.path) || marks.fillPaths.includes(f.path))) {
         const at = elementAt(f.path);
-        if (at !== undefined) closedCarry.push({ name: f.name, idx: at });
+        if (at !== undefined) closedCarry.push({ name: f.name, idx: at, attr: f.open ? OPEN : CLOSED });
       }
       continue;
     }
     if (kind === 'none') { add('EMBED-NO-SLOT', f.name); continue; }
     if (idx === undefined || !f.ok || filled.has(f.name)) { add('EMBED-NO-SLOT', f.name); continue; }
     filled.set(f.name, { fill: f, idx });
-    if (f.closed) closedCarry.push({ name: f.name, idx });
+    if (f.closed || f.open) closedCarry.push({ name: f.name, idx, attr: f.open ? OPEN : CLOSED });
   }
   // UI-WEB-528: but a slot recorded twice, a stray record beside the fill or a second stray one, is refused.
   for (const [i, name] of stray.entries()) if (nodeFilled.has(name) || stray.indexOf(name) !== i) add('EMBED-NO-SLOT', name);
@@ -1416,7 +1483,7 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
     const e = els[c.idx];
     const ss = spanOf(e, 'data-ds-slot');
     // The record is kept in place wherever the instance fills the slot, and the attribute follows it; a sample that holds it already needs no second one.
-    if (ss !== undefined && spanOf(e, CLOSED) === undefined) edits.push({ start: ss.end, end: ss.end, insert: ` ${CLOSED}="${c.name}"` });
+    if (ss !== undefined && spanOf(e, c.attr) === undefined) edits.push({ start: ss.end, end: ss.end, insert: ` ${c.attr}="${c.name}"` });
   }
 
   // UI-WEB-432, UI-WEB-436: the marks inside a closed fill. The fill is written as the sample holds it (the default of every mark), and the value
@@ -1489,7 +1556,7 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
   // UI-WEB-529, UI-WEB-178: the fill record of the instance that stands at the place of a node slot or a template slot, after `data-ds-slot` and before
   // `data-ds-closed-slot`.
   if (inst.fillRecord !== undefined) tail += ` ${FILL}="${inst.fillRecord}"`;
-  if (rootSlot !== undefined && filled.has(rootSlot) && closedCarry.some((c) => c.idx === 0)) tail += ` ${CLOSED}="${rootSlot}"`;
+  if (rootSlot !== undefined && filled.has(rootSlot)) for (const c of closedCarry) if (c.idx === 0) tail += ` ${c.attr}="${rootSlot}"`;
   // UI-WEB-486: the root of an instance that stands in the place of a node slot, or is the nested node of one, keeps the record of the slot there.
   if (inst.nodeRecord !== undefined) tail += ` data-ds-slot="${inst.nodeRecord}"`;
   tail += rootOwned;
@@ -1961,7 +2028,8 @@ async function run(o) {
   // one of the states it names (the base state too for a combination), holds the attribute at the element of the same path. A sample that is
   // no source, or one being judged already (a cycle of samples), gives the instance its own finding and is not judged again here.
   const judging = new Set();
-  const closedJudge = (f) => (r, i) => {
+  // UI-WEB-544: the same judgement for `data-ds-open-slot` (`attr`): the sample of the element holds it at the node that the expansion writes.
+  const closedJudgeOf = (f, attr = CLOSED) => (r, i) => {
     const rEl = f.els[r];
     const id = tagIdOf(rEl.attrs.get('data-ds'));
     const element = palette.get(id);
@@ -1979,9 +2047,15 @@ async function run(o) {
       if (src.fail !== undefined) return true;
       // UI-WEB-519: a template slot takes no position on either side, so the element after it is at one path whether the point is filled or not.
       const path = elementPaths(f.els, r, instSkip(f.els, f.owner, r, src.marks.tplTop, src.marks.tplNames)).get(i);
-      for (const [idx, p] of elementPaths(src.els, 0, sampleSkip(src.els, src.marks.tplTopIdx))) if (p === path && src.els[idx].attrs.has(CLOSED)) return true;
+      for (const [idx, p] of elementPaths(src.els, 0, sampleSkip(src.els, src.marks.tplTopIdx))) if (p === path && src.els[idx].attrs.has(attr)) return true;
     }
     return false;
+  };
+  // UI-WEB-427: the judge also tells `passedPlace` which instance stands as the fill of a node slot or a template slot (UI-WEB-525), where its climb ends.
+  const closedJudge = (f, attr = CLOSED) => {
+    const judge = closedJudgeOf(f, attr);
+    judge.isFill = (x) => fillRecordOf(f, x) !== null;
+    return judge;
   };
   const resolveSample = (id, state, stack) => {
     const at = stack.indexOf(id);
@@ -2079,9 +2153,10 @@ async function run(o) {
     if (!R.closed) return bad(`sample unparsable: the root element of ${id} has no end tag`);
     // UI-WEB-403: an attribute that UI-WEB-401 refuses breaks the rules of the marks. It is judged on the file as written, since the expansion
     // of a nested instance writes back only the attributes it keeps (UI-WEB-399).
-    if (f.text.includes(CLOSED)) {
-      const refused = closedRefusals(f.els, f.owner, [R], R, closedJudge(f));
-      if (refused.length > 0) return bad(`closed slot refused: ${refused[0].why}`);
+    // UI-WEB-545: and the attribute `data-ds-open-slot` on the same terms, the first refusal in document order.
+    if (f.text.includes(CLOSED) || f.text.includes(OPEN)) {
+      const refused = firstSlotRefusal(f.els, f.owner, [R], R, closedJudge(f), closedJudge(f, OPEN));
+      if (refused !== null) return bad(`${refused.kind} slot refused: ${refused.why}`);
     }
     // UI-WEB-490, UI-WEB-491: a node slot that breaks the rules of the marks makes the sample no source, judged on the file as written.
     if (f.text.includes('data-ds-slot')) {
@@ -2190,13 +2265,16 @@ async function run(o) {
     // The outermost fill that holds the copy decides: a slot inside a closed fill holds the copy, so it is closed implicitly (UI-WEB-437).
     let inClosed = false;
     let outerFill = -1;
+    // UI-WEB-538: a fill of an opened slot inside the closed fill holds the instance's own content, so a mark below it is no mark of X.
+    let inOpened = false;
     for (let a = el.parent; a >= 0; a = els[a].parent) {
-      if (isFill(a)) outerFill = a;
+      if (isFill(a)) { outerFill = a; if (openName(els[a]) !== null) inOpened = true; }
       if (ctx.roots.has(a)) { root = a; break; }
     }
     if (root < 0) return false;
     if (outerFill >= 0) {
       if (closedName(els[outerFill]) === null) return false;
+      if (inOpened) return false;
       inClosed = true;
     }
     if (inClosed) {
@@ -2339,7 +2417,7 @@ async function run(o) {
         // (UI-WEB-432), the instance that owns the slot being judged below the closed fill.
         ctx.regions.set(f.lo, edits);
         // A closed slot may repeat a name (UI-WEB-398), so it is kept apart from the fills that the instance names.
-        const key = f.closed && f.at !== null ? `closed@${f.lo}` : f.name;
+        const key = (f.closed || f.open) && f.at !== null ? `closed@${f.lo}` : f.name;
         if (!per.has(key)) per.set(key, { f, edits });
       }
       return { per, failed, all: [...per.values()].flatMap((x) => x.edits) };
@@ -2576,6 +2654,7 @@ async function run(o) {
   // of the element it expands (UI-WEB-399) and is judged as part of the instance, while the markup of the screen itself is no place.
   function closedSlotFindings() {
     const out = [];
+    // UI-WEB-545: `EMBED-OPEN-SLOT` lines for `data-ds-open-slot`, on the same terms as the closed slots; a file that holds either is parsed once.
     // The files that hold a refused attribute: `refresh` writes none of them (UI-WEB-402).
     const refused = new Set();
     const rels = new Set(shownBy.keys());
@@ -2588,7 +2667,7 @@ async function run(o) {
         if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
       }
       // A file whose bytes lack the name holds no such attribute and is not parsed (as UI-WEB-374 does for `data-ds-attr`).
-      if (bytes === null || !bytes.toString('latin1').includes(CLOSED)) continue;
+      if (bytes === null || !(bytes.toString('latin1').includes(CLOSED) || bytes.toString('latin1').includes(OPEN))) continue;
       const f = loadFile(rel);
       if (f.error) continue;
       const ids = new Set((shownBy.get(rel) || []).map((e) => e.id));
@@ -2602,6 +2681,11 @@ async function run(o) {
         const written = markup.htmlTrim(e.attrs.get(CLOSED));
         refused.add(rel);
         out.push(`EMBED-CLOSED-SLOT ${rel}:${markup.lineOf(f.text, e.start)} ${written === '' ? '-' : oneLine(written)} ${why}`);
+      }
+      for (const { e, why } of openRefusals(f.els, f.owner, roots, null, closedJudge(f, OPEN))) {
+        const written = markup.htmlTrim(e.attrs.get(OPEN));
+        refused.add(rel);
+        out.push(`EMBED-OPEN-SLOT ${rel}:${markup.lineOf(f.text, e.start)} ${written === '' ? '-' : oneLine(written)} ${why}`);
       }
     }
     return { lines: out, refused };
@@ -2799,7 +2883,7 @@ async function run(o) {
   for (const line of stateIndistinctFindings()) { failing = true; lines.push(line); }
 
   // Nothing is written before every instance is judged.
-  // A sample that holds a refused `data-ds-closed-slot` is left byte for byte as it is, its instances included (UI-WEB-402).
+  // A sample that holds a refused `data-ds-closed-slot` or `data-ds-open-slot` is left byte for byte as it is, its instances included (UI-WEB-402, UI-WEB-545).
   for (const r of results) if (!closed.refused.has(r.rel) && !nodes.refused.has(r.rel)) writeWhole(r.abs, r.text);
 
   const out = [...lines].sort(cmp);

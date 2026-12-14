@@ -149,10 +149,12 @@ bash tests/ui-angular-layer.test.sh
 bash tests/ui-angular-structure.test.sh
 sh tests/ui-web-shot.test.sh
 sh tests/ui-web-embed.test.sh
+sh tests/ui-web-embed-closed-slot-node-fill.test.sh
 sh tests/ui-web-combination.test.sh
 sh tests/ui-web-shot-outset.test.sh
 sh tests/ui-web-geometry.test.sh
 sh tests/ui-web-screen-baselines.test.sh
+sh tests/ui-web-embed-open-slot.test.sh
 sh tests/ui-web-embed-slow-host.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh
