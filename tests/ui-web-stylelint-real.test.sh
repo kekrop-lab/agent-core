@@ -10,7 +10,7 @@
 # image is built, never by the job), and it FAILS, never skips, when
 #   1. the stylelint package cannot be loaded (a missing install turns green into red instead of a SKIP line),
 #   2. the version it loads is not the one the README table pins for consumers, or
-#   3. one of the two case files fails or does not report that it ran through the real stylelint.
+#   3. one of the case files (the main one, the extends one, the spacing-token one) fails or does not report that it ran through the real stylelint.
 # The case files hold the plain and escaped fixtures of the layer: whatever a Task adds to them is judged by the real
 # package from then on, with no change here.
 #
@@ -46,7 +46,7 @@ if [ "$LOADED" != "$PINNED" ]; then
   exit 1
 fi
 
-for cases in ui-web-stylelint-cases.cjs ui-web-stylelint-extends-cases.cjs; do
+for cases in ui-web-stylelint-cases.cjs ui-web-stylelint-extends-cases.cjs ui-web-stylelint-spacing-cases.cjs; do
   if ! OUT="$(node "$SCRIPT_DIR/lib/$cases" 2>&1)"; then
     echo "FAIL: $cases failed under the real stylelint $LOADED:" >&2
     echo "$OUT" >&2
@@ -58,4 +58,4 @@ for cases in ui-web-stylelint-cases.cjs ui-web-stylelint-extends-cases.cjs; do
   esac
 done
 
-echo "OK: the shipped stylelint config of stack/ui-web passes the plain and escaped fixtures of both case files under the real stylelint $LOADED (the version the layer pins)"
+echo "OK: the shipped stylelint config of stack/ui-web passes the plain and escaped fixtures of the case files under the real stylelint $LOADED (the version the layer pins)"

@@ -13,9 +13,9 @@ At-rules and values are stated in UI-WEB-108.
 
 ### UI-WEB-108 — In a layout-only stylesheet the at-rules `@media`, `@container` and `@supports` are allowed and the values stay token-only
 - **kind:** req
-- **depends:** UI-WEB-8, UI-WEB-13, UI-WEB-106
+- **depends:** UI-WEB-8, UI-WEB-13, UI-WEB-106, UI-WEB-549
 
-The at-rules `@media`, `@container` and `@supports` are allowed. The values stay token-only by the rules of UI-WEB-8 to UI-WEB-13, so `gap: var(--space-2)` is clean and `gap: 8px` is the raw-value finding of those rules.
+The at-rules `@media`, `@container` and `@supports` are allowed. The values stay token-only by the rules of UI-WEB-8 to UI-WEB-13 and UI-WEB-549, so `gap: var(--space-2)` is clean and `gap: 8px` is the raw-value finding of those rules.
 
 ### UI-WEB-109 — In a layout-only stylesheet an at-rule outside the allowed three, a custom property and a `position` value other than `sticky` or `static` are findings
 - **kind:** req
@@ -38,7 +38,7 @@ A block stylesheet keeps its required top-level `@scope` block (UI-WEB-83) and i
 
 ### UI-WEB-107 — The job `ui-web-stylelint` lists the style, component and entity paths and the config files as its inputs on a merge request pipeline
 - **kind:** req
-- **depends:** UI-WEB-67, UI-WEB-79, UI-WEB-117, UI-WEB-118
+- **depends:** UI-WEB-67, UI-WEB-79, UI-WEB-117, UI-WEB-118, UI-WEB-553
 
 The input list of the fragment `.claude/stack/ui-web/ci/ui-web-stylelint.yml` (UI-WEB-67) holds the machinery that decides the verdict (the fragment, the layer under `.claude/stack/ui-web/` and `.claude/stack/ui/`, `.gitlab-ci.yml`, `.claude/ui-web.json`, `.claude/ui-affected.json`, `.claude/ui-linkage.json`, the stylelint config files of the project, `.stylelintignore`, `.npmrc` and `package.json`) and the three path inputs `UI_WEB_STYLE_INPUT`, `UI_WEB_COMPONENTS_INPUT` and `UI_WEB_ENTITIES_INPUT` (UI-WEB-118).
-A merge request that changes only the `design/` subfolder of one entity, a passport, a sample or a stylesheet, therefore starts the job: the class-ownership check reads the passports, the samples and the stylesheets (UI-WEB-79), and the layout-only rule reads the stylesheets of blocks, screens and layouts (UI-WEB-117).
+A merge request that changes only the `design/` subfolder of one entity, a passport, a sample or a stylesheet, therefore starts the job: the class-ownership check reads the passports, the samples and the stylesheets (UI-WEB-79), the tag rule of that check reads the stylesheets of screens and layouts (UI-WEB-553), and the layout-only rule reads the stylesheets of blocks, screens and layouts (UI-WEB-117).

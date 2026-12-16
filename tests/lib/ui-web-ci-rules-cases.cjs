@@ -171,6 +171,13 @@ for (const f of [`${ENTITY}/samples/default.html`, `${ENTITY}/btn.json`, 'design
 for (const f of [`${ENTITY}/btn.css`, `${ENTITY}/btn.json`, `${ENTITY}/samples/hover.html`, `${ENTITY}/baselines/default.png`, 'src/features/home/screens/main/design/main.css', 'src/ui/blocks/forms/field/design/field.json', 'src/app/layouts/shell/design/shell.css']) {
   eq(`UI-WEB-107 UI-WEB-120 a merge request that changes ${f} is in the icons, stylelint, screenshot and accessibility jobs`, ENTITY_JOBS, setOf(mr([f])));
 }
+// UI-WEB-107, UI-WEB-553: the tag rule of the class-ownership check reads the stylesheets of screens and layouts, also in a subfolder of their design/ folder, so a
+// merge request that changes only one of them starts the job through the entities input alone (the style layer and the components input do not match these paths).
+for (const f of ['src/features/home/screens/main/design/main.css', 'src/features/home/screens/main/design/parts/extra.css', 'src/app/layouts/shell/design/shell.css', 'src/app/layouts/shell/design/parts/extra.css']) {
+  eq(`UI-WEB-107 UI-WEB-553 a merge request that changes ${f} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([f])));
+  eq(`UI-WEB-107 UI-WEB-553 the entities input starts the job for ${f} whatever the style layer and the components input are`, true,
+    included('ui-web-stylelint', mr([f]), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*', UI_WEB_COMPONENTS_INPUT: 'web/**/*.scss' } }));
+}
 eq('UI-WEB-107 the entities of the default input still start the job once the hook moves the style layer', true, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } }));
 eq('UI-WEB-118 the entities input of the hook starts the job for a project whose source folder is not src', true, included('ui-web-stylelint', mr(['web/ui/base/controls/btn/design/btn.json']), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
 eq('UI-WEB-118 the default entities input no longer starts the job once the hook moves it away', false, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));

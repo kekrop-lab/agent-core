@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ui-web-class-ownership.cjs — an element stylesheet never targets a class owned by another element
-// (facts UI-WEB-74..88; the static enforcement of UI-WEB-70).
+// (facts UI-WEB-74..88 and UI-WEB-552..557; the static enforcement of UI-WEB-70).
 //
 //   node ui-web-class-ownership.cjs [--root <dir>]
 //
@@ -13,8 +13,19 @@
 // no element are not findings (UI-WEB-76). Not checked (UI-WEB-78): the generated `*.inline.css` copies, the
 // stylesheets of the `tokens` and `globalBase` lists of `.claude/ui-affected.json`, the `tokens.css` of the
 // style directory, and a `styles` pointer that is not a `.css` file (the platform's business, UI-PAL-9).
-// Not caught (UI-WEB-81): a selector by tag name or attribute, a class that appears in no sample, the names
-// that stay global by nature (@keyframes, @font-face).
+// Not caught (UI-WEB-81): a selector by attribute, a class that appears in no sample, the names that stay global by nature (@keyframes,
+// @font-face), and a reach into a palette element by a class from a screen or a layout stylesheet (UI-WEB-557: a screen defines generic class
+// names of its own, so the class rule is not applied to it).
+//
+// Tag selectors (UI-WEB-552..556), by the same scanner and the same helpers as the classes: in an element stylesheet a type selector that names a
+// custom element (the name contains a `-`) is a finding wherever it stands, inside :is() :where() :not() :has(), the selector after `of` in
+// :nth-child(), a nested rule and an at-rule included, the host tag of the element itself too (it addresses its root by :scope); a native tag never
+// is. The check also reads the `.css` files below the `design/` folder of every screen and layout (found by the entity discovery), but the
+// `*.inline.css` copies and the global stylesheets: there a finding is a palette tag in a compound that a descendant or a child combinator follows
+// (`app-x-tab > div`; a tag anywhere inside an argument of :has() or :not() is none, :is() :where() and `of` count as the compound that holds them), so a screen may place an element (`app-x-page > app-sheet-frame`). A palette tag is a custom-element name that stands, in a
+// state sample of a base element or a block (the samples read for the classes, once), on a node that carries `data-ds` or on a host that wraps
+// one; its owner is the ID in that `data-ds`. A rule nested in a rule is judged as the selector it makes with its parent. Names are compared
+// ASCII case-insensitive with the escapes decoded and the namespace prefix dropped; the cost is linear in the text read.
 //
 // Scope rule (UI-WEB-83..86): every element stylesheet holds all its style rules inside exactly one top-level
 // `@scope ([data-ds="<ID>"], [data-ds^="<ID>@"]) to ([data-ds]) { ... }` block: the root is exactly that pair,
@@ -27,10 +38,25 @@
 // required when another element extends this one directly (UI-WEB-111), and a sample root that carries the root class
 // of an element outside its base chain is a finding (UI-WEB-112).
 //
+// Clipping rule (UI-WEB-558 to UI-WEB-563): a rule of an element stylesheet that cuts text, that is, sets `text-overflow` to a value other than
+// `clip` or `line-clamp` or `-webkit-line-clamp` to a value other than `none` (a CSS-wide keyword clips nothing; `auto` and `var(--x)` clip, since a
+// value is not resolved), is a finding unless the passport of the element lists its selector in the optional key `clipped` with a reason
+// (UI-PAL-28). One finding for each stylesheet and selector, naming each property once in byte order. A selector of an entry and that of a rule
+// are the same after the white-space and escape normalisation of ui-entities.cjs (the one function that also judges a duplicate entry), and one
+// entry covers every rule with that selector, those inside @media and the other at-rules too. An entry that names no clipping rule in a
+// stylesheet of the element is a finding. Each element answers for its own stylesheets and its own list: a base rule is declared at the base
+// (UI-WEB-561), and an element with a stylesheet that does not parse gets no stale-entry finding, since its rules are not known. Not judged
+// (UI-WEB-562): `white-space: nowrap` with `overflow: hidden`, the visually-hidden technique and the closed popover.
+//
 // Findings, one per line on stdout, sorted:
 //   OWNERSHIP <stylesheet> <ID>: selector "<selector>" uses class ".<name>" owned by <ID>[, <ID>]
+//   TAGSEL <stylesheet> <ID>: selector "<selector>" uses custom element "<tag>"    an element stylesheet (UI-WEB-552)
+//   TAGSEL <stylesheet> <entity path>: selector "<selector>" goes inside palette element "<tag>" owned by <ID>[, <ID>]
+//                                       a screen or layout stylesheet (UI-WEB-553)
 //   SCOPE <stylesheet> <ID>: <what is wrong>[ (line N)]   the scope rule (UI-WEB-85, UI-WEB-86, UI-WEB-111)
 //   ROOTCLASS <sample> <ID>: <what is wrong>   a sample root carrying a root class it must not (UI-WEB-112)
+//   CLIPPING <stylesheet> <ID>: selector "<selector>" clips text with <property>; let the text wrap or declare the place in clipped   (UI-WEB-558)
+//   CLIPPED <spec> <ID>: selector "<selector>" names no clipping rule in a stylesheet of <ID>; remove the entry   (UI-WEB-560)
 //   UNPARSEABLE <file>: <reason>        a stylesheet or sample the parser rejects (UI-WEB-80)
 //   MALFORMED <spec>: <reason>          a spec the palette reader rejects, a pointer to a missing file included
 // Exit: 0 clean; 1 findings; 2 usage error or bad config. The parsers are dependency-free on purpose: the
@@ -41,6 +67,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readPalette, malformedLines, cmp, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const { normaliseSelector } = require('../../ui/tooling/ui-entities.cjs');
 const { loadConfig: loadAffectedConfig, matchEntry } = require('../../ui/tooling/ui-affected.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
 
@@ -67,7 +94,7 @@ function htmlTrim(s) {
 }
 const htmlTokens = (v) => (v || '').split(/[\t\n\f\r ]+/).filter((x) => x !== '');
 
-// One tag at `i` (text[i] === '<' and a name follows): returns {name, attrs, selfClosing, end, spans}. An attribute
+// One tag at `i` (text[i] === '<' and a name follows): returns {name, rawName, attrs, selfClosing, end, spans}; `name` is lower case, `rawName` as written. An attribute
 // value or a tag that runs to the end of the text is a parse error, never a quiet cut. `spans` lists every attribute as
 // written, in order: {name (lower-case), start, end, valueStart, valueEnd}, offsets into `text`; the value offsets include its
 // quotes and both sit at the end of the name for an attribute with no value; the markup scanner of ui-web-markup.cjs edits tags with them.
@@ -75,14 +102,15 @@ function readTag(text, i) {
   let j = i + 1;
   const nameStart = j;
   while (j < text.length && !/[\t\n\f\r />]/.test(text[j])) j++;
-  const name = text.slice(nameStart, j).toLowerCase();
+  const rawName = text.slice(nameStart, j);
+  const name = rawName.toLowerCase();
   const attrs = new Map();
   const spans = [];
   let selfClosing = false;
   for (;;) {
     while (j < text.length && HTML_SPACE.test(text[j])) j++;
     if (j >= text.length) throw new ParseError(`the tag <${name}> is not closed`);
-    if (text[j] === '>') return { name, attrs, selfClosing, end: j + 1, spans };
+    if (text[j] === '>') return { name, rawName, attrs, selfClosing, end: j + 1, spans };
     if (text[j] === '/') {
       selfClosing = text[j + 1] === '>';
       j++;
@@ -122,13 +150,23 @@ function readTag(text, i) {
   }
 }
 
-// Returns {owned, roots}: `owned` is the Map owner ID -> Set of classes; `roots` is [{id, classes}] for every
-// `data-ds` node (the root node of an element, UI-WEB-74), in document order.
+// Returns {owned, roots, tags}: `owned` is the Map owner ID -> Set of classes; `roots` is [{id, classes}] for every
+// `data-ds` node (the root node of an element, UI-WEB-74), in document order; `tags` is [{name, owner}] for every palette tag
+// of the sample (UI-WEB-554): a custom-element name (it contains a `-`) on a node that carries `data-ds`, or on a node without
+// one whose only element child carries it (a host that wraps its root). `owner` is the ID that `data-ds` names, whatever the
+// sample the node stands in; `name` has its ASCII letters folded and nothing else, as HTML names a tag.
 function scanSample(text) {
   const owned = new Map();
   const roots = [];
-  // Open elements: the owner (nearest data-ds ancestor-or-self ID, or null) is inherited from the parent.
-  const stack = [{ name: '#root', owner: null }];
+  const tags = [];
+  // Open elements: the owner (nearest data-ds ancestor-or-self ID, or null) is inherited from the parent. `ds` is the ID of its own
+  // `data-ds`; `kids` counts its element children and `only` is the first one while it is the only one.
+  const stack = [{ name: '#root', owner: null, raw: '', ds: null, kids: 0, only: null }];
+  // A node that closes (by its end tag, by an end tag of an ancestor or at the end of the text) without a `data-ds` of its own
+  // and with exactly one element child that has one is a host around a root.
+  const closed = (f) => {
+    if (f.ds === null && f.kids === 1 && f.only !== null && f.only.ds !== null && f.raw.includes('-')) tags.push({ name: asciiLower(f.raw), owner: f.only.ds });
+  };
   let i = 0;
   while (i < text.length) {
     const lt = text.indexOf('<', i);
@@ -151,21 +189,31 @@ function scanSample(text) {
       const name = htmlTrim(text.slice(lt + 2, close)).toLowerCase();
       // An end tag closes the nearest open element of that name; a stray one is ignored as a browser does.
       for (let k = stack.length - 1; k > 0; k--) {
-        if (stack[k].name === name) { stack.length = k; break; }
+        if (stack[k].name === name) {
+          for (let m = stack.length - 1; m >= k; m--) closed(stack[m]);
+          stack.length = k;
+          break;
+        }
       }
       i = close + 1;
       continue;
     }
     if (!/[A-Za-z]/.test(text[lt + 1] || '')) { i = lt + 1; continue; } // a bare "<" in text
     const tag = readTag(text, lt);
-    let owner = stack[stack.length - 1].owner;
+    const parent = stack[stack.length - 1];
+    let owner = parent.owner;
+    let ds = null;
     if (tag.attrs.has('data-ds')) {
       const id = htmlTrim(tag.attrs.get('data-ds')).split('@')[0];
       if (id !== '') {
         owner = id;
+        ds = id;
         roots.push({ id, classes: new Set(htmlTokens(tag.attrs.get('class'))) });
+        if (tag.rawName.includes('-')) tags.push({ name: asciiLower(tag.rawName), owner: id });
       }
     }
+    parent.kids++;
+    parent.only = parent.kids === 1 ? { ds } : null;
     if (owner !== null && tag.attrs.has('class')) {
       if (!owned.has(owner)) owned.set(owner, new Set());
       for (const c of htmlTokens(tag.attrs.get('class'))) owned.get(owner).add(c);
@@ -180,9 +228,10 @@ function scanSample(text) {
       i += m.index;
       continue;
     }
-    stack.push({ name: tag.name, owner });
+    stack.push({ name: tag.name, owner, raw: tag.rawName, ds, kids: 0, only: null });
   }
-  return { owned, roots };
+  for (let m = stack.length - 1; m > 0; m--) closed(stack[m]);
+  return { owned, roots, tags };
 }
 
 const ownedClasses = (text) => scanSample(text).owned;
@@ -357,6 +406,241 @@ function splitSelectors(prelude) {
   return parts.map((p) => trimCss(squeezeCss(p))).filter((p) => p !== '');
 }
 
+// ---------------------------------------------------------------------------
+// Type selectors (UI-WEB-552..556)
+// ---------------------------------------------------------------------------
+
+// The pseudo-class functions whose argument is a selector list, by their decoded lower-case name. `is` stands for the ones that match the
+// element itself against the list (`:where`, the legacy `:matches` and `:-webkit-any`, `:host()`, `::slotted()`); `not` and `has` are the
+// two the screen rule leaves alone in the last compound (UI-WEB-553); `of` is the selector after `of` in `:nth-child(2n+1 of <list>)`.
+// Every other function (`:lang()`, `:dir()`, `:nth-of-type()`, `:state()`, `::part()`, an unknown one) holds no selector and is skipped whole.
+const SELECTOR_FUNCTION = new Map([
+  ['is', 'is'], ['where', 'is'], ['matches', 'is'], ['any', 'is'], ['-webkit-any', 'is'], ['-moz-any', 'is'],
+  ['host', 'is'], ['host-context', 'is'], ['slotted', 'is'],
+  ['not', 'not'], ['has', 'has'], ['nth-child', 'of'], ['nth-last-child', 'of'],
+]);
+const IDENT_STICKY = new RegExp(CSS_IDENT, 'ys');
+const TYPE_START = /[A-Za-z_\\\u0080-￿-]/;
+const isCssSpace = (c) => c === ' ' || c === '\t' || c === '\n';
+
+// The identifier that starts at `at`, as {text, end}, or null.
+function identAt(text, at) {
+  IDENT_STICKY.lastIndex = at;
+  const m = IDENT_STICKY.exec(text);
+  return m === null ? null : { text: m[0], end: at + m[0].length };
+}
+
+// The offset after the `)` that closes the `(` at `open`; strings, escapes and brackets are skipped. The end of the text when it is not closed.
+function skipGroup(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') {
+      i++;
+    } else if (c === '"' || c === "'") {
+      for (i++; i < text.length && text[i] !== c; i += text[i] === '\\' ? 2 : 1);
+    } else if (c === '[') {
+      let q = null;
+      for (i++; i < text.length && (q !== null || text[i] !== ']'); i += text[i] === '\\' ? 2 : 1) {
+        if (q !== null) { if (text[i] === q) q = null; } else if (text[i] === '"' || text[i] === "'") q = text[i];
+      }
+    } else if (c === '(') {
+      depth++;
+    } else if (c === ')' && --depth === 0) {
+      return i + 1;
+    }
+  }
+  return text.length;
+}
+
+// Flattens a rope (a tree of arrays, so that a name reaches every ancestor of its function without being copied up level by level) into a Set.
+function flattenRope(root) {
+  const out = new Set();
+  const todo = [root];
+  while (todo.length > 0) {
+    const r = todo.pop();
+    for (const t of r.t) out.add(t);
+    for (const k of r.k) todo.push(k);
+  }
+  return out;
+}
+
+// The type selectors of ONE complex selector (no top-level comma): one pass over the text and an explicit stack of the selector functions that
+// are open, so a deep nesting costs neither recursion nor a second read. `accept(name)` says which names are collected (a name folded as CSS
+// folds it in an HTML document: escapes decoded, ASCII letters lower-cased, a namespace prefix dropped, UI-WEB-556). Returns
+//   all      Set of the names that stand anywhere in the selector, inside the arguments of its functions included (UI-WEB-552)
+//   before   Set of the names that count whatever follows the selector (UI-WEB-553): a name in a compound that a descendant or a child
+//            combinator follows, in the compound itself and in the arguments of :is(), :where() and the selector after `of` (those of the
+//            argument judged as a selector of their own). A sibling combinator (+, ~, ||) puts nothing of its compound in; nothing inside an
+//            argument of :not() or :has() is collected, in any compound
+//   tail     Set of the names that count too when a descendant or a child combinator follows the selector: the names of its last compound(s)
+//   ampB / ampT / ampTail   how a `&` reaches the parent of a nested rule: ampB, the names of the parent that precede a combinator of its
+//            own count; ampT, its tail counts (a `&` in a compound that a descendant or a child combinator follows); ampTail, its tail is
+//            the tail of this selector (a `&` in the last compound). A `&` only inside :not() or :has() sets none of them, but ampSeen
+//   leading / leadInside   whether the selector starts with a combinator, and whether that is a child one (false: a sibling one; a selector
+//            with none is joined to its parent by a descendant combinator)
+function selectorTags(sel, accept) {
+  const newCompound = () => ({ n: 0, tags: [], kids: [], amp: false });
+  const rope = () => ({ t: [], k: [] });
+  const newFrame = (kind) => ({ kind, all: rope(), before: rope(), tail: rope(), ampB: false, ampT: false, ampTail: false, ampSeen: false, lead: true, leading: false, closedAny: false, cur: newCompound() });
+  const top = newFrame('top');
+  const stack = [top];
+  let f = top;
+  // A compound is complete: a descendant or a child combinator follows it (`inside`), another combinator does, or it ends its selector in this
+  // frame (`last`).
+  const closeCompound = (last, inside) => {
+    const c = f.cur;
+    if (c.n === 0) return;
+    f.closedAny = true;
+    for (const t of c.tags) {
+      f.all.t.push(t);
+      if (last) f.tail.t.push(t);
+      else if (inside) f.before.t.push(t);
+    }
+    for (const kid of c.kids) {
+      f.all.k.push(kid.all);
+      // The reference (lightningcss) does not count a `&` in the list after `of` as the nesting selector of the rule: it still joins the parent in
+      // front, so such a `&` sets the flags below but not ampSeen.
+      if (kid.kind !== 'of') f.ampSeen = f.ampSeen || kid.ampSeen;
+      // What an argument of :not() or :has() holds only conditions the node: it counts for nothing, a `&` in it included.
+      if (kid.kind === 'not' || kid.kind === 'has') continue;
+      f.before.k.push(kid.before);
+      if (last) f.tail.k.push(kid.tail);
+      else if (inside) f.before.k.push(kid.tail);
+      f.ampB = f.ampB || kid.ampB;
+      f.ampT = f.ampT || kid.ampT || (kid.ampTail && !last && inside);
+      f.ampTail = f.ampTail || (kid.ampTail && last);
+    }
+    if (c.amp) {
+      f.ampSeen = true;
+      f.ampB = true;
+      if (last) f.ampTail = true;
+      else if (inside) f.ampT = true;
+    }
+    f.cur = newCompound();
+  };
+  const popFrame = () => {
+    closeCompound(true, false);
+    stack.pop();
+    const parent = stack[stack.length - 1];
+    parent.cur.kids.push(f);
+    parent.cur.n++;
+    f = parent;
+  };
+  // A type selector (with the optional namespace prefix) at `i`: returns the offset after it, or -1 when none stands there.
+  const typeAt = (i) => {
+    let j = i;
+    const piece = (at) => (sel[at] === '*' ? { text: '*', end: at + 1 } : (TYPE_START.test(sel[at] || '') ? identAt(sel, at) : null));
+    let name = null;
+    if (sel[j] === '|' && sel[j + 1] !== '|' && sel[j + 1] !== '=') {
+      name = piece(j + 1);
+    } else {
+      const first = piece(j);
+      if (first !== null && sel[first.end] === '|' && sel[first.end + 1] !== '|' && sel[first.end + 1] !== '=') {
+        name = piece(first.end + 1);
+        if (name === null) name = first;
+      } else {
+        name = first;
+      }
+    }
+    if (name === null) return -1;
+    if (name.text !== '*') {
+      const tag = asciiLower(decodeIdent(name.text));
+      if (accept(tag)) f.cur.tags.push(tag);
+    }
+    f.cur.n++;
+    return name.end;
+  };
+  const n = sel.length;
+  let i = 0;
+  while (i < n) {
+    const c = sel[i];
+    // A type selector can only stand first in a compound.
+    if (f.cur.n === 0 && (c === '*' || c === '|' || TYPE_START.test(c))) {
+      const end = typeAt(i);
+      if (end >= 0) { i = end; continue; }
+    }
+    if (isCssSpace(c)) {
+      let j = i;
+      while (j < n && isCssSpace(sel[j])) j++;
+      const d = sel[j];
+      // White space between two compounds is the descendant combinator; next to another combinator, a comma or the end it is nothing.
+      if (j < n && d !== '>' && d !== '+' && d !== '~' && d !== ',' && d !== ')' && !(d === '|' && sel[j + 1] === '|')) closeCompound(false, true);
+      i = j;
+    } else if (c === '>' || c === '+' || c === '~') {
+      if (f === top && !f.closedAny && f.cur.n === 0) { f.lead = c === '>'; f.leading = true; }
+      closeCompound(false, c === '>');
+      i++;
+    } else if (c === '|' && sel[i + 1] === '|') {
+      closeCompound(false, false);
+      i += 2;
+    } else if (c === ',') {
+      closeCompound(true, false);
+      i++;
+    } else if (c === ')') {
+      if (stack.length > 1) popFrame();
+      i++;
+    } else if (c === '.' || c === '#') {
+      const id = identAt(sel, i + 1);
+      i = id === null ? i + 1 : id.end;
+      f.cur.n++;
+    } else if (c === '[') {
+      let q = null;
+      i++;
+      while (i < n && (q !== null || sel[i] !== ']')) {
+        if (q !== null) { if (sel[i] === q) q = null; } else if (sel[i] === '"' || sel[i] === "'") q = sel[i];
+        i += sel[i] === '\\' ? 2 : 1;
+      }
+      i++;
+      f.cur.n++;
+    } else if (c === ':') {
+      let j = i + 1;
+      if (sel[j] === ':') j++;
+      const name = identAt(sel, j);
+      f.cur.n++;
+      if (name === null) { i = j; continue; }
+      if (sel[name.end] !== '(') { i = name.end; continue; }
+      const kind = SELECTOR_FUNCTION.get(asciiLower(decodeIdent(name.text)));
+      let inner = name.end + 1;
+      let open = kind !== undefined;
+      if (kind === 'of') {
+        // `:nth-child(<an+b> of <list>)`: the list starts after the first identifier `of`; with none, or past a nested parenthesis, there is no list.
+        open = false;
+        for (let k = inner; k < n && sel[k] !== '(' && sel[k] !== ')'; ) {
+          const id = identAt(sel, k);
+          if (id !== null && asciiLower(decodeIdent(id.text)) === 'of') { inner = id.end; open = true; break; }
+          k += id === null ? 1 : id.text.length;
+        }
+      }
+      if (open) {
+        const frame = newFrame(kind);
+        stack.push(frame);
+        f = frame;
+        i = inner;
+      } else {
+        i = skipGroup(sel, name.end);
+      }
+    } else if (c === '&') {
+      f.cur.amp = true;
+      f.cur.n++;
+      i++;
+    } else if (c === '(') {
+      i = skipGroup(sel, i);
+      f.cur.n++;
+    } else if (c === '"' || c === "'") {
+      for (i++; i < n && sel[i] !== c; i += sel[i] === '\\' ? 2 : 1);
+      i++;
+      f.cur.n++;
+    } else {
+      i += c === '\\' ? 2 : 1;
+      f.cur.n++;
+    }
+  }
+  while (stack.length > 1) popFrame();
+  closeCompound(true, false);
+  return { all: flattenRope(top.all), before: flattenRope(top.before), tail: flattenRope(top.tail), ampB: top.ampB, ampT: top.ampT, ampTail: top.ampTail, ampSeen: top.ampSeen, leading: top.leading, leadInside: top.lead };
+}
+
 // True when the first non-space character at `from` is a quote (a quoted url("...") is read as a string).
 function quotedAfter(css, from) {
   const re = /[ \t\n]*["']/y;
@@ -367,13 +651,38 @@ function quotedAfter(css, from) {
 // Stands in the prelude buffer of `scanCss` for a CSS comment (a private-use character, never a part of real prelude text).
 const COMMENT_MARK = '\uE000';
 const COMMENT_MARK_G = /\uE000/g;
+const COMMENT_MARK_SPACED_G = / \uE000 /g; // the mark with the two spaces that scanCss writes around it
 
-// Scans a stylesheet once. Returns `found` ([{selector, classes}] for every rule prelude, at any depth) and
-// `blocks` ([{prelude, depth, line}] for every block-opening prelude; depth 0 is the top level).
-function scanCss(source) {
+const EMPTY_SET = new Set();
+// The union of sets that are never changed afterwards: the one non-empty set itself when it is the only one (no copy), else a new set.
+function mergeSets(sets) {
+  const live = sets.filter((x) => x.size > 0);
+  if (live.length === 0) return EMPTY_SET;
+  if (live.length === 1) return live[0];
+  const out = new Set();
+  for (const x of live) for (const t of x) out.add(t);
+  return out;
+}
+const KEYFRAMES_RE = /^(?:-[a-z]+-)?keyframes$/;
+
+// Scans a stylesheet once. Returns `found` ([{selector, classes}] for every rule prelude, at any depth),
+// `blocks` ([{prelude, depth, line}] for every block-opening prelude; depth 0 is the top level) and `tagHits`
+// ([{selector, tag}], one entry for each selector as written and tag, in the order of the text; empty without `tagMode`).
+// `tagMode` is null (no tag is read), 'element' (UI-WEB-552: every custom element, the name contains a `-`, wherever it stands in a selector
+// of a style rule) or a Map whose keys are the palette tags (UI-WEB-553: a palette tag in a compound that a descendant or a child combinator follows). In the second
+// form a rule nested in a rule (CSS nesting, an at-rule between them allowed) is judged as the selector it makes with its parent: the
+// parent is joined by a descendant combinator unless the nested selector starts with another combinator or holds a `&`; a `&` only inside :not() or :has() takes nothing from the parent and passes nothing on. Nothing is read in a @keyframes block
+// or in the prelude of an at-rule (the root and the limit of @scope are the scope rule's, UI-WEB-86).
+function scanCss(source, tagMode = null) {
   const { text: css, nl } = preprocess(source);
   const found = [];
   const blocks = [];
+  const frames = []; // per open block, what the clipping reader needs (clipFrame)
+  const clips = []; // [{selector, property}] for every declaration that clips text (UI-WEB-559)
+  const tagHits = [];
+  // One entry for each open block: {skip, node}; `node` is the tag sets of the nearest enclosing style rule ({before, tail}, palette form only).
+  const open = [];
+  const accept = tagMode === null ? null : (tagMode === 'element' ? (name) => name.includes('-') : (name) => tagMode.has(name));
   let buf = '';
   let bufFrom = -1; // the offset of the first significant character of the current prelude (for its line)
   let lineScanned = 0; // the offset up to which the newlines are counted, and how many there are before it (only when `nl` is null)
@@ -385,7 +694,9 @@ function scanCss(source) {
     // `buf` keeps a COMMENT_MARK where a comment stood. Every use but the scope root sees a plain space; the scope root
     // sees the mark, because a comment inside the root is not whitespace (UI-WEB-83).
     const raw = trimCss(buf);
-    buf = buf.replace(COMMENT_MARK_G, ' ');
+    // A comment is ONE space here, as `blankComments` of ui-entities.cjs makes it for an entry: the mark with its two spaces would be three, and
+    // after a hex escape the one space that ends the escape would leave the other two, so a rule and its entry would get different keys.
+    buf = buf.replace(COMMENT_MARK_SPACED_G, ' ');
     const prelude = trimCss(buf);
     const from = bufFrom;
     buf = '';
@@ -395,6 +706,8 @@ function scanCss(source) {
     const statement = !opensBlock && depthBlocks === 0 && prelude.startsWith('@');
     // The name of the at-rule, decoded (`@\73 cope` is `scope`), or null for a rule that is no at-rule: parsed once, here, for every reader of the blocks.
     const at = prelude.startsWith('@') ? atKeyword(prelude) : null;
+    if (opensBlock) clipFrame(frames, prelude, at);
+    else clipDeclaration(frames, prelude, clips);
     if ((opensBlock || statement) && prelude !== '') {
       let line = 1;
       if (nl !== null) line += from < 0 ? 0 : nl[from];
@@ -406,8 +719,12 @@ function scanCss(source) {
       }
       blocks.push({ prelude: squeezeCss(prelude), raw, depth: depthBlocks, line, statement, at: at === null ? null : at.name });
     }
+    if (!opensBlock) return null;
+    const up = open.length > 0 ? open[open.length - 1] : null;
+    const entry = { skip: up !== null && up.skip, node: up === null ? null : up.node };
+    if (at !== null && KEYFRAMES_RE.test(at.name)) entry.skip = true;
     // The prelude of an at-rule is no selector, except `@scope (<root>) to (<limit>)`, which holds two.
-    if (!opensBlock || prelude === '') return;
+    if (prelude === '') return entry;
     const isScope = at !== null && at.name === 'scope';
     const body = isScope ? prelude.slice(at.end) : (prelude.startsWith('@') ? '' : prelude);
     // The class of a well-formed third scope selector is the element's root class (UI-WEB-110): whether it is the right
@@ -418,6 +735,30 @@ function scanCss(source) {
       if (third !== null && classes.lastIndexOf(third) >= 0) classes.splice(classes.lastIndexOf(third), 1);
       if (classes.length > 0) found.push({ selector, classes });
     }
+    if (accept !== null && !entry.skip && !prelude.startsWith('@')) {
+      const selectors = splitSelectors(body);
+      const beforeOwn = [];
+      const tailOwn = [];
+      const parent = entry.node === null ? { before: EMPTY_SET, tail: EMPTY_SET } : entry.node;
+      for (const selector of selectors) {
+        const r = selectorTags(selector, accept);
+        if (tagMode === 'element') {
+          for (const tag of r.all) tagHits.push({ selector, tag });
+          continue;
+        }
+        // A nested selector reaches its parent through its `&`; one that starts with a combinator, or has no `&` at all (not even one hidden in a
+        // :not() or :has()), is relative: the parent comes first, joined by the leading combinator or by a descendant one. A top-level rule has no parent.
+        let ampB = r.ampB;
+        let ampT = r.ampT;
+        if (r.leading || !r.ampSeen) { ampB = true; ampT = ampT || r.leadInside; }
+        const before = mergeSets([r.before, ampB ? parent.before : EMPTY_SET, ampT ? parent.tail : EMPTY_SET]);
+        beforeOwn.push(before);
+        tailOwn.push(mergeSets([r.tail, r.ampTail ? parent.tail : EMPTY_SET]));
+        for (const tag of before) tagHits.push({ selector, tag });
+      }
+      if (tagMode !== 'element') entry.node = { before: mergeSets(beforeOwn), tail: mergeSets(tailOwn) };
+    }
+    return entry;
   };
   while (i < css.length) {
     const c = css[i];
@@ -456,12 +797,14 @@ function scanCss(source) {
       buf += c;
       i++;
     } else if (c === '{') {
-      flush(true);
+      open.push(flush(true));
       depthBlocks++;
       i++;
     } else if (c === '}') {
       if (--depthBlocks < 0) throw new ParseError('an unmatched "}"');
       flush(false);
+      frames.pop();
+      open.pop();
       i++;
     } else if (c === ';') {
       flush(false);
@@ -473,10 +816,141 @@ function scanCss(source) {
   }
   if (parens !== 0) throw new ParseError('a parenthesis is not closed');
   if (depthBlocks !== 0) throw new ParseError('a block is not closed');
-  return { found, blocks };
+  return { found, blocks, clips, tagHits };
 }
 
 const rulePreludes = (css) => scanCss(css).found;
+
+// ---------------------------------------------------------------------------
+// Declared clipping (UI-WEB-558..561)
+// ---------------------------------------------------------------------------
+
+// The CSS-wide keywords (UI-WEB-559): a value that is one of them clips nothing by itself.
+const CSS_WIDE = new Set(['initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+// The properties that cut text, each with the one value that does not cut (UI-WEB-559). A name is compared decoded and ASCII-lower-case, so a
+// custom property such as `--text-overflow` is no clipping property.
+const CLIP_OFF = new Map([['text-overflow', 'clip'], ['line-clamp', 'none'], ['-webkit-line-clamp', 'none']]);
+const KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/;
+const CUSTOM_DECL = new RegExp(`^(${CSS_IDENT})[ \\t\\n]*:`, 's');
+const IMPORTANT_TAIL = new RegExp(`^[ \\t\\n]*(${CSS_IDENT})[ \\t\\n]*$`, 's');
+
+// Called by scanCss for every block that opens: records which style rule the declarations of this block belong to. A style rule is its own
+// selector text; a block that is no style rule (an at-rule such as `@media`, `@supports` or `@scope`, or a bare block) adds none, so its
+// declarations belong to the style rule around it, and a rule written under CSS nesting belongs to itself (UI-WEB-559). The blocks of a
+// keyframes rule are no style rules at all: `from`, `to` and the percentages are no selectors.
+function clipFrame(frames, prelude, at) {
+  const up = frames.length === 0 ? null : frames[frames.length - 1];
+  // `--foo: { ... }` is the value of a custom property, one declaration: no rule, and nothing inside it is judged (UI-WEB-564).
+  const custom = CUSTOM_DECL.exec(prelude);
+  if (custom !== null && decodeIdent(custom[1]).startsWith('--')) { frames.push({ rule: null, kf: true }); return; }
+  const kf = (up !== null && up.kf) || (at !== null && KEYFRAMES.test(at.name));
+  const inherits = prelude === '' || prelude.startsWith('@');
+  const rule = kf ? null : (inherits ? (up === null ? null : up.rule) : squeezeCss(prelude));
+  frames.push({ rule, kf });
+}
+
+// The tokens of a declaration value, split on the white space of CSS outside parentheses and strings; an escape belongs to its token, a hex
+// escape with the one white-space character that ends it (`\65 llipsis` is one token). One linear scan.
+function valueTokens(value) {
+  const out = [];
+  const space = (c) => c === ' ' || c === '\t' || c === '\n';
+  const hex = (c) => c !== undefined && /[0-9a-fA-F]/.test(c);
+  let from = -1;
+  let parens = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i];
+    if (from < 0) {
+      if (space(c)) continue;
+      from = i;
+    }
+    if (c === '\\') {
+      if (hex(value[i + 1])) {
+        let j = i + 1;
+        while (j < i + 7 && hex(value[j])) j++;
+        if (space(value[j])) j++;
+        i = j - 1;
+      } else {
+        i++;
+      }
+    } else if (c === '"' || c === "'") {
+      i++;
+      while (i < value.length && value[i] !== c) i += value[i] === '\\' ? 2 : 1;
+    } else if (c === '(') {
+      parens++;
+    } else if (c === ')') {
+      if (parens > 0) parens--;
+    } else if (parens === 0 && space(c)) {
+      out.push(value.slice(from, i));
+      from = -1;
+    }
+  }
+  if (from >= 0) out.push(value.slice(from));
+  return out;
+}
+
+// Whether the declaration of `property` (already one of CLIP_OFF) with this value text clips (UI-WEB-559). `!important` is no part of the value.
+// `text-overflow` takes up to two values, one for each end of a line, and clips when either does; `line-clamp` is judged as a whole.
+function clipsValue(property, raw) {
+  let value = trimCss(raw);
+  const bang = value.lastIndexOf('!');
+  if (bang >= 0) {
+    const tail = IMPORTANT_TAIL.exec(value.slice(bang + 1));
+    if (tail !== null && asciiLower(decodeIdent(tail[1])) === 'important') value = trimCss(value.slice(0, bang));
+  }
+  const off = CLIP_OFF.get(property);
+  const clips = (text) => { const w = asciiLower(decodeIdent(text)); return w !== off && !CSS_WIDE.has(w); };
+  if (property === 'text-overflow') return valueTokens(value).some(clips);
+  return value !== '' && clips(value);
+}
+
+// Called by scanCss for every statement that is no block: when it is a declaration of a clipping property inside a style rule that clips,
+// records the squeezed selector text of the rule and the property.
+function clipDeclaration(frames, prelude, clips) {
+  if (frames.length === 0 || prelude === '' || prelude.startsWith('@')) return;
+  const rule = frames[frames.length - 1].rule;
+  if (rule === null) return;
+  let colon = -1;
+  for (let i = 0; i < prelude.length && colon < 0; i++) {
+    if (prelude[i] === '\\') i++;
+    else if (prelude[i] === ':') colon = i;
+  }
+  if (colon < 0) return;
+  const property = asciiLower(decodeIdent(trimCss(prelude.slice(0, colon))));
+  if (CLIP_OFF.has(property) && clipsValue(property, prelude.slice(colon + 1))) clips.push({ selector: rule, property });
+}
+
+// The findings of UI-WEB-558 and UI-WEB-560 for element `id`, whose own stylesheets are `rels` (scanned in `scans`). One CLIPPING line for each
+// stylesheet and selector that clips and that no entry of the element names; one CLIPPED line for each entry that names no clipping rule of
+// the element. An entry is judged against the own stylesheets only (UI-WEB-561), and not at all when one of them did not parse, because the
+// rules of that stylesheet are not known. The selector of an entry and that of a rule go through the one normalisation of the passport reader.
+function clippingFindings(id, el, rels, scans) {
+  const out = [];
+  const entries = new Map(); // normalised selector -> the entry as written
+  for (const c of el.clipped || []) entries.set(normaliseSelector(c.selector), c.selector);
+  const clipping = new Set();
+  let known = true;
+  for (const rel of rels) {
+    const s = scans.get(rel);
+    if (s.scan === undefined) { known = false; continue; }
+    const byKey = new Map(); // normalised selector -> Set of property names
+    const keyOf = new Map(); // squeezed selector text -> normalised: a rule that repeats is normalised once
+    for (const { selector, property } of s.scan.clips) {
+      let key = keyOf.get(selector);
+      if (key === undefined) { key = normaliseSelector(selector); keyOf.set(selector, key); }
+      if (!byKey.has(key)) byKey.set(key, new Set());
+      byKey.get(key).add(property);
+    }
+    for (const [key, props] of byKey) {
+      clipping.add(key);
+      if (!entries.has(key)) out.push(`CLIPPING ${rel} ${id}: selector "${key}" clips text with ${[...props].sort(cmp).join(', ')}; let the text wrap or declare the place in clipped`);
+    }
+  }
+  if (known) {
+    // A finding is one line, so a line break inside the spelling of an entry is written as a space.
+    for (const [key, spelled] of entries) if (!clipping.has(key)) out.push(`CLIPPED ${el.path} ${id}: selector "${spelled.replace(/[\r\n\f]+/g, ' ')}" names no clipping rule in a stylesheet of ${id}; remove the entry`);
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // The scope rule (UI-WEB-83..86)
@@ -626,6 +1100,20 @@ function scopeProblems(blocks, id, ctx = {}) {
 // The check
 // ---------------------------------------------------------------------------
 
+// The `.css` files below the folder `dir` (repository-relative), at any depth, sorted. A symbolic link is not followed.
+function cssFilesUnder(root, dir) {
+  const out = [];
+  const visit = (rel) => {
+    let list;
+    try { list = fs.readdirSync(path.join(root, ...rel.split('/')), { withFileTypes: true }); } catch (_) { return; }
+    for (const e of list) {
+      if (e.isDirectory()) { if (e.name !== 'node_modules') visit(`${rel}/${e.name}`); } else if (e.isFile() && e.name.endsWith('.css')) out.push(`${rel}/${e.name}`);
+    }
+  };
+  visit(dir);
+  return out.sort(cmp);
+}
+
 function readText(root, rel) {
   return fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').replace(/^﻿/, '');
 }
@@ -642,6 +1130,7 @@ function check(root) {
 
   // Ownership from every sample of every element, read once.
   const owned = new Map(); // ID -> Set of classes
+  const paletteTags = new Map(); // palette tag (UI-WEB-554) -> Set of the IDs its `data-ds` nodes name, from the same scan
   const samples = new Set();
   // Only an element's OWN samples are its files (UI-WEB-99); `states` is the resolved list that also carries the
   // base chain's samples, which the base owns and the derived element reaches through its chain (UI-WEB-101).
@@ -657,6 +1146,10 @@ function check(root) {
       continue;
     }
     rootsOfFile.set(rel, scan.roots);
+    for (const { name, owner } of scan.tags) {
+      if (!paletteTags.has(name)) paletteTags.set(name, new Set());
+      paletteTags.get(name).add(owner);
+    }
     for (const [id, set] of scan.owned) {
       if (!owned.has(id)) owned.set(id, new Set());
       for (const c of set) owned.get(id).add(c);
@@ -729,7 +1222,7 @@ function check(root) {
       list.push(rel);
       if (scans.has(rel)) continue;
       try {
-        scans.set(rel, { scan: scanCss(readText(root, rel)) });
+        scans.set(rel, { scan: scanCss(readText(root, rel), 'element') });
       } catch (e) {
         if (!(e instanceof ParseError)) throw e;
         scans.set(rel, { error: e.message });
@@ -772,6 +1265,29 @@ function check(root) {
     }
   }
 
+  // The stylesheets of the screens and the layouts (UI-WEB-553): the `.css` files below the `design/` folder of each, but the copies and the
+  // global stylesheets. They have no owner, so only the tag rule reads them (UI-WEB-121).
+  for (const e of palette.entries) {
+    if (e.level !== 'screen' && e.level !== 'layout') continue;
+    for (const rel of cssFilesUnder(root, `${e.path}/design`)) {
+      if (rel.endsWith('.inline.css') || isGlobal(rel)) continue;
+      let scan;
+      try {
+        scan = scanCss(readText(root, rel), paletteTags.size === 0 ? null : paletteTags);
+      } catch (err) {
+        if (!(err instanceof ParseError)) throw err;
+        findings.push(`UNPARSEABLE ${rel}: ${err.message}`);
+        continue;
+      }
+      const lines = new Set();
+      for (const { selector, tag } of scan.tagHits) {
+        const owners = [...paletteTags.get(tag)].sort(cmp).join(', ');
+        lines.add(`TAGSEL ${rel} ${e.path}: selector "${selector}" goes inside palette element "${tag}" owned by ${owners}`);
+      }
+      findings.push(...lines);
+    }
+  }
+
   let sheets = 0;
   for (const id of [...palette.elements.keys()].sort(cmp)) {
     const mine = mineOf(id);
@@ -787,6 +1303,9 @@ function check(root) {
         continue;
       }
       for (const p of scopeProblems(s.scan.blocks, id, ctx)) findings.push(`SCOPE ${rel} ${id}: ${p}`);
+      const tagLines = new Set();
+      for (const { selector, tag } of s.scan.tagHits) tagLines.add(`TAGSEL ${rel} ${id}: selector "${selector}" uses custom element "${tag}"`);
+      findings.push(...tagLines);
       const preludes = s.scan.found;
       const seen = new Set();
       for (const { selector, classes } of preludes) {
@@ -798,6 +1317,7 @@ function check(root) {
         }
       }
     }
+    for (const line of clippingFindings(id, palette.elements.get(id), sheetsOf.get(id), scans)) findings.push(line);
   }
   return { findings: findings.sort(cmp), sheets, samples: samples.size };
 }

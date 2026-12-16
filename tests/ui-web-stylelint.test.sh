@@ -15,6 +15,9 @@
 #
 # The cost of the raw-length pattern on a long value, and its findings against the pattern it replaced, are in tests/lib/ui-web-stylelint-linear-cases.cjs.
 #
+# A size made by multiplying a spacing token (facts UI-WEB-549 to UI-WEB-551): every size property and form, the negative forms, the rules that keep applying beside it, the
+# spellings, CSS white space, strings and url(), the one reading from the left against the judgment at each position, and the cost, are in tests/lib/ui-web-stylelint-spacing-cases.cjs.
+#
 # The cost of a long string with many numbers in a value, and the findings of the one reading from the left against the judgment at each position, are in
 # tests/lib/ui-web-stylelint-strings-cases.cjs.
 #
@@ -40,4 +43,5 @@ node "$SCRIPT_DIR/lib/ui-web-stylelint-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-stylelint-escape-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-stylelint-config-cost-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-stylelint-linear-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-stylelint-spacing-cases.cjs"
 exec node "$SCRIPT_DIR/lib/ui-web-stylelint-strings-cases.cjs"

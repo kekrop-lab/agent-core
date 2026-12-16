@@ -11,7 +11,8 @@
 //     var() fallback that is not itself a var();
 //   - a font-family that is not a token reference or a keyword.
 // A percentage, a `fr` track, a keyword, zero, a string, url(), and calc()/min()/max()/clamp() over tokens
-// and unitless numbers pass. Not judged: tokens.css itself, at-rule conditions (@media, @container,
+// and unitless numbers pass, except in a size property (width, height, flex, grid-template-columns and the rest, UI-WEB-549), where a calc(), or an argument of min(),
+// max(), clamp(), minmax() or fit-content(), that is nothing but a spacing token (`--space-`) times or over a number is a finding: a size is a size token. Not judged: tokens.css itself, at-rule conditions (@media, @container,
 // @supports: they are not declarations), and the declarations of a file named `*.fonts.css`, where the
 // @font-face descriptors (a quoted font-family, a numeric font-weight) live: no built-in rule can skip one
 // at-rule block, so the exemption is by file name and the Designer keeps @font-face blocks there.
@@ -50,8 +51,8 @@ function escapeRegExp(text) {
 // names are ASCII case-insensitive), a hex escape of its code point (up to 6 digits, one optional white-space character ends it: `\70 x` and `\000070x`
 // are `px`) and, for a character that is no hex digit and no newline, a backslash before it (`\g`). Each character is a group of its own with
 // alternatives that start differently, so a match never backtracks through the splits (an exponential time on a failed match).
-function spellChar(ch) {
-  const letter = /[A-Za-z]/.test(ch);
+function spellChar(ch, exact = false) {
+  const letter = /[A-Za-z]/.test(ch) && !exact;
   const forms = letter ? [ch.toLowerCase(), ch.toUpperCase()] : [ch];
   const plain = letter ? `[${forms.join('')}]` : escapeRegExp(ch);
   const hex = [];
@@ -66,7 +67,9 @@ function spellChar(ch) {
   if (!/[0-9a-fA-F\n\r\f]/.test(ch)) escapes.push(...forms.map(escapeRegExp));
   return `(?:${plain}|\\\\(?:${escapes.join('|')}))`;
 }
-const spell = (name) => [...name].map(spellChar).join('');
+const spell = (name) => [...name].map((c) => spellChar(c)).join('');
+// The same with the case of a letter kept: a custom property name is case-sensitive (`--Space-8` is not `--space-8`), unlike a function name or a unit.
+const spellExact = (name) => [...name].map((c) => spellChar(c, true)).join('');
 // Several names as one pattern, built as a trie so that names that share a start are spelled once (the pattern is small, which is its compile time, paid on
 // the first value that is judged). A run of nodes with one child each is spelled in a loop: a name of any length is no recursion.
 function spellTrie(names) {
@@ -188,17 +191,47 @@ const PLAIN_UNIT = `(?:${URL_SKIP_WITHOUT_QUOTE}|${NOT_URL}(?:\\\\["']|\\\\(?=(?
 const EVENT_UNIT = `(?:${URL_SKIP_WITH_QUOTE}|${NOT_URL}["'])`;
 // A text that a stretch may hold a number in: a digit, then a letter or a backslash (a point may come between). Read up to the next quote that is not escaped.
 const NUMBER_NEAR = `(?:\\\\["']|[^"'])*?\\d\\.?[A-Za-z\\\\]`;
-const LOOP_STRETCH = `(?:|(?:${EVENT_UNIT}|${PLAIN_UNIT})*?${EVENT_UNIT})(?=${NUMBER_NEAR})${OUTSIDE_STRINGS}(?:${PLAIN_UNIT})*?`;
+const loopStretch = (near) => `(?:|(?:${EVENT_UNIT}|${PLAIN_UNIT})*?${EVENT_UNIT})(?=${near})${OUTSIDE_STRINGS}(?:${PLAIN_UNIT})*?`;
 const FEW_QUOTES = `(?:[^"']*["']){0,${STRETCH_QUOTES}}[^"']*$`;
-// The three readings differ in the units read before the number; the number and its guard are one tail (the guard is true there under readings 1 and 2).
-const RAW_UNIT = new RegExp(
-  `^(?:(?=${ONE_PASS_READABLE})${LOOP_ONE_PASS}|(?!${ONE_PASS_READABLE})(?:(?=${FEW_QUOTES})${LOOP_STRETCH}|(?!${FEW_QUOTES})${LOOP_EACH_POSITION}))${NUMBER_WITH_UNIT}${OUTSIDE_STRINGS}`,
-  'i',
+// The three readings differ in the units read before the finding; the finding (`tail`) and its guard are one tail (the guard is true there under readings 1 and 2).
+// `near` is the text a stretch must still hold for the tail to be possible in it (reading 2). The raw-length pattern and the spacing product (below) are read alike.
+const readValue = (tail, near, flags = 'i') => new RegExp(
+  `^(?:(?=${ONE_PASS_READABLE})${LOOP_ONE_PASS}|(?!${ONE_PASS_READABLE})(?:(?=${FEW_QUOTES})${loopStretch(near)}|(?!${FEW_QUOTES})${LOOP_EACH_POSITION}))${tail}${OUTSIDE_STRINGS}`,
+  flags,
 );
+const RAW_UNIT = readValue(NUMBER_WITH_UNIT, NUMBER_NEAR);
 // The whole value is one number (exponent allowed) and the number is not zero.
 const RAW_BARE_NUMBER = new RegExp(`^${WS}*[+-]?(?!0*\\.?0*(?:e[+-]?\\d+)?${WS}*$)(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?${WS}*$`, 'i');
 // A var() whose fallback (after the first comma) does not start with another var().
 const RAW_FALLBACK = new RegExp(`${VAR}\\(${WS}*${TWO_DASHES}${NAME_CHARS}+${WS}*,(?!${WS}*${VAR}\\()`);
+
+// A size made by multiplying a spacing token (UI-WEB-549), judged in a size property only. A spacing token is `var(--space-<name>)`; the group is the name prefix
+// and nothing is configured (UI-WEB-551). A lone product is `token * n`, `n * token` or `token / n` (white space around the operator is optional) and nothing else
+// between its two delimiters. It is a finding when the delimiter before it is the `(` of calc(), min(), max(), clamp(), minmax() or fit-content() (the first argument) or
+// a comma (a later argument), and the one after it is a comma or the `)`. A product that is an operand of a sum or a difference has a `+` or `-` beside it, and a product
+// inside a bare group follows a `(` that no listed function owns: neither is a finding. A comma is the delimiter of a later argument of ANY function (UI-WEB-566): min(), max(),
+// clamp() and minmax(), and also the fallback of var(), round(), mod(), repeat() and a custom function, all valid CSS; the pattern cannot know which function owns the
+// comma without reading balanced groups, which is not linear, and a product there is the same design size. A product in a group of its own (`calc((var(--space-8) * 2))`)
+// follows a `(` that no function owns and is not judged (UI-WEB-551). The anchor is local (one function name or one comma), so a failed attempt reads a few characters and the value is read once from the left, like RAW_UNIT, by the same three readings;
+// the hint of reading 2 is that a product holds `*` or `/`.
+const SPACE_TOKEN = `${VAR}\\(${WS}*${TWO_DASHES}${spellExact('space-')}${NAME_CHARS}*${WS}*\\)`;
+const SIGNED_NUMBER = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+const SPACING_PRODUCT_ONLY = `(?:${SPACE_TOKEN}${WS}*[*/]${WS}*${SIGNED_NUMBER}|${SIGNED_NUMBER}${WS}*\\*${WS}*${SPACE_TOKEN})`;
+const PRODUCT_ARGUMENT_FUNCTIONS = spellAny(['calc', 'min', 'max', 'clamp', 'minmax', 'fit-content']);
+const SPACING_PRODUCT_TAIL = `(?:(?<![A-Za-z0-9_\\u0080-\\uffff-])(?:${PRODUCT_ARGUMENT_FUNCTIONS})\\(|,)${WS}*${SPACING_PRODUCT_ONLY}${WS}*[,)]`;
+const SPACING_PRODUCT = readValue(SPACING_PRODUCT_TAIL, '(?:\\\\["\']|[^"\'])*?[*/]', '');
+// The size properties (UI-WEB-549), in every spelling.
+const SIZE_PROPERTIES = `(?:(?:${spellAny(['min-', 'max-'])})?(?:${spellAny(['width', 'height', 'inline-size', 'block-size'])})|` +
+  `${spellAny(['flex', 'flex-basis', 'grid-template', 'grid-template-columns', 'grid-template-rows', 'grid-auto-columns', 'grid-auto-rows'])})`;
+const SIZE_PROPERTY = new RegExp(`^${SIZE_PROPERTIES}$`);
+// The text of a finding of declaration-property-value-disallowed-list (the rule reports through one message for every pattern it holds): the product asks for a size
+// token, every other finding keeps the message of stylelint.
+function disallowedMessage(property, value) {
+  if (SIZE_PROPERTY.test(property) && SPACING_PRODUCT.test(value)) {
+    return `Use a size token: "${value}" in "${property}" is a multiple of a spacing token, a design size that no token names`;
+  }
+  return `Disallowed value "${value}" for property "${property}"`;
+}
 
 // A colour function whose name is written with an escape (`\72 gb(0 0 0)`). Stylelint's function rule reads the name as the value parser splits it, and
 // an escape with its white space splits it, so the text of the value is judged here. A name with no backslash is the function rule's alone (one finding,
@@ -314,6 +347,7 @@ function build(root) {
   const cfg = loadConfig(root);
   const defined = definedCustomProperties(root, cfg.style);
   const everyProperty = '/.*/';
+  const sizeProperties = `/^${SIZE_PROPERTIES}$/i`;
   const fourProperties = `/^(?:${spellAny(['font-weight', 'line-height', 'z-index', 'opacity'])})$/i`;
   const part = fontFamilyPart();
   const fontFamily = new RegExp(`^${WS}*${part}(?:${WS}*,${WS}*${part})*${WS}*$`, 'i');
@@ -322,8 +356,13 @@ function build(root) {
   const valueRules = (withFourProperties) => {
     const list = { [everyProperty]: [RAW_UNIT, unknownVariable(defined), RAW_FALLBACK, ESCAPED_COLOUR_FUNCTION] };
     if (withFourProperties) list[fourProperties] = [RAW_BARE_NUMBER];
+    // The rule reports a declaration when any entry whose key matches the property holds a matching pattern, so this key adds to the one above and replaces nothing (a size
+    // property is still judged for a raw length and the rest); only a key written the same would replace another, and the keys differ.
+    list[sizeProperties] = [SPACING_PRODUCT];
     return list;
   };
+  // The primary option, and the one secondary option the rule takes: the text of a finding.
+  const disallowed = (withFourProperties) => [valueRules(withFourProperties), { message: disallowedMessage }];
   const slash = (p) => p.split(path.sep).join('/');
   // One glob per block, screen and layout entity: its `design/` subfolder (UI-WEB-117). A base element paints, so its
   // subfolder has none. A directory of the old layout under the root is the error of the discovery (UI-WEB-119).
@@ -349,7 +388,7 @@ function build(root) {
       'color-no-hex': true,
       'color-named': 'never',
       'function-disallowed-list': [new RegExp(`^(?:${spellAny(COLOUR_FUNCTIONS)})$`, 'i')],
-      'declaration-property-value-disallowed-list': valueRules(true),
+      'declaration-property-value-disallowed-list': disallowed(true),
       'declaration-property-value-allowed-list': { [propertyKey('font-family')]: [fontFamily] },
     },
     overrides: [
@@ -374,7 +413,7 @@ function build(root) {
       {
         files: ['**/*.fonts.css'],
         rules: {
-          'declaration-property-value-disallowed-list': valueRules(false),
+          'declaration-property-value-disallowed-list': disallowed(false),
           'declaration-property-value-allowed-list': null,
         },
       },
@@ -392,6 +431,7 @@ Object.defineProperty(module.exports, 'definedNames', { value: definedNames });
 Object.defineProperty(module.exports, 'eachPosition', {
   value: {
     RAW_UNIT: new RegExp(`^${RAW_UNIT_EACH_POSITION}`, 'i'),
+    SPACING_PRODUCT: new RegExp(`^${LOOP_EACH_POSITION}${SPACING_PRODUCT_TAIL}${OUTSIDE_STRINGS}`),
     ESCAPED_COLOUR_FUNCTION: new RegExp(`${ESCAPED_NAME}${OUTSIDE_STRINGS}`),
   },
 });

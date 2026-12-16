@@ -14,10 +14,10 @@ A state of a block that differs from another state only by a state of its base i
 
 ### UI-DSG-50 — The visible text of the samples and stories of a base element carries no domain word of the consumer's product
 - **kind:** req
-- **depends:** UI-STR-2, UI-DSG-48, UI-DSG-39, UI-SCK-25, UI-SCK-26
+- **depends:** UI-STR-2, UI-DSG-48, UI-DSG-39, UI-SCK-25, UI-SCK-26, UI-SCK-27
 
 The text a person reads in a sample or a story of a base element, its labels, values, placeholders and messages, uses neutral words ("Label", "Value", "Item", "Name") and no word that belongs to the domain of the consumer's product, because a base element is the same in every domain (UI-DSG-39) and a domain word ties it to one block's use (UI-DSG-48).
-This is a review rule. A mechanical check guards only part of it: the `domain-word` rule of UI-SCK-26 fails a base element whose ID has a word the consumer lists in `domainWords` (UI-SCK-25). It reads no visible text, so the text of a sample or a story is held by review alone.
+This is a review rule. A mechanical check guards only part of it: the `domain-word` rule of UI-SCK-26 and UI-SCK-27 fails a base element whose ID, variant name or state name has a word the consumer lists in `domainWords` (UI-SCK-25). It reads no visible text, so the text of a sample or a story is held by review alone.
 
 ### UI-DSG-51 — The checklist checks the samples and stories of base elements as UI-DSG-48 to UI-DSG-50 state them
 - **kind:** req

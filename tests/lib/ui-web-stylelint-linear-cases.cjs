@@ -15,7 +15,7 @@ const configModule = require(path.join(repo, 'stack', 'ui-web', 'tooling', 'styl
 
 const root = tmp('ui-web-stylelint-linear');
 put(root, 'design/style/tokens.css', ':root {\n  --space-2: 8px;\n}\n');
-const everyProperty = configModule.build(root).rules['declaration-property-value-disallowed-list']['/.*/'];
+const everyProperty = configModule.build(root).rules['declaration-property-value-disallowed-list'][0]['/.*/'];
 const RAW_UNIT = everyProperty[0];
 
 // The pattern as it was before the skip of url( bodies: the lookbehind at every position. Plain spellings only (the units are the plain list).

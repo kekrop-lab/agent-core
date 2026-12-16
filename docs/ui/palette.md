@@ -12,18 +12,18 @@ An ID matches `DS-[A-Z0-9]+(-[A-Z0-9]+)*`, for example `DS-FIELD-TEXT`. It is ne
 
 ### UI-PAL-3 — An element carries a positive integer version that changes when a component must follow
 - **kind:** req
-- **depends:** UI-PAL-2
+- **depends:** UI-PAL-2, UI-PAL-28
 
 `version` is a JSON integer of 1 or more, written without a fraction or exponent. It is increased whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning.
-A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change.
+A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change. Nor does a change to the optional key `clipped` (UI-PAL-28): it records where the styles cut text and obliges no component to change.
 
-### UI-PAL-4 — A spec has eight required keys, `extends`, `dropStates`, `base`, `customProperties` and `ownedTags` are its optional keys, and every reader ignores any other key
+### UI-PAL-4 — A spec has eight required keys, `extends`, `dropStates`, `base`, `customProperties`, `ownedTags` and `clipped` are its optional keys, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-PAL-17, UI-PAL-19, UI-PAL-22, UI-STP-2, UI-STP-5
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-PAL-17, UI-PAL-19, UI-PAL-22, UI-PAL-28, UI-STP-2, UI-STP-5, UI-WEB-558
 
 The eight required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed. Besides them the passport of a base element or a block carries `level` (UI-STP-2), and that of a block `builtFrom` (UI-STP-5).
-The optional keys are `extends` (UI-PAL-10), `dropStates` (UI-PAL-22), `base` (UI-PAL-13), `customProperties` (UI-PAL-17) and `ownedTags` (UI-PAL-19). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
-A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check.
+The optional keys are `extends` (UI-PAL-10), `dropStates` (UI-PAL-22), `base` (UI-PAL-13), `customProperties` (UI-PAL-17), `ownedTags` (UI-PAL-19) and `clipped` (UI-PAL-28). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
+A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check. A well-formed `clipped` is read only by the web class-ownership check (UI-WEB-558).
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
 - **kind:** req
@@ -189,3 +189,29 @@ The one exception is the server, which does not resolve `extends` (UI-PAL-16): i
 
 The readers that UI-PAL-12 names, and every other reader that needs the `states` of an element under `extends` (the linkage map, the affected-components selection, the estimate, the enumeration for the screenshot and accessibility checks, the instance tool `ui-web-embed`, the board, and a reader of the palette in the server where there is one), resolve them by UI-PAL-11 with the `dropStates` of UI-PAL-22. No reader keeps a resolution of its own that starts from the base's states and leaves the drop out: such a reader would list, enumerate or accept a state that the palette reader says the element does not have.
 A reader that cannot call a shared resolution reproduces its result exactly.
+
+### UI-PAL-28 — The optional `clipped` key of a base element or a block lists the places where its stylesheets cut text, each with a selector and a reason
+- **kind:** req
+- **depends:** UI-PAL-3, UI-PAL-4, UI-PAL-9, UI-STP-8, UI-ENT-4, UI-PAL-29, UI-PAL-30, UI-WEB-558
+
+`clipped` is a JSON array of objects `{"selector": "<selector>", "reason": "<text>"}`. `selector` is the full selector text of a rule in a stylesheet of the element's own `styles` (UI-PAL-9); `reason` says why cutting the text there is right. An absent key and an empty array declare no place.
+A place is a decision that the Designer records, never a way to silence a finding for text that could wrap: UI-WEB-558 judges each clipping rule against the list. A screen passport and a layout passport define no such key and ignore it (UI-STP-8).
+Changing the key raises no `version` (UI-PAL-3). What makes the key malformed is UI-PAL-29, and whose list is read is UI-PAL-30.
+
+### UI-PAL-29 — A `clipped` that is not an array of objects with a selector and a reason, or that repeats a selector, makes the spec malformed
+- **kind:** req
+- **depends:** UI-PAL-28, UI-ENT-3, UI-ENT-4, UI-WEB-560
+
+The spec of a base element or a block is malformed (UI-ENT-4) when its `clipped` is present and any one of these holds:
+* the value is not an array;
+* an entry is not an object, has a key other than `selector` and `reason`, or lacks one of the two;
+* a `selector` or a `reason` is not a string, or is a string with no character other than white space;
+* two entries carry the same `selector`, compared as UI-WEB-560 compares a selector with a rule.
+Every other shape is malformed too, and no entry is ignored. The finding is the one of any other malformed optional key: it names the passport, the key and the reason, and the entity gets no resolved contract (UI-ENT-3).
+
+### UI-PAL-30 — The list `clipped` belongs to the own spec of an element: `extends` does not inherit it, and each element declares the clipping of its own stylesheets
+- **kind:** req
+- **depends:** UI-PAL-4, UI-PAL-10, UI-PAL-11, UI-PAL-28, UI-WEB-561
+
+An element that extends another (UI-PAL-10) declares the places that its own spec lists and none of the element it extends, to any depth. The list is no entry of the resolved contract that UI-PAL-11 builds: it is not merged, replaced or removed along the chain.
+A rule of a base stylesheet is declared once, in the spec of the base, and the derived element neither repeats it nor needs to (UI-WEB-561). A reader other than the class-ownership check ignores the key (UI-PAL-4).

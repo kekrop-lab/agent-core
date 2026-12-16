@@ -1,14 +1,14 @@
 ### UI-SCK-7 — `ui-structure.cjs check` runs the structure checks, with `--release` for the release checkpoint, and exits 0 clean, 1 on findings and 2 on a usage error
 - **kind:** req
-- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26
+- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27
 
 The layer ships `.claude/stack/ui/tooling/ui-structure.cjs`, a Node-core-only script with one command, `check`, and the options `--root <dir>` (default: the current directory) and `--release`. It reads the entities through `ui-composition.cjs` (UI-SCK-1), reads only the optional config file of UI-SCK-22, and writes nothing.
-`check` runs the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21 and UI-SCK-26; with `--release` it also runs the release checkpoint of UI-SCK-14.
+`check` runs the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26 and UI-SCK-27; with `--release` it also runs the release checkpoint of UI-SCK-14.
 Exit 0: no finding. Exit 1: at least one finding, each printed as UI-SCK-8 says. Exit 2: a usage error, that is an unknown command or option, a `--root` that is not a directory, a config file that UI-SCK-22 rejects, or a directory of the old layout under the root (UI-ENT-6), which stops the run with the one message of that fact on standard error and nothing on standard output.
 
 ### UI-SCK-8 — A finding is one stdout line `<entity path>: [ui-structure/<rule>] <message>`, and the last line is `ui-structure: OK` or `ui-structure: <n> findings`
 - **kind:** req
-- **depends:** UI-SCK-7, UI-SCK-14, UI-SCK-21, UI-SCK-26, UI-ENT-3
+- **depends:** UI-SCK-7, UI-SCK-14, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-ENT-3
 
 The path is the path of the entity folder, relative to the root with `/` separators (UI-ENT-3). The rules are `base-palette`, `composition`, `nested-screen`, `built-from`, `base-pair`, `domain-word`, `design-first`, `release-design`, `template` and `entity`, each stated by its own fact; a finding about a template names the template file and the line in its message, as `at <file>:<line>`.
 Findings are sorted by path, then rule, then message in byte order, and an identical line is printed once. The last line carries no `[ui-structure/`, and `<n>` counts the finding lines.
@@ -69,10 +69,15 @@ An entity with a problem is judged by no other rule: its template set or its pas
 
 ### UI-SCK-16 — The layer ships the blocking CI job `ui-structure-check`, run on every pipeline, with `--release` on the release checkpoint pipelines
 - **kind:** req
-- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-WEB-142
+- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-WEB-142
 
 `.claude/stack/ui/ci/ui-structure.yml` defines the job `ui-structure-check` in the `verify` stage, on the base image of the other node-only layer jobs, running `node .claude/stack/ui/tooling/ui-structure.cjs check` from the repository root. It is blocking, needs only Node and is interruptible.
-Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21 and UI-SCK-26, and a release checkpoint pipeline also runs UI-SCK-14.
+Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26 and UI-SCK-27, and a release checkpoint pipeline also runs UI-SCK-14.
+
+### UI-SCK-29 — The CI job `ui-structure-check` is one job for both platforms, and the manifest of the layer declares no local check and declares the config file
+- **kind:** req
+- **depends:** UI-SCK-1, UI-SCK-16, UI-SCK-22
+
 The job is one for both platforms: the adapter follows from the files of each entity (UI-SCK-1). The manifest of the layer declares no local check and declares the config file of UI-SCK-22.
 
 ### UI-SCK-17 — The structure checks read no stylesheet and no path rule, which stay with the platform layers
@@ -117,18 +122,34 @@ An absent file means all defaults. An unreadable file, a file that is not a JSON
 The IDs are checked against the `id` of the base elements and the blocks found under the root (UI-STP-3), after the entities are read. Each ID with no such entity is named in the message, as `partElements: unknown palette element <ID>`, and the run exits 2 with nothing on standard output, like every other config error of UI-SCK-22.
 The level of a part element is not checked: a base element or a block may be listed. Only a typo in the list is caught, so the rule is never switched off by a wrong ID.
 
-### UI-SCK-25 — `domainWords` is an array of words the consumer's product owns, default `[]`, and an entry that can never match a whole ID segment is a usage error
+### UI-SCK-25 — `domainWords` is an array of words the consumer's product owns, default `[]`, and an entry that can never match a whole segment of a name is a usage error
 - **kind:** req
-- **depends:** UI-SCK-7, UI-SCK-22, UI-SCK-26, UI-PAL-2
+- **depends:** UI-SCK-7, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-PAL-2
 
-`domainWords` is an array of strings, default `[]`: the words of the consumer's own product domain that a base element must not carry in its ID (UI-SCK-26). The layer ships no word.
+`domainWords` is an array of strings, default `[]`: the words of the consumer's own product domain that a base element must not carry in its ID (UI-SCK-26) or in the name of its own variants and states (UI-SCK-27). The layer ships no word.
 A valid entry is a non-empty string of letters and digits only (`[A-Za-z0-9]+`), so it can equal one segment of an ID (UI-PAL-2). An empty string, a string with a `-`, a space or any other character, and a value that is not a string can never match a whole segment and are a usage error. Words are compared case-insensitively, and a word repeated in another case counts once.
 A value that is not an array, or an invalid entry, is the usage error of UI-SCK-22: exit 2 with one message naming the key and the entry, as `domainWords: invalid word <entry>`, and nothing on standard output. An empty list switches the rule off, and the key is not checked against the palette: a word that no ID carries is valid.
 
 ### UI-SCK-26 — `domain-word` reports a base element whose ID has a listed domain word as a whole segment, fails on every run, and checks no other level
 - **kind:** req
-- **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-15, UI-SCK-22, UI-SCK-25, UI-STP-3, UI-DSG-39, UI-DSG-50
+- **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-15, UI-SCK-22, UI-SCK-25, UI-STP-3, UI-DSG-39, UI-SCK-27, UI-DSG-50
 
 For each entity of the level `base`, the `id` (UI-STP-3) is split on `-` and each segment is compared with each word of `domainWords` (UI-SCK-25), ignoring case and matching the whole segment only: with `ROW` listed, `DS-ROW-LIST` is a finding and `DS-ARROW` is not. Each element and word pair that matches is one finding, with the path of the base entity folder and the message `its ID <id> has the domain word <word>; a base element is named by what it is, not by a product domain (UI-DSG-39)`, `<word>` as listed in the config.
 A block, a screen and a layout are never checked, since a block is named by its use. An entity with a problem (UI-SCK-15) is judged by no rule. The rule fails on every run, `--release` or not, and finds nothing while `domainWords` is empty.
-The check is partial. It guards the ID of a base element only; the visible text of its samples and stories is held by the review rule UI-DSG-50, and no script finds a domain word there.
+The check is partial. This rule guards the ID only; variant and state names are UI-SCK-27, and the visible text of samples and stories is held by the review rule UI-DSG-50.
+
+### UI-SCK-27 — `domain-word` also reports a base element whose own variant name or own state name has a listed domain word as a whole segment
+- **kind:** req
+- **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-15, UI-SCK-25, UI-SCK-26, UI-SCK-28, UI-STP-4, UI-STR-13
+
+For each entity of the level `base`, each name in its `variants` and each `name` of its `states` (UI-STP-4) is split on `-` and compared with each word of `domainWords` (UI-SCK-25) as UI-SCK-26 compares the ID: ignoring case, whole segment only, no plural or stem matching. With `deck` listed, `deck-nav` is a finding and `decked` is not.
+Each element, kind, name and word that match is one finding of the rule `domain-word` (UI-SCK-8), with the path of the base entity folder. The message names the kind, name and word and says a variant or a state is named by its look: `its <variant|state> <name> has the domain word <word>; a variant or a state is named by its look (UI-STR-13)`, `<word>` as listed in the config.
+A name that is both a variant and a state of the element gives two findings, one per kind, since both must be renamed.
+The rule fails on every run, `--release` or not, and finds nothing while `domainWords` is empty. An entity with a problem (UI-SCK-15) is judged by no rule.
+
+### UI-SCK-28 — The names of variants and states are judged on the base element that declares them, and nothing else of the element or any other level is judged
+- **kind:** req
+- **depends:** UI-SCK-2, UI-SCK-25, UI-SCK-26, UI-SCK-27, UI-STP-4, UI-STP-9, UI-STR-13
+
+Only the names written in the element's own passport are judged (UI-SCK-27). A name that a base element takes over through `extends` (UI-STP-9) is reported once, at the element that declares it, never again at the element derived from it.
+Not judged: the passport notes, the comments of the stylesheet, the sizes, the events, the text slots, and any block, screen or layout, including a block with such a variant name. There is no opt-out key; the fix of a finding is to rename the variant or the state by its look (UI-STR-13), and the consumer's own words stay in `domainWords` (UI-SCK-25).

@@ -1,5 +1,5 @@
 // tests/lib/ui-structure-cases.cjs — the cases of tests/ui-structure.test.sh (facts UI-SCK-7 to UI-SCK-16 and
-// UI-SCK-19, UI-SCK-21 to UI-SCK-26 and UI-STP-12): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
+// UI-SCK-19, UI-SCK-21 to UI-SCK-29 and UI-STP-12): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
 // fragment stack/ui/ci/ui-structure.yml. Every check has a fixture that passes and a fixture that fails with the exact
 // finding lines, for both the Angular and the React Native adapter (tests/lib/ui-structure-fixture.cjs); the release
 // checkpoint has both outcomes of the rule that a screen with code decides the roots. Node core only.
@@ -327,6 +327,61 @@ for (const platform of ['angular', 'rn']) {
       projectWith(platform, {}, { domainWords: ['FIELD'] }).res, 0, OK);
   }
 
+  // ---- UI-SCK-27, UI-SCK-28: domain-word on the own variant and state names of a base element ----------------------------------------
+  {
+    const sample = `${ENT.icon.dir}/design/samples/default.html`;
+    const withNames = (variants, stateNames) => ({ icon: { passport: { variants, states: [{ name: 'default', sample }, ...stateNames.map((name) => ({ name, sample }))] } } });
+    const nameFinding = (dir, kind, name, word) => L(dir, 'domain-word', `its ${kind} ${name} has the domain word ${word}; a variant or a state is named by its look (UI-STR-13)`);
+    const cfg = { domainWords: ['deck'] };
+    const icon = ENT.icon.dir;
+    expectRun(P('UI-SCK-27 a variant with a listed word as a segment is one finding at the base folder'),
+      projectWith(platform, withNames(['deck-nav'], []), cfg).res, 1, out(nameFinding(icon, 'variant', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-27 a state with a listed word as a segment is one finding at the base folder'),
+      projectWith(platform, withNames([], ['deck-nav']), cfg).res, 1, out(nameFinding(icon, 'state', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-27 the rule fails with --release too'),
+      projectWith(platform, withNames(['deck-nav'], []), cfg, '--release').res, 1, out(nameFinding(icon, 'variant', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-27 the match ignores case and the finding shows the word as listed'),
+      projectWith(platform, withNames(['deck-nav'], []), { domainWords: ['DECK'] }).res, 1, out(nameFinding(icon, 'variant', 'deck-nav', 'DECK'), verdict(1)));
+    expectRun(P('UI-SCK-27 a word in the middle or at the end of a name is a segment too'),
+      projectWith(platform, withNames(['top-deck-nav', 'nav-deck'], []), cfg).res, 1,
+      out(nameFinding(icon, 'variant', 'nav-deck', 'deck'), nameFinding(icon, 'variant', 'top-deck-nav', 'deck'), verdict(2)));
+    expectRun(P('UI-SCK-27 a word as a part of a segment is no finding, and a plural is not matched'),
+      projectWith(platform, withNames(['decked', 'decks-nav', 'redeck'], ['decked']), cfg).res, 0, OK);
+    expectRun(P('UI-SCK-27 a name that is both a variant and a state is two findings'),
+      projectWith(platform, withNames(['deck-nav'], ['deck-nav']), cfg).res, 1,
+      out(nameFinding(icon, 'state', 'deck-nav', 'deck'), nameFinding(icon, 'variant', 'deck-nav', 'deck'), verdict(2)));
+    expectRun(P('UI-SCK-27 two listed words in one name are two findings'),
+      projectWith(platform, withNames(['deck-lane-nav'], []), { domainWords: ['lane', 'deck'] }).res, 1,
+      out(nameFinding(icon, 'variant', 'deck-lane-nav', 'deck'), nameFinding(icon, 'variant', 'deck-lane-nav', 'lane'), verdict(2)));
+    expectRun(P('UI-SCK-27 an empty domainWords finds nothing'), projectWith(platform, withNames(['deck-nav'], ['deck-nav']), { domainWords: [] }).res, 0, OK);
+    expectRun(P('UI-SCK-27 no config finds nothing'), projectWith(platform, withNames(['deck-nav'], ['deck-nav']), null).res, 0, OK);
+    expectRun(P('UI-SCK-27 an entity with a problem is judged by the rule entity alone'),
+      projectWith(platform, { icon: { passport: { variants: ['deck-nav'], level: 'block' } } }, cfg).res, 1,
+      out(L(icon, 'entity', 'level-mismatch: "level" "block" differs from the level "base" that the path gives'), verdict(1)));
+
+    // UI-SCK-28: an inherited name is reported at the element that declares it, a name the derived element declares is reported at it
+    const derived = (own) => ({ icon: { passport: { variants: ['deck-nav'] } }, button: { passport: Object.assign({ extends: 'DS-ICON@1', states: [] }, own) } });
+    expectRun(P('UI-SCK-28 an inherited variant is reported at the element that declares it only'),
+      projectWith(platform, derived({}), cfg).res, 1, out(nameFinding(icon, 'variant', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-28 a variant the derived element declares itself is reported at it'),
+      projectWith(platform, derived({ variants: ['deck-wide'] }), { domainWords: ['wide'] }).res, 1, out(nameFinding(ENT.button.dir, 'variant', 'deck-wide', 'wide'), verdict(1)));
+    expectRun(P('UI-SCK-28 an inherited state is reported at the element that declares it only'),
+      projectWith(platform, Object.assign(withNames([], ['deck-nav']), { button: { passport: { extends: 'DS-ICON@1', states: [] } } }), cfg).res, 1,
+      out(nameFinding(icon, 'state', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-28 a state the derived element declares itself is reported at it'),
+      projectWith(platform, { button: { passport: { extends: 'DS-ICON@1', states: [{ name: 'deck-nav', sample }] } } }, cfg).res, 1,
+      out(nameFinding(ENT.button.dir, 'state', 'deck-nav', 'deck'), verdict(1)));
+    expectRun(P('UI-SCK-28 a block with such a variant is no finding'),
+      projectWith(platform, { field: { passport: { variants: ['deck-nav'], states: [{ name: 'deck-open', sample }] } } }, cfg).res, 0, OK);
+    expectRun(P('UI-SCK-28 the sizes, the events and the text slots of a base element are not judged'),
+      projectWith(platform, { icon: { passport: { sizes: ['deck-wide'], events: [{ name: 'deck-open', meaning: 'the deck opens' }], textSlots: [{ name: 'deck-title', purpose: 'the deck title' }] } } }, cfg).res, 0, OK);
+    // `note` is a key no reader of the layer uses; the word in it and in a stylesheet comment is not judged
+    expectRun(P('UI-SCK-28 a passport note with a listed word is no finding'),
+      projectWith(platform, { icon: { passport: { note: 'the deck icon' } } }, cfg).res, 0, OK);
+    expectRun(P('UI-SCK-28 a stylesheet comment with a listed word is no finding'),
+      projectWith(platform, { icon: { files: { 'design/icon.css': '/* deck */' } } }, cfg).res, 0, OK);
+  }
+
   // ---- UI-SCK-8: the printed lines -----------------------------------------------------------------------------------------------------------------
   {
     // two findings in two entities are sorted by path; one place reported by two identical entries is printed once
@@ -416,7 +471,7 @@ for (const platform of ['angular', 'rn']) {
 {
   const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'ci', 'ui-structure.yml'), 'utf8');
   const doc = yaml.parseFragment(text);
-  eq('UI-SCK-16 the fragment defines exactly the job ui-structure-check', 'ui-structure-check', Object.keys(doc).join(' '));
+  eq('UI-SCK-16 UI-SCK-29 the fragment defines exactly the job ui-structure-check, one for both platforms', 'ui-structure-check', Object.keys(doc).join(' '));
   const job = doc['ui-structure-check'];
   eq('UI-SCK-16 the job is in the verify stage', 'verify', job.stage);
   eq('UI-SCK-16 the job runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', job.image);
@@ -448,8 +503,8 @@ for (const platform of ['angular', 'rn']) {
     eq(`UI-SCK-16 ${label}: the checks run ${flag === '' ? 'without' : 'with'} --release`, flag, got.flag);
   }
   eq('UI-SCK-16 the last rule has no condition', 'undefined', String(resolved.rules[resolved.rules.length - 1].if));
-  check('UI-SCK-16 the layer manifest declares the config file of UI-SCK-22', JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).projectFiles.includes('.claude/ui-structure.json'));
-  eq('UI-SCK-16 the layer manifest declares no local check for the job', false, JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).localChecks.some((c) => /ui-structure/.test(c.name + c.command)));
+  check('UI-SCK-29 the layer manifest declares the config file of UI-SCK-22', JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).projectFiles.includes('.claude/ui-structure.json'));
+  eq('UI-SCK-29 the layer manifest declares no local check for the job', false, JSON.parse(fs.readFileSync(path.join(repo, 'stack', 'ui', 'layer.json'), 'utf8')).localChecks.some((c) => /ui-structure/.test(c.name + c.command)));
 }
 
 finish('every structure check of the Angular and the React Native adapter has a passing and a failing fixture; the release checkpoint, the command line and the CI job hold');

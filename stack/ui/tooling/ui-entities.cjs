@@ -38,6 +38,68 @@ const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CUSTOM_PROPERTY_RE = /^--[A-Za-z0-9_-]+$/;
 // UI-PAL-19: a root tag name of `ownedTags`: a letter a-z, then letters a-z, digits and `-`, compared with letter case.
 const OWNED_TAG_RE = /^[a-z][a-z0-9-]*$/;
+
+// UI-PAL-29, UI-WEB-560: the selector of a `clipped` entry and the selector of a rule are the same selector when they are equal after this
+// normalisation, so the reader that judges duplicates and the web check that matches rules use this one function (stack/ui works without
+// stack/ui-web, so it lives here and the web check requires it). A line break of any kind is one line feed, a comment is one space, a run of CSS white space is one
+// space (the one white-space character that ends a hex escape belongs to the escape), the ends are trimmed, and an identifier or a
+// double-quoted string that is a plain name once its escapes are decoded is written as that plain name, bare. Nothing else is folded: not the case
+// of a class name, nor the white space around a combinator or a comma, nor the kind of quote where quotes stay. Pure regular-expression work over unambiguous token patterns, so it is linear and never throws, whatever the text.
+const CSS_ESCAPE = String.raw`\\(?:(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{1,5}(?![0-9a-fA-F]))[ \t\n]?|[^0-9a-fA-F])`;
+const CSS_IDENT = String.raw`(?:[A-Za-z0-9_\u0080-￿-]|${CSS_ESCAPE})+`;
+const SELECTOR_TOKEN = new RegExp(String.raw`"((?:[^"\\\n]|\\[^])*)"|(${CSS_IDENT})`, 'gs');
+const PLAIN_IDENT = /^(?:--|-?[A-Za-z_])[A-Za-z0-9_-]*$/;
+function decodeEscapes(s) {
+  // A hex escape of 0, of a surrogate or above U+10FFFF is U+FFFD (CSS Syntax).
+  const point = (hex) => {
+    const cp = Number.parseInt(hex, 16);
+    return cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? 0xfffd : cp;
+  };
+  return s.replace(/\\([0-9a-fA-F]{1,6})[ \t\n]?|\\(.)/gs, (_, hex, ch) => (hex === undefined ? ch : String.fromCodePoint(point(hex))));
+}
+// A comment outside a string is one space, as the scanner of a stylesheet takes it. One index scan; a comment that is not closed stays as text,
+// where the scanner would reject the stylesheet: an entry of that spelling names no rule.
+function blankComments(text) {
+  let out = '';
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') {
+      i++;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1;
+      if (j < text.length && text[j] === c) i = j;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2);
+      if (close < 0) break;
+      out += text.slice(from, i) + ' ';
+      from = close + 2;
+      i = close + 1;
+    }
+  }
+  return out + text.slice(from);
+}
+function normaliseSelector(text) {
+  const lines = blankComments(text.replace(/\r\n?|\f/g, '\n').replace(/\0/g, '\uFFFD'));
+  const squeezed = lines.replace(/\\(?:[0-9a-fA-F]{1,6}[ \t\n]?|[^])|[ \t\n]+/g, (m) => (m[0] !== '\\' ? ' ' : (/^\\[0-9a-fA-F]/.test(m) ? m.replace(/[\t\n]$/, ' ') : m)));
+  let from = 0;
+  let to = squeezed.length;
+  while (from < to && squeezed[from] === ' ') from++;
+  while (to > from && squeezed[to - 1] === ' ') to--;
+  return squeezed.slice(from, to).replace(SELECTOR_TOKEN, (m, str, id) => {
+    if (id !== undefined) {
+      const plain = decodeEscapes(id);
+      return PLAIN_IDENT.test(plain) ? plain : m;
+    }
+    // A double-quoted value that is a plain name is that name written bare (`[a="x"]` is `[a=x]`); any other string keeps its quotes.
+    const plain = decodeEscapes(str);
+    if (PLAIN_IDENT.test(plain)) return plain;
+    if (!str.includes('\\')) return m;
+    return /["\\\n\r\f]|�/.test(plain) ? m : `"${plain}"`;
+  });
+}
+
 const EXTENDS_RE = /^(DS-[A-Z0-9]+(?:-[A-Z0-9]+)*)@(.*)$/;
 const CANONICAL_VERSION_RE = /^(?:0|[1-9][0-9]*)$/;
 const SCREEN_REF_RE = /^[^\s/\\@]+$/;
@@ -354,6 +416,29 @@ function validatePalette(root, rootReal, spec, text, level) {
     }
   }
 
+  // UI-PAL-28, UI-PAL-29: the optional list of the places where the stylesheets of the element cut text, each a selector and a reason. An empty
+  // list declares no place, so it is no list. It belongs to the own spec (UI-PAL-30) and stays out of the resolved contract. No entry is ignored:
+  // any shape that UI-PAL-29 does not describe makes the spec malformed. Only the web class-ownership check reads the entries (UI-WEB-558).
+  const clipped = [];
+  if ('clipped' in spec) {
+    if (!Array.isArray(spec.clipped)) return { reason: `"clipped" must be an array of {"selector", "reason"} objects, got ${JSON.stringify(spec.clipped)}` };
+    const seenSelectors = new Set();
+    for (const c of spec.clipped) {
+      if (c === null || typeof c !== 'object' || Array.isArray(c)) return { reason: `"clipped" entry ${JSON.stringify(c)} must be an object with the keys "selector" and "reason"` };
+      const other = Object.keys(c).find((k) => k !== 'selector' && k !== 'reason');
+      if (other !== undefined) return { reason: `"clipped" entry ${JSON.stringify(c)} has the key ${JSON.stringify(other)}; only "selector" and "reason" are allowed` };
+      for (const k of ['selector', 'reason']) {
+        if (!(k in c)) return { reason: `"clipped" entry ${JSON.stringify(c)} lacks the key "${k}"` };
+        // The white space is the one of singleUserBase (UI-STP-12): a string of nothing but white space names nothing and says nothing.
+        if (typeof c[k] !== 'string' || c[k].trim() === '') return { reason: `"clipped" entry ${JSON.stringify(c)}: "${k}" must be a string with at least one character other than white space` };
+      }
+      const key = normaliseSelector(c.selector);
+      if (seenSelectors.has(key)) return { reason: `"clipped" entry ${JSON.stringify(c.selector)} repeats a selector: one entry covers every rule with that selector` };
+      seenSelectors.add(key);
+      clipped.push({ selector: c.selector, reason: c.reason });
+    }
+  }
+
   for (const key of ['sizes', 'variants']) {
     const v = spec[key];
     if (!Array.isArray(v)) return { reason: `"${key}" must be an array` };
@@ -398,7 +483,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext, base, dropStates: dr.drops, customProperties, ownedTags,
+      id: spec.id, version: spec.version, ext: e.ext, base, dropStates: dr.drops, customProperties, ownedTags, clipped,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),
@@ -802,6 +887,6 @@ function resolveDraft(palette, level, own) {
 
 module.exports = {
   discover, stateOf, levelOfPath, findOldLayout, oldLayoutDirOfPath, passportPathsOf, assertNoOldLayout, parsePassport, resolveDraft,
-  UsageError, OldLayoutError, cmp, normalizeRel, isDirectory, isFile,
+  UsageError, OldLayoutError, cmp, normalizeRel, isDirectory, isFile, normaliseSelector,
   ID_RE, NAME_RE, CANONICAL_VERSION_RE, LEVELS, MIGRATION,
 };

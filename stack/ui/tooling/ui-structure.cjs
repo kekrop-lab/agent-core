@@ -5,7 +5,7 @@
 // only base elements and blocks, a screen and a layout use only blocks and layout containers, a screen embeds no
 // screen, the "built from" of a passport equals what its template uses, code has a `design/` subfolder (the merge
 // gate), a block that is only a base element plus part elements (`base-pair`), a base element whose ID has a
-// listed domain word as a segment (`domain-word`), and at the release checkpoint a
+// listed domain word as a segment of its ID, of an own variant name or of an own state name (`domain-word`), and at the release checkpoint a
 // designed entity with no code that an implemented screen reaches fails.
 //
 // Deliberately NOT here: reading a template (ui-composition.cjs is the one reader), finding an entity
@@ -200,13 +200,25 @@ function runChecks(root, options) {
     }
   }
 
-  // UI-SCK-26: a base element is named by what it is; a listed domain word as a whole segment of its ID is a finding
+  // UI-SCK-26, UI-SCK-27, UI-SCK-28: a base element is named by what it is, and its variants and states by their look;
+  // a listed domain word as a whole segment of its ID, of an own variant name or of an own state name is a finding.
+  // `own` is the passport as written, so a name taken over through `extends` is judged at the element that declares it.
   if (config.domainWords.length > 0) {
+    const hasWord = (name, w) => name.toUpperCase().split('-').includes(w.toUpperCase());
     for (const b of ents) {
-      if (b.level !== 'base' || typeof b.id !== 'string') continue;
-      const segments = new Set(b.id.toUpperCase().split('-'));
-      for (const w of config.domainWords) {
-        if (segments.has(w.toUpperCase())) add(b.path, 'domain-word', `its ID ${b.id} has the domain word ${w}; a base element is named by what it is, not by a product domain (UI-DSG-39)`);
+      if (b.level !== 'base') continue;
+      if (typeof b.id === 'string') {
+        for (const w of config.domainWords) {
+          if (hasWord(b.id, w)) add(b.path, 'domain-word', `its ID ${b.id} has the domain word ${w}; a base element is named by what it is, not by a product domain (UI-DSG-39)`);
+        }
+      }
+      const names = [['variant', b.own.variants], ['state', b.own.states.map((s) => s.name)]];
+      for (const [kind, list] of names) {
+        for (const name of list) {
+          for (const w of config.domainWords) {
+            if (hasWord(name, w)) add(b.path, 'domain-word', `its ${kind} ${name} has the domain word ${w}; a variant or a state is named by its look (UI-STR-13)`);
+          }
+        }
       }
     }
   }

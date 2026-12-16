@@ -74,7 +74,7 @@ function rejectModel(prop, value, file) {
   const rules = rulesFor(file || 'src/comp/c.css');
   const props = rules['property-allowed-list'];
   if (props && !props.some((p) => (p instanceof RegExp ? p.test(prop) : p === prop))) return 'property-allowed-list';
-  const dis = rules['declaration-property-value-disallowed-list'];
+  const dis = (rules['declaration-property-value-disallowed-list'] || [])[0];
   if (dis) {
     for (const [key, list] of Object.entries(dis)) {
       if (keyMatches(key, prop) && list.some((re) => re.test(value))) return 'disallowed-list';
@@ -283,7 +283,7 @@ const costDone = (async () => {
   // (a pattern that spelled every name in every spelling was 990 KB for 3000 names and did not compile): 5000 names with digits stay small and compile.
   const nameCss = (m) => Array.from({ length: m }, (_, i) => `--n${i}x${i}: 1;`).join('\n');
   const built = configModule.build(projectOf(nameCss(5000)));
-  const unknown = built.rules['declaration-property-value-disallowed-list']['/.*/'][1];
+  const unknown = built.rules['declaration-property-value-disallowed-list'][0]['/.*/'][1];
   check('UI-WEB-8 the pattern of the unknown variable for 5000 defined names with digits is under 150 KB', unknown.source.length < 150000, `${unknown.source.length} characters`);
   check('UI-WEB-8 the pattern of the unknown variable for 5000 defined names compiles again from its source', new RegExp(unknown.source).source === unknown.source);
   check('UI-WEB-8 a defined name of the 5000 is no unknown variable, the one after them is', !unknown.test('var(--n4999x4999)') && unknown.test('var(--n5000x5000)') && !unknown.test('var(--n0x0, 1)') && unknown.test('var(--n0x1)'));

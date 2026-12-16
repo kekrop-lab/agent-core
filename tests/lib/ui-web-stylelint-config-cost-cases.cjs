@@ -32,7 +32,7 @@ const projectOf = (css) => {
   let calls = 0;
   const unknownVariableTried = (r) => {
     put(r, 'design/style/own.css', `:root { --own-${calls++}: 1; }\n`);
-    return configModule.build(r).rules['declaration-property-value-disallowed-list']['/.*/'][1].test('var(--zzz)');
+    return configModule.build(r).rules['declaration-property-value-disallowed-list'][0]['/.*/'][1].test('var(--zzz)');
   };
   await ratioRows([
     { label: 'the config for defined names, built and its unknown-variable pattern (new to the engine in every run) tried once', n: 80000, reps: 1, build: (m) => projectOf(nameCss(m)), work: unknownVariableTried, expected: () => 'true' },
@@ -40,7 +40,7 @@ const projectOf = (css) => {
   // The pattern of a run is the one of its own: it knows its own name and no other run's.
   const r = projectOf(nameCss(50));
   put(r, 'design/style/own.css', ':root { --own-7: 1; }\n');
-  const pattern = configModule.build(r).rules['declaration-property-value-disallowed-list']['/.*/'][1];
+  const pattern = configModule.build(r).rules['declaration-property-value-disallowed-list'][0]['/.*/'][1];
   check('UI-WEB-8 the pattern of a project knows the name of its own stylesheet and not the name of another run', !pattern.test('var(--own-7)') && pattern.test('var(--own-8)'));
   finish('ui-web-stylelint-config-cost (the cost ratio of building the config for 80000 defined names, each run with a pattern of its own)');
 })().catch((e) => { process.stderr.write(`${e && e.stack ? e.stack : e}\n`); process.exit(1); });

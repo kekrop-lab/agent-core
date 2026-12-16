@@ -3,7 +3,7 @@
 // every `*.css` under the `style` directory of `.claude/ui-web.json` and under every `components`
 // directory and in the `design/` subfolder of every entity (ui-entities.cjs; a directory of the old layout is exit 2, UI-WEB-119). It picks the files and starts stylelint, whose rules are all in
 // the shipped config, stylelint.config.cjs; then it runs the class-ownership check of
-// ui-web-class-ownership.cjs (facts UI-WEB-74..82), which stylelint's built-in rules cannot express.
+// ui-web-class-ownership.cjs (facts UI-WEB-74..82 and the tag rules UI-WEB-552..556), which stylelint's built-in rules cannot express.
 //
 //   node ui-web-stylelint.cjs [--root <dir>] [run | globs]
 //   run    (default) stylelint over those files, with the project's own stylelint config when the root has

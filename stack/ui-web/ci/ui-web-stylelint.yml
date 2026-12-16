@@ -2,7 +2,7 @@
 # time or angle, a bare number in four properties, an undefined var()) sits in the style layer or in a
 # component's CSS or in the `design/` subfolder of an entity (facts UI-WEB-8..13, UI-WEB-23), that a block, screen or layout
 # stylesheet holds layout properties only (UI-WEB-117), and that no element stylesheet names a class another element owns
-# (the class-ownership check, facts UI-WEB-74..82, run by the same script after stylelint, so no job of its own).
+# (the class-ownership check, facts UI-WEB-74..82 and the tag rules UI-WEB-552..556, run by the same script after stylelint, so no job of its own).
 # Runs the shipped stylelint config
 # (.claude/stack/ui-web/tooling/stylelint.config.cjs, built-in rules only) over every *.css under the style
 # directory and the component directories, with the project's own stylelint config when it has one.
@@ -26,7 +26,8 @@
 #                                                       default src/**/design/**/*
 # The class-ownership check reads the passports, the samples and the stylesheets of the entities, so a change to the
 # design/ subfolder of one entity starts the job (UI-WEB-79); the stylesheets of blocks, screens and layouts are linted
-# too, for layout properties only (UI-WEB-117).
+# too, for layout properties only (UI-WEB-117), and those of screens and layouts are read for the tag rule (a selector that
+# goes inside a palette element by its tag), so a changed screen or layout stylesheet starts the job through the same input.
 # Measured on GitLab CE: `rules:changes:paths` expands `$VAR` and `${VAR}` from the variables of the job (the
 # defaults job below, then the hook), and an undefined variable matches nothing, so the defaults stay here.
 #

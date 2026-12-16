@@ -82,11 +82,11 @@ A class owned by both E and another element, such as a shared state class like `
 
 A class inside the pseudo-class functions `:is()`, `:where()`, `:not()` and `:has()`, and a class in a selector inside a `@media`, `@container` or `@supports` block, is checked by UI-WEB-75 like a class in a plain selector.
 
-### UI-WEB-78 — The global stylesheets and the `*.inline.css` copies are not checked for class ownership
+### UI-WEB-78 — The global stylesheets and the `*.inline.css` copies are not checked for class ownership, nor for a tag selector
 - **kind:** req
-- **depends:** UI-WEB-75, UI-WEB-73, UI-WEB-55
+- **depends:** UI-WEB-75, UI-WEB-73, UI-WEB-55, UI-WEB-553
 
-The global stylesheets (the `tokens` file and the stylesheets named under `globalBase`, UI-WEB-73) are not checked. Nor are the generated `*.inline.css` copies (UI-WEB-55).
+The global stylesheets (the `tokens` file and the stylesheets named under `globalBase`, UI-WEB-73) are not checked. Nor are the generated `*.inline.css` copies (UI-WEB-55). The tag rule for screen and layout stylesheets (UI-WEB-553) skips the same two groups.
 
 ### UI-WEB-79 — A change to a sample or to an element stylesheet triggers the class-ownership check
 - **kind:** req
@@ -166,25 +166,26 @@ The ownership finding of UI-WEB-75 still applies to the selectors inside the blo
 
 The layer requires CSS `@scope` (UI-WEB-83): Chrome 118, Safari 17.4 and Firefox 146 are the first versions that have it. A browser without `@scope` drops the styles of every element stylesheet entirely.
 
-### UI-WEB-81 — The class-ownership check does not catch a `styles` pointer that is not a `.css` file, nor the names that stay global by nature
+### UI-WEB-81 — The class-ownership check does not catch a `styles` pointer that is not a `.css` file, the names that stay global by nature, a selector by attribute, nor a reach into a palette element by class from a screen or a layout
 - **kind:** info
-- **depends:** UI-WEB-70, UI-WEB-75, UI-WEB-84, UI-PAL-9
+- **depends:** UI-WEB-70, UI-WEB-75, UI-WEB-84, UI-PAL-9, UI-WEB-552, UI-WEB-553, UI-WEB-557
 
 A `styles` pointer that is not a `.css` file is not read: UI-PAL-9 leaves the kind of file behind a pointer to the platform layer.
-The names that stay global by nature, `@keyframes` and `@font-face` (UI-WEB-84), are not bounded by the `@scope` block. The screenshot comparison stays as the net for the rule of UI-WEB-70.
+The names that stay global by nature, `@keyframes` and `@font-face` (UI-WEB-84), are not bounded by the `@scope` block. A selector by attribute is not judged. The screenshot comparison stays as the net for the rule of UI-WEB-70.
+A selector by tag name is judged only as UI-WEB-552 and UI-WEB-553 say: a native tag is never a finding, and a custom element in a screen or layout stylesheet is judged only when it is a palette tag followed by a descendant or a child combinator. A screen or a layout stylesheet that reaches into a palette element by a class is not caught either (UI-WEB-557).
 
 ### UI-WEB-82 — The rule text of the style layer states the scope rule with an example, the third selector, the browser floor, the class-ownership check as the enforcement of UI-WEB-70 and what it does not catch
 - **kind:** req
-- **depends:** UI-WEB-70, UI-WEB-81, UI-WEB-83, UI-WEB-88, UI-WEB-111, UI-WEB-112
+- **depends:** UI-WEB-70, UI-WEB-81, UI-WEB-83, UI-WEB-88, UI-WEB-111, UI-WEB-112, UI-WEB-552, UI-WEB-553
 
-The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with a short example and the browser floor of UI-WEB-88. The example shows the three-selector root of `DS-INPUT`, which `DS-FIELD-NUMBER` extends. The text states that the third selector is required when another element extends the element (UI-WEB-111) and that a sample root carrying the root class of an element outside its base chain is a finding (UI-WEB-112). It names the class-ownership check as the enforcement of the rule that an element stylesheet styles only the markup under its own root (UI-WEB-70), and states what the check does not catch: a `styles` pointer that is not a `.css` file and the names that stay global by nature (UI-WEB-81).
+The rule text in `stack/ui-web/style.md` states the scope rule of UI-WEB-83 with a short example and the browser floor of UI-WEB-88. The example shows the three-selector root of `DS-INPUT`, which `DS-FIELD-NUMBER` extends. The text states that the third selector is required when another element extends the element (UI-WEB-111) and that a sample root carrying the root class of an element outside its base chain is a finding (UI-WEB-112). It names the class-ownership check as the enforcement of the rule that an element stylesheet styles only the markup under its own root (UI-WEB-70), and states what the check does not catch: a `styles` pointer that is not a `.css` file, the names that stay global by nature, a selector by attribute and a reach into a palette element by class (UI-WEB-81). It states the tag rules (UI-WEB-552, UI-WEB-553) and no longer says that a tag selector is not caught.
 
-### UI-WEB-121 — The class-ownership check covers the base elements and the blocks, and the stylesheet of a screen or a layout has no owner and is not checked for it
+### UI-WEB-121 — The class-ownership check covers the base elements and the blocks, and the stylesheet of a screen or a layout has no owner and is not checked for class ownership
 - **kind:** info
-- **depends:** UI-WEB-75, UI-WEB-83, UI-WEB-117, UI-STR-1, UI-STP-3, UI-ENT-1
+- **depends:** UI-WEB-75, UI-WEB-83, UI-WEB-117, UI-STR-1, UI-STP-3, UI-ENT-1, UI-WEB-553
 
 The check reads the elements through the entity discovery (UI-ENT-1): the base elements and the blocks, the entities that carry an `id` (UI-STP-3). A block is an element of the check like a base element, so its stylesheet holds the `@scope` block of UI-WEB-83 and the classes it uses have an owner by UI-WEB-75.
-A screen and a layout are not elements (UI-STR-1): their stylesheets have no owner and no `@scope` block is required of them. The layout-only rule of UI-WEB-117 is what limits them.
+A screen and a layout are not elements (UI-STR-1): their stylesheets have no owner and no `@scope` block is required of them. The layout-only rule of UI-WEB-117 is what limits them. The check still reads their stylesheets for the tag rule of UI-WEB-553, which needs no owner of the stylesheet.
 
 ### UI-WEB-215 — A host-box rule for a palette element whose `data-ds` root is an inner element lives in the global base stylesheet, is keyed on the host tag plus the element's own root class, and sets only box and layout properties
 - **kind:** req
@@ -192,3 +193,108 @@ A screen and a layout are not elements (UI-STR-1): their stylesheets have no own
 
 When the `data-ds` root of a palette element is an inner element, the component host around it is the flex or grid item, and the `@scope` of the element's own stylesheet starts at the root, so that stylesheet cannot reach the host box. A rule on the host box of such an element lives in the global base stylesheet that the consumer declares under `globalBase` (UI-WEB-73).
 Such a rule is keyed on the host tag plus the element's own root class through a child combinator, `<host-tag>:has(> .<root class>)` (for example `x-label:has(> .label-text)`), never on a bare host tag, so it matches only the host that holds that element. It sets only box and layout properties of the host (size limits such as `min-width`, flex or grid item properties, `display`) and never paint (colour, border, font, shadow); paint stays in the element's own stylesheet.
+
+### UI-WEB-552 — A type selector that names a custom element, wherever it stands in a selector of an element stylesheet, is a finding
+- **kind:** req
+- **depends:** UI-WEB-69, UI-WEB-70, UI-WEB-77, UI-WEB-83, UI-WEB-115, UI-WEB-554
+
+In a stylesheet that the `styles` of an element spec names (UI-WEB-69), a type selector whose name contains a `-` is a finding: it names a custom element. The rule follows UI-WEB-70, because a tag selector can reach the markup of another element as a class can. It makes no difference where the selector stands: in any compound of a selector, inside `:is()`, `:where()`, `:not()` and `:has()`, and in a selector inside a nested rule or an at-rule such as `@media`, `@container` or `@supports` (UI-WEB-77, UI-WEB-115).
+There is no exception for the host tag of the element itself: the element addresses its own root by `:scope` (UI-WEB-83). A native tag such as `th` or `input` is never a finding, and a name without a `-` is not a custom element.
+The rule needs no palette lookup: the tag is a finding whether or not it is a palette tag (UI-WEB-554).
+
+### UI-WEB-553 — In a stylesheet of a screen or a layout, a palette tag followed by a descendant or a child combinator is a finding; a palette tag in the last compound, before `+` or `~`, or in an argument of `:has()` or `:not()`, is none
+- **kind:** req
+- **depends:** UI-WEB-78, UI-WEB-117, UI-WEB-552, UI-WEB-554, UI-STR-1, UI-ENT-1
+
+The check also reads the `.css` files in the `design/` subfolder (UI-WEB-117) of every screen and layout (UI-ENT-1), except `*.inline.css` copies and global stylesheets (UI-WEB-78). A screen or a layout is no element (UI-STR-1): only a palette tag (UI-WEB-554) is judged.
+A palette tag in a compound that a descendant or a child (`>`) combinator follows is a finding: `app-x-tab > div`. In the last compound, or before `+` or `~`, it is none, so a screen may place an element (`app-x-page > app-sheet-frame`), space two (`app-x + app-x`) or add a sibling (`app-x ~ .b`); what follows is judged alone: `app-x + app-y > div` is a finding for `app-y` alone. A palette tag anywhere inside an argument of `:has()` or `:not()` is none, (`div:has(app-x-tab) > p`). For `:is()`, `:where()` and the selector after `of` in `:nth-child()` the combinator after the compound holding the pseudo-class counts, and inside the argument those of the argument: `:is(app-x-tab, app-y-tab) > div` is a finding.
+
+### UI-WEB-554 — A palette tag is a custom-element name that a state sample of a palette element carries on a `data-ds` node or on the host that wraps one; the tag of a screen or a layout shell is none
+- **kind:** req
+- **depends:** UI-WEB-74, UI-WEB-121, UI-WEB-552, UI-WEB-553, UI-PAL-6
+
+A palette tag is a name that contains a `-` and that, in some state sample (UI-PAL-6) of some palette element, stands on a node that carries `data-ds`, or on a node without `data-ds` whose only element child carries it (a host wrapping its root, UI-WEB-74). Palette elements are the base elements and blocks (UI-WEB-121). The owner of a palette tag is the element whose ID the `data-ds` names (an `@<version>` suffix ignored): the `data-ds` of that node, or of the only element child the host wraps. The sample it stands in does not matter: `app-button` around a `data-ds="DS-BUTTON@3"` root in a sample of `DS-FORM` is owned by `DS-BUTTON` alone. Several owners: only for several IDs.
+The tag of a screen or a layout shell stands in no such sample, so it is none. A custom element unknown to the palette is none either: no finding in a screen or a layout stylesheet (UI-WEB-553), still a finding in an element stylesheet (UI-WEB-552). A palette with no custom element has no palette tag.
+
+### UI-WEB-555 — A tag finding is one line with the prefix `TAGSEL` for each stylesheet, selector and tag, and the OK line may count the screen and layout stylesheets
+- **kind:** req
+- **depends:** UI-WEB-75, UI-WEB-80, UI-WEB-552, UI-WEB-553, UI-WEB-556, UI-ENT-1
+
+A finding of UI-WEB-552 is the line `TAGSEL <stylesheet> <ID>: selector "<selector>" uses custom element "<tag>"`, and a finding of UI-WEB-553 is the line `TAGSEL <stylesheet> <entity path>: selector "<selector>" goes inside palette element "<tag>" owned by <ID>[, <ID>]`. `<ID>` of the first line is the element, `<entity path>` is the path of the screen or the layout as the entity discovery gives it (UI-ENT-1), the owners are in byte order of the IDs, comma and space between, and `<selector>` is written as in UI-WEB-75. `<tag>` is the name as UI-WEB-556 folds it.
+One line is printed for each stylesheet, selector and tag, however often the tag stands in the selector, in the one sorted output of the check. The exit codes, the `--root` option and the `UNPARSEABLE` line (UI-WEB-80), also for a screen or a layout stylesheet that the parser rejects, are as before.
+The OK line `ui-web-class-ownership: OK (<n> element stylesheets, <m> samples)` may also count the screen and layout stylesheets.
+
+### UI-WEB-556 — A tag is compared as CSS compares it in an HTML document, with escapes decoded and ASCII case folded; a namespace prefix does not hide it, and the cost is linear
+- **kind:** req
+- **depends:** UI-WEB-552, UI-WEB-553, UI-WEB-554
+
+A tag name in a selector and a tag name in a sample are compared ASCII case-insensitive and with the escapes of CSS decoded, so `APP-Button` and `app\2d button` name the same tag as `app-button`. A name with a namespace prefix, such as `*|app-button` or `ns|app-button`, is judged by the name after the prefix, so the prefix hides neither a custom element from UI-WEB-552 nor a palette tag from UI-WEB-553, and a name that has a `-` only in its prefix is not a custom element. Only the ASCII letters fold; a non-ASCII letter does not.
+The work of UI-WEB-554 for a sample, and of UI-WEB-552 and UI-WEB-553 for a stylesheet, grows linearly with the size of the text read, never with the product of the number of selectors and of the number of tags.
+
+### UI-WEB-557 — The class-ownership rule is not extended to the stylesheets of a screen and a layout, because a screen defines its own generic class names
+- **kind:** info
+- **depends:** UI-WEB-75, UI-WEB-121, UI-WEB-553
+
+The rule of UI-WEB-75 is not applied to a stylesheet of a screen or a layout. A screen defines generic class names of its own that also occur in samples, so the rule would report names that the screen owns by itself; such a stylesheet has no owner of a class (UI-WEB-121). Only the tag rule of UI-WEB-553 reads it.
+So a screen or a layout stylesheet that reaches into a palette element through a class, not a tag, is not caught.
+
+### UI-WEB-558 — A clipping rule in an element stylesheet that the passport does not declare in `clipped` is a finding that names the stylesheet, the element, the selector and the property
+- **kind:** req
+- **depends:** UI-PAL-28, UI-WEB-80, UI-WEB-103, UI-WEB-559, UI-WEB-560, UI-WEB-561
+
+The class-ownership check reports `CLIPPING <stylesheet> <ID>: selector "<selector>" clips text with <property>; let the text wrap or declare the place in clipped` for a rule that clips (UI-WEB-559) in a stylesheet of element `<ID>` when no entry of the `clipped` of that element names its selector (UI-WEB-560). The check exits 1, as in UI-WEB-80.
+There is one finding for each stylesheet and selector, whatever the number of rules with that selector in it and of clipping declarations in them. When a rule sets both `text-overflow` and a line clamp, the one finding names both properties in `<property>`; when several clip, it names each once, spelled in lower case, in byte order of the names and separated by `, `.
+The place is declared by the entry of UI-PAL-28 and nowhere else: a comment in the stylesheet declares nothing.
+
+### UI-WEB-559 — A declaration clips when it sets `text-overflow` to a value other than `clip`, or `line-clamp` or `-webkit-line-clamp` to a value other than `none`, and a CSS-wide keyword is neither
+- **kind:** req
+- **depends:** UI-WEB-558, UI-WEB-564
+
+A declaration clips (UI-WEB-558) in these cases only: `text-overflow` with a value that is not `clip` or a CSS-wide keyword (`initial`, `inherit`, `unset`, `revert`, `revert-layer`); `line-clamp` or `-webkit-line-clamp` with a value that is not `none` or such a keyword. Any other text clips, `auto` and `var(--x)` included: a value is not resolved. `!important` is not part of the value.
+`text-overflow` may have two values (the end of a line and its start): the declaration clips when either of them clips by this rule.
+Property names and values are compared ASCII case-insensitive with the escapes of CSS identifiers decoded, so `TEXT-OVERFLOW: Ellipsis` and `text-overflow: \65 llipsis` clip. Which selector a declaration belongs to is told by UI-WEB-564.
+
+### UI-WEB-560 — A `clipped` entry names a rule by its selector after the normalisation the check applies, one entry covers every rule with that selector, and an entry that names no clipping rule is a finding
+- **kind:** req
+- **depends:** UI-PAL-28, UI-PAL-29, UI-WEB-80, UI-WEB-558, UI-WEB-559, UI-WEB-561, UI-WEB-565
+
+A selector of an entry and the selector of a rule are equal as UI-WEB-565 says. One entry covers every rule of the element's stylesheets with that selector, the rules inside `@media` and the other at-rules among them.
+A stale entry is a finding `CLIPPED <spec> <ID>: selector "<selector>" names no clipping rule in a stylesheet of <ID>; remove the entry`, naming the passport, the element and the selector as the entry spells it. The entry is stale when no rule with that selector clips (UI-WEB-559) in any stylesheet of the element, whether the selector occurs in the stylesheets without clipping or not at all. The check exits 1, as in UI-WEB-80.
+
+### UI-WEB-561 — Each element declares the clipping of its own stylesheets: a base rule is declared at the base, and a screen, a layout, a global stylesheet and a generated copy are not judged
+- **kind:** req
+- **depends:** UI-PAL-29, UI-PAL-30, UI-WEB-78, UI-WEB-80, UI-WEB-81, UI-WEB-103, UI-WEB-106, UI-WEB-558, UI-WEB-560
+
+The clipping rules of a stylesheet are judged once, under the element whose own spec lists the stylesheet (UI-WEB-103), against the `clipped` of that spec only (UI-PAL-30). A derived element is never reported for a stylesheet it inherits, and an entry of its own that names a selector found only in a stylesheet of its base is stale (UI-WEB-560).
+The stylesheets of a screen and a layout are not judged, since the lint allows them no text property (UI-WEB-106). The stylesheets of UI-WEB-78 and a `styles` pointer that is no `.css` file (UI-WEB-81) are not read for it either.
+An element whose spec is malformed (UI-PAL-29) gets the `MALFORMED` finding of the check and no clipping finding. A stylesheet that the parser rejects gets the `UNPARSEABLE` line (UI-WEB-80) and no stale-entry finding, since its rules are not known; the other stylesheets of the element are still judged for undeclared clipping.
+
+### UI-WEB-562 — The check does not judge `white-space: nowrap` with `overflow: hidden` or a declaration that no style rule holds, adds no CI job and changes no exit code
+- **kind:** info
+- **depends:** UI-WEB-80, UI-WEB-558, UI-WEB-559
+
+The check does not judge the pair `white-space: nowrap` with `overflow: hidden`, which also cuts text. The pair is the visually-hidden technique (text kept for a screen reader) and the closed-popover technique, so a rule on it would report hidden text that is right.
+A declaration that no style rule holds, directly inside `@scope` or inside a top-level at-rule such as `@media`, belongs to no selector, so no entry can name it and it is not judged.
+The clipping check is part of `ui-web-class-ownership.cjs`, which already reads every element stylesheet and passport, so no job is added to the CI fragment. The exit codes stay as UI-WEB-80 gives them: 0 with no finding, 1 with one, 2 for a usage or config error.
+
+### UI-WEB-563 — The passport reference, the rule text of the style layer, the header of the script and the README of the layer state the clipping rule and its limit
+- **kind:** req
+- **depends:** UI-PAL-28, UI-WEB-558, UI-WEB-559, UI-WEB-560, UI-WEB-561, UI-WEB-562
+
+`stack/ui/palette.md` lists `clipped` among the optional keys of a passport with its shape (UI-PAL-28). `stack/ui-web/style.md` states the rule: clipped text is a finding unless the passport declares the place with a reason, the two finding lines of UI-WEB-558 and UI-WEB-560, the limit of UI-WEB-562 and that a base rule is declared at the base (UI-WEB-561).
+The header of `stack/ui-web/tooling/ui-web-class-ownership.cjs` lists the two finding lines, and `stack/ui-web/README.md` names the clipping rule where it describes the element stylesheet check.
+
+### UI-WEB-564 — A clipping declaration belongs to the selector of the style rule that holds it, and a block that is the value of a custom property holds none
+- **kind:** req
+- **depends:** UI-WEB-75, UI-WEB-115, UI-WEB-558, UI-WEB-559, UI-WEB-562
+
+A declaration belongs to the selector of the style rule that holds it, as the check reads that selector for UI-WEB-75: the rule's own prelude. A declaration directly in an at-rule nested in that rule (`@media`, `@supports`), or written under CSS nesting, belongs to the selector of the rule that holds it, and an at-rule adds no selector.
+A block that is the value of a custom property (`--foo: { ... }`) is no rule and holds no declaration to judge. A declaration that no style rule holds is the limit of UI-WEB-562.
+
+### UI-WEB-565 — The selector of a `clipped` entry and the selector of a rule are equal after one normalisation: white space, comments, escapes and a quoted plain name are folded, nothing else is
+- **kind:** req
+- **depends:** UI-PAL-29, UI-WEB-558, UI-WEB-560
+
+Folded: a line break and a run of white space become one space, a comment becomes one space, escapes of identifiers are decoded, and a double-quoted attribute value that is a plain name equals the same name written bare.
+Not folded: the case of a class name, white space around a combinator or a comma (`.a>.b` is not `.a > .b`), and the kind of quote where the quotes stay.
+The CLIPPING line prints the selector in this normal form, which as an entry names the same rule.

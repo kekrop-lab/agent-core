@@ -103,10 +103,10 @@ A percentage and a `fr` track are not raw: they state a proportion of the surrou
 
 ### UI-WEB-11 — Token references, keywords, zero, proportions, `url()` and `calc()` over tokens are accepted
 - **kind:** req
-- **depends:** UI-WEB-8, UI-WEB-9, UI-WEB-10
+- **depends:** UI-WEB-8, UI-WEB-9, UI-WEB-10, UI-WEB-549
 
-A declaration value passes when every part of it is a token reference (UI-WEB-8), a CSS keyword, `0`, a percentage, a `fr` track, a string, `url()`, or a `calc()`, `min()`, `max()` or `clamp()` whose operands are token references, unitless numbers or percentages.
-`calc(var(--space-2) * 2)` passes and `calc(var(--space-2) + 4px)` is rejected because of `4px`.
+A declaration value passes when every part of it is a token reference (UI-WEB-8), a CSS keyword, `0`, a percentage, a `fr` track, a string, `url()`, or a `calc()`, `min()`, `max()` or `clamp()` whose operands are token references, unitless numbers or percentages, except the lone product of a spacing token in a size property (UI-WEB-549).
+`calc(var(--space-2) * 2)` passes in a property outside the size properties of UI-WEB-549, such as `padding` or `gap`, and `calc(var(--space-2) + 4px)` is rejected because of `4px`.
 
 ### UI-WEB-12 — The rules apply to every declaration, custom properties and `font-family` included
 - **kind:** req

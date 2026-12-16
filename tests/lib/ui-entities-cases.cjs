@@ -507,6 +507,74 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   eq('UI-PAL-19 UI-PAL-20 the palette gives its readers the own list of each element', 'p||h1 h2 h6 x-tag a1', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.ownedTags.join(' ')).join('|'));
 }
 
+// ---- UI-PAL-28, UI-PAL-29, UI-PAL-30, UI-PAL-3, UI-PAL-4, UI-ENT-4, UI-STP-4, UI-STP-5, UI-STP-8: the optional list `clipped` of a base element or a block ----
+{
+  const root = tmp('ui-entities-clipped');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  const e = (selector, reason = 'the full text is in the title') => ({ selector, reason });
+  base(root, 'DS-LIST', 1, { clipped: [e('.label'), e(':where(:scope).tag > .name', 'a name is cut at the edge of a chip')] });
+  base(root, 'DS-NONE', 1);
+  base(root, 'DS-EMPTY', 1, { clipped: [] });
+  base(root, 'DS-CHILD', 1, { extends: 'DS-LIST@1' });
+  base(root, 'DS-CHILDLIST', 1, { extends: 'DS-LIST@1', clipped: [e('.own')] });
+  base(root, 'DS-ALL', 1, { clipped: [e('.a')], ownedTags: ['h1'], customProperties: ['--a'] });
+  // Two selectors that differ in letter case, and selectors of any spelling that are not duplicates, are all valid: the passport reader judges the shape only.
+  base(root, 'DS-CASE', 1, { clipped: [e('.Box'), e('.box'), e('.a, .b'), e('.a'), e('"unclosed'), e('.x[y="'), e('/* open'), e('(('), e('\\')] });
+  block(root, 'DS-BLOCKLIST', 1, { clipped: [e('.cell')] });
+  const bad = {
+    'DS-NOTARRAY': 'x', 'DS-OBJ': { selector: '.a', reason: 'r' }, 'DS-NULL': null, 'DS-NUM': 7, 'DS-BOOL': false,
+    'DS-ENTSTR': ['.a'], 'DS-ENTNULL': [null], 'DS-ENTNUM': [1], 'DS-ENTARR': [['.a', 'r']], 'DS-ENTTRUE': [true],
+    'DS-EXTRAKEY': [{ selector: '.a', reason: 'r', note: 'x' }], 'DS-OTHERKEYS': [{ sel: '.a', why: 'r' }], 'DS-ENTEMPTYOBJ': [{}],
+    'DS-NOREASON': [{ selector: '.a' }], 'DS-NOSELECTOR': [{ reason: 'r' }],
+    'DS-SELNUM': [{ selector: 1, reason: 'r' }], 'DS-REASONNUM': [{ selector: '.a', reason: 1 }], 'DS-SELNULL': [{ selector: null, reason: 'r' }], 'DS-REASONNULL': [{ selector: '.a', reason: null }],
+    'DS-SELARR': [{ selector: ['.a'], reason: 'r' }], 'DS-REASONOBJ': [{ selector: '.a', reason: {} }],
+    'DS-SELEMPTY': [e('')], 'DS-SELBLANK': [e('   ')], 'DS-SELTAB': [e('\t\n')], 'DS-REASONEMPTY': [e('.a', '')], 'DS-REASONBLANK': [e('.a', ' \t\n ')], 'DS-REASONNBSP': [e('.a', ' ')],
+    'DS-DUP': [e('.a'), e('.b'), e('.a')], 'DS-DUPSPACE': [e('.a  .b'), e('.a .b')], 'DS-DUPEDGE': [e('.a'), e('  .a\n')], 'DS-DUPESC': [e('.box'), e('.\\62 ox')], 'DS-DUPESC2': [e('.b\\6fx'), e('.bo\\78')],
+    'DS-DUPCOMMENT': [e('.a .b'), e('.a/* x */.b')], 'DS-DUPTAB': [e('.a\t.b'), e('.a\n.b')], 'DS-DUPUNREAD': [e('"unclosed'), e('"unclosed')], 'DS-DUPUNREAD2': [e('((', 'r1'), e('((', 'r2')],
+    'DS-DUPATTR': [e('[data\\2d x="a"]'), e('[data-x="a"]')], 'DS-DUPCRLF': [e('.a\r\n.b'), e('.a .b')],
+  };
+  for (const [id, v] of Object.entries(bad)) base(root, id, 1, { clipped: v });
+  block(root, 'DS-BLOCKBAD', 1, { clipped: [{ selector: '.a' }] });
+  screen(root, 'with-list', { clipped: 'ignored' });
+  layout(root, 'with-list', { clipped: 7 });
+  const r = ent.discover(root);
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const reason = (p) => r.problems.find((x) => x.path === p).reason;
+  const own = (id) => JSON.stringify(r.entries.find((x) => x.id === id).own.clipped);
+  eq('UI-PAL-28 UI-PAL-4 UI-STP-4 the list is read in the order written, each entry as written', JSON.stringify([e('.label'), e(':where(:scope).tag > .name', 'a name is cut at the edge of a chip')]), own('DS-LIST'));
+  eq('UI-PAL-28 an element without the key declares no place', '[]', own('DS-NONE'));
+  eq('UI-PAL-28 an empty array declares no place and makes no passport malformed', '[]|', `${own('DS-EMPTY')}|${code(pp(BASE('DS-EMPTY'), 'ds-empty'))}`);
+  eq('UI-PAL-28 UI-PAL-4 UI-STP-5 a block carries the list too', JSON.stringify([e('.cell')]), own('DS-BLOCKLIST'));
+  eq('UI-PAL-28 UI-PAL-4 the three optional lists are independent keys of one passport', JSON.stringify([e('.a')]), own('DS-ALL'));
+  eq('UI-PAL-28 UI-PAL-29 a valid list makes no passport malformed', '', code(pp(BASE('DS-LIST'), 'ds-list')));
+  eq('UI-PAL-29 two selectors that differ in letter case, or that only share a part, are not duplicates, and a selector that is no selector is no malformed shape', '', code(pp(BASE('DS-CASE'), 'ds-case')));
+  for (const id of Object.keys(bad)) eq(`UI-PAL-29 UI-ENT-4 a value or an entry that UI-PAL-29 does not describe makes the passport of ${id} malformed`, 'malformed', code(pp(BASE(id), id.toLowerCase())));
+  eq('UI-PAL-29 UI-ENT-4 UI-STP-8 a block with an entry that lacks the reason is malformed', 'malformed', code(pp(BLOCK('DS-BLOCKBAD'), 'ds-blockbad')));
+  eq('UI-PAL-29 UI-ENT-4 the entity of a malformed passport gets no resolved contract', 'null', JSON.stringify((r.entries.find((x) => x.id === 'DS-DUP') || { states: null }).states));
+  eq('UI-PAL-29 UI-ENT-4 the reason of a value that is no array names the key and the value', '"clipped" must be an array of {"selector", "reason"} objects, got "x"', reason(pp(BASE('DS-NOTARRAY'), 'ds-notarray')));
+  eq('UI-PAL-29 UI-ENT-4 the reason of an entry that is no object names the key and the entry', '"clipped" entry ".a" must be an object with the keys "selector" and "reason"', reason(pp(BASE('DS-ENTSTR'), 'ds-entstr')));
+  eq('UI-PAL-29 UI-ENT-4 the reason of a key outside the two names the key', '"clipped" entry {"selector":".a","reason":"r","note":"x"} has the key "note"; only "selector" and "reason" are allowed', reason(pp(BASE('DS-EXTRAKEY'), 'ds-extrakey')));
+  eq('UI-PAL-29 UI-ENT-4 the reason of a missing key names the key', '"clipped" entry {"selector":".a"} lacks the key "reason"', reason(pp(BASE('DS-NOREASON'), 'ds-noreason')));
+  eq('UI-PAL-29 UI-ENT-4 the reason of a blank selector names the key', '"clipped" entry {"selector":"   ","reason":"the full text is in the title"}: "selector" must be a string with at least one character other than white space', reason(pp(BASE('DS-SELBLANK'), 'ds-selblank')));
+  eq('UI-PAL-29 UI-ENT-4 the reason of a repeated selector names it and says why', '"clipped" entry ".a" repeats a selector: one entry covers every rule with that selector', reason(pp(BASE('DS-DUP'), 'ds-dup')));
+  eq('UI-PAL-29 UI-ENT-4 a selector that repeats after the normalisation of UI-WEB-560 is named as the second entry spells it', '"clipped" entry ".bo\\\\78" repeats a selector: one entry covers every rule with that selector', reason(pp(BASE('DS-DUPESC2'), 'ds-dupesc2')));
+  const sl = r.problems.filter((x) => x.path.includes('/screens/') || x.path.includes('/layouts/'));
+  check('UI-PAL-28 UI-STP-8 a screen passport and a layout passport define no such key: it is ignored, whatever its value', sl.length === 0, JSON.stringify(sl));
+  eq('UI-PAL-30 an element that extends another has an empty own list, whatever the chain lists', '[]', own('DS-CHILD'));
+  eq('UI-PAL-30 an element that extends another and lists places has its own and none of the chain', JSON.stringify([e('.own')]), own('DS-CHILDLIST'));
+  const resolved = r.entries.find((x) => x.id === 'DS-CHILDLIST');
+  check('UI-PAL-30 the list is no entry of the resolved contract that UI-PAL-11 builds', !('clipped' in resolved) && resolved.states !== null, 'the resolved entry carries it');
+  const el = (id) => require(LINKAGE).readPalette(root).elements.get(id);
+  eq('UI-PAL-28 UI-PAL-30 the palette gives its readers the own list of each element', JSON.stringify([[e('.own')], [], [e('.label'), e(':where(:scope).tag > .name', 'a name is cut at the edge of a chip')]]), JSON.stringify([el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((x) => x.clipped)));
+  // UI-PAL-3: the key is no reason for a new version, so a passport that differs from another only in `clipped` is the same element at the same version.
+  const lroot = tmp('ui-entities-clipped-version');
+  base(lroot, 'DS-V', 1, { clipped: [e('.a')] });
+  const lk = run(LINKAGE, ['--root', lroot, 'check']);
+  eq('UI-PAL-3 a change of the list needs no version increase: the linkage check has nothing to say', '0|ui-linkage: OK (1 elements, 0 components)', `${lk.status}|${lk.stdout.trim()}`);
+  // The normalisation that judges a duplicate is the one function of the class-ownership check.
+  eq('UI-PAL-29 UI-WEB-560 the reader exports the normalisation: white space collapsed and trimmed, escapes decoded, a comment one space, nothing else folded', '.a .box > .Box', ent.normaliseSelector('  .a\t\n.\\62 ox/* c */>\n .Box '));
+}
+
 // ---- UI-PAL-22 to UI-PAL-27, UI-PAL-4, UI-PAL-6, UI-PAL-10, UI-PAL-11, UI-PAL-14, UI-PAL-15, UI-ENT-3, UI-ENT-4, UI-LNK-32: the optional key `dropStates` ---
 {
   const root = tmp('ui-entities-drop-states');
