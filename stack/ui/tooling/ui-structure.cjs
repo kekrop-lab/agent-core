@@ -5,7 +5,9 @@
 // only base elements and blocks, a screen and a layout use only blocks and layout containers, a screen embeds no
 // screen, the "built from" of a passport equals what its template uses, code has a `design/` subfolder (the merge
 // gate), a block that is only a base element plus part elements (`base-pair`), a base element whose ID has a
-// listed domain word as a segment of its ID, of an own variant name or of an own state name (`domain-word`), and at the release checkpoint a
+// listed domain word as a segment of its ID, of an own variant name or of an own state name (`domain-word`), a component
+// below a `_support/` folder of a group or a domain whose template uses a base element, a block, a screen or a layout
+// (`support-palette`; an unreadable `_support/` template is a `template` finding), and at the release checkpoint a
 // designed entity with no code that an implemented screen reaches fails.
 //
 // Deliberately NOT here: reading a template (ui-composition.cjs is the one reader), finding an entity
@@ -15,7 +17,8 @@
 //
 // Node core only (no third-party dependency), no build step. Run from the project root:
 //   node ui-structure.cjs check [--root <dir>] [--release]
-// Output: one stdout line per finding, `<entity path>: [ui-structure/<rule>] <message>`, sorted, then with --release
+// Output: one stdout line per finding, `<entity path>: [ui-structure/<rule>] <message>` (the path of the component file
+// for `support-palette` and for a `template` finding of a `_support/` component), sorted, then with --release
 // the lines `designed, not implemented: <entity path>`, then the last line `ui-structure: OK` or
 // `ui-structure: <n> findings`.
 // Exit: 0 no finding; 1 at least one finding; 2 usage error (an unknown command or option, a --root that is not a
@@ -125,7 +128,7 @@ const ids = (list) => [...list].sort(cmp).join(', ');
 // Returns {findings: [{path, rule, message}], designed: [path]}.
 function runChecks(root, options) {
   const config = readConfig(root);
-  const { entities: all, problems } = composition.compose(root);
+  const { entities: all, problems, support } = composition.compose(root);
   const findings = [];
   const add = (p, rule, message) => findings.push({ path: p, rule, message });
 
@@ -182,6 +185,16 @@ function runChecks(root, options) {
         if (extra.length > 0) parts.push(`extra ${ids(extra)}`);
         add(e.path, 'built-from', `builtFrom differs from the template: ${parts.join('; ')}`);
       }
+    }
+  }
+
+  // UI-SCK-30, UI-SCK-31: a `_support/` component is no entity, so nothing else reads its template; a palette entity it
+  // draws would be missing from `built-from` and `base-palette` with a green run. Judged on every run, whatever the
+  // problems of the discovery, and by the path of the component file.
+  for (const { file, composition: c } of support) {
+    for (const u of c.unreadable) add(file, 'template', `cannot be read: ${u.reason} ${at(u)}`);
+    for (const u of c.uses) {
+      add(file, 'support-palette', `draws the ${u.level} ${u.id !== null ? u.id : u.path} ${at(u)}; make the component a block or a base element in its own folder, or draw the markup in the template of its user`);
     }
   }
 

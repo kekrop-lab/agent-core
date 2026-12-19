@@ -41,10 +41,10 @@ The enumeration of the layers in the facts of the repository layout (MAP-STK-7 a
 
 ### UI-ANG-7 — The palette components live only in `src/ui/base/<group>/<element>/` and `src/ui/blocks/<domain>/<element>/`, and nothing else lives in `src/ui/`
 - **kind:** req
-- **depends:** UI-ANG-3, UI-LAY-2, UI-STL-1, UI-STR-10
+- **depends:** UI-ANG-3, UI-LAY-2, UI-STL-1, UI-STR-10, UI-SCK-30
 
 Palette components live only in `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks), by UI-STL-1. Groups and domains are by meaning (UI-STR-10); their names are the project's choice. Nothing else lives in `src/ui/`, with one exception: the helpers of a group.
-The helpers of a group are the non-element code of that group or domain alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `_support/`, of the group folder (`src/ui/base/<group>/_support/`) or the domain folder (`src/ui/blocks/<domain>/_support/`), and nowhere else in `src/ui/`. It holds no palette element.
+The helpers of a group are the non-element code of that group or domain alone (for example an id generator, a code-point counter, a Storybook-only state directive). They live in one dedicated subfolder, `_support/`, of the group folder (`src/ui/base/<group>/_support/`) or the domain folder (`src/ui/blocks/<domain>/_support/`), and nowhere else in `src/ui/`. It holds no palette element, and no component in it draws a palette entity: the structure checker reports one that does (UI-SCK-30).
 
 ### UI-ANG-8 — Each component, directive and pipe has its own folder, with its test beside it
 - **kind:** req

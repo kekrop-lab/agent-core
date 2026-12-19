@@ -78,12 +78,15 @@ At every other width the fact is not compared. A y coordinate and a height are n
 `<path>` is the entity path of the screen, `<state>@<width>` is the field of UI-WEB-284, `<fact>` is `container`, `columns`, `blocks` or `overflow`, and the two values are those the fact gives (a render failure has its own `<fact>`, `render`).
 A pair that differs in several facts at one width gives one line for each, and no line when no fact differs. A line that would be printed twice is printed once. Its sort and exit are those of UI-WEB-30.
 
-### UI-WEB-316 — A sample or a story that cannot be rendered is the finding `SAMPLE-DRIFT <path> <state>@<width> render sample=<value> story=<value>`
+### UI-WEB-316 — A sample or a story that cannot be rendered is the finding `SAMPLE-DRIFT <path> <state>@<width> render sample=<value> story=<value>`, followed by `: <message>` when a failed side has one
 - **kind:** req
 - **depends:** UI-WEB-305, UI-WEB-315
 
 A pair is a render failure at a width when its sample file cannot be read or loaded, when the story does not render, or when the snapshot of either cannot be taken. The pair is then neither compared nor skipped: the one `render` line is printed, with `ok` for the side that rendered and a one-word reason (`unreadable`, `no-root` or `error`) for the side that did not.
 The line is printed for the pair, once per width, whichever side failed.
+The values and their words do not change with a message.
+When a failed side has a message, the line ends with `: <message>` after the two values. It is the first non-empty line of that side's error, as it is (for the story: the story id and the first line of the `play` error). When both sides have one, the story's comes first, then the sample's, separated by `; `.
+Nothing is appended when no error is behind the failure (`no-root`, a missing snapshot) or the message is empty; a side without a message adds no separator. The finding stays one line.
 
 ### UI-WEB-317 — A `SAMPLE-DRIFT` finding fails every run, is no debt line, and adds no image to the count of the OK line
 - **kind:** req

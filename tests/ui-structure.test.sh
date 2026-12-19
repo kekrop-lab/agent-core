@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the structure checks of stack/ui (stack/ui/tooling/ui-structure.cjs and the job fragment
-# stack/ui/ci/ui-structure.yml; agent-core Task #1178; facts UI-SCK-7..16 and UI-SCK-19 in
+# stack/ui/ci/ui-structure.yml; agent-core Task #1178; facts UI-SCK-7..16, UI-SCK-19 and UI-SCK-30..33 in
 # docs/ui/structure-checks.md). The cases live in tests/lib/ui-structure-cases.cjs and run the script the way the
 # CI job does, against a fixture project of tests/lib/ui-structure-fixture.cjs for the Angular adapter and again for
 # the React Native adapter: per check (base-palette, composition, nested-screen, built-from, design-first,

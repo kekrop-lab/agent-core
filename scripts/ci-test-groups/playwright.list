@@ -25,3 +25,4 @@ sh tests/ui-web-capture-wait-browser.test.sh
 sh tests/ui-rn-story-wait-browser.test.sh
 sh tests/ui-story-wait-phases-browser.test.sh
 sh tests/ui-web-capture-no-fullpage-browser.test.sh
+sh tests/ui-story-play-failure-browser.test.sh

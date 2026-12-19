@@ -12,6 +12,7 @@
 //     tpl items:          'use:<key>' an element of another entity; 'foreign' an element of no entity (<p> / <Text>);
 //                          'container' a layout container; 'slot' the place of a screen (Angular: router-outlet);
 //                          'raw:<text>' the text as it is, inside the container
+//   putSupport(root, platform, dir, name, items) -> writes a component below a `_support/` folder, returns its file
 //   where(root, file, needle) -> `<file>:<line>` of the first line of the file that holds the needle
 //
 // The default project passes every structure check, with and without --release.
@@ -118,6 +119,17 @@ function build(root, platform, over) {
   }
 }
 
+// A component below a `_support/` folder (UI-SCK-32): written for the platform at `dir` with the template items of the
+// entities above (`dir` is a folder path; `name` is kebab-case, its selector is `ds-support-<name>`). Returns the
+// file written, relative to the root.
+function putSupport(root, platform, dir, name, items) {
+  const comp = name.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const e = { dir, name, comp, sel: `ds-support-${name}` };
+  const file = platform === 'angular' ? `${dir}/${name}.component.ts` : `${dir}/${comp}.tsx`;
+  put(root, file, platform === 'angular' ? angularFile(e, items) : rnFile(e, items));
+  return file;
+}
+
 // The file of an entity that holds its template, for the platform.
 function fileOf(platform, key) {
   const e = ENT[key];
@@ -134,4 +146,4 @@ function where(root, file, needle) {
 // The text that stands for a use of the entity in the template of the platform.
 const useText = (platform, key) => (platform === 'angular' ? `<${ENT[key].sel}>` : `<${ENT[key].comp} />`);
 
-module.exports = { ENT, build, fileOf, where, useText };
+module.exports = { ENT, build, fileOf, where, useText, putSupport };

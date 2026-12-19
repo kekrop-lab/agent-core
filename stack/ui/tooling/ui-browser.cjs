@@ -211,6 +211,8 @@ async function waitForRoot(page, id, attribute, options) {
 // UI-WEB-302: the DOM of a story counts as quiet after this long with no mutation (the figure of UI-WA-47).
 const QUIET_DOM_MS = 300;
 const PHASE_POLL_MS = 50;
+// How long the event of a failed play function is waited for when the poll sees 'errored' first (well under a second).
+const ERRORED_GRACE_MS = 400;
 
 // The wait of a story that is captured or scanned, after Storybook marked it shown (`sb-show-main`, which only says the mount STARTED),
 // shared by the screenshot renderers and the accessibility story scan (UI-WEB-302, UI-RN-74, UI-WA-55), in this order: content in the
@@ -235,24 +237,58 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   const rootWaitMs = Math.max(0, ROOT_WAIT_MS - (Date.now() - contentStart));
   const deadline = Date.now() + storyTimeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
-  // The render phase of the preview (Storybook 7+: currentRender.phase, 'errored' when the render or the play function failed). The render
-  // and the play function are over in 'completed', 'afterEach' and 'finished': 'completed' is transient in Storybook 10, which goes on to
-  // 'afterEach' and 'finished' within a few ms, so a poll that starts late never sees it. Any other phase (playing, aborted, unknown ones)
-  // keeps waiting. A preview with no such phase (older, custom, or no Storybook) skips this wait only.
+  // The render phase of the preview (Storybook 7+: currentRender.phase). The render and the play function are over in 'completed',
+  // 'afterEach' and 'finished': 'completed' is transient in Storybook 10, which goes on to 'afterEach' and 'finished' within a few ms, so a
+  // poll that starts late never sees it. Any other phase (playing, aborted, unknown ones) keeps waiting. A preview with no such phase
+  // (older, custom, or no Storybook) skips this wait only. 'errored' (or the error display) is a render that failed, but NOT where a failed
+  // play function ends: Storybook 10 passes through 'errored' for a moment, emits `playFunctionThrewException` (or
+  // `unhandledErrorsWhilePlaying`, an array of errors) on the preview channel and goes on to 'finished' with no error display. The channel
+  // keeps the arguments of the last event of each type (`last`) and both events precede 'completing', so the same evaluation that sees the
+  // render over reads them: no listener to install before the story, no second race with the next phase. A payload is a serialized error
+  // (`name`, `message`, `stack`); one with no message is still a failure and is named by its name. A story the poll has seen in 'errored'
+  // is never accepted, whatever phase it ends in: it is refused with the error line when the event is readable (also after the phase moved
+  // on) and with the generic message when it is not (no channel, no `last`, a `last` that throws, no event within the grace).
   let phase;
   try {
-    phase = await page.waitForFunction(() => {
+    phase = await page.waitForFunction((graceMs) => {
       const preview = window.__STORYBOOK_PREVIEW__;
       const render = preview && typeof preview === 'object' ? preview.currentRender : null;
-      if (!render || typeof render.phase !== 'string') return 'none';
-      if (render.phase === 'errored' || document.body.classList.contains('sb-show-errordisplay')) return 'errored';
-      return ['completed', 'afterEach', 'finished'].includes(render.phase) ? 'completed' : false;
-    }, undefined, { timeout: remaining(), polling: PHASE_POLL_MS });
+      // A page this poll has seen in 'errored' stays failed: the marker is set at the first look and nothing below clears it.
+      const wasErrored = window.__uiWebErroredSince !== undefined;
+      if (!render || typeof render.phase !== 'string') return wasErrored ? { state: 'errored', playError: null } : { state: 'none' };
+      const errored = render.phase === 'errored' || document.body.classList.contains('sb-show-errordisplay');
+      if (errored && !wasErrored) window.__uiWebErroredSince = performance.now();
+      if (!errored && !['completed', 'afterEach', 'finished'].includes(render.phase)) return false;
+      let playError = null;
+      const line = (err) => {
+        const text = err && typeof err === 'object' ? (typeof err.message === 'string' ? err.message : '') : (typeof err === 'string' ? err : '');
+        const first = text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).find((l) => l.trim() !== '');
+        if (first !== undefined) return first.trim();
+        return err && typeof err === 'object' && typeof err.name === 'string' && err.name !== '' ? err.name : 'an error with no message';
+      };
+      // No guard on the channel or on `last`: a page with no channel, a channel with no `last` and a `last` that throws all end in the catch,
+      // which keeps the story as it was judged before (it is no failure of the story).
+      try {
+        const channel = window.__STORYBOOK_ADDONS_CHANNEL__;
+        const threw = channel.last('playFunctionThrewException');
+        const unhandled = channel.last('unhandledErrorsWhilePlaying');
+        if (Array.isArray(threw)) playError = line(threw[0]);
+        else if (Array.isArray(unhandled)) playError = line(Array.isArray(unhandled[0]) ? unhandled[0][0] : unhandled[0]);
+      } catch (_) { /* a channel that cannot answer is no failure of the story */ }
+      // 'errored' with no error display and no event yet: the event may be emitted a moment after the phase is set, so it gets a short grace
+      // from the first look at that phase; a preview that stays in 'errored' with no event is refused when the grace is over. A render that
+      // went on from 'errored' to the end has no more time to give: the event is read now, and with none the story is refused all the same.
+      if (errored && playError === null && !document.body.classList.contains('sb-show-errordisplay')
+        && performance.now() - window.__uiWebErroredSince < graceMs) return false;
+      return { state: errored || window.__uiWebErroredSince !== undefined ? 'errored' : 'completed', playError };
+    }, ERRORED_GRACE_MS, { timeout: remaining(), polling: PHASE_POLL_MS });
   } catch (e) {
     if (e.name === 'TimeoutError') throw new BrowserError(`the story ${storyId} does not reach the completed render (its play function included) within ${storyTimeoutMs} ms`);
     throw e;
   }
-  if ((await phase.jsonValue()) === 'errored') throw new BrowserError(`the story ${storyId} failed to render or its play function threw`);
+  const outcome = await phase.jsonValue();
+  if (outcome.playError !== undefined && outcome.playError !== null) throw new BrowserError(`the story ${storyId} failed to render or its play function threw: ${outcome.playError}`);
+  if (outcome.state === 'errored') throw new BrowserError(`the story ${storyId} failed to render or its play function threw`);
   // A mutation observer from here on: the DOM is quiet once the last mutation is QUIET_DOM_MS old.
   await page.evaluate(() => {
     const state = { last: performance.now() };

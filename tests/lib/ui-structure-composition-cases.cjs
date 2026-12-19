@@ -1,5 +1,5 @@
 // tests/lib/ui-structure-composition-cases.cjs — the cases of tests/ui-structure-composition.test.sh (facts UI-SCK-1
-// to UI-SCK-6 and UI-SCK-18): the composition parser stack/ui/tooling/ui-composition.cjs, required and never run.
+// to UI-SCK-6, UI-SCK-18 and UI-SCK-32): the composition parser stack/ui/tooling/ui-composition.cjs, required and never run.
 // Every fixture is a project of tests/lib/ui-structure-fixture.cjs in a scratch directory; the Angular adapter is
 // held against `.ts` components with an inline template or a templateUrl file, the React Native adapter against
 // `.tsx` files read by the text scan. Node core only.
@@ -39,6 +39,7 @@ for (const platform of ['angular', 'rn']) {
   eq(`UI-SCK-1 ${platform}: one entry per entity, sorted by path in byte order`, Object.values(ENT).map((e) => e.dir).sort().join(' '), r.entities.map((x) => x.entity.path).join(' '));
   const keys = ['name', 'level', 'group', 'path', 'passport', 'data'];
   const lists = ['uses', 'slots', 'foreign', 'unreadable'];
+  eq(`UI-SCK-1 UI-SCK-32 ${platform}: the result is exactly {entities, problems, support}, and the default project has no _support component`, 'entities,problems,support 0', `${Object.keys(r).join(',')} ${r.support.length}`);
   eq(`UI-SCK-1 ${platform}: an entry is exactly {entity, composition}`, 'entity,composition', Object.keys(r.entities[0]).join(','));
   check(`UI-SCK-1 ${platform}: entity has the keys of the discovery and no list of the record, composition has the four lists and nothing else`,
     r.entities.every((x) => keys.every((k) => k in x.entity) && ['uses', 'foreign', 'unreadable'].every((k) => !(k in x.entity)) && Object.keys(x.composition).join() === lists.join()), Object.keys(r.entities[0].entity).join(','));
@@ -374,6 +375,68 @@ for (const platform of ['angular', 'rn']) {
   const home = discoveryOf(r, 'home');
   eq(`UI-SCK-20 ${platform}: a screen's record has its own slots list next to its entity`, '0', String(entityOf(r, 'home').slots.length));
   check(`UI-SCK-20 ${platform}: the screen entity has no slots of the record`, home.slots === undefined);
+}
+
+// ---- UI-SCK-32: the `support` list ----------------------------------------------------------------------------------------------------------
+for (const platform of ['angular', 'rn']) {
+  const DOMAIN = 'src/ui/blocks/forms/_support';
+  const GROUP = 'src/ui/base/controls/_support';
+  const root = tmp(`sck32-${platform}`);
+  fx.build(root, platform);
+  const zeta = fx.putSupport(root, platform, `${DOMAIN}/zeta`, 'zeta', ['use:icon', 'foreign']);
+  const deep = fx.putSupport(root, platform, `${GROUP}/a/b/deep`, 'deep', ['use:field', 'use:home']);
+  const own = fx.putSupport(root, platform, `${GROUP}/own`, 'own', ['foreign', 'container']);
+  // not entries: a file with no component, a spec, a story, a declaration and a test file, a folder of nothing, a node_modules folder,
+  // and a `_support` folder that lies in no group or domain folder
+  put(root, `${DOMAIN}/helper.ts`, "import { Icon } from '../../../base/controls/icon/Icon';\nexport const kinds = [Icon];\n");
+  put(root, `${DOMAIN}/zeta/zeta.component.spec.ts`, ng('ds-support-spec', '<ds-icon></ds-icon>'));
+  put(root, `${DOMAIN}/zeta/zeta.component.stories.ts`, ng('ds-support-story', '<ds-icon></ds-icon>'));
+  put(root, `${DOMAIN}/zeta/types.d.ts`, 'export declare const x: string;\n');
+  put(root, `${DOMAIN}/zeta/Zeta.test.tsx`, 'export const T = () => <Icon />;\n');
+  put(root, `${DOMAIN}/empty/.gitkeep`, '');
+  fx.putSupport(root, platform, `${DOMAIN}/node_modules/dep`, 'dep', ['use:icon']);
+  fx.putSupport(root, platform, 'src/lib/_support/row', 'row', ['use:icon']);
+  fx.putSupport(root, platform, 'src/features/core/_support/row', 'row', ['use:icon']);
+  const r = compose(root);
+  eq(`UI-SCK-32 ${platform}: one entry per component file at any depth, sorted by file in byte order`, [deep, own, zeta].sort().join(' '), r.support.map((x) => x.file).join(' '));
+  eq(`UI-SCK-32 ${platform}: an entry is exactly {file, composition}, the composition has the four lists`, 'file,composition uses,slots,foreign,unreadable', `${Object.keys(r.support[0]).join()} ${Object.keys(r.support[0].composition).join()}`);
+  eq(`UI-SCK-32 ${platform}: the _support folder is no entity`, Object.values(ENT).map((e) => e.dir).sort().join(' '), r.entities.map((x) => x.entity.path).join(' '));
+  const designFile = fx.putSupport(root, platform, `${DOMAIN}/design/x`, 'x', ['use:icon']);
+  const designDeep = fx.putSupport(root, platform, `${GROUP}/row/design`, 'y', ['use:icon']);
+  const r2 = compose(root);
+  eq(`UI-SCK-32 ${platform}: a folder named design below _support/ is read at any depth`, [designFile, designDeep].sort().join(' '),
+    r2.support.map((x) => x.file).filter((f) => f === designFile || f === designDeep).sort().join(' '));
+  const of = (file) => r.support.find((x) => x.file === file).composition;
+  eq(`UI-SCK-32 ${platform}: the record is the one of UI-SCK-2 for the file alone`, `${ENT.icon.dir}@${fx.where(root, zeta, fx.useText(platform, 'icon'))} ${platform === 'angular' ? 'p' : 'Text'}`,
+    `${of(zeta).uses.map((u) => `${u.path}@${u.file}:${u.line}`).join()} ${of(zeta).foreign.map((x) => x.name).join()}`);
+  eq(`UI-SCK-32 ${platform}: a block and a screen are uses, with their level and ID`, 'screen null block DS-FIELD',
+    of(deep).uses.map((u) => `${u.level} ${u.id}`).join(' '));
+  eq(`UI-SCK-32 ${platform}: a component with only its own markup is an entry with no use`, '0', String(of(own).uses.length));
+}
+{
+  // a templateUrl file, an unreadable template, a tag or an import of another _support component, a root of both platforms
+  const DOMAIN = 'src/ui/blocks/forms/_support';
+  const root = tmp('sck32-url');
+  fx.build(root, 'angular');
+  put(root, `${DOMAIN}/row/row.component.ts`, "import { Component } from '@angular/core';\n@Component({ selector: 'ds-support-row', templateUrl: './row.component.html' })\nexport class RowComponent {}\n");
+  put(root, `${DOMAIN}/row/row.component.html`, '<div>\n  <ds-icon></ds-icon>\n  <ds-support-other></ds-support-other>\n</div>\n');
+  put(root, `${DOMAIN}/other/other.component.ts`, ng('ds-support-other', '<p></p>'));
+  put(root, `${DOMAIN}/bad/bad.component.ts`, "import { Component } from '@angular/core';\n\n@Component({\n  selector: 'ds-support-bad',\n  templateUrl: URL,\n})\nexport class X {}\n");
+  const r = compose(root);
+  const row = r.support.find((x) => x.file === `${DOMAIN}/row/row.component.ts`).composition;
+  eq('UI-SCK-32 UI-SCK-3 a templateUrl file is read, the place is the template file', `${ENT.icon.dir}@${DOMAIN}/row/row.component.html:2`, row.uses.map((u) => `${u.path}@${u.file}:${u.line}`).join());
+  eq('UI-SCK-32 UI-SCK-18 the tag of another _support component is foreign', 'ds-support-other', row.foreign.map((f) => f.name).join());
+  eq('UI-SCK-32 an unreadable template is in the unreadable list of its entry', `${DOMAIN}/bad/bad.component.ts:5 templateUrl is not a string literal`,
+    r.support.find((x) => x.file === `${DOMAIN}/bad/bad.component.ts`).composition.unreadable.map((u) => `${u.file}:${u.line} ${u.reason}`).join());
+  const mixed = tmp('sck32-mixed');
+  fx.build(mixed, 'angular', { icon: { platform: 'rn' } });
+  put(mixed, `${DOMAIN}/rn/Other.tsx`, "import { View } from 'react-native';\nexport const Other = () => <View />;\n");
+  put(mixed, `${DOMAIN}/rn/Rn.tsx`, "import { View } from 'react-native';\nimport { Other } from './Other';\nimport { Icon } from '../../../../base/controls/icon/Icon';\nexport const Rn = () => <View><Other /><Icon /></View>;\n");
+  fx.putSupport(mixed, 'angular', `${DOMAIN}/ng`, 'ng', ['foreign']);
+  const m = compose(mixed);
+  eq('UI-SCK-32 UI-SCK-5 the adapter follows from the file: both platforms in one _support folder', `${DOMAIN}/ng/ng.component.ts ${DOMAIN}/rn/Other.tsx ${DOMAIN}/rn/Rn.tsx`, m.support.map((x) => x.file).join(' '));
+  const rn = m.support.find((x) => x.file === `${DOMAIN}/rn/Rn.tsx`).composition;
+  eq('UI-SCK-32 UI-SCK-18 an import of another _support component is foreign, the palette import is a use', `${ENT.icon.dir} Other`, `${rn.uses.map((u) => u.path).join()} ${rn.foreign.map((f) => f.name).join()}`);
 }
 
 finish('the composition parser reads the Angular and the React Native templates into uses, slots, foreign and unreadable lists');

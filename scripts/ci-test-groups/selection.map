@@ -105,6 +105,8 @@ watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/ui/tooling/pre
 # ui-files.cjs) and opens it in a real browser through ui-browser.cjs, so a change to one of them runs this group.
 watch tests-playwright stack/ui/tooling/ui-board.cjs stack/ui/tooling/ui-board-changes.cjs stack/ui/tooling/ui-board-delta.cjs stack/ui/tooling/ui-board-story-cache.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-board-reporter.js stack/ui/tooling/ui-composition.cjs stack/ui/tooling/ui-entities.cjs
 watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
+# #1376: tests/ui-story-play-failure-browser.test.sh pins the Storybook version of the two layer READMEs (the table row of versions), so a change to one of them runs this group.
+watch tests-playwright stack/ui-web/README.md stack/ui-react-native/README.md
 
 # tests-eslint (#991; one test, CI-only, real eslint and eslint-plugin-boundaries): tests/ui-angular-boundaries.test.sh ->
 # tests/lib/ui-angular-boundaries-cases.cjs reads exactly stack/angular/README.md (the table of versions),

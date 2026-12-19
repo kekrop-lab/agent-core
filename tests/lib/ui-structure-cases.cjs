@@ -1,5 +1,5 @@
 // tests/lib/ui-structure-cases.cjs — the cases of tests/ui-structure.test.sh (facts UI-SCK-7 to UI-SCK-16 and
-// UI-SCK-19, UI-SCK-21 to UI-SCK-29 and UI-STP-12): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
+// UI-SCK-19, UI-SCK-21 to UI-SCK-31, UI-SCK-33 and UI-STP-12): the structure checks of stack/ui/tooling/ui-structure.cjs, run as the CI job runs them, and the job
 // fragment stack/ui/ci/ui-structure.yml. Every check has a fixture that passes and a fixture that fails with the exact
 // finding lines, for both the Angular and the React Native adapter (tests/lib/ui-structure-fixture.cjs); the release
 // checkpoint has both outcomes of the rule that a screen with code decides the roots. Node core only.
@@ -8,6 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const cp = require('child_process');
 const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-structure-fixture.cjs');
 const yaml = require('./mini-yaml.cjs');
@@ -380,6 +381,170 @@ for (const platform of ['angular', 'rn']) {
       projectWith(platform, { icon: { passport: { note: 'the deck icon' } } }, cfg).res, 0, OK);
     expectRun(P('UI-SCK-28 a stylesheet comment with a listed word is no finding'),
       projectWith(platform, { icon: { files: { 'design/icon.css': '/* deck */' } } }, cfg).res, 0, OK);
+  }
+
+  // ---- UI-SCK-30, UI-SCK-31, UI-SCK-33: support-palette -----------------------------------------------------------------------------------------
+  {
+    const DOMAIN = 'src/ui/blocks/forms/_support';
+    const GROUP = 'src/ui/base/controls/_support';
+    const SUP = (level, ref, place) => `draws the ${level} ${ref} at ${place}; make the component a block or a base element in its own folder, or draw the markup in the template of its user`;
+    // A block `field` that uses the `_support/` component `row` of its domain, with the base element it draws missing from
+    // builtFrom: no rule reads the template of `row`, so the unchanged checks pass.
+    const fieldUsesRow = platform === 'angular'
+      ? { files: { 'field.component.ts': "import { Component } from '@angular/core';\n@Component({ selector: 'ds-field', template: `<ds-button></ds-button><ds-support-row></ds-support-row>` })\nexport class FieldComponent {}\n" } }
+      : { files: { 'Field.tsx': "import { View } from 'react-native';\nimport { Button } from '../../../base/controls/button/Button';\nimport { Row } from '../_support/row/Row';\nexport const Field = () => <View><Button /><Row /></View>;\n" } };
+    const sup = (over, dir, name, items, ...args) => {
+      const root = tmp(`sck30-${platform}`);
+      fx.build(root, platform, over);
+      const file = fx.putSupport(root, platform, dir, name, items);
+      return { root, file, res: exec(root, ...args) };
+    };
+
+    const a = sup({ field: fieldUsesRow }, `${DOMAIN}/row`, 'row', ['use:icon']);
+    expectRun(P('UI-SCK-30 UI-SCK-31 a block that hands a base element to a _support component of its domain'), a.res, 1,
+      out(L(a.file, 'support-palette', SUP('base', 'DS-ICON', fx.where(a.root, a.file, fx.useText(platform, 'icon')))), verdict(1)));
+    const aRel = exec(a.root, '--release');
+    expectRun(P('UI-SCK-31 the rule runs with --release too'), aRel, 1, a.res.stdout);
+
+    // the _support folder of a base group, a component nested deeper, a block, a screen and a layout as the used entity
+    const b = sup({}, `${GROUP}/deep/er/row`, 'row', ['use:field']);
+    expectRun(P('UI-SCK-30 a _support component of a base group, nested deeper, that draws a block'), b.res, 1,
+      out(L(b.file, 'support-palette', SUP('block', 'DS-FIELD', fx.where(b.root, b.file, fx.useText(platform, 'field')))), verdict(1)));
+    const c = sup({}, `${DOMAIN}/row`, 'row', ['use:home', 'use:main', 'use:icon']);
+    const line = (key) => fx.where(c.root, c.file, fx.useText(platform, key));
+    expectRun(P('UI-SCK-30 one finding per used entity, a screen and a layout by their path, sorted by message'), c.res, 1,
+      out(
+        L(c.file, 'support-palette', SUP('base', 'DS-ICON', line('icon'))),
+        L(c.file, 'support-palette', SUP('layout', ENT.main.dir, line('main'))),
+        L(c.file, 'support-palette', SUP('screen', ENT.home.dir, line('home'))),
+        verdict(3)));
+    // one entity used twice in one file is one finding, at the first use
+    const d = sup({}, `${DOMAIN}/row`, 'row', ['use:icon', 'container', 'use:icon']);
+    expectRun(P('UI-SCK-30 an entity used twice by one component is one finding at its first use'), d.res, 1,
+      out(L(d.file, 'support-palette', SUP('base', 'DS-ICON', fx.where(d.root, d.file, fx.useText(platform, 'icon')))), verdict(1)));
+    // two components, two files, two findings, sorted by path
+    {
+      const root = tmp(`sck30-two-${platform}`);
+      fx.build(root, platform);
+      const f2 = fx.putSupport(root, platform, `${DOMAIN}/zeta`, 'zeta', ['use:icon']);
+      const f1 = fx.putSupport(root, platform, `${GROUP}/alpha`, 'alpha', ['use:icon']);
+      const res = exec(root);
+      expectRun(P('UI-SCK-30 UI-SCK-33 one finding per component file, sorted with the others by path'), res, 1,
+        out(
+          L(f1, 'support-palette', SUP('base', 'DS-ICON', fx.where(root, f1, fx.useText(platform, 'icon')))),
+          L(f2, 'support-palette', SUP('base', 'DS-ICON', fx.where(root, f2, fx.useText(platform, 'icon')))),
+          verdict(2)));
+    }
+    {
+      // sorted with the findings of an entity: `_support` is before `field` in byte order
+      const root = tmp(`sck33-sort-${platform}`);
+      fx.build(root, platform, { field: { passport: { builtFrom: [] } } });
+      const file = fx.putSupport(root, platform, `${DOMAIN}/row`, 'row', ['use:icon']);
+      expectRun(P('UI-SCK-33 a support-palette finding is sorted with the others by path'), exec(root), 1,
+        out(
+          L(file, 'support-palette', SUP('base', 'DS-ICON', fx.where(root, file, fx.useText(platform, 'icon')))),
+          L(ENT.field.dir, 'built-from', 'builtFrom differs from the template: missing DS-BUTTON'),
+          verdict(2)));
+    }
+
+    // not a finding (UI-SCK-31)
+    const own = sup({}, `${DOMAIN}/row`, 'row', ['foreign', 'container']);
+    expectRun(P('UI-SCK-31 a _support component that draws only its own markup'), own.res, 0, OK);
+    {
+      const root = tmp(`sck31-support-${platform}`);
+      fx.build(root, platform);
+      fx.putSupport(root, platform, `${DOMAIN}/inner`, 'inner', ['foreign']);
+      const outer = fx.putSupport(root, platform, `${DOMAIN}/outer`, 'outer', platform === 'angular' ? ['raw:<ds-support-inner></ds-support-inner>'] : ['container']);
+      if (platform === 'rn') put(root, outer, `import { View } from 'react-native';\nimport { Inner } from '../inner/Inner';\nexport const Outer = () => <View><Inner /></View>;\n`);
+      expectRun(P('UI-SCK-31 a _support component that draws another _support component'), exec(root), 0, OK);
+    }
+    {
+      const root = tmp(`sck31-nonc-${platform}`);
+      fx.build(root, platform);
+      // a directive, a plain helper that imports a palette class and has no template, a spec and a story that draw a palette entity
+      put(root, `${DOMAIN}/state.directive.ts`, "import { Directive } from '@angular/core';\n@Directive({ selector: '[dsState]' })\nexport class StateDirective {}\n");
+      put(root, `${DOMAIN}/helper.ts`, "import { ButtonComponent } from '../../../base/controls/button/button.component';\nexport const kinds = [ButtonComponent];\n");
+      put(root, `${DOMAIN}/row/row.component.spec.ts`, "import { Component } from '@angular/core';\n@Component({ selector: 'ds-support-spec', template: `<ds-icon></ds-icon>` })\nexport class S {}\n");
+      put(root, `${DOMAIN}/row/row.component.stories.ts`, "import { Component } from '@angular/core';\n@Component({ selector: 'ds-support-story', template: `<ds-icon></ds-icon>` })\nexport class S {}\n");
+      put(root, `${DOMAIN}/row/types.d.ts`, "export declare const x: string;\n");
+      put(root, `${DOMAIN}/row/Row.test.tsx`, "import { Icon } from '../../../../base/controls/icon/Icon';\nexport const T = () => <Icon />;\n");
+      put(root, `${DOMAIN}/row/Row.stories.tsx`, "import { Icon } from '../../../../base/controls/icon/Icon';\nexport const T = () => <Icon />;\n");
+      // a _support folder anywhere but directly in a group or a domain folder is not read
+      fx.putSupport(root, platform, 'src/features/core/_support/row', 'row', ['use:icon']);
+      fx.putSupport(root, platform, 'src/lib/_support/row', 'row', ['use:icon']);
+      fx.putSupport(root, platform, `${DOMAIN}/node_modules/dep`, 'dep', ['use:icon']);
+      expectRun(P('UI-SCK-31 a directive, a plain helper, a spec, a story, a declaration and a _support folder elsewhere are no finding'), exec(root), 0, OK);
+    }
+
+    // an unreadable template of a _support component is a `template` finding, with the path of the component file
+    {
+      const root = tmp(`sck31-bad-${platform}`);
+      fx.build(root, platform);
+      const bad = platform === 'angular'
+        ? { file: `${DOMAIN}/row/row.component.ts`, text: "import { Component } from '@angular/core';\n\n@Component({\n  selector: 'ds-support-row',\n  templateUrl: URL,\n})\nexport class X {}\n", reason: 'templateUrl is not a string literal' }
+        : { file: `${DOMAIN}/row/Row.tsx`, text: "export const X = 1;\n\nconst s = 'never closed;\n", reason: 'unterminated string' };
+      put(root, bad.file, bad.text);
+      const res = exec(root);
+      expectRun(P('UI-SCK-31 UI-SCK-15 a _support template that cannot be read is a `template` finding'), res, 1,
+        out(L(bad.file, 'template', `cannot be read: ${bad.reason} at ${bad.file}:${platform === 'angular' ? 5 : 3}`), verdict(1)));
+    }
+    // UI-SCK-32: a folder named design below _support/ is read like any other, at any depth
+    for (const dir of [`${DOMAIN}/design`, `${DOMAIN}/row/design`, `${GROUP}/design/deeper`]) {
+      const g = sup({}, dir, 'row', ['use:icon']);
+      expectRun(P(`UI-SCK-30 UI-SCK-32 a component in ${dir} is read like any other`), g.res, 1,
+        out(L(g.file, 'support-palette', SUP('base', 'DS-ICON', fx.where(g.root, g.file, fx.useText(platform, 'icon')))), verdict(1)));
+    }
+    // a React Native component that reaches an entity through a re-export, named and star
+    if (platform === 'rn') {
+      const root = tmp('sck30-reexport');
+      fx.build(root, platform);
+      put(root, 'src/ui/index.ts', "export { Icon } from './base/controls/icon/Icon';\n");
+      put(root, 'src/ui/blocks/forms/index.ts', "export * from '../../base/controls/button/Button';\n");
+      const file = `${DOMAIN}/row/Row.tsx`;
+      put(root, file, "import { View } from 'react-native';\nimport { Icon } from '../../../../index';\nimport { Button } from '../../index';\nexport const Row = () => <View><Icon /><Button /></View>;\n");
+      expectRun(P('UI-SCK-30 UI-SCK-5 a _support component that reaches entities through a named and a star re-export'), exec(root), 1,
+        out(
+          L(file, 'support-palette', SUP('base', 'DS-BUTTON', `${file}:4`)),
+          L(file, 'support-palette', SUP('base', 'DS-ICON', `${file}:4`)),
+          verdict(2)));
+    }
+    // a source file of _support/ that exists and cannot be read (UI-SCK-31): the checker runs in a child process with a preload
+    // that makes fs.readFileSync throw EACCES for that one path, so the case holds on every platform and for root too
+    {
+      const root = tmp(`sck31-eacces-${platform}`);
+      fx.build(root, platform);
+      const file = fx.putSupport(root, platform, `${DOMAIN}/row`, 'row', ['use:icon']);
+      const preload = path.join(tmp('sck31-preload'), 'deny-read.cjs');
+      fs.writeFileSync(preload, "const fs = require('fs');\nconst path = require('path');\nconst real = fs.readFileSync;\nconst deny = path.resolve(process.env.DENY_READ);\nfs.readFileSync = function (p, ...rest) {\n  if (typeof p === 'string' && path.resolve(p) === deny) { const e = new Error('EACCES: permission denied'); e.code = 'EACCES'; throw e; }\n  return real.call(this, p, ...rest);\n};\n");
+      const r = cp.spawnSync(process.execPath, ['--require', preload, SCRIPT, 'check', '--root', root], { encoding: 'utf8', env: Object.assign({}, process.env, { DENY_READ: path.join(root, ...file.split('/')) }) });
+      expectRun(P('UI-SCK-31 a file of _support/ that cannot be read is a `template` finding, never a silent pass'), r, 1,
+        out(L(file, 'template', `cannot be read: the file cannot be read: EACCES: permission denied at ${file}:1`), verdict(1)));
+    }
+    // a templateUrl file: the place is the template file, and the finding is still at the component file
+    if (platform === 'angular') {
+      const root = tmp('sck30-url');
+      fx.build(root, platform);
+      const file = `${DOMAIN}/row/row.component.ts`;
+      put(root, file, "import { Component } from '@angular/core';\n@Component({ selector: 'ds-support-row', templateUrl: './row.component.html' })\nexport class RowComponent {}\n");
+      put(root, `${DOMAIN}/row/row.component.html`, '<div>\n  <ds-icon></ds-icon>\n</div>\n');
+      expectRun(P('UI-SCK-30 a templateUrl file of a _support component: the place is the template file'), exec(root), 1,
+        out(L(file, 'support-palette', SUP('base', 'DS-ICON', `${DOMAIN}/row/row.component.html:2`)), verdict(1)));
+    }
+    // the problems of the discovery do not switch the rule off
+    {
+      const root = tmp(`sck31-problem-${platform}`);
+      fx.build(root, platform, { icon: { passport: { level: 'block' } } });
+      const file = fx.putSupport(root, platform, `${DOMAIN}/row`, 'row', ['use:icon']);
+      const res = exec(root);
+      check(P('UI-SCK-31 the rule runs whatever the problems of the discovery'), res.stdout.includes(`${file}: [ui-structure/support-palette] draws the block DS-ICON at ${fx.where(root, file, fx.useText(platform, 'icon'))}; `) && res.stdout.includes('[ui-structure/entity]'), res.stdout);
+      eq(P('UI-SCK-31 and the exit code is 1'), 1, res.status);
+    }
+    // UI-SCK-33: no config key and no opt-out
+    {
+      const r = projectWith(platform, {}, { supportPalette: false });
+      eq(P('UI-SCK-33 there is no config key for the rule: exit code'), 2, r.res.status);
+      check(P('UI-SCK-33 there is no config key for the rule: the key is unknown'), r.res.stderr.includes('unknown key supportPalette'), r.res.stderr);
+    }
   }
 
   // ---- UI-SCK-8: the printed lines -----------------------------------------------------------------------------------------------------------------

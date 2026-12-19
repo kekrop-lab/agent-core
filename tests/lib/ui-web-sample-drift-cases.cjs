@@ -95,7 +95,7 @@ const storyAt = (root, change) => {
   const data = JSON.parse(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, JSON.stringify(Object.assign(data, change)));
 };
-const line = (state, fact, sample, story) => `SAMPLE-DRIFT ${HOME} ${state} ${fact} sample=${sample} story=${story}`;
+const line = (state, fact, sample, story, message) => `SAMPLE-DRIFT ${HOME} ${state} ${fact} sample=${sample} story=${story}${message === undefined ? '' : `: ${message}`}`;
 // One run of a story whose page is `page`, against the sample `sample`, at the given widths.
 function pair(page, { sample, widths = [1280], extra } = {}) {
   const root = adopted(build(widths, { sample }));
@@ -266,18 +266,53 @@ function pair(page, { sample, widths = [1280], extra } = {}) {
   eq('UI-WEB-316 a story that gives no page is the render line with the sample ok and the story no-root', line('default@1280', 'render', 'ok', 'no-root'), driftLines(noRoot.r).join('\n'));
   check('UI-WEB-316 the NO-ROOT finding of the story is printed as well', lines(noRoot.r).some((l) => l.startsWith('NO-ROOT ')), out(noRoot.r));
   const broken = pair(storyPage(), { extra: { fail: true } });
-  eq('UI-WEB-316 a story that does not render is the render line, never a skipped pair and never the end of the run', line('default@1280', 'render', 'ok', 'error'), driftLines(broken.r).join('\n'));
+  eq('UI-WEB-316 a story that does not render is the render line, never a skipped pair and never the end of the run', line('default@1280', 'render', 'ok', 'error', 'the story home--default failed to render'), driftLines(broken.r).join('\n'));
   eq('UI-WEB-316 UI-WEB-317 a render failure fails the run', 1, broken.r.status);
   eq('UI-WEB-316 a story with no snapshot is a story that cannot be read: story=error', line('default@1280', 'render', 'ok', 'error'), driftLines(pair(null).r).join('\n'));
   const rootOf = (sampleText, widths) => adopted(build(widths || [1280], { samples: { [`${HOME}/design/samples/default.html`]: sampleText } }));
   const noSnap = rootOf('<p></p>');
-  eq('UI-WEB-316 a sample whose snapshot cannot be taken is sample=error', line('default@1280', 'render', 'error', 'ok'), driftLines(compare(noSnap, SCREENS)).join('\n'));
+  eq('UI-WEB-316 a sample whose snapshot cannot be taken is sample=error', line('default@1280', 'render', 'error', 'ok', 'the sample has no snapshot'), driftLines(compare(noSnap, SCREENS)).join('\n'));
+  const emptySnap = rootOf('<p></p>');
+  put(emptySnap, `${HOME}/design/samples/default.html`, '<p></p><!--drift {}-->');
+  eq('UI-WEB-316 a sample whose renderer gives no snapshot has no error behind it: sample=error with nothing appended', line('default@1280', 'render', 'error', 'ok'), driftLines(compare(emptySnap, SCREENS)).join('\n'));
+  storyAt(emptySnap, { geometry: null });
+  eq('UI-WEB-316 a missing snapshot on both sides is alike on both: nothing is appended', line('default@1280', 'render', 'error', 'error'), driftLines(compare(emptySnap, SCREENS)).join('\n'));
   const unreadable = rootOf('<p></p><!--unreadable-->');
-  eq('UI-WEB-316 a sample that cannot be loaded is sample=unreadable', line('default@1280', 'render', 'unreadable', 'ok'), driftLines(compare(unreadable, SCREENS)).join('\n'));
+  eq('UI-WEB-316 a sample that cannot be loaded is sample=unreadable', line('default@1280', 'render', 'unreadable', 'ok', 'the sample cannot be loaded'), driftLines(compare(unreadable, SCREENS)).join('\n'));
   storyAt(unreadable, { fail: true });
-  eq('UI-WEB-316 both sides failing is one line naming both reasons', line('default@1280', 'render', 'unreadable', 'error'), driftLines(compare(unreadable, SCREENS)).join('\n'));
+  eq('UI-WEB-316 both sides failing is one line naming both reasons and both messages, the story first', line('default@1280', 'render', 'unreadable', 'error', 'the story home--default failed to render; the sample cannot be loaded'), driftLines(compare(unreadable, SCREENS)).join('\n'));
+  // UI-WEB-316: the message of a failed side ends the line. The story id and the first line of the play error arrive as the wait of the renderer words them.
+  const wait = (first) => `the story home--default failed to render or its play function threw: ${first}`;
+  const played = pair(storyPage(), { extra: { fail: wait('boom in play') } });
+  eq('UI-WEB-316 a story whose play function threw ends the line with the story id and the first line of the play error', line('default@1280', 'render', 'ok', 'error', wait('boom in play')), driftLines(played.r).join('\n'));
+  eq('UI-WEB-316 UI-WEB-317 the run goes on after such a story, and a render failure fails it', 1, played.r.status);
+  const several = pair(storyPage(), { extra: { fail: `${wait('first line')}\nsecond line\n  at somewhere` } });
+  eq('UI-WEB-316 a message of several lines gives its first line, so the finding stays one line', line('default@1280', 'render', 'ok', 'error', wait('first line')), driftLines(several.r).join('\n'));
+  const leading = pair(storyPage(), { extra: { fail: '\n\nonly the second line counts' } });
+  eq('UI-WEB-316 the first non-empty line of the message is the one given', line('default@1280', 'render', 'ok', 'error', 'only the second line counts'), driftLines(leading.r).join('\n'));
+  // UI-WEB-316: a break of any kind ends the line, not only a line feed: a lone carriage return, the line separator U+2028, and leading breaks.
+  const loneCr = pair(storyPage(), { extra: { fail: `${wait('first line')}\rsecond line` } });
+  eq('UI-WEB-316 a message whose lines are separated by a lone carriage return gives its first line', line('default@1280', 'render', 'ok', 'error', wait('first line')), driftLines(loneCr.r).join('\n'));
+  const separator = pair(storyPage(), { extra: { fail: `${wait('first line')}\u2028second line` } });
+  eq('UI-WEB-316 a message whose lines are separated by U+2028 gives its first line', line('default@1280', 'render', 'ok', 'error', wait('first line')), driftLines(separator.r).join('\n'));
+  const leadingCr = pair(storyPage(), { extra: { fail: '\r\ronly this line\rnot this one' } });
+  eq('UI-WEB-316 leading carriage returns are skipped, and the first non-empty line is the one given', line('default@1280', 'render', 'ok', 'error', 'only this line'), driftLines(leadingCr.r).join('\n'));
+  const blank = pair(storyPage(), { extra: { fail: '\n  \n' } });
+  eq('UI-WEB-316 an error with an empty message appends nothing: no colon, no separator', line('default@1280', 'render', 'ok', 'error'), driftLines(blank.r).join('\n'));
+  const sampleFails = rootOf('<p></p><!--fails "the sample has a broken link\\nsecond line"-->');
+  eq('UI-WEB-316 a sample that fails with a message ends the line with its first line, the story being ok', line('default@1280', 'render', 'error', 'ok', 'the sample has a broken link'), driftLines(compare(sampleFails, SCREENS)).join('\n'));
+  storyAt(sampleFails, { fail: wait('boom in play') });
+  eq('UI-WEB-316 both sides failing with a message give both, the story first, separated by a semicolon', line('default@1280', 'render', 'error', 'error', `${wait('boom in play')}; the sample has a broken link`), driftLines(compare(sampleFails, SCREENS)).join('\n'));
+  const sampleEmpty = rootOf('<p></p><!--fails ""-->');
+  storyAt(sampleEmpty, { fail: wait('boom in play') });
+  eq('UI-WEB-316 a side with an empty message adds no separator: only the message of the other side follows', line('default@1280', 'render', 'error', 'error', wait('boom in play')), driftLines(compare(sampleEmpty, SCREENS)).join('\n'));
+  eq('UI-WEB-316 no-root has no error behind it: nothing is appended', line('default@1280', 'render', 'ok', 'no-root'), driftLines(noRoot.r).join('\n'));
+  // the other pairs of the same run are still judged: only the story at 390 fails, the pair at 1280 is compared as ever
+  const twice = adopted(build([1280, 390]));
+  storyAt(twice, { geometry: storyPage({ tops: [NAV, { id: 'DS-HEAD', left: 232 }, { id: 'DS-FOOT', left: 232 }], container: [232, 936] }), failAt: { 390: wait('boom in play') } });
+  eq('UI-WEB-316 UI-WEB-315 the other width of the run is still judged, the failing one carries the message', [line('default@1280', 'blocks', 'DS-HEAD,DS-LIST,DS-ROW', 'DS-HEAD,DS-FOOT'), line('default@390', 'render', 'ok', 'error', wait('boom in play'))].join('\n'), driftLines(compare(twice, SCREENS)).join('\n'));
   const wide = rootOf('<p></p><!--unreadable-->', [1280, 390]);
-  eq('UI-WEB-316 the render line is printed once per width', [line('default@1280', 'render', 'unreadable', 'ok'), line('default@390', 'render', 'unreadable', 'ok')].join('\n'), driftLines(compare(wide, SCREENS)).join('\n'));
+  eq('UI-WEB-316 the render line is printed once per width', [line('default@1280', 'render', 'unreadable', 'ok', 'the sample cannot be loaded'), line('default@390', 'render', 'unreadable', 'ok', 'the sample cannot be loaded')].join('\n'), driftLines(compare(wide, SCREENS)).join('\n'));
 
   // the second state of the screen has no story: it is not judged, and the layout (listed, with a story and a sample of its own) is not judged either
   const only = compare(adopted(build([1280])), SCREENS);

@@ -1,7 +1,7 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
 # Oracle for the composition parser of stack/ui (stack/ui/tooling/ui-composition.cjs; agent-core Task #1178; facts
-# UI-SCK-1..6 and UI-SCK-18 in docs/ui/structure-composition.md). The cases live in
+# UI-SCK-1..6, UI-SCK-18 and UI-SCK-32 in docs/ui/structure-composition.md). The cases live in
 # tests/lib/ui-structure-composition-cases.cjs: the entry of each entity with its lists uses, slots, foreign and
 # unreadable; the Angular adapter (inline template and templateUrl, elements against comments, interpolation, attribute
 # values and control flow, selectors, slot, containers); the React Native text-scan adapter (comments, strings and JSX

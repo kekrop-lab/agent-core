@@ -707,25 +707,38 @@ async function cmdCompare(profile, o) {
       });
       // UI-WEB-306, UI-WEB-315, UI-WEB-316: the SAMPLE-DRIFT lines of one pair at one width. The sample is rendered alone in a window as wide as the content
       // area of the story; a side that cannot be rendered makes the one `render` line instead of the comparison.
-      const driftLines = async (entity, name, width, pair, shot, storyFailure) => {
+      // The message of a failed side is the first non-empty line of its error; no error, or an empty message, is no message (UI-WEB-316).
+      const firstLine = (e) => {
+        const text = e !== null && e !== undefined && typeof e.message === 'string' ? e.message : '';
+        return text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).find((l) => l.trim() !== '') || '';
+      };
+      const driftLines = async (entity, name, width, pair, shot, storyFailure, storyError = null) => {
         const drift = profile.sampleDrift;
         const snapshot = shot === null ? null : shot.geometry;
         let storyWhy = storyFailure;
         if (storyWhy === null) storyWhy = shot.png === null ? 'no-root' : !snapshot || !snapshot.drift ? 'error' : null;
         let sample = null;
         let sampleWhy = null;
+        let sampleError = null;
         try {
           fs.readFileSync(pair.sampleFile);
-        } catch (e) { sampleWhy = 'unreadable'; }
+        } catch (e) { sampleWhy = 'unreadable'; sampleError = e; }
         if (sampleWhy === null) {
           try {
-            if (typeof renderer.sampleSnapshot !== 'function') throw new Error('the renderer has no sampleSnapshot');
-            sample = await renderer.sampleSnapshot(pair.sampleFile, storyWhy === null ? drift.windowWidth(snapshot, new Set(pair.removed), width) : width);
-            if (!sample || !sample.drift) throw new Error('the renderer gave no snapshot');
-          } catch (e) { sampleWhy = e && e.reason === 'unreadable' ? 'unreadable' : 'error'; }
+            // A renderer that cannot give a snapshot, or gives none, has no error behind the failure: only an error of reading or rendering is a message (UI-WEB-316).
+            if (typeof renderer.sampleSnapshot !== 'function') sampleWhy = 'error';
+            else {
+              sample = await renderer.sampleSnapshot(pair.sampleFile, storyWhy === null ? drift.windowWidth(snapshot, new Set(pair.removed), width) : width);
+              if (!sample || !sample.drift) sampleWhy = 'error';
+            }
+          } catch (e) { sampleWhy = e && e.reason === 'unreadable' ? 'unreadable' : 'error'; sampleError = e; }
         }
         const label = `SAMPLE-DRIFT ${entity} ${name}`;
-        if (storyWhy !== null || sampleWhy !== null) return [`${label} render sample=${sampleWhy || 'ok'} story=${storyWhy || 'ok'}`];
+        if (storyWhy !== null || sampleWhy !== null) {
+          // The story's message first, then the sample's; a side that rendered or has no message adds nothing, not even a separator.
+          const why = [storyWhy !== null ? firstLine(storyError) : '', sampleWhy !== null ? firstLine(sampleError) : ''].filter((m) => m !== '').join('; ');
+          return [`${label} render sample=${sampleWhy || 'ok'} story=${storyWhy || 'ok'}${why === '' ? '' : `: ${why}`}`];
+        }
         return drift.judge({ sample, story: snapshot, removed: new Set(pair.removed), width, narrowest: width === narrowest })
           .map((d) => `${label} ${d.fact} sample=${d.sample} story=${d.story}`);
       };
@@ -741,7 +754,7 @@ async function cmdCompare(profile, o) {
         } catch (e) {
           // UI-WEB-316: a story that does not render is the finding of its pair, never the end of the run; a state with no pair keeps the failure.
           if (pair === null) throw e;
-          found.push(...await driftLines(entity, name, width, pair, null, 'error'));
+          found.push(...await driftLines(entity, name, width, pair, null, 'error', e));
           return { found, compared: 0 };
         }
         if (pair !== null) found.push(...await driftLines(entity, name, width, pair, shot, null));

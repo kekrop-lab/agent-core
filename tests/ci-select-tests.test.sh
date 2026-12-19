@@ -169,7 +169,7 @@ sel "scripts/ci-test-groups/eslint.list
 sel "stack/ui-react-native/tooling/ui-rn-screen-rules.cjs
 "; runs "A19 the screen rules run tests-eslint (real parser, tests/ui-rn-screen.test.sh) and tests-playwright (the RN tooling dir)" "$CU tests-playwright tests-eslint"
 sel "stack/ui-react-native/README.md
-"; runs "A19 the React Native README table of versions runs tests-eslint" "$CU tests-eslint"
+"; runs "A19 the React Native README table of versions runs tests-eslint and, as the pin of the Storybook version of the play-failure test, tests-playwright" "$CU tests-playwright tests-eslint"
 sel "tests/ui-rn-screen.test.sh
 "; runs "A19 the screen test file runs tests-eslint" "$CU tests-eslint"
 sel "stack/angular/structure.md

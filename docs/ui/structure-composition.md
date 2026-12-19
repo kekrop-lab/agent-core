@@ -1,9 +1,9 @@
 ### UI-SCK-1 — `ui-composition.cjs` is the one module that reads the templates of the entities, and a tool that needs what an entity is built from calls it
 - **kind:** req
-- **depends:** UI-LAY-3, UI-ENT-1, UI-ENT-3, UI-ENT-4, UI-SCK-2, UI-SCK-3, UI-SCK-5, UI-SCK-18
+- **depends:** UI-LAY-3, UI-ENT-1, UI-ENT-3, UI-ENT-4, UI-SCK-2, UI-SCK-3, UI-SCK-5, UI-SCK-18, UI-SCK-32
 
-The layer ships `.claude/stack/ui/tooling/ui-composition.cjs`, a Node-core-only module that is required and never run, like `ui-entities.cjs` (UI-ENT-1). Given a root directory it calls the entity discovery and returns `{entities, problems}`: `problems` are those of the discovery (UI-ENT-4), and `entities` has one entry `{entity, composition}` per entity of the discovery, sorted by the `path` of `entity` in byte order: `entity` is the discovery entry of UI-ENT-3 as it is, and `composition` is the record of UI-SCK-2. The two are never merged into one object.
-It reads the files of the entity folder outside `design/` and writes nothing. A tool that needs to know what an entity is built from reads these entries and never parses a template itself.
+The layer ships `.claude/stack/ui/tooling/ui-composition.cjs`, a Node-core-only module that is required and never run, like `ui-entities.cjs` (UI-ENT-1). Given a root directory it calls the entity discovery and returns `{entities, problems, support}`, `support` being the entries of UI-SCK-32, and: `problems` are those of the discovery (UI-ENT-4), and `entities` has one entry `{entity, composition}` per entity of the discovery, sorted by the `path` of `entity` in byte order: `entity` is the discovery entry of UI-ENT-3 as it is, and `composition` is the record of UI-SCK-2. The two are never merged into one object.
+It reads the files of the entity folder outside `design/`, and the component files of UI-SCK-32, and writes nothing. A tool that needs to know what an entity is built from reads these entries and never parses a template itself.
 The platform is not asked of the project: the adapter of each entity follows from its files (UI-SCK-3, UI-SCK-5), and a root may hold entities of both.
 
 ### UI-SCK-2 — The composition record of an entity has the lists `uses`, `slots`, `foreign` and `unreadable`, each sorted, and an entity never uses itself
@@ -57,3 +57,11 @@ Every other element is foreign: a member element such as `Animated.View`, a name
 
 The `composition` of an entry (UI-SCK-1) sits next to the discovery entry `entity`, whose `data` is the passport as written (UI-ENT-3). So the layout passport's `slots` (UI-STP-7), the named slots with their blocks, are read from `entity.data.slots`, and the record's `slots` (UI-SCK-2), the places where a layout puts a screen, from `composition.slots`.
 Neither list replaces, hides or is merged into the other, for a layout and for every other level.
+
+### UI-SCK-32 — The reader returns in `support` one entry per component file below a `_support/` folder of a group or a domain, with the composition record of that file alone
+- **kind:** req
+- **depends:** UI-SCK-1, UI-SCK-2, UI-SCK-3, UI-SCK-4, UI-SCK-5, UI-SCK-18, UI-ENT-2, UI-ANG-7
+
+The root walk (skipping `node_modules`) finds each folder `_support` that lies directly in a group folder `src/ui/base/<group>/` or a domain folder `src/ui/blocks/<domain>/` (UI-ENT-2); it is no entity and is not in `entities`. Every folder below it is read at any depth, a folder named `design` included: the exclusion of `design/` in UI-SCK-3 and UI-SCK-5 is that of an entity folder and does not apply in `_support/`. Each component file there is one entry `{file, composition}`: `file` is its path relative to the root with `/` separators, and `composition` the record of UI-SCK-2 for the templates of that file alone.
+A component file is, for Angular, a file of UI-SCK-3 that holds `@Component(` (a spec, a story and a `.d.ts` file are not read), and for React Native a file the adapter of UI-SCK-5 reads. The adapter follows from the file.
+The entries are sorted by `file` in byte order. A folder with no component file adds none, and a file with no component is no entry.

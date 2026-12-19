@@ -54,17 +54,20 @@ const build = (attribute) => ({ viewport, storybookDir }) => {
       const data = JSON.parse(fs.readFileSync(path.join(storybookDir, `${storyId}.story.json`), 'utf8'));
       const color = (data.screenColors && data.screenColors[String(width)]) || data.color;
       if (data.ds || !data.screen || !data.state || !color) return { ds: data.ds || null, screen: data.screen || null, state: data.state || null, png: null, geometry: null };
-      // A story with `fail` is one that does not render: the call throws (UI-WEB-316). `geometryAt[<width>]` is the snapshot at that width, else `geometry`.
-      if (data.fail) throw new Error(`the story ${storyId} failed to render`);
+      // A story with `fail` is one that does not render: the call throws (UI-WEB-316), with the text of `fail` as the message when it is a string; `failAt[<width>]` does so at that width only. `geometryAt[<width>]` is the snapshot at that width, else `geometry`.
+      const failure = (data.failAt && data.failAt[String(width)]) || data.fail;
+      if (failure) throw new Error(typeof failure === 'string' ? failure : `the story ${storyId} failed to render`);
       return { ds: null, screen: data.screen, state: data.state, png: solid(color), geometry: (data.geometryAt && data.geometryAt[String(width)]) || data.geometry || null };
     },
     // The snapshot of a sample alone in a window `width` wide (UI-WEB-306): the JSON of the comment `<!--drift {...}-->` of the file, an error with the
-    // reason `unreadable` for a file with the comment `<!--unreadable-->`, any other error for a file with neither. The call is logged with its width.
+    // reason `unreadable` for a file with the comment `<!--unreadable-->`, an error with the message of a comment `<!--fails "<json string>"-->`, any other error for a file with neither. The call is logged with its width.
     sampleSnapshot(file, width) {
       log(`sampleSnapshot ${path.basename(file)} ${width}`);
       const html = fs.readFileSync(file, 'utf8');
       if (html.includes('<!--unreadable-->')) throw Object.assign(new Error('the sample cannot be loaded'), { reason: 'unreadable' });
       const found = /<!--drift (.*?)-->/s.exec(html);
+      const failing = /<!--fails (.*?)-->/s.exec(html);
+      if (failing !== null) throw new Error(JSON.parse(failing[1]));
       if (found === null) throw new Error('the sample has no snapshot');
       return JSON.parse(found[1]);
     },

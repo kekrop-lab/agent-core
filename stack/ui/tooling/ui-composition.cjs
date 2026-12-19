@@ -4,7 +4,8 @@
 // Owns: what an entity is built from. For each entity of the discovery it reads the files of the entity folder
 // outside `design/` with the adapter that the files call for and returns the other entities the template uses, the
 // places where a layout stands for a screen, the elements that are neither, and what could not be read (the
-// UI-SCK-1 to UI-SCK-6 and UI-SCK-18 facts). Two adapters, one per platform, and a root may hold entities of both:
+// UI-SCK-1 to UI-SCK-6 and UI-SCK-18 facts), and the same record per component file below a `_support/` folder, which
+// is no entity (UI-SCK-32). Two adapters, one per platform, and a root may hold entities of both:
 //   * Angular: the `.ts` component files of the folder, their inline `template` and their `templateUrl` file;
 //   * React Native: the JSX of the `.tsx` and `.jsx` files, read by a text scan (no TypeScript parser), a use being
 //     found by the import of its name.
@@ -15,7 +16,7 @@
 // entity has code: those are the structure checks (ui-structure.cjs). No stylesheet is read, no path rule is applied.
 //
 // API
-//   compose(root)  -> {entities, problems}. `problems` are those of the entity discovery (UI-ENT-4); `entities` has
+//   compose(root)  -> {entities, problems, support}. `problems` are those of the entity discovery (UI-ENT-4); `entities` has
 //                     one entry {entity, composition} per entity of the discovery, sorted by `entity.path` in byte
 //                     order. `entity` is the discovery entry of UI-ENT-3 as it is; `composition` has four lists, each
 //                     sorted:
@@ -24,6 +25,10 @@
 //                       slots      [{file, line}]                    where a layout stands for a screen
 //                       foreign    [{name, file, line}]              an element that is no use, container or slot
 //                       unreadable [{file, line, reason}]            a template or file the adapter cannot read
+//                     `support` (UI-SCK-32) has one entry {file, composition} per component file at any depth below a
+//                     `_support/` folder of a group (`src/ui/base/<group>/`) or a domain (`src/ui/blocks/<domain>/`), sorted
+//                     by `file`: the same record, for the templates of that file alone, read by the same two adapters. The
+//                     folder is no entity, so a tag or an import of another `_support/` component is foreign.
 //                     The two are never merged: the passport's `slots` of a layout are `entity.data.slots`, the places
 //                     in the template are `composition.slots`. Throws the OldLayoutError of the discovery (UI-ENT-6) and, for a
 //                     tsconfig that cannot be read, the UsageError of the linkage reader.
@@ -93,8 +98,9 @@ const CONTAINERS = { angular: ANGULAR_CONTAINERS.slice(), reactNative: RN_CONTAI
 // Files of an entity folder
 // ---------------------------------------------------------------------------
 
-// The files of the entity folder outside its own `design/` subfolder, root-relative, in byte order.
-function entityFiles(root, folder) {
+// The files of the entity folder outside its own `design/` subfolder, root-relative, in byte order. `skipDesign` false
+// reads that subfolder too: the exclusion is that of an entity folder, not of a `_support/` folder (UI-SCK-32).
+function entityFiles(root, folder, skipDesign = true) {
   const out = [];
   const visit = (rel) => {
     let list;
@@ -102,7 +108,7 @@ function entityFiles(root, folder) {
     for (const e of list) {
       const child = `${rel}/${e.name}`;
       if (e.isDirectory()) {
-        if (e.name === 'node_modules' || (rel === folder && e.name === 'design')) continue;
+        if (e.name === 'node_modules' || (skipDesign && rel === folder && e.name === 'design')) continue;
         visit(child);
       } else if (e.isFile()) out.push(child);
     }
@@ -653,6 +659,22 @@ function declaresExport(text, name) {
     || new RegExp(`\\bexport\\s*\\{[^}]*\\b${n}\\b[^}]*\\}`).test(text);
 }
 
+// The `_support` folders that lie directly in a group folder `src/ui/base/<group>/` or a domain folder
+// `src/ui/blocks/<domain>/` (UI-ENT-2), root-relative, in byte order.
+function supportFolders(root) {
+  const out = [];
+  for (const top of ['src/ui/base', 'src/ui/blocks']) {
+    let list;
+    try { list = fs.readdirSync(path.join(root, ...top.split('/')), { withFileTypes: true }); } catch (_) { continue; }
+    for (const e of list) {
+      if (!e.isDirectory() || e.name === 'node_modules') continue;
+      const folder = `${top}/${e.name}/_support`;
+      if (entities.isDirectory(path.join(root, ...folder.split('/')))) out.push(folder);
+    }
+  }
+  return out.sort(cmp);
+}
+
 // ---------------------------------------------------------------------------
 // compose
 // ---------------------------------------------------------------------------
@@ -716,7 +738,10 @@ function compose(root) {
     return null;
   };
 
-  const out = entries.map((entry) => {
+  // The composition record of one set of files: the Angular components `comps` ({file, ...component}) and the React
+  // Native files `rnFiles`. `ownPath` is the entity that owns them (never reported as its own use), null for a
+  // `_support/` component, which no entity owns.
+  const build = (ownPath, comps, rnFiles) => {
     const uses = new Map();
     const slots = [];
     const foreign = [];
@@ -730,7 +755,7 @@ function compose(root) {
     };
 
     // Angular: the templates of every component of the folder
-    for (const c of compsOf.get(entry.path)) {
+    for (const c of comps) {
       for (const u of c.unreadable) unreadable.push({ file: c.file, line: u.line, reason: u.reason });
       const templates = [];
       if (c.template !== null) templates.push({ file: c.file, text: c.template.text, base: c.template.offset, lineOf: c.lineOf });
@@ -746,7 +771,7 @@ function compose(root) {
         for (const el of angularElements(tpl.text)) {
           // an inline template is read from its content, so the line of an element is the line of its offset in the file
           const line = tpl.whole ? tpl.lineOf(el.offset) : tpl.lineOf(tpl.base + el.offset);
-          const k = classifyAngularTag(el.name, selectors, entry.path);
+          const k = classifyAngularTag(el.name, selectors, ownPath);
           if (k.kind === 'use') noteUse(k.path, tpl.file, line);
           else if (k.kind === 'slot') slots.push({ file: tpl.file, line });
           else if (k.kind === 'foreign') foreign.push({ name: el.name, file: tpl.file, line });
@@ -755,7 +780,7 @@ function compose(root) {
     }
 
     // React Native: the JSX of the .tsx and .jsx files of the folder
-    for (const f of filesOf.get(entry.path).filter(isRnFile)) {
+    for (const f of rnFiles) {
       let raw;
       try { raw = readText(root, f); } catch (e) { unreadable.push({ file: f, line: 1, reason: `the file cannot be read: ${e.message}` }); continue; }
       let found;
@@ -773,7 +798,7 @@ function compose(root) {
         return memo.get(key);
       };
       for (const el of found) {
-        const k = classifyRnElement(el.name, bindings, entityOf, entry.path);
+        const k = classifyRnElement(el.name, bindings, entityOf, ownPath);
         if (k.kind === 'use') noteUse(k.path, f, el.line);
         else if (k.kind === 'foreign') foreign.push({ name: el.name, file: f, line: el.line });
       }
@@ -783,17 +808,40 @@ function compose(root) {
     // The record sits next to the discovery entry and is never merged into it: a layout passport's `slots` stay in
     // `entity.data.slots`, the record's `slots` are the places in the template.
     return {
-      entity: entry,
-      composition: {
-        uses: [...uses.values()].sort((a, b) => cmp(a.path, b.path)),
-        slots: slots.sort(byFileLine),
-        foreign: foreign.sort((a, b) => byFileLine(a, b) || cmp(a.name, b.name)),
-        unreadable: unreadable.sort(byFileLine),
-      },
+      uses: [...uses.values()].sort((a, b) => cmp(a.path, b.path)),
+      slots: slots.sort(byFileLine),
+      foreign: foreign.sort((a, b) => byFileLine(a, b) || cmp(a.name, b.name)),
+      unreadable: unreadable.sort(byFileLine),
     };
-  });
+  };
 
-  return { entities: out, problems };
+  const out = entries.map((entry) => ({
+    entity: entry,
+    composition: build(entry.path, compsOf.get(entry.path), filesOf.get(entry.path).filter(isRnFile)),
+  }));
+
+  // UI-SCK-32: the component files below a `_support/` folder of a group or a domain, each read alone. The folder is no
+  // entity (UI-ENT-2); its selectors and exports are in no entity, so a tag or an import of another `_support/`
+  // component is foreign and is judged where that component is.
+  const support = [];
+  for (const folder of supportFolders(root)) {
+    for (const f of entityFiles(root, folder, false)) {
+      if (isAngularFile(f)) {
+        let raw;
+        // an unreadable file is an entry that says so, as for React Native: a `_support/` file is never a silent pass
+        try { raw = readText(root, f); } catch (e) {
+          support.push({ file: f, composition: { uses: [], slots: [], foreign: [], unreadable: [{ file: f, line: 1, reason: `the file cannot be read: ${e.message}` }] } });
+          continue;
+        }
+        if (!raw.includes('@Component')) continue;
+        const comps = angularComponents(raw).map((c) => ({ file: f, ...c }));
+        if (comps.length > 0) support.push({ file: f, composition: build(null, comps, []) });
+      } else if (isRnFile(f)) support.push({ file: f, composition: build(null, [], [f]) });
+    }
+  }
+  support.sort((a, b) => cmp(a.file, b.file));
+
+  return { entities: out, problems, support };
 }
 
 module.exports = { compose, CONTAINERS };
