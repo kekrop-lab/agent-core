@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.66.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -138,6 +138,12 @@
 #      sweep, not reported either way). This is the one place left in this
 #      script where a new vendored command file — `core/commands/` or
 #      `tooling/commands/` gaining a file — must still be added by hand.
+#
+#      A consumer's own mod folder (VEN-ROW-6) is project-owned as a whole and
+#      recognised by evidence, not by name: a folder directly under
+#      .claude/skills/ with a tracked .claude-plugin/plugin.json and no file in
+#      the manifest. A folder holding a listed file, a shipped mod's or a
+#      role's, gets no such exemption (VEN-ROW-7).
 #
 #      `.claude/stack/<name>/` (agent-core Task #652) is a second directory
 #      this inversion does not treat as a fixed exclude/include split either,
@@ -429,6 +435,22 @@ DECLARED_LIST="$LOADED_LIST"
 load_list "$DRIFT_TMP"/instructions-drift-vendored-stack-layers.txt
 STACK_LAYERS_LIST="$LOADED_LIST"
 
+# The consumer's own mod folders (VEN-ROW-6): names of the folders under .claude/skills/ that track a
+# .claude-plugin/plugin.json and have no file in the manifest. One name per line.
+awk -F/ '$1 == ".claude" && $2 == "skills" && NF > 3 { print $3 }' "$DRIFT_TMP"/instructions-drift-manifest.txt \
+  > "$DRIFT_TMP"/instructions-drift-vendored-skills.txt
+git -c core.quotePath=false ls-files -- .claude/skills \
+  | awk -F/ 'NF == 5 && $4 == ".claude-plugin" && $5 == "plugin.json" { print $3 }' \
+  > "$DRIFT_TMP"/instructions-drift-plugin-folders.txt
+load_list "$DRIFT_TMP"/instructions-drift-vendored-skills.txt
+VENDORED_SKILLS_LIST="$LOADED_LIST"
+OWN_MODS_LIST="
+"
+while IFS= read -r mod_name; do
+  in_list "$mod_name" "$VENDORED_SKILLS_LIST" || OWN_MODS_LIST="$OWN_MODS_LIST$mod_name
+"
+done < "$DRIFT_TMP"/instructions-drift-plugin-folders.txt
+
 # Paths under .claude/ that must NEVER be reported as vendored, however the
 # `git ls-files` walk below enumerates the TRACKED tree. This is the "once
 # a year" side of the inversion described in the header comment above.
@@ -446,6 +468,15 @@ is_project_owned() {
   if in_list "$1" "$DECLARED_LIST"; then
     return 0
   fi
+  # A file of a consumer's own mod folder, at any depth (the list is built above this function).
+  case "$1" in
+    .claude/skills/*/*)
+      own="${1#.claude/skills/}"
+      if in_list "${own%%/*}" "$OWN_MODS_LIST"; then
+        return 0
+      fi
+      ;;
+  esac
   case "$1" in
     # --- 1. Project-owned instances of the two vendored seams ------------
     # Seeded ONCE by bootstrap.sh (Step 5) and then owned by the consumer;
@@ -616,7 +647,8 @@ is_project_owned() {
   # itself never lists it, so is_project_owned() is never even asked about
   # it. `git ls-files` already only reports files git considers regular
   # tracked content, so there is no `-type f` equivalent to restate here.
-  git ls-files -- .claude | while IFS= read -r f; do
+  # quotePath off: a non-ASCII name arrives as it is spelled, so it compares with the manifest and the lists.
+  git -c core.quotePath=false ls-files -- .claude | while IFS= read -r f; do
     is_project_owned "$f" || printf '%s\n' "$f"
   done
   # The one inclusion-shaped exception (see the header comment above): the

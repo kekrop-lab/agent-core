@@ -211,7 +211,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.66.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.66.1   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -1012,6 +1012,12 @@ question and at merge/done, never on a red pipeline (`core/workflow.md#orchestra
 `model` key sets the default model of your **interactive** session only — which defaults to the
 Architect role; the dispatched execution roles are unaffected, since their models stay pinned in
 `.claude/agents/<role>.md`.
+
+### A closed Task carries an execution report
+
+Closing a Task leaves an execution report as a comment on it, with no setup. The optional
+[dashboard](https://gitlab.com/kekrop-lab/agent-core/dashboard) shows those reports as charts: it is a separate
+project that you set up on its own, and nothing in agent-core depends on it.
 
 ---
 

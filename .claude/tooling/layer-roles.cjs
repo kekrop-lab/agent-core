@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.66.0 — do not edit here; open a task in agent-core
 /*
  * layer-roles — the one reader of the per-layer manifest `stack/<name>/layer.json` and the one place
  * that decides which roles a project has: the core roles plus the roles declared by its selected
@@ -869,6 +869,7 @@ function destOfSource(src, roleDest) {
   if (roleDest.has(src)) return roleDest.get(src);
   if (src.startsWith('core/')) return `.claude/${src.slice('core/'.length)}`;
   if (src.startsWith('tooling/commands/')) return `.claude/commands/${src.slice('tooling/commands/'.length)}`;
+  if (src.startsWith('tooling/mods/')) return `.claude/skills/${src.slice('tooling/mods/'.length)}`;
   return `.claude/${src}`;
 }
 
