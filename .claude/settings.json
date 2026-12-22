@@ -211,10 +211,6 @@
   "agentPushNotifEnabled": true,
   "inputNeededNotifEnabled": true,
   "model": "opus",
-  "subagentStatusLine": {
-    "type": "command",
-    "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/subagent-status-line.cjs\""
-  },
   "enabledMcpjsonServers": [
     "mcp-gitlab-architect",
     "mcp-gitlab-coder",

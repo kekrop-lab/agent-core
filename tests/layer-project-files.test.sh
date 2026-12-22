@@ -125,6 +125,9 @@ mk_pf_layer pfmanifest '{"projectFiles": [".claude/stack/pfmanifest/layer.json"]
 mk_pf_layer pfcore '{"projectFiles": [".claude/workflow.md"]}'
 mk_pf_layer pftool '{"projectFiles": [".claude/tooling/layer-roles.cjs"]}'
 mk_pf_layer pfcmd '{"projectFiles": [".claude/commands/dispatch.md"]}'
+mk_pf_layer pfmod '{"projectFiles": [".claude/skills/pf-mod/hooks/register.mjs"]}'
+mkdir -p "$SRC/tooling/mods/pf-mod/hooks"
+printf 'export default 1\n' > "$SRC/tooling/mods/pf-mod/hooks/register.mjs"
 mk_pf_layer pfdup1 '{"projectFiles": [".claude/pf-shared.json"]}'
 mk_pf_layer pfdup2 '{"projectFiles": [".claude/pf-shared.json"]}'
 mk_pf_layer pfself '{"projectFiles": [".claude/pf-s.json", ".claude/pf-s.json"]}'
@@ -172,6 +175,7 @@ preflight_refuses pfcore ".claude/workflow.md"
 preflight_refuses pftool ".claude/tooling/layer-roles.cjs"
 preflight_refuses pfcmd ".claude/commands/dispatch.md"
 preflight_refuses pfrole ".claude/skills/pfr/SKILL.md"
+preflight_refuses pfmod ".claude/skills/pf-mod/hooks/register.mjs"
 preflight "stack/pfdup1,stack/pfdup2"
 assert_eq "B3 a path two layers declare is refused" "1" "$PF_RC"
 assert_has "B3 it names the second layer" "$PF_ERR" "stack/pfdup2/layer.json"

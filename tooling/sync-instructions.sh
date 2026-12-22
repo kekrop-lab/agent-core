@@ -679,7 +679,7 @@ NEW_LAYERS_END_MARKER="=== end agent-core new layers ==="
 # Lists the "layer" directories present in a checked-out agent-core working
 # tree $1, in the same shape the layer seam uses: `stack/<name>/` (one layer per stack subdirectory), and — per
 # bootstrap.sh's own destination-mapping `case`, which special-cases only
-# `core/*` and `tooling/commands/*` — any other top-level directory would
+# `core/*`, `tooling/commands/*` and `tooling/mods/*` — any other top-level directory would
 # equally be its own standalone `--layers` value, the same way `stack/<name>/`
 # is per-stack, if this repository ever grows one again (it does not carry one
 # today; `reports-host/` was retired as a layer, Task #140). `core` and

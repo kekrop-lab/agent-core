@@ -23,18 +23,19 @@
 #        .claude/templates/project_patterns/<role>.md — and only there)
 #        tooling/*              -> .claude/tooling/*
 #        tooling/commands/*       -> .claude/commands/*
+#        tooling/mods/*           -> .claude/skills/*
 #      (the "core/" prefix is stripped away — its content lands directly
 #      under .claude/ — while every other layer KEEPS its prefix, so its
 #      content lands one level deeper, under .claude/stack/<name>/ or
 #      .claude/tooling/. This asymmetry is the recorded destination mapping,
 #      not a bug: it is what makes .claude/skills/… and .claude/agents/… read
 #      naturally while still letting .claude/stack/ hold more than one stack
-#      side by side, and .claude/tooling/ hold the executable layer. One more
-#      carve-out on top of that: `tooling/commands/*` is the one tooling
-#      subpath that does NOT keep the `tooling/` prefix — Claude Code only
-#      discovers slash commands at the fixed path `.claude/commands/*.md`, a
-#      product constraint, not a project choice, so a command file lands
-#      there directly instead of under `.claude/tooling/commands/`.)
+#      side by side, and .claude/tooling/ hold the executable layer. Two more
+#      carve-outs on top of that: `tooling/commands/*` and `tooling/mods/*` do
+#      NOT keep the `tooling/` prefix. Claude Code discovers slash commands
+#      only at `.claude/commands/*.md`, and a project's mods only in their own
+#      folders under `.claude/skills/`: product constraints, not project
+#      choices.)
 #      The VENDORED header is written in the target file's own comment syntax
 #      ('#' for shell, '//' for JS, HTML comment for markdown) and goes after
 #      a shebang or a markdown frontmatter block when there is one — a
@@ -150,11 +151,9 @@
 #      MCP-REG-12..14 for the one thing this array
 #      alone does NOT cover (this machine's own one-time workspace-trust
 #      decision for the target directory, which no file can seed) — PLUS the
-#      top-level
-#      subagentStatusLine key (always canonicalized to the vendored
-#      subagent-status-line.cjs renderer, same as the hook entries,
-#      unless the consumer has already pointed that key at a command of its
-#      own — that customization is left untouched), PLUS the two Claude Code
+#      retirement of the top-level subagentStatusLine key: removed only when its
+#      command is exactly the one that ran the retired subagent-status-line.cjs,
+#      never added or set (the VEN-ROW facts), PLUS the two Claude Code
 #      notification keys (agentPushNotifEnabled, inputNeededNotifEnabled) and
 #      the top-level model key, set to true / "opus" respectively ONLY when
 #      the key is absent from the target's settings.json — an existing value
@@ -971,6 +970,28 @@ for LAYER in "${LAYER_ARR[@]}"; do
   done < <(git -C "$SOURCE_REPO" ls-tree -r -z --name-only "$TAG" -- "$LAYER")
 done
 
+# A mod of the tooling layer takes a whole folder under .claude/skills/ (VEN-ROW-1). A folder of that name
+# the previous sync did not write is the consumer's own, and is refused here rather than overwritten
+# (VEN-ROW-5). The mod names come from the tag, so no name is spelled here.
+preflight_mod_folders() {
+  local mod_dirs mod_dir mod_rel
+  mod_dirs="$(git -C "$SOURCE_REPO" ls-tree -d --name-only "$TAG" -- tooling/mods/)"
+  while IFS= read -r mod_dir; do
+    [ -n "$mod_dir" ] || continue
+    mod_rel=".claude/skills/${mod_dir#tooling/mods/}"
+    # -e follows a symlink, so a dangling one needs -L: mkdir would fail on it halfway through the copy.
+    [ -e "$TARGET/$mod_rel" ] || [ -L "$TARGET/$mod_rel" ] || continue
+    if [ -f "$MANIFEST_ABS" ] \
+       && awk -v p="$mod_rel/" '!/^#/ && index($2, p) == 1 { found = 1 } END { exit !found }' "$MANIFEST_ABS"; then
+      continue
+    fi
+    echo "ERROR: $TARGET/$mod_rel already exists and the previous sync did not vendor it; agent-core ships a mod of that name" >&2
+    echo "       and will not overwrite yours. Rename your folder, then re-run. Nothing has been written to $TARGET." >&2
+    exit 1
+  done <<< "$mod_dirs"
+}
+preflight_mod_folders
+
 # ---------------------------------------------------------------------------
 # Preflight, part 3 — CI job fragments a selected layer ships.
 #
@@ -1724,13 +1745,15 @@ for LAYER in "${LAYER_ARR[@]}"; do
     LS_META="${LS_LINE%%$'\t'*}"
     SRC_PATH="${LS_LINE#*$'\t'}"
     # Destination mapping (see the header comment above): the "core/" layer
-    # prefix is stripped; tooling/commands/* is the one path that ALSO drops
-    # its layer prefix, landing at the fixed .claude/commands/ Claude Code
-    # itself requires for slash-command discovery; every other layer (e.g.
+    # prefix is stripped; tooling/commands/* and tooling/mods/* ALSO drop
+    # their layer prefix, landing at .claude/commands/ (which Claude Code
+    # requires for slash-command discovery) and .claude/skills/ (where it
+    # discovers a project's mods); every other layer (e.g.
     # stack/<name>, the rest of tooling/) keeps its full path under .claude/.
     case "$SRC_PATH" in
       core/*) DEST_REL=".claude/${SRC_PATH#core/}" ;;
       tooling/commands/*) DEST_REL=".claude/commands/${SRC_PATH#tooling/commands/}" ;;
+      tooling/mods/*) DEST_REL=".claude/skills/${SRC_PATH#tooling/mods/}" ;;
       *) DEST_REL=".claude/$SRC_PATH" ;;
     esac
     # A selected layer's role files (skill, agent, patterns template) land where a core role's do and
@@ -2762,18 +2785,10 @@ const GITLAB_SECRETS_FILE_FENCE = {
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/gitlab-secrets-file-fence.cjs"',
   statusMessage: 'gitlab-secrets-file-fence (deny secrets-path Read/Write/Edit/Glob/Grep; use mcp-gitlab)',
 };
-// Not a hooks.* entry: `subagentStatusLine` is a single top-level settings.json
-// key (like `statusLine`), not an array a consumer could have several of.
-// Matched by the same "does the command mention our script" marker used for
-// the hook entries above, so a consumer's own unrelated customization
-// (a command that does NOT mention subagent-status-line.cjs) survives a
-// re-vendor untouched — only a key that is absent, or already points at OUR
-// script, gets (re)written to the canonical value below.
-const SUBAGENT_STATUS_LINE_MARKER = 'subagent-status-line.cjs';
-const SUBAGENT_STATUS_LINE = {
-  type: 'command',
-  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs"',
-};
+// The retired subagent status line script and the one command that ran it: the shipped row is the agent-row
+// mod (the VEN-ROW facts).
+const RETIRED_STATUS_LINE_SCRIPT = 'subagent-status-line.cjs';
+const RETIRED_STATUS_LINE_COMMAND = 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs"';
 
 // docs-facts-impact.cjs — the PostToolUse hook of the opt-in `stack/docs` layer. Unlike every
 // hook above it is vendored under the LAYER's own tree (.claude/stack/docs/tooling/hooks/), not
@@ -3220,48 +3235,23 @@ upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 's
 upsert(group(data.hooks, 'SessionStart'), 'parked-tasks.cjs', PARKED_TASKS, 'startup|clear');
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
-// subagentStatusLine: same canonicalize-in-place contract as the hook
-// entries above (always kept pointing at OUR vendored script, not a
-// set-only-if-absent default like the notification/model keys below), but
-// on a single scalar key rather than an array, so there is nothing to push
-// a duplicate entry into and nothing to migrate away from an older path.
-// Task #405: `existingIsOurs` used to match on the marker substring alone,
-// the exact same defect class `upsert()` had — a consumer that repointed
-// this command to `tooling/hooks/subagent-status-line.cjs` (this
-// repository's own real settings.json does exactly that, #392) still
-// `.includes(SUBAGENT_STATUS_LINE_MARKER)`, so `existingIsOurs` read true and
-// the canonical `.claude/tooling/hooks/...` path got rewritten back in on
-// every re-vendor — silently reverting the same project-owned decision
-// `upsert()`'s own fix addresses for the array-shaped hook entries. Now
-// gated on the CANONICAL path specifically, same rule as `upsert()`.
-let subagentStatusLineChanged = false;
-const existingSubagentStatusLine = data.subagentStatusLine;
-const existingIsOurs =
-  existingSubagentStatusLine &&
-  typeof existingSubagentStatusLine === 'object' &&
-  typeof existingSubagentStatusLine.command === 'string' &&
-  existingSubagentStatusLine.command.includes(CANONICAL_HOOK_PREFIX + SUBAGENT_STATUS_LINE_MARKER);
-if (existingSubagentStatusLine === undefined || existingIsOurs) {
-  if (JSON.stringify(existingSubagentStatusLine) !== JSON.stringify(SUBAGENT_STATUS_LINE)) {
-    data.subagentStatusLine = Object.assign({}, SUBAGENT_STATUS_LINE);
-    subagentStatusLineChanged = true;
-  }
-} else if (
-  existingSubagentStatusLine &&
-  typeof existingSubagentStatusLine === 'object' &&
-  typeof existingSubagentStatusLine.command === 'string' &&
-  existingSubagentStatusLine.command.includes(SUBAGENT_STATUS_LINE_MARKER)
-) {
-  // Present, but repointed to a non-canonical path — a deliberate project
-  // decision (same finding `upsert()` reports for the array-shaped hooks),
-  // not "the consumer's own unrelated customization" (the case the comment
-  // below still covers): left untouched, but named in the summary line too.
-  nonCanonicalHooksLeftUntouched.push(SUBAGENT_STATUS_LINE_MARKER);
+// subagentStatusLine is retired, never added or set (VEN-ROW-10). The key is removed only when its command is
+// exactly the shipped one. Any other command is the project's own, a wrapper around that script or a repointed
+// path (Task #405) included: it stays, and is reported when it names the script, which is not shipped
+// (VEN-ROW-11).
+const statusLineCommand =
+  data.subagentStatusLine && typeof data.subagentStatusLine === 'object' && typeof data.subagentStatusLine.command === 'string'
+    ? data.subagentStatusLine.command
+    : '';
+const statusLineRemoved = statusLineCommand === RETIRED_STATUS_LINE_COMMAND;
+if (statusLineRemoved) {
+  delete data.subagentStatusLine;
+} else if (statusLineCommand.includes(RETIRED_STATUS_LINE_SCRIPT)) {
+  console.log(
+    'hook wiring: subagentStatusLine in .claude/settings.json kept: it names ' + RETIRED_STATUS_LINE_SCRIPT +
+      ', a script that is not shipped',
+  );
 }
-// else: the consumer has its own subagentStatusLine (a command that does not
-// mention our script at all) — that is a deliberate customization, left
-// untouched, same non-clobbering contract as the notification/model keys
-// below.
 
 // Task #405: printed unconditionally, even on the value-unchanged early exit
 // a few lines below — a consumer whose settings.json is fully repointed and
@@ -3562,12 +3552,8 @@ if (original === null) {
   // Saying "updated with the agent-core hook entries" here would be false.
   console.log('hook wiring: .claude/settings.json hook entries already up to date');
 }
-if (subagentStatusLineChanged) {
-  console.log('hook wiring: .claude/settings.json subagentStatusLine entry set to the agent-core renderer');
-} else if (existingIsOurs) {
-  console.log('hook wiring: .claude/settings.json subagentStatusLine entry already up to date');
-} else {
-  console.log("hook wiring: .claude/settings.json subagentStatusLine left untouched (consumer's own customization)");
+if (statusLineRemoved) {
+  console.log('hook wiring: subagentStatusLine removed from .claude/settings.json (the row is now the agent-row mod)');
 }
 if (notifAdded.length > 0) {
   console.log('notification defaults: set ' + notifAdded.join(', ') + ' to true (key was absent)');

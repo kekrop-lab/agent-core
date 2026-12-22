@@ -18,9 +18,10 @@ They ship with core, not tooling, because they are prose, not machinery, and lan
 
 ### VEN-SEAM-4 — The tooling layer is the executable layer vendored unconditionally with core
 - **kind:** info
+- **depends:** VEN-ROW-1
 
-`tooling/` ships scripts, not prose: `apply.sh`, `instructions-drift.sh`, `sync-instructions.sh`, `provision-tracker.sh`, `provision-identities.sh`, `milestone-reconcile.sh`, `closing-keyword-guard.sh`, `post-mr-note.sh`, the hooks under `tooling/hooks/` and the slash commands `sync-instructions.md` and `sync-instructions-turnkey.md`.
-It is vendored into `.claude/tooling/` under the same manifest and the same drift guard as prose layers, so the tooling cannot drift per consumer. Its only carve-out: `tooling/commands/*` lands at `.claude/commands/`.
+`tooling/` ships executable files, not prose: `apply.sh`, `instructions-drift.sh`, `sync-instructions.sh`, `provision-tracker.sh`, `provision-identities.sh`, `milestone-reconcile.sh`, `closing-keyword-guard.sh`, `post-mr-note.sh`, the hooks under `tooling/hooks/`, the Claude Code mods under `tooling/mods/` and the slash commands `sync-instructions.md` and `sync-instructions-turnkey.md`.
+It is vendored into `.claude/tooling/` under the same manifest and the same drift guard as prose layers, so the tooling cannot drift per consumer. Its two carve-outs: `tooling/commands/*` lands at `.claude/commands/` and `tooling/mods/*` at `.claude/skills/` (VEN-ROW-1).
 
 ### VEN-SEAM-5 — Stack layers carry stack facts and reach roles through a generic index
 - **kind:** info

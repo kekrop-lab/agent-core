@@ -45,6 +45,7 @@
 #
 # Docs facts (docs/vendoring/) this file checks, named by ID:
 #   VEN-SYNC-4 (cases b, c, f: orphan file, no git checkout, hash mismatch)
+#   VEN-ROW-2, VEN-ROW-6, VEN-ROW-7 (case h: a mod folder under .claude/skills/)
 #   VEN-PFILE-6 (case g: a declared file of a selected layer is project-owned. This file runs on BusyBox awk in
 #                CI, the awk the guard's manifest reader must work under; the full table is tests/layer-project-files.test.sh)
 # Usage: sh tests/instructions-drift.test.sh
@@ -297,10 +298,70 @@ assert_eq "case-g: exit code (undeclared sibling)" "1" "$GUARD_RC"
 assert_contains "case-g: the undeclared file is named" "$GUARD_OUT" "+.claude/fixlayer-undeclared.json"
 
 # =====================================================================
+# Case (h): a consumer's own mod folder (VEN-ROW-6, VEN-ROW-7). A folder directly under .claude/skills/ with a
+# tracked .claude-plugin/plugin.json and no listed file is left alone as a whole; no other folder is.
+# =====================================================================
+# add_listed <dir> <path> <content> - writes a vendored file and lists it in the fixture manifest
+add_listed() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '%s\n' "$3" > "$1/$2"
+  printf '%s  %s\n' "$(cd "$1" && sha256sum "$2" | awk '{print $1}')" "$2" >> "$1/.claude/instructions.yml"
+}
+# add_file <dir> <path> - writes an unlisted file
+add_file() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '{}\n' > "$1/$2"
+}
+# build_mod_fixture <dir>: a listed shipped mod and a listed role
+build_mod_fixture() {
+  build_fixture "$1"
+  add_listed "$1" .claude/skills/shipped/.claude-plugin/plugin.json '{}'
+  add_listed "$1" .claude/skills/shipped/hooks/register.mjs 'export default 1;'
+  add_listed "$1" .claude/skills/coder/SKILL.md 'a role'
+  git_commit "$1" "a shipped mod and a role"
+}
+
+CASE_H_DIR="$WORK_DIR/case-h-own-mod"
+build_mod_fixture "$CASE_H_DIR"
+add_file "$CASE_H_DIR" .claude/skills/my-row/.claude-plugin/plugin.json
+add_file "$CASE_H_DIR" .claude/skills/my-row/hooks/register.mjs
+add_file "$CASE_H_DIR" .claude/skills/my-row/project_patterns.md
+add_file "$CASE_H_DIR" ".claude/skills/my-row/$(printf 'caf\303\251').md"
+git_commit "$CASE_H_DIR" "a consumer's own mod"
+run_guard "$CASE_H_DIR"
+assert_eq "VEN-ROW-6 case-h: an own mod folder with a manifest passes" "0" "$GUARD_RC"
+assert_contains "VEN-ROW-6 case-h: success signature" "$GUARD_OUT" "OK: vendored hashes and file list match"
+
+# mod_drift <case name> <unlisted file>...: the fixture plus those files is drift naming each of them
+mod_drift() {
+  MD_NAME="$1"
+  MD_DIR="$WORK_DIR/case-h-$MD_NAME"
+  shift
+  build_mod_fixture "$MD_DIR"
+  for md_file in "$@"; do add_file "$MD_DIR" "$md_file"; done
+  git_commit "$MD_DIR" "unlisted files"
+  run_guard "$MD_DIR"
+  assert_eq "VEN-ROW-7 case-h $MD_NAME: exit code" "1" "$GUARD_RC"
+  for md_file in "$@"; do assert_contains "VEN-ROW-7 case-h $MD_NAME: names the file" "$GUARD_OUT" "+$md_file"; done
+}
+mod_drift own-without-manifest .claude/skills/my-row/hooks/register.mjs
+mod_drift own-with-nested-manifest .claude/skills/my-row/sub/.claude-plugin/plugin.json
+mod_drift foreign-in-shipped .claude/skills/shipped/mine.mjs
+mod_drift sneaked-into-role .claude/skills/coder/.claude-plugin/plugin.json .claude/skills/coder/mine.md
+
+CASE_H_EDIT="$WORK_DIR/case-h-hand-edit"
+build_mod_fixture "$CASE_H_EDIT"
+printf 'hand edit\n' >> "$CASE_H_EDIT/.claude/skills/shipped/hooks/register.mjs"
+git_commit "$CASE_H_EDIT" "hand-edit a mod file"
+run_guard "$CASE_H_EDIT"
+assert_eq "VEN-ROW-2 case-h: a hand-edited mod file is drift" "1" "$GUARD_RC"
+assert_contains "VEN-ROW-2 case-h: the edited file is named" "$GUARD_OUT" ".claude/skills/shipped/hooks/register.mjs"
+
+# =====================================================================
 # Report
 # =====================================================================
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout, green on a foreign .claude/stack/<artifactId>/ tree never listed in the manifest, and still red on a genuine orphan file under a stack/<name>/ layer name the manifest DOES list)"
+  echo "OK: all instructions-drift.sh cases passed (green with an untracked .claude/worktrees/ copy of tooling/, red on a genuine tracked orphan vendored file, loud non-zero refusal instead of a silent filesystem-walk fallback outside a git checkout, green on a foreign .claude/stack/<artifactId>/ tree never listed in the manifest, and still red on a genuine orphan file under a stack/<name>/ layer name the manifest DOES list, and a consumer's own mod folder is left alone while every other unlisted or edited skills file is drift)"
   exit 0
 fi
 

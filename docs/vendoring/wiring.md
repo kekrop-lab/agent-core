@@ -56,9 +56,10 @@ Every `awk` run on foreign content (including the blank-line-collapsing pass) is
 
 ### VEN-WIRE-9 — settings.json hook wiring merges with node, leaves non-canonical entries untouched and creates the file if absent
 - **kind:** req
+- **depends:** VEN-ROW-10, VEN-ROW-11
 
 Hook entries point at the vendored `.claude/tooling/hooks/` paths and are merged with `node` (a JSON parser, not `sed`), so every other key survives. An entry already wired at any non-canonical path (an older hand-copied `.claude/hooks/...` entry included) is left untouched and reported in one summary line, never migrated or duplicated. A file that is not valid JSON or not a JSON object is refused, never overwritten.
-The top-level `subagentStatusLine` is set to the vendored `subagent-status-line.cjs` when absent or already at the canonical path; any other value (a consumer's own command, or the script repointed to a non-canonical path) is kept, the latter reported.
+No `subagentStatusLine` key is ever added or set; what happens to one the file holds is VEN-ROW-10 and VEN-ROW-11.
 
 ### VEN-WIRE-10 — The wired hooks are PreToolUse guards, after-command hints and SessionStart notices
 - **kind:** info

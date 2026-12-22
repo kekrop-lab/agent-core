@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.64.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # pipeline-wait — blocks until ONE pipeline reaches a terminal state, then
 # exits. Its EXIT is meant to be the wake-up event an orchestrated run
@@ -39,7 +39,7 @@
 #                   later changes out from under it. Refuses if the MR
 #                   carries no head pipeline at all.
 #   --timeout       optional, default 900 (15 minutes). Total seconds this
-#                   script may block before giving up and exiting with the
+#                   script may block, the MR read included, before giving up and exiting with the
 #                   timeout code below — a waiter that can hang forever
 #                   replaces one stall with a worse one. Overridable per
 #                   call for a pipeline known to run long.
@@ -78,6 +78,14 @@
 #
 # Read-only. Makes GET requests only.
 #
+# Temporary failures (a curl transport error, HTTP 429 or 5xx) on the MR or
+# pipeline read are retried every --poll-interval: before the first good read
+# for 120 s of failures (a wrong --host must not cost the whole --timeout),
+# afterwards until --timeout. One request gets at most 30 s, never more than is
+# left; so that the last poll before a deadline stays usable it gets at least
+# 5 s (1 s while failing). One stderr line at the first failure of a series, one
+# at the recovery. Any other unexpected status ends the script at once.
+#
 # WAITING ON AN MR YOU INTEND TO MERGE? USE mr_merge, NOT THIS SCRIPT
 # (agent-core Task #638, child of Issue #636). `mr_merge` already waits on
 # its own pipeline-status and declared-barrier-jobs legs internally, on a
@@ -110,9 +118,10 @@
 #       "running" at the last read.
 #   3 - a usage error (bad or missing arguments) — nothing was ever
 #       queried.
-#   4 - a transport/API error (credential missing, host unreachable, MR
-#       carries no head pipeline, an unexpected HTTP status, ...) — the
-#       outcome itself could not be determined at all.
+#   4 - a transport/API error (credential missing, MR carries no head
+#       pipeline, an unexpected HTTP status, temporary failures that outlasted
+#       the limits above, ...) — the outcome itself could not be determined at
+#       all. curl's own exit code is never the exit code of this script.
 #   5 - the pipeline is resting in "manual" or "blocked" (agent-core Task
 #       #638) — TERMINAL for waiting purposes, a DISTINCT code from every
 #       other one above: the pipeline has finished everything it will ever
@@ -194,6 +203,11 @@ esac
 case "$POLL_INTERVAL" in
   *[!0-9]*|'') echo "ERROR: --poll-interval must be a positive integer (seconds), got '$POLL_INTERVAL'" >&2; usage ;;
 esac
+# Leading zeros are dropped: $(( )) reads "09" as broken octal, "0100" as 64.
+while [ "${TIMEOUT#0}" != "$TIMEOUT" ]; do TIMEOUT="${TIMEOUT#0}"; done
+while [ "${POLL_INTERVAL#0}" != "$POLL_INTERVAL" ]; do POLL_INTERVAL="${POLL_INTERVAL#0}"; done
+TIMEOUT="${TIMEOUT:-0}"
+POLL_INTERVAL="${POLL_INTERVAL:-0}"
 if [ "$TIMEOUT" -le 0 ] || [ "$POLL_INTERVAL" -le 0 ]; then
   echo "ERROR: --timeout and --poll-interval must both be greater than zero" >&2
   usage
@@ -256,6 +270,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 MR_BODY_FILE="$WORK_DIR/mr.json"
 PIPELINE_BODY_FILE="$WORK_DIR/pipeline.json"
 JOBS_BODY_FILE="$WORK_DIR/jobs.json"
+CURL_ERR_FILE="$WORK_DIR/curl.err"
 
 # The PAT is handed to curl through a config read from STDIN, never as an
 # argument: argv is world-readable on the host (`ps -ef`,
@@ -306,14 +321,81 @@ extract_waiting_job_names() {
     | tr '\n' ',' | sed 's/,$//'
 }
 
-if [ -n "$MR_IID" ]; then
-  HTTP_CODE="$(curl_auth -sS -o "$MR_BODY_FILE" -w '%{http_code}' \
-    "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/merge_requests/$MR_IID")"
-  if [ "$HTTP_CODE" != "200" ]; then
-    echo "ERROR: GET merge_requests/$MR_IID failed with HTTP $HTTP_CODE" >&2
-    cat "$MR_BODY_FILE" >&2
-    exit 4
+START_EPOCH="$(date +%s)"
+GOOD_READ=0
+FAIL_SINCE=""
+
+# Prints the time limit of the next request, in seconds (see the header).
+request_limit() {
+  _now="$(date +%s)"
+  _limit=$((TIMEOUT - (_now - START_EPOCH)))
+  _floor=5
+  if [ -n "$FAIL_SINCE" ]; then
+    _floor=1
+    if [ "$GOOD_READ" -eq 0 ] && [ $((120 - (_now - FAIL_SINCE))) -lt "$_limit" ]; then
+      _limit=$((120 - (_now - FAIL_SINCE)))
+    fi
   fi
+  [ "$_limit" -le 30 ] || _limit=30
+  [ "$_limit" -ge "$_floor" ] || _limit=$_floor
+  printf '%s' "$_limit"
+}
+
+# read_api <url> <body-file> <name>: returns once the GET answered 200, retrying
+# temporary failures; exits 4 on any other status or when it gives up.
+read_api() {
+  while :; do
+    REQUEST_START="$(date +%s)"
+    CURL_RC=0
+    # "||" keeps set -e from ending the script with curl's own exit code.
+    HTTP_CODE="$(curl_auth -sS --max-time "$(request_limit)" -o "$2" -w '%{http_code}' "$1" 2>"$CURL_ERR_FILE")" || CURL_RC=$?
+    NOW_EPOCH="$(date +%s)"
+    if [ "$CURL_RC" -ne 0 ]; then
+      LAST_ERROR="curl error $CURL_RC: $(head -n 1 "$CURL_ERR_FILE")"
+    else
+      case "$HTTP_CODE" in
+        200)
+          if [ -n "$FAIL_SINCE" ]; then
+            echo "RECOVERED: GET $3 answered again after $((NOW_EPOCH - FAIL_SINCE))s." >&2
+            FAIL_SINCE=""
+          fi
+          GOOD_READ=1
+          return 0
+          ;;
+        429|5[0-9][0-9]) LAST_ERROR="HTTP $HTTP_CODE" ;;
+        *)
+          echo "ERROR: GET $3 failed with HTTP $HTTP_CODE" >&2
+          cat "$2" >&2 2>/dev/null || true
+          exit 4
+          ;;
+      esac
+    fi
+
+    FIRST_FAILURE=0
+    if [ -z "$FAIL_SINCE" ]; then
+      # Counted from the request's start, so a hung request counts too.
+      FAIL_SINCE=$REQUEST_START
+      FIRST_FAILURE=1
+    fi
+    FAILED_FOR=$((NOW_EPOCH - FAIL_SINCE))
+    LEFT=$((TIMEOUT - (NOW_EPOCH - START_EPOCH)))
+    if [ "$GOOD_READ" -eq 0 ] && [ $((120 - FAILED_FOR)) -lt "$LEFT" ]; then
+      LEFT=$((120 - FAILED_FOR))
+    fi
+    if [ "$LEFT" -le 0 ]; then
+      echo "ERROR: giving up on GET $3 after ${FAILED_FOR}s of failures, last error: $LAST_ERROR" >&2
+      exit 4
+    fi
+    if [ "$FIRST_FAILURE" -eq 1 ]; then
+      echo "WARNING: GET $3 failed ($LAST_ERROR), retrying every ${POLL_INTERVAL}s." >&2
+    fi
+    [ "$LEFT" -le "$POLL_INTERVAL" ] || LEFT=$POLL_INTERVAL
+    sleep "$LEFT"
+  done
+}
+
+if [ -n "$MR_IID" ]; then
+  read_api "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/merge_requests/$MR_IID" "$MR_BODY_FILE" "merge_requests/$MR_IID"
   MR_JSON="$(cat "$MR_BODY_FILE")"
   PIPELINE_ID="$(resolve_head_pipeline_id "$MR_JSON" || true)"
   if [ -z "$PIPELINE_ID" ]; then
@@ -322,18 +404,11 @@ if [ -n "$MR_IID" ]; then
   fi
 fi
 
-START_EPOCH="$(date +%s)"
 POLL_COUNT=0
 
 while :; do
   POLL_COUNT=$((POLL_COUNT + 1))
-  HTTP_CODE="$(curl_auth -sS -o "$PIPELINE_BODY_FILE" -w '%{http_code}' \
-    "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/pipelines/$PIPELINE_ID")"
-  if [ "$HTTP_CODE" != "200" ]; then
-    echo "ERROR: GET pipelines/$PIPELINE_ID failed with HTTP $HTTP_CODE" >&2
-    cat "$PIPELINE_BODY_FILE" >&2
-    exit 4
-  fi
+  read_api "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/pipelines/$PIPELINE_ID" "$PIPELINE_BODY_FILE" "pipelines/$PIPELINE_ID"
   PIPELINE_JSON="$(cat "$PIPELINE_BODY_FILE")"
   STATUS="$(extract_json_str "$PIPELINE_JSON" status)"
   if [ -z "$STATUS" ]; then
@@ -359,7 +434,7 @@ while :; do
       # ever do on its own. Best-effort job-name lookup, never fatal to this
       # outcome (see extract_waiting_job_names's own header).
       WAITING_JOBS=""
-      JOBS_HTTP_CODE="$(curl_auth -sS -o "$JOBS_BODY_FILE" -w '%{http_code}' \
+      JOBS_HTTP_CODE="$(curl_auth -sS --max-time "$(request_limit)" -o "$JOBS_BODY_FILE" -w '%{http_code}' \
         "$HOST_TRIMMED/api/v4/projects/$PROJECT_ENC/pipelines/$PIPELINE_ID/jobs" || true)"
       if [ "$JOBS_HTTP_CODE" = "200" ]; then
         WAITING_JOBS="$(extract_waiting_job_names "$(cat "$JOBS_BODY_FILE")")"
@@ -383,5 +458,7 @@ while :; do
     exit 2
   fi
 
-  sleep "$POLL_INTERVAL"
+  WAIT=$((TIMEOUT - ELAPSED))
+  [ "$WAIT" -le "$POLL_INTERVAL" ] || WAIT=$POLL_INTERVAL
+  sleep "$WAIT"
 done

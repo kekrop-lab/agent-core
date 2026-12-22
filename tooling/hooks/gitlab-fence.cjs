@@ -24,7 +24,7 @@
  * **Deliberately session-type-blind — a decided design point, not an
  * oversight (user decision, 2026-08-23, Task #259).** A `PreToolUse` hook's
  * payload carries no field identifying a sub-session in the first place
- * (measured in `subagent-status-line.cjs`), so an "is this the interactive
+ * (measured on the harness's hook input), so an "is this the interactive
  * Architect session" carve-out would have had to INVENT a signal rather
  * than read one that already exists. This hook reads exactly two things off
  * the payload — `tool_input.command` and (indirectly, via

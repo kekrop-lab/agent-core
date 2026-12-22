@@ -1,5 +1,5 @@
 #!/bin/sh
-# VENDORED from agent-core@v2.64.0 — do not edit here; open a task in agent-core
+# VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
 # ---------------------------------------------------------------------------
 # instructions-drift guard — mechanically enforces "no local edits to
 # vendored instructions" (agent-core's "Contribution rule": instructions are
@@ -56,7 +56,7 @@
 #
 # .claude/instructions.yml is itself a sha256sum(1)-compatible manifest (see
 # this repo's own bootstrap.sh for how it is generated): '#'-prefixed lines
-# are comments, every other line is "<sha256>  <path>". Two checks:
+# are comments, every other line is "<sha256>  <path>". Three checks:
 #   1. `sha256sum -c --strict` — every listed file's on-disk content still
 #      matches its recorded hash (header included); a missing file also
 #      fails here ("No such file or directory").
@@ -64,6 +64,11 @@
 #      exactly the manifest's file list. Catches an orphan vendored file
 #      that check 1 alone would never see (it only walks the manifest, not
 #      the tree).
+#   3. The project's layout file and the manifest agree (the TOOL-ROOT facts): the `appRoot` value of
+#      .claude/project-layout.json equals the `# app-root:` line bootstrap.sh recorded at the last sync
+#      (an absent file, an absent key and "." all mean "none", as does an absent line). The value is only
+#      compared here, never judged: whether it is well-formed is bootstrap.sh's and the shared reader's
+#      call, so this guard keeps needing no node. Extracted with awk, tolerating CRLF and any JSON spacing.
 #
 #      "The set of files actually vendored" is enumerated through git
 #      (`git ls-files`, scoped to .claude/), never by walking the
@@ -510,6 +515,10 @@ is_project_owned() {
     # tests/drift-seeded-project-files.test.sh derives every seeded file from
     # a real bootstrap run, so the next seeded file missing here turns it red.
     .claude/docs-facts.json) return 0 ;;
+    # The project's layout file (the `appRoot` key; the TOOL-ROOT facts): written by hand by a project, never
+    # by bootstrap.sh, never listed in instructions.yml, whatever layers are selected. Its agreement with the
+    # manifest's `# app-root:` line is checked separately, by check 3 below.
+    .claude/project-layout.json) return 0 ;;
 
     # --- 2. Git-ignored local configuration --------------------------------
     # Not seeded by bootstrap.sh at all — a consumer creates these by hand,
@@ -652,6 +661,32 @@ is_project_owned() {
 
 if ! diff -u "$DRIFT_TMP"/instructions-drift-manifest.txt "$DRIFT_TMP"/instructions-drift-actual.txt; then
   echo "ERROR: vendored file set on disk does not match $MANIFEST (file-list drift)" >&2
+  exit 1
+fi
+
+# Check 3 — the layout file against the manifest's `# app-root:` line. Both sides are reduced to a value or
+# `none`; agreement prints nothing and fails nothing.
+LAYOUT_FILE=".claude/project-layout.json"
+LAYOUT_VALUE=none
+if [ -f "$LAYOUT_FILE" ]; then
+  # CR dropped first so the pattern needs no \r; the lines are joined with a space into one string so the key and
+  # its value may sit on different lines.
+  LAYOUT_VALUE="$(tr -d '\r' < "$LAYOUT_FILE" | awk '
+    { s = s $0 " " }
+    END {
+      if (match(s, /"appRoot"[ \t]*:[ \t]*"[^"]*"/)) {
+        v = substr(s, RSTART, RLENGTH)
+        sub(/^"appRoot"[ \t]*:[ \t]*"/, "", v)
+        sub(/"$/, "", v)
+        print v
+      }
+    }')"
+  case "$LAYOUT_VALUE" in ''|.) LAYOUT_VALUE=none ;; esac
+fi
+RECORDED_VALUE="$(awk '/^#[ \t]*app-root:/ { sub(/^#[ \t]*app-root:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$MANIFEST_NOCR")"
+case "$RECORDED_VALUE" in ''|.) RECORDED_VALUE=none ;; esac
+if [ "$LAYOUT_VALUE" != "$RECORDED_VALUE" ]; then
+  echo "ERROR: $LAYOUT_FILE and the '# app-root:' line of $MANIFEST disagree (file: $LAYOUT_VALUE, recorded: $RECORDED_VALUE; none = absent) — run the sync again at the same tag so the manifest records the file" >&2
   exit 1
 fi
 

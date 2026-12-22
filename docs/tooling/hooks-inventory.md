@@ -127,8 +127,6 @@ A re-sync drops a consumer's stale wiring entry of a worktree-isolation hook (TO
 
 `version-check.cjs` (SessionStart, startup) compares the pinned tag with the latest release, serves a dated cached warning when the live lookup fails, and always exits 0. `parked-tasks.cjs` (SessionStart, startup and clear) lists open Tasks parked at `status::awaiting-answer` in three buckets and prints nothing when none is parked.
 `after-command-hints.cjs` appends hint text from a table of rows (`id`, `tools`, `on`, `match`, `hint`) and never denies. `subagent-token-journal.cjs` (SubagentStop) appends one line per finished dispatch from `agent_transcript_path` and never fails a dispatch.
-`subagent-status-line.cjs` is a cosmetic status-line renderer, not a guard.
-
 ### TOOL-HOOKS-17 — The shared hook libraries have no registration of their own
 - **kind:** info
 - **depends:** TOOL-CRED-9, TOOL-CRED-28

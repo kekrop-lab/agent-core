@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.64.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/palette-head.cjs — reads the palette of a pushed commit from the LOCAL git object store (MCP-PIPE-13), for the
  * `ui_screenshots_run` tool. No repository archive, no working tree, no index: the commit is named by its sha, so an uncommitted edit or
@@ -23,6 +23,12 @@
  * and the linkage config, with their real content; the files the passports point at, as EMPTY files (the reader only asks that a pointer
  * names an existing file inside the tree: a pointer the commit does not resolve gets no placeholder, so such a passport reads as
  * malformed exactly as in a full checkout); one placeholder per old-layout directory, so the reader's refusal of one stays alive.
+ *
+ * THE APPLICATION ROOT (UI-ROOT-14 to UI-ROOT-16). The project layout file is read from the same commit, once. With an
+ * `appRoot` the passports are found below that directory and the scratch tree holds the application root itself (the paths relative to it),
+ * with `.claude/ui-linkage.json` beside them, so the palette reader started on the scratch tree meets the project as a repository root
+ * would hold it; a file it cannot read, content the shared reader refuses or an `appRoot` the commit has no directory for is a HeadError
+ * naming the file, never a fall back to the repository root.
  */
 
 'use strict';
@@ -41,6 +47,8 @@ const MAX_LINK_HOPS = 40;
 const SKIPPABLE = new Set(['EEXIST', 'ENOTDIR', 'EISDIR', 'ENOENT', 'ELOOP', 'EINVAL', 'ENAMETOOLONG']);
 // The one file the palette reader opens beyond the passports and the files they point at: loadConfig of ui-linkage.cjs.
 const CONFIG_FILES = ['.claude/ui-linkage.json'];
+// The shared reader of the layout file (tooling/project-layout.cjs) is the one place that names and parses it; it is required where it is used.
+const layoutReader = () => require('../../../project-layout.cjs');
 // The discovery and old-layout rules are the palette reader's own (stack/ui/tooling/ui-entities.cjs), required from the layer that sits
 // next to this server (<root>/stack/ui in this repository's source tree, .claude/stack/ui in a consumer): one source of truth, so what
 // is extracted is what the reader looks for. Loaded when first needed; the tool checks the layer is there before it gets here.
@@ -220,11 +228,33 @@ async function materialize(cwd, sha, ref, fragment, opts) {
     const put = (p, data) => { if (putFile(treeDir, realTree, p, data)) written.push(p); };
     // The regular file a listed path stands for in a checkout (itself, or the end of its links), or null.
     const fileOf = (p) => { const r = resolveInTree(entries, links, p); return r.file === undefined ? null : entries.get(r.file); };
-    const primary = [...entities().passportPathsOf(entries.keys(), (p) => fileOf(p) !== null), ...CONFIG_FILES].filter((p) => isSafeRel(p) && fileOf(p) !== null);
-    const content = await readBlobs(cwd, primary.map((p) => fileOf(p).oid), deadlineMs);
+    // The application root (UI-ROOT-14): read from this commit, once; a 404 (no such file in the tree) is the repository root.
+    let appRoot = '.';
+    const LAYOUT_FILE = layoutReader().LAYOUT_FILE;
+    const layoutEntry = fileOf(LAYOUT_FILE);
+    if (layoutEntry !== null) {
+      const text = (await readBlobs(cwd, [layoutEntry.oid], deadlineMs)).get(layoutEntry.oid).toString('utf8');
+      const layout = layoutReader();
+      try {
+        appRoot = layout.parseLayout(text);
+      } catch (e) {
+        if (e instanceof layout.LayoutError) throw new HeadError(e.message);
+        throw e;
+      }
+      if (appRoot !== '.' && ![...entries.keys()].some((p) => p.startsWith(`${appRoot}/`))) {
+        throw new HeadError(`${LAYOUT_FILE}: key "appRoot" names ${JSON.stringify(appRoot)}, but ${sha} has no such directory; create the directory or correct the value of "appRoot"`);
+      }
+    }
+    // The view of the commit the palette reader gets: the application root as the root, plus the configuration files of the repository root.
+    const view = appRoot === '.' ? entries : new Map([...entries].filter(([p]) => p.startsWith(`${appRoot}/`)).map(([p, e]) => [p.slice(appRoot.length + 1), e]));
+    if (appRoot !== '.') for (const c of CONFIG_FILES) if (entries.has(c)) view.set(c, entries.get(c));
+    const viewLinks = appRoot === '.' ? links : new Map([...links].filter(([p]) => p.startsWith(`${appRoot}/`)).map(([p, t]) => [p.slice(appRoot.length + 1), t]));
+    const fileOfView = (p) => { const r = resolveInTree(view, viewLinks, p); return r.file === undefined ? null : view.get(r.file); };
+    const primary = [...entities().passportPathsOf(view.keys(), (p) => fileOfView(p) !== null), ...CONFIG_FILES].filter((p) => isSafeRel(p) && fileOfView(p) !== null);
+    const content = await readBlobs(cwd, primary.map((p) => fileOfView(p).oid), deadlineMs);
     const pointers = new Set();
     for (const p of primary) {
-      const data = content.get(fileOf(p).oid);
+      const data = content.get(fileOfView(p).oid);
       put(p, data);
       if (CONFIG_FILES.includes(p)) continue;
       let spec;
@@ -232,12 +262,12 @@ async function materialize(cwd, sha, ref, fragment, opts) {
       try { spec = JSON.parse(data.toString('utf8').replace(/^﻿/, '')); } catch (_) { continue; }
       for (const str of stringsOf(spec, [])) {
         const n = path.posix.normalize(str);
-        if (isSafeRel(n) && fileOf(n) !== null) pointers.add(n);
+        if (isSafeRel(n) && fileOfView(n) !== null) pointers.add(n);
       }
     }
     for (const p of pointers) put(p, '');
     const seenDirs = new Set();
-    for (const [p, e] of entries) {
+    for (const [p, e] of view) {
       if (e.type !== 'blob' || !isSafeRel(p)) continue;
       const dir = entities().oldLayoutDirOfPath(p);
       if (dir !== null && !seenDirs.has(dir)) { seenDirs.add(dir); put(p, ''); }

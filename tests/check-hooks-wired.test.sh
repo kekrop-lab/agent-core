@@ -280,15 +280,14 @@ run_case "non-cjs-referenced-file-clears" "$C6_DIR/settings.json" "$C6_DIR/hooks
 
 # =====================================================================
 # Case 7 — the "command" walk is not hardcoded to hooks.PreToolUse: a
-# reference sitting at an arbitrary, differently-shaped key (the same
-# structural position .claude/settings.json's own top-level
-# "subagentStatusLine" holds) is still found and checked.
+# reference sitting at an arbitrary, differently-shaped key (a consumer's own
+# top-level "subagentStatusLine" command) is still found and checked.
 # =====================================================================
 C7_DIR="$WORK_DIR/case7"
 mkdir -p "$C7_DIR/hooks"
 cat > "$C7_DIR/settings.json" <<'EOF'
 {
-  "someWhollyDifferentTopLevelKey": {
+  "subagentStatusLine": {
     "command": "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/status-line.cjs\""
   }
 }

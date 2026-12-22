@@ -79,7 +79,8 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   the dispatch loaders, the workflow methodology, the field notes, the
   fill-in templates, the human gate commands. Copied verbatim into every consumer.
 * **`tooling/`** — the executable layer: the drift guard, the CI sync button and its slash-command
-  counterpart, the tracker-label provisioner, the Claude Code hooks. Vendored unconditionally, like
+  counterpart, the tracker-label provisioner, the Claude Code hooks, the `agent-row` mod that draws
+  the row of a subagent. Vendored unconditionally, like
   `core/`: the hooks are what mechanically enforce the contract `core/` writes down, and everything in
   chapters 3 and 4 assumes it.
 * **`stack/<name>/`** — facts that are still project-agnostic but apply only to some projects: a stack
@@ -108,7 +109,7 @@ After [chapter 2](#2-getting-to-a-working-setup), your repository contains three
 
 | Kind | Where | Who owns it |
 |---|---|---|
-| **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, ... | agent-core; updates by re-vendoring |
+| **Vendored** — listed in `.claude/instructions.yml`, hash-checked, never hand-edited | `.claude/manifesto.md`, `.claude/workflow.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.claude/templates/**`, `.claude/tooling/**`, `.claude/skills/agent-row/**`, ... | agent-core; updates by re-vendoring |
 | **Seeded once, then yours** — written by `bootstrap.sh` only when absent, never overwritten, never in the manifest | `.claude/AGENTS.md`, `CLAUDE.md`, `.worktreeinclude`, `.claude/workflow_overrides.md`, `.claude/project_params.md`, `.claude/module-lifecycle_overrides.md` (only with the `modules` layer), `.claude/docs-facts.json` (only with the `docs` layer), `.claude/skills/*/project_patterns.md` | you | <!-- check-references: allow -->
 | **Yours from the start** — `bootstrap.sh` never creates or touches them | `.claude/agent_config.md`, `.claude/secrets/`, your own slash commands | you |
 
@@ -210,7 +211,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.65.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.66.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -375,7 +376,8 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    outside it and untouched.
 4. **`.claude/settings.json`** — seventeen hook entries (the two GitLab fences only where `.mcp.json` is committed) pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
-   `true`, and the `model` key set to `"opus"`, each only when the key was absent. Every other key in
+   `true`, and the `model` key set to `"opus"`, each only when the key was absent. A `subagentStatusLine`
+   key is removed only when its command is exactly the one agent-core used to ship. Every other key in
    that file survives: the merge is done with a JSON parser, not `sed`.
 
 A fifth file is changed, and `bootstrap.sh` is not what changed it: **`.gitignore`** — the three lines

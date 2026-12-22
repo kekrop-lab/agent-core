@@ -314,8 +314,7 @@ header.
 **None beyond `bootstrap.sh`'s own wires.** `bootstrap.sh` wires the hook entries below, among others (the number is not restated here: `bootstrap.sh`'s own `upsert` calls are the single source of the count) —
 `session-hygiene.cjs`, `glab-identity.cjs`, `bash-host-guard.cjs`, `commit-message-guard.cjs` (#276),
 `commit-identity-guard.cjs` (#376), `gitlab-fence.cjs` (#259), `gitlab-secrets-file-fence.cjs` (#273),
-`version-check.cjs`, `parked-tasks.cjs` (#694 — lists parked Tasks on `startup` and `clear`, read-only through the Architect MCP client, fails open) — plus the top-level `subagentStatusLine` key
-(`subagent-status-line.cjs`). (See `tooling/hooks/` and `.claude/settings.json` for the authoritative,
+`version-check.cjs`, `parked-tasks.cjs` (#694 — lists parked Tasks on `startup` and `clear`, read-only through the Architect MCP client, fails open). (See `tooling/hooks/` and `.claude/settings.json` for the authoritative,
 currently-accurate list and count.) This project's default interactive role is **Architect**, delivered as the output style `architect` (`.claude/output-styles/architect.md`, selected by `"outputStyle"`). Until this repository's own re-vendor lands that file, a stand-in SessionStart hook in `.claude/settings.json` prints the source `core/output-styles/architect.md`; the re-vendor's `bootstrap.sh` run removes the stand-in and sets the key.
 
 Decision record — why a `PreToolUse` hook rather than an MCP tool or an agent-def step, the

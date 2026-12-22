@@ -868,6 +868,7 @@ function destOfSource(src, roleDest) {
   if (roleDest.has(src)) return roleDest.get(src);
   if (src.startsWith('core/')) return `.claude/${src.slice('core/'.length)}`;
   if (src.startsWith('tooling/commands/')) return `.claude/commands/${src.slice('tooling/commands/'.length)}`;
+  if (src.startsWith('tooling/mods/')) return `.claude/skills/${src.slice('tooling/mods/'.length)}`;
   return `.claude/${src}`;
 }
 

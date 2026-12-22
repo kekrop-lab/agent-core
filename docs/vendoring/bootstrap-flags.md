@@ -85,8 +85,9 @@ The run exits 1 with an `ERROR` naming the path and stating that nothing has bee
 
 ### VEN-BOOT-15 — Files are read from the tag's git objects and copied to .claude with the core prefix stripped
 - **kind:** req
+- **depends:** VEN-ROW-1
 
-Layer files are read from the tag's git objects without checking the tag out, so it is safe to run from any branch, even a dirty one. Destination is `.claude/<layer-path>` verbatim, with two carve-outs: the `core/` prefix is stripped, and `tooling/commands/*` lands at `.claude/commands/`, the path Claude Code requires for slash-command discovery.
+Layer files are read from the tag's git objects without checking the tag out, so it is safe to run from any branch, even a dirty one. Destination is `.claude/<layer-path>` verbatim, with three carve-outs: the `core/` prefix is stripped, `tooling/commands/*` lands at `.claude/commands/`, the path Claude Code requires for slash-command discovery, and `tooling/mods/*` lands at `.claude/skills/` (VEN-ROW-1).
 
 ### VEN-BOOT-16 — The manifest is a sha256sum-compatible file that sha256sum -c --strict verifies
 - **kind:** req

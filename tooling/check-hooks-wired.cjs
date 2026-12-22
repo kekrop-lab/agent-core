@@ -93,7 +93,7 @@
  *      never a hardcoded `hooks.PreToolUse[*].hooks[*].command` path, and
  *      never restricted to one matcher, precisely so a hook wired under a
  *      matcher or an event this tool's author never anticipated (a new
- *      PreToolUse matcher, a new top-level event, `subagentStatusLine`,
+ *      PreToolUse matcher, a new top-level event, a consumer's own `subagentStatusLine`,
  *      anything to come) is covered automatically. Each such command string
  *      is then scanned for every `(\.claude/)?tooling/hooks/<path>`
  *      occurrence — the exact substring every hook's own command is built

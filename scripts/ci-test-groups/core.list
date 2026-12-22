@@ -201,3 +201,4 @@ bash tests/sync-command-identity.test.sh
 sh tests/ui-app-root-ci.test.sh
 sh tests/ui-app-root-jobs.test.sh
 bash tests/ui-app-root-block.test.sh
+sh tests/agent-row-mod.test.sh

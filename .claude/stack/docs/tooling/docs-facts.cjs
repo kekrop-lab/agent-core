@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.64.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.65.0 — do not edit here; open a task in agent-core
 // docs-facts.cjs — the checker for the opt-in `stack/docs` layer.
 //
 // Owns: parsing governed docs into facts, fingerprints, the lock file, the staleness rules, test
@@ -851,7 +851,10 @@ function loadBaseline(root, cfg) {
 // file, so a Designer's own commit would be refused. Mirrors the Designer write-boundary hook's reading of its config
 // (.claude/ui-design.json), so a config that hook refuses is refused here too; the entity subfolders are recognised
 // by the path alone, by the five shapes of UI-ENT-2, which this module states itself because a docs layer never
-// imports the tooling of stack/ui. Returns {dirs} (lower-cased, '/'-separated), {error} or null (rule off).
+// imports the tooling of stack/ui. With the project layout file naming an `appRoot`, the design directory and the entity shapes lie
+// below that application root (UI-ROOT-17); the layout file is read through the shared reader of the core tooling, which no layer owns,
+// and a file it refuses is an {error} like a refused ui-design.json. Returns {dirs, prefix} (lower-cased, '/'-separated; `prefix` is
+// the application root and a '/', or '') , {error} or null (rule off).
 const UI_LAYER = 'stack/ui';
 const UI_DESIGN_CONFIG = '.claude/ui-design.json';
 const UI_DESIGN_KEYS = ['styleLayer', 'designDir'];
@@ -880,6 +883,8 @@ function uiDesignDirs(root) {
   } catch (_) { /* no manifest: not selected */ }
   if (!layers || !layers.includes(UI_LAYER)) return null;
   try {
+    const appValue = require('../../../tooling/project-layout.cjs').resolve(root).value;
+    const prefix = appValue === '.' ? '' : `${appValue.toLowerCase()}/`;
     const design = uiReadJson(root, UI_DESIGN_CONFIG);
     for (const k of Object.keys(design)) {
       if (!UI_DESIGN_KEYS.includes(k)) throw new Error(`${UI_DESIGN_CONFIG}: unknown key "${k}" (allowed: ${UI_DESIGN_KEYS.join(', ')})`);
@@ -889,7 +894,7 @@ function uiDesignDirs(root) {
       design.styleLayer.forEach((p) => uiRel(UI_DESIGN_CONFIG, 'styleLayer', p));
     }
     const designDir = design.designDir === undefined ? 'design' : uiRel(UI_DESIGN_CONFIG, 'designDir', design.designDir);
-    return { dirs: [designDir.toLowerCase()] };
+    return { dirs: [prefix + designDir.toLowerCase()], prefix };
   } catch (e) {
     return { error: e.message };
   }
@@ -904,9 +909,11 @@ function uiEntityShape(s) {
   if (s.length === 5 && s[1] === 'features') return s[3] === 'blocks' || s[3] === 'screens';
   return s.length === 4 && s[1] === 'app' && s[2] === 'layouts';
 }
-// True when the lower-cased repo path equals the `design/` subfolder of an entity folder or lies below it.
-function uiInEntityDesign(low) {
-  const segs = low.split('/');
+// True when the lower-cased repo path equals the `design/` subfolder of an entity folder or lies below it; `prefix` is the
+// application root and a '/' (or '') and a path outside the application root is no entity folder.
+function uiInEntityDesign(low, prefix) {
+  if (!low.startsWith(prefix)) return false;
+  const segs = low.slice(prefix.length).split('/');
   for (let i = 1; i < segs.length; i++) {
     if (segs[i] === 'design' && uiEntityShape(segs.slice(0, i))) return true;
   }
@@ -1048,7 +1055,7 @@ function buildModel(root, cfg) {
       assetPaths.add(a.ref);
       if (uiDirs && uiDirs.dirs) {
         const low = a.ref.toLowerCase();
-        if (uiDirs.dirs.some((d) => low === d || low.startsWith(d + '/')) || uiInEntityDesign(low)) {
+        if (uiDirs.dirs.some((d) => low === d || low.startsWith(d + '/')) || uiInEntityDesign(low, uiDirs.prefix)) {
           addErr(fact.file, fact.assetsLine, `fact ${fact.id}: asset ${a.ref} lies in the design directory or in the design subfolder of an entity of stack/ui, whose files a fact never lists as assets; fix: remove ${a.ref} from the assets of ${fact.id}`, 'design-asset');
         }
       }

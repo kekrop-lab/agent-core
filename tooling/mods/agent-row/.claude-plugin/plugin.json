@@ -1,0 +1,6 @@
+{
+  "name": "agent-row",
+  "version": "1.0.0",
+  "description": "One aligned table line per subagent: role, task, context window, activity, time, model and cost.",
+  "author": { "name": "kekrop-lab" }
+}

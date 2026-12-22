@@ -226,17 +226,21 @@ assert_same_file "CIFRAG-5: the plain fragment has the same bytes for the root a
 
 # What counts as a marker (the edge fragment), root and app. $'...' keeps the carriage returns as real bytes.
 CR=$'\r'
+# The end of a CRLF line that the splice rewrites. A text-mode sed (Git Bash) drops its CR, so the tool at hand is
+# probed, not the operating system: two bytes back from `z CR LF` mean the CR was dropped; anything else expects it.
+CRLF_END=$'\r\n'
+if [ "$(printf 'x\r\n' | sed 's/x/z/' | wc -c)" -eq 2 ]; then CRLF_END=$'\n'; fi
 EDGE_ROOT="$(cat "$WORK_DIR/r.unset")"
 for what in crlf tab in-block "last" ; do
   assert_lacks "ROOT-23: edge [$what] is removed for the root" "echo $what" "$EDGE_ROOT"
 done
 assert_has "ROOT-23: root: the block scalar keeps its unmarked lines in order" $'    - |\n      echo after-block\n      echo "x"# @app-root-only\n# @app-root-only\n    - echo keep' "$EDGE_ROOT"
 assert_lacks "ROOT-23: root: a line that is only the marker (indented) is gone" $'"x"# @app-root-only\n    # @app-root-only' "$EDGE_ROOT"
-assert_has "ROOT-23: app: a CRLF marker is kept without its comment, the CR stays" $'    - echo crlf\r\n    - echo tab\n    - |' "$APP"
+assert_has "ROOT-23: app: a CRLF marker is kept without its comment, the CR stays" "    - echo crlf$CRLF_END"$'    - echo tab\n    - |' "$APP"
 assert_has "ROOT-23: app: a tab before the marker goes with the comment" $'    - echo tab\n' "$APP"
 assert_has "ROOT-23: app: the marker inside a block scalar" $'      echo in-block\n      echo after-block\n' "$APP"
 assert_has "ROOT-23: app: the only-marker line becomes an empty line, a marker at column 0 and x# stay" $'      echo "x"# @app-root-only\n\n# @app-root-only\n    - echo keep\n' "$APP"
-assert_has "ROOT-23: app: the last line of a fragment, CR and no line break, is kept without the comment" $'    - echo last\r\n' "$APP"
+assert_has "ROOT-23: app: the last line of a fragment, CR and no line break, is kept without the comment" "    - echo last$CRLF_END" "$APP"
 assert_eq "ROOT-23: no line of the app block reads as a marker (CR counted)" "0" "$(marker_lines "$WORK_DIR/r.app")"
 
 # A second run leaves each file unchanged (the block is regenerated, never stacked).

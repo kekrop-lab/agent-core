@@ -43,6 +43,11 @@
 #   VEN-WIRE-7 (run A: the six .gitignore entries)
 #   VEN-WIRE-8 (run A: consumer .gitignore and .gitattributes content kept)
 #   VEN-WIRE-12 (run A: notification and model keys defaulted only when absent)
+#   VEN-ROW-1, VEN-ROW-3, VEN-ROW-4 (run A: the mod's folder, its headers and loadability, no role seeding)
+#   VEN-ROW-2 (run A: listed in the manifest; run A4: a file that left the source is removed)
+#   VEN-ROW-5 (Part A: a mod folder the previous sync did not write is refused before any write)
+#   VEN-ROW-8 (runs A and A4: a mod switched off stays off, neither settings file has the choice changed)
+#   VEN-ROW-10, VEN-ROW-11 (run A4: our old status line key removed and reported; run B: never added)
 #   TOOL-PHOOK-5 (run C: seeded hooks never flip the stage plan, runs 2 and 3 repeat run 1)
 #   VEN-SEAM-11 (runs A, A2 and A4: a missing project-owned CI hook seeded once, never again)
 #
@@ -180,6 +185,34 @@ assert_has "VEN-WIRE-4 undeclared fragment stage: names the stage" "$OUT" "uses 
 assert_has "VEN-WIRE-4 undeclared fragment stage: names the fix" "$OUT" "Add 'verify' to that 'stages:' list"
 assert_no_file "VEN-WIRE-4 undeclared fragment stage: no .claude written" "$D/.claude"
 assert_eq "VEN-WIRE-4 undeclared fragment stage: the consumer file is untouched" "$(cat "$WORK_DIR/a-stage-undeclared.before")" "$(cat "$D/.gitlab-ci.yml")"
+
+# VEN-ROW-5: a mod folder the previous sync did not write is never taken over - without a manifest, and with one
+# that lists no file under it.
+for case_name in no-manifest unlisted; do
+  empty_dir "a-mod-$case_name"
+  mkdir -p "$D/.claude/skills/agent-row"
+  printf 'mine\n' > "$D/.claude/skills/agent-row/mine.md"
+  [ "$case_name" = no-manifest ] || printf '# layers: core,tooling\nabc  .claude/manifesto.md\n' > "$D/.claude/instructions.yml"
+  SNAP_MOD="$(snap "$D")"
+  run_bs "$D" "$SRC"
+  assert_eq "VEN-ROW-5 $case_name: exit" "1" "$RC"
+  assert_has "VEN-ROW-5 $case_name: names the folder" "$OUT" ".claude/skills/agent-row already exists"
+  assert_has "VEN-ROW-5 $case_name: names the way out" "$OUT" "Rename your folder"
+  assert_eq "VEN-ROW-5 $case_name: nothing written" "$SNAP_MOD" "$(snap "$D")"
+done
+
+# VEN-ROW-5: a dangling symlink of the mod's name is refused the same way. A shell that cannot make one skips, loudly.
+empty_dir a-mod-symlink
+mkdir -p "$D/.claude/skills"
+ln -s "$D/no-such-target" "$D/.claude/skills/agent-row" 2>/dev/null || true
+if [ -L "$D/.claude/skills/agent-row" ]; then
+  run_bs "$D" "$SRC"
+  assert_eq "VEN-ROW-5 dangling symlink: exit" "1" "$RC"
+  assert_has "VEN-ROW-5 dangling symlink: names the folder" "$OUT" ".claude/skills/agent-row already exists"
+  assert_eq "VEN-ROW-5 dangling symlink: nothing written" "" "$(find "$D" -type f)"
+else
+  echo "SKIP: VEN-ROW-5 dangling symlink case - this shell cannot create a symbolic link"
+fi
 
 # VEN-BOOT-14: fragments refused in the preflight. A second scratch source carries the bad fragments.
 SRC2="$WORK_DIR/src-frag"
@@ -370,6 +403,7 @@ cat > "$TA/.claude/settings.json" <<'JSON'
   "agentPushNotifEnabled": false,
   "model": "sonnet",
   "subagentStatusLine": { "type": "command", "command": "my-own-status.sh" },
+  "enabledPlugins": { "agent-row@skills-dir": false },
   "hooks": {
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-bans-guard.cjs\"" } ] }
@@ -377,6 +411,8 @@ cat > "$TA/.claude/settings.json" <<'JSON'
   }
 }
 JSON
+printf '{ "enabledPlugins": { "agent-row@skills-dir": false } }\n' > "$TA/.claude/settings.local.json"
+cp "$TA/.claude/settings.local.json" "$WORK_DIR/settings.local.before"
 run_bs "$TA" "$SRC" "${MCP_FLAGS[@]}" --layers stack/modules,stack/docs,stack/java --source-url "https://deploy:s3cret@example.invalid/ac/instructions.git"
 assert_eq "run A: exit" "0" "$RC"
 [ "$RC" -eq 0 ] || fail "run A output" "$(printf '%s' "$OUT" | tail -n 15)"
@@ -487,6 +523,25 @@ assert_eq "VEN-WIRE-9 settings: a consumer's own subagentStatusLine command is l
 assert_eq "VEN-WIRE-12 an explicit false is kept" "false" "$(jsget "$SET_A" 's.agentPushNotifEnabled')"
 assert_eq "VEN-WIRE-12 an absent notification key is set to true" "true" "$(jsget "$SET_A" 's.inputNeededNotifEnabled')"
 assert_eq "VEN-WIRE-12 a consumer's non-opus model is kept" "sonnet" "$(jsget "$SET_A" 's.model')"
+# VEN-ROW-1..4: the shipped mod lands in its own folder under .claude/skills/, listed, loadable, and is no role
+MOD_A="$TA/.claude/skills/agent-row"
+assert_no_file "VEN-ROW-1 nothing under .claude/tooling/mods/" "$TA/.claude/tooling/mods"
+for f in $(git -C "$SRC" ls-tree -r --name-only HEAD tooling/mods/agent-row | sed 's|^tooling/mods/agent-row/||'); do
+  assert_file "VEN-ROW-1 $f is vendored into the mod's folder" "$MOD_A/$f"
+  assert_eq "VEN-ROW-2 $f is listed in the manifest" "1" "$(awk -v p=".claude/skills/agent-row/$f" '$2 == p { n++ } END { print n + 0 }' "$MAN_A")"
+  case "$f" in
+    *.mjs) assert_eq "VEN-ROW-3 $f carries a // header" "1" "$(head -n 1 "$MOD_A/$f" | grep -c '^// VENDORED from agent-core@HEAD' || true)"
+           node --input-type=module -e 'import { pathToFileURL } from "url"; await import(pathToFileURL(process.argv[1]).href);' "$MOD_A/$f" \
+             || fail "VEN-ROW-3 $f loads as vendored" "node could not import it" ;;
+    *.json) assert_eq "VEN-ROW-3 $f arrives byte for byte" "$(git -C "$SRC" rev-parse "HEAD:tooling/mods/agent-row/$f")" \
+              "$(git -C "$SRC" hash-object --no-filters "$MOD_A/$f")" ;;
+  esac
+done
+assert_no_file "VEN-ROW-4 no project_patterns.md seeded into the mod's folder" "$MOD_A/project_patterns.md"
+assert_no_file "VEN-ROW-4 the mod's folder holds no role contract" "$MOD_A/SKILL.md"
+assert_eq "VEN-ROW-8 the mod switched off in settings.json stays off" '{"agent-row@skills-dir":false}' "$(jsget "$SET_A" 's.enabledPlugins')"
+assert_eq "VEN-ROW-8 settings.local.json is never written" "$(cat "$WORK_DIR/settings.local.before")" "$(cat "$TA/.claude/settings.local.json")"
+
 # --- run A2: the same consumer, no --layers at all, the hook hand-filled in between
 node -e '
   const fs = require("fs"); const f = process.argv[1];
@@ -503,8 +558,18 @@ assert_eq "VEN-BOOT-17 a re-run at the same tag changes no byte" "$SNAP_BEFORE" 
 assert_eq "VEN-SEAM-11 a hand-filled hook survives a re-run verbatim" "1" "$(grep -c 'MY_OWN_VAR' "$CI_A" || true)"
 assert_eq "VEN-SEAM-11 and is not seeded a second time" "1" "$(grep -c '^\.java-verify-project:' "$CI_A" || true)"
 
-# --- run A4: an explicit --layers is the full set; the stack layers left out are pruned
-run_bs "$TA" "$SRC" "${MCP_FLAGS[@]}" --layers core,tooling --source-url "https://deploy:s3cret@example.invalid/ac/instructions.git"
+# --- run A4: an explicit --layers is the full set; the stack layers left out are pruned. The same run stands for a
+# sync from a version that wired the old status line, at a source that dropped one file of the mod.
+SRC3="$WORK_DIR/src-mod"
+git clone -q --no-hardlinks "$SRC" "$SRC3" 2>/dev/null
+git -C "$SRC3" rm -q tooling/mods/agent-row/hooks/row.mjs
+git -C "$SRC3" "${GIT_ID[@]}" commit -q -m "a mod file leaves the source"
+node -e '
+  const fs = require("fs"); const f = process.argv[1]; const s = JSON.parse(fs.readFileSync(f, "utf8"));
+  s.subagentStatusLine = { type: "command", command: "node \"$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/subagent-status-line.cjs\"" };
+  fs.writeFileSync(f, JSON.stringify(s, null, 2) + "\n");
+' "$SET_A"
+run_bs "$TA" "$SRC3" "${MCP_FLAGS[@]}" --layers core,tooling --source-url "https://deploy:s3cret@example.invalid/ac/instructions.git"
 assert_eq "run A4: exit" "0" "$RC"
 assert_eq "VEN-BOOT-6 the manifest records core,tooling only" "core,tooling" "$(layers_of "$TA")"
 assert_eq "VEN-BOOT-6 no vendored file of a dropped stack layer remains" "0" "$(find "$TA/.claude/stack" -type f 2>/dev/null | wc -l | tr -d ' ')"
@@ -513,6 +578,13 @@ assert_eq "VEN-WIRE-3 the dropped layers' fragment sections are gone from the bl
 assert_eq "VEN-WIRE-3 and their jobs with them" "0" "$(grep -c '^docs-facts-check:' "$CI_A" || true)"
 assert_eq "VEN-SEAM-11 the consumer-owned hook stays where it was" "1" "$(grep -c '^\.java-verify-project:' "$CI_A" || true)"
 assert_eq "VEN-WIRE-2 the consumer job is still above the single block" "1" "$(count_line "$CI_A" "$CI_BEGIN")"
+assert_eq "VEN-ROW-10 our old status line key is removed" "" "$(jsget "$SET_A" 's.subagentStatusLine')"
+assert_eq "VEN-ROW-10 the other keys survive" "7" "$(jsget "$SET_A" 's.customKey')"
+assert_has "VEN-ROW-11 the removal is reported" "$OUT" "subagentStatusLine removed"
+assert_eq "VEN-ROW-8 and the mod stays off" '{"agent-row@skills-dir":false}' "$(jsget "$SET_A" 's.enabledPlugins')"
+assert_no_file "VEN-ROW-2 a file that left the source is removed" "$MOD_A/hooks/row.mjs"
+assert_eq "VEN-ROW-2 and leaves no manifest line" "0" "$(grep -c 'agent-row/hooks/row.mjs' "$MAN_A" || true)"
+assert_file "VEN-ROW-2 the rest of the mod stays" "$MOD_A/hooks/register.mjs"
 
 # --- run B: a minimal fresh consumer, the default source URL
 empty_dir run-b
@@ -526,6 +598,8 @@ assert_eq "VEN-SEED-4 a fresh CLAUDE.md is the fixed two-line import" "$(printf 
 assert_eq "VEN-WIRE-2 the file is created, the block first" "$CI_BEGIN" "$(head -n 1 "$TB/.gitlab-ci.yml")"
 assert_eq "VEN-WIRE-4 no consumer YAML: the block declares the verify stage itself" "1" "$(awk '/^stages:/ { s = 1; next } s && /^  - verify$/ { n++ } s && /^[^ ]/ { s = 0 } END { print n + 0 }' "$TB/.gitlab-ci.yml")"
 assert_eq "VEN-WIRE-4 and both fixed jobs run in it" "2" "$(grep -c '^  stage: verify$' "$TB/.gitlab-ci.yml" || true)"
+assert_file "VEN-ROW-1 a fresh install carries the mod" "$TB/.claude/skills/agent-row/.claude-plugin/plugin.json"
+assert_eq "VEN-ROW-10 a fresh install gets no subagentStatusLine" "" "$(jsget "$TB/.claude/settings.json" 's.subagentStatusLine')"
 
 # --- run C (VEN-WIRE-4, TOOL-PHOOK-5): the consumer owns a job but no stages: key, with fragments on verify.
 # The block must declare stages: (verify among them) so every job stage is declared, and runs 2 and 3 must
@@ -554,7 +628,7 @@ assert_eq "run C3: exit ($OUT)" "0" "$RC"
 assert_eq "VEN-WIRE-4 run 3 writes the same .gitlab-ci.yml as run 1" "$(cat "$WORK_DIR/run-c.1")" "$(cat "$CI_C")"
 
 if [ "$FAIL_COUNT" -eq 0 ]; then
-  echo "OK: bootstrap.sh refuses a missing argument, an unknown tag or layer, a half-deleted block, a colliding job and a bad CI fragment before writing anything; vendors the effective layer set (core and tooling always, omitted --layers read from the manifest, an explicit set prunes), strips core/, relocates tooling/commands, writes a sha256sum --strict manifest, never records a password, seeds project-owned files once without header or preamble, wires the managed CI block (stages, verbatim fragments in layer order, a seeded no-op hook), .gitattributes, .gitignore and settings.json without touching consumer content, and a re-run at the same tag changes no byte"
+  echo "OK: bootstrap.sh refuses a missing argument, an unknown tag or layer, a half-deleted block, a colliding job and a bad CI fragment before writing anything; vendors the effective layer set (core and tooling always, omitted --layers read from the manifest, an explicit set prunes), strips core/, relocates tooling/commands, writes a sha256sum --strict manifest, never records a password, seeds project-owned files once without header or preamble, wires the managed CI block (stages, verbatim fragments in layer order, a seeded no-op hook), .gitattributes, .gitignore and settings.json without touching consumer content, ships the subagent row mod into .claude/skills/ and retires the old status line key, and a re-run at the same tag changes no byte"
   exit 0
 fi
 printf '%s\n' "$FAILURES"
