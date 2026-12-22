@@ -119,10 +119,10 @@ A value that is not an array, an entry that is not a string or not such a name, 
 
 ### UI-PAL-18 — The list `customProperties` belongs to the own spec of an element: `extends` does not inherit it, and a reader that needs it takes it from the own spec
 - **kind:** req
-- **depends:** UI-PAL-4, UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-17, UI-WEB-380
+- **depends:** UI-PAL-4, UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-17, UI-WEB-380, UI-RCT-71
 
 An element that extends another (UI-PAL-10) has the names that its own spec lists and no name of the element it extends, to any depth, so an element that lists none has an empty list whatever the chain lists. The list is no entry of the resolved contract that UI-PAL-11 builds: it is not merged, replaced by name or removed along the chain.
-A reader that judges a sample against the list (UI-WEB-380) reads it from the own spec of the element for which the sample is read, and the palette reader reports a wrong value of the key on the own spec of the element that carries it (UI-PAL-17). A reader other than these ignores the key (UI-PAL-4).
+A reader that judges a sample against the list (UI-WEB-380) reads it from the own spec of the element for which the sample is read; a reader that judges the `style` of a palette component (UI-RCT-71) reads it from the own spec of each element that the component declares; and the palette reader reports a wrong value of the key on the own spec of the element that carries it (UI-PAL-17). A reader other than these ignores the key (UI-PAL-4).
 
 ### UI-PAL-19 — The optional `ownedTags` key of a base element or a block lists the root tags that an instance of the element may choose
 - **kind:** req

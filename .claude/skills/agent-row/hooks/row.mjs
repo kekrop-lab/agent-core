@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.66.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.66.1 — do not edit here; open a task in agent-core
 // The row logic of agent-row: plain functions of their arguments (the time is one), no engine access, so
 // `node` can import this file. A row is a list of cells, a cell a list of [style, text] segments; colour
 // is added last, so every width is measured on the text alone.

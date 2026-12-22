@@ -2,7 +2,7 @@
 // Cases of tests/ui-react-structure.test.sh (agent-core Task #1402; facts UI-RCT-23 to UI-RCT-28, UI-RCT-34, UI-RCT-35,
 // UI-RCT-40 to UI-RCT-50, UI-RCT-54, UI-RCT-55), and of the texts, the job and the local check of the layer (UI-RCT-20 to
 // UI-RCT-22, UI-RCT-29 to UI-RCT-33, UI-RCT-52, UI-RCT-53, UI-RCT-56), and of UI-RCT-5, UI-RCT-36, UI-RCT-51, UI-RCT-58
-// and UI-RCT-59.
+// and UI-RCT-59, UI-RCT-71, UI-RCT-72 and UI-PAL-18.
 //
 //   0 - the shipped texts: the anchors and the statements of structure.md and invariants.md, the index rows, the CI
 //       fragment and the manifest.
@@ -218,6 +218,7 @@ function expect(name, change, ...findings) {
   eq('UI-RCT-53 the local check runs the command of the job', JSON.stringify([{ name: 'react-structure', command: job['.react-structure-defaults'].script[0] }]), JSON.stringify(manifest.localChecks));
   says('UI-RCT-34 UI-RCT-47', invariants, 'styles-and-behaviour', 'a `<style>` element in any file under the features', '(`feature-styles`)', 'a `<style>` element outside the features (`inline-styles`)');
   says('UI-RCT-46 UI-RCT-47 UI-RCT-49', invariants, 'styles-and-behaviour', 'CSS Modules, the `style` prop and `<style>` elements (`inline-styles`, under the features `feature-styles`) and the JSX of feature components (`screen-template`)');
+  says('UI-RCT-34 UI-RCT-71', invariants, 'styles-and-behaviour', 'a palette component may set the custom properties that its element lists in `customProperties`', "`style={{ '--fill': value } as CSSProperties}`", 'on the root of the element', 'every other `style` is a finding');
   says('UI-RCT-51', invariants, 'styles-and-behaviour', '`createElement`', '`cloneElement`', 'the Reviewer rejects');
   says('UI-RCT-36', invariants, 'linter', 'path aliases', '`import/resolver`');
   says('UI-RCT-59', invariants, 'styles-and-behaviour', 'components of the same file', 'judged as that import');
@@ -328,6 +329,8 @@ expect('UI-RCT-47 inline-styles: a CSS Module named by a template literal withou
 expect('UI-RCT-58 screen-template: a feature component whose JSX cannot be read is a finding',
   { [`${row}/Row.tsx`]: '/** A row. */\nexport const Row = () => <div>\n' },
   [`${row}/Row.tsx:2`, 'screen-template', 'the JSX cannot be read: unterminated JSX element']);
+expect('UI-SCK-36 the checker reads a file with a division behind a keyword-named property and a postfix operator',
+  { 'src/core/a.tsx': 'export const x = (a: any) => <div title={String(a.of / 2)}>q</div>;\n', 'src/core/b.tsx': 'export const x = (a: any) => <div title={String(a! / 2)}>q</div>;\n' });
 expect('UI-RCT-47 inline-styles: a file whose JSX cannot be read is a finding', { 'src/app/x.tsx': 'export const x = <div>\n' },
   ['src/app/x.tsx:1', 'inline-styles', 'the JSX cannot be read: unterminated JSX element']);
 
@@ -447,6 +450,130 @@ expect('UI-RCT-50 UI-RCT-35 disable-ban: a comment in JSX braces after a backtic
   banned('src/core/a.ts:1', 'boundaries/dependencies'),
   banned('src/core/b.test.ts:1', '@eslint-community/eslint-comments/no-restricted-disable, react-boundaries/core-no-react'),
   banned('src/index.html:1', 'boundaries/dependencies'));
+
+// ---- the `style` of a palette component --------------------------------------------------------------------------------
+{
+  const BAR = 'src/ui/base/inputs/bar';
+  const spec = (dir, id, styles, more) => ({ [`${dir}/design/${styles}.json`]: JSON.stringify({ ...JSON.parse(passport(dir, id, styles)), ...more }) });
+  const listed = (names = ['--fill', '--tone']) => spec(BTN, 'DS-BUTTON', 'button', { customProperties: names });
+  // the element of the button with `element` on line 4 of its file
+  const component = (element) => ({ [`${BTN}/Button.tsx`]: `// implements DS-BUTTON@1\nimport './design/button.css';\n/** A button. */\nexport const Button = () => ${element};\n` });
+  const at = (message, line = 4, file = `${BTN}/Button.tsx`) => [`${file}:${line}`, 'inline-styles', message];
+  const literalWanted = 'style is not an object literal: write the object in the attribute';
+  const refused = (property) => `style property ${property} is not allowed: set only custom properties listed in customProperties`;
+
+  // UI-RCT-71
+  const allowed = [
+    "style={{ '--fill': value }}",
+    "style={{ '--fill': value } as CSSProperties}",
+    "style={{ \"--fill\": `${share * 100}%`, '--tone': tone } as React.CSSProperties}",
+    "style={({ '--fill': value }) as CSSProperties}",
+    "style={(({ '--fill': value } as CSSProperties))}",
+    "style={{ '--fill': value, } as CSSProperties}",
+    "style={{ '--fill': value } as unknown as CSSProperties}",
+    "style={{ '--fill': value } as CSSProperties & { '--fill': string }}",
+    "style={{ '--fill': value } as Record<'--fill', string>}",
+    'style={{}}',
+    'style={{} as CSSProperties}',
+    "style={\n  // the share\n  {\n    /* one */ '--fill' /* two */ : /* three */ value, // four\n    '--tone': tone,\n    // five\n  } as CSSProperties\n}",
+    "style={{ '--fill': 'a, b: {c} }', '--tone': \"}, width: 1\" }}",
+    "style={{ '--fill': `${a ? `}, width: 1` : '`'} ${{ b: 1 }.b}px`, '--tone': 1 }}",
+    "style={{ '--fill': { a: 1, width: 2 }.a, '--tone': [1, 2][0] }}",
+    "style={{ '--fill': format(value, { width: 2 }), '--tone': list.map((a, b) => ({ a, b })).length }}",
+    "style={{ '--fill': /[,}{:]'/.test(value) ? 'x' : 'y', '--tone': total / count / 2 }}",
+    "style={{ '--fill': on ? 'x' : 'y', '--tone': a! / 2 + i++ / 3 }}",
+    "style={{ '--fill': <i title=\"}, width: 1\">don't, {'}'} </i>, '--tone': <>a, b: c</> }}",
+    "style={{ '--fill': a < b ? 1 : 2 }}",
+    "style={{ '--fill': list.some((s) => /[,}]/.test(s)) }}",
+    "style={{ '--fill': /* ( */ /* why */ /[,}]/.test(value), '--tone': !/[,}]/.test(value) }}",
+    "style={{ '--fill': `${a.replace(/[`}]/g, '')}`, '--tone': a.in / 2 + b.of / 2 }}",
+    "style={{ '--fill': (a! / b) * (c / 2) }}",
+  ];
+  for (const attribute of allowed) expect(`UI-RCT-71 allowed: ${attribute}`, { ...listed(), ...component(`<button ${attribute} />`) });
+  expect('UI-RCT-71 the attribute over several lines, on a nested element, the word style around it', {
+    ...listed(),
+    ...component("(\n  <div data-style=\"}\" title=\"style={x}\">\n    <span\n      title={'}'}\n      style\n        =\n        {{\n          '--fill': 1,\n        }}\n      {...rest}\n    />\n  </div>\n)"),
+  });
+  expect('UI-RCT-71 UI-PAL-18 the lists of two declared elements count together', {
+    ...listed(['--fill']),
+    ...spec(BAR, 'DS-BAR', 'bar', { customProperties: ['--tone'] }),
+    [`${BTN}/Button.tsx`]: "// implements DS-BUTTON@1\n// implements DS-BAR@1\nimport './design/button.css';\nimport '../bar/design/bar.css';\n/** A button. */\nexport const Button = () => <button style={{ '--fill': 1, '--tone': 2 } as CSSProperties} />;\n",
+  });
+
+  // UI-RCT-72: a value that is no object literal
+  for (const attribute of [
+    'style={vars}', 'style={vars as CSSProperties}', 'style={make()}', 'style="--fill: 1"', "style={'--fill: 1'}", 'style={`--fill: 1`}',
+    "style={on ? { '--fill': 1 } : { '--fill': 2 }}", "style={on && { '--fill': 1 }}", "style={{ '--fill': 1 } as A || other}",
+    "style={{ '--fill': 1 } as A && other}", "style={{ '--fill': 1 }.x}", "style={{ '--fill': 1 } || other}",
+    "style={{ '--fill': 1 } satisfies CSSProperties}", "style={({ '--fill': 1 }, other)}", "style={[{ '--fill': 1 }]}", 'style', 'style={}',
+    "style={{ '--fill': 1,, width: 2 }}", "style={{ '--fill': }}", "style={{ '--fill': {} /a, width: 1, b/ 1 }}",
+  ]) {
+    expect(`UI-RCT-72 not an object literal: ${attribute}`, { ...listed(), ...component(`<button ${attribute} />`) }, at(literalWanted));
+  }
+  // UI-RCT-72: each property that is not allowed, plain and with the type assertion
+  for (const [property, named] of [
+    ['width: 1', 'width'], ['...rest', '...rest'], ['... make(a, b)', '... make(a, b)'], ["'--other': 1", "'--other'"],
+    ['"width": 1', '"width"'], ["'--Fill': 1", "'--Fill'"], ['[name]: 1', '[name]'], ["['--fill']: 1", "['--fill']"],
+    ['[\n  a  +  b\n]: 1', '[ a + b ]'], ['width', 'width'], ['get', 'get'], ["'--fill'() { return 1; }", "'--fill'"],
+    ["get '--fill'() { return 1; }", "'--fill'"], ["set '--fill'(v) {}", "'--fill'"], ["async '--fill'() {}", "'--fill'"],
+    ["*'--fill'() {}", "'--fill'"], ['width() {}', 'width'], ['1: 2', '1'],
+  ]) {
+    for (const assertion of ['', ' as CSSProperties']) {
+      expect(`UI-RCT-72 property ${property}${assertion}`, { ...listed(), ...component(`<button style={{ '--fill': 1, ${property} }${assertion}} />`) },
+        at(refused(named)));
+    }
+  }
+  // text that reads like the end of a value hides no property behind it
+  for (const value of ['`${a.replace(/`/g, \'\')}`', 'x<y', '<b>ok</b>', "'a\\\nb'", 'a.of / 2', 'a! / 2', 'i++ / 2', '(a! / b) * (c / 2)', 'n as Ratio<number> / 100',
+    "i++ / f('(') / 1", "i++ / f(')') / 1",
+    // a comment that ends like an operator or an opening bracket stands between such a `>` and the `/`
+    ...['(', ',', '=', ':', '?', '&', '|', '{', ';', '[', '=>'].map((end) => `n as Ratio<number> // ${end}\n / 100`)]) {
+    expect(`UI-RCT-72 a property behind ${value}`, { ...listed(), ...component(`<button style={{ '--fill': ${value}, width: 1 / 1 }} />`) },
+      at(refused('width')));
+  }
+  // what the scan passed over as a regular expression without being certain cannot pair brackets around a property
+  for (const value of [
+    "{ '--fill': w > /\\(/.source.length, width: 1, '--tone': w > /\\)/.source.length }",
+    "{ '--fill': a + /\\(/.source, color: 'red', '--tone': a + /\\)/.source }",
+    "{ '--fill': n as R<number> / f('(') / 1, width: 1, '--tone': n as R<number> / f(')') / 1 }",
+    "{ '--fill': n as R<number> / 100 // (\n  , width: 1, '--tone': i++ / 100 // )\n}",
+  ]) {
+    expect(`UI-RCT-72 not an object literal: ${value}`, { ...listed(), ...component(`<button style={${value}} />`) }, at(literalWanted));
+  }
+  expect('UI-RCT-72 the messages of one line are one finding, in the order of the source, each once',
+    { ...listed(), ...component("<div style={{ width: 1, '--fill': 2, '--no': 3, width: 4 }}><i style={vars} /><b style={{ width: 1 }} /></div>") },
+    at(`${refused('width')} | ${refused("'--no'")} | ${literalWanted}`));
+  expect('UI-RCT-72 two lines are two findings, each on the line of the attribute',
+    { ...listed(), ...component('(\n  <div\n    style={{\n      top: 1,\n    }}\n  >\n    <i style={vars} />\n  </div>\n)') },
+    at(refused('top'), 6), at(literalWanted, 10));
+  // UI-RCT-71 UI-PAL-18: which names count
+  const fill = component("<button style={{ '--fill': 1 }} />");
+  expect('UI-RCT-71 an element with no list', fill, at(refused("'--fill'")));
+  expect('UI-RCT-71 an element with an empty list', { ...listed([]), ...fill }, at(refused("'--fill'")));
+  expect('UI-PAL-18 the list is not inherited through extends', {
+    ...listed(),
+    ...spec(BAR, 'DS-BAR', 'bar', { extends: 'DS-BUTTON@1' }),
+    [`${BAR}/Bar.tsx`]: "// implements DS-BAR@1\nimport './design/bar.css';\nimport '../button/design/button.css';\n/** A bar. */\nexport const Bar = () => <span style={{ '--fill': 1 }} />;\n",
+  }, at(refused("'--fill'"), 5, `${BAR}/Bar.tsx`));
+  expect('UI-RCT-71 a declared element with no entity gives no name', {
+    ...listed(),
+    [`${BTN}/Button.tsx`]: "// implements DS-NOPE@1\n/** A button. */\nexport const Button = () => <button style={{ '--fill': 1 }} />;\n",
+  }, [`${BTN}/Button.tsx`, 'palette-styles', 'no entity with id DS-NOPE'], at(refused("'--fill'"), 3));
+  expect('UI-RCT-71 UI-RCT-47 a helper file of the element, a feature component and a file outside every layer', {
+    ...listed(),
+    [`${BTN}/index.ts`]: null,
+    [`${BTN}/parts.tsx`]: "export const parts = () => <i style={{ '--fill': 1 }} />;\n",
+    'src/features/orders/blocks/row/Row.tsx': "/** A row. */\nexport const Row = () => <div style={{ '--fill': 1 } as CSSProperties} />;\n",
+    'src/app/x.tsx': "export const x = <i style={{ '--fill': 1 }} />;\n",
+  }, ['src/app/x.tsx:1', 'inline-styles', 'style prop'], ['src/features/orders/blocks/row/Row.tsx:2', 'inline-styles', 'style prop'],
+  [`${BTN}/parts.tsx:1`, 'inline-styles', 'style prop']);
+  expect('UI-RCT-73 the style links, CSS Modules, style and <style> are checked; the link of a layout and a global import are not', {
+    'src/app/layouts/shell/Shell.tsx': "import '../../../global.css';\n/** The shell. */\nexport default function Shell() {\n  return <div />;\n}\n",
+    [`${BTN}/Button.tsx`]: "// implements DS-BUTTON@1\nimport './a.module.css';\n/** A button. */\nexport const Button = () => <div style={vars}><style /></div>;\n",
+  }, [`${BTN}/Button.tsx:2`, 'inline-styles', 'CSS Module import'],
+  [`${BTN}/Button.tsx:2`, 'palette-styles', `linked styles differ from the spec: missing ${BTN}/design/button.css; extra ${BTN}/a.module.css`],
+  at(`${literalWanted} | <style> element in a component`));
+}
 
 // ---- C: order, usage errors, the application root --------------------------------------------------------------------
 expect('UI-RCT-41 findings are sorted by path, line and rule, one per place and rule',

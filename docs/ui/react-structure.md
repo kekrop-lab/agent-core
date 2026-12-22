@@ -101,11 +101,16 @@ A heavy island (canvas, WebGL, voice and the like) is `core` code behind a thin 
 
 ### UI-RCT-34 — A component links the stylesheet of its element with a plain side-effect import, and styles itself in no other way
 - **kind:** req
-- **depends:** UI-RCT-21, UI-RCT-23, UI-ANG-25, UI-ANG-73, UI-WEB-71, UI-DSG-40
+- **depends:** UI-RCT-21, UI-RCT-23, UI-ANG-25, UI-ANG-73, UI-WEB-71, UI-DSG-40, UI-RCT-71
 
 A palette component links exactly the stylesheets of its element (UI-WEB-71) with side-effect imports of the `.css` files and writes no CSS of its own. A screen links exactly one stylesheet, its own in `design/`, and a layout in the same way; every other feature component links none, and a block of a feature is a palette component, by the same rules as UI-ANG-73. Global stylesheets and tokens are imported once, in the entry file `src/main.tsx`, and nowhere else in the application. What a stylesheet may hold is as UI-DSG-40 says; styles are the Designer's and behaviour the Coder's, as in UI-ANG-25.
-A component uses no CSS Modules, which rename the classes the Designer's samples use, no CSS-in-JS, no `style` prop and no `<style>` element.
-The structure checker checks the links of palette and feature components, CSS Modules, and the `style` prop and `<style>` anywhere in the source; the link of a layout, the global imports, CSS-in-JS and what `createElement` makes the Reviewer judges.
+A component uses no CSS Modules, which rename the classes the Designer's samples use, no CSS-in-JS, no `<style>` element and no `style` prop, but for the custom properties that UI-RCT-71 lets a palette component set.
+
+### UI-RCT-73 — The structure checker checks the style links, CSS Modules, `style` and `<style>`, and the Reviewer judges the rest
+- **kind:** req
+- **depends:** UI-RCT-34, UI-RCT-71
+
+The structure checker checks the links of palette and feature components, CSS Modules, and the `style` prop (as UI-RCT-71 limits it) and `<style>` anywhere in the source; the link of a layout, the global imports, CSS-in-JS and what `createElement` makes the Reviewer judges.
 
 ### UI-RCT-35 — An inline disable that names or covers a rule of the React boundaries linter is forbidden
 - **kind:** req

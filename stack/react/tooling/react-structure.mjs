@@ -1,4 +1,5 @@
-// Structure checker of stack/react (facts UI-RCT-40 to UI-RCT-50, UI-RCT-54, UI-RCT-55, UI-RCT-58, UI-RCT-59): checks the source directory of a
+// Structure checker of stack/react (facts UI-RCT-40 to UI-RCT-50, UI-RCT-54, UI-RCT-55, UI-RCT-58, UI-RCT-59,
+// UI-RCT-71, UI-RCT-72): checks the source directory of a
 // project against structure.md, the styles of a palette component and the styles and JSX of the feature components
 // against invariants.md#styles-and-behaviour, and the inline-disable ban of invariants.md#linter that the ESLint config
 // cannot check.
@@ -243,6 +244,87 @@ function describedAt(text, start) {
   return hasDescription(text, [{ kind: 'block', end: head.length, raw: head.slice(from) }], start);
 }
 
+// ---- the `style` of a palette component (UI-RCT-71, UI-RCT-72) ---------------------------------------------------------
+const NOT_A_LITERAL = 'style is not an object literal: write the object in the attribute';
+const notAllowed = (property) => `style property ${property.replace(/\s+/g, ' ')} is not allowed: set only custom properties listed in customProperties`;
+
+// The offset of the bracket that closes the one at `from`, when the brackets between them pair up, else -1.
+function pairOf(mask, from, to) {
+  const open = [];
+  for (let i = from; i < to; i++) {
+    if ('([{'.includes(mask[i])) open.push(')]}'['([{'.indexOf(mask[i])]);
+    else if (')]}'.includes(mask[i])) {
+      if (open.pop() !== mask[i]) return -1;
+      if (open.length === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// What may follow the literal and a closing parenthesis around it: type assertions, up to the end.
+const TYPE = `(?:${NAME}(?:\\.${NAME})*|\\{[^{}]*\\})(?:\\s*\\[\\s*\\])*`;
+const ASSERTIONS = new RegExp(`^\\s*(?:as\\s+${TYPE}(?:\\s*[|&]\\s*${TYPE})*\\s*)*$`, 'u');
+
+// The braces of the object literal that the expression between `from` and `to` is, or null.
+function literalAt(mask, from, to) {
+  const at = from + mask.slice(from, to).search(/\S|$/);
+  if (mask[at] !== '(' && mask[at] !== '{') return null;
+  const end = pairOf(mask, at, to);
+  if (end === -1) return null;
+  // the type arguments of an asserted type, from the innermost list out
+  let tail = mask.slice(end + 1, to);
+  while (tail !== (tail = tail.replace(/<[^<>]*>/g, '')));
+  if (!ASSERTIONS.test(tail)) return null;
+  return mask[at] === '{' ? [at, end] : literalAt(mask, at + 1, end);
+}
+
+// The message of one property of the literal (the text between its commas), '' when it is allowed, null when it cannot
+// be read.
+function propertyProblem(source, mask, allowed) {
+  if (mask.startsWith('...')) return notAllowed(source);
+  const at = /^(?:(?:get|set|async)\s+(?=[^\s(:<])|\*\s*)*/.exec(mask)[0].length;
+  // a string is filled in the mask, so a quoted key reads like a name
+  const end = mask[at] === '[' ? pairOf(mask, at, mask.length) + 1 : at + /^[^\s:(<=]*/.exec(mask.slice(at))[0].length;
+  if (end <= at) return null;
+  const key = source.slice(at, end);
+  const behind = mask.slice(end);
+  // a method, an accessor or a shorthand property
+  if (at > 0 || behind === '' || /^\s*[(<]/.test(behind)) return notAllowed(key);
+  if (!/^\s*:\s*\S/.test(behind)) return null;
+  return '"\''.includes(key[0]) && allowed.has(key.slice(1, -1)) ? '' : notAllowed(key);
+}
+
+// The messages of one `style` attribute of a palette component, `value` being that of the scan: none without braces.
+function styleProblems(value, allowed) {
+  if (value === undefined) return [NOT_A_LITERAL];
+  const { source, mask } = value;
+  // a `/` behind a `}` may divide or open a regular expression, which would hide what follows; `\0` marks a piece that
+  // the scan passed over without being certain of it
+  if (/\}\s*\//.test(mask) || mask.includes('\0')) return [NOT_A_LITERAL];
+  const literal = literalAt(mask, 0, mask.length);
+  if (literal === null) return [NOT_A_LITERAL];
+  const parts = [];
+  let start = literal[0] + 1;
+  for (let i = start, depth = 0; i <= literal[1]; i++) {
+    if (i === literal[1] || (depth === 0 && mask[i] === ',')) {
+      parts.push([start, i]);
+      start = i + 1;
+    } else if ('([{'.includes(mask[i])) depth++;
+    else if (')]}'.includes(mask[i])) depth--;
+  }
+  const messages = [];
+  for (const [n, [from, to]] of parts.entries()) {
+    const at = from + mask.slice(from, to).search(/\S|$/);
+    const end = at + mask.slice(at, to).trimEnd().length;
+    // nothing stands after a trailing comma, or in an empty literal
+    if (at === end && n === parts.length - 1) continue;
+    const message = at === end ? null : propertyProblem(source.slice(at, end), mask.slice(at, end), allowed);
+    if (message === null) return [NOT_A_LITERAL];
+    if (message !== '') messages.push(message);
+  }
+  return messages;
+}
+
 // ---- the check -------------------------------------------------------------------------------------------------------
 function check(root) {
   // The entities of the current directory; a directory of the old layout there is a UsageError raised before any file
@@ -351,14 +433,37 @@ function check(root) {
   // (UI-RCT-46), elsewhere of inline-styles; a file whose JSX cannot be read is reported, never passed unread.
   const unreadable = (rel, rule) => add(rel, parsed(rel).error.line, rule, `the JSX cannot be read: ${parsed(rel).error.reason}`);
   const featureComponent = (rel) => rel.startsWith('features/') && isComponent(rel);
+  const entityById = new Map();
+  for (const e of discovered.entries) if (e.id !== null && !entityById.has(e.id)) entityById.set(e.id, e);
   for (const rel of files) {
     if (!/\.(?:tsx|jsx|ts|js)$/.test(rel) || inDesign(rel) || TEST_OR_STORY.test(nameOf(rel))) continue;
     const s = parsed(rel);
     if (s.error !== null && !featureComponent(rel)) unreadable(rel, 'inline-styles');
+    // In a palette component a `style` of custom properties is no finding (UI-RCT-71); the messages of one line are one
+    // finding (UI-RCT-72).
+    const allowed = declaring.has(rel)
+      ? new Set(declaredElements(s.text).flatMap((id) => entityById.get(id)?.own?.customProperties ?? []))
+      : null;
+    const byLine = new Map();
     for (const el of s.elements) {
-      for (const a of el.attrs) if (a.name === 'style') add(rel, a.line, 'inline-styles', 'style prop');
-      if (el.name === 'style') add(rel, el.line, rel.startsWith('features/') ? 'feature-styles' : 'inline-styles', '<style> element in a component');
+      for (const a of el.attrs) {
+        if (a.name !== 'style') continue;
+        if (allowed === null) {
+          add(rel, a.line, 'inline-styles', 'style prop');
+          continue;
+        }
+        const messages = styleProblems(a.value, allowed);
+        if (messages.length === 0) continue;
+        if (!byLine.has(a.line)) byLine.set(a.line, new Set());
+        for (const message of messages) byLine.get(a.line).add(message);
+      }
+      if (el.name !== 'style') continue;
+      const rule = rel.startsWith('features/') ? 'feature-styles' : 'inline-styles';
+      // on a line with a `style` finding of the same rule the two messages are one finding
+      if (rule === 'inline-styles' && byLine.has(el.line)) byLine.get(el.line).add('<style> element in a component');
+      else add(rel, el.line, rule, '<style> element in a component');
     }
+    for (const [line, messages] of byLine) add(rel, line, 'inline-styles', [...messages].join(' | '));
     for (const m of moduleSpecifiers(s.text, s.plain)) {
       if (CSS_MODULE.test(withoutQuery(m.source))) add(rel, lineAt(s.starts, m.offset), 'inline-styles', 'CSS Module import');
     }

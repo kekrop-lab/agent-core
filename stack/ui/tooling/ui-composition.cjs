@@ -137,8 +137,9 @@ function skipRegex(t, i) {
   return -1;
 }
 
-// The index after one word or punctuator of code at `i`. `state` ({prev, prevWord}) is what exprStart() reads, so that
-// the next `/` is known to open a regular expression or to divide.
+// The index after one word or punctuator of code at `i`. `state` says whether a value has just ended (`ended`), so that
+// the next `/` is known to divide or to open a regular expression, and `<` to compare or to open an element; `member`
+// says that the next word is a property name.
 function codeToken(t, i, state) {
   const c = t[i];
   if (/\s/.test(c)) return i + 1;
@@ -146,33 +147,44 @@ function codeToken(t, i, state) {
   w.lastIndex = i;
   const word = w.exec(t);
   if (word !== null) {
-    state.prev = word[0][word[0].length - 1];
-    state.prevWord = t[i - 1] === '.' ? '' : word[0]; // `a.of / 2`: a property named like a keyword divides
+    state.ended = state.member || !EXPR_START_WORDS.has(word[0]); // `a.of / 2`: a property named like a keyword
+    state.member = false;
     return i + word[0].length;
   }
-  // `i++ / 2` and `a! / 2`: a postfix operator leaves what stood before it
+  state.member = false;
+  // `++`, `--` and `a!` leave things as they are: postfix behind a value, prefix where an expression begins
   if ((c === '+' || c === '-') && t[i + 1] === c) return i + 2;
-  if (c === '!' && t[i + 1] !== '=' && !exprStart(state.prev, state.prevWord)) return i + 1;
-  state.prev = c;
-  state.prevWord = '';
+  if (c === '!' && t[i + 1] !== '=') {
+    // a `!` that starts a line is no non-null assertion
+    if (t.slice(t.lastIndexOf('\n', i - 1) + 1, i).trim() === '') state.ended = false;
+    return i + 1;
+  }
+  if (c === '.') {
+    // the second and third dot of a spread name no member
+    state.member = t[i - 1] !== '.';
+    state.ended = state.member;
+  } else {
+    state.member = c === '#';
+    state.ended = !EXPR_START_CHARS.includes(c);
+  }
   return i + 1;
 }
 
 // A string, a template or a regular expression just ended: the next `/` divides.
-const afterLiteral = (state) => { state.prev = '"'; state.prevWord = ''; };
+const afterLiteral = (state) => { state.ended = true; state.member = false; };
 
 // The code of a `${...}` substitution or of a braced expression, up to its unmatched `}` (its index), or -1.
 function skipBraced(t, i) {
   let depth = 0;
   let j = i;
-  const state = { prev: '', prevWord: '' };
+  const state = { ended: false, member: false };
   while (j < t.length) {
     const c = t[j];
     if (c === '/' && t[j + 1] === '/') { const e = t.indexOf('\n', j); j = e < 0 ? t.length : e; continue; }
     if (c === '/' && t[j + 1] === '*') { j = skipBlockComment(t, j); if (j < 0) return -1; continue; }
     if (c === '\'' || c === '"') { j = skipQuoted(t, j); if (j < 0) return -1; afterLiteral(state); continue; }
     if (c === '`') { j = skipTemplate(t, j); if (j < 0) return -1; afterLiteral(state); continue; }
-    if (c === '/' && exprStart(state.prev, state.prevWord)) {
+    if (c === '/' && !state.ended) {
       const e = skipRegex(t, j);
       if (e >= 0) { j = e; afterLiteral(state); continue; }
     }
@@ -206,11 +218,11 @@ function skipTemplate(t, i) {
 function maskTs(text, blankStrings) {
   const out = text.split('');
   const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' '; };
-  const state = { prev: '', prevWord: '' };
+  const state = { ended: false, member: false };
   let i = 0;
   while (i < text.length) {
     const c = text[i];
-    const regexEnd = c === '/' && text[i + 1] !== '/' && text[i + 1] !== '*' && exprStart(state.prev, state.prevWord) ? skipRegex(text, i) : -1;
+    const regexEnd = c === '/' && text[i + 1] !== '/' && text[i + 1] !== '*' && !state.ended ? skipRegex(text, i) : -1;
     if (regexEnd >= 0) {
       blank(i + 1, regexEnd - 1);
       i = regexEnd;
@@ -267,14 +279,6 @@ class ScanError extends Error {
 const EXPR_START_CHARS = '(,=:?!&|{;[>~^+-*%<';
 const EXPR_START_WORDS = new Set(['return', 'case', 'default', 'else', 'yield', 'await', 'typeof', 'void', 'in', 'of', 'delete', 'throw']);
 
-// True when the last significant token leaves the next `<` or `/` where an expression begins, so `<` opens an
-// element (and `/` a regular expression); after a name, a number, `)` or `]` it is a comparison or a type argument.
-function exprStart(prev, prevWord) {
-  if (prev === '') return true;
-  if (prevWord !== '') return EXPR_START_WORDS.has(prevWord);
-  return EXPR_START_CHARS.includes(prev);
-}
-
 // The static text of an expression that is one string or template literal (of a template, without its substitutions),
 // else null. `code` is what stands between the braces; comments are allowed around the literal.
 function literalText(code) {
@@ -301,22 +305,39 @@ const TAG_OPEN_RE = new RegExp(`${ID_START}|>`, 'uy');
 // a string, a template, a regular expression or the text of an element); `plain` reads `<` as no element. With
 // `detail` each element also carries `attrs` ([{name, line, literal}]) and `texts` ([{line, text}], its own literal
 // text: JSX text and a string or template literal that is itself a child); `literal` is the static text of a literal
-// value, else null. `comments`, when given, is a Map that receives {start, end, kind, raw} by the start offset.
+// value, else null. With `detail` an attribute whose value is written in braces also has `value` ({source, mask}): the
+// source between the braces and a text of the same length in which each comment is blank and each string, template,
+// regular expression and element is filled, so that every bracket, comma and colon left in it is one of the expression.
+// A `/` that may divide, behind a `}`, a `>` or a word, is left as written; where what the scan passed over
+// as a regular expression then holds a bracket or a quote, or ends at the start of a comment, the mask holds `\0` there
+// and the value cannot be read. `comments`, when given, is a Map that receives {start, end, kind, raw} by the start offset.
 function scanJsx(text, watch = {}) {
   const lineOf = lineTable(text);
   const elements = [];
   const s = { t: text, i: 0 };
 
+  // the comments and literals that the scan passed, as [start, end, filler], for the masks of the attribute values
+  const passed = [];
+  const pass = (start, end, filler = 'x') => { if (watch.detail) passed.push([start, end, filler]); };
+
   const noteComment = (start, end, kind) => {
+    pass(start, end, ' ');
     if (watch.comments !== undefined) watch.comments.set(start, { start, end, kind, raw: s.t.slice(start, end) });
+  };
+
+  // True when no value can end before `at`, comments aside: a `>` may close type arguments, so only an arrow counts.
+  const certainlyRegex = (at) => {
+    const from = Math.max(0, at - 80);
+    const before = s.t.slice(from, at).split('');
+    for (const [a, b, filler] of passed) if (filler === ' ' && b > from) before.fill(' ', Math.max(a - from, 0), b - from);
+    return /(?:[(,=:?&|{;[]|=>)\s*!*\s*$/.test(before.join(''));
   };
 
   // JavaScript code up to the unmatched `}` when `nested` (s.i is left on it), or to the end of the file.
   const code = (nested) => {
     const t = s.t;
     let depth = 0;
-    let prev = '';
-    let prevWord = '';
+    const state = { ended: false, member: false };
     while (s.i < t.length) {
       const c = t[s.i];
       if (/\s/.test(c)) { s.i++; continue; }
@@ -336,37 +357,42 @@ function scanJsx(text, watch = {}) {
       if (c === '\'' || c === '"') {
         const e = skipQuoted(t, s.i);
         if (e < 0) throw new ScanError('unterminated string', lineOf(s.i));
-        s.i = e; prev = '"'; prevWord = '';
+        pass(s.i, e);
+        s.i = e; afterLiteral(state);
         continue;
       }
       if (c === '`') {
         const e = skipTemplate(t, s.i);
         if (e < 0) throw new ScanError('unterminated template', lineOf(s.i));
-        s.i = e; prev = '`'; prevWord = '';
+        pass(s.i, e);
+        s.i = e; afterLiteral(state);
         continue;
       }
-      if (c === '{') { depth++; s.i++; prev = c; prevWord = ''; continue; }
-      if (c === '}') {
+      if (c === '{') depth++;
+      else if (c === '}') {
         if (depth === 0 && nested) return;
-        depth--; s.i++; prev = c; prevWord = '';
-        continue;
+        depth--;
       }
-      if (c === '/' && exprStart(prev, prevWord)) {
+      if (c === '/' && !state.ended) {
         // a regular expression literal, which may hold a quote
         const e = skipRegex(t, s.i);
-        if (e >= 0) { s.i = e; prev = '"'; prevWord = ''; continue; }
+        if (e >= 0) {
+          // only behind an operator or an opening bracket is it certainly no division
+          if (watch.detail && certainlyRegex(s.i)) pass(s.i, e);
+          // an uncertain piece must not take part in the brackets of the expression
+          else if (/[()[\]{}"'`]/.test(t.slice(s.i, e)) || t[e] === '/' || t[e] === '*') pass(s.i, e, '\0');
+          s.i = e; afterLiteral(state);
+          continue;
+        }
       }
       TAG_OPEN_RE.lastIndex = s.i + 1;
-      if (c === '<' && !watch.plain && exprStart(prev, prevWord) && TAG_OPEN_RE.test(t)) {
-        if (element()) { prev = ')'; prevWord = ''; continue; }
+      if (c === '<' && !watch.plain && !state.ended && TAG_OPEN_RE.test(t)) {
+        const start = s.i;
+        if (element()) { pass(start, s.i); afterLiteral(state); continue; }
       }
-      const w = /^[\w$]+/.exec(t.slice(s.i, s.i + 80));
-      if (w !== null) {
-        if (w[0] === watch.word && !nested) watch.offsets.push(s.i + w[0].length);
-        s.i += w[0].length; prev = w[0][w[0].length - 1]; prevWord = w[0];
-        continue;
-      }
-      prev = c; prevWord = ''; s.i++;
+      const next = codeToken(t, s.i, state);
+      if (!nested && t.slice(s.i, next) === watch.word) watch.offsets.push(next);
+      s.i = next;
     }
     if (nested) throw new ScanError('unterminated expression', lineOf(t.length));
   };
@@ -397,7 +423,8 @@ function scanJsx(text, watch = {}) {
     const t = s.t;
     const start = s.i;
     const mark = elements.length;
-    const fail = () => { s.i = start; elements.length = mark; return false; };
+    const passedMark = passed.length;
+    const fail = () => { s.i = start; elements.length = mark; passed.length = passedMark; return false; };
     const line = lineOf(start);
     if (t[start + 1] === '>') {
       const fragment = { name: '', line, ...(watch.detail ? { attrs: [], texts: [] } : {}) };
@@ -452,8 +479,15 @@ function scanJsx(text, watch = {}) {
         j = e + 1;
       } else if (v === '{') {
         s.i = j;
+        const from = passed.length;
         container();
-        if (watch.detail) attribute.literal = literalText(t.slice(j + 1, s.i - 1));
+        if (watch.detail) {
+          const source = t.slice(j + 1, s.i - 1);
+          attribute.literal = literalText(source);
+          const mask = source.split('');
+          for (const [a, b, filler] of passed.slice(from)) mask.fill(filler, a - j - 1, b - j - 1);
+          attribute.value = { source, mask: mask.join('') };
+        }
         j = s.i;
       } else if (v === '<') {
         s.i = j;

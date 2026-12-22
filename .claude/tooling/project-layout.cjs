@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.66.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.66.1 — do not edit here; open a task in agent-core
 /*
  * project-layout — the one reader of `.claude/project-layout.json`, the project-owned file whose single
  * key `appRoot` names the directory (relative to the repository root) that holds the application

@@ -79,16 +79,36 @@ A feature component is a component file under `<src-dir>/features/` that declare
 
 A screen that imports exactly one stylesheet, `design/<screen>.css` of its folder, is no finding, by the same rules as UI-ANG-63. Nothing in a `design/` folder is read (UI-ANG-76).
 
-### UI-RCT-47 — `inline-styles` reports a `style` prop, a CSS Module import and a `<style>` element outside the features
+### UI-RCT-47 — `inline-styles` reports a disallowed `style` prop, a CSS Module import and a `<style>` element outside the features
 - **kind:** req
-- **depends:** UI-RCT-34, UI-RCT-41, UI-RCT-46
+- **depends:** UI-RCT-34, UI-RCT-41, UI-RCT-46, UI-RCT-71, UI-RCT-72
 
 In every `.tsx`, `.jsx`, `.ts` and `.js` file outside `design/`, `*.test.*` and `*.stories.*`:
-* a `style` attribute on a JSX element: path and line; message `style prop`;
+* a `style` attribute on a JSX element: path and line; message `style prop`. In a palette component UI-RCT-71 says which `style` is no finding, and UI-RCT-72 gives the messages of the others;
 * an import, `import()` included, of a file whose name ends in `.module.css`, `.module.scss`, `.module.sass` or `.module.less`, named by a quoted string or a template literal without substitutions: path and line; message `CSS Module import`;
 * a `<style>` element in a file outside the features, the palette and the layouts included: path and line; message `<style> element in a component`, one finding per element. Under the features it is a finding of UI-RCT-46 alone.
 
 A `style` that arrives through a spread is not found; the Reviewer judges it.
+
+### UI-RCT-71 — In a palette component a `style` object literal may set the custom properties that the declared elements list
+- **kind:** req
+- **depends:** UI-RCT-47, UI-RCT-48, UI-PAL-17, UI-PAL-18, UI-WEB-380
+
+In a palette component (UI-RCT-48) a `style` attribute is no finding of `inline-styles` when its value is an object literal written in the attribute, which parentheses may surround and a type assertion (`as CSSProperties`, `as React.CSSProperties`) may follow, and every property of the literal is a `key: value` pair whose quoted key is a name in the own `customProperties` list (UI-PAL-17, UI-PAL-18) of an element that the file declares, compared with letter case.
+The lists of all the declared elements count together; an element with no list, an empty list or no entity gives no name. An empty literal `{}` is no finding, since it sets nothing. The values are not judged.
+Every other `style` stays a finding, and so does every `style` outside a palette component, a helper file that declares no element included (UI-RCT-47).
+Whether the `style` stands on the root of the element (UI-WEB-380), and a `style` that arrives through a spread, the Reviewer judges, not the checker.
+
+### UI-RCT-72 — A `style` finding of a palette component names the property or asks for an object literal, one finding for a line
+- **kind:** req
+- **depends:** UI-RCT-41, UI-RCT-47, UI-RCT-71, UI-ANG-43
+
+In a palette component a finding of `inline-styles` for a `style` attribute stands on the line of the attribute, and its message is not `style prop` but:
+* for a value that is no object literal in a form of UI-RCT-71 (a name as in `style={vars}`, a call, a string, a conditional, no value): `style is not an object literal: write the object in the attribute`;
+* for each property of the literal that UI-RCT-71 does not allow: `style property <property> is not allowed: set only custom properties listed in customProperties`.
+
+`<property>` is the key as written, its quotes or brackets included (`width`, `'--other'`, `[name]`); the name of a shorthand property; `...` with its expression for a spread (`...rest`). A method or an accessor is not allowed, whatever its key, and is named by its key. A run of whitespace in `<property>` is one space.
+One place and rule is reported once (UI-ANG-43), so the messages of one line are one finding, joined by ` | ` in the order of the source, each once.
 
 ### UI-RCT-48 — `palette-styles` reports a palette component whose stylesheet imports differ from the `styles` of the elements it declares
 - **kind:** req
@@ -112,7 +132,7 @@ It reads `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` and `.html
 
 ### UI-RCT-51 — What neither the checker nor the config of `stack/react` checks
 - **kind:** info
-- **depends:** UI-RCT-25, UI-RCT-29, UI-RCT-30, UI-RCT-32, UI-RCT-34, UI-RCT-36, UI-RCT-40, UI-RCT-49, UI-RCT-56, UI-ANG-72
+- **depends:** UI-RCT-25, UI-RCT-29, UI-RCT-30, UI-RCT-32, UI-RCT-34, UI-RCT-36, UI-RCT-40, UI-RCT-49, UI-RCT-56, UI-ANG-72, UI-RCT-73
 
 The checker reads JSX: an element made with `createElement` or `cloneElement` is not seen, and the Reviewer rejects a `createElement` element in a feature or palette component. Judged by the Reviewer: names of files and folders, a story of a palette element, one exported component per file, the places of hooks (UI-RCT-56), an expression that puts text in JSX, the stylesheet of a layout, the global imports, classes other than error boundaries, the choice of libraries, a library's React binding outside `core/hooks/`, that views read `core` through those hooks, and that a block imports only hooks and commands of `core` and no adapter, HTTP, route or permission logic (UI-ANG-72). Also the data flow, the model ownership, the backend map, the data a client receives, the heavy islands, the places of routes and providers, CSS-in-JS and the truth of a description.
 

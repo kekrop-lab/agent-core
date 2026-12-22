@@ -106,6 +106,38 @@ const layer = (rel, text) => ({ manifest: { compositionAdapter: rel }, files: { 
   eq('UI-SCK-36 a non-ASCII name in the list loses no other name', JSON.stringify([['Éditeur', 'Éditeur'], ['LoginForm', 'LoginForm']]), list("import { Éditeur, LoginForm } from './x';\n"));
   eq('UI-SCK-36 a non-ASCII default and namespace name', JSON.stringify([['Ñ', 'default'], ['Ünï', '*']]), list("import Ñ, * as Ünï from './x';\n"));
   eq('UI-SCK-36 a quoted export name loses no other name', JSON.stringify([['b', 'x y'], ['LoginForm', 'LoginForm']]), list("import { 'x y' as b, LoginForm } from './x';\n"));
+  // the mask an adapter is given reads a `/` the same way: the comment behind a division is blanked
+  const { maskTs } = require(path.join(path.dirname(v.ui('x')), '..', '..', 'stash', 'a.cjs')).shared;
+  for (const value of ['a.of', 'a?.in', 'a . /* c */ default', 'a!', 'i++']) {
+    const kept = `${value.replace('/* c */', '       ')} / 2; `;
+    eq(`UI-SCK-36 the mask divides behind ${value}`, `${kept}    `, maskTs(`${value} / 2; // /`, false));
+  }
+}
+
+// ---- UI-SCK-36: a `/` behind a value divides and a `<` compares, whatever the value ends with ------------------------------------------
+{
+  const { scanJsx, ScanError } = require(path.join(repo, 'stack', 'ui', 'tooling', 'ui-composition.cjs'));
+  const names = (code) => {
+    try { return scanJsx(code).map((e) => e.name).join(); } catch (e) { if (!(e instanceof ScanError)) throw e; return e.reason; }
+  };
+  const inAttribute = (value) => `export const x = (a: any) => <div title={String(${value})}>q</div>;\n`;
+  const inTemplate = (value) => `export const x = <div title={\`\${${value}}\`}>q</div>;\n`;
+  for (const value of [
+    'a.of / 2', 'a?.in / 2', 'a.default / 2', 'a.delete / 2', 'a.case / 2', 'a.void / 2', 'a . of / 2', 'a./* c */of / 2', 'a?.\n// c\nof / 2', 'this.#of / 2',
+    'a! / 2', 'a!! / 2', 'x.y.default! / 2', 'a!.b / 2', '!a / 2', 'i++ / 2', 'i-- / 2', '++i / 2', '1. / 2', '.5 / 2',
+    'f(a.of / g(1), a.in / 2)', '[a! / (b), i++ / (c)]',
+    'a.of <b> c', 'a! <b> c', 'i++ <b> c',
+  ]) {
+    eq(`UI-SCK-36 the elements behind ${value}`, 'div', names(inAttribute(value)));
+    eq(`UI-SCK-36 the elements behind ${value} in a template substitution`, 'div', names(inTemplate(value)));
+  }
+  // the regular expression holds a quote, which would not end if it were read as a division
+  for (const code of [
+    "return /'/;", "typeof /'/;", "switch (a) { case /'/: break; }", "const b = !/'/.test(a);", "const b = a + /'/.source;",
+    "const b = a != /'/;", "const b = a !== /'/;", "const b = a! !== /'/;", "const b = a++ + /'/.source;", "const b = [...typeof /'/];",
+    "const b = [...!/'/.source];", "const b = a\n!/'/.test(c);", "const b = a // c\n  !/'/.test(c);",
+  ]) eq(`UI-SCK-36 a regular expression is read in ${code}`, 'p', names(`${code}\nexport const y = <p />;\n`));
+  eq('UI-SCK-36 `++` on the next line belongs to what follows it', 'p', names("let k = i\n++j / 2; const s = '/';\nexport const y = <p />;\n"));
 }
 
 // ---- UI-SCK-36: the shared readers an adapter is given ----------------------------------------------------------------------------------
