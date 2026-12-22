@@ -51,6 +51,8 @@ bash tests/bootstrap-target-resolution.test.sh
 bash tests/bootstrap-mcp-json.test.sh
 bash tests/bootstrap-gitattributes-block.test.sh
 bash tests/bootstrap-ci-stage-plan.test.sh
+bash tests/bootstrap-app-root-marker.test.sh
+bash tests/java-app-root-scripts.test.sh
 bash tests/bootstrap-gitlab-ci-crlf.test.sh
 bash tests/bootstrap-gitignore-block.test.sh
 bash tests/bootstrap-output-style.test.sh
@@ -110,6 +112,11 @@ sh tests/ui-linkage-check.test.sh
 sh tests/ui-linkage-map.test.sh
 sh tests/ui-entities.test.sh
 sh tests/ui-structure-composition.test.sh
+sh tests/ui-composition-adapters.test.sh
+sh tests/ui-react-composition.test.sh
+sh tests/ui-react-structure.test.sh
+sh tests/react-adoption.test.sh
+sh tests/ui-app-root-eslint-lookup.test.sh
 sh tests/ui-structure.test.sh
 sh tests/ui-board.test.sh
 sh tests/ui-board-delta.test.sh
@@ -129,6 +136,8 @@ bash tests/ui-designer-hook.test.sh
 bash tests/ui-designer-layer.test.sh
 bash tests/ui-design-review.test.sh
 sh tests/ui-locale.test.sh
+sh tests/ui-app-root.test.sh
+sh tests/app-root-texts.test.sh
 sh tests/ui-web-stylelint.test.sh
 sh tests/ui-format.test.sh
 sh tests/ui-web-stylelint-extends.test.sh
@@ -136,10 +145,12 @@ sh tests/ui-web-class-ownership.test.sh
 sh tests/ui-web-tokens.test.sh
 sh tests/ui-web-icons.test.sh
 sh tests/ui-web-screenshots.test.sh
+sh tests/ui-no-visual.test.sh
 sh tests/ui-web-ci.test.sh
 sh tests/crlf-checkout.test.sh
 sh tests/ui-web-ci-rules.test.sh
 sh tests/ui-web-ondemand.test.sh
+sh tests/ui-web-ondemand-install.test.sh
 sh tests/rn-java-ci-rules.test.sh
 sh tests/ui-render-workers.test.sh
 sh tests/ui-web-a11y.test.sh
@@ -162,6 +173,7 @@ sh tests/ui-rn-screenshots.test.sh
 sh tests/ui-rn-ci.test.sh
 sh tests/ui-rn-locale.test.sh
 sh tests/ui-translator-guard.test.sh
+sh tests/ui-scratch.test.sh
 sh tests/ci-select-tests.test.sh
 bash tests/requirements-layer.test.sh
 bash tests/requirements-lifecycle.test.sh
@@ -186,3 +198,6 @@ sh tests/check-image-tags.test.sh
 sh tests/container-image-presence.test.sh
 bash tests/layer-checks.test.sh
 bash tests/sync-command-identity.test.sh
+sh tests/ui-app-root-ci.test.sh
+sh tests/ui-app-root-jobs.test.sh
+bash tests/ui-app-root-block.test.sh

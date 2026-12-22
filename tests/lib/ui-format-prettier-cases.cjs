@@ -1,5 +1,5 @@
 // tests/lib/ui-format-prettier-cases.cjs — the cases of tests/ui-format-prettier.test.sh (facts UI-FMT-1, UI-FMT-2, UI-FMT-4,
-// UI-FMT-5, UI-FMT-7, UI-FMT-10): REAL Prettier, the shared config of stack/ui, the ignore template and the script line of the two format
+// UI-FMT-5, UI-FMT-7, UI-FMT-10, UI-ROOT-36): REAL Prettier, the shared config of stack/ui, the ignore template and the script line of the two format
 // jobs, in a fixture project. Node core only; Prettier itself is the one thing taken from the machine.
 
 'use strict';
@@ -45,9 +45,20 @@ eq('UI-FMT-3 the Prettier of the machine is the version of the web README table'
 eq('UI-FMT-3 the Prettier of the machine is the version of the React Native README table', tableOf('ui-react-native'), version.out.trim());
 
 // ---- the fixture project: the one-line root config, the shared config and the ignore template, as a consumer holds them ----------
-function project() {
+// The vendored layers: the whole tooling of stack/ui (the shared config reads the layers with it) and, for an Angular
+// project, the manifest and the override module of stack/angular.
+function vendor(root, angular = true) {
+  for (const f of fs.readdirSync(path.join(ROOT, 'stack', 'ui', 'tooling'))) {
+    if (f.endsWith('.cjs')) put(root, `.claude/stack/ui/tooling/${f}`, read('stack', 'ui', 'tooling', f));
+  }
+  if (angular) {
+    put(root, '.claude/stack/angular/layer.json', read('stack', 'angular', 'layer.json'));
+    put(root, '.claude/stack/angular/tooling/ui-angular-prettier.cjs', read('stack', 'angular', 'tooling', 'ui-angular-prettier.cjs'));
+  }
+}
+function project(angular = true) {
   const root = tmp('ui-format-project');
-  put(root, '.claude/stack/ui/tooling/prettier.config.cjs', read('stack', 'ui', 'tooling', 'prettier.config.cjs'));
+  vendor(root, angular);
   put(root, 'prettier.config.cjs', "module.exports = require('./.claude/stack/ui/tooling/prettier.config.cjs');\n");
   put(root, '.prettierignore', read('stack', 'ui', 'tooling', 'prettierignore.txt'));
   return root;
@@ -80,6 +91,34 @@ const SOURCE_HTML = '@if (x) { <app-a/> }\n@for (i of items; track i.id) { <li>{
   eq('UI-FMT-1 an HTML file in a nested src directory (a workspace project) gets the angular parser', 'angular', JSON.parse(sh('prettier --file-info libs/ui/src/a.html', root).out).inferredParser);
   eq('UI-FMT-1 an HTML file outside a src directory gets the default HTML parser', 'html', info('docs/page.html').inferredParser);
   eq('UI-FMT-2 the design samples are ignored by the template', true, info('design/samples/page.html').ignored);
+}
+
+// ---- UI-LAY-13, UI-ANG-80: the override comes from the layer, wherever Prettier is started ----------------------------------
+{
+  const root = project();
+  put(root, 'src/app/page.html', SOURCE_HTML);
+  put(root, 'other/dir/keep.txt', 'x\n');
+  const parserFrom = (cwd, file) => JSON.parse(sh(`prettier --file-info ${file}`, cwd).out).inferredParser;
+  eq('UI-LAY-13 started in another directory, the template still gets the angular parser', 'angular', parserFrom(path.join(root, 'other', 'dir'), '../../src/app/page.html'));
+  const without = project(false);
+  put(without, 'src/app/page.html', SOURCE_HTML);
+  eq('UI-FMT-1 a project without stack/angular gets no angular parser: Prettier reads its HTML as plain HTML', 'html', parserFrom(without, 'src/app/page.html'));
+}
+
+// ---- UI-LAY-14: a broken entry: Prettier cannot load its config, so it formats and checks no file and exits non-zero -----------
+{
+  const root = project();
+  put(root, '.claude/stack/angular/layer.json', '{"prettierOverrides": "tooling/gone.cjs"}');
+  const BAD = 'let a = "x"\n';
+  put(root, 'src/app/bad.ts', BAD);
+  put(root, 'src/app/page.html', SOURCE_HTML);
+  for (const flags of ['--write', '--check --ignore-unknown --no-error-on-unmatched-pattern']) {
+    const r = sh(`prettier ${flags} "src/**/*"`, root);
+    check(`UI-LAY-14 prettier ${flags} exits non-zero on a broken entry`, r.status !== 0, `${r.status} ${r.out}`);
+    check(`UI-LAY-14 prettier ${flags} names the layer and the cause`, r.out.includes('stack/angular: layer.json: "prettierOverrides" names no file: tooling/gone.cjs'), r.out);
+  }
+  eq('UI-LAY-14 no file is written', BAD, fs.readFileSync(path.join(root, 'src/app/bad.ts'), 'utf8'));
+  eq('UI-LAY-14 no template is formatted with a default parser in its place', SOURCE_HTML, fs.readFileSync(path.join(root, 'src/app/page.html'), 'utf8'));
 }
 
 // ---- UI-FMT-2: what the template keeps out, and what stays in -------------------------------------------------------------------
@@ -150,6 +189,61 @@ for (const [layer, fragmentFile, job, hook] of [['ui-web', 'ui-web-format.yml', 
   check(`UI-FMT-6 a source glob set in the hook narrows what ${job} checks: the style layer is still named, src is not`, /design\/style\/bad\.css/.test(scoped.out) && !/src\/app\/bad\.ts/.test(scoped.out), scoped.out);
   const none = sh(script, tmp('ui-format-empty'), env);
   eq(`UI-FMT-4 UI-FMT-5 a project with neither directory yet passes ${job}`, 0, none.status);
+}
+
+// ---- UI-ROOT-36: the script of each format job for the application root `app`: the files `prettier` started in app/ would check --------------
+// The fragment is rendered for `app` (the marked line stays, with `app/` for the token) and its script runs line by line in one shell, as a
+// GitLab job does. The ignore files and the configuration are those of app/; the failing path is named from the repository root.
+for (const [layer, fragmentFile, job, hook] of [['ui-web', 'ui-web-format.yml', 'ui-web-format', '.ui-web-format-defaults'], ['ui-react-native', 'ui-rn-format.yml', 'ui-react-native-format', '.ui-react-native-format-defaults']]) {
+  const doc = yaml.parseFragment(read('stack', layer, 'ci', fragmentFile), 'app');
+  const env = {};
+  for (const [k, v] of Object.entries(doc[hook].variables)) if (/_INPUT$/.test(k)) env[k] = v;
+  eq(`UI-ROOT-27 ${job} for app: the two defaults start with app/`, JSON.stringify(['app/design/style/**/*', 'app/src/**/*']), JSON.stringify(Object.values(env).sort()));
+  const script = doc[job].script.join('\n');
+  const app = () => {
+    const root = tmp('ui-format-app');
+    // The project of a consumer whose application is in app/: the instruction layers stay in the repository root, the configuration and the
+    // ignore files are those of the application.
+    vendor(root);
+    put(root, 'app/prettier.config.cjs', "module.exports = require('../.claude/stack/ui/tooling/prettier.config.cjs');\n");
+    put(root, 'app/.prettierignore', 'src/generated/\n');
+    put(root, 'app/.gitignore', 'src/local.ts\n');
+    put(root, 'app/src/app/label.ts', FORMATTED_TS);
+    put(root, 'app/design/style/ok.css', 'a {\n  color: red;\n}\n');
+    return root;
+  };
+  const BAD = 'let a = "x"\n';
+  {
+    const root = app();
+    const clean = sh(script, root, env);
+    eq(`UI-ROOT-36 ${job} for app: a formatted tree under app/ passes`, 0, clean.status);
+    put(root, 'app/src/generated/out.ts', BAD);
+    put(root, 'app/src/local.ts', BAD);
+    eq(`UI-ROOT-36 ${job} for app: a file the .prettierignore of app/ lists and one the .gitignore of app/ lists are not checked`, 0, sh(script, root, env).status);
+    put(root, 'app/src/app/bad.ts', BAD);
+    put(root, 'app/design/style/bad.css', 'a{color:red}\n');
+    const red = sh(script, root, env);
+    check(`UI-ROOT-36 ${job} for app: an unformatted file below app/ fails the job`, red.status !== 0, String(red.status));
+    eq(`UI-ROOT-36 ${job} for app: it is named with its path from the repository root, and the ignored ones are not`, 'app/design/style/bad.css app/src/app/bad.ts', (red.out.match(/^\[warn\] (\S+\.\w+)$/gm) || []).map((l) => l.slice(7)).sort().join(' '));
+  }
+  {
+    // What Prettier started in app/ does with the root's own ignore file: it does not read it, so a file only the root lists is checked.
+    const root = app();
+    put(root, '.prettierignore', 'app/src/app/rootlisted.ts\n');
+    put(root, 'app/src/app/rootlisted.ts', BAD);
+    const r = sh(script, root, env);
+    check(`UI-ROOT-36 ${job} for app: a file only the .prettierignore of the repository root lists is checked, as for prettier started in app/`, r.status !== 0 && /app\/src\/app\/rootlisted\.ts/.test(r.out), r.out);
+  }
+  {
+    // The configuration is the one Prettier finds from the file upward: app/prettier.config.cjs (single quotes), not a config of the root.
+    const root = app();
+    put(root, 'prettier.config.cjs', 'module.exports = { singleQuote: false };\n');
+    put(root, 'app/src/app/quote.ts', "export const q = 'single';\n");
+    const r = sh(script, root, env);
+    eq(`UI-ROOT-36 ${job} for app: the configuration of app/ applies to a file below it`, 0, r.status);
+    put(root, 'app/src/app/quote.ts', 'export const q = "double";\n');
+    check(`UI-ROOT-36 ${job} for app: a double-quoted file fails under the shared config of app/`, sh(script, root, env).status !== 0);
+  }
 }
 
 finish('real Prettier wraps a 130-column line at 120 and single-quotes it, formats an Angular template byte-exactly, keeps generated files and the design directory out and the style layer in, and the script of each format job exits 0 on a formatted tree and names exactly the unformatted files otherwise');

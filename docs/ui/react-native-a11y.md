@@ -32,9 +32,9 @@ The fixture text takes the root attribute from the profile, so the React Native 
 
 ### UI-RNA-5 — The states checked are the state stories of the elements of the run, as the React Native screenshot jobs enumerate them
 - **kind:** req
-- **depends:** UI-RNA-1, UI-WA-2, UI-PAL-11, UI-PAL-22, UI-RN-15, UI-RN-19, UI-RN-20, UI-RN-21, UI-RNA-15
+- **depends:** UI-RNA-1, UI-WA-2, UI-PAL-11, UI-PAL-22, UI-RN-15, UI-RN-19, UI-RN-20, UI-RN-21, UI-RNA-15, UI-WA-67
 
-For each element of the run and each state of its current spec (the resolved states of UI-PAL-11, so no state that the element drops with `dropStates`, UI-PAL-22) the gate checks the story with that `ds` and `state` (UI-RN-15) of each component that declares the element, in the built Storybook, as UI-WA-2 says. The elements are those printed by `select` of `ui-rn-screenshots.cjs` (UI-RN-21); the root of a story is the first element tagged with the element ID as UI-RN-19 defines.
+For each element of the run and each state of its current spec (the resolved states of UI-PAL-11, so no state that the element drops with `dropStates`, UI-PAL-22) that has a visual (UI-WA-67) the gate checks the story with that `ds` and `state` (UI-RN-15) of each component that declares the element, in the built Storybook, as UI-WA-2 says. The elements are those printed by `select` of `ui-rn-screenshots.cjs` (UI-RN-21); the root of a story is the first element tagged with the element ID as UI-RN-19 defines.
 A state is checked whether or not it has a baseline. The Designer's samples are not checked, because the gate judges the product. A story page without the tagged element is `NO-ROOT` and a state without a story is `MISSING-STORY`, printed as UI-RN-20 prints them. A screen of the application is checked besides the stories only when the consumer lists it (UI-RNA-15).
 
 ### UI-RNA-6 — The job `ui-react-native-a11y` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and `ui-react-native-a11y-release` on the release checkpoints, both blocking
@@ -74,9 +74,9 @@ A version mismatch or an unreadable image tag fails the job with the same lines 
 
 ### UI-RNA-11 — Findings are printed one per line, sorted in byte order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-WA-7, UI-WA-46, UI-RN-20, UI-WEB-61
+- **depends:** UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-WA-7, UI-WA-46, UI-RN-20, UI-WEB-61, UI-WA-67
 
-The command is `node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>]` (default `storybook-static`), the file being the element list of `select`. The finding lines are those of UI-WA-7 with the same fields: `AXE <component> <ID> <state> <rule-id> <target>`, the three `KEYBOARD-` lines, and `MISSING-STORY` and `NO-ROOT` as UI-RN-20 prints them, and the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61 in a run without `--release`. `scan` takes `[--release]`, which only `ui-react-native-a11y-release` passes (UI-RNA-6) and which `self-test` and `check-routes` refuse with exit 2 (UI-WA-46).
+The command is `node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>]` (default `storybook-static`), the file being the element list of `select`. The finding lines are those of UI-WA-7 with the same fields: `AXE <component> <ID> <state> <rule-id> <target>`, the three `KEYBOARD-` lines, and `MISSING-STORY` and `NO-ROOT` as UI-RN-20 prints them, and the non-failing `DEBT-MISSING-STORY` line of UI-WEB-61 in a run without `--release`. Also: UI-WA-67. `scan` takes `[--release]`, which only `ui-react-native-a11y-release` passes (UI-RNA-6) and which `self-test` and `check-routes` refuse with exit 2 (UI-WA-46).
 All lines are sorted by line text in byte order. With none, or with only `DEBT-MISSING-STORY` lines, the output is `ui-rn-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0. `scan` and `self-test` have no option and read no variable that skips a check or substitutes a stub browser.
 
 ### UI-RNA-12 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
@@ -230,16 +230,16 @@ Each state is opened under `UI_RN_APP_URL` in a fresh browser context of its own
 
 ### UI-RNA-33 — The `setup` of a screen is a script of the consumer, run in the page before the steps of every state
 - **kind:** req
-- **depends:** UI-RNA-15, UI-RNA-18, UI-RNA-34, UI-RNA-37, UI-WA-28
+- **depends:** UI-RNA-15, UI-RNA-18, UI-RNA-34, UI-RNA-37, UI-WA-28, UI-ROOT-1
 
-`setup` is the path of a JavaScript file of the consumer, relative to the repository root, and applies to every state of the screen. The order, the argument `{screen, state, path}`, with `state` `null` for the unnamed state, and the evaluation as the body of an async function are those of UI-WA-28, over the react-native-web build at `UI_RN_APP_URL`. The wait for the script to settle is bounded at 30 s (UI-WA-28).
+`setup` is the path of a JavaScript file of the consumer, relative to the application root (UI-ROOT-1), and applies to every state of the screen. The order, the argument `{screen, state, path}`, with `state` `null` for the unnamed state, and the evaluation as the body of an async function are those of UI-WA-28, over the react-native-web build at `UI_RN_APP_URL`. The wait for the script to settle is bounded at 30 s (UI-WA-28).
 The script may sign a user in through the test seam of the application and navigate inside it without a reload. It runs under the request rule of UI-RNA-18.
 
-### UI-RNA-34 — The `setup` path is validated when the config is read: relative, normalised, inside the repository, existing and readable
+### UI-RNA-34 — The `setup` path is validated when the config is read: relative, normalised, inside the application root, existing and readable
 - **kind:** req
-- **depends:** UI-RNA-33, UI-WA-29, UI-RN-3
+- **depends:** UI-RNA-33, UI-WA-29, UI-RN-3, UI-ROOT-1
 
-The rule is that of UI-WA-29: an absolute path, a `..` segment, a path that leaves the repository, a path that is not in its normalised form, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error. It exits 2 with one message naming the key (UI-RN-3), before any browser starts.
+The rule is that of UI-WA-29: an absolute path, a `..` segment, a path that leaves the application root (UI-ROOT-1), a path that is not in its normalised form, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error. It exits 2 with one message naming the key (UI-RN-3), before any browser starts.
 
 ### UI-RNA-35 — A finding of a named state writes `<screen-id>/<state-name>` wherever a screen id stands
 - **kind:** req

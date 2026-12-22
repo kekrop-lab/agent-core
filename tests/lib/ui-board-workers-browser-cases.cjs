@@ -15,9 +15,10 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, tmp, put, run, finish, reached } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const BOARD = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const FIXED_TIME = '2026-12-02T10:20:30Z';
 
 function available(name) {

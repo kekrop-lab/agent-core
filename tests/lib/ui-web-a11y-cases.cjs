@@ -336,6 +336,8 @@ const options_ = [];
 // The screen objects the stub driver was asked to check (UI-WA-32).
 const seen_ = [];
 let blockedStub = [];
+// What the gate told the driver about the focus of each story it checked (UI-PAL-31).
+const focus_ = [];
 // stories: story id -> result spec or null (no root)
 function stubDriver(root, stories, screens, log) {
   return async (options) => {
@@ -349,7 +351,8 @@ function stubDriver(root, stories, screens, log) {
         const data = JSON.parse(fs.readFileSync(path.join(root, 'storybook-static', `${id}.story.json`), 'utf8'));
         return { ds: data.ds, state: data.state };
       },
-      async checkStory(ds) {
+      async checkStory(ds, worker, story) {
+        focus_.push(`${current}:${story.emulatesFocus}`);
         log.push(`check ${current} ${ds}`);
         return stories[current] === null || stories[current] === undefined ? null : result(stories[current]);
       },
@@ -381,6 +384,19 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
   }
 }
 (async () => {
+  {
+    // UI-WA-57: the story of a state with `emulatesFocus` is walked and scanned like every other, and only it is told to skip the focus comparison.
+    const root = fx.project();
+    const passport = 'src/ui/base/controls/btn/design/btn.json';
+    const btn = JSON.parse(fs.readFileSync(path.join(root, passport), 'utf8'));
+    btn.states[1].emulatesFocus = true;
+    put(root, passport, btn);
+    fx.storybook(root, { 'btn--both': { importPath: './src/btn/btn.stories.tsx', ds: 'DS-BTN', state: 'default,hover', color: '2,2,2' } });
+    focus_.length = 0;
+    const r = await scan(root, 'DS-BTN\nDS-CARD\n', { 'btn--default': {}, 'btn--hover': { unreachable: ['u'] }, 'btn--both': {}, 'card--default': {} });
+    eq('UI-WA-57 only the stories that hold the state that carries the key are told', 'btn--both:true btn--default:false btn--hover:true card--default:false', focus_.join(' '));
+    eq('UI-WA-57 the other findings of that story stay', 'KEYBOARD-UNREACHABLE src/btn/btn.tsx DS-BTN hover u', r.out.lines.join('\n'));
+  }
   {
     // UI-WA-2, UI-PAL-22: the states checked are the resolved ones, so a state that a derived element drops is neither checked nor missing a story.
     const root = fx.project();
@@ -876,6 +892,7 @@ async function jobCases() {
     const unset = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
     eq('UI-WEB-33 no variable and no stack/angular: the bare command', [NPM_CI, 'npx storybook build -o storybook-static', SELF, `${SCAN} --release`].join('\n'), unset.calls.join('\n'));
     put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', '#!/bin/sh\necho angular-built >> "$STUB_LOG"\n');
+    put(root, '.claude/stack/angular/layer.json', fs.readFileSync(path.join(fx.repo, 'stack', 'angular', 'layer.json'), 'utf8'));
     const ng = job(root, 'full', { UI_WEB_STORYBOOK_BUILD: '' });
     eq('UI-WEB-33 UI-ANG-37 no variable and stack/angular vendored: the Angular script builds', [NPM_CI, 'angular-built', SELF, `${SCAN} --release`].join('\n'), ng.calls.join('\n'));
     const own = job(root, 'full');
@@ -1077,6 +1094,9 @@ async function jobCases() {
       const dir = tmp('ui-web-a11y-install');
       for (const f of files) put(dir, f, f === 'package.json' ? '{}' : '');
       fx.copyDir(TOOLING, path.join(dir, '.claude/stack/ui-web/tooling'));
+      // The job body sources the application-root helper of stack/ui (UI-ROOT-30).
+      fs.mkdirSync(path.join(dir, '.claude/stack/ui/tooling'), { recursive: true });
+      fs.copyFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(dir, '.claude/stack/ui/tooling/ui-app-root.sh'));
       const bin = stubs(dir);
       const log = path.join(dir, 'stub.log');
       const r = cp.spawnSync('sh', ['.claude/stack/ui-web/tooling/ui-web-a11y-job.sh', 'install'], {

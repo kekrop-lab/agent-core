@@ -29,8 +29,8 @@
   image: $UI_RN_IMAGE
   variables:
     UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
-    UI_RN_TOKENS_INPUT: "design/tokens/**/*"
-    UI_RN_STYLE_INPUT: "design/style/**/*"
+    UI_RN_TOKENS_INPUT: "@app-root/design/tokens/**/*"
+    UI_RN_STYLE_INPUT: "@app-root/design/style/**/*"
 
 ui-react-native-tokens:
   extends: [.ui-react-native-tokens-defaults, .ui-react-native-tokens-project]
@@ -50,9 +50,9 @@ ui-react-native-tokens:
           - '.claude/ui-react-native.json'
           - '.claude/ui-affected.json'
           - '.claude/ui-linkage.json'
-          - '.npmrc'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.npmrc'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '$UI_RN_TOKENS_INPUT'
           - '$UI_RN_STYLE_INPUT'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'

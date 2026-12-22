@@ -8,8 +8,9 @@
 #   MCP-MR-45 — the author check takes a fact file under either config; each side's lock is read at its own lockPath
 #   MCP-MR-16 — the Task kind comes from the source branch's Task
 #   MCP-MR-17 — the author check reads the Tech-Writer email from the project config at the target branch tip (the MR head only on docs-layer adoption)
-#   MCP-MR-22 — a chore Task's task branch is refused without the review::no-behaviour-change label
-#   MCP-MR-23 — the chore verdict leg is not-applicable outside a chore task branch in a docs-layer project
+#   MCP-MR-22 — a kind::chore Task's task branch is refused without the review::no-behaviour-change label
+#   MCP-MR-23 — the chore verdict leg is not-applicable outside a kind::chore task branch in a docs-layer project,
+#              layer kinds that follow chore included (VEN-KIND-4, UI-DSG-11, UI-TRN-13)
 #   MCP-MR-24 — the label lives on the MR, independent of review::approved
 #   MCP-MR-12 — the dry run reports the new legs (bug verdict, kind legs) like the real gate
 #   MCP-MR-27 — a bug MR that adds, removes, edits or demotes a fact is refused under doc-first-bug-facts-kept (measured over the locks)
@@ -1217,6 +1218,46 @@ async function main() {
     check('M23-checks-reports-not-applicable', dry3.legs.find((l) => l.rule === VERDICT).status === 'not-applicable', JSON.stringify(dry3.legs));
   }
 
+  // ============================ M2. layer kinds that follow chore ================
+  // VEN-KIND-4 / MCP-MR-23: the real stack/ui manifest declares design and translation; neither is asked for the
+  // verdict label, every other chore leg stays. The selection is written into this fixture's cwd and removed after.
+  {
+    const VERDICT = 'chore-no-behaviour-change';
+    const claude = path.join(process.cwd(), '.claude');
+    const uiDir = path.join(claude, 'stack', 'ui');
+    const selection = path.join(claude, 'instructions.yml');
+    check('M2-fixture-selects-no-layer-of-its-own', !fs.existsSync(selection) && !fs.existsSync(uiDir), claude);
+    fs.mkdirSync(uiDir, { recursive: true });
+    fs.writeFileSync(selection, '# layers: core,tooling,stack/docs,stack/ui\n', 'utf8');
+    fs.copyFileSync(process.env.UI_LAYER_JSON, path.join(uiDir, 'layer.json'));
+    for (const kind of ['design', 'translation']) {
+      const base = { taskLabels: ['kind::' + kind], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }], mrLabels: ['review::approved'] };
+      let r = await legs(base);
+      check('M2-' + kind + '-verdict-not-applicable', isNA(r.byRule[VERDICT]) && r.byRule['doc-first-branch'].mode === 'chore', JSON.stringify(r.byRule));
+      onlyFails('M2-' + kind + '-green-without-verdict-label', r.byRule, []);
+
+      sc = scenario(base);
+      mergeCalls = 0;
+      const dry = JSON.parse((await mrMergeChecks.handler({ mrIid: 7, requireQaPassed: false })).content[0].text);
+      const row = dry.legs.find((l) => l.rule === VERDICT);
+      check('M2-' + kind + '-checks-reports-not-applicable', row && row.status === 'not-applicable', JSON.stringify(row));
+      const merged = await mrMerge.handler({ mrIid: 7, requireQaPassed: false });
+      check('M2-' + kind + '-mr-merge-merges', merged.isError === false && mergeCalls === 1, JSON.stringify(merged) + ' merges=' + mergeCalls);
+
+      // Another chore leg still applies: an edited existing fact is refused.
+      r = await legs(Object.assign({}, base, {
+        commits: [{ sha: 'c1', email: TW, paths: [FACT] }],
+        baseLock: { facts: { 'I-A-1': ['1'.repeat(16), 'info'] }, tests: {} },
+        headLock: { facts: { 'I-A-1': ['2'.repeat(16), 'info'] }, tests: {} },
+      }));
+      onlyFails('M2-' + kind + '-existing-fact-edit-refused', r.byRule, ['doc-first-existing-facts-kept']);
+    }
+    const r = await legs({ taskLabels: ['kind::chore'], commits: [{ sha: 'c1', email: CODER, paths: [CODE] }], mrLabels: ['review::approved'] });
+    onlyFails('M2-plain-chore-still-needs-label-with-ui-layer', r.byRule, [VERDICT]);
+    fs.rmSync(selection);
+    fs.rmSync(uiDir, { recursive: true });
+  }
+
   // ============================ N. kind legs (Task #818) =========================
   // MCP-MR-27..37: bug / feature / chore / change against the fact files, the locks and the Task's Facts field.
   {
@@ -1618,7 +1659,7 @@ async function main() {
   process.stdout.write(
     'OK: all mcp-gitlab-doc-first-gate.test.sh cases passed (layer absent -> six not-applicable legs, also through mr_merge_checks, ' +
       'a failing/malformed config read fails closed; feature checks 1-4 each red then green; merge commits never read; bug check 5 ' +
-      'plus 2/3/4; chore 3/4 and the verdict leg; declared non-task branches (release, re-vendor, extra-branches) check 3 only; undeclared branch and ' +
+      'plus 2/3/4; chore 3/4 and the verdict leg, kind::chore only (design and translation are not asked for it); declared non-task branches (release, re-vendor, extra-branches) check 3 only; undeclared branch and ' +
       'unresolvable Task kind refused; missing Tech-Writer email refused naming the config key; truncated MR file list fails closed; ' +
       'mr_merge refuses on the first doc-first leg without merging and a compliant fixture merges once; ' +
       'kind legs: bug facts-kept / evidence listed in the Facts field / bug-confirmed, chore existing-facts-kept, change and feature change-facts, feature-adds-fact; ' +
@@ -1634,4 +1675,4 @@ main().catch((e) => {
 });
 NODE_EOF
 
-TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"
+UI_LAYER_JSON="$REPO_ROOT/stack/ui/layer.json" TOOLS_DIR="$TOOLS_DIR" WORK_DIR="$WORK_DIR" node "$RUNNER"

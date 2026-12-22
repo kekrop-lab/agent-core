@@ -1,0 +1,10 @@
+{
+  "requires": ["stack/ui-web"],
+  "compositionAdapter": "tooling/ui-react-composition.cjs",
+  "localChecks": [
+    {
+      "name": "react-structure",
+      "command": "node .claude/stack/react/tooling/react-structure.mjs src"
+    }
+  ]
+}

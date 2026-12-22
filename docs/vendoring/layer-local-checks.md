@@ -19,12 +19,12 @@ A key of an entry other than `name` and `command` is ignored, not an error. A `l
 A check declared in `localChecks` runs with Node or POSIX sh alone, without network access and without installing a package, in seconds. Its command is the command that its CI job runs.
 A check that needs an installed tool (a stylelint, an ESLint, a Playwright or a Maven run) or the network (`docs-facts linked-fetch`) is not declared.
 
-### VEN-LCHK-4 — The `stack/docs`, `stack/ui` and `stack/angular` layers declare their cheap checks
+### VEN-LCHK-4 — The `stack/docs`, `stack/ui`, `stack/angular` and `stack/react` layers declare their cheap checks
 - **kind:** req
-- **depends:** VEN-LCHK-2, VEN-LCHK-3
+- **depends:** VEN-LCHK-2, VEN-LCHK-3, UI-RCT-53
 
 `stack/docs` declares `docs-facts-check`, the command `node .claude/stack/docs/tooling/docs-facts.cjs check`. `stack/ui` declares `ui-linkage-check` (`node .claude/stack/ui/tooling/ui-linkage.cjs check`) and `ui-locale-check` (`node .claude/stack/ui/tooling/ui-locale.cjs check`).
-`stack/angular` declares `angular-structure`, the command `node .claude/stack/angular/tooling/angular-structure.mjs src`, the command of its CI job. The README of each declaring layer names its `localChecks`.
+`stack/angular` declares `angular-structure`, the command `node .claude/stack/angular/tooling/angular-structure.mjs src`, the command of its CI job. `stack/react` declares `react-structure` (UI-RCT-53). The README of each declaring layer names its `localChecks`.
 
 ### VEN-LCHK-5 — A check name that is already taken is refused before anything is written
 - **kind:** req

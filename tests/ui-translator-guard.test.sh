@@ -64,7 +64,9 @@ assert_has() { case "$2" in *"$3"*) ;; *) fail "$1" "output lacks [$3]: $2" ;; e
 # new_project <name> <translator-config-or-NONE> <locale-config-or-NONE>: sets P
 new_project() {
   P="$WORK_DIR/$1"
-  mkdir -p "$P/.claude" "$P/locales" "$P/src" "$P/docs"
+  # A git entry, as every real project has: the projects lie below the temporary directory, whose scratch allowance
+  # would otherwise open every path of them.
+  mkdir -p "$P/.git" "$P/.claude" "$P/locales" "$P/src" "$P/docs"
   [ "$2" = NONE ] || printf '%s\n' "$2" > "$P/.claude/ui-translator.json"
   [ "$3" = NONE ] || printf '%s\n' "$3" > "$P/.claude/ui-locale.json"
 }
@@ -101,6 +103,7 @@ refused() { # <case> <project> <tool> <path>
 
 # ---- A: allowed targets -------------------------------------------------------------------------------
 new_project a "$GLOSSARY_CFG" NONE
+mkdir -p "$WORK_DIR/outside/.git" "$WORK_DIR/elsewhere/.git" # other checkouts beside the project
 for tool in Write Edit MultiEdit; do
   allowed "A1 a locale file" "$P" "$tool" "locales/en.json"
 done
@@ -220,6 +223,7 @@ refused "E11 an empty glossary allows no other file" "$P" Edit "docs/glossary.cs
 
 # ---- F: the project root ------------------------------------------------------------------------------
 new_project f "$GLOSSARY_CFG" NONE
+rm -rf "$P/.git" # F2: a payload cwd with no .git ancestor is the root itself
 mkdir -p "$WORK_DIR/other-cwd"
 RC=0
 OUT="$(cd "$WORK_DIR/other-cwd" && printf '%s' "$(payload Write locales/en.json)" | CLAUDE_PROJECT_DIR="$P" node "$GUARD" 2>"$WORK_DIR/err.txt")" || RC=$?
@@ -234,6 +238,7 @@ assert_eq "F3 a root with no translator config refuses" "2" "$RC"
 # ---- H: a role dispatched into a linked worktree (CLAUDE_PROJECT_DIR is the MAIN checkout) ----------------
 # The root is the top of the git working tree holding the payload cwd (a .git directory or file), not CLAUDE_PROJECT_DIR.
 new_project h "$GLOSSARY_CFG" NONE
+rm -rf "$P/.git"
 MAIN="$P"
 WT="$WORK_DIR/linked-wt"
 git_t() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }

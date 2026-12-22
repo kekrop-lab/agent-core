@@ -30,8 +30,15 @@
 # usage); 2 for screens listed with $UI_RN_APP_START or $UI_RN_APP_URL unset or $UI_RN_APP_TIMEOUT not a whole
 # number; 1 for an application that does not answer in time or whose start command ends first.
 #
+# The application root (UI-ROOT-30..37): with .claude/project-layout.json naming an `appRoot`, the whole commands of
+# UI_RN_ROUTES and UI_RN_APP_START run in that folder (the install and the build do too, in the screenshot job body); the
+# script itself, its output folder and the checkers stay in the repository root. Without the file nothing differs.
+#
 # POSIX sh only (BusyBox-safe).
 set -eu
+
+# shellcheck disable=SC1091  # sourced from the layer folder next to this one
+. "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
 OUT=ui-rn-a11y
 TOOL=.claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs
@@ -104,9 +111,9 @@ start_app() {
   trap 'exit 143' TERM
   if command -v setsid >/dev/null 2>&1; then
     APP_GROUPED=yes
-    ( code=0; setsid sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
+    ( code=0; [ "$ui_app_root_dir" = . ] || cd "$ui_app_root_dir"; setsid sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
   else
-    ( code=0; sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
+    ( code=0; [ "$ui_app_root_dir" = . ] || cd "$ui_app_root_dir"; sh -c 'echo $$ > "$1"; exec sh -c "$2"' sh "$APP_DIR/pid" "$UI_RN_APP_START" || code=$?; { echo "$code" > "$APP_DIR/status"; } 2>/dev/null ) &
   fi
 }
 
@@ -252,7 +259,7 @@ if [ "$ROUTES_ON" = yes ]; then
   ROUTES_DIR="$(mktemp -d)"
   trap cleanup EXIT
   routes_status=0
-  sh -c "$UI_RN_ROUTES" > "$ROUTES_DIR/routes.txt" || routes_status=$?
+  ui_app_root_in sh -c "$UI_RN_ROUTES" > "$ROUTES_DIR/routes.txt" || routes_status=$?
   if [ "$routes_status" -ne 0 ]; then
     echo "ui-rn-a11y: the routes command exited with status $routes_status" >&2
     exit 1
@@ -261,7 +268,8 @@ if [ "$ROUTES_ON" = yes ]; then
 fi
 if [ "$ELEMENTS" = yes ]; then
   UI_RN_JOB_LABEL=ui-rn-a11y sh "$SHOTS_JOB" require
-  eval "$BUILD"
+  ui_app_root_in_eval "$BUILD"
+  ui_app_root_publish
 fi
 if [ "$SCREENS" -gt 0 ]; then
   start_app

@@ -178,6 +178,20 @@ subdirectories (a multi-module Maven reactor, a Go workspace, npm/Gradle workspa
 modules; exactly one at the root is evidence of none. The inference only proposes the default answer to
 the #interview modules question; the user's answer decides.
 
+<!-- id: application-root -->
+**2e. Application root — looked for only when the repository root has no `package.json` and no `pom.xml`.**
+With either in the root, say nothing about the application root and skip this step. So does an existing
+`.claude/project-layout.json`: it is already an answer, neither asked about nor changed.
+
+* A candidate is a folder at any depth holding a `package.json` or a `pom.xml` that git does not ignore
+  (`git ls-files -co --exclude-standard` lists them).
+* Not candidates: a folder under `node_modules`, `.claude`, `docs` or `.git`; a folder below another
+  candidate; a folder that a candidate lists as a reactor module or a workspace package, wherever it lies.
+  So a reactor or a workspace whose root is found counts once.
+* No candidate: say nothing. Otherwise ask in #interview; a folder is usable only if its path is
+  `/`-separated segments of `[A-Za-z0-9._-]`, none of them `.`, `..` or ending with a dot. Report any other
+  as unusable and never write it.
+
 <!-- id: interview -->
 ### 3. The interview — genuinely unanswerable only
 
@@ -201,6 +215,9 @@ already found answered there:
   report the exact `bootstrap.sh`/`/sync-instructions` invocation (the current `--layers` set with
   `stack/modules` added, never the new name alone) for the user to run — this command never vendors
   anything itself (#stack-layer-applicability). That sync seeds `.claude/module-lifecycle_overrides.md`.
+* **Application root** (only where #application-root found candidates) — with one, name the folder, show
+  the file `{ "appRoot": "<folder>" }` and ask for confirmation; with several, list them and ask which one,
+  or none. No answer or a refusal writes nothing, and #closing-report names the question as unanswered.
 * **Release convention** — SemVer policy (what counts as major/minor/patch here) and whether milestones
   are used at all (`project_params.md#release-and-versioning`'s two most load-bearing rows). The remaining project_params.md#release-and-versioning rows (publish
   steps, adoption-notes channel, verification recipe) are asked too if the user volunteers them in the
@@ -248,6 +265,9 @@ The single toolchain fact-set gathered in #toolchain-facts (language/version, bu
 framework, test command, gate command) is the same fact used everywhere it recurs — `AGENTS.md` Part 2
 AGENTS.md#global-directives's "Stack" bullet, `project_patterns.md`'s coder/devops/qa build-and-test sections, and so on — filled
 once, consistently, never re-derived per file and never allowed to disagree with itself across files.
+
+Only after an answer under #interview, write `.claude/project-layout.json` with that one key, then tell the
+user to run the sync of the instructions at the same tag: the drift guard fails without it.
 
 <!-- id: never-fills -->
 ### 5. What this command never fills

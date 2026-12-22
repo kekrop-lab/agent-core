@@ -11,6 +11,7 @@ sh tests/ui-web-story-lookup-browser.test.sh
 sh tests/ui-determinism-browser.test.sh
 sh tests/ui-browser-render-determinism.test.sh
 sh tests/ui-browser-late-root.test.sh
+sh tests/ui-browser-zero-size.test.sh
 sh tests/ui-format-prettier.test.sh
 sh tests/ui-board-browser.test.sh
 sh tests/ui-render-workers-browser.test.sh
@@ -26,3 +27,4 @@ sh tests/ui-rn-story-wait-browser.test.sh
 sh tests/ui-story-wait-phases-browser.test.sh
 sh tests/ui-web-capture-no-fullpage-browser.test.sh
 sh tests/ui-story-play-failure-browser.test.sh
+sh tests/ui-app-root-web-tools.test.sh

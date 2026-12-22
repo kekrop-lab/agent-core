@@ -516,9 +516,12 @@ async function main() {
     // An implementation req fact without a test reference is still refused too.
     r = await legs({ commits: [analystCommit], baseLock: { facts: {}, tests: {} }, headLock: { facts: { 'I-CART-2': [FP1, 'req'] }, tests: {} }, pkgHead: {} });
     check('REQ-ANL-19 an implementation req fact without a test is still refused by the coverage leg', isFail(r.byRule['doc-first-req-coverage']) && /I-CART-2/.test(r.byRule['doc-first-req-coverage'].reason), JSON.stringify(r.byRule['doc-first-req-coverage']));
-    // The chore verdict leg is unchanged: a requirements Task needs review::no-behaviour-change.
+    // The chore verdict leg does not apply to a requirements Task (VEN-KIND-4, MCP-MR-23); a plain chore still needs the label.
     r = await legs({ commits: [analystCommit], mrLabels: ['review::approved'] });
-    check('REQ-ANL-19 the chore verdict leg is unchanged for a requirements Task', isFail(r.byRule['chore-no-behaviour-change']), JSON.stringify(r.byRule['chore-no-behaviour-change']));
+    check('REQ-ANL-19 the chore verdict leg is not-applicable to a requirements Task', isNA(r.byRule['chore-no-behaviour-change']), JSON.stringify(r.byRule['chore-no-behaviour-change']));
+    onlyFails('REQ-ANL-19 a requirements Task with review::approved alone is green', r.byRule, []);
+    r = await legs({ taskLabels: ['kind::chore'], commits: [analystCommit], mrLabels: ['review::approved'] });
+    check('MCP-MR-22 a plain chore is still refused without the verdict label', isFail(r.byRule['chore-no-behaviour-change']), JSON.stringify(r.byRule['chore-no-behaviour-change']));
     // Not selected: the exception is gone with the layer.
     const noKey = JSON.stringify({ docsPaths: ['docs'], lockPath: LOCK, translationPath: 'docs-translated', testPaths: ['tests'] });
     r = await legs({ headCfg: noKey, tipCfg: noKey, commits: [analystCommit], baseLock, headLock });

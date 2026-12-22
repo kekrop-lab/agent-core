@@ -28,9 +28,10 @@ It is a separate function because it needs the tag and layer set already resolve
 
 ### TOOL-CIFRAG-5 — wire_gitlab_ci splices the two fixed jobs first, then each fragment verbatim after a one-line identifying comment
 - **kind:** req
+- **depends:** TOOL-ROOT-17, TOOL-ROOT-19, TOOL-ROOT-23
 
 For each fragment in discovery order it emits a comment line naming the fragment, then the fragment's content passed through `printf '%s\n' "$(git show ...)"`, so a fragment missing its trailing newline cannot run into the next section's separator.
-That is the only normalization: job definitions are never reformatted or re-indented.
+That is the only normalization, apart from the replacement of the explicit token `@app-root/` and the handling of an app-root-only line (TOOL-ROOT-17, TOOL-ROOT-19, TOOL-ROOT-23): job definitions are never reformatted or re-indented.
 
 ### TOOL-CIFRAG-6 — The managed block is regenerated from scratch on every run, so a layer dropped from --layers stops contributing its jobs
 - **kind:** req

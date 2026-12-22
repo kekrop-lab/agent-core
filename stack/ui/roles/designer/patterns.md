@@ -29,8 +29,8 @@ Keep both phrases verbatim.
 
 ## Project config (designer/SKILL.md#scope)
 
-* Style layer paths for `.claude/ui-design.json` (`styleLayer`): `<repo-relative files or directories>`
-* Design directory (`designDir`, default `design`): `<repo-relative directory, or "default">`
+* Style layer paths for `.claude/ui-design.json` (`styleLayer`): `<application-root-relative files or directories>`
+* Design directory (`designDir`, default `design`): `<application-root-relative directory, or "default">`
 
 ## Render command (designer/SKILL.md#self-check)
 

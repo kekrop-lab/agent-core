@@ -22,7 +22,7 @@
 #   VEN-LCHK-3  a declared check is the command its CI job runs and needs Node or sh alone: no installed tool, no network
 #   VEN-LCHK-5  a check name already taken, in its own layer or by another selected layer, is refused in the preflight
 #               before anything is planned (cases B3 duplicate-in-layer / duplicate-across-layers, C2 lcdup / lcclash)
-#   VEN-LCHK-4  stack/docs, stack/ui and stack/angular declare their checks and their READMEs name them
+#   VEN-LCHK-4  stack/docs, stack/ui, stack/angular and stack/react declare their checks and their READMEs name them
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by a CI test-group job (core.list).
 # Needs bash, git, node; no network.
@@ -268,15 +268,17 @@ assert_eq "D1 stack/ui declares ui-linkage-check and ui-locale-check, in that or
 ui-locale-check${TAB}node .claude/stack/ui/tooling/ui-locale.cjs check" "$(shipped ui)"
 assert_eq "D1 stack/angular declares angular-structure" \
   "angular-structure${TAB}node .claude/stack/angular/tooling/angular-structure.mjs src" "$(shipped angular)"
+assert_eq "D1 stack/react declares react-structure (VEN-LCHK-4)" \
+  "react-structure${TAB}node .claude/stack/react/tooling/react-structure.mjs src" "$(shipped react)"
 # Every other stack layer's manifest, read as the runner would, declares what is expected and nothing else.
 for layer in $(cd "$REPO_ROOT/stack" && ls); do
-  case "$layer" in docs|ui|angular) continue ;; esac
+  case "$layer" in docs|ui|angular|react) continue ;; esac
   [ -f "$REPO_ROOT/stack/$layer/layer.json" ] || continue
   assert_eq "D1 stack/$layer declares no check" "" "$(shipped "$layer")"
 done
 # Each declared command is a script line of a CI fragment of the same layer (the same command its CI job runs, VEN-LCHK-3),
 # and runs with node alone: no installed tool, no network.
-for layer in docs ui angular; do
+for layer in docs ui angular react; do
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     cmd="${line#*"$TAB"}"
@@ -298,7 +300,7 @@ $(shipped "$layer")
 EOF
 done
 # The README of each declaring layer names its localChecks (VEN-LCHK-4).
-for layer in docs ui angular; do
+for layer in docs ui angular react; do
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     assert_has "D3 stack/$layer/README.md names the check ${line%%"$TAB"*} (VEN-LCHK-4)" "$(cat "$REPO_ROOT/stack/$layer/README.md")" "\`${line%%"$TAB"*}\`"

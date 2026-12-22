@@ -90,8 +90,9 @@ Layer files are read from the tag's git objects without checking the tag out, so
 
 ### VEN-BOOT-16 — The manifest is a sha256sum-compatible file that sha256sum -c --strict verifies
 - **kind:** req
+- **depends:** TOOL-ROOT-13
 
-`.claude/instructions.yml` has `#`-prefixed header lines carrying the source repository, the pinned tag and the layer set, and every other line is `sha256  path`, computed over each vendored file as it lies on disk, header included.
+`.claude/instructions.yml` has `#`-prefixed header lines carrying the source repository, the pinned tag and the layer set (and, for a project whose layout file names a non-root application root, the one `# app-root:` line of TOOL-ROOT-13), and every other line is `sha256  path`, computed over each vendored file as it lies on disk, header included.
 `sha256sum -c --strict .claude/instructions.yml` verifies it directly; no `yq` or `python` is needed anywhere, CI included.
 
 ### VEN-BOOT-17 — A re-run at the same tag is a byte-identical no-op

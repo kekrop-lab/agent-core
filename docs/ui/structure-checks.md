@@ -1,10 +1,10 @@
 ### UI-SCK-7 — `ui-structure.cjs check` runs the structure checks, with `--release` for the release checkpoint, and exits 0 clean, 1 on findings and 2 on a usage error
 - **kind:** req
-- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31
+- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-SCK-34, UI-SCK-37, UI-SCK-38, UI-SCK-39
 
-The layer ships `.claude/stack/ui/tooling/ui-structure.cjs`, a Node-core-only script with one command, `check`, and the options `--root <dir>` (default: the current directory) and `--release`. It reads the entities through `ui-composition.cjs` (UI-SCK-1), reads only the optional config file of UI-SCK-22, and writes nothing.
+The layer ships `.claude/stack/ui/tooling/ui-structure.cjs`, a Node-core-only script with one command, `check`, and the options `--root <dir>` (default: the current directory) and `--release`. It reads the entities through `ui-composition.cjs` (UI-SCK-1), reads, besides the layer manifests of UI-SCK-34, only the optional config file of UI-SCK-22, and writes nothing.
 `check` runs the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30 and UI-SCK-31; with `--release` it also runs the release checkpoint of UI-SCK-14.
-Exit 0: no finding. Exit 1: at least one finding, each printed as UI-SCK-8 says. Exit 2: a usage error, that is an unknown command or option, a `--root` that is not a directory, a config file that UI-SCK-22 rejects, or a directory of the old layout under the root (UI-ENT-6), which stops the run with the one message of that fact on standard error and nothing on standard output.
+Exit 0: no finding. Exit 1: at least one finding, each printed as UI-SCK-8 says. Exit 2: a usage error, that is an unknown command or option, a `--root` that is not a directory, a config file that UI-SCK-22 rejects, or a directory of the old layout under the root (UI-ENT-6), which stops the run with the one message of that fact on standard error and nothing on standard output, or a case of UI-SCK-37, UI-SCK-38 or UI-SCK-39.
 
 ### UI-SCK-8 — A finding is one stdout line `<entity path>: [ui-structure/<rule>] <message>`, and the last line is `ui-structure: OK` or `ui-structure: <n> findings`
 - **kind:** req
@@ -31,7 +31,7 @@ Only blocks and the containers of UI-SCK-6 remain allowed, which is UI-STR-5 for
 
 ### UI-SCK-11 — `nested-screen` reports a screen that embeds a screen, by a use of a screen or by a slot
 - **kind:** req
-- **depends:** UI-SCK-2, UI-SCK-4, UI-SCK-8, UI-SCK-10, UI-STR-5
+- **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-10, UI-STR-5
 
 For each entity of the level `screen`, each entry of `uses` whose level is `screen` is a finding with the message `embeds the screen <used path> at <file>:<line>`, and each entry of `slots` is a finding with the message `has a slot, a screen embeds no screen, at <file>:<line>`.
 A layout is the only entity that contains screens (UI-STR-5), so a layout is never reported by this rule, and a use of a layout by a screen is a `composition` finding.
@@ -74,11 +74,11 @@ An entity with a problem is judged by no other rule: its template set or its pas
 `.claude/stack/ui/ci/ui-structure.yml` defines the job `ui-structure-check` in the `verify` stage, on the base image of the other node-only layer jobs, running `node .claude/stack/ui/tooling/ui-structure.cjs check` from the repository root. It is blocking, needs only Node and is interruptible.
 Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30 and UI-SCK-31, and a release checkpoint pipeline also runs UI-SCK-14.
 
-### UI-SCK-29 — The CI job `ui-structure-check` is one job for both platforms, and the manifest of the layer declares no local check and declares the config file
+### UI-SCK-29 — The CI job `ui-structure-check` is one job for every platform, and the manifest of the layer declares no local check and declares the config file
 - **kind:** req
-- **depends:** UI-SCK-1, UI-SCK-16, UI-SCK-22
+- **depends:** UI-SCK-16, UI-SCK-22, UI-SCK-34, UI-SCK-35
 
-The job is one for both platforms: the adapter follows from the files of each entity (UI-SCK-1). The manifest of the layer declares no local check and declares the config file of UI-SCK-22.
+The job is one for every platform: the adapters are those of the vendored layers (UI-SCK-34), each reading the files it claims (UI-SCK-35). The manifest of the layer declares no local check and declares the config file of UI-SCK-22.
 
 ### UI-SCK-17 — The structure checks read no stylesheet and no path rule, which stay with the platform layers
 - **kind:** info
@@ -156,7 +156,7 @@ Not judged: the passport notes, the comments of the stylesheet, the sizes, the e
 
 ### UI-SCK-30 — `support-palette` reports a component below a `_support/` folder of a group or a domain whose template uses a base element, a block, a screen or a layout
 - **kind:** req
-- **depends:** UI-SCK-2, UI-SCK-3, UI-SCK-4, UI-SCK-5, UI-SCK-8, UI-SCK-9, UI-SCK-12, UI-SCK-32, UI-ANG-7, UI-ENT-2
+- **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-9, UI-SCK-12, UI-SCK-32, UI-ANG-7, UI-ENT-2
 
 A `_support/` folder is no entity (UI-ENT-2), so a component in it that draws a palette entity hides that use from `built-from` (UI-SCK-12) and `base-palette` (UI-SCK-9). For each entry of `support` (UI-SCK-32), each entry of its `uses` is a finding of the rule `support-palette`: one component file and one used entity give one finding, whatever the level of the used entity.
 The line starts with the path of the component file, relative to the root with `/` separators, and the message is `draws the <level> <ref> at <file>:<line>; make the component a block or a base element in its own folder, or draw the markup in the template of its user`. `<level>` is the level of the used entity (`base`, `block`, `screen` or `layout`), `<ref>` its `id`, or its path when it has none, and `<file>:<line>` the place of the first use (UI-SCK-2), in the template file.
@@ -165,14 +165,14 @@ The line starts with the path of the component file, relative to the root with `
 - **kind:** req
 - **depends:** UI-SCK-2, UI-SCK-8, UI-SCK-15, UI-SCK-30, UI-SCK-32, UI-ENT-2, UI-ENT-4
 
-The rule fails on every run, `--release` or not, for Angular and for React Native, whatever the problems of the discovery (UI-ENT-4).
-Each entry of `unreadable` of an entry of `support` (UI-SCK-32) is a finding of the rule `template` with the path of the component file and the message of UI-SCK-15, `cannot be read: <reason> at <file>:<line>`, so such a template is never a silent pass. An Angular component file of UI-SCK-32 that cannot be read is not skipped: it is an entry whose `unreadable` says so, as for React Native, hence the same `template` finding.
+The rule fails on every run, `--release` or not, for every adapter, whatever the problems of the discovery (UI-ENT-4).
+Each entry of `unreadable` of an entry of `support` (UI-SCK-32) is a finding of the rule `template` with the path of the component file and the message of UI-SCK-15, `cannot be read: <reason> at <file>:<line>`, so such a template is never a silent pass. A component file of UI-SCK-32 that cannot be read is not skipped: it is an entry whose `unreadable` says so, hence the same `template` finding.
 Not a finding: a component whose template has only foreign elements (UI-SCK-2), including a tag or an imported name that is another `_support/` component, which is judged on its own; a directive or a plain helper, which is no component file; an import of a palette class in TypeScript with no use in a template. A folder named `_support` anywhere but directly in a group or a domain folder keeps the meaning of UI-ENT-2 and is not read.
 
-### UI-SCK-33 — The `support-palette` findings sort with the others, read a use as the platform adapter does, and have no config key and no opt-out
+### UI-SCK-33 — The `support-palette` findings sort with the others, read a use as the adapter of the file does, and have no config key and no opt-out
 - **kind:** req
-- **depends:** UI-SCK-3, UI-SCK-4, UI-SCK-5, UI-SCK-8, UI-SCK-18, UI-SCK-30, UI-SCK-31
+- **depends:** UI-SCK-8, UI-SCK-30, UI-SCK-35, UI-SCK-31
 
 A finding of UI-SCK-30 or UI-SCK-31 is sorted with the others, by its path, then rule, then message (UI-SCK-8), and an identical line is printed once.
-What a use is, is UI-SCK-3 and UI-SCK-4 for Angular and UI-SCK-5 for React Native, unchanged: the same files are read, and a spec, a story, a test and a `.d.ts` file are not. Selectors and imports are resolved against the entities of the discovery, so a tag or an imported name of another `_support/` component is foreign (UI-SCK-4, UI-SCK-18).
+What a use is, and which files are read, is what the adapter of the file says (UI-SCK-35), as for an entity. Names and imports are resolved against the entities of the discovery, so a tag or an imported name of another `_support/` component is foreign.
 There is no config key, no list of allowed components and no opt-out: the fix of a finding is the one its message names.

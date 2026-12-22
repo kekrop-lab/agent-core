@@ -14,8 +14,11 @@
 const fs = require('fs');
 const path = require('path');
 const { encodeRgba } = require('../../stack/ui/tooling/ui-png.cjs');
+const { ZERO_SIZE_ROOT } = require('../../stack/ui/tooling/ui-browser.cjs');
 
+// The colour `zero` is a root of zero size that cannot be captured (UI-WEB-570).
 function solid(color) {
+  if (color === 'zero') return ZERO_SIZE_ROOT;
   const [r, g, b] = color.split(',').map(Number);
   const rgba = Buffer.alloc(4 * 4 * 4);
   for (let i = 0; i < 16; i++) rgba.set([r, g, b, 255], i * 4);

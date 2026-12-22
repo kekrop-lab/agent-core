@@ -17,9 +17,10 @@ const cp = require('child_process');
 const { pathToFileURL } = require('url');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const { TOG, world } = require('./combination-world.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const BOARD = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const STUB = path.join(__dirname, 'ui-board-browser-stub.cjs');
 const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 

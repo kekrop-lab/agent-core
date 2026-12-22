@@ -167,6 +167,9 @@ async function main() {
   eq('UI-WA-12 the self-test passes in the CI image (exit)', 0, st.status);
   eq('UI-WA-12 UI-WA-22 UI-WA-34 the self-test prints its OK line and nothing else', 'ui-web-a11y: self-test OK', st.stdout.trim());
 
+  // ---- the stories of a modal element (UI-WA-60..65)
+  await require('./ui-a11y-modal-browser.cjs').modalCases(fx.repo, 'data-ds');
+
   // ---- scan over a synthetic Storybook and screens
   const root = fx.project();
   const sb = path.join(root, 'storybook-static');
@@ -374,6 +377,27 @@ if (html !== null) setTimeout(function () { document.getElementById('storybook-r
     } finally {
       await settleServer.close();
     }
+    // UI-WA-57, UI-WA-10: a story that paints the focus ring with a class looks the same with and without focus. Without the key it is
+    // KEYBOARD-FOCUS-NOT-VISIBLE (what the unfixed gate says with or without it), with the key on that state it is not; the control with
+    // no ring in the ordinary state is reported either way.
+    const ringRoot = fx.project();
+    const ringSb = path.join(ringRoot, 'storybook-static');
+    const ringStyle = '<style>button{outline:none}button.ring{outline:3px solid #00f}</style>';
+    put(ringSb, 'index.json', { v: 5, entries: { 'btn--default': index.entries['btn--default'], 'btn--hover': index.entries['btn--hover'] } });
+    put(ringSb, 'iframe.html', iframe({
+      'btn--default': { ds: 'DS-BTN', state: 'default', html: `<div data-ds="DS-BTN@1"><button type="button">Go</button></div>${ringStyle}` },
+      'btn--hover': { ds: 'DS-BTN', state: 'hover', html: `<div data-ds="DS-BTN@1"><button class="ring" type="button">Go</button></div>${ringStyle}` },
+    }));
+    put(ringRoot, 'btn.txt', 'DS-BTN\n');
+    const ringScan = async (outName) => (await node(['scan', '--root', ringRoot, '--elements', path.join(ringRoot, 'btn.txt'), '--out', path.join(ringRoot, outName)])).stdout.trim().split('\n');
+    const ringLine = (state) => `KEYBOARD-FOCUS-NOT-VISIBLE src/btn/btn.tsx DS-BTN ${state} div:nth-child(1) > button:nth-child(1)`;
+    const without = await ringScan('out-ring');
+    eq('UI-WA-10 UI-WA-57 without the key the class-painted ring is reported, as is the control with no ring', [ringLine('default'), ringLine('hover')].join('\n'), without.join('\n'));
+    const passport = path.join(ringRoot, 'src/ui/base/controls/btn/design/btn.json');
+    const ringSpec = JSON.parse(fs.readFileSync(passport, 'utf8'));
+    ringSpec.states.find((s) => s.name === 'hover').emulatesFocus = true;
+    put(ringRoot, 'src/ui/base/controls/btn/design/btn.json', ringSpec);
+    eq('UI-WA-57 with the key the state is not judged for a visible focus, the ordinary state still is', ringLine('default'), (await ringScan('out-ring-key')).join('\n'));
   } finally {
     await server.close();
   }

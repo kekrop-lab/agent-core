@@ -381,6 +381,8 @@ const options_ = [];
 // The screen objects the stub driver was asked to check (UI-RNA-35).
 const seen_ = [];
 let blockedStub = [];
+// What the gate told the driver about the focus of each story it checked (UI-PAL-31).
+const focus_ = [];
 // stories: story id -> result spec or null (no root)
 function stubDriver(root, stories, screens, log) {
   return async (options) => {
@@ -394,7 +396,8 @@ function stubDriver(root, stories, screens, log) {
         const data = JSON.parse(fs.readFileSync(path.join(root, 'storybook-static', `${id}.story.json`), 'utf8'));
         return { ds: data.ds, state: data.state };
       },
-      async checkStory(ds) {
+      async checkStory(ds, worker, story) {
+        focus_.push(`${current}:${story.emulatesFocus}`);
         log.push(`check ${current} ${ds}`);
         return stories[current] === null || stories[current] === undefined ? null : result(stories[current]);
       },
@@ -426,6 +429,19 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
   }
 }
 (async () => {
+  {
+    // UI-WA-58: the story of a state with `emulatesFocus` is walked and scanned like every other, and only it is told to skip the focus comparison.
+    const root = fx.project();
+    const passport = 'src/ui/base/controls/btn/design/btn.json';
+    const btn = JSON.parse(fs.readFileSync(path.join(root, passport), 'utf8'));
+    btn.states[1].emulatesFocus = true;
+    put(root, passport, btn);
+    fx.storybook(root, {});
+    focus_.length = 0;
+    const r = await scan(root, 'DS-BTN\nDS-CARD\n', { 'btn--default': {}, 'btn--hover': { unreachable: ['u'] }, 'btn--both': {}, 'card--default': {} });
+    eq('UI-WA-58 only the stories that hold the state that carries the key are told', 'btn--default:false btn--hover:true card--default:false', focus_.join(' '));
+    eq('UI-WA-58 the other findings of that story stay', 'KEYBOARD-UNREACHABLE src/btn/btn.tsx DS-BTN hover u', r.out.lines.join('\n'));
+  }
   {
     // UI-RNA-5, UI-PAL-22: the states checked are the resolved ones, so a state that a derived element drops needs no story and is not checked.
     const root = fx.project();
@@ -1090,6 +1106,9 @@ async function jobCases() {
       const dir = tmp('ui-rn-a11y-install');
       for (const f of files) put(dir, f, f === 'package.json' ? '{}' : '');
       fx.copyDir(TOOLING, path.join(dir, '.claude/stack/ui-react-native/tooling'));
+      // The job body sources the application-root helper of stack/ui (UI-ROOT-30).
+      fs.mkdirSync(path.join(dir, '.claude/stack/ui/tooling'), { recursive: true });
+      fs.copyFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(dir, '.claude/stack/ui/tooling/ui-app-root.sh'));
       const bin = stubs(dir);
       const log = path.join(dir, 'stub.log');
       const r = cp.spawnSync('sh', ['.claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh', 'install'], {

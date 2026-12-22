@@ -16,6 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { ConfigError, loadConfig, parseViewport } = require('./ui-web-config.cjs');
 const { assertOutOutsideBaselines } = require('../../ui/tooling/ui-screenshots-core.cjs');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
@@ -38,14 +39,17 @@ function parseArgs(argv) {
   }
   if (o.file === null) throw new UsageError('missing the HTML file to render');
   if (o.out === null) throw new UsageError('option --out <dir> is required');
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  o.root = uiRoot.appRootOf(o.root);
   return o;
 }
 
 async function run(o) {
   const cfg = loadConfig(o.root);
-  const file = path.resolve(o.file);
+  // A path that exists from the working directory is taken as written, else it is looked for below the application root.
+  const file = uiRoot.argPath(o.root, o.file);
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new UsageError(`${JSON.stringify(o.file)} is not a file`);
-  const outDir = path.resolve(o.out);
+  const outDir = uiRoot.dirPath(o.root, o.out);
   // The same rule as the screenshot engine (UI-SCB-2): no entity's `design/baselines` folder, whether or not its
   // passport is valid. An old-layout directory under the root is the usage error of the discovery (exit 2).
   assertOutOutsideBaselines(o.root, o.out);

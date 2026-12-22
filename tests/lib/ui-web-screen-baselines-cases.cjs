@@ -11,8 +11,9 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, put, run, tmp, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
-const SCRIPT = path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots.cjs');
+const SCRIPT = path.join(stackDir(), 'ui-web', 'tooling', 'ui-web-screenshots.cjs');
 const FAKE = path.join(__dirname, 'fake-renderer.cjs');
 const config = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-config.cjs'));
 const SKIPPED = 'ui-web-screenshots: skipped (no affected element)';

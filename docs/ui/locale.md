@@ -9,7 +9,7 @@ It names no framework, UI platform or file kind beyond JSON locale files, so the
 - **kind:** req
 - **depends:** UI-LOC-1, UI-LOC-4, UI-LOC-14
 
-`localeDir` is the directory of the locale files (default `locales`); `sourceLocale` is the locale whose catalogue is the reference (default `en`); `sources` is an array of directories scanned for key usage (default `["src"]`); `usagePatterns` is an array of regular expression strings, each with exactly one capture group that captures the key (default: UI-LOC-4); `dynamicPrefixes` is an array of key prefixes whose keys count as used (default `[]`).
+`localeDir` is the directory of the locale files (default `locales`); `sourceLocale` is the locale whose catalogue is the reference (default `en`); `sources` is an array of directories and files scanned for key usage (default `["src"]`); `usagePatterns` is an array of regular expression strings, each with exactly one capture group that captures the key (default: UI-LOC-4); `dynamicPrefixes` is an array of key prefixes whose keys count as used (default `[]`).
 Paths are repo-root-relative with `/` separators. An absent file means all defaults. An unreadable file, an unknown key, a value of the wrong type, or a pattern that is not a valid expression with one capture group is a usage error: exit 2 with one message naming the key. The two layout keys are in UI-LOC-14.
 
 ### UI-LOC-3 — In the `file` layout a locale is one JSON file named after it, and a key is the dot-joined path of its string leaf
@@ -26,12 +26,12 @@ A file that is not valid JSON, whose top level is not an object, that has a leaf
 Without `usagePatterns` a key is used where the source has a call `t("key")` or `t('key')` (also `$t(...)`, or `t` as the last name of a member call such as `i18n.t(...)`), or `"key" | translate` or `'key' | translate`. The key must be a plain string literal.
 A key built at run time (concatenation, a template with a substitution, a variable) is not seen; the project lists the constant part of such keys in `dynamicPrefixes` (UI-LOC-2).
 
-### UI-LOC-5 — Key usage is read from the code files under `sources`
+### UI-LOC-5 — Key usage is read from the code files that `sources` names or contains
 - **kind:** req
 - **depends:** UI-LOC-2, UI-LOC-3
 
-The scan reads every file under each `sources` directory with the extension `.ts`, `.tsx`, `.js`, `.jsx` or `.html`, and skips `node_modules`, directories whose name starts with `.`, files named `*.spec.*` or `*.test.*`, and the files of `localeDir`. Every match of every usage pattern is one use of its captured key.
-An absent `sources` directory is empty. The scan never evaluates code and reads no other file kind.
+The scan reads each `sources` entry that is a file, and every file under each entry that is a directory, with the extension `.ts`, `.tsx`, `.js`, `.jsx` or `.html`; it skips `node_modules` and directories whose name starts with `.` below a directory entry, files named `*.spec.*` or `*.test.*`, and the files of `localeDir`. A file reached twice (named, and inside a named directory) is read once. Every match of every usage pattern is one use of its captured key.
+A `sources` entry that is a file these rules exclude is a usage error (UI-LOC-2): exit 2 with one message naming the entry. An absent entry is empty. The scan never evaluates code and reads no other file kind.
 
 ### UI-LOC-6 — A key used in the code and absent from the source locale is reported as MISSING
 - **kind:** req

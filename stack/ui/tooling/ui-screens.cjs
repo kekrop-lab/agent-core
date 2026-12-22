@@ -4,7 +4,7 @@
 //
 // `screens` is an array of {id, path, steps?, setup?, states?}: id is a lower-case slug, unique; path starts with "/";
 // a step is {click: "<CSS selector>"}, {press: "<key>"} or {fill: "<CSS selector>", value: "<text>"}; setup is the
-// repository-relative path of a script of the consumer (UI-WA-28, UI-WA-29); states is a non-empty array of
+// path, relative to the application root, of a script of the consumer (UI-WA-28, UI-WA-29); states is a non-empty array of
 // {name, steps?, path?, dialog?, allowEmpty?} (UI-WA-27), and an entry has `steps` or `states`, never both. `dialog` (a
 // non-empty CSS selector, UI-WA-33) and `allowEmpty` (a boolean, UI-WA-38) belong to a state, or to an entry without
 // `states`, where they mean its one unnamed state; on an entry with `states` they are a usage error.
@@ -17,6 +17,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const uiRoot = require('./ui-root.cjs');
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The keys of a state that only add a check; an entry without `states` takes them as its one state's.
@@ -62,12 +63,14 @@ function parseStateChecks(obj, out, at, ConfigError) {
 }
 
 // UI-WA-29: the path comes from a file the gate does not control, so it is checked when the config is read.
-function checkSetup(value, root, at, ConfigError) {
+function checkSetup(value, root, at, ConfigError, configRel) {
   const bad = (why) => new ConfigError(`${at}: key "setup" ${why}, got ${JSON.stringify(value)}`);
   if (typeof value !== 'string' || value === '') throw bad('must be a non-empty string, the path of a script');
   if (value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)) throw bad('must be a relative path with "/" separators');
   if (value.split('/').includes('..')) throw bad('must not contain a ".." segment');
   if (path.posix.normalize(value) !== value) throw bad('must be in its normalised form');
+  // UI-ROOT-6: a path that starts with the application root, is absent below it and present below the repository root names the fix.
+  if (configRel !== undefined) uiRoot.checkConfiguredPath(root, configRel, 'screens', value);
   const abs = path.join(root, ...value.split('/'));
   let real;
   try {
@@ -106,8 +109,9 @@ function parseStates(value, at, ConfigError) {
 
 // Validates the `screens` value and returns it as {id, path, steps, setup?} entries, or {id, path, setup?, states:
 // [{name, path?, steps}]} for an entry with states. An entry with none of the newer keys is exactly what it was before
-// they existed. `root` is the repository root, for the `setup` path.
-function parseScreens(value, ConfigError, root) {
+// they existed. `root` is the application root, for the `setup` path, and `configRel` the configuration file that holds the value, named
+// by the usage error of a `setup` path that repeats the application root (UI-ROOT-6).
+function parseScreens(value, ConfigError, root, configRel) {
   const what = 'config: key "screens"';
   if (!Array.isArray(value)) throw new ConfigError(`${what} must be an array, got ${JSON.stringify(value)}`);
   const seen = new Set();
@@ -131,7 +135,7 @@ function parseScreens(value, ConfigError, root) {
       out.steps = 'steps' in entry ? parseSteps(entry.steps, at, ConfigError) : [];
       parseStateChecks(entry, out, at, ConfigError);
     }
-    if ('setup' in entry) out.setup = checkSetup(entry.setup, root, at, ConfigError);
+    if ('setup' in entry) out.setup = checkSetup(entry.setup, root, at, ConfigError, configRel);
     return out;
   });
 }

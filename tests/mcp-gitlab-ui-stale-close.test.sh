@@ -1142,6 +1142,16 @@ const FIXTURES = {
     [passportOf('DS-DSOWN')]: extending('DS-DSOWN', 1, 'DS-DSBASE@1', { dropStates: ['hover'], states: [{ name: 'hover', sample: SAMPLE_PTR }] }),
     'src/ds.ts': '// implements DS-DSNOEXT@1\n// implements DS-DSNOEXTEMPTY@1\n',
   }),
+  // UI-PAL-31, UI-PAL-32, UI-PAL-33: `emulatesFocus` is judged by the script and the server alike: any value but `true` is malformed in every
+  // spec, and the key on every state is malformed in a spec without `extends`.
+  'emulates-focus-key': Object.assign(uiRepo(), {
+    [passportOf('DS-EFOK')]: specWith('DS-EFOK', 2, { states: [{ name: 'default', sample: SAMPLE_PTR }, { name: 'focus', sample: SAMPLE_PTR, emulatesFocus: true }] }),
+    [passportOf('DS-EFFALSE')]: specWith('DS-EFFALSE', 2, { states: [{ name: 'default', sample: SAMPLE_PTR }, { name: 'focus', sample: SAMPLE_PTR, emulatesFocus: false }] }),
+    [passportOf('DS-EFALL')]: specWith('DS-EFALL', 2, { states: [{ name: 'focus', sample: SAMPLE_PTR, emulatesFocus: true }] }),
+    [passportOf('DS-EFEXT')]: extending('DS-EFEXT', 1, 'DS-BUTTON@2', { states: [{ name: 'focus', sample: SAMPLE_PTR, emulatesFocus: true }] }),
+    [passportOf('DS-EFEXTSTR')]: extending('DS-EFEXTSTR', 1, 'DS-BUTTON@2', { states: [{ name: 'focus', sample: SAMPLE_PTR, emulatesFocus: 'true' }] }),
+    'src/ef.ts': '// implements DS-EFOK@1\n// implements DS-EFFALSE@1\n// implements DS-EFALL@1\n',
+  }),
   'duplicate-declarations': Object.assign(uiRepo(), {
     'src/dup.ts': '// implements DS-BUTTON@1\n// implements DS-BUTTON@1\n// implements DS-BUTTON@2\n',
   }),
@@ -1218,6 +1228,13 @@ async function sharedFixtureCases() {
       assertTrue('UI-PAL-13 UI-PAL-16 E-base-key-a-base-that-is-no-name-is-malformed-for-both', !named('DS-BKNUM') && !named('DS-BKNAME') && !named('DS-BKEXTNUM'), JSON.stringify(expected));
       assertTrue('UI-PAL-15 UI-PAL-16 E-base-key-a-base-naming-an-undeclared-state-is-malformed-for-both-where-there-is-no-extends', !named('DS-BKMISS'), JSON.stringify(expected));
     }
+    if (name === 'emulates-focus-key') {
+      const named = (id) => expected.some((l) => new RegExp(': ' + id + '[@ ]').test(l));
+      assertTrue('UI-PAL-31 UI-PAL-33 E-emulates-focus-a-valid-key-leaves-the-element-and-its-debt', named('DS-EFOK') && named('DS-EFEXT'), JSON.stringify(expected));
+      for (const id of ['DS-EFFALSE', 'DS-EFALL', 'DS-EFEXTSTR']) {
+        assertTrue('UI-PAL-32 UI-PAL-33 E-emulates-focus-' + id + '-is-malformed-for-both', !named(id), JSON.stringify(expected));
+      }
+    }
     if (name === 'drop-states-key') {
       const named = (id) => expected.some((l) => new RegExp(': ' + id + '[@ ]').test(l));
       assertTrue('UI-PAL-22 UI-PAL-25 E-drop-states-key-a-valid-list-and-an-empty-one-leave-the-element-and-its-debt', named('DS-DSOK') && named('DS-DSEMPTY'), JSON.stringify(expected));
@@ -1247,6 +1264,21 @@ async function sharedFixtureCases() {
     useRepo(files);
     const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
     assertTrue('UI-PAL-25 MCP-WI-35 E-drop-states-unresolved-the-server-reads-all-three-elements-for-their-debt', got.some((l) => l.indexOf('DS-DSBS extends DS-DSBASE@1') !== -1) && got.some((l) => l.indexOf('DS-DSGONE extends DS-DSBASE@1') !== -1) && got.some((l) => l.indexOf('DS-DSEMPTYRES extends DS-DSNODEF@1') !== -1), JSON.stringify(got));
+  }
+
+  // ---- UI-PAL-33, MCP-WI-35: a spec with `extends` whose resolved states all carry `emulatesFocus` is malformed for the script, and the server,
+  // which does not resolve `extends`, reads the element.
+  {
+    const files = Object.assign(uiRepo(), {
+      [passportOf('DS-EFGONE')]: extending('DS-EFGONE', 1, 'DS-BUTTON@2', { states: [{ name: 'default', sample: SAMPLE_PTR, emulatesFocus: true }] }),
+    });
+    const dir = path.join(workDir, 'fixture-emulates-focus-unresolved');
+    writeTree(dir, files);
+    const out = childProcess.spawnSync(process.execPath, [linkageScript, '--root', dir, 'check'], { encoding: 'utf8' }).stdout;
+    assertTrue('UI-PAL-32 MCP-WI-35 E-emulates-focus-unresolved-the-script-calls-it-malformed', out.indexOf('MALFORMED ' + passportOf('DS-EFGONE')) !== -1, out);
+    useRepo(files);
+    const got = (await uiGuard.readDebt(client, PROJECT_ID, DEFAULT_BRANCH)).map((d) => d.line);
+    assertTrue('UI-PAL-33 MCP-WI-35 E-emulates-focus-unresolved-the-server-reads-the-element', got.some((l) => l.indexOf('DS-EFGONE extends DS-BUTTON@2') !== -1), JSON.stringify(got));
   }
 
   // ---- UI-PAL-16, MCP-WI-35: the one place where the server cannot reach the script's verdict on `base`. An element with `extends` may name an

@@ -54,9 +54,9 @@
   variables:
     UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
     UI_RN_STORYBOOK_BUILD: "npx storybook build -o storybook-static"
-    UI_RN_STYLE_INPUT: "design/style/**/*"
-    UI_RN_TOKENS_INPUT: "design/tokens/**/*"
-    UI_RN_DESIGN_INPUT: "src/**/design/**/*"
+    UI_RN_STYLE_INPUT: "@app-root/design/style/**/*"
+    UI_RN_TOKENS_INPUT: "@app-root/design/tokens/**/*"
+    UI_RN_DESIGN_INPUT: "@app-root/src/**/design/**/*"
     UI_RN_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
     npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
     npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
@@ -65,21 +65,21 @@
   cache:
     - key:
         files:
-          - package-lock.json
+          - @app-root/package-lock.json
         prefix: ui-deps-npm
       paths:
         - .ui-deps-cache/npm/
       policy: $UI_RN_CACHE_POLICY
     - key:
         files:
-          - pnpm-lock.yaml
+          - @app-root/pnpm-lock.yaml
         prefix: ui-deps-pnpm
       paths:
         - .ui-deps-cache/pnpm/
       policy: $UI_RN_CACHE_POLICY
     - key:
         files:
-          - yarn.lock
+          - @app-root/yarn.lock
         prefix: ui-deps-yarn
       paths:
         - .ui-deps-cache/yarn/
@@ -112,13 +112,13 @@ ui-react-native-board:
           - '**/.storybook/**/*'
           - '**/.rnstorybook/**/*'
           - '**/package.json'
-          - 'package-lock.json'
-          - 'pnpm-lock.yaml'
-          - 'pnpm-workspace.yaml'
-          - 'yarn.lock'
+          - '@app-root/package-lock.json'
+          - '@app-root/pnpm-lock.yaml'
+          - '@app-root/pnpm-workspace.yaml'
+          - '@app-root/yarn.lock'
           - '**/.npmrc'
-          - '.yarnrc'
-          - '.yarnrc.yml'
+          - '@app-root/.yarnrc'
+          - '@app-root/.yarnrc.yml'
           - '**/.browserslistrc'
           - '**/.babelrc*'
           - '**/babel.config.*'
@@ -128,8 +128,8 @@ ui-react-native-board:
           - '**/tsconfig*.json'
           - '**/app.json'
           - '**/app.config.*'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '**/.env*'
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_TOKENS_INPUT'
@@ -150,13 +150,13 @@ ui-react-native-board:
           - '**/.storybook/**/*'
           - '**/.rnstorybook/**/*'
           - '**/package.json'
-          - 'package-lock.json'
-          - 'pnpm-lock.yaml'
-          - 'pnpm-workspace.yaml'
-          - 'yarn.lock'
+          - '@app-root/package-lock.json'
+          - '@app-root/pnpm-lock.yaml'
+          - '@app-root/pnpm-workspace.yaml'
+          - '@app-root/yarn.lock'
           - '**/.npmrc'
-          - '.yarnrc'
-          - '.yarnrc.yml'
+          - '@app-root/.yarnrc'
+          - '@app-root/.yarnrc.yml'
           - '**/.browserslistrc'
           - '**/.babelrc*'
           - '**/babel.config.*'
@@ -166,8 +166,8 @@ ui-react-native-board:
           - '**/tsconfig*.json'
           - '**/app.json'
           - '**/app.config.*'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '**/.env*'
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_TOKENS_INPUT'

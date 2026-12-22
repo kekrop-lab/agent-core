@@ -4,9 +4,10 @@
 
 'use strict';
 
+const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { check, eq, finish } = require('./ui-assert.cjs');
+const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 
 const ROOT = path.join(__dirname, '..', '..');
 const TOOLING = path.join(ROOT, 'stack', 'ui', 'tooling');
@@ -16,8 +17,66 @@ const config = require(path.join(TOOLING, 'prettier.config.cjs'));
 eq('UI-FMT-1 the print width is 120', 120, config.printWidth);
 eq('UI-FMT-1 strings are single-quoted', true, config.singleQuote);
 eq('UI-FMT-1 nothing else is set at the top level: every other option is the Prettier default', 'overrides printWidth singleQuote', Object.keys(config).sort().join(' '));
-eq('UI-FMT-1 one override, for the HTML files under a src directory, with the Angular parser and no other option', JSON.stringify([{ files: '**/src/**/*.html', options: { parser: 'angular' } }]), JSON.stringify(config.overrides));
-check('UI-FMT-1 the config needs no package: it requires nothing', !/require\(/.test(fs.readFileSync(path.join(TOOLING, 'prettier.config.cjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '')));
+// UI-LAY-13, UI-ANG-80: the overrides are those of the vendored layers, and the config itself names no framework.
+eq('UI-ANG-80 the angular layer declares its Prettier overrides module', 'tooling/ui-angular-prettier.cjs', JSON.parse(fs.readFileSync(path.join(ROOT, 'stack', 'angular', 'layer.json'), 'utf8')).prettierOverrides);
+eq('UI-ANG-80 UI-FMT-1 the module of the angular layer exports exactly one entry: src templates with the angular parser and no other option', JSON.stringify([{ files: '**/src/**/*.html', options: { parser: 'angular' } }]), JSON.stringify(require(path.join(ROOT, 'stack', 'angular', 'tooling', 'ui-angular-prettier.cjs'))));
+eq('UI-LAY-13 UI-FMT-1 in the source tree the shared config collects that entry', JSON.stringify([{ files: '**/src/**/*.html', options: { parser: 'angular' } }]), JSON.stringify(config.overrides));
+check('UI-FMT-1 the code of the shared config holds no override of its own and names no framework', !/angular|react|parser/i.test(fs.readFileSync(path.join(TOOLING, 'prettier.config.cjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '')));
+
+// ---- UI-LAY-12, UI-LAY-13, UI-LAY-14: the collection, in a vendored copy with layers of its own ---------------------------
+// Only `.claude/` files: the shared layer as vendored, and the layers the case names beside it.
+function vendored(layers) {
+  const root = tmp('ui-format-vendored');
+  const ui = path.join(root, '.claude', 'stack', 'ui', 'tooling');
+  fs.mkdirSync(ui, { recursive: true });
+  for (const f of fs.readdirSync(TOOLING)) if (f.endsWith('.cjs')) fs.copyFileSync(path.join(TOOLING, f), path.join(ui, f));
+  for (const [rel, content] of Object.entries(layers)) put(root, `.claude/stack/${rel}`, content);
+  return root;
+}
+// Loaded in a process of its own, started elsewhere: the layers are found from the file, never from the current directory.
+function load(root) {
+  const file = path.join(root, '.claude', 'stack', 'ui', 'tooling', 'prettier.config.cjs');
+  const r = cp.spawnSync(process.execPath, ['-e', 'try { process.stdout.write(JSON.stringify(require(process.argv[1]).overrides)); } catch (e) { process.stderr.write(e.message); process.exit(1); }', file], { cwd: tmp('ui-format-elsewhere'), encoding: 'utf8' });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+}
+const manifest = (value) => JSON.stringify({ prettierOverrides: value });
+const moduleOf = (entries) => `module.exports = ${JSON.stringify(entries)};\n`;
+{
+  const one = (files, parser) => ({ files, options: { parser } });
+  const root = vendored({
+    'ui/layer.json': manifest('own.cjs'), 'ui/own.cjs': moduleOf([one('u', 'u')]),
+    'zeta/layer.json': manifest('z.cjs'), 'zeta/z.cjs': moduleOf([one(['z1', 'z2'], 'z'), one('z3', 'z')]),
+    'alpha/layer.json': manifest('tooling/a.cjs'), 'alpha/tooling/a.cjs': moduleOf([one('a', 'a')]),
+    'Beta/layer.json': manifest('b.cjs'), 'Beta/b.cjs': moduleOf([one('b', 'b')]),
+    'keyless/layer.json': '{"requires": ["stack/ui"]}', 'bare/notes.md': 'no manifest here\n',
+  });
+  const r = load(root);
+  eq('UI-LAY-13 the overrides of all declaring layers, its own included, joined in byte order of the layer name, each in its own order; a layer without the key or without layer.json adds none', JSON.stringify([one('b', 'b'), one('a', 'a'), one('u', 'u'), one(['z1', 'z2'], 'z'), one('z3', 'z')]), r.out);
+  eq('UI-LAY-13 no layer beside stack/ui declaring the key gives no override', '[]', load(vendored({})).out);
+}
+for (const [what, files, cause] of [
+  ['layer.json that is not JSON', { 'x/layer.json': '{' }, 'not valid JSON'],
+  ['layer.json that is not an object', { 'x/layer.json': '[]' }, 'must be a JSON object'],
+  ['an empty path', { 'x/layer.json': manifest('') }, 'must be a path inside the layer'],
+  ['a value that is no string', { 'x/layer.json': manifest(['a.cjs']) }, 'must be a path inside the layer'],
+  ['an absolute path', { 'x/layer.json': manifest('/a.cjs') }, 'must be a path inside the layer'],
+  ['a path that leaves the layer', { 'x/layer.json': manifest('../a.cjs') }, 'must be a path inside the layer'],
+  ['a backslash separator', { 'x/layer.json': manifest('tooling\\a.cjs') }, 'must be a path inside the layer'],
+  ['a path that names no file', { 'x/layer.json': manifest('gone.cjs') }, 'names no file: gone.cjs'],
+  ['a module that throws while loading', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': "throw new Error('boom here');\n" }, 'cannot be loaded: boom here'],
+  ['an export that is no array', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf({ files: 'a', options: {} }) }, 'must export an array'],
+  ['an entry that is no object', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([null]) }, 'must export an array'],
+  ['an entry without files', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ options: {} }]) }, 'must export an array'],
+  ['an empty files string', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ files: '', options: {} }]) }, 'must export an array'],
+  ['an empty files array', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ files: [], options: {} }]) }, 'must export an array'],
+  ['a files array with an empty string', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ files: ['a', ''], options: {} }]) }, 'must export an array'],
+  ['an entry without options', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ files: 'a' }]) }, 'must export an array'],
+  ['options that are an array', { 'x/layer.json': manifest('m.cjs'), 'x/m.cjs': moduleOf([{ files: 'a', options: [] }]) }, 'must export an array'],
+]) {
+  const r = load(vendored(files));
+  check(`UI-LAY-14 ${what}: loading the shared config throws one message naming the layer and the cause`, r.status === 1 && r.err.startsWith('stack/x: ') && r.err.includes(cause) && !r.err.includes('\n'), `${r.status} ${r.out} ${r.err}`);
+}
+
 for (const layer of ['ui-web', 'ui-react-native']) {
   eq(`UI-FMT-1 the layer ${layer} carries no copy of the config`, '', fs.readdirSync(path.join(ROOT, 'stack', layer, 'tooling')).filter((f) => /prettier/i.test(f)).join(' '));
 }
@@ -108,4 +167,4 @@ for (const [layer, job] of [['ui-web', 'ui-web-format'], ['ui-react-native', 'ui
   check(`UI-FMT-8 the ${layer} designer row names style.md#rules and style.md#format`, designer.length === 1 && designer[0].includes('style.md#rules') && designer[0].includes('style.md#format'), designer.join('\n'));
 }
 
-finish('the shared Prettier config sets the print width, the quotes and the Angular parser for src templates and nothing else, and the .prettierignore template lists the generated and vendored paths and formats the stylesheet of the design subfolder of an entity only');
+finish('the shared Prettier config sets the print width and the quotes, collects the overrides of the vendored layers from its own location and refuses a broken entry naming the layer, the angular layer supplies its parser for src templates, and the .prettierignore template lists the generated and vendored paths and formats the stylesheet of the design subfolder of an entity only');

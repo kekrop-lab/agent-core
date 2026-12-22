@@ -1,8 +1,8 @@
 ### UI-WEB-390 — `check` reports two states of one element whose samples differ only at places an instance owns, since no instance can tell them apart
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-9, UI-PAL-11, UI-PAL-14, UI-WEB-177, UI-WEB-182, UI-WEB-221, UI-WEB-333, UI-WEB-391
+- **depends:** UI-PAL-6, UI-PAL-9, UI-PAL-11, UI-PAL-14, UI-WEB-177, UI-WEB-182, UI-WEB-221, UI-WEB-333, UI-WEB-391, UI-PAL-34
 
-`check` judges every pair of states of one element, the base state (UI-PAL-14) included, in the samples that the `sample` pointers (UI-PAL-9) of the resolved states (UI-PAL-11) name, whether or not an instance uses the element or the states. A pair is indistinct when the neutral forms of its two samples (UI-WEB-391) are equal byte for byte: an instance of either state then expands to the same bytes once every place it owns is its own, so a state named wrongly is caught neither by `check` nor by `refresh` (UI-WEB-333).
+`check` judges every pair of states of one element, the base state (UI-PAL-14) included, in the samples that the `sample` pointers (UI-PAL-9) of the resolved states (UI-PAL-11) name (none for `noVisual`, UI-PAL-34), whether or not an instance uses the element or the states. A pair is indistinct when the neutral forms of its two samples (UI-WEB-391) are equal byte for byte: an instance of either state then expands to the same bytes once every place it owns is its own, so a state named wrongly is caught neither by `check` nor by `refresh` (UI-WEB-333).
 Only single states are paired, never a combination of states (UI-WEB-221). A pair that differs anywhere else is never reported: in a class, a text that no entry marks, the structure, an attribute that no declaration owns, or a mark itself. A pair with a sample that cannot be used as a source (UI-WEB-182), directly or through an element it embeds, is not judged, and two states that name one sample file are a pair of equal samples.
 
 ### UI-WEB-391 — The neutral form of a state sample empties every place an instance of the element owns

@@ -31,8 +31,16 @@
 # The install step is shared with the accessibility jobs (ui-rn-a11y-job.sh runs the `install` mode, UI-RNA-8, UI-RNA-20):
 # UI_RN_JOB_LABEL is the prefix of its refusals. It is not a setting for a consumer.
 #
+# The application root (UI-ROOT-30..37): with .claude/project-layout.json naming an `appRoot`, the lockfile lookup, the install,
+# the Storybook build and the whole commands of UI_RN_INSTALL and UI_RN_STORYBOOK_BUILD run in that folder, and the build
+# is moved to storybook-static of the repository root; every other command and every path the job writes stay in the
+# repository root. Without the file nothing differs.
+#
 # POSIX sh only (BusyBox-safe). The Playwright version is the one of the table in ../README.md.
 set -eu
+
+# shellcheck disable=SC1091  # sourced from the layer folder next to this one
+. "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
 PLAYWRIGHT_VERSION=1.64.1
 
@@ -53,7 +61,7 @@ preflight() {
 install_dependencies() {
   found=""
   for lock in package-lock.json pnpm-lock.yaml yarn.lock; do
-    if [ -f "$lock" ]; then
+    if [ -f "$ui_app_root_prefix$lock" ]; then
       found="$found $lock"
     fi
   done
@@ -61,29 +69,29 @@ install_dependencies() {
   set -- $found
   if [ -n "${UI_RN_INSTALL:-}" ]; then
     # The whole command is the consumer's: no lockfile is required, so neither refusal applies (UI-RN-49).
-    eval "$UI_RN_INSTALL"
+    ui_app_root_in_eval "$UI_RN_INSTALL"
     return 0
   fi
   # Never an unlocked install: two lockfiles do not say which tree is the real one, none (a package.json alone
   # included) has nothing to freeze.
   if [ "$#" -gt 1 ]; then
-    echo "$LABEL: more than one lockfile in the repository root ($*); keep one, or set UI_RN_INSTALL to the whole install command" >&2
+    echo "$LABEL: more than one lockfile in $ui_app_root_where ($*); keep one, or set UI_RN_INSTALL to the whole install command" >&2
     exit 2
   fi
   if [ "$#" -eq 0 ]; then
-    echo "$LABEL: no lockfile in the repository root (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_RN_INSTALL to the whole install command" >&2
+    echo "$LABEL: no lockfile in $ui_app_root_where (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_RN_INSTALL to the whole install command" >&2
     exit 2
   fi
   case "$1" in
     package-lock.json)
-      npm ci --no-audit --no-fund
+      ui_app_root_in npm ci --no-audit --no-fund
       ;;
     pnpm-lock.yaml)
       # pnpm and Yarn are in the image at the recorded versions (UI-RN-49).
-      pnpm install --frozen-lockfile
+      ui_app_root_in pnpm install --frozen-lockfile
       ;;
     yarn.lock)
-      yarn install --frozen-lockfile
+      ui_app_root_in yarn install --frozen-lockfile
       ;;
   esac
 }
@@ -92,7 +100,7 @@ install_dependencies() {
 # refusal before the build, naming the package.
 require_consumer_packages() {
   for pkg in storybook react-native-web; do
-    if [ ! -f "node_modules/$pkg/package.json" ]; then
+    if [ ! -f "${ui_app_root_prefix}node_modules/$pkg/package.json" ]; then
       echo "$LABEL: the package $pkg is missing from the installed dependencies; add it to the project's dependencies (the image carries no $pkg)" >&2
       exit 2
     fi
@@ -172,6 +180,7 @@ fi
 install_dependencies
 require_consumer_packages
 node "$SAMPLES"
-eval "$BUILD"
+ui_app_root_in_eval "$BUILD"
+ui_app_root_publish
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
 node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args

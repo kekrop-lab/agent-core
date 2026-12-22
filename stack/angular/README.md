@@ -15,12 +15,14 @@ An Angular web frontend. This layer is the Angular part on top of `stack/ui-web`
 
 | what | where | owner |
 |---|---|---|
-| the conventions (`structure.md`), the invariants (`invariants.md`), the ESLint config and the Storybook build script (`tooling/`) and the Storybook templates (`templates/`), vendored | `.claude/stack/angular/` | agent-core (drift-guarded, never hand-edited) |
+| the conventions (`structure.md`), the invariants (`invariants.md`), the ESLint config, the Storybook build script and the composition adapter that `stack/ui` reads the templates with (`tooling/`, declared by `compositionAdapter` in `layer.json`), the Prettier override of the application templates (`tooling/`, declared by `prettierOverrides`) and the Storybook templates (`templates/`), vendored | `.claude/stack/angular/` | agent-core (drift-guarded, never hand-edited) |
 | the wiring of the config, with your own paths | your `eslint.config.*` | **you** |
 | the job `angular-structure`, spliced into the managed block | your `.gitlab-ci.yml` | agent-core (the job); **you** (the optional `.angular-structure-project` hook) |
 | its `localChecks` entry `angular-structure` (`node .claude/stack/angular/tooling/angular-structure.mjs src`), which `.claude/tooling/layer-checks.sh` runs | `.claude/stack/angular/layer.json` | agent-core (drift-guarded, never hand-edited) |
 | the `build-storybook` target and the Storybook preview, copied from the templates | `angular.json`, `.storybook/preview.ts` | **you** |
 | the layers it requires, vendored with it | `.claude/stack/ui-web/`, `.claude/stack/ui/` | agent-core |
+
+The application may live in a subfolder of the repository: [Application sources in a subfolder](https://gitlab.com/kekrop-lab/agent-core/instructions/-/blob/master/README.md#application-sources-in-a-subfolder). <!-- check-references: allow -->
 
 ## What is in `structure.md`
 
@@ -72,21 +74,25 @@ One table, the only place a version is stated; the install commands below repeat
 | typescript-eslint (test-only) | 8.72.1 |
 | typescript (test-only) | 6.0.3 |
 
+## Formatting
+
+The shared Prettier config of `stack/ui` (its one-line re-export is step 8 of the README of `stack/ui-web`) takes this layer's override from the `prettierOverrides` entry of `layer.json`: the HTML files under a `src` directory get the Angular parser, so `@if` and `@for` blocks and `@let` declarations are kept, and an HTML file outside `src` keeps the default HTML parser. Your config needs no edit for it. The ESLint config of this layer has no stylistic rules, so it does not conflict with Prettier.
+
 ## Storybook on Angular
 
 `stack/ui-web` builds Storybook for the screenshot checks. In an Angular workspace Storybook must be built by the Angular builder, so this layer ships the Angular settings as files.
 
 1. **Install** (`@storybook/angular` is at the Storybook version of the `stack/ui-web` table, 10.6.5; the other packages are its peers): `npm install --save-dev storybook@10.6.5 @storybook/angular@10.6.5 @angular-devkit/build-angular@22.2.6 @angular-devkit/architect@0.2202.6 @angular-devkit/core@22.2.6 @angular/compiler-cli@22.2.5`. The versions were read from the npm registry and each satisfies the peer range of `@storybook/angular`; no Storybook build was run with them. `@angular/core`, `@angular/cli`, `rxjs`, `zone.js` and `typescript` are the workspace's own and are not installed by the command; your own pins win as long as they stay within the peer ranges of `@storybook/angular`.
 2. **The target.** Copy `.claude/stack/angular/templates/storybook-target.json` into the `architect` section of your application project in `angular.json` as `build-storybook` (and, with the builder `@storybook/angular:start-storybook`, as `storybook` for the dev server). Its `styles` option loads `design/style/tokens.css` first and then the global stylesheets only (the components link their own element stylesheets); change the paths if your style directory is not `design/style`. The Angular builder bundles `styles` and does not apply a CSS import in `.storybook/preview.ts`, so this option is the only place the CSS is loaded. `outputDir` must stay `storybook-static`. The target sets `"compodoc": false`: the builder default is `true`, and it would then run Compodoc, which this layer does not pin.
-3. **The preview.** Copy `.claude/stack/angular/templates/storybook-preview.ts` to `.storybook/preview.ts`, and not the one of `stack/ui-web`: it keeps the story-parameter decorator and the pseudo-locale and has no CSS import.
-4. **The build command.** Set nothing. With `.claude/stack/angular/` vendored, the screenshot jobs run `sh .claude/stack/angular/tooling/angular-storybook-build.sh` unless you set `UI_WEB_STORYBOOK_BUILD` yourself. The script reads `angular.json`, finds the one project with a `build-storybook` target and runs `npx ng run <project>:build-storybook`. It exits 2 and names the cause when `angular.json` is absent or not valid JSON (comments included), when no project or more than one has the target, or when the target's `outputDir` is set to another value than `storybook-static` (absent counts as `storybook-static`).
+3. **The preview.** Copy `.claude/stack/angular/templates/storybook-preview.ts` to `.storybook/preview.ts`, and not the one of `stack/ui-web`: it keeps the story-parameter decorator and the pseudo-locale and has no CSS import. With a non-root `appRoot`, each import of `.claude/` in the copy takes one more `../` per folder level (`../../.claude/` for `app`).
+4. **The build command.** Set nothing. The layer declares its script under `storybookBuild` of `layer.json`, so with `.claude/stack/angular/` vendored the screenshot jobs run `sh .claude/stack/angular/tooling/angular-storybook-build.sh` unless you set `UI_WEB_STORYBOOK_BUILD` yourself. The script reads `angular.json`, finds the one project with a `build-storybook` target and runs `npx ng run <project>:build-storybook`. It exits 2 and names the cause when `angular.json` is absent or not valid JSON (comments included), when no project or more than one has the target, or when the target's `outputDir` is set to another value than `storybook-static` (absent counts as `storybook-static`).
 
 ## The boundaries linter
 
 `tooling/eslint.boundaries.mjs` is an ESLint flat config built on `eslint-plugin-boundaries` and `@eslint-community/eslint-plugin-eslint-comments`, and `tooling/angular-no-cycle.mjs` is the cycle rule it registers (the plugin has no cycle check). Both are vendored with the layer, so a change reaches you through the instructions sync and is never made by hand.
 
 1. **Install:** `npm install --save-dev eslint@10.14.0 eslint-plugin-boundaries@7.4.2 @eslint-community/eslint-plugin-eslint-comments@4.8.1`.
-2. **Wire it** in your ESLint config file, spreading the entries into your config and setting none of its rules to off. The options are the directories of the four layers relative to the repository root; each defaults to `src/<layer>`:
+2. **Wire it** in your ESLint config file, spreading the entries into your config and setting none of its rules to off. The options are the directories of the four layers relative to the application root (the repository root when `appRoot` is not set); each defaults to `src/<layer>`:
 
 ```js
 import angularBoundaries from './.claude/stack/angular/tooling/eslint.boundaries.mjs';
@@ -97,9 +103,11 @@ export default [
 ];
 ```
 
-3. **Run ESLint from the repository root.** The plugin matches the layer directories against the working directory.
+With a non-root `appRoot` the config file lies in the application root and the import takes one more `../` per folder level (`../.claude/stack/angular/tooling/eslint.boundaries.mjs` for `app`); install the packages of step 1 in the application root, where the config finds them.
 
-A palette group is a direct subfolder of `ui`, a feature a direct subfolder of `features`, and the adapters are `core/adapters`. The layer rules resolve imports as relative paths with TypeScript extensions; a project with path aliases sets its own `import/resolver` in an entry after these. The cycle rule resolves aliases itself, as the linkage of `stack/ui` does: it reads `baseUrl` and `paths` from `tsconfig.json` at the repository root (and its relative `extends` chain; without the file it maps no alias), and a package specifier no mapping resolves is no edge. It follows a cycle through the barrel `index.ts` that sits directly in `features` or `ui`, and a barrel in `features` is held to `feature-entry` like an application file. <!-- check-references: allow -->
+3. **Run ESLint from the repository root or the application root.** The plugin matches the layer directories below the application root.
+
+A palette group is a direct subfolder of `ui`, a feature a direct subfolder of `features`, and the adapters are `core/adapters`. The layer rules resolve imports as relative paths with TypeScript extensions; a project with path aliases sets its own `import/resolver` in an entry after these. The cycle rule resolves aliases itself, as the linkage of `stack/ui` does: it reads `baseUrl` and `paths` from `tsconfig.json` at the application root (and its relative `extends` chain; without the file it maps no alias), and a package specifier no mapping resolves is no edge. It follows a cycle through the barrel `index.ts` that sits directly in `features` or `ui`, and a barrel in `features` is held to `feature-entry` like an application file. <!-- check-references: allow -->
 
 Every message starts with `[angular-boundaries/<rule>]`:
 
@@ -116,7 +124,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 
 ## The structure checker
 
-`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error, or a directory of the old layout under the current directory (the message names the section "Migrating from the old layout" of `stack/ui/README.md`). The script finds the entities (base elements, blocks, screens, layouts) through `ui-entities.cjs` run on the current directory, which is the repository root, and reads no config file. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
+`tooling/angular-structure.mjs` is a Node script with no dependency, run by the job `angular-structure` as `node .claude/stack/angular/tooling/angular-structure.mjs src`. It reads the source directory and prints one finding per line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then `angular-structure: OK` or `angular-structure: <n> findings`. Exit 0: clean. Exit 1: findings. Exit 2: a usage error, or a directory of the old layout under the application root (the message names the section "Migrating from the old layout" of `stack/ui/README.md`). The script finds the entities (base elements, blocks, screens, layouts) through `ui-entities.cjs` run on the application root (the repository root when `appRoot` is not set), and reads no config file. A project whose source directory is not `src` overrides `script` in its `.angular-structure-project` hook, which bootstrap seeds as an empty stub in your own part of `.gitlab-ci.yml`.
 
 | rule | reported when |
 |---|---|
@@ -130,7 +138,7 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `description` | an exported component class is not preceded by a non-empty `/** */` comment |
 | `feature-styles` | a feature holds a style file, a `styles`, `styleUrl` or `styleUrls` property, or a `<style>` element; a screen that links exactly one stylesheet, its own `design/<screen>.css`, is the one exception; a component that declares a palette element (a block of a feature included) is judged by `palette-styles`, and nothing in a `design/` folder is read |
 | `screen-template` | the template of a feature component (a component under `screens/` or `blocks/` of a feature, inline or `templateUrl`) holds a tag other than the containers (`div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `article`, `ul`, `ol`, `li`, `ng-container`, `ng-template`), `router-outlet` and the selectors of the components under `src/ui/` and `src/features/`, a text node, an interpolation in a text position, or `title`, `placeholder`, `alt`, `aria-label` or `label` on a container; Angular control flow is allowed; a `<style>` element is left to `feature-styles`; an inline `template` that is no string literal is a finding; the findings at one line are one line joined with ` | ` |
-| `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (the resolved `styles` of its entities, `extends` chain included, found through `ui-entities.cjs` from the current directory; compared as normalized repo-root-relative paths), or has a `styles` property, a `<style>` element, or no `encapsulation` or one other than `ViewEncapsulation.None`; a declared element with no entity, a problem of the entity or of its `extends` chain (a malformed passport, a level mismatch, an `extends` across levels, a missing base, a cycle), a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
+| `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (the resolved `styles` of its entities, `extends` chain included, found through `ui-entities.cjs` from the application root; compared as normalized paths relative to it), or has a `styles` property, a `<style>` element, or no `encapsulation` or one other than `ViewEncapsulation.None`; a declared element with no entity, a problem of the entity or of its `extends` chain (a malformed passport, a level mismatch, an `extends` across levels, a missing base, a cycle), a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
 
 The checker checks no literal user-visible text beyond what `screen-template` rejects in a feature template: the rest stays with `ui-locale-check`.

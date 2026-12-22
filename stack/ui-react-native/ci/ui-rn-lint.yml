@@ -34,10 +34,10 @@
   image: $UI_RN_IMAGE
   variables:
     UI_RN_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-react-native:v1.64.1-3"
-    UI_RN_STYLE_INPUT: "design/style/**/*"
-    UI_RN_COMPONENTS_INPUT: "src/**/*.styles*.ts"
-    UI_RN_SCREENS_INPUT: "src/{features/*/screens,app/layouts}/**/*"
-    UI_RN_DESIGN_INPUT: "src/**/design/**/*"
+    UI_RN_STYLE_INPUT: "@app-root/design/style/**/*"
+    UI_RN_COMPONENTS_INPUT: "@app-root/src/**/*.styles*.ts"
+    UI_RN_SCREENS_INPUT: "@app-root/src/{features/*/screens,app/layouts}/**/*"
+    UI_RN_DESIGN_INPUT: "@app-root/src/**/design/**/*"
 
 ui-react-native-lint:
   extends: [.ui-react-native-lint-defaults, .ui-react-native-lint-project]
@@ -57,12 +57,12 @@ ui-react-native-lint:
           - '.claude/ui-react-native.json'
           - '.claude/ui-affected.json'
           - '.claude/ui-linkage.json'
-          - 'eslint.config.*'
+          - '@app-root/eslint.config.*'
           - '**/package.json'
           - '**/tsconfig*.json'
-          - '.npmrc'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.npmrc'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '$UI_RN_STYLE_INPUT'
           - '$UI_RN_COMPONENTS_INPUT'
           - '$UI_RN_SCREENS_INPUT'

@@ -35,16 +35,16 @@ Two images are equal only when they have the same size, every channel of every p
 
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
-- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269, UI-WEB-275, UI-WEB-282
+- **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269, UI-WEB-275, UI-WEB-282, UI-WEB-567
 
-The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec, resolved for a derived element (UI-WEB-99): the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
+The `compare` command takes the elements that `select` printed (UI-WEB-31). For each of them, for each state of its current spec that has a visual (UI-WEB-567), resolved for a derived element (UI-WEB-99): the rendering of the state's sample is compared with the baseline, and, for each component that declares the element, the image of its story with that `ds` and `state` (UI-WEB-18) is compared with the same baseline.
 So a component equals the Designer's sample through the baseline. A state whose baseline is absent compares no story, because there is nothing to judge it against; its story is still rendered for the geometry rules (UI-WEB-275). A combination that a story names is compared besides, as UI-WEB-269 says. The state stories of the screens and layouts of the run are compared with baselines of their own entities, as UI-WEB-282 says.
 
 ### UI-WEB-99 — A resolved state of a derived element with no sample of its own is a failing `MISSING-SAMPLE` finding
 - **kind:** req
-- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-22, UI-WEB-29, UI-WEB-30, UI-WEB-440
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-22, UI-WEB-29, UI-WEB-30, UI-WEB-440, UI-WEB-567
 
-For an element that extends another (UI-PAL-10), `compare` enumerates every resolved state (UI-PAL-11) and renders each from the element's own sample, never from the base's (UI-PAL-12). A resolved state for which the element's own `states` give no sample, an inherited state the element does not redefine, prints `MISSING-SAMPLE <ID> <state>`.
+For an element that extends another (UI-PAL-10), `compare` enumerates every resolved state (UI-PAL-11) that has a visual (UI-WEB-567) and renders each from the element's own sample, never from the base's (UI-PAL-12). A resolved state for which the element's own `states` give no sample, an inherited state the element does not redefine, prints `MISSING-SAMPLE <ID> <state>`.
 The line fails the run like the other findings of UI-WEB-30 (exit 1), and such a state is neither rendered nor compared with a baseline or a story.
 An inherited state that the element drops with `dropStates` (UI-PAL-22) is not a resolved state, so it is no state without a sample of its own and gives no `MISSING-SAMPLE` (UI-WEB-440).
 
@@ -57,10 +57,10 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284, UI-WEB-298
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284, UI-WEB-298, UI-WEB-568, UI-WEB-570
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screen and layout states: UI-WEB-284.
-All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N being the number of images compared, and exit 0. Exit 2 is a usage error or a bad config, or a `shotOutset` that UI-WEB-298 calls invalid.
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screen and layout states: UI-WEB-284. Also UI-WEB-568, UI-WEB-570.
+All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N the number of images compared, and exit 0. Exit 2 is a usage error or a bad config, or a `shotOutset` that UI-WEB-298 calls invalid.
 ### UI-WEB-290 — In a run without `--release` two findings of UI-WEB-30 are printed as non-failing debt lines
 - **kind:** req
 - **depends:** UI-WEB-30, UI-WEB-62
@@ -103,10 +103,10 @@ The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the ga
 
 ### UI-WEB-125 — A story whose `state` names no state declared for its entity is a failing `UNDECLARED-STATE` finding
 - **kind:** req
-- **depends:** UI-ENT-3, UI-PAL-11, UI-WEB-18, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-BRD-29, UI-WEB-267, UI-WEB-272
+- **depends:** UI-ENT-3, UI-PAL-11, UI-WEB-18, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-BRD-29, UI-WEB-267, UI-WEB-272, UI-WEB-568
 
 `compare` prints `UNDECLARED-STATE <file> <entity> <state>` for a story whose `state` is not a state declared for the entity the story names: `<file>` is the story file as in `NO-ROOT`, `<entity>` is the element ID for a story with `ds` (UI-WEB-18) and the entity `path` for a story with `screen` and no `ds` (UI-BRD-29), and `<state>` is the story's `state`. A combination story (UI-WEB-267) is judged as UI-WEB-272 says.
-The states declared for an element are the resolved states of its current spec (UI-PAL-11), the set `compare` enumerates (UI-WEB-29); for a screen or a layout they are the resolved `states` of its passport (UI-ENT-3). A story that names a `ds` or a `screen` matching no element, screen or layout of the project has no declared state, so its `state` is undeclared.
+The states declared for an element are the resolved states of its current spec (UI-PAL-11), those with `noVisual` included (UI-WEB-568); for a screen or a layout they are the resolved `states` of its passport (UI-ENT-3). A story that names a `ds` or a `screen` matching no element, screen or layout of the project has no declared state, so its `state` is undeclared.
 The line is a finding of UI-WEB-30, sorted with the others, and fails the run (exit 1) whenever it is reported, with and without `--release`; it is never a debt line (UI-WEB-62).
 
 ### UI-WEB-126 — A run without `--release` judges for `UNDECLARED-STATE` only the stories it already opens, the release run judges every story of the build
@@ -139,10 +139,10 @@ When the verdict is `none` and no element file changed and no case of UI-WEB-39 
 
 ### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines that change one of its inputs, and is blocking
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-WEB-67, UI-ANG-37
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-WEB-67, UI-WEB-573, UI-WEB-574, UI-WEB-575, UI-WEB-577
 
 `.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with `rules:` entries for merge-request-event and default-branch push pipelines (UI-WEB-67), in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
-The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolves the command, and every job of the layer that builds Storybook does the same: the non-empty value the consumer set, as written; else, when the directory `.claude/stack/angular/` exists, `sh .claude/stack/angular/tooling/angular-storybook-build.sh` (UI-ANG-37); else `npx storybook build -o storybook-static`. The output directory is `storybook-static` in every case.
+The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolves the command, and every job of the layer that builds Storybook does the same: the non-empty value the consumer set, as written; else the build script that a vendored platform layer supplies (UI-WEB-573, read as UI-WEB-577 says, refusals UI-WEB-574 and UI-WEB-575); else `npx storybook build -o storybook-static`. The output directory is `storybook-static` in every case.
 
 ### UI-WEB-68 — The job `ui-web-screenshots` publishes its `--out` directory as a job artifact whether it passes or fails
 - **kind:** req
@@ -220,7 +220,7 @@ No environment variable selects a renderer, so a variable of a pipeline or of a 
 - **kind:** req
 - **depends:** UI-WEB-22, UI-WEB-32, UI-WEB-33, UI-WEB-34
 
-After `select` found a non-empty set (UI-WEB-32), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the repository root, with the frozen flag so the lockfile is never rewritten. This is the only install they run, and the Storybook it provides is the consumer's own, not a pinned one.
+After `select` found a non-empty set (UI-WEB-32), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the application root (the repository root when `appRoot` is not set), with the frozen flag so the lockfile is never rewritten. This is the only install they run, and the Storybook it provides is the consumer's own, not a pinned one.
 - `package-lock.json` runs `npm ci --no-audit --no-fund`;
 - `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`;
 - `yarn.lock` runs `yarn install --frozen-lockfile`.

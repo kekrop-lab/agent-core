@@ -32,11 +32,11 @@ Apart from `ui-structure.cjs`, which the CI job `ui-structure-check` of the laye
 After a sync to a tag that has the engine in `stack/ui`, the consumer's `.claude/stack/ui-web/tooling/` no longer holds `ui-web-png.cjs` and `ui-web-browser.cjs`: the vendored set no longer contains them, so the prune of TOOL-VEND-5 deletes them.
 A file of the consumer's own is untouched.
 
-### UI-LAY-7 — Each of the three UI layers `stack/ui`, `stack/ui-web` and `stack/angular` has a `qa` row in its index
+### UI-LAY-7 — Each of the four UI layers `stack/ui`, `stack/ui-web`, `stack/angular` and `stack/react` has a `qa` row in its index
 - **kind:** req
-- **depends:** UI-LAY-1, UI-IFC-15, UI-WEB-47, UI-ANG-31
+- **depends:** UI-LAY-1, UI-IFC-15, UI-WEB-47, UI-ANG-31, UI-RCT-22
 
-The index of each of the three layers has a row for the role `qa`, because QA verifies what these layers bind and a binding file read by no verifying role reaches no check. The rows are those of UI-IFC-15 (`interface.md`), UI-WEB-47 (`style.md`) and UI-ANG-31 (`invariants.md`); besides the first, `stack/ui` has a `qa` row for `accessibility.md`. Every `qa` row has a non-empty `when` and names its file and the anchors to read.
+The index of each of the four layers has a row for the role `qa`, because QA verifies what these layers bind and a binding file read by no verifying role reaches no check. The rows are those of UI-IFC-15 (`interface.md`), UI-WEB-47 (`style.md`), UI-ANG-31 (`invariants.md`) and, for `stack/react`, UI-RCT-22 (`invariants.md`); besides the first, `stack/ui` has a `qa` row for `accessibility.md`. Every `qa` row has a non-empty `when` and names its file and the anchors to read.
 
 ### UI-LAY-6 — The UI layers declare in their manifests every project-owned config file their documentation tells the consumer to create
 - **kind:** req

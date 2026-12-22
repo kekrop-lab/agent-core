@@ -17,9 +17,10 @@
 const path = require('path');
 const { eq, check, tmp, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const BOARD = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 
 const KEY = 'ui-board-tree-scroll';

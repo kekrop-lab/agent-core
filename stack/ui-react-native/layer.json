@@ -1,4 +1,5 @@
 {
   "requires": ["stack/ui"],
+  "compositionAdapter": "tooling/ui-rn-composition.cjs",
   "projectFiles": [".claude/ui-react-native.json"]
 }

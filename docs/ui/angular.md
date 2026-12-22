@@ -177,6 +177,12 @@ A feature component in the sense of UI-ANG-25 is a component under `<src>/featur
 
 `#styles-and-behaviour` states: a palette component links exactly the stylesheet or stylesheets of its element (UI-WEB-71), writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`. Angular must not rewrite the element stylesheet, so that it cascades in the application exactly as in the Designer's plain-CSS samples and mockups: emulated encapsulation adds attributes to every node and selector, and breaks host-rooted elements and projected content. The boundary of the element's styles is the `@scope` block of the element stylesheet (stack/ui-web/style.md), checked by `ui-web-stylelint`, not Angular. A feature component still carries no styles.
 
+### UI-ANG-81 — A palette component of `stack/angular` links its element's stylesheets through `styleUrl` or `styleUrls`
+- **kind:** req
+- **depends:** UI-WEB-71, UI-ANG-52
+
+`#styles-and-behaviour` states that a palette component links the stylesheets of its element through `styleUrl` or `styleUrls` in the object passed to `@Component(`. For this layer those two properties are the way of linking that UI-WEB-71 leaves to the platform layer.
+
 ### UI-ANG-26 — The linter checks the layers, the entry of a feature, the wiring of adapters and the cycles; the structure checker checks the folders, the description, the feature styles, the palette styles and the disable ban; the other invariants are review judgements
 - **kind:** info
 - **depends:** UI-ANG-18, UI-ANG-19, UI-ANG-20, UI-ANG-21, UI-ANG-22, UI-ANG-23, UI-ANG-24, UI-ANG-25, UI-ANG-34, UI-ANG-35, UI-ANG-36, UI-ANG-42, UI-ANG-65, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-46, UI-ANG-47, UI-ANG-48, UI-ANG-54, UI-ANG-55, UI-ANG-56, UI-ANG-57, UI-ANG-58, UI-ANG-59, UI-ANG-60, UI-ANG-61, UI-ANG-62, UI-ANG-69, UI-ANG-70, UI-ANG-71
@@ -272,6 +278,19 @@ The fixture test of the config lints one fixture per disable form, one blanket d
 
 `stack/angular/tooling/angular-storybook-build.sh` is the Angular value of `UI_WEB_STORYBOOK_BUILD` (the resolution is UI-WEB-33), and its command is `sh .claude/stack/angular/tooling/angular-storybook-build.sh`. It reads `angular.json` in the working directory, finds the projects that have the target `build-storybook`, and when exactly one has it runs `npx ng run <project>:build-storybook`, so Storybook is built by the Angular builder `@storybook/angular:build-storybook` and not by the bare Storybook command.
 It exits 2 and names the cause when `angular.json` is absent, when `angular.json` is not valid JSON (for example it has comments), when no project or more than one project has the target (the message lists them), or when the `outputDir` option of the target is set to another value than `storybook-static`, the directory the screenshot jobs read; an absent `outputDir` counts as `storybook-static`, the builder default. It sets no variable and needs no project name from the consumer.
+
+### UI-ANG-77 — `stack/angular` declares its Storybook build script under `storybookBuild`
+- **kind:** req
+- **depends:** UI-ANG-37, UI-WEB-573
+
+`stack/angular/layer.json` has `"storybookBuild": "tooling/angular-storybook-build.sh"` (UI-WEB-573), so the jobs of `stack/ui-web` run the script of UI-ANG-37 for a consumer of this layer who set no build command.
+
+### UI-ANG-80 — `stack/angular` supplies the `angular` Prettier parser for the HTML templates of the source tree
+- **kind:** req
+- **depends:** UI-LAY-12, UI-LAY-13
+
+`stack/angular/layer.json` declares `prettierOverrides` (UI-LAY-12), and its module exports exactly one entry: `files` is `**/src/**/*.html` and `options` holds only the parser `angular`, so the control flow `@if` and `@for` and the `@let` declarations of a template are kept.
+An HTML file outside a `src` directory keeps the default HTML parser. A project on this layer needs nothing in its own Prettier config: the entry reaches it through the shared config (UI-LAY-13).
 
 ### UI-ANG-38 — A template gives the `build-storybook` target of `angular.json`, which loads the token CSS and the global stylesheets through the builder
 - **kind:** req

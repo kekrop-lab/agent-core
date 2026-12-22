@@ -44,9 +44,12 @@ const FORBIDDEN = /\bapk add\b|\bapt-get install\b|\bapt install\b|(?:^|[^p])npm
     const code = stripComments(read(rel));
     check(`TOOL-IMG-1 ${rel}: no run-time tool install`, !FORBIDDEN.test(code), code.match(FORBIDDEN));
   }
+  // An install line: bare, or behind the wrapper that runs it in the application root (the wrapper is not part of the command).
+  const installLines = (code) => (code.match(/^\s+(?:ui_app_root_in\s+)?(?:npm ci|pnpm install|yarn install)\b.*$/gm) || []).map((l) => l.trim().replace(/^ui_app_root_in\s+/, ''));
+  eq('TOOL-IMG-1 a planted bare install and a planted install behind the wrapper are both found', 'npm ci --no-audit --no-fund|npm ci --extra|pnpm install --extra', installLines('    npm ci --no-audit --no-fund\n    npm ci --extra\n    ui_app_root_in pnpm install --extra\n    echo done\n').join('|'));
   for (const rel of ['stack/ui-web/tooling/ui-web-screenshots-job.sh', 'stack/ui-react-native/tooling/ui-rn-screenshots-job.sh']) {
     const code = stripComments(read(rel));
-    const installs = (code.match(/^\s+(?:npm ci|pnpm install|yarn install)\b.*$/gm) || []).map((l) => l.trim());
+    const installs = installLines(code);
     eq(`TOOL-IMG-1 ${rel}: the only installs are the three frozen lockfile installs`, 'npm ci --no-audit --no-fund|pnpm install --frozen-lockfile|yarn install --frozen-lockfile', installs.join('|'));
   }
   // The two jobs bootstrap.sh generates.
@@ -78,6 +81,9 @@ const baseDefaults = [];
   const ang = BY_NAME('angular-structure').doc['.angular-structure-defaults'];
   eq('TOOL-IMG-2 angular-structure runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', ang.image);
   baseDefaults.push(ang.variables.AGENT_CORE_BASE_IMAGE);
+  const react = BY_NAME('react-structure').doc['.react-structure-defaults'];
+  eq('TOOL-IMG-2 react-structure runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', react.image);
+  baseDefaults.push(react.variables.AGENT_CORE_BASE_IMAGE);
   const probe = BY_NAME('verified-tree-probe').doc['.java-verified-tree-probe-defaults'];
   eq('TOOL-IMG-2 java-verified-tree-probe runs on the base image variable', '$AGENT_CORE_BASE_IMAGE', probe.image);
   baseDefaults.push(probe.variables.AGENT_CORE_BASE_IMAGE);
@@ -152,8 +158,8 @@ eq('TOOL-IMG-5 the Dockerfiles of the four images and of the own-job images are 
 check('TOOL-IMG-5 no shipped fragment or generated job names agent-core-ci', !/agent-core-ci/.test(FRAGMENTS.map((f) => f.code).join('') + stripComments(read('bootstrap.sh')).split('\n').filter((l) => /^\s*echo /.test(l)).join('')));
 
 const uniq = (a) => [...new Set(a)];
-eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (ten fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
-eq('TOOL-IMG-6 the base image variable is set in 12 places: ten fragment jobs and the two generated jobs', 12, baseDefaults.length);
+eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (eleven fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
+eq('TOOL-IMG-6 the base image variable is set in 13 places: eleven fragment jobs and the two generated jobs', 13, baseDefaults.length);
 const baseDefault = baseDefaults[0];
 check('TOOL-IMG-6 the base default is the registry reference of agent-core-base with an exact tag', BASE_DEFAULT_RE.test(baseDefault), baseDefault);
 eq('TOOL-IMG-7 the base default tag is the tag of its build job', `${REG}/agent-core-base:${tagOf['agent-core-base']}`, baseDefault);

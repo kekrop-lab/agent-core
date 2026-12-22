@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const linkage = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 
 const { UsageError, cmp } = linkage;
 const OUT_DIR = '.ui-rn-samples';
@@ -23,7 +24,7 @@ function samplesOf(root) {
   const palette = linkage.readPalette(root);
   if (palette.malformed.length > 0) throw new UsageError(linkage.malformedLines(palette).join('\n'));
   const files = new Set();
-  for (const el of palette.elements.values()) for (const s of el.states) files.add(s.sample);
+  for (const el of palette.elements.values()) for (const s of el.states) if (!s.noVisual) files.add(s.sample); // UI-PAL-37
   return [...files].sort(cmp);
 }
 
@@ -53,6 +54,8 @@ function main() {
       }
     }
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+    // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+    root = uiRoot.appRootOf(root);
     const samples = samplesOf(root);
     fs.mkdirSync(path.join(root, OUT_DIR), { recursive: true });
     fs.writeFileSync(path.join(root, OUT_DIR, OUT_FILE), render(samples));

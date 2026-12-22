@@ -32,10 +32,10 @@ The routing rows for the role are ordinary rows of `stack/ui/index.md` whose `ro
 
 ### UI-TRN-6 — The Translator may write only locale files and glossary files
 - **kind:** req
-- **depends:** UI-TRN-1, UI-LOC-2, UI-TRN-10, UI-TRN-12, UI-TRN-23
+- **depends:** UI-TRN-1, UI-LOC-2, UI-TRN-10, UI-TRN-12, UI-TRN-23, UI-TRN-26
 
-A write by the Translator (the tools `Write`, `Edit`, `MultiEdit` and `NotebookEdit`) is allowed only when its target is a file under the directory `localeDir` of `.claude/ui-locale.json` (any depth, so namespace directories of the `namespaced` layout are inside) or is exactly one of the paths in the `glossary` key of `.claude/ui-translator.json`.
-Every other target is refused: code, mockups, tokens, `docs/`, configuration files (the two configs included) and every path outside the repository.
+A write by the Translator (the tools `Write`, `Edit`, `MultiEdit` and `NotebookEdit`) is allowed only when its target is a file under the directory `localeDir` of `.claude/ui-locale.json` (any depth, so namespace directories of the `namespaced` layout are inside), is exactly one of the paths in the `glossary` key of `.claude/ui-translator.json`, or lies in the temporary directory on the terms of UI-TRN-26.
+Every other target is refused: code, mockups, tokens, `docs/`, configuration files (the two configs included) and every other path outside the repository.
 
 ### UI-TRN-7 — The boundary is a hook in the role's own agent definition, so no other role or session is affected
 - **kind:** req
@@ -53,11 +53,11 @@ A refused write blocks the tool call (exit code 2) with one line on standard err
 
 ### UI-TRN-9 — A target path is compared after resolution against the project root, so a spelling trick does not pass
 - **kind:** req
-- **depends:** UI-TRN-6, UI-TRN-25
+- **depends:** UI-TRN-6, UI-TRN-25, UI-TRN-26
 
 The target is resolved to an absolute path against the project root, with `.` and `..` segments folded and, on a case-insensitive file system, compared without regard to case. A relative target and an absolute target of the same file are the same target.
 The project root is the one defined by UI-TRN-25.
-A target that resolves outside `localeDir` and outside every glossary path is refused even if its spelling starts with an allowed one (`locales/../src/app.ts`, a sibling directory `locales-old/`).
+A target that resolves outside `localeDir` and every glossary path, and that UI-TRN-26 does not allow, is refused even if its spelling starts with an allowed one (`locales/../src/app.ts`, a sibling directory `locales-old/`).
 
 ### UI-TRN-10 — `.claude/ui-translator.json` is project-owned and has one required key, `glossary`
 - **kind:** req
@@ -84,7 +84,7 @@ A file or a `localeDir` that is unusable blocks every write; which forms are unu
 - **kind:** req
 - **depends:** UI-TRN-1, VEN-KIND-2, VEN-KIND-4, VEN-KIND-11, VEN-KIND-13
 
-The manifest `kinds` entry is named `translation` with `follows` set to `chore`: a translation Task adds no fact, so the `stack/docs` layer treats it as a `chore` (same merge-gate legs, no Facts-field admission, VEN-KIND-4). The label stays `kind::translation` and exists in a project only while `stack/ui` is selected (VEN-KIND-11, VEN-KIND-13).
+The manifest `kinds` entry is named `translation` with `follows` set to `chore`: a translation Task adds no fact, so the `stack/docs` layer treats it as a `chore` (same merge-gate legs except `chore-no-behaviour-change`, no Facts-field admission, VEN-KIND-4). The label stays `kind::translation` and exists in a project only while `stack/ui` is selected (VEN-KIND-11, VEN-KIND-13).
 A change that needs a new or changed fact is not a translation Task; it is a `feature` or `change`.
 
 ### UI-TRN-14 — The route of `kind::translation` is the Translator, then the Reviewer
@@ -165,3 +165,15 @@ The `tools` list of the Translator's agent definition names `Read`, `Write`, `Ed
 - **depends:** UI-TRN-6
 
 The project root is the top of the git working tree that contains the `cwd` of the hook payload: the nearest ancestor directory (the `cwd` itself included) that holds a `.git` entry, a directory or a file, so the role's own checkout, a linked worktree included, is its root. A payload without a usable `cwd` falls back to `CLAUDE_PROJECT_DIR`, else the process working directory; a `cwd` with no `.git` ancestor is itself the root. The root is never derived from the target, and the Translator's layer configuration is read from that same root: a target in another checkout (the main checkout, for a Translator dispatched into a worktree) is outside the boundary and refused.
+
+### UI-TRN-26 — The guard allows a scratch file in the temporary directory on the same terms as the Designer's hook
+- **kind:** req
+- **depends:** UI-TRN-6, UI-TRN-8, UI-TRN-11, UI-TRN-23, UI-DSG-132, UI-DSG-133
+
+The role is told to keep scratch output outside the repository, so the Translator's guard also allows a target in a temporary directory that lies in no git working tree, on the terms of UI-DSG-132 and with the directories and path resolution of UI-DSG-133, symlinks included for this allowance. It reads no new config key. A missing or invalid configuration (UI-TRN-11, UI-TRN-23) and an unreadable payload (UI-TRN-8) still refuse every write.
+
+### UI-TRN-27 — The Translator's instructions say that a scratch script is written with Write into the temporary directory and run with one plain command
+- **kind:** req
+- **depends:** UI-TRN-21, UI-TRN-26, UI-DSG-134
+
+The Translator's role text says about a scratch script what the Designer's says (UI-DSG-134): written with Write into the temporary directory, outside any git working tree, the directory obtained and the script run in the same way. It says that such a script creates and changes no file of the repository, which stays the work of the file-writing tools (UI-TRN-21).

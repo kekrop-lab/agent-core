@@ -20,10 +20,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const REPO = path.join(__dirname, '..', '..');
 // $UI_BOARD_STUB_LAYERS (a directory that holds `stack/ui` and `stack/ui-web`, as a project's `.claude/` does) stands in for the layers of this
-// repository: the board of a copy of them loads the browser module of the copy, and that is the module to replace.
-const browser = require(path.join(process.env.UI_BOARD_STUB_LAYERS || REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
+// repository: the board of a copy of them loads the browser module of the copy, and that is the module to replace. Without it the layers are
+// those the started script lies in.
+const LAYERS = process.env.UI_BOARD_STUB_LAYERS || path.resolve(process.argv[1], '..', '..', '..', '..');
+const browser = require(path.join(LAYERS, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 const table = JSON.parse(fs.readFileSync(process.env.UI_BOARD_STUB, 'utf8'));
 const stories = table.stories || {};
 let created = 0;

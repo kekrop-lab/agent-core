@@ -14,8 +14,9 @@ const cp = require('child_process');
 const crypto = require('crypto');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
-const SCRIPT = path.join(__dirname, '..', '..', 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const SCRIPT = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const STUB = path.join(__dirname, 'ui-board-browser-stub.cjs');
 const P = Object.fromEntries(Object.entries(fx.ENT).map(([k, e]) => [k, e.dir]));
 const TIME = '2026-12-02T10:20:30Z';
@@ -81,6 +82,7 @@ const SHARED = {
   'projects/app/.storybook/preview.ts': 'export default {};\n',
   '.claude/stack/ui-web/templates/preview.ts': 'export const preview = 1;\n',
   '.claude/stack/angular/templates/preview.ts': 'export const preview = 2;\n',
+  '.claude/stack/zz-platform/templates/preview.ts': 'export const preview = 3;\n',
   'package-lock.json': '{}\n',
   'pnpm-lock.yaml': 'lockfileVersion: 1\n',
   'yarn.lock': '# yarn\n',
@@ -659,6 +661,7 @@ function fallsBack(label, root, stories, reason) {
     ['a Storybook configuration file of a workspace project', 'projects/app/.storybook/preview.ts'],
     ['the preview template of the web layer', '.claude/stack/ui-web/templates/preview.ts'],
     ['the preview template of the Angular layer', '.claude/stack/angular/templates/preview.ts'],
+    ['UI-BRD-67 the preview template of a layer no script names', '.claude/stack/zz-platform/templates/preview.ts'],
     ['package-lock.json', 'package-lock.json'],
     ['pnpm-lock.yaml', 'pnpm-lock.yaml'],
     ['yarn.lock', 'yarn.lock'],

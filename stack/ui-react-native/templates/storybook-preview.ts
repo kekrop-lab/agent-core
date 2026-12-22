@@ -4,6 +4,9 @@
 // story: a story must look as the Designer's samples do, and that is the job of the style objects the components
 // import (`*.styles.ts`), not of the preview.
 //
+// With a non-root `appRoot` the copy lies in the application root, and each import of `.claude/` below takes one more `../` per
+// folder level (`../../.claude/` for `app`).
+//
 // 1. The pseudo-locale of the mockups, from the layer's own copy and not from a copy of yours. A story is viewed
 //    in it through the button the script adds; it is off after load, which is how the screenshot jobs see every
 //    story.

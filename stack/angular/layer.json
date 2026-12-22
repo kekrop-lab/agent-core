@@ -1,5 +1,8 @@
 {
   "requires": ["stack/ui-web"],
+  "compositionAdapter": "tooling/ui-angular-composition.cjs",
+  "storybookBuild": "tooling/angular-storybook-build.sh",
+  "prettierOverrides": "tooling/ui-angular-prettier.cjs",
   "localChecks": [
     {
       "name": "angular-structure",

@@ -38,24 +38,57 @@
 # The install step is shared with the accessibility jobs (ui-web-a11y-job.sh runs the `install` mode, UI-WA-5):
 # UI_WEB_JOB_LABEL is the prefix of its refusals. It is not a setting for a consumer.
 #
+# The application root (UI-ROOT-30..37): with .claude/project-layout.json naming an `appRoot`, the lockfile lookup, the install,
+# the Storybook build and the whole commands of UI_WEB_INSTALL and UI_WEB_STORYBOOK_BUILD run in that folder, and the build
+# is moved to storybook-static of the repository root; every other command and every path the job writes stay in the
+# repository root. Without the file nothing differs.
+#
 # POSIX sh only (BusyBox-safe). The Playwright version is the one of the table in ../README.md.
 set -eu
+
+# shellcheck disable=SC1091  # sourced from the layer folder next to this one
+. "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
 PLAYWRIGHT_VERSION=1.64.1
 
 LABEL="${UI_WEB_JOB_LABEL:-ui-web-screenshots}"
 OUT=ui-web-screenshots
 TOOL=.claude/stack/ui-web/tooling/ui-web-screenshots.cjs
-# The Storybook build command (UI-WEB-33): the consumer's non-empty UI_WEB_STORYBOOK_BUILD as written; else, when
-# the layer stack/angular is vendored, its script that builds through the Angular builder; else the bare command.
-# The fragment sets no default of its own, so an empty or unset variable falls through to the next rule.
+# The Storybook build command (UI-WEB-33): the consumer's non-empty UI_WEB_STORYBOOK_BUILD as written; else the
+# build script a vendored platform layer supplies under `storybookBuild` of its layer.json (UI-WEB-573..577); else the
+# bare command. The fragment sets no default of its own, so an empty or unset variable falls through to the next rule.
+# The middle and last step are a function: BUILD is evaluated only by a run that builds, so no other mode reads a
+# manifest or refuses a broken one (UI-WEB-574).
 if [ -n "${UI_WEB_STORYBOOK_BUILD:-}" ]; then
   BUILD="$UI_WEB_STORYBOOK_BUILD"
-elif [ -d .claude/stack/angular ]; then
-  BUILD="sh .claude/stack/angular/tooling/angular-storybook-build.sh"
 else
-  BUILD="npx storybook build -o storybook-static"
+  BUILD=ui_web_layer_build
 fi
+
+# Runs where BUILD is evaluated, the application root included, so the layers are found from the repository root
+# (ui_app_root_repo is empty when the working directory is that root). The caller may run it in a `||` list, which
+# switches `set -e` off: every failure is returned here. The reader is the one of stack/ui that loads the composition
+# adapters; it names no layer.
+ui_web_layer_build() {
+  ui_web_layers="${ui_app_root_repo:+$ui_app_root_repo/}.claude/stack"
+  ui_web_layer_script="$(node -e '
+const path = require("path");
+const [layers, label] = process.argv.slice(1);
+try {
+  const found = require(path.resolve(layers, "ui/tooling/ui-composition.cjs")).layerFiles(layers, "storybookBuild");
+  if (found.length > 1) throw new Error(found.map((f) => f.layer).join(" and ") + " both declare storybookBuild; select one of the layers, or set UI_WEB_STORYBOOK_BUILD");
+  if (found.length === 1) process.stdout.write(found[0].layer.slice("stack/".length) + "/" + found[0].rel);
+} catch (e) {
+  process.stderr.write(label + ": " + String(e.message).split("\n")[0] + "\n");
+  process.exit(2);
+}
+' "$ui_web_layers" "$LABEL")" || exit 2
+  if [ -n "$ui_web_layer_script" ]; then
+    sh "$ui_web_layers/$ui_web_layer_script"
+  else
+    npx storybook build -o storybook-static
+  fi
+}
 
 # The Playwright image/package version check is the shared script of stack/ui, the one copy of the tag parsing
 # (UI-WEB-49, UI-WEB-50, UI-RN-54): the image is read from CI_JOB_IMAGE, else UI_WEB_IMAGE. The lines carry the job label, so the
@@ -64,53 +97,69 @@ preflight() {
   sh .claude/stack/ui/tooling/ui-playwright-preflight.sh "$LABEL" "$PLAYWRIGHT_VERSION" CI_JOB_IMAGE UI_WEB_IMAGE || exit 2
 }
 
-# The project's own dependencies (the Storybook framework builder), with the package manager the lockfile names
-# (UI-WEB-42). Nothing else is installed: Playwright, pnpm and Yarn come with the image (UI-WEB-44).
-install_dependencies() {
+# The one lockfile of the application root, left in $found; a project with its own install command needs none. A refusal ends the
+# script, so it is also asked before the timed install step: a refused install ran no step and gets no timing line.
+find_lockfile() {
   found=""
   for lock in package-lock.json pnpm-lock.yaml yarn.lock; do
-    if [ -f "$lock" ]; then
+    if [ -f "$ui_app_root_prefix$lock" ]; then
       found="$found $lock"
     fi
   done
   # shellcheck disable=SC2086  # found is a word list of file names without blanks
   set -- $found
+  # The whole command is the consumer's: no lockfile is required, so neither refusal applies (UI-WEB-43).
   if [ -n "${UI_WEB_INSTALL:-}" ]; then
-    # The whole command is the consumer's: no lockfile is required, so neither refusal applies (UI-WEB-43).
-    eval "$UI_WEB_INSTALL"
     return 0
   fi
   # Never an unlocked install: two lockfiles do not say which tree is the real one, none (a package.json alone
   # included) has nothing to freeze.
   if [ "$#" -gt 1 ]; then
-    echo "$LABEL: more than one lockfile in the repository root ($*); keep one, or set UI_WEB_INSTALL to the whole install command" >&2
+    echo "$LABEL: more than one lockfile in $ui_app_root_where ($*); keep one, or set UI_WEB_INSTALL to the whole install command" >&2
     exit 2
   fi
   if [ "$#" -eq 0 ]; then
-    echo "$LABEL: no lockfile in the repository root (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_WEB_INSTALL to the whole install command" >&2
+    echo "$LABEL: no lockfile in $ui_app_root_where (looked for package-lock.json, pnpm-lock.yaml, yarn.lock); commit one, or set UI_WEB_INSTALL to the whole install command" >&2
     exit 2
   fi
-  case "$1" in
+}
+
+# The project's own dependencies (the Storybook framework builder), with the package manager the lockfile names
+# (UI-WEB-42). Nothing else is installed: Playwright, pnpm and Yarn come with the image (UI-WEB-44).
+install_dependencies() {
+  find_lockfile
+  if [ -n "${UI_WEB_INSTALL:-}" ]; then
+    ui_app_root_in_eval "$UI_WEB_INSTALL"
+    return
+  fi
+  case "${found# }" in
     package-lock.json)
-      npm ci --no-audit --no-fund
+      ui_app_root_in npm ci --no-audit --no-fund
       ;;
     pnpm-lock.yaml)
       # pnpm and Yarn are in the image at the recorded versions (UI-WEB-43).
-      pnpm install --frozen-lockfile
+      ui_app_root_in pnpm install --frozen-lockfile
       ;;
     yarn.lock)
-      yarn install --frozen-lockfile
+      ui_app_root_in yarn install --frozen-lockfile
       ;;
   esac
 }
 
 # The consumer's own Storybook (UI-WEB-44): the image carries none, so a tree without the package is a refusal
-# before the build, naming it. A workspace keeps it in the root node_modules, where the job runs.
+# before the build, naming it. A workspace keeps it in the root node_modules of the application root, where the install ran.
 require_storybook() {
-  if [ ! -f node_modules/storybook/package.json ]; then
+  if [ ! -f "${ui_app_root_prefix}node_modules/storybook/package.json" ]; then
     echo "$LABEL: the package storybook is missing from the installed dependencies; add it to the project's dependencies (the image carries no Storybook)" >&2
     exit 2
   fi
+}
+
+# The Storybook build with the command resolved above, in the application root; its output ends in storybook-static of the repository root.
+build_storybook() {
+  # The status of a failed build is returned here, never replaced by the status of the move step that follows.
+  ui_app_root_in_eval "$BUILD" || return $?
+  ui_app_root_publish
 }
 
 mode="${1:-}"
@@ -137,7 +186,7 @@ case "$mode" in
   build)
     # Only the Storybook build with the command resolved above; the accessibility jobs run it (UI-WEB-33).
     require_storybook
-    eval "$BUILD"
+    build_storybook
     exit 0
     ;;
   reuse)
@@ -197,8 +246,27 @@ case "$mode" in
       echo "ui-web-screenshots-ondemand: UI_WEB_ONDEMAND_ELEMENTS is unset or empty; name the element IDs, separated by commas" >&2
       exit 2
     fi
+    # The seconds of one step, printed once the step is over whatever its outcome; nothing here changes a finding, a file or an exit code.
+    # A step runs in the job shell and in no `||` list: what the install command exports reaches the build, and `set -e` ends the job
+    # with the status of a failed command, so the line of a failed step is printed by the EXIT trap. The names carry a prefix because a
+    # consumer's whole command is evaluated in this shell.
+    ui_web_phase_step=""
+    phase() {
+      ui_web_phase_step="$1"
+      shift
+      ui_web_phase_started="$(date +%s)"
+      "$@"
+      phase_line
+    }
+    # The line of the step that is running, once; nothing between steps.
+    phase_line() {
+      if [ -n "$ui_web_phase_step" ]; then
+        echo "ui-web-screenshots-ondemand: phase $ui_web_phase_step $(( $(date +%s) - ui_web_phase_started ))s"
+        ui_web_phase_step=""
+      fi
+    }
     # Like every mode but the default-branch push, the job publishes no Storybook build (UI-WEB-128, UI-WEB-139).
-    trap 'rm -rf storybook-static' EXIT
+    trap 'phase_line; rm -rf storybook-static' EXIT
     mkdir -p "$OUT"
     # Blank entries (a trailing comma) are dropped; an entry that is no element ID is refused by check-elements, naming it.
     printf '%s\n' "$list" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | LC_ALL=C sort -u > "$OUT/elements.txt" || true
@@ -207,25 +275,15 @@ case "$mode" in
       exit 2
     fi
     node "$TOOL" check-elements --elements "$OUT/elements.txt"
-    # The seconds of one step, printed once the step is over whatever its outcome; nothing here changes a finding, a file or an exit code.
-    phase() {
-      step="$1"
-      shift
-      started="$(date +%s)"
-      step_status=0
-      "$@" || step_status=$?
-      echo "ui-web-screenshots-ondemand: phase $step $(( $(date +%s) - started ))s"
-      return "$step_status"
-    }
     install_and_check() {
       install_dependencies
       require_storybook
     }
+    find_lockfile
     phase install install_and_check
-    phase build eval "$BUILD"
-    run_status=0
-    phase render node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" || run_status=$?
-    exit "$run_status"
+    phase build build_storybook
+    phase render node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT"
+    exit 0
     ;;
   mr)
     preflight
@@ -302,7 +360,7 @@ if [ "$embed_rc" -eq 2 ]; then
 fi
 install_dependencies
 require_storybook
-eval "$BUILD"
+build_storybook
 compare_rc=0
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
 node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args || compare_rc=$?

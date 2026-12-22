@@ -1,19 +1,36 @@
 // ui-composition.cjs — the one module that reads the templates of the UI entities (the shared `stack/ui` layer).
 // Not a command: it is required, never run, like ui-entities.cjs. Node core only; reads the working tree, writes nothing.
 //
-// Owns: what an entity is built from. For each entity of the discovery it reads the files of the entity folder
-// outside `design/` with the adapter that the files call for and returns the other entities the template uses, the
-// places where a layout stands for a screen, the elements that are neither, and what could not be read (the
-// UI-SCK-1 to UI-SCK-6 and UI-SCK-18 facts), and the same record per component file below a `_support/` folder, which
-// is no entity (UI-SCK-32). Two adapters, one per platform, and a root may hold entities of both:
-//   * Angular: the `.ts` component files of the folder, their inline `template` and their `templateUrl` file;
-//   * React Native: the JSX of the `.tsx` and `.jsx` files, read by a text scan (no TypeScript parser), a use being
-//     found by the import of its name.
+// Owns: what an entity is built from: which files are handed to which platform adapter, the composition record, the
+// records of the `_support/` components (UI-SCK-32) and the readers the adapters share. It names no framework.
 // A tool that needs "built from" or "used in" (the structure checks, the board generator) calls this module and never
 // parses a template itself.
 //
-// Deliberately NOT here: any verdict. Whether a use is allowed, whether a passport matches its template, whether an
-// entity has code: those are the structure checks (ui-structure.cjs). No stylesheet is read, no path rule is applied.
+// Deliberately NOT here: recognition (which element is a container, a slot, a use or foreign), which is the adapter's,
+// and any verdict (ui-structure.cjs). No stylesheet is read, no path rule is applied.
+//
+// ADAPTER CONTRACT (UI-SCK-34 to UI-SCK-38). A layer declares `"compositionAdapter": "<path inside the layer>"` in its
+// `layer.json`; the layer directories lying beside `stack/ui` are read. The module exports:
+//   extensions  ['.ext', ...]: the file endings it claims. Two adapters claiming one ending, or endings of which one
+//               ends with the other (`.web.tsx` and `.tsx`), are a usage error.
+//   create(shared) -> {prepare(entityPath, files), read(file, ownPath)}; called once per compose() run.
+//     prepare   optional. Called for every entity, before any read(), with its files that carry a claimed ending
+//               (outside `design/`, root-relative, byte order): collect the names that entities declare.
+//     read      one claimed file, of an entity (`ownPath` is its path) or of a `_support/` folder (`ownPath` is null).
+//               Returns null when the file is no component file of the platform, else
+//               {uses: [{path, file, line}], slots: [{file, line}], foreign: [{name, file, line}],
+//                unreadable: [{file, line, reason}]}. `path` is an entity, never `ownPath`; lines are 1-based.
+//               Order and repeated uses are free: the shared module merges, deduplicates and sorts.
+//   shared      root, readText(file), isFile(file), lineTable(text) -> (offset -> line),
+//               skipSpace / skipQuoted / skipTemplate(text, index), maskTs(text, blankStrings),
+//               scanJsx(text) -> [{name, line}] (throws shared.ScanError {reason, line}), importBindings(text),
+//               entityOfImport(fromFile, source, imported) -> entity path or null (UI-SCK-36),
+//               readJsx(file, classify) -> the whole `read` of a JSX platform: null for a test or story file, else the
+//                 record of the file. classify(name, bindings, entityOf) judges each element of scanJsx() (`bindings` of
+//                 importBindings(), entityOf(source, imported) of entityOfImport()) and returns {kind: 'nothing' | 'slot'
+//                 | 'foreign'} or {kind: 'use', path}. A file that cannot be read or scanned is `unreadable`.
+// All three calls are synchronous. An exception out of them, or a result of another shape, is a usage error naming the
+// layer and the file; a failed shared.readText() that the adapter lets through stays what it is.
 //
 // API
 //   compose(root)  -> {entities, problems, support}. `problems` are those of the entity discovery (UI-ENT-4); `entities` has
@@ -24,19 +41,15 @@
 //                                  (`id` is null for a screen and a layout), at the first line of its use
 //                       slots      [{file, line}]                    where a layout stands for a screen
 //                       foreign    [{name, file, line}]              an element that is no use, container or slot
-//                       unreadable [{file, line, reason}]            a template or file the adapter cannot read
+//                       unreadable [{file, line, reason}]            a template or file no adapter can read
 //                     `support` (UI-SCK-32) has one entry {file, composition} per component file at any depth below a
 //                     `_support/` folder of a group (`src/ui/base/<group>/`) or a domain (`src/ui/blocks/<domain>/`), sorted
-//                     by `file`: the same record, for the templates of that file alone, read by the same two adapters. The
-//                     folder is no entity, so a tag or an import of another `_support/` component is foreign.
+//                     by `file`: the same record, for the templates of that file alone. The folder is no entity, so a tag
+//                     or an import of another `_support/` component is foreign.
 //                     The two are never merged: the passport's `slots` of a layout are `entity.data.slots`, the places
-//                     in the template are `composition.slots`. Throws the OldLayoutError of the discovery (UI-ENT-6) and, for a
-//                     tsconfig that cannot be read, the UsageError of the linkage reader.
-//   CONTAINERS     -> {angular: [tags], reactNative: [names]}: the one list of layout containers per platform
-//                     (UI-SCK-6); the React Native fragment is not in it, it is a separate rule of the adapter.
-//
-// Each adapter keeps what the platform lint decides in one place, marked "RECOGNITION" below: the container lists, the
-// selector rule of Angular and the import rule of React Native. A change of the platform lint's rule is a change there.
+//                     in the template are `composition.slots`. Throws the OldLayoutError of the discovery (UI-ENT-6) and a
+//                     UsageError for a tsconfig that cannot be read, a broken adapter or two adapters of one ending.
+//   hasAdapter()   -> whether any layer beside `stack/ui` supplies an adapter; throws the adapter UsageErrors.
 
 'use strict';
 
@@ -45,54 +58,7 @@ const path = require('path');
 const entities = require('./ui-entities.cjs');
 const linkage = require('./ui-linkage.cjs');
 
-const { cmp, isFile } = entities;
-
-// ---------------------------------------------------------------------------
-// RECOGNITION, Angular (UI-SCK-4, UI-SCK-6; the rules of UI-ANG-61 and UI-ANG-66)
-// ---------------------------------------------------------------------------
-
-const ANGULAR_CONTAINERS = ['div', 'section', 'main', 'nav', 'header', 'footer', 'aside', 'article', 'ul', 'ol', 'li', 'ng-container', 'ng-template'];
-const ANGULAR_SLOT = 'router-outlet';
-// A selector counts when it is a single hyphenated element name; an attribute selector or a list makes no tag a use.
-const ANGULAR_SELECTOR_RE = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+$/;
-
-// 'container' | 'slot' | 'use' (with the entity path) | 'foreign' for one tag of an Angular template.
-function classifyAngularTag(name, selectors, ownPath) {
-  if (ANGULAR_CONTAINERS.includes(name.toLowerCase())) return { kind: 'container' };
-  if (name === ANGULAR_SLOT) return { kind: 'slot' };
-  const owner = selectors.get(name);
-  if (owner !== undefined && owner !== ownPath) return { kind: 'use', path: owner };
-  return { kind: 'foreign' };
-}
-
-// ---------------------------------------------------------------------------
-// RECOGNITION, React Native (UI-SCK-5, UI-SCK-6, UI-SCK-18; the rules of UI-RN-57 and UI-RN-61)
-// ---------------------------------------------------------------------------
-
-const RN_CONTAINERS = ['View', 'ScrollView', 'SafeAreaView', 'KeyboardAvoidingView', 'FlatList', 'SectionList'];
-// SafeAreaView is also the export of the safe-area package, which most projects use instead of the react-native one.
-const RN_CONTAINER_SOURCES = ['react-native', 'react-native-safe-area-context'];
-
-// 'nothing' | 'use' (with the entity path) | 'foreign' for one JSX element. `name` is '' for `<>`; `bindings` maps a
-// local name to {source, imported}; `resolveEntity(source, imported)` is the path of the entity the import reaches.
-function classifyRnElement(name, bindings, resolveEntity, ownPath) {
-  if (name === '') return { kind: 'nothing' };
-  const simple = /^[A-Za-z_$][\w$]*$/.test(name);
-  if (name === 'React.Fragment') {
-    const react = bindings.get('React');
-    return react === undefined || react.source === 'react' ? { kind: 'nothing' } : { kind: 'foreign' };
-  }
-  if (!simple) return { kind: 'foreign' }; // a member element (Animated.View), a namespaced one
-  const b = bindings.get(name);
-  if (b === undefined) return { kind: 'foreign' };
-  if (b.source === 'react' && b.imported === 'Fragment') return { kind: 'nothing' };
-  if (RN_CONTAINER_SOURCES.includes(b.source) && RN_CONTAINERS.includes(b.imported)) return { kind: 'nothing' };
-  const owner = resolveEntity(b.source, b.imported);
-  if (owner !== null && owner !== ownPath) return { kind: 'use', path: owner };
-  return { kind: 'foreign' };
-}
-
-const CONTAINERS = { angular: ANGULAR_CONTAINERS.slice(), reactNative: RN_CONTAINERS.slice() };
+const { UsageError, cmp, isFile } = entities;
 
 // ---------------------------------------------------------------------------
 // Files of an entity folder
@@ -117,10 +83,6 @@ function entityFiles(root, folder, skipDesign = true) {
   return out.sort(cmp);
 }
 
-const TEST_OR_STORY_RE = /\.(?:spec|test|stories)\./;
-const isAngularFile = (f) => f.endsWith('.ts') && !f.endsWith('.d.ts') && !/\.(?:spec|stories)\.ts$/.test(f);
-const isRnFile = (f) => /\.(?:tsx|jsx)$/.test(f) && !TEST_OR_STORY_RE.test(path.posix.basename(f));
-
 function readText(root, rel) {
   return fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8').replace(/^﻿/, '');
 }
@@ -141,7 +103,7 @@ function lineTable(text) {
 }
 
 // ---------------------------------------------------------------------------
-// A small lexer for strings, comments and templates (shared by both adapters)
+// A small lexer for strings, comments and templates (shared by the adapters)
 // ---------------------------------------------------------------------------
 
 // Each skip function returns the index after the construct, or -1 when it is not terminated.
@@ -163,19 +125,60 @@ function skipQuoted(t, i) {
   return -1;
 }
 
+// The index after the regular expression literal at `i` (a `/`), or -1 when it does not close on its line.
+function skipRegex(t, i) {
+  let inClass = false;
+  for (let j = i + 1; j < t.length && t[j] !== '\n'; j++) {
+    if (t[j] === '\\') j++;
+    else if (t[j] === '[') inClass = true;
+    else if (t[j] === ']') inClass = false;
+    else if (t[j] === '/' && !inClass) return j + 1;
+  }
+  return -1;
+}
+
+// The index after one word or punctuator of code at `i`. `state` ({prev, prevWord}) is what exprStart() reads, so that
+// the next `/` is known to open a regular expression or to divide.
+function codeToken(t, i, state) {
+  const c = t[i];
+  if (/\s/.test(c)) return i + 1;
+  const w = /[\w$]+/y;
+  w.lastIndex = i;
+  const word = w.exec(t);
+  if (word !== null) {
+    state.prev = word[0][word[0].length - 1];
+    state.prevWord = t[i - 1] === '.' ? '' : word[0]; // `a.of / 2`: a property named like a keyword divides
+    return i + word[0].length;
+  }
+  // `i++ / 2` and `a! / 2`: a postfix operator leaves what stood before it
+  if ((c === '+' || c === '-') && t[i + 1] === c) return i + 2;
+  if (c === '!' && t[i + 1] !== '=' && !exprStart(state.prev, state.prevWord)) return i + 1;
+  state.prev = c;
+  state.prevWord = '';
+  return i + 1;
+}
+
+// A string, a template or a regular expression just ended: the next `/` divides.
+const afterLiteral = (state) => { state.prev = '"'; state.prevWord = ''; };
+
 // The code of a `${...}` substitution or of a braced expression, up to its unmatched `}` (its index), or -1.
 function skipBraced(t, i) {
   let depth = 0;
   let j = i;
+  const state = { prev: '', prevWord: '' };
   while (j < t.length) {
     const c = t[j];
     if (c === '/' && t[j + 1] === '/') { const e = t.indexOf('\n', j); j = e < 0 ? t.length : e; continue; }
     if (c === '/' && t[j + 1] === '*') { j = skipBlockComment(t, j); if (j < 0) return -1; continue; }
-    if (c === '\'' || c === '"') { j = skipQuoted(t, j); if (j < 0) return -1; continue; }
-    if (c === '`') { j = skipTemplate(t, j); if (j < 0) return -1; continue; }
+    if (c === '\'' || c === '"') { j = skipQuoted(t, j); if (j < 0) return -1; afterLiteral(state); continue; }
+    if (c === '`') { j = skipTemplate(t, j); if (j < 0) return -1; afterLiteral(state); continue; }
+    if (c === '/' && exprStart(state.prev, state.prevWord)) {
+      const e = skipRegex(t, j);
+      if (e >= 0) { j = e; afterLiteral(state); continue; }
+    }
     if (c === '{') depth++;
     else if (c === '}') { if (depth === 0) return j; depth--; }
-    j++;
+    j = codeToken(t, j, state);
   }
   return -1;
 }
@@ -197,16 +200,22 @@ function skipTemplate(t, i) {
   return -1;
 }
 
-// The text with every comment replaced by spaces (newlines kept), so an offset keeps its line. With `blankStrings`
-// the content of a string or a template is blanked too. An unterminated construct is blanked to the end: the
-// Angular adapter is lenient, the compiler reports it.
+// The text with every comment and the content of every regular expression literal replaced by spaces (newlines
+// kept), so an offset keeps its line. With `blankStrings` the content of a string or a template is blanked too. An unterminated construct is blanked to the end: the
+// markup adapter is lenient, the platform compiler reports it.
 function maskTs(text, blankStrings) {
   const out = text.split('');
   const blank = (from, to) => { for (let k = from; k < to; k++) if (out[k] !== '\n' && out[k] !== '\r') out[k] = ' '; };
+  const state = { prev: '', prevWord: '' };
   let i = 0;
   while (i < text.length) {
     const c = text[i];
-    if (c === '/' && text[i + 1] === '/') {
+    const regexEnd = c === '/' && text[i + 1] !== '/' && text[i + 1] !== '*' && exprStart(state.prev, state.prevWord) ? skipRegex(text, i) : -1;
+    if (regexEnd >= 0) {
+      blank(i + 1, regexEnd - 1);
+      i = regexEnd;
+      afterLiteral(state);
+    } else if (c === '/' && text[i + 1] === '/') {
       const e = text.indexOf('\n', i);
       const end = e < 0 ? text.length : e;
       blank(i, end);
@@ -221,192 +230,22 @@ function maskTs(text, blankStrings) {
       const end = e < 0 ? Math.max(text.indexOf('\n', i), i + 1) : e;
       if (blankStrings) blank(i + 1, e < 0 ? end : e - 1);
       i = end < 0 ? text.length : end;
+      afterLiteral(state);
     } else if (c === '`') {
       const e = skipTemplate(text, i);
       const end = e < 0 ? text.length : e;
       if (blankStrings) blank(i + 1, e < 0 ? end : e - 1);
       i = end;
-    } else i++;
+      afterLiteral(state);
+    } else i = codeToken(text, i, state);
   }
   return out.join('');
 }
 
-// ---------------------------------------------------------------------------
-// Angular adapter (UI-SCK-3, UI-SCK-4)
-// ---------------------------------------------------------------------------
-
 const skipSpace = (t, i) => { let j = i; while (j < t.length && /\s/.test(t[j])) j++; return j; };
 
-// The end of the value that starts at `i` in an object literal: the index of its `,` or of the `}` that closes the object.
-function skipValue(t, i) {
-  let depth = 0;
-  let j = i;
-  while (j < t.length) {
-    const c = t[j];
-    if (c === '\'' || c === '"') { const e = skipQuoted(t, j); j = e < 0 ? t.length : e; continue; }
-    if (c === '`') { const e = skipTemplate(t, j); j = e < 0 ? t.length : e; continue; }
-    if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) return j; depth--; }
-    else if (c === ',' && depth === 0) return j;
-    j++;
-  }
-  return t.length;
-}
-
-// The properties of the `@Component(` argument that opens at `open` (the index of its `(`), read from the
-// comment-masked text: {props: Map key -> {start, end, line}, objectLine} or {notObject: true}.
-function componentProps(t, open, lineOf) {
-  let i = skipSpace(t, open + 1);
-  if (t[i] !== '{') return { notObject: true, line: lineOf(open) };
-  i++;
-  const props = new Map();
-  while (i < t.length) {
-    i = skipSpace(t, i);
-    while (t[i] === ',') i = skipSpace(t, i + 1);
-    if (i >= t.length || t[i] === '}') break;
-    if (t.startsWith('...', i)) { i = skipValue(t, i); continue; }
-    const keyStart = i;
-    let key;
-    if (t[i] === '\'' || t[i] === '"') {
-      const e = skipQuoted(t, i);
-      if (e < 0) break;
-      key = t.slice(i + 1, e - 1);
-      i = e;
-    } else {
-      const m = /^[\w$]+/.exec(t.slice(i, i + 80));
-      if (m === null) { i = skipValue(t, i); continue; }
-      key = m[0];
-      i += key.length;
-    }
-    i = skipSpace(t, i);
-    if (t[i] !== ':') {
-      // a shorthand `template,` or a method: not a literal
-      const end = skipValue(t, i);
-      props.set(key, { start: keyStart, end, line: lineOf(keyStart), shorthand: true });
-      i = end;
-      continue;
-    }
-    i = skipSpace(t, i + 1);
-    const end = skipValue(t, i);
-    props.set(key, { start: i, end, line: lineOf(keyStart) });
-    i = end;
-  }
-  return { props };
-}
-
-// The string literal of a property value: {text, offset} (the offset of its content in the file) or null.
-function stringLiteral(t, prop) {
-  if (prop.shorthand) return null;
-  const end = prop.start + t.slice(prop.start, prop.end).trimEnd().length;
-  const q = t[prop.start];
-  let e;
-  if (q === '\'' || q === '"') e = skipQuoted(t, prop.start);
-  else if (q === '`') e = skipTemplate(t, prop.start);
-  else return null;
-  if (e !== end) return null;
-  const text = t.slice(prop.start + 1, end - 1);
-  if (q === '`' && text.includes('${')) return null;
-  return { text, offset: prop.start + 1 };
-}
-
-// The components of one `.ts` file: [{selector, template, templateUrl, unreadable: [{line, reason}]}].
-function angularComponents(raw) {
-  const lineOf = lineTable(raw);
-  const noComments = maskTs(raw, false);
-  const noStrings = maskTs(raw, true);
-  const comps = [];
-  const re = /@Component\s*\(/g;
-  let m;
-  while ((m = re.exec(noStrings)) !== null) {
-    const open = m.index + m[0].length - 1;
-    const c = { selector: null, template: null, templateUrl: null, unreadable: [], lineOf };
-    comps.push(c);
-    const r = componentProps(noComments, open, lineOf);
-    if (r.notObject) { c.unreadable.push({ line: r.line, reason: 'the argument of @Component is not an object literal' }); continue; }
-    const sel = r.props.get('selector');
-    if (sel !== undefined) {
-      const lit = stringLiteral(noComments, sel);
-      if (lit !== null && ANGULAR_SELECTOR_RE.test(lit.text.trim())) c.selector = lit.text.trim();
-    }
-    for (const key of ['template', 'templateUrl']) {
-      const p = r.props.get(key);
-      if (p === undefined) continue;
-      const lit = stringLiteral(noComments, p);
-      if (lit === null) c.unreadable.push({ line: p.line, reason: `${key} is not a string literal` });
-      else c[key] = { text: lit.text, offset: lit.offset, line: p.line };
-    }
-  }
-  return comps;
-}
-
-// The elements of an Angular template text: [{name, offset}] for each opening or self-closing tag. Text, comments,
-// interpolation, attribute values and the control flow are not elements (UI-SCK-3).
-function angularElements(t) {
-  const out = [];
-  const CONTROL_RE = /^@(if|else|for|switch|case|default|defer|placeholder|loading|error|empty|let)\b/;
-  let i = 0;
-  while (i < t.length) {
-    const c = t[i];
-    if (c === '{' && t[i + 1] === '{') {
-      const e = t.indexOf('}}', i + 2);
-      if (e < 0) break;
-      i = e + 2;
-    } else if (c === '@') {
-      const m = CONTROL_RE.exec(t.slice(i, i + 16));
-      if (m === null) { i++; continue; }
-      i += m[0].length;
-      if (m[1] === 'let') {
-        // the declaration ends at the first `;` outside a string
-        while (i < t.length && t[i] !== ';') {
-          if (t[i] === '\'' || t[i] === '"') { const e = skipQuoted(t, i); i = e < 0 ? t.length : e; } else i++;
-        }
-        continue;
-      }
-      let j = skipSpace(t, i);
-      if (m[1] === 'else' && /^if\b/.test(t.slice(j, j + 3))) j = skipSpace(t, j + 2);
-      if (t[j] === '(') {
-        let depth = 0;
-        for (; j < t.length; j++) {
-          const d = t[j];
-          if (d === '\'' || d === '"') { const e = skipQuoted(t, j); j = (e < 0 ? t.length : e) - 1; } else if (d === '(') depth++;
-          else if (d === ')' && --depth === 0) { j++; break; }
-        }
-        i = j;
-      }
-    } else if (c === '<') {
-      if (t.startsWith('<!--', i)) {
-        const e = t.indexOf('-->', i + 4);
-        i = e < 0 ? t.length : e + 3;
-        continue;
-      }
-      const next = t[i + 1];
-      if (next === '/' || next === '!') {
-        const e = t.indexOf('>', i);
-        i = e < 0 ? t.length : e + 1;
-        continue;
-      }
-      if (!/[A-Za-z]/.test(next || '')) { i++; continue; }
-      const m = /^[^\s/>]+/.exec(t.slice(i + 1, i + 120));
-      out.push({ name: m[0], offset: i });
-      // to the end of the tag: an attribute value may hold a `>`
-      let j = i + 1 + m[0].length;
-      while (j < t.length && t[j] !== '>') {
-        if (t[j] === '"' || t[j] === '\'') { const e = t.indexOf(t[j], j + 1); j = e < 0 ? t.length : e + 1; } else j++;
-      }
-      i = j + 1;
-      // the body of these is raw text, never markup
-      const lower = m[0].toLowerCase();
-      if (lower === 'style' || lower === 'script') {
-        const e = t.toLowerCase().indexOf(`</${lower}`, i);
-        i = e < 0 ? t.length : e;
-      }
-    } else i++;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------
-// React Native adapter (UI-SCK-5, UI-SCK-18)
+// JSX scan, imports and re-exports (UI-SCK-36)
 // ---------------------------------------------------------------------------
 
 // The index after the type-argument list that opens at `i` (a `<`), or -1 when it does not close. Nested lists, the
@@ -436,12 +275,41 @@ function exprStart(prev, prevWord) {
   return EXPR_START_CHARS.includes(prev);
 }
 
+// The static text of an expression that is one string or template literal (of a template, without its substitutions),
+// else null. `code` is what stands between the braces; comments are allowed around the literal.
+function literalText(code) {
+  const source = maskTs(code, false).trim();
+  if (source[0] === '\'' || source[0] === '"') return skipQuoted(source, 0) === source.length ? source.slice(1, -1) : null;
+  if (source[0] !== '`' || skipTemplate(source, 0) !== source.length) return null;
+  let text = '';
+  for (let i = 1; i < source.length - 1; i++) {
+    if (source[i] === '\\') { text += source.slice(i, i + 2); i++; } else if (source[i] === '$' && source[i + 1] === '{') i = skipBraced(source, i + 2);
+    else text += source[i];
+  }
+  return text;
+}
+
+// The characters that begin and continue a JavaScript identifier, for the names of tags, imports and exports.
+const ID_START = '[\\p{ID_Start}$_]';
+const ID_PART = '[\\p{ID_Continue}$\\u200C\\u200D]';
+// What may follow the `<` of an element: the start of its name, or `>` of a fragment.
+const TAG_OPEN_RE = new RegExp(`${ID_START}|>`, 'uy');
+
 // Scans JSX, skipping comments, strings and templates. Returns [{name, line}] for each opening or self-closing
-// element (`name` is '' for a fragment) or throws ScanError for a scan that cannot end.
-function scanJsx(text) {
+// element (`name` is '' for a fragment) or throws ScanError for a scan that cannot end. `watch`, when given, is
+// {word, offsets, plain}: `offsets` receives the offset after each `word` that stands in code (never one of a comment,
+// a string, a template, a regular expression or the text of an element); `plain` reads `<` as no element. With
+// `detail` each element also carries `attrs` ([{name, line, literal}]) and `texts` ([{line, text}], its own literal
+// text: JSX text and a string or template literal that is itself a child); `literal` is the static text of a literal
+// value, else null. `comments`, when given, is a Map that receives {start, end, kind, raw} by the start offset.
+function scanJsx(text, watch = {}) {
   const lineOf = lineTable(text);
   const elements = [];
   const s = { t: text, i: 0 };
+
+  const noteComment = (start, end, kind) => {
+    if (watch.comments !== undefined) watch.comments.set(start, { start, end, kind, raw: s.t.slice(start, end) });
+  };
 
   // JavaScript code up to the unmatched `}` when `nested` (s.i is left on it), or to the end of the file.
   const code = (nested) => {
@@ -452,10 +320,16 @@ function scanJsx(text) {
     while (s.i < t.length) {
       const c = t[s.i];
       if (/\s/.test(c)) { s.i++; continue; }
-      if (c === '/' && t[s.i + 1] === '/') { const e = t.indexOf('\n', s.i); s.i = e < 0 ? t.length : e; continue; }
+      if (c === '/' && t[s.i + 1] === '/') {
+        const e = t.indexOf('\n', s.i);
+        noteComment(s.i, e < 0 ? t.length : e, 'line');
+        s.i = e < 0 ? t.length : e;
+        continue;
+      }
       if (c === '/' && t[s.i + 1] === '*') {
         const e = skipBlockComment(t, s.i);
         if (e < 0) throw new ScanError('unterminated comment', lineOf(s.i));
+        noteComment(s.i, e, 'block');
         s.i = e;
         continue;
       }
@@ -479,22 +353,19 @@ function scanJsx(text) {
       }
       if (c === '/' && exprStart(prev, prevWord)) {
         // a regular expression literal, which may hold a quote
-        let j = s.i + 1;
-        let inClass = false;
-        while (j < t.length && t[j] !== '\n') {
-          if (t[j] === '\\') { j += 2; continue; }
-          if (t[j] === '[') inClass = true;
-          else if (t[j] === ']') inClass = false;
-          else if (t[j] === '/' && !inClass) break;
-          j++;
-        }
-        if (t[j] === '/') { s.i = j + 1; prev = '"'; prevWord = ''; continue; }
+        const e = skipRegex(t, s.i);
+        if (e >= 0) { s.i = e; prev = '"'; prevWord = ''; continue; }
       }
-      if (c === '<' && exprStart(prev, prevWord) && /[A-Za-z_$>]/.test(t[s.i + 1] || '')) {
+      TAG_OPEN_RE.lastIndex = s.i + 1;
+      if (c === '<' && !watch.plain && exprStart(prev, prevWord) && TAG_OPEN_RE.test(t)) {
         if (element()) { prev = ')'; prevWord = ''; continue; }
       }
       const w = /^[\w$]+/.exec(t.slice(s.i, s.i + 80));
-      if (w !== null) { s.i += w[0].length; prev = w[0][w[0].length - 1]; prevWord = w[0]; continue; }
+      if (w !== null) {
+        if (w[0] === watch.word && !nested) watch.offsets.push(s.i + w[0].length);
+        s.i += w[0].length; prev = w[0][w[0].length - 1]; prevWord = w[0];
+        continue;
+      }
       prev = c; prevWord = ''; s.i++;
     }
     if (nested) throw new ScanError('unterminated expression', lineOf(t.length));
@@ -510,9 +381,11 @@ function scanJsx(text) {
       if (s.t[k] === '/' && s.t[k + 1] === '*') {
         const e = skipBlockComment(s.t, k);
         if (e < 0) throw new ScanError('unterminated comment', lineOf(k));
+        noteComment(k, e, 'block');
         k = e;
       } else if (s.t[k] === '/' && s.t[k + 1] === '/') {
         const e = s.t.indexOf('\n', k);
+        noteComment(k, e < 0 ? s.t.length : e, 'line');
         k = e < 0 ? s.t.length : e;
       } else return k;
     }
@@ -527,19 +400,27 @@ function scanJsx(text) {
     const fail = () => { s.i = start; elements.length = mark; return false; };
     const line = lineOf(start);
     if (t[start + 1] === '>') {
-      elements.push({ name: '', line });
+      const fragment = { name: '', line, ...(watch.detail ? { attrs: [], texts: [] } : {}) };
+      elements.push(fragment);
       s.i = start + 2;
-      children(line);
+      children(line, fragment);
       return true;
     }
-    const nameRe = /[A-Za-z_$][\w$-]*(?:[.:][A-Za-z_$][\w$-]*)*/y;
+    const segment = `${ID_START}(?:${ID_PART}|-)*`;
+    const nameRe = new RegExp(`${segment}(?:[.:]${segment})*`, 'uy');
     nameRe.lastIndex = start + 1;
     const nm = nameRe.exec(t);
     if (nm === null) return fail();
     // `<T extends X>(x) => x` and `<T,>(x) => x` are generic arrow functions, which a .tsx file needs the
     // `extends` or the comma for: no JSX attribute list starts with the word `extends` and a type constraint.
-    if (/^\s+extends\s+[^\s=/>]/.test(t.slice(start + 1 + nm[0].length, start + 1 + nm[0].length + 40))) return fail();
-    elements.push({ name: nm[0], line });
+    const afterName = start + 1 + nm[0].length;
+    const word = skipTagSpace(afterName);
+    if (word > afterName && /^extends(?:\s|\/[/*])/.test(t.slice(word, word + 9))) {
+      const constraint = skipTagSpace(word + 7);
+      if (t[constraint] !== undefined && !'=/>'.includes(t[constraint])) return fail();
+    }
+    const record = { name: nm[0], line, ...(watch.detail ? { attrs: [], texts: [] } : {}) };
+    elements.push(record);
     let j = start + 1 + nm[0].length;
     // `<LoginForm<string> a={1} />`: the type arguments of a generic element are skipped, the element is still one
     if (t[skipTagSpace(j)] === '<') {
@@ -552,12 +433,14 @@ function scanJsx(text) {
       const c = t[j];
       if (c === undefined) return fail();
       if (c === '/' && t[j + 1] === '>') { s.i = j + 2; return true; }
-      if (c === '>') { s.i = j + 1; children(line); return true; }
+      if (c === '>') { s.i = j + 1; children(line, record); return true; }
       if (c === '{') { s.i = j; container(); j = s.i; continue; }
       const attr = /[A-Za-z_$][\w$-]*(?::[A-Za-z_$][\w$-]*)?/y;
       attr.lastIndex = j;
       const am = attr.exec(t);
       if (am === null) return fail();
+      const attribute = { name: am[0], line: watch.detail ? lineOf(j) : 0, literal: null };
+      record.attrs?.push(attribute);
       j = skipTagSpace(j + am[0].length);
       if (t[j] !== '=') continue;
       j = skipTagSpace(j + 1);
@@ -565,8 +448,14 @@ function scanJsx(text) {
       if (v === '"' || v === '\'') {
         const e = t.indexOf(v, j + 1);
         if (e < 0) throw new ScanError('unterminated string', lineOf(j));
+        attribute.literal = t.slice(j + 1, e);
         j = e + 1;
-      } else if (v === '{') { s.i = j; container(); j = s.i; } else if (v === '<') {
+      } else if (v === '{') {
+        s.i = j;
+        container();
+        if (watch.detail) attribute.literal = literalText(t.slice(j + 1, s.i - 1));
+        j = s.i;
+      } else if (v === '<') {
         s.i = j;
         if (!element()) return fail();
         j = s.i;
@@ -575,20 +464,35 @@ function scanJsx(text) {
   };
 
   // The children of an element whose opening tag ended, up to its closing tag.
-  const children = (openLine) => {
+  const children = (openLine, owner) => {
     const t = s.t;
     while (s.i < t.length) {
       const c = t[s.i];
       if (c === '<') {
         if (t[s.i + 1] === '/') {
-          const e = t.indexOf('>', s.i);
+          const closing = new RegExp(`(?:${ID_PART}|[.:-])*`, 'uy');
+          closing.lastIndex = skipTagSpace(s.i + 2);
+          closing.exec(t);
+          const e = t.indexOf('>', skipTagSpace(closing.lastIndex));
           if (e < 0) break;
           s.i = e + 1;
           return;
         }
         if (!element()) throw new ScanError('malformed JSX element', lineOf(s.i));
-      } else if (c === '{') container();
-      else s.i++; // text: quotes and apostrophes in it are no strings
+      } else if (c === '{') {
+        const open = s.i;
+        container();
+        if (watch.detail) {
+          const text = literalText(t.slice(open + 1, s.i - 1));
+          if (text !== null && text.trim() !== '') owner.texts.push({ line: lineOf(open), text });
+        }
+      } else if (watch.detail) {
+        // text up to the next element or expression; quotes and apostrophes in it are no strings
+        const from = s.i;
+        while (s.i < t.length && t[s.i] !== '<' && t[s.i] !== '{') s.i++;
+        const text = t.slice(from, s.i);
+        if (text.trim() !== '') owner.texts.push({ line: lineOf(from + text.search(/\S/)), text });
+      } else s.i++; // text: quotes and apostrophes in it are no strings
     }
     throw new ScanError('unterminated JSX element', openLine);
   };
@@ -597,66 +501,209 @@ function scanJsx(text) {
   return elements;
 }
 
+// The tokens of one `import` or `export` statement from `from` on, comments and line breaks between them skipped: names, strings
+// (`{string}`) and single characters. `next()` gives null at the end of the text or at an unterminated construct.
+function tokenReader(text, from) {
+  let i = from;
+  const next = () => {
+    for (;;) {
+      i = skipSpace(text, i);
+      if (text.startsWith('//', i)) { const e = text.indexOf('\n', i); i = e < 0 ? text.length : e; continue; }
+      if (text.startsWith('/*', i)) { const e = skipBlockComment(text, i); if (e < 0) return null; i = e; continue; }
+      break;
+    }
+    if (i >= text.length) return null;
+    if (text[i] === '\'' || text[i] === '"') {
+      const e = skipQuoted(text, i);
+      if (e < 0) return null;
+      const string = text.slice(i + 1, e - 1);
+      i = e;
+      return { string };
+    }
+    if (text[i] === '`') {
+      // a template without substitutions is a string; any other stays the single character
+      const e = skipTemplate(text, i);
+      if (e >= 0 && !text.slice(i + 1, e - 1).includes('${')) {
+        const string = text.slice(i + 1, e - 1);
+        i = e;
+        return { string };
+      }
+    }
+    const word = new RegExp(`${ID_PART}+`, 'uy');
+    word.lastIndex = i;
+    const m = word.exec(text);
+    const token = m === null ? text[i] : m[0];
+    i += token.length;
+    return token;
+  };
+  return next;
+}
+
+const NAME_RE = new RegExp(`^${ID_START}${ID_PART}*$`, 'u');
+const isName = (token) => typeof token === 'string' && NAME_RE.test(token);
+// a name of a list may also be a string literal: `a as 'x y'`
+const nameOf = (token) => (typeof token === 'string' ? token : token.string);
+
+// The names of a `{...}` clause after its `{`, as [outer, inner]: `a` gives [a, a], `a as b` gives [b, a] (`b` is the
+// local name of an import and the exported name of a re-export). A type is left out. `token` is what follows the `{`;
+// the closing `}` is read. null when this is no such clause.
+function namedClause(next, token) {
+  const names = [];
+  while (token !== '}') {
+    const words = [];
+    for (; token !== ',' && token !== '}'; token = next()) {
+      if (token === null || (typeof token !== 'object' && !isName(token))) return null;
+      words.push(nameOf(token));
+    }
+    // `type A` and `type A as B` name a type; `type` and `type as B` name a value called `type`
+    const typeOnly = words[0] === 'type' && (words.length === 2 || words.length === 4);
+    if (!typeOnly && words.length === 1) names.push([words[0], words[0]]);
+    else if (!typeOnly && words.length === 3 && words[1] === 'as') names.push([words[2], words[0]]);
+    if (token === ',') token = next();
+  }
+  return names;
+}
+
+// The `from '<source>'` that `token` opens: the source, or null.
+function fromSource(next, token) {
+  if (token !== 'from') return null;
+  const source = next();
+  return source !== null && typeof source === 'object' ? source.string : null;
+}
+
+// The bindings [local, imported] of the statement whose `import` word ends at `from`, with its source, or null when it
+// is no import with a `from` clause (a side effect, `import(`, `import.meta`) or one of types only.
+function importStatement(text, from) {
+  const next = tokenReader(text, from);
+  let names = [];
+  let token = next();
+  if (token === 'type') {
+    token = next();
+    if (token !== 'from' && token !== ',') return null; // `import type X`; `import type from 'x'` names a value
+    names.push(['type', 'default']);
+    if (token === ',') token = next();
+  } else if (isName(token)) {
+    names.push([token, 'default']);
+    token = next();
+    if (token === ',') token = next();
+  }
+  if (token === '*') {
+    if (next() !== 'as') return null;
+    const local = next();
+    if (!isName(local)) return null;
+    names.push([local, '*']);
+    token = next();
+  } else if (token === '{') {
+    const clause = namedClause(next, next());
+    if (clause === null) return null;
+    names = names.concat(clause);
+    token = next();
+  }
+  const source = fromSource(next, token);
+  return source === null ? null : { source, names };
+}
+
+// The statement whose `export` word ends at `from`, as the entries of reExports(); none when it re-exports nothing.
+function reExportStatement(text, from) {
+  const next = tokenReader(text, from);
+  const token = next();
+  if (token === '*') {
+    // `export * as ns` names a member, never an element
+    const source = fromSource(next, next());
+    return source === null ? [] : [{ star: true, source }];
+  }
+  if (token !== '{') return []; // a declaration, or `export type`
+  const clause = namedClause(next, next());
+  if (clause === null) return [];
+  const source = fromSource(next, next());
+  return source === null ? [] : clause.map(([exported, imported]) => ({ imported, exported, source }));
+}
+
+// The offsets after each `word` that stands in the code of a file; a scan that cannot end keeps those before. A file
+// that is `plain` holds no JSX, so a type argument or assertion in it is never taken for an element.
+function wordsInCode(text, word, plain) {
+  const offsets = [];
+  try { scanJsx(text, { word, offsets, plain }); } catch (e) { if (!(e instanceof ScanError)) throw e; }
+  return offsets;
+}
+
+// The specifier of the statement or call that starts with the word ending at `from`, or null. `kind` is 'side-effect'
+// (`import 'x'`), 'from' or 'call' (a dynamic import or a require call).
+function specifierAt(text, from, word) {
+  const next = tokenReader(text, from);
+  let token = next();
+  const called = () => {
+    const source = next();
+    return source !== null && typeof source === 'object' ? { source: source.string, kind: 'call' } : null;
+  };
+  if (word === 'require') return token === '(' ? called() : null;
+  if (word === 'import') {
+    if (token !== null && typeof token === 'object') return { source: token.string, kind: 'side-effect' };
+    if (token === '(') return called();
+  }
+  // the clause up to `from`: names, `*`, commas and braces, with string names inside the braces
+  for (let depth = 0; token !== null; token = next()) {
+    if (token === '{') depth++;
+    else if (token === '}') depth--;
+    else if (typeof token === 'object') { if (depth === 0) return null; } else if (token === 'from' && depth === 0) {
+      const source = next();
+      if (source !== null && typeof source === 'object') return { source: source.string, kind: 'from' };
+      token = source;
+      if (token === null) return null;
+    } else if (token !== ',' && token !== '*' && !isName(token)) return null;
+  }
+  return null;
+}
+
+// Every module specifier that stands in the code of a file (never one of a comment, a string or the text of an element),
+// type-only statements included: [{source, kind, offset}] in the order of the file.
+function moduleSpecifiers(text, plain) {
+  const out = [];
+  for (const word of ['import', 'export', 'require']) {
+    for (const offset of wordsInCode(text, word, plain)) {
+      const found = specifierAt(text, offset, word);
+      if (found !== null) out.push({ ...found, offset: offset - word.length });
+    }
+  }
+  return out.sort((a, b) => a.offset - b.offset);
+}
+
 // The value imports of a file as a map of the local name to {source, imported} (`imported` is the exported name,
-// 'default' or '*'), read at the line starts, which keeps a commented-out line out.
+// 'default' or '*'). The JSX scan says which `import` words stand in code.
 function importBindings(text) {
   const map = new Map();
-  const re = /^[ \t]*import\s+(type\s+)?([^;'"]*?)\s*from\s*(['"])([^'"\n]+)\3/gm;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    if (m[1] !== undefined) continue; // `import type`
-    const source = m[4];
-    let clause = m[2].trim();
-    const named = /\{([^}]*)\}/.exec(clause);
-    if (named !== null) {
-      for (const part of named[1].split(',')) {
-        const p = part.trim();
-        if (p === '' || /^type\s/.test(p)) continue;
-        const as = /^([\w$]+)\s+as\s+([\w$]+)$/.exec(p);
-        if (as !== null) map.set(as[2], { source, imported: as[1] });
-        else if (/^[\w$]+$/.test(p)) map.set(p, { source, imported: p });
-      }
-      clause = clause.replace(named[0], '').trim();
-    }
-    const ns = /\*\s*as\s+([\w$]+)/.exec(clause);
-    if (ns !== null) { map.set(ns[1], { source, imported: '*' }); clause = clause.replace(ns[0], '').trim(); }
-    const def = /^([A-Za-z_$][\w$]*)\s*,?$/.exec(clause);
-    if (def !== null) map.set(def[1], { source, imported: 'default' });
+  for (const offset of wordsInCode(text, 'import', false)) {
+    const statement = importStatement(text, offset);
+    if (statement === null) continue;
+    for (const [local, imported] of statement.names) map.set(local, { source: statement.source, imported });
   }
   return map;
 }
 
 // The `export ... from` statements of a file: {star: true, source} for `export *`, {exported, imported, source} for
 // each name of `export { a as b }`.
-function reExports(text) {
-  const out = [];
-  const re = /^[ \t]*export\s+(type\s+)?(\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\3/gm;
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    if (m[1] !== undefined) continue;
-    const source = m[4];
-    if (m[2][0] === '*') {
-      if (/\bas\b/.test(m[2])) continue; // a namespace export names a member, never an element
-      out.push({ star: true, source });
-      continue;
-    }
-    for (const part of m[2].slice(1, -1).split(',')) {
-      const p = part.trim();
-      if (p === '' || /^type\s/.test(p)) continue;
-      const as = /^([\w$]+)\s+as\s+([\w$]+)$/.exec(p);
-      if (as !== null) out.push({ imported: as[1], exported: as[2], source });
-      else if (/^[\w$]+$/.test(p)) out.push({ imported: p, exported: p, source });
-    }
-  }
-  return out;
+function reExports(text, plain) {
+  return wordsInCode(text, 'export', plain).flatMap((offset) => reExportStatement(text, offset));
 }
 
 // True when the text exports the name by a declaration or an export list. `export *` never carries a default.
-function declaresExport(text, name) {
+function declaresExport(text, name, plain) {
   if (text === null || name === 'default' || name === '*') return false;
-  const n = name.replace(/\$/g, '\\$');
-  return new RegExp(`\\bexport\\s+(?:async\\s+)?(?:function\\*?|class|const|let|var|enum)\\s+${n}\\b`).test(text)
-    || new RegExp(`\\bexport\\s*\\{[^}]*\\b${n}\\b[^}]*\\}`).test(text);
+  return wordsInCode(text, 'export', plain).some((offset) => {
+    const next = tokenReader(text, offset);
+    let token = next();
+    if (token === '{') {
+      for (token = next(); token !== null && token !== '}'; token = next()) if (nameOf(token) === name) return true;
+      return false;
+    }
+    if (token === 'async') token = next();
+    if (token === 'function') {
+      token = next();
+      if (token === '*') token = next();
+    } else if (['class', 'const', 'let', 'var', 'enum'].includes(token)) token = next();
+    else return false;
+    return token === name;
+  });
 }
 
 // The `_support` folders that lie directly in a group folder `src/ui/base/<group>/` or a domain folder
@@ -676,32 +723,139 @@ function supportFolders(root) {
 }
 
 // ---------------------------------------------------------------------------
+// The adapters of the platform layers (UI-SCK-34, UI-SCK-37, UI-SCK-38)
+// ---------------------------------------------------------------------------
+
+// The directory that holds `stack/ui` and its sibling layers: `.claude/stack` in a project, `stack` in the source.
+const LAYERS_DIR = path.resolve(__dirname, '..', '..');
+const MANIFEST_KEY = 'compositionAdapter';
+
+const firstLine = (e) => String((e && e.message) || e).split('\n')[0];
+
+// The layers below `layersDir` whose `layer.json` declares `key`, a path inside the layer, in byte order of the layer name:
+// [{layer: 'stack/<name>', rel, file}]. A directory with no manifest is no layer and is skipped; anything broken is a
+// UsageError naming the layer, never a skipped one. It reads both `compositionAdapter` and `storybookBuild` (UI-WEB-577).
+function layerFiles(layersDir, key) {
+  const out = [];
+  for (const name of fs.readdirSync(layersDir).sort(cmp)) {
+    const dir = path.join(layersDir, name);
+    const manifestFile = path.join(dir, 'layer.json');
+    if (!isFile(manifestFile)) continue;
+    const layer = `stack/${name}`;
+    const bad = (why) => new UsageError(`${layer}: ${why}`);
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {
+      throw bad(`layer.json is not valid JSON: ${firstLine(e)}`);
+    }
+    if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) throw bad('layer.json must be a JSON object');
+    if (!Object.prototype.hasOwnProperty.call(manifest, key)) continue;
+    const rel = manifest[key];
+    const inside = typeof rel === 'string' && rel !== '' && !rel.includes('\\') && !path.posix.isAbsolute(rel) && !path.win32.isAbsolute(rel)
+      && !/^\.\.(\/|$)/.test(path.posix.normalize(rel));
+    if (!inside) throw bad(`layer.json: "${key}" must be a path inside the layer with "/" separators, got ${JSON.stringify(rel)}`);
+    const file = path.join(dir, ...rel.split('/'));
+    if (!isFile(file)) throw bad(`layer.json: "${key}" names no file: ${rel}`);
+    out.push({ layer, rel, file });
+  }
+  return out;
+}
+
+function loadAdapter({ layer, rel, file }) {
+  const bad = (why) => new UsageError(`${layer}: ${why}`);
+  let adapter;
+  try { adapter = require(file); } catch (e) { throw bad(`the composition adapter ${rel} cannot be loaded: ${firstLine(e)}`); }
+  const ok = adapter !== null && typeof adapter === 'object' && typeof adapter.create === 'function' && Array.isArray(adapter.extensions)
+    && adapter.extensions.length > 0 && adapter.extensions.every((x) => typeof x === 'string' && x.length > 1 && x.startsWith('.'));
+  if (!ok) throw bad(`the composition adapter ${rel} must export "extensions", a non-empty list of file endings, and "create"`);
+  return { layer, extensions: adapter.extensions, create: adapter.create };
+}
+
+// The adapters of every layer beside this one, in byte order of the layer name; anything broken is an error, never
+// a skipped adapter.
+function loadAdapters() {
+  const out = layerFiles(LAYERS_DIR, MANIFEST_KEY).map(loadAdapter);
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      // claims() matches by the end of a name, so an ending that ends another one takes the same files (UI-SCK-37)
+      for (const x of out[i].extensions) {
+        const y = out[j].extensions.find((z) => x.endsWith(z) || z.endsWith(x));
+        if (y !== undefined) throw new UsageError(`${out[i].layer} and ${out[j].layer} both read ${x.length > y.length ? x : y} files; select one of the two layers`);
+      }
+    }
+  }
+  return out;
+}
+
+const hasAdapter = () => loadAdapters().length > 0;
+
+const isObject = (v) => v !== null && typeof v === 'object';
+
+// An adapter call is synchronous. A promise is no result, and its rejection must not end the run a second time.
+function isPromise(v) {
+  if (!isObject(v) || typeof v.then !== 'function') return false;
+  v.then(() => {}, () => {});
+  return true;
+}
+
+// What is wrong with a record that read() returned, or null. `isUsed` says whether a path may stand in `uses`.
+function recordFault(record, isUsed) {
+  if (!isObject(record) || isPromise(record)) return 'it is neither null nor an object';
+  const at = (x) => isObject(x) && typeof x.file === 'string' && x.file !== '' && Number.isInteger(x.line) && x.line > 0;
+  const lists = {
+    uses: (x) => at(x) && isUsed(x.path),
+    slots: at,
+    foreign: (x) => at(x) && typeof x.name === 'string',
+    unreadable: (x) => at(x) && typeof x.reason === 'string',
+  };
+  for (const [name, ok] of Object.entries(lists)) {
+    if (!Array.isArray(record[name])) return `"${name}" is not a list`;
+    const bad = record[name].findIndex((x) => !ok(x));
+    if (bad >= 0) return `"${name}" entry ${bad + 1} is not of the contract: ${JSON.stringify(record[name][bad])}`;
+  }
+  return null;
+}
+
+// The reader of one adapter for one run, every call held to the contract (UI-SCK-38). `passes(e)` says that an error is
+// the project's own and keeps its treatment; `byPath` holds the entities.
+function openAdapter(adapter, shared, byPath, passes) {
+  const bad = (why) => new UsageError(`${adapter.layer}: the composition adapter ${why}`);
+  const call = (what, f) => {
+    try { return f(); } catch (e) {
+      if (passes(e)) throw e;
+      throw bad(`${what}: ${firstLine(e)}`);
+    }
+  };
+  const reader = call('cannot be created', () => adapter.create(shared));
+  if (!isObject(reader) || typeof reader.read !== 'function') throw bad('must create an object with a "read" function');
+  if (reader.prepare !== undefined && typeof reader.prepare !== 'function') throw bad('must create "prepare" as a function or leave it out');
+  const prepare = (entityPath, files) => {
+    if (reader.prepare === undefined) return;
+    const what = `failed to prepare ${entityPath}`;
+    if (isPromise(call(what, () => reader.prepare(entityPath, files)))) throw bad(`${what}: "prepare" returned a promise`);
+  };
+  const read = (file, ownPath) => {
+    const record = call(`failed to read ${file}`, () => reader.read(file, ownPath));
+    if (record === null) return null;
+    const fault = recordFault(record, (p) => byPath.has(p) && p !== ownPath);
+    if (fault !== null) throw bad(`returned a malformed record for ${file}: ${fault}`);
+    return record;
+  };
+  return { extensions: adapter.extensions, prepare, read };
+}
+
+// ---------------------------------------------------------------------------
 // compose
 // ---------------------------------------------------------------------------
 
-function compose(root) {
-  const { entries, problems } = entities.discover(root);
-  const filesOf = new Map(entries.map((e) => [e.path, entityFiles(root, e.path)]));
+// UI-SCK-45: a JSX component file that no adapter claims is unreadable, never a silent pass.
+const JSX_FILE_RE = /\.(?:tsx|jsx)$/;
+const PLAIN_RE = /\.[cm]?ts$/;
+const TEST_OR_STORY_RE = /\.(?:spec|test|stories)\./;
 
-  // Angular selectors of every entity folder, first path in byte order wins (UI-SCK-4)
-  const compsOf = new Map();
-  const selectors = new Map();
-  for (const e of entries) {
-    const comps = [];
-    for (const f of filesOf.get(e.path).filter(isAngularFile)) {
-      let raw;
-      try { raw = readText(root, f); } catch (_) { continue; }
-      if (!raw.includes('@Component')) continue;
-      for (const c of angularComponents(raw)) comps.push({ file: f, ...c });
-    }
-    compsOf.set(e.path, comps);
-    for (const c of comps) if (c.selector !== null && !selectors.has(c.selector)) selectors.set(c.selector, e.path);
-  }
-
-  const byPath = new Map(entries.map((e) => [e.path, e]));
-  const folders = entries.map((e) => e.path).sort((a, b) => b.length - a.length);
-  const entityOfFile = (file) => folders.find((p) => file.startsWith(`${p}/`)) || null;
-
+// `(from, source, imported) -> target or null`: the target an import of `imported` from `source` in `from` reaches.
+// `ownerOf(file)` names the target a file belongs to, or null: then the `export ... from` statements of the file are
+// followed, to the first file with a target.
+function importResolver(root, ownerOf) {
   let resolver = null;
   const resolve = (from, spec) => {
     if (resolver === null) resolver = linkage.makeResolver(root, linkage.loadTsconfig(root, { tsconfig: null }));
@@ -716,20 +870,18 @@ function compose(root) {
     }
     return textCache.get(file);
   };
-  // The entity an import of `imported` from `source` in `from` reaches: the one whose folder holds the resolved
-  // file, else through the `export ... from` statements of that file, to the first file in an entity folder.
   // `viaStar`: the file was reached by `export * from`, which carries no name of its own, so the file must declare it.
   const reach = (from, source, imported, seen, viaStar) => {
     const file = resolve(from, source);
     if (file === null) return null;
-    const own = entityOfFile(file);
-    if (own !== null) return viaStar && !declaresExport(textOf(file), imported) ? null : own;
+    const own = ownerOf(file);
+    if (own !== null) return viaStar && !declaresExport(textOf(file), imported, PLAIN_RE.test(file)) ? null : own;
     const key = `${file}\n${imported}`;
     if (seen.has(key)) return null;
     seen.add(key);
     const text = textOf(file);
     if (text === null) return null;
-    for (const r of reExports(text)) {
+    for (const r of reExports(text, PLAIN_RE.test(file))) {
       if (r.star || r.exported === imported) {
         const hit = reach(file, r.source, r.star ? imported : r.imported, seen, r.star);
         if (hit !== null) return hit;
@@ -737,16 +889,78 @@ function compose(root) {
     }
     return null;
   };
+  const memo = new Map();
+  return (from, source, imported) => {
+    const key = `${from}\n${source}\n${imported}`;
+    if (!memo.has(key)) memo.set(key, reach(from, source, imported, new Set()));
+    return memo.get(key);
+  };
+}
 
-  // The composition record of one set of files: the Angular components `comps` ({file, ...component}) and the React
-  // Native files `rnFiles`. `ownPath` is the entity that owns them (never reported as its own use), null for a
-  // `_support/` component, which no entity owns.
-  const build = (ownPath, comps, rnFiles) => {
+function compose(root) {
+  const { entries, problems } = entities.discover(root);
+  const adapters = loadAdapters();
+  const filesOf = new Map(entries.map((e) => [e.path, entityFiles(root, e.path)]));
+
+  const byPath = new Map(entries.map((e) => [e.path, e]));
+  const folders = entries.map((e) => e.path).sort((a, b) => b.length - a.length);
+  const entityOfFile = (file) => folders.find((p) => file.startsWith(`${p}/`)) || null;
+
+  // The entity an import reaches: the one whose folder holds the resolved file, else through re-exports.
+  const entityOfImport = importResolver(root, entityOfFile);
+
+  const readJsx = (file, classify) => {
+    if (TEST_OR_STORY_RE.test(path.posix.basename(file))) return null;
+    const record = { uses: [], slots: [], foreign: [], unreadable: [] };
+    let raw;
+    try { raw = readText(root, file); } catch (e) {
+      record.unreadable.push({ file, line: 1, reason: `the file cannot be read: ${e.message}` });
+      return record;
+    }
+    let found;
+    try { found = scanJsx(raw); } catch (e) {
+      if (!(e instanceof ScanError)) throw e;
+      record.unreadable.push({ file, line: e.line, reason: e.reason });
+      return record;
+    }
+    if (found.length === 0) return record;
+    const bindings = importBindings(raw);
+    const entityOf = (source, imported) => entityOfImport(file, source, imported);
+    for (const el of found) {
+      const k = classify(el.name, bindings, entityOf);
+      if (k.kind === 'use') record.uses.push({ path: k.path, file, line: el.line });
+      else if (k.kind === 'slot') record.slots.push({ file, line: el.line });
+      else if (k.kind === 'foreign') record.foreign.push({ name: el.name, file, line: el.line });
+    }
+    return record;
+  };
+
+  // the errors of reading a project file, so that openAdapter() tells them from the adapter's own
+  const readErrors = new WeakSet();
+  const passes = (e) => e instanceof UsageError || (isObject(e) && readErrors.has(e));
+  const shared = {
+    root,
+    readText: (file) => {
+      try { return readText(root, file); } catch (e) { readErrors.add(e); throw e; }
+    },
+    isFile: (file) => isFile(path.join(root, ...file.split('/'))),
+    lineTable, skipSpace, skipQuoted, skipTemplate, maskTs, scanJsx, ScanError, importBindings, entityOfImport, readJsx,
+  };
+  const opened = adapters.map((a) => openAdapter(a, shared, byPath, passes));
+  const claims = (a, file) => a.extensions.some((x) => file.endsWith(x));
+  for (const a of opened) {
+    for (const e of entries) a.prepare(e.path, filesOf.get(e.path).filter((f) => claims(a, f)));
+  }
+
+  // The composition record of one set of files, and how many of them are component files. `ownPath` is the entity that
+  // owns them, null for a `_support/` component, which no entity owns.
+  const build = (ownPath, files) => {
     const uses = new Map();
     const slots = [];
     const foreign = [];
     const unreadable = [];
-    const noteUse = (target, file, line) => {
+    let components = 0;
+    const noteUse = ({ path: target, file, line }) => {
       const cur = uses.get(target);
       if (cur === undefined || cmp(file, cur.file) < 0 || (file === cur.file && line < cur.line)) {
         const t = byPath.get(target);
@@ -754,89 +968,46 @@ function compose(root) {
       }
     };
 
-    // Angular: the templates of every component of the folder
-    for (const c of comps) {
-      for (const u of c.unreadable) unreadable.push({ file: c.file, line: u.line, reason: u.reason });
-      const templates = [];
-      if (c.template !== null) templates.push({ file: c.file, text: c.template.text, base: c.template.offset, lineOf: c.lineOf });
-      if (c.templateUrl !== null) {
-        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(c.file), c.templateUrl.text));
-        // a templateUrl whose file is absent is skipped: the Angular build reports it
-        if (!(rel === '..' || rel.startsWith('../')) && isFile(path.join(root, ...rel.split('/')))) {
-          const raw = readText(root, rel);
-          templates.push({ file: rel, text: raw, base: 0, lineOf: lineTable(raw), whole: true });
+    for (const file of files) {
+      const owner = opened.find((a) => claims(a, file));
+      if (owner === undefined) {
+        if (opened.length > 0 && JSX_FILE_RE.test(file) && !TEST_OR_STORY_RE.test(path.posix.basename(file))) {
+          components++;
+          unreadable.push({ file, line: 1, reason: 'no selected layer reads JSX' });
         }
-      }
-      for (const tpl of templates) {
-        for (const el of angularElements(tpl.text)) {
-          // an inline template is read from its content, so the line of an element is the line of its offset in the file
-          const line = tpl.whole ? tpl.lineOf(el.offset) : tpl.lineOf(tpl.base + el.offset);
-          const k = classifyAngularTag(el.name, selectors, ownPath);
-          if (k.kind === 'use') noteUse(k.path, tpl.file, line);
-          else if (k.kind === 'slot') slots.push({ file: tpl.file, line });
-          else if (k.kind === 'foreign') foreign.push({ name: el.name, file: tpl.file, line });
-        }
-      }
-    }
-
-    // React Native: the JSX of the .tsx and .jsx files of the folder
-    for (const f of rnFiles) {
-      let raw;
-      try { raw = readText(root, f); } catch (e) { unreadable.push({ file: f, line: 1, reason: `the file cannot be read: ${e.message}` }); continue; }
-      let found;
-      try { found = scanJsx(raw); } catch (e) {
-        if (!(e instanceof ScanError)) throw e;
-        unreadable.push({ file: f, line: e.line, reason: e.reason });
         continue;
       }
-      if (found.length === 0) continue;
-      const bindings = importBindings(raw);
-      const memo = new Map();
-      const entityOf = (source, imported) => {
-        const key = `${source}\n${imported}`;
-        if (!memo.has(key)) memo.set(key, reach(f, source, imported, new Set()));
-        return memo.get(key);
-      };
-      for (const el of found) {
-        const k = classifyRnElement(el.name, bindings, entityOf, ownPath);
-        if (k.kind === 'use') noteUse(k.path, f, el.line);
-        else if (k.kind === 'foreign') foreign.push({ name: el.name, file: f, line: el.line });
-      }
+      const record = owner.read(file, ownPath);
+      if (record === null) continue;
+      components++;
+      record.uses.forEach(noteUse);
+      slots.push(...record.slots);
+      foreign.push(...record.foreign);
+      unreadable.push(...record.unreadable);
     }
 
     const byFileLine = (a, b) => cmp(a.file, b.file) || a.line - b.line;
     // The record sits next to the discovery entry and is never merged into it: a layout passport's `slots` stay in
     // `entity.data.slots`, the record's `slots` are the places in the template.
-    return {
+    const composition = {
       uses: [...uses.values()].sort((a, b) => cmp(a.path, b.path)),
       slots: slots.sort(byFileLine),
       foreign: foreign.sort((a, b) => byFileLine(a, b) || cmp(a.name, b.name)),
       unreadable: unreadable.sort(byFileLine),
     };
+    return { components, composition };
   };
 
-  const out = entries.map((entry) => ({
-    entity: entry,
-    composition: build(entry.path, compsOf.get(entry.path), filesOf.get(entry.path).filter(isRnFile)),
-  }));
+  const out = entries.map((entry) => ({ entity: entry, composition: build(entry.path, filesOf.get(entry.path)).composition }));
 
   // UI-SCK-32: the component files below a `_support/` folder of a group or a domain, each read alone. The folder is no
-  // entity (UI-ENT-2); its selectors and exports are in no entity, so a tag or an import of another `_support/`
-  // component is foreign and is judged where that component is.
+  // entity (UI-ENT-2); its names and exports are in no entity, so a tag or an import of another `_support/` component
+  // is foreign and is judged where that component is.
   const support = [];
   for (const folder of supportFolders(root)) {
-    for (const f of entityFiles(root, folder, false)) {
-      if (isAngularFile(f)) {
-        let raw;
-        // an unreadable file is an entry that says so, as for React Native: a `_support/` file is never a silent pass
-        try { raw = readText(root, f); } catch (e) {
-          support.push({ file: f, composition: { uses: [], slots: [], foreign: [], unreadable: [{ file: f, line: 1, reason: `the file cannot be read: ${e.message}` }] } });
-          continue;
-        }
-        if (!raw.includes('@Component')) continue;
-        const comps = angularComponents(raw).map((c) => ({ file: f, ...c }));
-        if (comps.length > 0) support.push({ file: f, composition: build(null, comps, []) });
-      } else if (isRnFile(f)) support.push({ file: f, composition: build(null, [], [f]) });
+    for (const file of entityFiles(root, folder, false)) {
+      const { components, composition } = build(null, [file]);
+      if (components > 0) support.push({ file, composition });
     }
   }
   support.sort((a, b) => cmp(a.file, b.file));
@@ -844,4 +1015,5 @@ function compose(root) {
   return { entities: out, problems, support };
 }
 
-module.exports = { compose, CONTAINERS };
+// The readers of JavaScript and JSX are exported for the structure checker of `stack/react`.
+module.exports = { compose, hasAdapter, layerFiles, scanJsx, ScanError, importBindings, moduleSpecifiers, importResolver, wordsInCode };

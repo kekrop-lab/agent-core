@@ -2,6 +2,8 @@
 
 The contract of the `stack/ui-react-native` layer for the roles that touch code: what the style layer is, what a style file may import and hold, how a component's stories and samples are written, what the screenshot findings mean, and the platform rules the Designer follows. It sits on top of `stack/ui` (palette format, linkage, affected selection, locale check); read `.claude/stack/ui/palette.md` for the element spec.
 
+`src/` and `design/` paths are read from the application root (`appRoot`).
+
 <!-- id: ownership -->
 ## 1. Who owns what
 
@@ -24,7 +26,7 @@ A token constant, a keyword (`row`, `center`, `bold`), `0`, a percentage string,
 <!-- id: stories -->
 ## 3. Stories and samples
 
-Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format; a state story names the element and the state in its parameters, `parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' }`, and a component implementing an element needs one per state of the element's current spec. The main configuration is `.claude/stack/ui-react-native/templates/storybook-main.ts` (`react-native` resolves to `react-native-web`) and the preview is `templates/storybook-preview.ts`: copy both to `.storybook/`. A sample is a `*.sample.tsx` whose default export is a component without props that renders one element in one state.
+Stories are required for a palette element only, a base element or a block wherever its folder lies; a screen and a layout have none. The stories of a palette element sit in `<stem>.stories.tsx` beside the component file, in the component story format; a state story names the element and the state in its parameters, `parameters: { ds: 'DS-FIELD-TEXT', state: 'disabled' }`, and a component implementing an element needs one per state of the element's current spec, and none for a state with `noVisual` (`palette.md#element-spec`). The main configuration is `.claude/stack/ui-react-native/templates/storybook-main.ts` (`react-native` resolves to `react-native-web`) and the preview is `templates/storybook-preview.ts`: copy both to `.storybook/`. A sample is a `*.sample.tsx` whose default export is a component without props that renders one element in one state.
 
 <!-- id: screenshots -->
 ## 4. Screenshots and findings
@@ -39,6 +41,8 @@ The baseline of a state is `design/baselines/<state>.png` in the folder of the e
 | `DEBT-MISSING-STORY <component> <ID>@<declared> <state>, current version is <current>` | not a failure, printed only without `--release` (the merge request run): the component declares an older version of the element (the `DEBT` of `ui-linkage`) and has no story for the state; the catch-up work of a later Task. The release run prints it as a failing `MISSING-STORY` |
 | `MISSING-STORY <component> <ID> <state>` | the component declares the element and has no story for the state: add it |
 | `NO-ROOT <file> <ID> <state>` | the sample or story page has no element tagged with the ID |
+| `ZERO-SIZE-ROOT <file> <ID> <state>` | the tagged element has width or height 0 and there is nothing to capture: give it a box, or, for a state that shows nothing, write `noVisual: true` (`palette.md#element-spec`) |
+| `NO-VISUAL-STORY <file> <ID> <state>` | a story names a state with `noVisual`, which needs no story: remove it, or give the state a visual |
 
 <!-- id: platform -->
 ## 5. Platform rules (review judgements, not checks)

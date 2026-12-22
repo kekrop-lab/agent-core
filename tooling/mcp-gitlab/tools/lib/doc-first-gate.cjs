@@ -31,7 +31,7 @@
  *   doc-first-existing-facts-kept check 9 — chore: no existing fact edited or removed
  *   doc-first-change-facts    check 10 — change: at least one fact edited or removed and none added; change and feature: every edited or removed fact listed in the Task's Facts field
  *   doc-first-feature-adds-fact (Task #827) — feature: at least one fact added
- *   chore-no-behaviour-change (Task #801) — chore: the Reviewer's no-behaviour-change verdict label
+ *   chore-no-behaviour-change (Task #801) — kind::chore only: the Reviewer's no-behaviour-change verdict label
  *   bug-confirmed             check 8 (Task #818) — bug: the Reviewer's bug verdict label
  *   requirements-package-author   (Task #961, REQ-ANL-16) — every MR: a commit touching a file of the requirements package is authored by the Analyst
  *   requirements-edit-returns-draft (Task #961, REQ-ANL-18) — every MR: an approved requirement whose stamp changed is no longer approved at head
@@ -1099,7 +1099,8 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     });
   }
 
-  // ---- chore verdict (Task #801, MCP-MR-22/23): only a kind::chore task branch needs the label.
+  // ---- chore verdict (Task #801, MCP-MR-22/23): only a task branch whose own label is kind::chore needs it; a layer
+  // kind that follows chore runs every other chore leg but not this one (VEN-KIND-4).
   // The kind was already resolved above (an unresolvable kind refused there), so no second refusal here.
   // The bug verdict (MCP-MR-29/30) is the same shape, so both go through one helper.
   const verdictLeg = (rule, forMode, label, missingText) => {
@@ -1122,12 +1123,15 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
   };
   results.push({
     leg: RULE.choreVerdict,
-    result: verdictLeg(
-      RULE.choreVerdict,
-      'chore',
-      CHORE_VERDICT_LABEL,
-      'The Reviewer adds it after confirming the diff changes no behaviour and contradicts no fact; if the diff changes behaviour the Task is not a chore.',
-    ),
+    result:
+      mode === 'chore' && taskLabel !== 'chore'
+        ? notApplicable(RULE.choreVerdict, `does not apply to a kind::${taskLabel} Task: only kind::chore itself is asked for the verdict`)
+        : verdictLeg(
+            RULE.choreVerdict,
+            'chore',
+            CHORE_VERDICT_LABEL,
+            'The Reviewer adds it after confirming the diff changes no behaviour and contradicts no fact; if the diff changes behaviour the Task is not a chore.',
+          ),
   });
   results.push({
     leg: RULE.bugVerdict,

@@ -72,7 +72,9 @@ function root(files) {
     fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true });
     fs.writeFileSync(path.join(r, rel), text);
   }
-  fs.mkdirSync(r, { recursive: true });
+  // A git entry, as every real project has: the roots lie below the temporary directory, whose scratch allowance
+  // would otherwise open every path of them.
+  fs.mkdirSync(path.join(r, '.git'), { recursive: true });
   return r;
 }
 
@@ -104,7 +106,7 @@ function denies(label, res, ...fragments) {
   allows('UI-DSG-6 a directory whose name starts with two dots is inside, not an escape', write(r, 'design/..shots/a.png'));
   allows('UI-DSG-6 the path is case-insensitive', write(r, path.join(r, 'DESIGN', 'Login', 'A.html')));
   denies('UI-DSG-7 a component logic path', write(r, path.join(r, 'src', 'field.ts')), 'src', 'design', 'Coder');
-  denies('UI-DSG-7 a path outside the project', write(r, path.join(os.tmpdir(), 'ui-designer-other', 'x.css')), 'ui-designer-other');
+  denies('UI-DSG-7 a path outside the project', write(r, path.join(os.homedir(), 'ui-designer-other', 'x.css')), 'ui-designer-other');
   denies('UI-DSG-7 a ".." segment out of the design directory', write(r, path.join(r, 'design', '..', 'src', 'field.ts')), 'Coder');
   denies('UI-DSG-7 a sibling that only shares the prefix', write(r, path.join(r, 'design2', 'x.html')), 'design2');
   denies('UI-DSG-7 the project root itself', write(r, r));

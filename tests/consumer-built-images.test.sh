@@ -11,7 +11,7 @@
 # Asserted per consumer: the managed block holds a build job for exactly the images of the selected layers (and no trace of the others),
 # every image default is `$CI_REGISTRY_IMAGE/...` with the tag of its build job, every job on an image lists its build job in `needs:`, the
 # hidden template is defined once with or without stack/container, the Dockerfile a build job builds is the vendored copy of the one source
-# file, and a grep over every file the consumer received finds no `kekrop-lab/agent-core/instructions`. The registry-disabled branch and the
+# file, and a grep over every file the consumer received finds no `kekrop-lab/agent-core/instructions` outside a documentation link into its files (`/-/blob/`). The registry-disabled branch and the
 # presence check of the template are tests/container-image-presence.test.sh.
 #
 # Docs facts checked here: TOOL-IMG-5, TOOL-IMG-6, TOOL-IMG-7, TOOL-IMG-8, TOOL-IMG-9, TOOL-IMG-12, TOOL-IMG-13, TOOL-IMG-14, VEN-CTR-1,

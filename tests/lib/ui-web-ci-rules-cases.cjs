@@ -68,19 +68,22 @@ const setOf = (pipeline, hooks = {}) => FILTERED.filter((n) => included(n, pipel
 }
 
 // ---- CI-FP-1, CI-FP-2, CI-FP-3, UI-WEB-67: the shape of every filtered job -----------------------------------------------
-const MACHINERY = ['.gitlab-ci.yml', '.claude/stack/ui-web/**/*', '.claude/stack/ui/**/*', '.claude/ui-web.json', '.claude/ui-affected.json', '.claude/ui-linkage.json'];
+const MACHINERY = ['.gitlab-ci.yml', '.claude/ui-web.json', '.claude/ui-affected.json', '.claude/ui-linkage.json'];
 for (const name of SHAPED) {
   const job = jobOf(name);
   const mrRule = job.rules[0];
   eq(`CI-FP-1 UI-WEB-67 ${name}: the first rule is the merge-request-event rule`, '$CI_PIPELINE_SOURCE == "merge_request_event"', mrRule.if);
   const paths = mrRule.changes.paths;
   eq(`CI-FP-1 ${name}: the input list is compared with the default branch`, 'refs/heads/$CI_DEFAULT_BRANCH', mrRule.changes.compare_to);
-  for (const m of MACHINERY) check(`CI-FP-2 ${name}: the machinery path ${m} is in the input list`, paths.includes(m), paths);
-  check(`CI-FP-2 ${name}: the list names the layer directory, which holds the job's own fragment`, paths.includes('.claude/stack/ui-web/**/*') && ev.globMatches('.claude/stack/ui-web/**/*', `.claude/stack/ui-web/ci/${name}.yml`));
+  // UI-FMT-6: the format job reads the layer.json of every vendored layer (UI-LAY-13), so one path covers them all
+  const layerPaths = name === FORMAT ? ['.claude/stack/**/*'] : ['.claude/stack/ui-web/**/*', '.claude/stack/ui/**/*'];
+  const machinery = [...MACHINERY, ...layerPaths];
+  for (const m of machinery) check(`CI-FP-2 ${name}: the machinery path ${m} is in the input list`, paths.includes(m), paths);
+  check(`CI-FP-2 ${name}: the list names the layer directory, which holds the job's own fragment`, paths.includes(layerPaths[0]) && ev.globMatches(layerPaths[0], `.claude/stack/ui-web/ci/${name}.yml`));
   check(`CI-FP-2 ${name}: no path of the list excludes a folder: no negation, and no docs folder is dropped by name`, paths.every((p) => !p.startsWith('!')), paths);
   check(`CI-FP-2 ${name}: the list stays within the 50 patterns GitLab accepts`, paths.length <= 50, String(paths.length));
   check(`CI-FP-4 ${name}: every variable in the list has its default in the defaults job, with the declared name`, paths.filter((p) => p.startsWith('$')).every((p) => /^\$UI_WEB_[A-Z]+_INPUT$/.test(p) && typeof job.variables[p.slice(1)] === 'string' && job.variables[p.slice(1)] !== ''), paths);
-  check(`CI-FP-4 ${name}: the machinery paths are literal, never a variable`, MACHINERY.every((m) => !m.startsWith('$')));
+  check(`CI-FP-4 ${name}: the machinery paths are literal, never a variable`, machinery.every((m) => !m.startsWith('$')));
   const last = job.rules[job.rules.length - 1];
   check(`CI-FP-3 ${name}: only the merge-request rule has an input filter`, job.rules.slice(1).every((r) => !('changes' in r)), JSON.stringify(job.rules.slice(1)));
   check(`CI-FP-3 ${name}: the job is still blocking`, !('allow_failure' in job) && !('allow_failure' in last) && !('when' in job));
@@ -138,6 +141,8 @@ const MATRIX = [
   ['pnpm-workspace.yaml', ENGINE],
   ['yarn.lock', ENGINE],
   ['.claude/stack/angular/tooling/angular-storybook-build.sh', ENGINE],
+  // UI-WEB-576: a file of a platform layer no fragment names.
+  ['.claude/stack/zz-platform/tooling/storybook-build.sh', ENGINE],
   // A stylelint config of a kind the Storybook build may read (.cjs, .json) is also on the wide side.
   ['stylelint.config.cjs', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
   ['.stylelintrc.json', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
@@ -284,6 +289,7 @@ for (const [frag, rel] of [['ui-web-a11y', 'ui-web-a11y-release'], ['ui-web-scre
   const IN = [
     '.gitlab-ci.yml', '.claude/ui-web.json', '.claude/ui-affected.json', '.claude/ui-linkage.json',
     '.claude/stack/ui-web/ci/ui-web-format.yml', '.claude/stack/ui-web/README.md', '.claude/stack/ui/tooling/prettier.config.cjs',
+    '.claude/stack/angular/layer.json', '.claude/stack/angular/tooling/ui-angular-prettier.cjs',
     'prettier.config.cjs', 'prettier.config.mjs', '.prettierrc', '.prettierrc.json', '.prettierignore',
     'package.json', 'apps/shop/package.json', 'src/app/button.component.ts', 'src/app/button.component.html', 'src/app/button.component.css',
     'src/main.ts', 'design/style/button.css', 'design/style/tokens.css',

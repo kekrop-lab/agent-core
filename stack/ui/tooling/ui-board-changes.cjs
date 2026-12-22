@@ -18,6 +18,7 @@ const entities = require('./ui-entities.cjs');
 const affected = require('./ui-affected.cjs');
 const linkage = require('./ui-linkage.cjs');
 const { isInside } = require('./ui-files.cjs');
+const uiRoot = require('./ui-root.cjs');
 
 const { UsageError, cmp } = entities;
 
@@ -107,7 +108,7 @@ function readBefore(root, options, outAbs, storybookAbs) {
     const reason = options.beforeMissing === null ? DEFAULT_REASON : options.beforeMissing;
     return { mode: 'missing', reason };
   }
-  const dir = path.resolve(root, options.beforeStorybook);
+  const dir = uiRoot.dirPath(root, options.beforeStorybook, root);
   if (!entities.isDirectory(dir)) throw new UsageError(`--before-storybook ${dir} is not a directory`);
   if (isInside(dir, outAbs) || isInside(outAbs, dir)) throw new UsageError(`--before-storybook ${dir} and --out ${outAbs} lie one inside the other`);
   if (storybookAbs !== null && (isInside(dir, storybookAbs) || isInside(storybookAbs, dir))) throw new UsageError(`--before-storybook ${dir} and --storybook ${storybookAbs} lie one inside the other`);

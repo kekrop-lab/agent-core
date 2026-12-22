@@ -90,7 +90,7 @@ java-dependency-check:
     when: always
     expire_in: "14 days"
     paths:
-      - target/dependency-check-report.*
+      - @app-root/target/dependency-check-report.*
   script:
     - |
       if [ -z "$DEPENDENCY_CHECK_IMAGE" ]; then

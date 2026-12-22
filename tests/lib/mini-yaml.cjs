@@ -8,6 +8,8 @@
 
 'use strict';
 
+const { renderFragment } = require('./app-root-render.cjs');
+
 function parse(text) {
   const raw = text.replace(/\r\n/g, '\n').split('\n');
   for (let n = 0; n < raw.length; n++) if (/^\s*\t/.test(raw[n])) throw new Error(`line ${n + 1}: tab indent`);
@@ -109,8 +111,10 @@ const EXCLUSION_IF = '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB';
 // parse(), then each job's leading exclusion rule (and the `- when: on_success` tail a job with no rules of its own got with it) taken out
 // again: the cases of the jobs' own pipelines and rules read the shape those jobs had before the exclusion rule. The exclusion rule
 // itself is the cases of tests/ui-web-ondemand.test.sh, which use parse().
-function parseFragment(text) {
-  const doc = parse(text);
+// The fragment is read as the project sees it: the token and the marked lines of a fragment are resolved for `appRoot` first (`.`, the
+// repository root, unless the caller names a folder), so a case about a root project reads the paths it always read.
+function parseFragment(text, appRoot) {
+  const doc = parse(renderFragment(text, appRoot === undefined ? "." : appRoot));
   for (const [name, job] of Object.entries(doc)) {
     if (name.startsWith('.') || job === null || typeof job !== 'object' || !Array.isArray(job.rules)) continue;
     const first = job.rules[0];

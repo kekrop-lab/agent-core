@@ -17,6 +17,7 @@ const { check, eq, put, run, finish, readText } = require('./ui-assert.cjs');
 const { CORPUS, MARKUP, ALIASED, STYLES } = require('./ui-rn-screen-corpus.cjs');
 const { hashOf, treeOf } = require('./ui-rn-lint-tree.cjs');
 const fx = require('./ui-rn-fixture.cjs');
+const { renderFragment } = require('./app-root-render.cjs');
 
 const TOOLING = path.join(fx.repo, 'stack', 'ui-react-native', 'tooling');
 const screenRules = require(path.join(TOOLING, 'ui-rn-screen-rules.cjs'));
@@ -231,7 +232,8 @@ const globRe = (g) => new RegExp(`^${g.split('**/').map((part) => part.split('*'
 
 // ---- UI-RN-60, UI-RN-65: the input list of the lint job -----------------------------------------------------------------
 {
-  const yml = readText(path.join(fx.repo, 'stack', 'ui-react-native', 'ci', 'ui-rn-lint.yml'));
+  // The fragment as the repository root sees it: the token of the application root is deleted.
+  const yml = renderFragment(readText(path.join(fx.repo, 'stack', 'ui-react-native', 'ci', 'ui-rn-lint.yml')), '.');
   check('UI-RN-60 the lint job lists the screen and layout folders and the design subfolders in its input list', yml.includes("- '$UI_RN_SCREENS_INPUT'") && yml.includes("- '$UI_RN_DESIGN_INPUT'"));
   check('UI-RN-60 UI-RN-65 the defaults are the folders of the screen and layout entities and the design subfolders of all entities', yml.includes('UI_RN_SCREENS_INPUT: "src/{features/*/screens,app/layouts}/**/*"') && yml.includes('UI_RN_DESIGN_INPUT: "src/**/design/**/*"'));
   check('UI-RN-60 UI-RN-65 the variable of the old screen stylesheet directory is gone', !yml.includes('UI_RN_SCREENSTYLES_INPUT') && !yml.includes('design/style/screens'));

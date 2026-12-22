@@ -3,8 +3,9 @@
 # and a layout container, a screen that embeds a screen, a passport whose "built from" differs from its template, a
 # base element whose ID, own variant name or own state name has a domain word the project lists, an
 # entity folder that holds code and has no passport, and a template that cannot be read all turn the pipeline red
-# (the UI-SCK facts). The one job serves Angular and React Native alike: the adapter follows from the files of each
-# entity.
+# (the UI-SCK facts). The one job serves every platform: the templates are read by the composition adapters of the
+# vendored platform layers (`compositionAdapter` in their layer.json), each reading the files it claims. With no
+# adapter the job fails (exit 2) as soon as an entity has code, and names the layers to select.
 # Runs the vendored script's `check` command on every pipeline. There is deliberately no report-only mode and no
 # input filter: like ui-linkage-check, the job only reads files already in the repository and costs seconds.
 #

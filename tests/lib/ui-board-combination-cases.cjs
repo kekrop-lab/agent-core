@@ -16,9 +16,10 @@ const cp = require('child_process');
 const crypto = require('crypto');
 const { check, eq, tmp, put, finish, readText } = require('./ui-assert.cjs');
 const { TOG, NB, world } = require('./combination-world.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
-const SCRIPT = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const SCRIPT = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const STUB = path.join(__dirname, 'ui-board-browser-stub.cjs');
 const TIME = '2026-12-02T10:20:30Z';
 const REPORTER_TEXT = readText(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board-reporter.js'));
@@ -327,6 +328,27 @@ const COMPOSED = `composed/${TOG}/${TOKEN}.html`;
     eq(`UI-BRD-89 ${what}: the page lists the buttons the changed stories name`, JSON.stringify(listed), JSON.stringify(statesOf(pageOf(inc.out, TOG))));
     eq(`UI-BRD-89 UI-BRD-54 ${what}: the incremental board is the full board, byte for byte`, snap(full.out), snap(inc.out));
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// UI-PAL-38: a state with `noVisual` is in no combination of the board and no story that names it is shown
+// ---------------------------------------------------------------------------------------------------------------------------
+{
+  const STORIES = Object.assign({}, STATE_STORIES, {
+    'tog-a--combo': { ds: 'DS-TOG', state: 'secondary,pressed' },
+    'tog-b--combo': { ds: 'DS-TOG', state: 'pressed,loud' },
+    'tog-c--combo': { ds: 'DS-TOG', state: 'secondary,loud' },
+  });
+  const root = setup(STORIES);
+  const spec = JSON.parse(readText(path.join(root, ...`${TOG}/design/tog.json`.split('/'))));
+  spec.states = spec.states.map((s) => (s.name === 'pressed' ? { name: s.name, noVisual: true } : s));
+  put(root, `${TOG}/design/tog.json`, spec);
+  const r = board(root, STORIES);
+  const page = pageOf(r.out, TOG);
+  eq('UI-PAL-38 the board of an element with such a state is built', '0|', `${r.status}|${r.stderr}`);
+  eq('UI-PAL-38 UI-BRD-86 a combination that names the state is not listed, the others are', JSON.stringify(['default', 'secondary', 'pressed', 'loud', 'secondary,loud']), JSON.stringify(statesOf(page)));
+  const panel = (panelsOf(page)[2] || { html: '' }).html;
+  eq('UI-PAL-38 the story of the build that names the state is not shown: its place is the one line', '<p class="note">no visual</p>', panel.trim());
 }
 
 finish('a web element lists the combinations its stories name after its states, previews each by its first story with its composed sample as the second view, shows a refused composition as one line, and changes nothing else');

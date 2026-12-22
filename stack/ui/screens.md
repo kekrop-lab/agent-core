@@ -2,6 +2,8 @@
 
 What a screen is and what it may hold, stack-neutral, so it holds for every UI platform. The Coder keeps these rules when implementing a screen; the Designer's side is in `design.md#mockup`.
 
+`src/` and `design/` paths are read from the application root (`appRoot`).
+
 <!-- id: screens -->
 ## Screens
 

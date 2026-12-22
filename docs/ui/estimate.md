@@ -207,9 +207,9 @@ The `font` break-out of UI-EST-16 is not modelled either. A mockup written as we
 
 ### UI-EST-32 — The similarity of two elements is the Jaccard overlap of their feature sets
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-8, UI-PAL-11, UI-PAL-12, UI-EST-2, UI-EST-35, UI-EST-36
+- **depends:** UI-PAL-6, UI-PAL-8, UI-PAL-11, UI-PAL-12, UI-EST-2, UI-EST-35, UI-EST-36, UI-PAL-34
 
-The feature set of an element is the set of the names of its resolved states, events and textSlots (UI-PAL-11), each prefixed by its kind (`state:`, `event:`, `textSlot:`; for example `state:open`, `event:select`), plus the explicit ARIA roles of its state samples, each as `role:<value>` (UI-EST-36). The samples are those of UI-PAL-12, one per resolved state, so a derived element is read through its resolved contract, inheritance included.
+The feature set of an element is the set of the names of its resolved states, events and textSlots (UI-PAL-11), each prefixed by its kind (`state:`, `event:`, `textSlot:`; for example `state:open`, `event:select`), plus the explicit ARIA roles of its state samples, each as `role:<value>` (UI-EST-36). The samples are those of UI-PAL-12, one per resolved state that has a visual (UI-PAL-34), so a derived element is read through its resolved contract, inheritance included.
 The score of two elements is the size of the intersection of their feature sets divided by the size of their union, printed with two decimals. When both feature sets are empty the score is 0, never a division error. A score is a mechanical hint from names and roles: elements whose names differ can be duplicates and still score low.
 
 ### UI-EST-35 — A new element is scored from a draft spec in the mockup folder

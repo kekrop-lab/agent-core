@@ -1,7 +1,7 @@
 #!/bin/sh
 # angular-storybook-build.sh — the Angular value of the Storybook build command (fact UI-ANG-37). The
-# screenshot jobs of stack/ui-web run it in place of `npx storybook build` when .claude/stack/angular/ exists
-# and the consumer set no UI_WEB_STORYBOOK_BUILD of its own (the resolution is UI-WEB-33).
+# screenshot jobs of stack/ui-web run it in place of `npx storybook build` as layer.json of this layer
+# declares it (`storybookBuild`) and the consumer set no UI_WEB_STORYBOOK_BUILD of its own (the resolution is UI-WEB-33).
 #
 # Reads angular.json in the working directory, finds the projects that have the target build-storybook and,
 # when exactly one has it, runs `npx ng run <project>:build-storybook`: Storybook is built by the Angular

@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { ConfigError, styleGlobs, screenGlobs } = require('./ui-rn-config.cjs');
 
 // Every file the rules apply to: the style files, which include the stylesheets that hold layout only (UI-RN-10,
@@ -86,6 +87,8 @@ function main() {
       throw new UsageError(`expected one command (run or globs), got ${JSON.stringify(positional.join(' '))}`);
     }
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+    // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+    root = uiRoot.appRootOf(root);
     if (command === 'globs') {
       process.stdout.write(lintGlobs(root).join('\n') + '\n');
       process.exitCode = 0;

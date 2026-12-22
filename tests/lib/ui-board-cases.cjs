@@ -13,9 +13,10 @@ const cp = require('child_process');
 const os = require('os');
 const { check, eq, tmp, put, run, finish, readText } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.join(__dirname, '..', '..');
-const SCRIPT = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const SCRIPT = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const P = Object.fromEntries(Object.entries(fx.ENT).map(([k, e]) => [k, e.dir]));
 
 // The build time of every build of these cases, so that two builds of one input are byte-identical (UI-BRD-16, UI-BRD-45); a case that

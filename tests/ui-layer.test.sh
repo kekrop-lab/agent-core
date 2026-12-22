@@ -52,10 +52,10 @@ for f in palette.md index.md README.md tooling/ui-linkage.cjs ci/ui-linkage.yml 
   assert_eq "UI-LAY-3 shipped file stack/ui/$f" "yes" "$(exists "$LAYER/$f")"
 done
 
-# Node core only: every require() names a built-in module, or the one sibling module of the same shipped layer, the
-# entity discovery (UI-LAY-3: no dependency to install; a sibling file is no install).
+# Node core only: every require() names a built-in module, or a sibling module of the same shipped layer, the
+# entity discovery and the application root of the project layout file (UI-LAY-3: no dependency to install; a sibling file is no install).
 REQUIRES="$(grep -o "require('[^']*')" "$SCRIPT" | sort -u | tr '\n' ' ')"
-assert_eq "UI-LAY-3 the script requires only fs, path and the sibling ui-entities.cjs" "require('./ui-entities.cjs') require('fs') require('path') " "$REQUIRES"
+assert_eq "UI-LAY-3 the script requires only fs, path and the siblings ui-entities.cjs and ui-root.cjs" "require('./ui-entities.cjs') require('./ui-root.cjs') require('fs') require('path') " "$REQUIRES"
 assert_eq "UI-LAY-3 the script spawns no process and opens no network connection" "0" "$(grep -c "child_process\|require('https\?')\|require('net')" "$SCRIPT" || true)"
 
 # Top-level keys of the fragment: exactly one job, named with the layer's prefix.

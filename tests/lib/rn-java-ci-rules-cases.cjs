@@ -285,6 +285,7 @@ for (const [frag, rel] of [['ui-react-native/ci/ui-rn-a11y.yml', 'ui-react-nativ
   const IN = [
     '.gitlab-ci.yml', '.claude/ui-react-native.json', '.claude/ui-affected.json', '.claude/ui-linkage.json',
     '.claude/stack/ui-react-native/ci/ui-rn-format.yml', '.claude/stack/ui-react-native/README.md', '.claude/stack/ui/tooling/prettier.config.cjs',
+    '.claude/stack/angular/layer.json', '.claude/stack/angular/tooling/ui-angular-prettier.cjs',
     'prettier.config.cjs', 'prettier.config.mjs', '.prettierrc', '.prettierrc.json', '.prettierignore',
     'package.json', 'apps/shop/package.json', 'src/components/button/button.tsx', 'src/components/button/button.styles.ts',
     'src/App.tsx', 'design/style/tokens.ts', 'design/style/colors.styles.ts',

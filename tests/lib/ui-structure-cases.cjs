@@ -13,9 +13,10 @@ const { check, eq, tmp, put, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-structure-fixture.cjs');
 const yaml = require('./mini-yaml.cjs');
 const rules = require('./ci-rules-eval.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const repo = path.resolve(__dirname, '..', '..');
-const SCRIPT = path.join(repo, 'stack', 'ui', 'tooling', 'ui-structure.cjs');
+const SCRIPT = path.join(stackDir(), 'ui', 'tooling', 'ui-structure.cjs');
 const { ENT } = fx;
 
 const OK = 'ui-structure: OK\n';

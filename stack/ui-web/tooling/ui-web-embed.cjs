@@ -61,6 +61,7 @@ const fs = require('fs');
 const path = require('path');
 const { CONFIG_REL, ConfigError, loadConfig } = require('./ui-web-config.cjs');
 const linkage = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const core = require('../../ui/tooling/ui-screenshots-core.cjs');
 const markup = require('./ui-web-markup.cjs');
 const { VOID, scanSample } = require('./ui-web-class-ownership.cjs');
@@ -501,6 +502,8 @@ function parseArgs(argv) {
   if (o.command === 'refresh' && o.elements !== null) throw new UsageError('--elements is an option of check, not of refresh');
   if (o.command === 'refresh' && o.release) throw new UsageError('--release is an option of check, not of refresh');
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  o.root = uiRoot.appRootOf(o.root);
   return o;
 }
 
@@ -512,7 +515,8 @@ function pathScope(root, paths) {
   const rels = [];
   for (const given of paths) {
     if (given === '') throw new UsageError('convert: a path is empty');
-    const abs = path.resolve(given);
+    // UI-ROOT-5: a path that exists from the working directory is taken as written, else it is looked for below the application root.
+    const abs = uiRoot.argPath(root, given);
     const rel = path.relative(root, abs);
     if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new UsageError(`convert: the path ${JSON.stringify(given)} lies outside the project root ${root}`);
     if (!fs.existsSync(abs)) throw new UsageError(`convert: the path ${JSON.stringify(given)} does not exist`);
@@ -1688,7 +1692,7 @@ async function run(o) {
   }
   let listed = null;
   if (o.elements !== null) {
-    listed = new Set(core.readElements(path.resolve(o.elements)));
+    listed = new Set(core.readElements(uiRoot.argPath(o.root, o.elements)));
     for (const id of listed) if (!palette.has(id)) throw new UsageError(`--elements: ${id} is not an element of the palette`);
   }
 
@@ -1793,6 +1797,7 @@ async function run(o) {
       visited.add(cur);
       const el = palette.get(cur);
       for (const s of el.ownStates) {
+        if (s.noVisual) continue;
         const scan = scanOf(s.sample);
         if (scan !== null) for (const c of scan.owned.get(cur) || []) set.add(c);
       }
@@ -1834,6 +1839,7 @@ async function run(o) {
     for (const [id, el] of palette) {
       const set = new Set();
       for (const s of el.ownStates) {
+        if (s.noVisual) continue;
         const f = loadFile(s.sample);
         if (f.error) continue;
         const own = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);

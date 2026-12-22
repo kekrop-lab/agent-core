@@ -1,3 +1,4 @@
 bash tests/bootstrap-header-stamp-nul-safe.test.sh
 sh tests/instructions-drift.test.sh
 bash tests/publish-release.test.sh
+sh tests/project-layout-drift.test.sh

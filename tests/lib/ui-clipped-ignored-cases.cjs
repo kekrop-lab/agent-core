@@ -10,10 +10,11 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, tmp, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const repo = path.resolve(__dirname, '..', '..');
 const LINKAGE = path.join(repo, 'stack', 'ui', 'tooling', 'ui-linkage.cjs');
-const BOARD = path.join(repo, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const EMBED = path.join(repo, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs');
 const OWNERSHIP = path.join(repo, 'stack', 'ui-web', 'tooling', 'ui-web-class-ownership.cjs');
 

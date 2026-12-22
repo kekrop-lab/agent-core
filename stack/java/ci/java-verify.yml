@@ -346,6 +346,7 @@ java-verify:
         echo "ERROR: JAVA_VERIFY_IMAGE is not set. Edit .gitlab-ci.yml: fill the .java-verify-project hook's variables: block, e.g. variables: {JAVA_VERIFY_IMAGE: \"maven:3.9-eclipse-temurin-17\"} (a JDK+Maven image matching this project's own maven.compiler.release; or set JAVA_VERIFY_IMAGE as a project/group CI/CD variable of the same name instead)." >&2
         exit 1
       fi
+    - MAVEN_CLI_OPTS="$MAVEN_CLI_OPTS -f @app-root/pom.xml"   # @app-root-only
     - mvn $MAVEN_CLI_OPTS verify
     - |
       JACOCO_CSVS=$(find . -name jacoco.csv)

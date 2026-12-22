@@ -23,7 +23,7 @@ Keep both phrases verbatim, so the two situations stay distinguishable at a glan
 
 Two files are the project's to create, because the role's write boundary is read from them and the
 role refuses every write while one is unusable: `.claude/ui-translator.json` with the key `glossary`
-(an array of repo-root-relative file paths, `[]` when the project has no glossary file yet) and, when
+(an array of application-root-relative file paths, `[]` when the project has no glossary file yet) and, when
 the locale directory is not `locales`, `.claude/ui-locale.json` with the key `localeDir`.
 
 ## Key naming convention (translator/SKILL.md#content)

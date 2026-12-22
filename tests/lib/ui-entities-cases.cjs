@@ -718,4 +718,93 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   check('UI-PAL-24 it says the screenshot and accessibility enumeration covers no state that the element drops', /every resolved state, so no state that the element drops/.test(text));
 }
 
+// ---- UI-PAL-31, UI-PAL-32, UI-PAL-33, UI-WA-59: the key `emulatesFocus` -----------------------------------------------------------------
+{
+  const root = tmp('ui-entities-emulates-focus');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  const states = (id, list) => list.map(([name, extra]) => ({ name, sample: `${BASE(id)}/design/samples/default.html`, ...extra }));
+  const el = (id, over, list) => base(root, id, 1, { ...over, states: states(id, list) });
+  el('DS-KEY', {}, [['default'], ['focus', { emulatesFocus: true }]]);
+  el('DS-NOKEY', {}, [['default'], ['focus']]);
+  el('DS-FALSE', {}, [['default'], ['focus', { emulatesFocus: false }]]);
+  el('DS-STRING', {}, [['default'], ['focus', { emulatesFocus: 'true' }]]);
+  el('DS-ONE', {}, [['default'], ['focus', { emulatesFocus: 1 }]]);
+  el('DS-ALL', {}, [['default', { emulatesFocus: true }], ['focus', { emulatesFocus: true }]]);
+  el('DS-INHERIT', { extends: 'DS-KEY@1' }, []);
+  el('DS-REPLACE', { extends: 'DS-KEY@1' }, [['focus']]);
+  el('DS-ADD', { extends: 'DS-KEY@1' }, [['pressed', { emulatesFocus: true }]]);
+  el('DS-ONLYKEY', { extends: 'DS-KEY@1', dropStates: ['focus'] }, [['default', { emulatesFocus: true }]]);
+  el('DS-REST', {}, [['rest'], ['focus', { emulatesFocus: true }]]);
+  el('DS-DROPPED', { extends: 'DS-REST@1', dropStates: ['rest'] }, []);
+  el('DS-DROPREST', { extends: 'DS-NOKEY@1', dropStates: ['focus'] }, [['default', { emulatesFocus: true }]]);
+  screen(root, 'home', { states: [{ name: 'default', sample: `${SCREEN('home')}/design/samples/default.html`, emulatesFocus: false }] });
+  const r = ent.discover(root);
+  const reasonOf = (id) => (r.problems.find((x) => x.path === pp(BASE(id), id.toLowerCase())) || {}).reason || '';
+  const entry = (id) => r.entries.find((e) => e.id === id);
+  const flags = (id) => entry(id).states.map((s) => `${s.name}:${s.emulatesFocus === true}`).join(' ');
+  eq('UI-PAL-31 the key is carried by its state', 'default:false focus:true', flags('DS-KEY'));
+  eq('UI-PAL-31 a state named focus without the key is an ordinary state, with no key added', '{"name":"focus"}', JSON.stringify({ ...entry('DS-NOKEY').states[1], sample: undefined }));
+  eq('UI-PAL-31 the key is inherited with its state', 'default:false focus:true', flags('DS-INHERIT'));
+  eq('UI-PAL-31 an own state that replaces an inherited one carries only its own keys', 'default:false focus:false', flags('DS-REPLACE'));
+  eq('UI-PAL-31 UI-PAL-32 an own state may carry it beside inherited ones', 'default:false focus:true pressed:true', flags('DS-ADD'));
+  for (const [id, shown] of [['DS-FALSE', 'false'], ['DS-STRING', '"true"'], ['DS-ONE', '1']]) {
+    check(`UI-PAL-32 ${shown} is malformed, naming the key and the value`, reasonOf(id).includes('key "emulatesFocus"') && reasonOf(id).includes(`got ${shown}`), reasonOf(id));
+    eq(`UI-PAL-32 ${id} gets no resolved contract`, null, entry(id).states);
+  }
+  for (const id of ['DS-ALL', 'DS-ONLYKEY', 'DS-DROPPED', 'DS-DROPREST']) {
+    check(`UI-PAL-32 ${id}: the key on every resolved state is malformed`, reasonOf(id).includes('stands on every state'), reasonOf(id));
+    eq(`UI-PAL-32 ${id} gets no resolved contract`, null, entry(id).states);
+  }
+  eq('UI-PAL-31 a screen passport defines no such key, so no value of it is judged', 0, r.problems.filter((x) => x.path.includes('/screens/')).length);
+
+  const chk = run(LINKAGE, ['--root', root, 'check']);
+  eq('UI-PAL-33 the linkage check calls exactly the refused passports MALFORMED', 'ds-all ds-dropped ds-droprest ds-false ds-one ds-onlykey ds-string',
+    chk.stdout.split('\n').filter((l) => l.startsWith('MALFORMED ')).map((l) => l.split(':')[0].split('/').pop().replace('.json', '')).sort().join(' '));
+
+  const palette = require(LINKAGE).readPalette(root);
+  const draft = (over, list) => {
+    const doc = { level: 'base', id: 'DS-DRAFT', version: 1, sizes: [], variants: [], states: states('DS-KEY', list), events: [], textSlots: [], styles: [`${BASE('DS-KEY')}/design/ds-key.css`], ...over };
+    const parsed = ent.parsePassport(root, fs.realpathSync(root), JSON.stringify(doc), undefined);
+    return parsed.reason ? { reason: parsed.reason } : require(LINKAGE).resolveDraft(palette, parsed.level, parsed.own);
+  };
+  check('UI-PAL-33 UI-EST-35 a draft with another value is refused', (draft({}, [['default'], ['focus', { emulatesFocus: false }]]).reason || '').includes('emulatesFocus'), '');
+  check('UI-PAL-33 UI-EST-35 a draft with the key on every state is refused', (draft({}, [['focus', { emulatesFocus: true }]]).reason || '').includes('every state'), '');
+  check('UI-PAL-33 UI-EST-35 a draft that extends is judged on its resolved states', (draft({ extends: 'DS-REST@1', dropStates: ['rest'] }, []).reason || '').includes('every state'), '');
+  eq('UI-PAL-33 UI-EST-35 a draft with the key on one own state is accepted', true, draft({}, [['default'], ['focus', { emulatesFocus: true }]]).element !== undefined);
+
+  // UI-PAL-32: the rule judges the states with a visual only (UI-PAL-34).
+  {
+    const nv = tmp('ui-entities-emulates-focus-no-visual');
+    const on = { emulatesFocus: true };
+    const none = { noVisual: true, sample: undefined };
+    const make = (id, over, list) => base(nv, id, 1, { ...over, states: states(id, list) });
+    make('DS-VISALL', {}, [['default', on], ['focus', on], ['hidden', none]]);
+    make('DS-VISONE', {}, [['default'], ['focus', on], ['hidden', none]]);
+    make('DS-NOVIS', {}, [['hidden', { ...none, ...on }], ['gone', { ...none, ...on }]]);
+    make('DS-HIDBASE', {}, [['default'], ['focus', on], ['hidden', none]]);
+    make('DS-VISDROP', { extends: 'DS-HIDBASE@1' }, [['default', on]]);
+    make('DS-VISKEEP', { extends: 'DS-HIDBASE@1' }, []);
+    const found = ent.discover(nv);
+    const why = (id) => (found.problems.find((x) => x.path === pp(BASE(id), id.toLowerCase())) || {}).reason || '';
+    for (const [id, what] of [['DS-VISALL', 'every state with a visual carries the key, one state has none'], ['DS-VISDROP', 'an own state with the key replaces the only inherited one without it, the inherited hidden state stays']]) {
+      check(`UI-PAL-32 ${id}: ${what}: malformed`, why(id).includes('stands on every state with a visual'), why(id));
+      eq(`UI-PAL-32 ${id} gets no resolved contract`, null, found.entries.find((e) => e.id === id).states);
+    }
+    for (const id of ['DS-VISONE', 'DS-HIDBASE', 'DS-VISKEEP']) eq(`UI-PAL-32 ${id}: one state with a visual lacks the key: accepted`, '', why(id));
+    check('UI-PAL-32 an element with no state that has a visual is not judged by this rule, only by that of noVisual', why('DS-NOVIS').includes('"noVisual" is on every state') && !why('DS-NOVIS').includes('emulatesFocus'), why('DS-NOVIS'));
+    const read = require(LINKAGE).readPalette(nv);
+    const drafted = (over, list) => {
+      const doc = { level: 'base', id: 'DS-DRAFT', version: 1, sizes: [], variants: [], states: states('DS-VISONE', list), events: [], textSlots: [], styles: [`${BASE('DS-VISONE')}/design/ds-visone.css`], ...over };
+      const parsed = ent.parsePassport(nv, fs.realpathSync(nv), JSON.stringify(doc), undefined);
+      return parsed.reason ? { reason: parsed.reason } : require(LINKAGE).resolveDraft(read, parsed.level, parsed.own);
+    };
+    check('UI-PAL-33 UI-EST-35 a draft judges the states with a visual only', (drafted({}, [['focus', on], ['hidden', none]]).reason || '').includes('every state with a visual'), '');
+    check('UI-PAL-33 UI-EST-35 and so does a draft that extends', (drafted({ extends: 'DS-HIDBASE@1' }, [['default', on]]).reason || '').includes('every state with a visual'), '');
+  }
+
+  const text = fs.readFileSync(path.join(repo, 'stack', 'ui', 'palette.md'), 'utf8');
+  const bullet = text.split('\n').find((l) => l.startsWith('* `emulatesFocus`')) || '';
+  check('UI-WA-59 the text tells the Designer and the Coder when to set the key and when never to', ['the Designer and the Coder', 'class or other static styling', 'not by real focus', 'Never set it on a state whose look comes from real focus', 'never to silence a finding', 'every state with a visual'].every((w) => bullet.includes(w)), bullet);
+}
+
 finish('the entity discovery of stack/ui (levels per path, per-level passports, extends within one level, problem codes, the old-layout error, the own lists of custom properties and root tags)');

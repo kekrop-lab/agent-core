@@ -18,3 +18,7 @@ bash tests/layer-local-checks-bootstrap.test.sh
 bash tests/bootstrap-nonascii-path.test.sh
 bash tests/container-layer-bootstrap.test.sh
 bash tests/consumer-built-images.test.sh
+sh tests/project-layout.test.sh
+bash tests/bootstrap-app-root.test.sh
+bash tests/app-root-e2e.test.sh
+bash tests/react-e2e.test.sh

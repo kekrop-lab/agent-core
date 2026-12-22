@@ -15,9 +15,9 @@ An entity of the selection that the build has no page for (a removed entity) is 
 
 ### UI-BRD-92 — Each listed entity shows every state as a before frame and an after frame side by side, live and whole
 - **kind:** req
-- **depends:** UI-BRD-10, UI-BRD-13, UI-BRD-27, UI-BRD-28, UI-BRD-90, UI-BRD-91, UI-BRD-93, UI-BRD-99, UI-BRD-101
+- **depends:** UI-BRD-10, UI-BRD-13, UI-BRD-27, UI-BRD-28, UI-BRD-90, UI-BRD-91, UI-BRD-93, UI-BRD-99, UI-BRD-101, UI-PAL-38
 
-For every state of a listed entity the page shows two frames next to each other, labelled `Before` and `After`. The after frame is the preview the entity page gives that state (UI-BRD-10), from the Storybook the board copied below `storybook/` (UI-BRD-27); a screen state is shown whole inside its layout as UI-BRD-13 and UI-BRD-28 say, and is never cropped to a region. The before frame is an iframe onto the story page of the same story id in the Storybook given by `--before-storybook <dir>`, which the build copies below `storybook-before/` as UI-BRD-27 copies its own. Both sides are live pages, never images, and the board draws and rewrites nothing. A frame of the page loads when it is first shown (UI-BRD-99), the two of one state together (UI-BRD-101), not when the page opens.
+For every state of a listed entity that has a visual (UI-PAL-38) the page shows two frames next to each other, labelled `Before` and `After`. The after frame is the preview the entity page gives that state (UI-BRD-10), from the Storybook the board copied below `storybook/` (UI-BRD-27); a screen state is shown whole inside its layout as UI-BRD-13 and UI-BRD-28 say, and is never cropped to a region. The before frame is an iframe onto the story page of the same story id in the Storybook given by `--before-storybook <dir>`, which the build copies below `storybook-before/` as UI-BRD-27 copies its own. Both sides are live pages, never images, and the board draws and rewrites nothing. A frame of the page loads when it is first shown (UI-BRD-99), the two of one state together (UI-BRD-101), not when the page opens.
 A state whose story id is absent from the `index.json` of the before build has the line of UI-BRD-93 in place of the before frame.
 
 ### UI-BRD-96 — On the changes page the width switch of an entity sets the width of its before and after frames at once

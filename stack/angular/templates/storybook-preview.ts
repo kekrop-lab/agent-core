@@ -5,6 +5,9 @@
 // written here, so the token CSS and the global stylesheets are loaded by `styles` in angular.json
 // (templates/storybook-target.json) and by nothing else.
 
+// With a non-root `appRoot` the copy lies in the application root, and each import of `.claude/` below takes one more `../` per
+// folder level (`../../.claude/` for `app`).
+//
 // 1. The pseudo-locale of the mockups, from the layer's own copy and not from a copy of yours. A story is
 //    viewed in it through the button the script adds; it is off after load, which is how the screenshot
 //    jobs see every story.

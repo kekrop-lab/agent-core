@@ -7,10 +7,10 @@ The gate is the web platform's own terms for those rules, as `stack/ui/accessibi
 
 ### UI-WA-2 — The states checked are the state stories and the combination stories of the elements of the run, as the screenshot jobs enumerate them
 - **kind:** req
-- **depends:** UI-WA-1, UI-WA-17, UI-PAL-11, UI-PAL-22, UI-WEB-18, UI-WEB-29, UI-WEB-31, UI-WEB-27, UI-WEB-125, UI-WEB-267, UI-WEB-268
+- **depends:** UI-WA-1, UI-WA-17, UI-PAL-11, UI-PAL-22, UI-WEB-18, UI-WEB-29, UI-WEB-31, UI-WEB-27, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WA-67
 
-The gate always checks, for each element of the run and each state of its current spec (the resolved states of UI-PAL-11, so no state that the element drops with `dropStates`, UI-PAL-22), the story with that `ds` and `state` (UI-WEB-18) of each component that declares the element, in the built Storybook, as UI-WEB-29 pairs them. The elements of the run are those of `select` (UI-WEB-31).
-A combination story (UI-WEB-267) of such a component is checked like a state story of the element and is named by the token of UI-WEB-268; a combination story that names an undeclared state (UI-WEB-125) is not checked. A state is checked whether or not it has a baseline, because the check judges the story and not its pixels. The Designer's sample files are not checked: the gate judges the product. A screen of the application is checked besides the element states only when the consumer lists it (UI-WA-17).
+The gate always checks, for each element of the run and each state of its current spec (the resolved states of UI-PAL-11, so no state that the element drops with `dropStates`, UI-PAL-22) that has a visual (UI-WA-67), the story with that `ds` and `state` (UI-WEB-18) of each component that declares the element, in the built Storybook, as UI-WEB-29 pairs them. The elements of the run are those of `select` (UI-WEB-31).
+A combination story (UI-WEB-267) of such a component is checked like a state story of the element and is named by the token of UI-WEB-268; a combination story that names an undeclared state (UI-WEB-125) or a state with `noVisual` (UI-WA-67) is not checked. A state is checked whether or not it has a baseline, because the check judges the story and not its pixels. The Designer's sample files are not checked: the gate judges the product. A screen of the application is checked besides the element states only when the consumer lists it (UI-WA-17).
 
 ### UI-WA-3 — The job `ui-web-a11y` runs on merge request pipelines that change one of its inputs and on default-branch pushes, and `ui-web-a11y-release` on the release checkpoints, both blocking
 - **kind:** req
@@ -42,13 +42,13 @@ Every node of every violation is a finding, with no allowlist and no severity th
 
 ### UI-WA-7 — Findings are printed one per line, sorted in byte order, with exit 1; a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WA-6, UI-WA-46, UI-WEB-30
+- **depends:** UI-WA-6, UI-WA-46, UI-WEB-30, UI-WA-67
 
 The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements <file> --out <dir> [--storybook <dir>] [--release]` (default `storybook-static`), the file being the element list of `select`. The finding lines are, each with the fields separated by one space:
 - `AXE <component> <ID> <state> <rule-id> <target>`: `rule-id` is axe's rule id, `target` the entries of axe's target joined with ` >> `;
 - `KEYBOARD-UNREACHABLE <component> <ID> <state> <target>`, `KEYBOARD-FOCUS-NOT-VISIBLE <component> <ID> <state> <target>` and `KEYBOARD-TRAP <component> <ID> <state> <target>`, as the keyboard walk defines them;
-- `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`, exactly as UI-WEB-30 prints them (`DEBT-MISSING-STORY`: UI-WA-46).
-`component` is named as UI-WEB-30 names it. All lines are sorted by line text in byte order. With none, the output is `ui-web-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0.
+- `MISSING-STORY <component> <ID> <state>` and `NO-ROOT <file> <ID> <state>`, exactly as UI-WEB-30 prints them (`DEBT-MISSING-STORY`: UI-WA-46). Also: UI-WA-67.
+`component` is named as UI-WEB-30 names it. All lines are sorted by line text in byte order. With none, output is `ui-web-a11y: OK (<N> states)`, N being the number of stories and screens checked, and exit 0.
 
 ### UI-WA-8 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
 - **kind:** req
@@ -59,24 +59,24 @@ The job passes the exit status through, so a status other than 0 turns it red. N
 
 ### UI-WA-9 — The keyboard walk presses Tab from the start of the page and judges each element focus lands on
 - **kind:** req
-- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-WA-33, UI-WA-35, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-WA-33, UI-WA-35, UI-A11Y-3, UI-A11Y-4, UI-WA-60
 
 The walk starts with focus at the document start, presses Tab, and after each press records the active element. It ends when focus is on `body` or outside the root element of UI-WA-6, or after 200 presses. The interactive elements are those inside the root that are rendered and not `disabled`, not `aria-disabled="true"`, not `inert` and without `tabindex="-1"`, and that are a link with `href`, `button`, `input` other than `type="hidden"`, `select`, `textarea`, `summary`, an element with `tabindex` or `contenteditable`, or one with an ARIA role of an interactive widget (`button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `textbox`, `searchbox`, `combobox`, `slider`, `spinbutton`, `treeitem`).
 A radio button counts as reached when any radio button of its group is.
-For a screen state with a `dialog` (UI-WA-33) the root element is the dialog element and not the page, and the walk ends otherwise as UI-WA-35 says.
+For a screen state with a `dialog` (UI-WA-33) the root element is the dialog element and not the page, and the walk ends otherwise as UI-WA-35 says. See UI-WA-60.
 
 ### UI-WA-10 — An interactive element the walk never reaches, or reaches without a visible focus, is a finding
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-11, UI-WA-35, UI-WEB-28, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-WA-9, UI-WA-11, UI-WA-35, UI-WA-57, UI-WEB-28, UI-A11Y-3, UI-A11Y-4, UI-WA-61, UI-WA-64
 
-`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9, inside the root element of the walk and so for a dialog (UI-WA-35) only inside the dialog, on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed, and equal pixels mean no visible focus. The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
+`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9, inside the root element of the walk (for a dialog, UI-WA-35, only inside it; for a modal story, UI-WA-61; never a focus guard of a story, UI-WA-64), on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed, and equal pixels mean no visible focus. A state that emulates focus is not judged for this (UI-WA-57). The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
 The `target` of the keyboard findings is the path from the root element to the element, each step `tag:nth-child(<n>)` or `tag#<id>` when the element has an id, joined with ` > `.
 
 ### UI-WA-11 — A focus that cannot be left is a `KEYBOARD-TRAP`, naming the element holding focus
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-35, UI-A11Y-3
+- **depends:** UI-WA-9, UI-WA-35, UI-A11Y-3, UI-WA-62
 
-Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root. The walk of a dialog (UI-WA-35) is the exception: Tab returning to a visited element inside the dialog is its expected end and never a `KEYBOARD-TRAP`. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
+Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root. The walk of a dialog (UI-WA-35) or of a modal story (UI-WA-62) is the exception: Tab returning to a visited element inside it is its expected end and never a `KEYBOARD-TRAP`. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
 `KEYBOARD-TRAP` names the element that held focus when the walk gave up, once per state.
 When the 200 presses of UI-WA-9 are used up and every press landed on a new element, the walk is cut off and not trapped: it is no finding, since a large legitimate page cannot clear it, and no `KEYBOARD-UNREACHABLE` is reported for the state, because the elements after the cap were not walked.
 
@@ -219,18 +219,18 @@ An entry without `states` is one unnamed state, and has the meaning and the find
 
 ### UI-WA-28 — The `setup` of a screen is a script of the consumer, run in the page after the load and before the steps of every state
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-19, UI-WA-24, UI-WA-29, UI-WA-30
+- **depends:** UI-WA-17, UI-WA-19, UI-WA-24, UI-WA-29, UI-WA-30, UI-ROOT-1
 
-`setup` is a string: the path of a JavaScript file the consumer owns, relative to the repository root. It applies to every state of the screen, the unnamed one included.
+`setup` is a string: the path of a JavaScript file the consumer owns, relative to the application root (UI-ROOT-1). It applies to every state of the screen, the unnamed one included.
 For each state the gate opens `<UI_WEB_APP_URL><path>` and waits for the load as UI-WA-19 says, then evaluates the text of the file in the page as the body of an async function that receives one argument, `{screen, state, path}`, and waits for it to settle for at most 30 s; the steps run after that. `screen` is the screen id, `state` the name of the state, `null` for the unnamed state of an entry without `states`, and `path` the path opened for the state.
 The script may sign a user in through the application's own test seam and navigate inside the application without a reload. It runs under the request rule of UI-WA-24, like the page. The validation of the path is UI-WA-29 and the failure of the script, a script that does not settle in 30 s included, UI-WA-30.
 
-### UI-WA-29 — The `setup` path is validated when the config is read: relative, normalised, inside the repository, existing and readable
+### UI-WA-29 — The `setup` path is validated when the config is read: relative, normalised, inside the application root, existing and readable
 - **kind:** req
-- **depends:** UI-WA-28, UI-WEB-3
+- **depends:** UI-WA-28, UI-WEB-3, UI-ROOT-1
 
-The path in `setup` must be relative, equal to its own normalised form, inside the repository, with no `..` segment, and name a file that exists and is readable. The check is made when the config is read, because the path comes from a file the gate does not control.
-An absolute path, a path with a `..` segment or one that leaves the repository, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error: exit 2 with one message naming the key (UI-WEB-3), before any browser starts.
+The path in `setup` must be relative, equal to its own normalised form, inside the application root (UI-ROOT-1), with no `..` segment, and name a file that exists and is readable. The check is made when the config is read, because the path comes from a file the gate does not control.
+An absolute path, a path with a `..` segment or one that leaves the application root, a missing or unreadable file, or a `setup` that is not a non-empty string is a usage error: exit 2 with one message naming the key (UI-WEB-3), before any browser starts.
 
 ### UI-WA-30 — A `setup` script that throws, is rejected or does not settle in 30 s is a finding `SCREEN-FAILED` with `setup`, never a pass
 - **kind:** req

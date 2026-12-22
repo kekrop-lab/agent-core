@@ -63,7 +63,7 @@ all .gitlab-ci.yml scripts/ci-* tests/lib/* tests/fixtures/* bootstrap.sh Docker
 # the stack/ layers by NAME, never `stack/*`, so a new layer is unclaimed (full run) until someone
 # decides which groups watch it. It is always selected; the watch lines exist to CLAIM paths. (A path outside this list and every other watch - a new top-level
 # entry - is unclaimed too.)
-watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/requirements/* stack/ui/* stack/ui-web/* stack/ui-react-native/* stack/angular/* stack/container/*
+watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* README.md CLAUDE.md LICENSE pom.xml stack/docs/* stack/java/* stack/modules/* stack/requirements/* stack/ui/* stack/ui-web/* stack/ui-react-native/* stack/angular/* stack/react/* stack/container/*
 
 # tests-core-coreutils: always selected (see `always`); no watch line of its own. Its tests really install
 # layers with bootstrap.sh into a scratch consumer and also read .claude/settings.json and the hook wiring.
@@ -99,11 +99,11 @@ watch agent-layers-sync-test stack/java/tooling/*
 # ui-affected.cjs, ui-png.cjs, ui-files.cjs) and ui-browser.cjs. Watch the web tooling dir whole and those files. #1006: tests/ui-rn-a11y-browser.test.sh runs stack/ui-react-native/tooling/ui-rn-a11y.cjs, the same engine with the React Native profile (its tooling dir is watched whole).
 # #1105: tests/ui-determinism-browser.test.sh loads stack/ui/tooling/ui-determinism.js in a real page, so a change to that file alone runs this group.
 # #1147: tests/ui-format-prettier.test.sh runs real Prettier with stack/ui/tooling/prettier.config.cjs and prettierignore.txt, the script line of the two
-# format fragments (the README version rows are read too, but a README change alone is a tests-core matter: tests/ci-select-tests.test.sh A18).
-watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/ui/tooling/prettierignore.txt stack/ui-web/ci/ui-web-format.yml stack/ui-react-native/ci/ui-rn-format.yml
+# format fragments, the override module and manifest of stack/angular (the config collects them) (the README version rows are read too, but a README change alone is a tests-core matter: tests/ci-select-tests.test.sh A18).
+watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/angular/layer.json stack/angular/tooling/ui-angular-prettier.cjs stack/ui/tooling/prettierignore.txt stack/ui-web/ci/ui-web-format.yml stack/ui-react-native/ci/ui-rn-format.yml
 # #1198: tests/ui-board-browser.test.sh builds a board with stack/ui/tooling/ui-board.cjs (which requires ui-entities.cjs, ui-board-delta.cjs, ui-board-changes.cjs -> ui-affected.cjs, ui-composition.cjs -> ui-linkage.cjs, and
 # ui-files.cjs) and opens it in a real browser through ui-browser.cjs, so a change to one of them runs this group.
-watch tests-playwright stack/ui/tooling/ui-board.cjs stack/ui/tooling/ui-board-changes.cjs stack/ui/tooling/ui-board-delta.cjs stack/ui/tooling/ui-board-story-cache.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-board-reporter.js stack/ui/tooling/ui-composition.cjs stack/ui/tooling/ui-entities.cjs
+watch tests-playwright stack/ui/tooling/ui-board.cjs stack/ui/tooling/ui-board-changes.cjs stack/ui/tooling/ui-board-delta.cjs stack/ui/tooling/ui-board-story-cache.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-board-reporter.js stack/ui/tooling/ui-composition.cjs stack/angular/tooling/ui-angular-composition.cjs stack/ui/tooling/ui-entities.cjs
 watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
 # #1376: tests/ui-story-play-failure-browser.test.sh pins the Storybook version of the two layer READMEs (the table row of versions), so a change to one of them runs this group.
 watch tests-playwright stack/ui-web/README.md stack/ui-react-native/README.md
@@ -114,7 +114,16 @@ watch tests-playwright stack/ui-web/README.md stack/ui-react-native/README.md
 # tests/lib/* is an `all` path. Watch the tooling directory whole and the README.
 watch tests-eslint stack/angular/tooling/* stack/angular/README.md
 
+# tests-eslint (tests/ui-react-boundaries.test.sh): it reads stack/react/README.md and loads stack/react/tooling/eslint.boundaries.mjs; both it and the
+# Angular one import the shared config and cycle rule of stack/ui-web, which read imports through stack/ui/tooling.
+watch tests-eslint stack/react/tooling/* stack/react/README.md stack/ui-web/tooling/ui-web-boundaries.mjs stack/ui-web/tooling/ui-web-no-cycle.mjs stack/ui/tooling/ui-composition.cjs stack/ui/tooling/ui-linkage.cjs
+
 # tests-eslint, second and third test (tests/ui-rn-screen.test.sh and tests/ui-rn-lint.test.sh, real parser and ESLint): each runs the shipped ESLint config and the lint runner of
 # stack/ui-react-native over a fixture project, so it reads exactly those tooling files and the lint fragment and README table, and, through
 # ui-rn-config.cjs, stack/ui/tooling ui-linkage.cjs, ui-screens.cjs and ui-png.cjs. tests/lib/* is an `all` path.
 watch tests-eslint stack/ui-react-native/tooling/eslint.config.cjs stack/ui-react-native/tooling/ui-rn-config.cjs stack/ui-react-native/tooling/ui-rn-style-rules.cjs stack/ui-react-native/tooling/ui-rn-screen-rules.cjs stack/ui-react-native/tooling/ui-rn-lint.cjs stack/ui-react-native/ci/ui-rn-lint.yml stack/ui-react-native/README.md stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-png.cjs
+# The application root of the project layout file: stack/ui/tooling/ui-root.cjs and tooling/project-layout.cjs are loaded by every script and
+# config of the UI layers, by the browser tests of the playwright group and by the real ESLint tests of the eslint group, so a change to either
+# runs both groups instead of falling back to all groups.
+watch tests-playwright stack/ui/tooling/ui-root.cjs tooling/project-layout.cjs
+watch tests-eslint stack/ui/tooling/ui-root.cjs tooling/project-layout.cjs

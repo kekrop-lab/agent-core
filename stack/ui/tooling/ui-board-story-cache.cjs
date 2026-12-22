@@ -33,12 +33,13 @@ const KINDS = new Set(['element', 'screen']);
 
 // What every story depends on besides its own file: a change to any of these since the cached commit means a full lookup (UI-BRD-53, UI-BRD-67).
 // The TypeScript and JavaScript project configuration files of any directory remap imports; a file one of them extends is found in load().
-const TEMPLATE_DIRS = ['.claude/stack/ui-web/templates/', '.claude/stack/angular/templates/'];
+// The templates folder of any vendored layer, where the Storybook preview and main templates lie.
+const TEMPLATE_RE = /^\.claude\/stack\/[^/]+\/templates\//;
 const SHARED_NAMES = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'package.json']);
 const PROJECT_CONFIG_RE = /^(?:ts|js)config.*\.json$/;
 function dependedOnByEveryStory(file) {
   const parts = file.split('/');
-  return parts.slice(0, -1).includes('.storybook') || TEMPLATE_DIRS.some((d) => file.startsWith(d)) || SHARED_NAMES.has(parts[parts.length - 1]) || PROJECT_CONFIG_RE.test(parts[parts.length - 1]);
+  return parts.slice(0, -1).includes('.storybook') || TEMPLATE_RE.test(file) || SHARED_NAMES.has(parts[parts.length - 1]) || PROJECT_CONFIG_RE.test(parts[parts.length - 1]);
 }
 
 // The directories the CI job restores a dependency download store into (UI-WEB-93): untracked files there are no change of the project.

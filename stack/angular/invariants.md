@@ -2,6 +2,8 @@
 
 Ten invariants for an Angular web frontend. Each is one section with a stable anchor.
 
+`src/` and `design/` paths are read from the application root (`appRoot`).
+
 <!-- id: layers -->
 ## Layers
 

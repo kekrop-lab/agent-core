@@ -23,7 +23,7 @@ function cfg(o) { return { '.claude/ui-locale.json': o }; }
 // ---- UI-LOC-1: shape of the script and its command line --------------------------------------
 const source = fs.readFileSync(SCRIPT, 'utf8');
 const requires = [...source.matchAll(/require\('([^']*)'\)/g)].map((m) => m[1]).sort().join(' ');
-eq('UI-LOC-1 the script requires Node core and the sibling reader only', './ui-linkage.cjs fs path', requires);
+eq('UI-LOC-1 the script requires Node core, the sibling reader and the sibling that gives the application root only', './ui-linkage.cjs ./ui-root.cjs fs path', requires);
 {
   const root = fixture({ 'locales/en.json': { a: 'x' }, 'src/a.ts': "t('a')" });
   const here = run(SCRIPT, ['check'], { cwd: root });
@@ -135,6 +135,66 @@ eq('UI-LOC-1 the script requires Node core and the sibling reader only', './ui-l
   eq('UI-LOC-5 an absent sources directory is empty', 'UNUSED used', loc(fixture(Object.assign(cfg({ sources: ['nowhere'] }), { 'locales/en.json': { used: 'x' } }))).stdout.trim());
   const sorted = loc(fixture({ 'locales/en.json': { a: 'x' }, 'src/b.ts': "t('n.k')", 'src/a.ts': "t('n.k')", 'src/Z.ts': "t('n.k')" }));
   eq('UI-LOC-6 the first file in byte order is named and a key is reported once', 'MISSING n.k src/Z.ts\nUNUSED a', sorted.stdout.trim());
+}
+
+// ---- UI-LOC-2, UI-LOC-5: a file entry of sources -----------------------------------------------------
+{
+  const files = Object.assign(cfg({ sources: ['app', 'shared/keys.ts'] }), {
+    'locales/en.json': { a: 'x', fromFile: 'y', sibling: 'z' }, 'app/a.ts': "t('a')",
+    'shared/keys.ts': "t('fromFile')", 'shared/other.ts': "t('sibling')",
+  });
+  const r = loc(fixture(files));
+  eq('UI-LOC-5 a file entry is read, its neighbours are not (line)', 'UNUSED sibling', r.stdout.trim());
+  eq('UI-LOC-5 a file entry is read (exit)', 1, r.status);
+  const twice = loc(fixture(Object.assign(cfg({ sources: ['src', 'src/a.ts', './src/a.ts'] }), { 'locales/en.json': { a: 'x' }, 'src/a.ts': "t('gone')" })));
+  eq('UI-LOC-5 a file named and inside a named directory is read once', 'MISSING gone src/a.ts\nUNUSED a', twice.stdout.trim());
+  const skipped = loc(fixture(Object.assign(cfg({ sources: ['node_modules/p/k.js', '.gen/k.ts'] }), {
+    'locales/en.json': { a: 'x', b: 'y' }, 'node_modules/p/k.js': "t('a')", '.gen/k.ts': "t('b')",
+  })));
+  eq('UI-LOC-5 a file named inside a directory the walk skips is read', 'ui-locale: OK (1 locales, 2 keys)', skipped.stdout.trim());
+  for (const [label, entry, locales] of [
+    ['another extension', 'src/k.json', { a: 'x' }],
+    ['no extension', 'src/keys', { a: 'x' }],
+    ['a spec file', 'src/k.spec.ts', { a: 'x' }],
+    ['a test file', 'src/k.test.js', { a: 'x' }],
+    ['a file of localeDir', 'locales/k.ts', { a: 'x' }],
+    ['a file excluded beside a malformed locale file', 'src/k.spec.ts', '{ nope'],
+  ]) {
+    const x = loc(fixture(Object.assign(cfg({ sources: ['src', entry] }), { 'locales/en.json': locales, [entry]: "t('a')" })));
+    eq(`UI-LOC-5 ${label} named in sources is a usage error (exit)`, 2, x.status);
+    eq(`UI-LOC-5 ${label} named in sources prints nothing on stdout`, '', x.stdout);
+    check(`UI-LOC-2 ${label}: one message naming the key and the entry`, x.stderr.trim().split('\n').length === 1 && x.stderr.includes('"sources"') && x.stderr.includes(JSON.stringify(entry)), x.stderr);
+  }
+}
+
+// ---- UI-LOC-5: a file entry below an application root other than the repository root -----------------
+{
+  const top = fixture({
+    '.claude/project-layout.json': { appRoot: 'app' }, '.claude/ui-locale.json': { sources: ['keys.ts'] },
+    'app/locales/en.json': { a: 'x' }, 'app/keys.ts': "t('a')",
+  });
+  fs.mkdirSync(path.join(top, '.git'));
+  for (const dir of [top, path.join(top, 'app')]) {
+    const r = loc(dir);
+    eq(`UI-LOC-5 a file entry is relative to the application root, started in ${dir === top ? 'the repository root' : 'it'}`, 'ui-locale: OK (1 locales, 1 keys)', r.stdout.trim() + r.stderr.trim());
+  }
+}
+
+// ---- UI-LOC-2, UI-LOC-4, UI-LOC-5: the recipe of locale.md for keys held in constants, run as printed ------
+{
+  const doc = fs.readFileSync(path.join(repo, 'stack', 'ui', 'locale.md'), 'utf8').replace(/\r\n/g, '\n');
+  const section = doc.split('<!-- id: constant-keys -->')[1] || '';
+  const printed = (/```json\n([\s\S]*?)```/.exec(section) || [])[1] || '';
+  check('UI-LOC-4 locale.md prints a configuration for keys held in constants', printed !== '');
+  const tree = {
+    'locales/en.json': { title: 'x', 'errors.notFound': 'x', 'errors.denied': 'x', 'status.open': 'x', 'plan.free': 'x', 'errors.neverNamed': 'x' },
+    'src/keys.ts': "export const ERRORS = { notFound: 'errors.notFound', denied: \"errors.denied\" };\nexport const STATUS = ['status.open'];",
+    'src/view.ts': "t('title'); t(ERRORS.notFound); t(`plan.${id}`);",
+  };
+  const r = loc(fixture(Object.assign({ '.claude/ui-locale.json': printed }, tree)));
+  eq('UI-LOC-4 the recipe: no false UNUSED, and a really unused key is still reported', 'UNUSED errors.neverNamed', r.stdout.trim() + r.stderr.trim());
+  const gone = loc(fixture(Object.assign({ '.claude/ui-locale.json': printed }, tree, { 'src/gone.ts': "const K = 'errors.gone'; t('other.gone');" })));
+  eq('UI-LOC-4 the recipe keeps the default shapes and reports a constant with no key', 'MISSING errors.gone src/gone.ts\nMISSING other.gone src/gone.ts\nUNUSED errors.neverNamed', gone.stdout.trim());
 }
 
 // ---- UI-LOC-6, UI-LOC-7, UI-LOC-8, UI-LOC-9: findings ----------------------------------------------

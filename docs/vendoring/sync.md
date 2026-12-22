@@ -18,10 +18,10 @@ It does not push and does not open a merge request: those belong to the entry po
 
 ### VEN-SYNC-4 — The drift guard fails on a hash mismatch, an orphan file or a hand-edited vendored file
 - **kind:** req
-- **depends:** VEN-PFILE-6
+- **depends:** VEN-PFILE-6, TOOL-ROOT-11, TOOL-ROOT-15
 
 `tooling/instructions-drift.sh` verifies every manifest hash with `sha256sum -c --strict` and diffs the vendored file set on disk against the manifest's file list, enumerated with `git ls-files`, never a filesystem walk.
-A path under `.claude/` that is project-owned is not part of the diff: the fixed project-owned set, the seeded files and the files that selected layers declare (VEN-PFILE-6); an extra file beyond those is drift.
+A path under `.claude/` that is project-owned is not part of the diff: the fixed project-owned set, the seeded files and the files that selected layers declare (VEN-PFILE-6); an extra file beyond those is drift. `.claude/project-layout.json` is project-owned and never an extra file (TOOL-ROOT-11), and the guard also compares it with the `# app-root:` line of the manifest (TOOL-ROOT-15).
 It is self-contained (`sh`, coreutils, `awk`, `git`; no network, no `yq`, no `python`) and refuses loudly up front if `git` is missing or the working directory is not a git checkout.
 
 ### VEN-SYNC-5 — The drift guard runs from the vendored copy in a consumer and from source in agent-core

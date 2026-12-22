@@ -20,6 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const { UsageError, cmp, normalizeRel } = require('./ui-linkage.cjs');
+const uiRoot = require('./ui-root.cjs');
 
 const CONFIG_REL = '.claude/ui-locale.json';
 const CONFIG_KEYS = ['localeDir', 'sourceLocale', 'sources', 'usagePatterns', 'dynamicPrefixes', 'layout', 'defaultNamespace'];
@@ -58,7 +59,7 @@ function loadConfig(root) {
     localeDir: 'locales', sourceLocale: 'en', sources: ['src'], usagePatterns: DEFAULT_PATTERNS,
     dynamicPrefixes: [], layout: 'file', defaultNamespace: 'translation',
   };
-  const file = path.join(root, CONFIG_REL);
+  const file = uiRoot.configFile(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
   try {
@@ -77,6 +78,7 @@ function loadConfig(root) {
     if (key === 'localeDir') {
       const r = normalizeRel(v);
       if (r.error) throw new UsageError(`config: key "localeDir" ${r.error}, got ${JSON.stringify(v)}`);
+      uiRoot.checkConfiguredPath(root, CONFIG_REL, 'localeDir', r.path);
       cfg.localeDir = r.path;
     } else if (key === 'sourceLocale') {
       if (typeof v !== 'string' || v === '' || /[/\\]/.test(v) || v === '.' || v === '..') {
@@ -87,6 +89,7 @@ function loadConfig(root) {
       cfg.sources = stringArray(key, v).map((e) => {
         const r = normalizeRel(e);
         if (r.error) throw new UsageError(`config: key "sources" entry ${JSON.stringify(e)} ${r.error}`);
+        uiRoot.checkConfiguredPath(root, CONFIG_REL, 'sources', r.path);
         return r.path;
       });
     } else if (key === 'usagePatterns') {
@@ -107,7 +110,19 @@ function loadConfig(root) {
       cfg.defaultNamespace = v;
     }
   }
+  checkFileSources(root, cfg);
   return cfg;
+}
+
+// UI-LOC-2, UI-LOC-5: a file named in `sources` that the scan would not read is refused, never skipped
+// silently. Judged after all keys are read, because the rules need `localeDir`.
+function checkFileSources(root, cfg) {
+  for (const entry of cfg.sources) {
+    if (statOf(root, entry)?.isFile()) {
+      const why = exclusion(entry, cfg.localeDir);
+      if (why) throw new UsageError(`config: key "sources" entry ${JSON.stringify(entry)} is a file the scan does not read: ${why}`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +232,20 @@ function unitsOf(keys) {
 // Key usage (UI-LOC-5, UI-LOC-16)
 // ---------------------------------------------------------------------------
 
+function statOf(rootAbs, rel) {
+  try { return fs.statSync(path.join(rootAbs, ...rel.split('/'))); } catch (_) { return null; }
+}
+
+// UI-LOC-5: why a file is not read, or null. The same rules hold for a file named in `sources` and for one
+// found by the walk; only the skipped directories are a rule of the walk alone.
+function exclusion(rel, localeDir) {
+  const name = path.posix.basename(rel);
+  if (!SOURCE_EXTS.includes(path.posix.extname(name))) return `its extension is not one of ${SOURCE_EXTS.join(', ')}`;
+  if (/\.(?:spec|test)\./.test(name)) return 'it is a *.spec.* or *.test.* file';
+  if (rel.startsWith(`${localeDir}/`)) return `it lies in the locale directory "${localeDir}"`;
+  return null;
+}
+
 function walk(rootAbs, rel, localeDir, out) {
   for (const e of listDir(path.join(rootAbs, ...rel.split('/'))).sort((a, b) => cmp(a.name, b.name))) {
     const childRel = rel === '.' ? e.name : `${rel}/${e.name}`;
@@ -224,10 +253,7 @@ function walk(rootAbs, rel, localeDir, out) {
       if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
       if (childRel === localeDir) continue;
       walk(rootAbs, childRel, localeDir, out);
-    } else if (e.isFile()) {
-      if (!SOURCE_EXTS.includes(path.posix.extname(e.name))) continue;
-      if (/\.(?:spec|test)\./.test(e.name)) continue;
-      if (childRel.startsWith(`${localeDir}/`)) continue;
+    } else if (e.isFile() && !exclusion(childRel, localeDir)) {
       out.push(childRel);
     }
   }
@@ -241,8 +267,11 @@ function normalizeKey(cfg, key) {
 // Returns Map key -> first file (byte order) that uses it.
 function loadUsage(root, cfg) {
   const files = [];
-  for (const dir of cfg.sources) {
-    if (dir === '.' || fs.existsSync(path.join(root, ...dir.split('/')))) walk(root, dir, cfg.localeDir, files);
+  // An entry is a directory to walk or a file (already checked by loadConfig); an absent one is empty.
+  for (const entry of cfg.sources) {
+    const stat = statOf(root, entry);
+    if (stat?.isFile()) files.push(entry);
+    else if (stat?.isDirectory()) walk(root, entry, cfg.localeDir, files);
   }
   const sorted = [...new Set(files)].sort(cmp);
   const used = new Map();
@@ -339,7 +368,8 @@ function parseArgs(argv) {
     throw new UsageError(`unknown command ${JSON.stringify(positional[0])} (one of: ${Object.keys(COMMANDS).join(', ')})`);
   }
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
-  return { command: positional[0], root };
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  return { command: positional[0], root: uiRoot.appRootOf(root) };
 }
 
 function main() {

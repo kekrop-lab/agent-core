@@ -13,9 +13,10 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { eq, tmp, run, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const BOARD = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 const P = Object.fromEntries(Object.entries(fx.ENT).map(([k, e]) => [k, e.dir]));
 

@@ -67,6 +67,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readPalette, malformedLines, cmp, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { normaliseSelector } = require('../../ui/tooling/ui-entities.cjs');
 const { loadConfig: loadAffectedConfig, matchEntry } = require('../../ui/tooling/ui-affected.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
@@ -1134,7 +1135,7 @@ function check(root) {
   const samples = new Set();
   // Only an element's OWN samples are its files (UI-WEB-99); `states` is the resolved list that also carries the
   // base chain's samples, which the base owns and the derived element reaches through its chain (UI-WEB-101).
-  for (const el of palette.elements.values()) for (const s of el.ownStates) samples.add(s.sample);
+  for (const el of palette.elements.values()) for (const s of el.ownStates) if (!s.noVisual) samples.add(s.sample); // UI-PAL-37
   const rootsOfFile = new Map(); // sample path -> [{id, classes}] of its data-ds nodes (an unparseable sample has no entry)
   for (const rel of [...samples].sort(cmp)) {
     let scan;
@@ -1189,7 +1190,7 @@ function check(root) {
   for (const [id, el] of palette.elements) {
     const list = [];
     let known = true;
-    for (const rel of [...new Set(el.ownStates.map((s) => s.sample))].sort(cmp)) {
+    for (const rel of [...new Set(el.ownStates.filter((s) => !s.noVisual).map((s) => s.sample))].sort(cmp)) {
       const all = rootsOfFile.get(rel);
       if (all === undefined) { known = false; continue; }
       const mineRoots = all.filter((r) => r.id === id);
@@ -1346,6 +1347,8 @@ function main() {
       }
     }
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+    // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+    root = uiRoot.appRootOf(root);
     process.exitCode = run(root);
   } catch (e) {
     if (e instanceof UsageError || e instanceof ConfigError) {

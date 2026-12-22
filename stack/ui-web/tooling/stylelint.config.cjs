@@ -28,7 +28,7 @@
 
 // The set of defined custom properties is read from `<style>/tokens.css`, from every `*.css` under `<style>` and
 // from every `*.css` under the `design/` subfolder of every entity (UI-WEB-8), of the project the command runs in
-// (the current directory), once, when the config loads. Visibility is global: a hook one entity declares is
+// (the current directory, or its application root), once, when the config loads. Visibility is global: a hook one entity declares is
 // defined for the stylesheets of all.
 
 'use strict';
@@ -37,6 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const { loadConfig, listFiles } = require('./ui-web-config.cjs');
 const { discover } = require('../../ui/tooling/ui-entities.cjs');
+const { appRootOf } = require('../../ui/tooling/ui-root.cjs');
 const { CSS_ESCAPE, CSS_IDENT, decodeIdent, asciiLower, preprocess } = require('./ui-web-class-ownership.cjs');
 
 // The white space of CSS in the text of a value: a space, a tab, a newline, a carriage return and a form feed (stylelint hands over the value as
@@ -421,7 +422,9 @@ function build(root) {
   };
 }
 
-module.exports = build(process.cwd());
+// The project is the application root of `.claude/project-layout.json` (UI-ROOT-8): the directory stylelint runs in, or the application root
+// when stylelint runs in the repository root of a project whose package lies below it. Without a layout file the two are one.
+module.exports = build(appRootOf(process.cwd()));
 // Not enumerable, so stylelint never sees them as config keys; the tests build a config for a fixture root.
 Object.defineProperty(module.exports, 'build', { value: build });
 // The scan of the defined names, for the cost rows of the tests (a scan of the text, with no directory to read).

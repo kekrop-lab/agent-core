@@ -42,6 +42,19 @@ const MUST_BE_ON = {
   UI_RN_IMAGE: ['ui-react-native-tokens', 'ui-react-native-lint', 'ui-react-native-format', 'ui-react-native-screenshots', 'ui-react-native-screenshots-release', 'ui-react-native-a11y', 'ui-react-native-a11y-release', 'ui-react-native-board', 'ui-react-native-board-release'],
 };
 
+// TOOL-IMG-9 forbids the source repository as an image location. A documentation link into its files is not one, and the layer
+// READMEs carry such links: exactly that link form is left out of the search, every other mention of the repository is reported.
+const SOURCE = 'kekrop-lab/agent-core/instructions';
+const DOC_LINK = `https://gitlab.com/${SOURCE}/-/blob/`;
+const namesSource = (text) => text.split(DOC_LINK).join('').includes(SOURCE);
+for (const [what, line, reported] of [
+  ['a documentation link alone', `see [the section](${DOC_LINK}master/README.md#a-section)`, false],
+  ['an image reference', `image: registry.example.invalid/${SOURCE}/agent-core-base:1`, true],
+  ['a registry host with the path', `gitlab.com:5050/${SOURCE}`, true],
+  ['the project page', `https://gitlab.com/${SOURCE}`, true],
+  ['a line with a link and another mention', `[doc](${DOC_LINK}master/README.md) image: gitlab.com/${SOURCE}/x:1`, true],
+]) eq(`TOOL-IMG-9 the filter on ${what}`, reported, namesSource(line));
+
 const readText = (...p) => fs.readFileSync(path.join(...p), 'utf8');
 // `{}` is the empty flow mapping of the seeded project hooks (`variables: {}`); the small YAML reader returns it as a string, GitLab merges it as nothing
 const merge = (a, b) => {
@@ -146,7 +159,7 @@ for (const [fixture, selected] of Object.entries(FIXTURES)) {
   // TOOL-IMG-9: no file the consumer receives names the instance of this repository as an image location (nor as anything else)
   const files = walk(T, (n, isDir) => isDir && n === '.git');
   check(`TOOL-IMG-9 ${fixture}: the received files are found`, files.length > 100, files.length);
-  const naming = files.filter((f) => fs.readFileSync(f).toString('latin1').includes('kekrop-lab/agent-core/instructions')).map((f) => path.relative(T, f).split(path.sep).join('/'));
+  const naming = files.filter((f) => namesSource(fs.readFileSync(f).toString('latin1'))).map((f) => path.relative(T, f).split(path.sep).join('/'));
   if (fixture !== 'all') {
     eq(`TOOL-IMG-9 ${fixture}: no file the consumer receives names kekrop-lab/agent-core/instructions`, '', naming.join(' '));
   } else {
@@ -154,7 +167,7 @@ for (const [fixture, selected] of Object.entries(FIXTURES)) {
     // the project as the place of the parent, never as an image location, and are the only ones that may.
     eq('TOOL-IMG-9 all: no file outside the Maven documents of stack/java names kekrop-lab/agent-core/instructions', '', naming.filter((f) => !/^\.claude\/stack\/java\/(?:maven-parent|build-gates)\.md$/.test(f)).join(' '));
     for (const f of naming) {
-      check(`TOOL-IMG-9 all: ${f} does not name the project as an image location`, !/CI_REGISTRY|_IMAGE|image:/.test(readText(T, ...f.split('/')).split('\n').filter((l) => l.includes('kekrop-lab/agent-core/instructions')).join('\n')), f);
+      check(`TOOL-IMG-9 all: ${f} does not name the project as an image location`, !/CI_REGISTRY|_IMAGE|image:/.test(readText(T, ...f.split('/')).split('\n').filter(namesSource).join('\n')), f);
     }
   }
 }

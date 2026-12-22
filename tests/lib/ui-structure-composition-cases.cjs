@@ -11,10 +11,16 @@ const path = require('path');
 const crypto = require('crypto');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-structure-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const repo = path.resolve(__dirname, '..', '..');
-const MODULE = path.join(repo, 'stack', 'ui', 'tooling', 'ui-composition.cjs');
+const MODULE = path.join(stackDir(), 'ui', 'tooling', 'ui-composition.cjs');
 const composition = require(MODULE);
+// The container lists are the adapters' (UI-SCK-6, UI-SCK-40, UI-SCK-41): the shared module holds none.
+const CONTAINERS = {
+  angular: require(path.join(repo, 'stack', 'angular', 'tooling', 'ui-angular-composition.cjs')).containers,
+  reactNative: require(path.join(repo, 'stack', 'ui-react-native', 'tooling', 'ui-rn-composition.cjs')).containers,
+};
 const discovery = require(path.join(repo, 'stack', 'ui', 'tooling', 'ui-entities.cjs'));
 const { ENT } = fx;
 
@@ -183,6 +189,28 @@ for (const platform of ['angular', 'rn']) {
     entityOf(r, 'other').unreadable.map((u) => `${u.file}:${u.line} ${u.reason}`).join('|'));
 }
 
+// ---- UI-SCK-3, UI-SCK-36: a regular expression literal in a component file blanks nothing after it ------------------------------------
+// Each literal holds a backtick, `/*`, a quote or a brace, which read as code would swallow the component below it.
+for (const [what, code] of [
+  ['a class holding /*', 'const RE = /[/*]/;'],
+  ['a backtick', 'const RE = /`/g;'],
+  ['a quote and a brace', 'const RE = /["\'{]/;'],
+  ['a literal after return', 'const f = (s) => { return /`/.test(s); };'],
+  ['a backtick in a substitution of a template', 'const s = `a ${/`/.test(RAW)} b`;'],
+]) {
+  const root = tmp('sck3-regex');
+  fx.build(root, 'angular', { home: { files: { 'home.component.ts': ng('app-home', '<ds-button></ds-button>', code) } } });
+  const r = compose(root);
+  eq(`UI-SCK-3 UI-SCK-36 ${what}: the component and its template are still read`, ENT.button.dir, pathsOf(r, 'home').join());
+}
+// a division is no regular expression: the comment behind it stays a comment, and the `@Component(` in it is none
+for (const code of ['const a = total! / 2;', 'const b = i++ / 2;', 'const c = (a + b) / 2;', 'const d = this.of / 2;', 'const e = x[0] / 2;']) {
+  const root = tmp('sck3-division');
+  fx.build(root, 'angular', { home: { files: { 'home.component.ts': ng('app-home', '<ds-button></ds-button>', `${code} // @Component(`) } } });
+  const r = compose(root);
+  eq(`UI-SCK-3 UI-SCK-36 the comment behind a division is a comment: ${code}`, `0 ${ENT.button.dir}`, `${entityOf(r, 'home').unreadable.length} ${pathsOf(r, 'home').join()}`);
+}
+
 // ---- UI-SCK-4: Angular elements --------------------------------------------------------------------------------------------------------
 {
   const root = tmp('sck4');
@@ -209,10 +237,10 @@ for (const platform of ['angular', 'rn']) {
 
 // ---- UI-SCK-6: the layout containers ---------------------------------------------------------------------------------------------------
 {
-  eq('UI-SCK-6 the Angular containers are the list of UI-ANG-61', 'div section main nav header footer aside article ul ol li ng-container ng-template', composition.CONTAINERS.angular.join(' '));
-  eq('UI-SCK-6 the React Native containers are the six of UI-RN-57', 'View ScrollView SafeAreaView KeyboardAvoidingView FlatList SectionList', composition.CONTAINERS.reactNative.join(' '));
+  eq('UI-SCK-6 UI-SCK-40 the Angular containers are the list of UI-ANG-61', 'div section main nav header footer aside article ul ol li ng-container ng-template', CONTAINERS.angular.join(' '));
+  eq('UI-SCK-6 UI-SCK-41 the React Native containers are the six of UI-RN-57', 'View ScrollView SafeAreaView KeyboardAvoidingView FlatList SectionList', CONTAINERS.reactNative.join(' '));
   const root = tmp('sck6-ng');
-  const tags = composition.CONTAINERS.angular.map((t) => `raw:<${t}></${t}>`);
+  const tags = CONTAINERS.angular.map((t) => `raw:<${t}></${t}>`);
   fx.build(root, 'angular', { home: { tpl: [...tags, 'raw:<MAIN></MAIN>', 'raw:<router-outlet></router-outlet>'] } });
   const home = entityOf(compose(root), 'home');
   eq('UI-SCK-6 an Angular container is never a use and never foreign, whatever its case', '0 0', `${home.uses.length} ${home.foreign.length}`);
@@ -302,7 +330,7 @@ const rn = (imports, body, top) => `import React from 'react';\n${imports}\n${to
     'Wrap Animated.View Text Missing', h.foreign.map((f) => f.name).join(' '));
   eq('UI-SCK-18 a name that resolves to an entity is a use', ENT.field.dir, pathsOf(r, 'home').join());
   eq('UI-SCK-18 the list slots is empty', '0 0', `${h.slots.length} ${entityOf(r, 'main').slots.length}`);
-  eq('UI-SCK-6 the React Native containers and the fragment are neither a use nor foreign', '0', String(entityOf(r, 'main').foreign.length));
+  eq('UI-SCK-6 UI-SCK-41 the React Native containers and the fragment are neither a use nor foreign', '0', String(entityOf(r, 'main').foreign.length));
 }
 
 // ---- UI-SCK-5: valid TSX that looks like an element is no element, and a generic element is one ------------------------------------------
@@ -341,7 +369,7 @@ const rn = (imports, body, top) => `import React from 'react';\n${imports}\n${to
   const files = { 'Home.tsx': "import { View } from 'react-native';\nimport { LoginForm } from '../../../../ui/blocks/forms/login-form/LoginForm';\nconst pick = <T extends object>(x: T) => x;\nexport const X = () => <View><LoginForm<string> a={1} /></View>;\n" };
   fx.build(root, 'rn', { home: { files } });
   const cp = require('child_process');
-  const res = cp.spawnSync(process.execPath, [path.join(repo, 'stack', 'ui', 'tooling', 'ui-structure.cjs'), 'check', '--root', root], { encoding: 'utf8' });
+  const res = cp.spawnSync(process.execPath, [path.join(stackDir(), 'ui', 'tooling', 'ui-structure.cjs'), 'check', '--root', root], { encoding: 'utf8' });
   eq('UI-SCK-5 UI-SCK-12 a generic element and a generic arrow give no template and no built-from finding', 'ui-structure: OK\n', res.stdout);
 }
 
@@ -437,6 +465,53 @@ for (const platform of ['angular', 'rn']) {
   eq('UI-SCK-32 UI-SCK-5 the adapter follows from the file: both platforms in one _support folder', `${DOMAIN}/ng/ng.component.ts ${DOMAIN}/rn/Other.tsx ${DOMAIN}/rn/Rn.tsx`, m.support.map((x) => x.file).join(' '));
   const rn = m.support.find((x) => x.file === `${DOMAIN}/rn/Rn.tsx`).composition;
   eq('UI-SCK-32 UI-SCK-18 an import of another _support component is foreign, the palette import is a use', `${ENT.icon.dir} Other`, `${rn.uses.map((u) => u.path).join()} ${rn.foreign.map((f) => f.name).join()}`);
+}
+
+// ---- UI-SCK-5, UI-SCK-36: React Native import statements as they are written ------------------------------------------------------------------------
+{
+  const form = `'../../../../ui/blocks/forms/login-form/LoginForm'`;
+  const seen = (imports, body) => {
+    const root = tmp('sck5-imports');
+    fx.build(root, 'rn', { home: { files: { 'Home.tsx': `${imports.join('\n')}\nexport function Home() {\n  return (\n    ${body}\n  );\n}\n` } } });
+    const r = entityOf(compose(root), 'home');
+    return `${r.uses.map((u) => u.path).join()}|${r.foreign.map((f) => f.name).join()}`;
+  };
+  const view = "import { View } from 'react-native';";
+  const use = `${ENT.form.dir}|`;
+  const written = [
+    ['a line comment before the name of a block', [view, `import {\n  // form\n  LoginForm,\n} from ${form};`], '<View><LoginForm /></View>', use],
+    ['a block comment before the name of a block', [view, `import { /* x */ LoginForm } from ${form};`], '<View><LoginForm /></View>', use],
+    ['a block comment before a container', ["import { /* x */ View } from 'react-native';", `import { LoginForm } from ${form};`], '<View><LoginForm /></View>', use],
+    ['a second import on the same line', [`${view} import { LoginForm } from ${form};`], '<View><LoginForm /></View>', use],
+    ['an import in a block comment gives no binding', ["/*\nimport { View } from 'react-native';\n*/"], '<View />', '|View'],
+    ['an import in a template literal gives no binding', ["const doc = `\nimport { View } from 'react-native';\n`;"], '<View />', '|View'],
+    ['a commented-out import does not replace the real one', [view, "/*\nimport { View } from './old';\n*/"], '<View />', '|'],
+  ];
+  for (const [what, imports, body, want] of written) eq(`UI-SCK-5 UI-SCK-36 ${what}`, want, seen(imports, body));
+}
+
+// ---- UI-SCK-5, UI-SCK-36: React Native re-exports and tags as they are written ----------------------------------------------------------------------
+{
+  const reexport = require('./ui-reexport-cases.cjs');
+  const form = '../ui/blocks/forms/login-form/LoginForm';
+  const recordFor = (text, barrel, extra) => {
+    const root = tmp('sck5-reexports');
+    fx.build(root, 'rn', { home: { files: { 'Home.tsx': text } } });
+    if (barrel !== undefined) put(root, 'src/shared/index.ts', barrel);
+    for (const [name, content] of Object.entries(extra || {})) put(root, `${ENT.form.dir}/${name}`, content);
+    const r = entityOf(compose(root), 'home');
+    return `${r.unreadable.length}|${r.uses.map((u) => u.path).join()}|${r.foreign.map((f) => f.name).join()}`;
+  };
+  const view = "import { View } from 'react-native';\n";
+  const screen = `${view}import { LoginForm } from '../../../../shared';\nexport function Home() {\n  return <View><LoginForm /></View>;\n}\n`;
+  for (const c of reexport.cases(form)) eq(`UI-SCK-5 UI-SCK-36 ${c.what}`, c.reached ? `0|${ENT.form.dir}|` : '0||LoginForm', recordFor(screen, c.barrel, c.extra));
+  const tagged = `${view}import { LoginForm } from '../../../../ui/blocks/forms/login-form/LoginForm';\n${reexport.taggedScreen('View')}`;
+  eq('UI-SCK-5 comments in a type constraint and in a closing tag leave the file readable', `0|${ENT.form.dir}|`, recordFor(tagged));
+  for (const c of reexport.letterTags) {
+    const imports = c.local === null ? '' : `import { LoginForm as ${c.local} } from '${form.replace('../', '../../../../')}';\n`;
+    const text = `${view}${imports}export function Home() {\n  return <View>${c.body}</View>;\n}\n`;
+    eq(`UI-SCK-5 UI-SCK-36 ${c.what}`, `0|${c.used ? ENT.form.dir : ''}|${c.foreign}`, recordFor(text));
+  }
 }
 
 finish('the composition parser reads the Angular and the React Native templates into uses, slots, foreign and unreadable lists');

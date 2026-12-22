@@ -15,7 +15,7 @@
 // and any CI wiring (ci/ui-structure.yml). It reads the one optional config file `.claude/ui-structure.json`
 // (UI-SCK-22) and writes nothing.
 //
-// Node core only (no third-party dependency), no build step. Run from the project root:
+// Node core only (no third-party dependency), no build step. Run from the repository root or the application root:
 //   node ui-structure.cjs check [--root <dir>] [--release]
 // Output: one stdout line per finding, `<entity path>: [ui-structure/<rule>] <message>` (the path of the component file
 // for `support-palette` and for a `template` finding of a `_support/` component), sorted, then with --release
@@ -23,7 +23,8 @@
 // `ui-structure: <n> findings`.
 // Exit: 0 no finding; 1 at least one finding; 2 usage error (an unknown command or option, a --root that is not a
 // directory, a config file that UI-SCK-22 or UI-SCK-24 rejects, a directory of the old layout under the root,
-// UI-ENT-6: the message on stderr, nothing on stdout).
+// UI-ENT-6, a broken or doubled composition adapter, or no adapter while an entity has code, UI-SCK-37 to UI-SCK-39:
+// the message on stderr, nothing on stdout).
 
 'use strict';
 
@@ -31,8 +32,13 @@ const fs = require('fs');
 const path = require('path');
 const entities = require('./ui-entities.cjs');
 const composition = require('./ui-composition.cjs');
+const uiRoot = require('./ui-root.cjs');
 
 const { UsageError, cmp, isFile } = entities;
+
+// The platform layers to select when none supplies a composition adapter. Used by that one message only, never by the
+// recognition; a test of the source repository holds it equal to the layers that declare `compositionAdapter`.
+const PLATFORM_LAYERS = ['stack/angular', 'stack/react', 'stack/ui-react-native'];
 
 // ---------------------------------------------------------------------------
 // Code (UI-SCK-13)
@@ -86,7 +92,7 @@ const CONFIG_KEYS = ['partElements', 'domainWords'];
 // Returns {partElements: [unique IDs], domainWords: [words, unique ignoring case, first spelling kept]}; an absent file is all defaults, anything the file gets wrong is a UsageError
 // naming the key, so a typo in the file never switches the rule off silently.
 function readConfig(root) {
-  const file = path.join(root, ...CONFIG_FILE.split('/'));
+  const file = uiRoot.configFile(root, CONFIG_FILE);
   const config = { partElements: [], domainWords: [] };
   if (!isFile(file)) return config;
   let spec;
@@ -129,6 +135,10 @@ const ids = (list) => [...list].sort(cmp).join(', ');
 function runChecks(root, options) {
   const config = readConfig(root);
   const { entities: all, problems, support } = composition.compose(root);
+  // UI-SCK-39: with no adapter no template is read, so code that cannot be judged is refused; a designed entity needs none.
+  if (!composition.hasAdapter() && all.some((x) => hasCode(root, x.entity.path))) {
+    throw new UsageError(`no layer supplies a composition adapter, so no template can be read; select a platform layer: ${PLATFORM_LAYERS.slice(0, -1).join(', ')} or ${PLATFORM_LAYERS[PLATFORM_LAYERS.length - 1]}`);
+  }
   const findings = [];
   const add = (p, rule, message) => findings.push({ path: p, rule, message });
 
@@ -307,7 +317,8 @@ function parseArgs(argv) {
   }
   if (command === null) throw new UsageError('missing command (known: check)');
   if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
-  return { root: path.resolve(root), release };
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  return { root: uiRoot.appRootOf(path.resolve(root)), release };
 }
 
 function main() {
@@ -331,4 +342,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { runChecks, hasCode };
+module.exports = { runChecks, hasCode, PLATFORM_LAYERS };

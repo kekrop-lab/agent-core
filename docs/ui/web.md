@@ -43,7 +43,7 @@ An element stylesheet styles only the markup under the root of its own element: 
 - **kind:** req
 - **depends:** UI-WEB-69, UI-WEB-4
 
-The component that implements a palette element links exactly the stylesheet or stylesheets its element spec names, through `styleUrl` or `styleUrls`, with the style scoping the platform layer prescribes (Angular: `ViewEncapsulation.None`). It writes no CSS of its own, so the Designer remains the only author of CSS. The styles of the element travel with the component.
+The component that implements a palette element links exactly the stylesheet or stylesheets its element spec names, in the way and with the style scoping its platform layer prescribes. It writes no CSS of its own, so the Designer remains the only author of CSS. The styles of the element travel with the component.
 
 ### UI-WEB-72 — A mockup and a sample link the `.inline.css` copies of the element stylesheets, generated from the files the components link
 - **kind:** req
@@ -180,10 +180,10 @@ This module is the one exception to "nothing else styles a story" in UI-WEB-16: 
 
 ### UI-WEB-18 — A story that stands for an element state, or for a set of its states, names the element and the state or the set in its parameters
 - **kind:** req
-- **depends:** UI-WEB-15, UI-PAL-6, UI-PAL-11, UI-PAL-22, UI-WEB-267, UI-WEB-273
+- **depends:** UI-WEB-15, UI-PAL-6, UI-PAL-11, UI-PAL-22, UI-WEB-267, UI-WEB-273, UI-PAL-34
 
 The story parameters `ds` (an element ID) and `state` (a state name of that element) mark a story as the component in that state. A story without both is not a state story and is never compared with a baseline. A `state` that is an array of state names, with `ds`, makes a combination story instead (UI-WEB-267); an array of one distinct name is the state story of that name, and a string `state` that holds `,` is read as such a set (UI-WEB-273).
-A component implementing an element must have one such story per state of the element's current spec, resolved as UI-PAL-11 says, so with no state that the element drops (UI-PAL-22); a missing one is reported by the screenshot job.
+A component implementing an element must have one such story per state of the element's current spec, resolved as UI-PAL-11 says, so with no state that the element drops (UI-PAL-22), and none for a state with `noVisual` (UI-PAL-34); a missing one is reported by the screenshot job.
 
 ### UI-WEB-19 — No preview of a merge request is hosted
 - **kind:** info

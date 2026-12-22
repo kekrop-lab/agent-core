@@ -1,19 +1,19 @@
-### UI-FMT-1 — The two TypeScript UI layers ship one Prettier config, with a print width of 120, single quotes and the Angular parser for the HTML templates of the source tree
+### UI-FMT-1 — The two TypeScript UI layers ship one Prettier config, with a print width of 120, single quotes and the overrides the platform layers supply
 - **kind:** req
-- **depends:** UI-WEB-1, UI-RN-1
+- **depends:** UI-WEB-1, UI-RN-1, UI-LAY-13, UI-ANG-80
 
 `stack/ui-web` and `stack/ui-react-native` ship one shared Prettier config, one source that both layers vendor with no copy of it in either layer.
 It sets `printWidth` to 120 and `singleQuote` to true, and leaves every other option at the Prettier default.
-It carries an override that gives `*.html` files under the source tree the `angular` parser. The override is harmless for a React Native project, which has no `.html` templates.
+It holds no override of its own and names no framework: its overrides are those the vendored layers supply (UI-LAY-13). A project without `stack/angular` (UI-ANG-80) therefore gets no `angular` parser, and Prettier reads its `*.html` files as plain HTML.
 
 ### UI-FMT-2 — A `.prettierignore` template lists what Prettier never formats, and the consumer's root config is one line that re-exports the shared config
 - **kind:** req
-- **depends:** UI-FMT-1, UI-FMT-4, UI-FMT-5, UI-FMT-10, UI-WEB-55, UI-RN-7
+- **depends:** UI-FMT-1, UI-FMT-4, UI-FMT-5, UI-FMT-10, UI-WEB-55, UI-RN-7, UI-ROOT-1
 
 The layers ship a `.prettierignore` template that excludes the generated `*.inline.css` copies (UI-WEB-55), the generated `tokens.ts` (UI-RN-7), the screenshot baselines, the lockfiles, `.claude/` and the directory of the design mockups.
-The design directory at the repository root is excluded as a whole except its style layer `design/style/`, which stays formatted because the format jobs check it (UI-FMT-4, UI-FMT-5). The `design/` subfolder of an entity is treated as UI-FMT-10 says. The template also excludes `node_modules/`, `dist/` and `coverage/`.
+The design directory at the application root (UI-ROOT-1) is excluded as a whole except its style layer `design/style/`, which stays formatted because the format jobs check it (UI-FMT-4, UI-FMT-5). The `design/` subfolder of an entity is treated as UI-FMT-10 says. The template also excludes `node_modules/`, `dist/` and `coverage/`.
 The design directory is named `design` in the template; a consumer whose design directory has another name edits the lines that name it in its copy.
-The consumer's Prettier config at its repository root is one line that re-exports the shared config of UI-FMT-1, and the README of each layer shows that line.
+The consumer's Prettier config in its application root is one line that re-exports the shared config of UI-FMT-1, and the README of each layer shows that line.
 
 ### UI-FMT-10 — In the `design/` subfolder of an entity only the stylesheet is formatted, and the passport, the samples and the baselines are not
 - **kind:** req
@@ -48,9 +48,9 @@ It is blocking.
 
 ### UI-FMT-6 — A format job has an input list like its sibling jobs, and a merge request pipeline holds the job only when an input changed
 - **kind:** req
-- **depends:** UI-FMT-4, UI-FMT-5, CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4
+- **depends:** UI-FMT-4, UI-FMT-5, CI-FP-1, CI-FP-2, CI-FP-3, CI-FP-4, UI-LAY-13
 
-The input list of `ui-web-format` and of `ui-react-native-format` follows CI-FP-2: the job's fragment, the layer's directories, `.gitlab-ci.yml`, the Prettier config file and the ignore file of the consumer, `package.json`, and the source and style globs.
+The input list of `ui-web-format` and of `ui-react-native-format` follows CI-FP-2: the job's fragment, every vendored layer (`.claude/stack/**/*`, since the Prettier config reads them, UI-LAY-13), `.gitlab-ci.yml`, the Prettier config file and the ignore file of the consumer, `package.json`, and the source and style globs.
 The source and style globs are variables with documented defaults, which the consumer overrides as CI-FP-4 says; the other paths of the list are not overridable.
 On a merge request pipeline the job is present only when the merge request changes a path of its list (CI-FP-1); on every other pipeline it runs unfiltered (CI-FP-3).
 
@@ -76,3 +76,25 @@ The role text sits in these on-demand layer files only and adds nothing to a rol
 
 Both `style.md` files, which the Reviewer rows of the two layer indexes already load, say that formatting is not a review finding where the format job of UI-FMT-4 or UI-FMT-5 runs in the consumer's pipeline: the job is the oracle.
 No script checks this fact; the Reviewer applies it.
+
+### UI-LAY-12 — A platform layer supplies Prettier overrides under the key `prettierOverrides` of its `layer.json`
+- **kind:** req
+- **depends:** VEN-ROLE-1, VEN-ROLE-4
+
+`prettierOverrides` is an optional top-level key of `layer.json` (VEN-ROLE-1): a non-empty string, the path of a CommonJS module relative to the layer directory and inside it, with `/` separators.
+The module exports an array of Prettier override entries, each an object with `files` (a non-empty string or a non-empty array of them) and `options` (an object). A layer without the key supplies none; the role mechanism ignores the key (VEN-ROLE-4).
+
+### UI-LAY-13 — The shared Prettier config collects the overrides of the vendored layers itself, found from its own location
+- **kind:** req
+- **depends:** UI-LAY-12
+
+The shared config reads the `layer.json` of every directory lying beside `stack/ui`, its own layer included (in a project `.claude/stack/*/layer.json`); a directory without one is skipped. It names no layer.
+It finds them from its own location, never from the current directory, so the result is the same for Prettier started at the repository root, in an application root or in another directory by an editor plugin. A project config that only re-exports the shared config needs no edit.
+Its `overrides` are the arrays of all declaring layers (UI-LAY-12) joined in byte order of the layer name, each in its own order. All of them apply; where two entries match one file and set the same option, the later one wins.
+
+### UI-LAY-14 — A broken `prettierOverrides` entry stops the Prettier run with an error naming the layer, never a run without the override
+- **kind:** req
+- **depends:** UI-LAY-12, UI-LAY-13
+
+Each of these is an error: a `layer.json` beside `stack/ui` that is not a JSON object, a `prettierOverrides` that is not a non-empty relative path inside the layer with `/` separators, a path that names no file, a module that throws while loading and an export that is not what UI-LAY-12 describes.
+Loading the shared config then throws one message that names the layer (`stack/<name>`) and the cause. Prettier cannot load its config, so it formats and checks no file and exits non-zero. No layer is skipped, and no file is formatted with a default parser in place of the missing one.

@@ -14,9 +14,9 @@
 // the transitive closure itself.
 //
 // Node core only (no third-party dependency), no build step; reads only the working tree (no git
-// history, no network). Run from the project root:
+// history, no network). Run from the repository root or the application root:
 //   node ui-linkage.cjs [--root <dir>] check | map
-// `--root` overrides the working directory as the project root (used by tests).
+// `--root` overrides the working directory (used by tests).
 // Exit: 0 success; 1 the command found failures (each printed as one line); 2 usage error (a directory of the
 // old layout under the root included, UI-ENT-6).
 // A DEBT line (a declaration of an older version) is printed but is not a failure.
@@ -33,6 +33,8 @@
 const fs = require('fs');
 const path = require('path');
 const entities = require('./ui-entities.cjs');
+
+const uiRoot = require('./ui-root.cjs');
 
 const { UsageError, cmp, normalizeRel, isDirectory, isFile } = entities;
 const CONFIG_REL = '.claude/ui-linkage.json';
@@ -75,7 +77,7 @@ const OLD_LAYOUT_KEYS = ['palette', 'screenStyles'];
 
 function loadConfig(root) {
   const cfg = { components: ['src'], requireAllImplemented: false, tsconfig: null };
-  const file = path.join(root, CONFIG_REL);
+  const file = uiRoot.configFile(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
   try {
@@ -92,6 +94,7 @@ function loadConfig(root) {
       cfg.components = raw.components.map((d) => {
         const r = normalizeRel(d);
         if (r.error) throw new UsageError(`config: key "components" entry ${JSON.stringify(d)} ${r.error}`);
+        uiRoot.checkConfiguredPath(root, CONFIG_REL, 'components', r.path);
         return r.path;
       });
     } else if (key === 'requireAllImplemented') {
@@ -102,6 +105,7 @@ function loadConfig(root) {
     } else if (key === 'tsconfig') {
       const r = normalizeRel(raw.tsconfig);
       if (r.error) throw new UsageError(`config: key "tsconfig" ${r.error}, got ${JSON.stringify(raw.tsconfig)}`);
+      uiRoot.checkConfiguredPath(root, CONFIG_REL, 'tsconfig', r.path);
       cfg.tsconfig = r.path;
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new UsageError(`config: key "${key}" in ${CONFIG_REL} belongs to the old layout and is not read any more; remove it and migrate as described in ${entities.MIGRATION}`);
@@ -145,7 +149,7 @@ function toElement(entry) {
     clipped: own.clipped,
     // The base state that combinations of states are composed against (UI-PAL-14): the resolved one, `baseDeclared` being what
     // the spec or its chain wrote. Not a key of the map (UI-LNK-32): the one reader that needs it is the embed command.
-    base: resolved ? entry.base : (own.base !== null ? own.base : (own.states.some((s) => s.name === 'default') ? 'default' : null)),
+    base: resolved ? entry.base : (own.base !== null ? own.base : (own.states.some((s) => s.name === 'default' && !s.noVisual) ? 'default' : null)),
     baseDeclared: resolved ? entry.baseDeclared : own.base,
   };
 }
@@ -792,6 +796,24 @@ function malformedLines(palette) {
   return palette.malformed.map((m) => `MALFORMED ${m.path}: ${m.reason}`).sort(cmp);
 }
 
+// UI-LNK-33, UI-LNK-34: the sample files and the baseline left for a state with `noVisual`, in the element's own folder.
+function noVisualLeftovers(root, el) {
+  const out = [];
+  const hidden = el.states.filter((s) => s.noVisual).map((s) => s.name);
+  if (hidden.length === 0) return out;
+  const samples = `${el.dir}/design/samples`;
+  let files = [];
+  try { files = fs.readdirSync(path.join(root, ...samples.split('/'))); } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw e; }
+  for (const state of hidden) {
+    for (const file of files) {
+      if (file.split('.')[0] === state && isFile(path.join(root, ...samples.split('/'), file))) out.push(`NO-VISUAL-SAMPLE ${samples}/${file} ${el.id} ${state}`);
+    }
+    const baseline = `${el.dir}/design/baselines/${state}.png`;
+    if (isFile(path.join(root, ...baseline.split('/')))) out.push(`NO-VISUAL-BASELINE ${baseline} ${el.id} ${state}`);
+  }
+  return out;
+}
+
 function cmdCheck(root) {
   const { cfg, palette, components, nearMisses } = load(root);
   const findings = [...malformedLines(palette), ...palette.extendsFindings];
@@ -826,6 +848,7 @@ function cmdCheck(root) {
       if (!declared.has(id)) findings.push(`UNIMPLEMENTED ${id}: no component declares it`);
     }
   }
+  for (const el of palette.elements.values()) findings.push(...noVisualLeftovers(root, el));
   // Two identical declarations in one file would print the same line twice; one line says it all.
   const failed = findings.length > 0;
   const lines = [...new Set([...findings, ...debts])].sort(cmp);
@@ -854,7 +877,7 @@ function buildMap(root) {
     // `styles`, `states`, `events` and `textSlots` are the resolved contract, in the order of resolution
     elements[id] = {
       components: [...(implementers.get(id) || [])].sort(cmp), derived: el.derived, events: el.events,
-      extends: el.extends === null ? null : el.extends.base, states: el.states.map((s) => ({ name: s.name, sample: s.sample })), styles: el.styles,
+      extends: el.extends === null ? null : el.extends.base, states: el.states.map((s) => (s.noVisual ? { name: s.name, noVisual: true } : { name: s.name, sample: s.sample })), styles: el.styles,
       textSlots: el.textSlots, version: el.version,
     };
   }
@@ -898,6 +921,8 @@ function parseArgs(argv) {
       positional.push(a);
     }
   }
+  // UI-ROOT-5: the project root of every command is the application root, whichever directory the command starts in.
+  root = uiRoot.appRootOf(root);
   if (positional.length === 0) throw new UsageError(`missing command (one of: ${Object.keys(COMMANDS).join(', ')})`);
   if (positional.length > 1) throw new UsageError(`unexpected argument ${JSON.stringify(positional[1])}`);
   if (!Object.prototype.hasOwnProperty.call(COMMANDS, positional[0])) {

@@ -2,6 +2,8 @@
 
 How a screen goes from requirements to implementation Tasks, and what the Architect and the Designer each do in it. The palette format is `palette.md`; the Designer's own rules are its role contract.
 
+`src/` and `design/` paths are read from the application root (`appRoot`).
+
 <!-- id: flow -->
 ## 1. The flow
 
@@ -45,15 +47,15 @@ The Designer cuts nothing. A layout the mockup does not show is a question to th
 
 | key | type | default | meaning |
 |---|---|---|---|
-| `styleLayer` | array of strings | none | repo-relative files or directories of the style layer |
-| `designDir` | string | `design` | repo-relative directory of mockups, estimates and baselines |
+| `styleLayer` | array of strings | none | application-root-relative files or directories of the style layer |
+| `designDir` | string | `design` | application-root-relative directory of mockups, estimates and baselines |
 
 An unreadable file, an unknown key or a value of the wrong type makes the hook refuse every write.
 
 <!-- id: review-diff -->
 ## 5. Reviewing a design merge request (Reviewer)
 
-The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own. Go through every item. Item 15 alone also applies to any other merge request whose diff adds or changes a sample or a story of a base element, or a story of a block, a code merge request included; items 1 to 14 bind a `kind::design` merge request only.
+The checklist below is the whole review of a `kind::design` merge request; it adds no verdict, label or step of its own, and the merge gate asks no `review::no-behaviour-change` of it. Go through every item. Item 15 alone also applies to any other merge request whose diff adds or changes a sample or a story of a base element, or a story of a block, a code merge request included; items 1 to 14 bind a `kind::design` merge request only.
 
 1. **Write set.** The hook does not judge a write made by a shell command, so the diff is the check: every path the merge request touches lies inside the Designer's allowed write set, that is the style layer and the design directory from `.claude/ui-design.json` and the `design/` subfolder of every entity folder (UI-DSG-6, section 4). A path outside that set is a finding, whatever it contains.
 2. **State matrix.** The mockup shows the state matrix complete: the states of each element, the empty, loading and error cases, overflow of long content, the variants for each permission level, each locale of the project (the pseudo-locale included) and each breakpoint of the project. A missing cell is a failed item.

@@ -69,8 +69,9 @@ Only a tag at the start of the body counts (`[Severity: X]` or `[X]`, optionally
 ### TLS-12 — `tooling/pipeline-wait.sh` blocks until one pipeline is terminal and reports it through its exit code
 - **kind:** req
 
-Agent-facing; launched by the Architect as a background process so that its exit wakes the session; read-only, not CI. `sh tooling/pipeline-wait.sh --host <url> --project <path-or-id> (--pipeline-id <id> | --mr-iid <iid>) [--timeout 900] [--poll-interval 20]`; token as `merge-gate-legs.sh`. One summary line at exit.
-Exit 0 success; 1 failed, canceled or skipped; 2 timeout; 3 usage error; 4 transport or API error (no credential, MR without a head pipeline, unexpected HTTP status); 5 resting in `manual` or `blocked`, naming the waiting jobs when readable. For an MR about to be merged use `mr_merge`, not this script.
+Agent-facing; the Architect runs it in the background so its exit wakes the session; read-only, not CI. `sh tooling/pipeline-wait.sh --host <url> --project <path-or-id> (--pipeline-id <id> | --mr-iid <iid>) [--timeout 900] [--poll-interval 20]`; token as `merge-gate-legs.sh`. One summary line at exit.
+Exit 0 success; 1 failed, canceled, skipped; 2 timeout; 3 usage; 4 no credential, MR without a head pipeline, giving up, or, at once, a 200 without pipeline status or other unexpected HTTP status (401, 403, 404); 5 `manual`/`blocked`, naming waiting jobs when readable. To merge an MR use `mr_merge`.
+Temporary: a `curl` transport error, 429 or 5xx on the MR or pipeline read, retried each poll interval: for 120 s of failures before the first good read, then until `--timeout`, bounding the whole run (failing then: 4). Giving up prints one line: last error, duration. Requests are time-limited; `curl`'s code is never the exit code. Stderr: one line each at a series' first failure and recovery.
 
 ### TLS-13 — `tooling/post-mr-note.sh` posts an MR note from a file and verifies the stored body byte for byte
 - **kind:** req

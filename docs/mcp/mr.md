@@ -83,7 +83,7 @@ A non-terminal covered pipeline (MCP-MR-38) is reported as a failed leg immediat
 - **kind:** req
 - **depends:** VEN-KIND-4, VEN-KIND-9
 
-The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch, read at merge time. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::` (none, several, or one outside the accepted set of VEN-KIND-9), is refused. A layer kind selects the legs of the core kind it follows (VEN-KIND-4).
+The kind is the `kind::` label of the Task named by a `task/<iid>-...` source branch, read at merge time. A declared non-task branch (`validateBranchName`'s release, re-vendor and `naming["extra-branches"]` set) gets the author check only; a branch outside the declared set, or a Task with no resolvable `kind::` (none, several, or one outside the accepted set of VEN-KIND-9), is refused. A layer kind selects the legs of the core kind it follows (VEN-KIND-4), except `chore-no-behaviour-change`, which only the label `kind::chore` itself selects.
 The kind selects the doc-first legs (the numbers are the checks of `stack/docs/docs-facts.md` 15.5):
 - feature: checks 1-4, 10 (`doc-first-change-facts`) and 12 (`doc-first-feature-adds-fact`);
 - change: checks 1-4 and 10 (`doc-first-change-facts`);
@@ -119,17 +119,17 @@ It sends `PUT .../merge_requests/:iid` with `add_labels` and no verify block; a 
 
 The branch tools are `branch_create`, `branch_get`, `branch_delete` and `branch_compare`. `branch_create` accepts the task-branch pattern `task/<iid>-<slug>`, the release-branch pattern and the other declared branch names, and does not look the iid up.
 
-### MCP-MR-22 — A chore Task's task branch is refused without the `review::no-behaviour-change` label
+### MCP-MR-22 — A `kind::chore` Task's task branch is refused without the `review::no-behaviour-change` label
 - **kind:** req
-- **depends:** MCP-MR-12, MCP-MR-16
+- **depends:** MCP-MR-12, MCP-MR-16, VEN-KIND-4
 
-Both `mr_merge` and `mr_merge_checks` evaluate a leg under the rule `chore-no-behaviour-change`, through `tools/lib/merge-gate.cjs`. When the leg applies and the MR carries no `review::no-behaviour-change` label, `mr_merge` refuses naming the rule, and `mr_merge_checks` reports it failed. With the label the leg passes. The leg is independent of the approval leg: `review::approved` does not satisfy it, and the label does not satisfy `review::approved`.
+Both `mr_merge` and `mr_merge_checks` evaluate a leg under the rule `chore-no-behaviour-change`, through `tools/lib/merge-gate.cjs`. The leg applies only when the Task's own label is `kind::chore`, not to a layer kind that follows `chore` (VEN-KIND-4). When the leg applies and the MR carries no `review::no-behaviour-change` label, `mr_merge` refuses naming the rule, and `mr_merge_checks` reports it failed. With the label the leg passes. The leg is independent of the approval leg: `review::approved` does not satisfy it, and the label does not satisfy `review::approved`.
 
-### MCP-MR-23 — The chore verdict leg is not-applicable outside a chore task branch with a Reviewer in a docs-layer project
+### MCP-MR-23 — The chore verdict leg is not-applicable outside a `kind::chore` task branch with a Reviewer in a docs-layer project
 - **kind:** req
 - **depends:** MCP-MR-15, MCP-MR-16, MCP-MR-22
 
-The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::bug` or `kind::change`; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project with `.claude/docs-facts.json` at neither the MR base nor the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
+The leg is `not-applicable`, never `pass`, for each of: a task branch whose Task is `kind::feature`, `kind::bug`, `kind::change` or a layer kind, one that follows `chore` included; a declared non-task branch (release, re-vendor, `naming["extra-branches"]`); a project with `.claude/docs-facts.json` at neither the MR base nor the MR head; an MR whose review is waived by `review::not-applicable` (the label is present and `review::approved` is not), because the `not-applicable-diff` leg already proves mechanically that the diff changes no executable logic, and nobody, the Architect included, sets the verdict label for it. The layer is detected exactly as for the doc-first legs. Where the Task kind cannot be resolved the doc-first legs already refuse, and this leg adds no second refusal.
 
 ### MCP-MR-24 — The `review::no-behaviour-change` label lives on the MR with the same lifetime as `review::approved`
 - **kind:** req
@@ -178,7 +178,7 @@ Edited: the ID is present in both locks with a different body fingerprint, or wi
 - **depends:** MCP-MR-16, MCP-MR-32, MCP-MR-34, REQ-ANL-19
 
 The facts of a selected requirements package are left out of the leg for a requirements Task (REQ-ANL-19).
-Every edited or removed fact (MCP-MR-32) is named by its ID in the refusal; a needed edit makes the item a `kind::change`, or a `kind::feature` when the MR also adds a fact. Adding a fact and the metadata changes of MCP-MR-32 are not refused by this leg (the author check of a chore is separate). The leg applies to `kind::chore` task branches only; a feature MR may edit existing facts when it lists them (MCP-MR-34).
+Every edited or removed fact (MCP-MR-32) is named by its ID in the refusal; a needed edit makes the item a `kind::change`, or a `kind::feature` when the MR also adds a fact. Adding a fact and the metadata changes of MCP-MR-32 are not refused by this leg (the author check of a chore is separate). The leg applies to the task branches of `kind::chore` and of a layer kind that follows `chore`; a feature MR may edit existing facts when it lists them (MCP-MR-34).
 
 ### MCP-MR-34 — A change or feature MR must list every fact it edits or removes in the Task's Facts field, else it is refused under `doc-first-change-facts`
 - **kind:** req

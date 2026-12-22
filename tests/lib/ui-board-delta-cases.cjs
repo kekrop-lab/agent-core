@@ -13,8 +13,9 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-board-fixture.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
-const SCRIPT = path.join(__dirname, '..', '..', 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const SCRIPT = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const P = Object.fromEntries(Object.entries(fx.ENT).map(([k, e]) => [k, e.dir]));
 const TIME = '2026-12-02T10:20:30Z';
 const NO_TAG = 'No previous release tag was found: every entity is new.';

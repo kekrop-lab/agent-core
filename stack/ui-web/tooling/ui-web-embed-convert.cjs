@@ -1178,7 +1178,9 @@ function convert(env) {
   const sizedOut = (c) => c.el.end - c.el.start;
 
   // The sources of the usable states of a copy's element at the nesting depth of the copy.
-  const statesOf = (id) => palette.get(id).states.map((st) => stateSource(id, st));
+  // UI-WEB-569: a state with `noVisual` renders nothing, so no copy is taken for it.
+  const visualStates = (id) => palette.get(id).states.filter((st) => !st.noVisual);
+  const statesOf = (id) => visualStates(id).map((st) => stateSource(id, st));
   const fits = (s, depth) => s.src.height + depth - 1 <= MAX_DEPTH;
 
   // Whether a copy that `convert` may still turn into an instance is one that the inference reads (the same filter as `byId` below).
@@ -1740,7 +1742,7 @@ function convert(env) {
     const near = misses[0];
     // The states whose sample is unusable were left out of the comparison; the reason names them, in palette order, so that the reader does not
     // chase the difference of the nearest usable state when a skipped one is the likely match (UI-WEB-205).
-    const skipped = element.states.filter((_, i) => infos[i].kind === 'unusable').map((st) => st.name);
+    const skipped = visualStates(c.id).filter((_, i) => infos[i].kind === 'unusable').map((st) => st.name);
     const list = skipped.length === 0 ? '' : ` (unusable: ${skipped.join(',')})`;
     return unmatched(`no state matches${list}; ${near.key} first differs at line ${lineAt(f, near.d.off)}: ${near.d.place}`);
   }

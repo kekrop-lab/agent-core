@@ -953,8 +953,8 @@ check "UI-AFF-29 a module reached by a component is not widened by an import it 
 
 # ---- J: shape of the script itself (UI-AFF-1, UI-LAY-3) -----------------------------------------------------
 REQUIRES="$(grep -o "require('[^']*')" "$AFF" | sort -u | tr '\n' ' ')"
-assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the siblings ui-linkage.cjs and ui-entities.cjs (no second map parser, no second entity finder)" \
-  "require('./ui-entities.cjs') require('./ui-linkage.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
+assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the siblings ui-linkage.cjs, ui-entities.cjs and ui-root.cjs (no second map parser, no second entity finder, no second reader of the layout file)" \
+  "require('./ui-entities.cjs') require('./ui-linkage.cjs') require('./ui-root.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
 assert_eq "UI-AFF-1 the script ships beside ui-linkage.cjs" "yes" "$([ -f "$REPO_ROOT/stack/ui/tooling/ui-linkage.cjs" ] && echo yes || echo no)"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

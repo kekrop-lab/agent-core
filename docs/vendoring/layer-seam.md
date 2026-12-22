@@ -50,8 +50,9 @@ There is no report-host layer, because it would force an unanswerable question (
 
 ### VEN-SEAM-9 — A layer ships its own CI jobs as top-level files under its ci/ directory
 - **kind:** info
+- **depends:** TOOL-ROOT-17
 
-Any layer (`core/ci/*.yml`, `tooling/ci/*.yml`, `stack/<name>/ci/*.yml`) may ship CI job fragments directly under its own `ci/` directory. They are copied like every other file of the layer (covered by the manifest and the drift guard) and additionally spliced verbatim into the agent-core managed block of `.gitlab-ci.yml`.
+Any layer (`core/ci/*.yml`, `tooling/ci/*.yml`, `stack/<name>/ci/*.yml`) may ship CI job fragments directly under its own `ci/` directory. They are copied like every other file of the layer (covered by the manifest and the drift guard) and additionally spliced into the agent-core managed block of `.gitlab-ci.yml`, verbatim except for the explicit root-anchor token of TOOL-ROOT-17.
 No layer name is hardcoded in `bootstrap.sh` for this: the mechanism walks whichever layers `--layers` selects. Every runnable job a fragment defines must be namespaced `<layer-basename>-` (for example `java-verify` in `stack/java/ci/`).
 
 ### VEN-SEAM-10 — A fragment job extends a project-owned hook named .<job>-project

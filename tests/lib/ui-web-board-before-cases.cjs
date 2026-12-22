@@ -254,6 +254,9 @@ async function main() {
   check('the clone of the job-script cases is shallow, as the clone of a pipeline is', fs.existsSync(path.join(clone, '.git', 'shallow')));
   fs.mkdirSync(path.join(clone, '.claude', 'stack', 'ui-web', 'tooling'), { recursive: true });
   fs.copyFileSync(JOB_SCRIPT, path.join(clone, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'));
+  // The job body sources the application-root helper of stack/ui (UI-ROOT-30).
+  fs.mkdirSync(path.join(clone, '.claude', 'stack', 'ui', 'tooling'), { recursive: true });
+  fs.copyFileSync(path.join(path.dirname(JOB_SCRIPT), '..', '..', 'ui', 'tooling', 'ui-app-root.sh'), path.join(clone, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
   put(clone, '.claude/stack/ui-web/tooling/ui-web-board-before.cjs', "process.stdout.write(process.env.FIND_ANSWER + '\\n'); require('fs').writeFileSync(process.env.FINDER_LOG, JSON.stringify(process.argv.slice(2)));\n");
   put(clone, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').writeFileSync(process.env.BOARD_LOG, JSON.stringify(process.argv.slice(2)));\n");
   const logs = path.join(parent, 'logs');

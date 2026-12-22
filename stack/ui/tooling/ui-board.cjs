@@ -25,7 +25,7 @@
 // unavailable or fails, opens them with up to UI_RENDER_WORKERS pages (default 4, 1 = serial; UI-BRD-60, UI-LAY-8); the board is the same for every count (UI-BRD-61). Every page carries the one page script of the board
 // (PAGE_SCRIPT), the same text on every page: the scroll offset of the tree, the selected state and the selected width live there and
 // never in the HTML. A page of a platform with the key boardWidths (UI-BRD-77) carries a second, small script for its width switch (WIDTH_SCRIPT).
-// Run from the project root:
+// Run from the repository root or the application root:
 //   node ui-board.cjs build   [--root <dir>] [--out <dir>] [--storybook <dir>] [--build-time YYYY-MM-DDTHH:MM:SSZ] [--story-cache <file>]
 //                             [--changes <ref> [--before-storybook <dir> [--before-commit <sha>] | --before-missing <reason>]]
 //   node ui-board.cjs stories [--root <dir>]
@@ -33,11 +33,12 @@
 // that finds it usable starts no browser when no story needs a lookup (UI-BRD-52); otherwise the one call reads every story, and only if it fails does it open just the stories whose story file changed since that commit (and the new ones); it writes the
 // same output as a build that opens them all; any doubt about the file or about what every story depends on is a full lookup.
 // build output: the problem lines `ui-board: <passport path>: [<code>] <reason>` (UI-ENT-4 order), the lines
-// `ui-board: <layout path>: [slot-marker] ...`, then the last line `ui-board: wrote <n> entities`.
+// `ui-board: <layout path>: [slot-marker] ...`, then the last line `ui-board: wrote <n> entities`; with no composition adapter one
+// line on stderr says the composition lists are empty (UI-SCK-42).
 // stories output: `ui-board: wrote <n> stories`.
 // Exit: 0 written; 2 usage error (an unknown command or option, a --root that is not a directory, an --out the build
 // refuses, a React Native state with no story in --storybook, a UI_RENDER_WORKERS that is no whole number from 1 to 8 (UI-LAY-11), a browser that cannot start, a story that does not render, a
-// directory of the old layout, a failure of git in a git work tree or while the story-map cache is read, a --build-time of another form,
+// directory of the old layout, a broken or doubled composition adapter (UI-SCK-37, UI-SCK-38), a failure of git in a git work tree or while the story-map cache is read, a --build-time of another form,
 // a --story-cache inside --out or --storybook, a --changes ref that ui-affected.cjs cannot read, a --before-storybook that is no directory or
 // holds no readable index.json, --before-storybook with --before-missing, --before-commit with --before-missing): one message on stderr,
 // nothing written. There is no exit 1.
@@ -49,6 +50,7 @@ const path = require('path');
 const entities = require('./ui-entities.cjs');
 const composition = require('./ui-composition.cjs');
 const { isInside } = require('./ui-files.cjs');
+const uiRoot = require('./ui-root.cjs');
 // Loads no Playwright by itself: the browser starts only in launch(), which the board reaches through the web renderer.
 const { BrowserError } = require('./ui-browser.cjs');
 const { readWorkerCount, runPool } = require('./ui-workers.cjs');
@@ -105,6 +107,9 @@ const encSeg = (p) => p.split('/').map(encodeURIComponent).join('/');
 // A link from one file of the board to another; both are paths below the output directory.
 const relUrl = (fromFile, toFile) => encSeg(path.posix.relative(path.posix.dirname(fromFile), toFile));
 const byName = (a, b) => cmp(a.name, b.name) || cmp(a.path, b.path);
+
+// UI-PAL-38: what the place of a state with no visual shows.
+const NO_VISUAL = '<p class="note">no visual</p>';
 
 // The platform of a state follows from its sample file alone (UI-BRD-9).
 function kindOf(sample) {
@@ -481,7 +486,7 @@ function readWidths(root) {
   const widths = {};
   for (const v of VIEWPORTS) {
     widths[v.platform] = v.width;
-    const file = path.join(root, ...v.file.split('/'));
+    const file = uiRoot.configFile(root, v.file);
     if (!fs.existsSync(file)) continue;
     let raw;
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${v.file} is unreadable: ${e.message}`); }
@@ -501,7 +506,7 @@ function readBoardWidths(root) {
   const lists = {};
   for (const v of VIEWPORTS) {
     lists[v.platform] = null;
-    const file = path.join(root, ...v.file.split('/'));
+    const file = uiRoot.configFile(root, v.file);
     if (!fs.existsSync(file)) continue;
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (raw.boardWidths === undefined) continue;
@@ -754,7 +759,9 @@ const frame = (src, title, style, eager) => `<iframe ${eager ? 'src' : 'data-src
 
 // `changes` is null, or {ref, beforeStorybook, beforeMissing, beforeCommit} of a build with --changes (UI-BRD-90, UI-BRD-97).
 async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
-  const outAbs = path.resolve(root, outArg === null ? DEFAULT_OUT : outArg);
+  // UI-ROOT-5: a path argument that exists from the working directory is taken as written, else it is below the
+  // application root; without a layout file every one is resolved from the root, as it always was.
+  const outAbs = uiRoot.dirPath(root, outArg === null ? DEFAULT_OUT : outArg, root);
   const model = buildModel(root);
   const { entries } = model;
 
@@ -773,12 +780,12 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
   }
   let storybookAbs = null;
   if (storybookArg !== null) {
-    storybookAbs = path.resolve(root, storybookArg);
+    storybookAbs = uiRoot.dirPath(root, storybookArg, root);
     if (!entities.isDirectory(storybookAbs)) throw new UsageError(`--storybook ${storybookAbs} is not a directory`);
     if (isInside(storybookAbs, outAbs) || isInside(outAbs, storybookAbs)) throw new UsageError(`--storybook ${storybookAbs} and --out ${outAbs} lie one inside the other`);
   }
   // The story-map cache (UI-BRD-51): a file of its own, never inside the directory the build empties or the one it copies into the board.
-  const cacheAbs = cacheArg === null ? null : path.resolve(root, cacheArg);
+  const cacheAbs = cacheArg === null ? null : uiRoot.dirPath(root, cacheArg, root);
   if (cacheAbs !== null) {
     if (fs.existsSync(cacheAbs) && fs.statSync(cacheAbs).isDirectory()) throw new UsageError(`--story-cache ${cacheAbs} is a directory, not a file`);
     if (isInside(outAbs, cacheAbs) || (storybookAbs !== null && isInside(storybookAbs, cacheAbs))) throw new UsageError(`--story-cache ${cacheAbs} lies inside --out or --storybook, which the build empties or copies`);
@@ -786,7 +793,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
 
   // ---- UI-LAY-11: the worker count of the story lookup, read before any other work that could fail later and before a browser starts. Only a
   // build that opens stories reads it: a React Native root and a build with no --storybook never open a browser (UI-BRD-62).
-  const hasWebState = entries.some((e) => e.states !== null && e.states.some((s) => kindOf(s.sample) === 'web'));
+  const hasWebState = entries.some((e) => e.states !== null && e.states.some((s) => !s.noVisual && kindOf(s.sample) === 'web'));
   const workers = storybookAbs !== null && hasWebState ? readWorkerCount(process.env, UsageError) : null;
 
   // ---- UI-BRD-38 to UI-BRD-44: the marks come from git before anything is written or any browser starts. `null` is a build with no
@@ -803,7 +810,8 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
   const copied = (sample) => files.has(sample);
 
   // ---- which wrapper each state gets, and the story ids the React Native states need
-  const stateKind = (s) => (copied(s.sample) ? kindOf(s.sample) : 'missing');
+  // UI-PAL-38: a state with no visual has no sample and no kind of preview.
+  const stateKind = (s) => (s.noVisual ? 'none' : copied(s.sample) ? kindOf(s.sample) : 'missing');
   let rn = null;
   // The index of the build is read whenever --storybook is given, so an unreadable one is exit 2 for either platform (UI-BRD-27).
   const indexEntries = storybookAbs === null ? null : storybookIndex(storybookAbs);
@@ -884,7 +892,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
     return cur;
   };
   const webStoryOf = (e, s) => {
-    if (webStories === null || kindOf(s.sample) !== 'web') return null;
+    if (s.noVisual || webStories === null || kindOf(s.sample) !== 'web') return null;
     const owner = ownerOf(e, s.name);
     const hit = e.level === 'screen' || e.level === 'layout' ? webStories.get(storyKey('screen', owner.path, s.name)) : webStories.get(storyKey('element', owner.id, s.name));
     return hit === undefined ? null : hit;
@@ -904,7 +912,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
       const names = readers.stateNames(state);
       if (names === null || names.length < 2) continue;
       const c = readers.combinationOf(elementsById.get(owner), names);
-      if (c === null) continue;
+      if (c === null || elementsById.get(owner).states.some((s) => s.noVisual && c.names.includes(s.name))) continue;
       if (!combinationIndex.has(owner)) combinationIndex.set(owner, new Map());
       const byToken = combinationIndex.get(owner);
       if (!byToken.has(c.token) || cmp(storyId, byToken.get(c.token).story) < 0) byToken.set(c.token, { token: c.token, names: c.names, story: storyId });
@@ -954,6 +962,7 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
   // A web state with a story is the story, as the application mounts it (a screen inside its layout, UI-BRD-28), and its sample
   // view comes second (UI-BRD-26). One with no story is its sample under the line of UI-BRD-25, unless the sample is missing too.
   const preview = (e, s, from, open) => {
+    if (s.noVisual) return NO_VISUAL;
     const storyId = webStoryOf(e, s);
     if (storyId !== null) return `${storyFrame(from, storyId, `${e.path} ${s.name}`, widthStyle(e, 'web', open))}\n<h4>sample</h4>\n${sampleView(e, s, from, ' sample', open)}`;
     const view = sampleView(e, s, from, '', open);
@@ -999,6 +1008,8 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
     const listed = pagePlatform === undefined ? null : boardWidths[pagePlatform];
     const open = listed === null ? null : pagePlatform;
     const states = e.states.map((s, i) => {
+      // UI-PAL-38: one line in place of the two frames.
+      if (s.noVisual) return `<div data-changes-state>\n<h3>${esc(s.name)}</h3>\n${NO_VISUAL}\n</div>`;
       // The story the after frame shows, which the before frame looks for by its id; a state with no story has none.
       const storyId = webStoryOf(e, s);
       let id = storyId;
@@ -1144,6 +1155,8 @@ async function build(root, outArg, storybookArg, buildTime, cacheArg, changes) {
   const out = model.problems.map((p) => `ui-board: ${p.path}: [${p.code}] ${p.reason}`);
   out.push(...[...slotLines].sort((a, b) => cmp(a[0], b[0])).map((x) => x[1]));
   out.push(`ui-board: wrote ${entries.length} entities`);
+  // UI-SCK-42: no adapter is no refusal here (ui-structure.cjs check is what blocks); the operator is told why the lists are empty.
+  if (!composition.hasAdapter()) process.stderr.write('ui-board: no composition adapter is selected, so the composition lists are empty\n');
   process.stdout.write(`${out.join('\n')}\n`);
 }
 
@@ -1235,6 +1248,8 @@ async function main() {
     if (command !== 'build' && command !== 'stories') throw new UsageError(command === null ? 'missing command (known: build, stories)' : `unknown command ${command} (known: build, stories)`);
     if (command === 'stories' && [out, storybook, buildTime, storyCache, changesRef, beforeStorybook, beforeMissing, beforeCommit].some((v) => v !== null)) throw new UsageError('the command stories takes only --root');
     if (!entities.isDirectory(root)) throw new UsageError(`--root ${root} is not a directory`);
+    // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+    root = uiRoot.appRootOf(root);
     if (command === 'build') {
       // UI-BRD-97: the commit of a before build that is missing names nothing, so it is refused with or without --changes; the other before
       // rules apply to a build with --changes, and without it none of the before options has an effect.

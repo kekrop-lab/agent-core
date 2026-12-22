@@ -50,6 +50,7 @@ const { statesOf, parseRoutes, routeFindings, RoutesError } = require('./ui-scre
 const { UsageError, cmp } = require('./ui-linkage.cjs');
 const { readWorkerCount, runPool } = require('./ui-workers.cjs');
 const png = require('./ui-png.cjs');
+const uiRoot = require('./ui-root.cjs');
 const browserLib = require('./ui-browser.cjs');
 const fixtures = require('./ui-a11y-fixtures.cjs');
 
@@ -88,6 +89,9 @@ function installAgent({ mark, temp, dialog }) {
     return i;
   };
   const rootEl = () => (mark ? document.querySelector(`[${mark}]`) : document.body);
+  // UI-WA-60: the modal of a story in dialog mode and the judged area; both stay null in every other walk.
+  let modal = null;
+  let area = null;
   // The temporary element of reset() is not counted, so it never shifts a path.
   const stepOf = (el) => {
     if (el === document.body) return 'body';
@@ -96,8 +100,7 @@ function installAgent({ mark, temp, dialog }) {
     const siblings = Array.from(el.parentNode.children).filter((c) => !c.hasAttribute(temp));
     return `${tag}:nth-child(${siblings.indexOf(el) + 1})`;
   };
-  const targetOf = (el) => {
-    const root = dialog ? document.body : rootEl();
+  const targetOf = (el, root = dialog ? document.body : rootEl()) => {
     const chain = [];
     for (let n = el; n !== null; n = n.parentElement) {
       chain.unshift(n);
@@ -114,7 +117,49 @@ function installAgent({ mark, temp, dialog }) {
     if (el.localName === 'summary' && !(el.parentElement && el.parentElement.localName === 'details' && el.parentElement.querySelector(':scope > summary') === el)) return false;
     return rendered(el);
   };
+  const stops = () => {
+    const root = rootEl();
+    const all = Array.from(root.querySelectorAll(SELECTOR));
+    if (root !== document.body && root.matches(SELECTOR)) all.unshift(root);
+    return all.filter(interactiveNow);
+  };
   window.__uiA11y = {
+    // UI-WA-60: the nearest visible aria-modal element that is the element root or wraps it, else the first visible one inside
+    // it. role="dialog" alone is not looked at. True when the story is walked in dialog mode.
+    modalStory() {
+      const root = rootEl();
+      const isModal = (el) => el.getAttribute('aria-modal') === 'true' && rendered(el);
+      for (let n = root; n !== null && modal === null; n = n.parentElement) if (isModal(n)) { modal = n; area = root; }
+      if (modal === null) {
+        modal = Array.from(root.querySelectorAll('[aria-modal="true"]')).find(isModal) || null;
+        area = modal;
+      }
+      return modal !== null;
+    },
+    // UI-WA-64: the elements of the element root that may be focus guards.
+    rootStops() { return stops().filter((el) => el.getAttribute('tabindex') === '0').map(idOf); },
+    // UI-WA-64: the ids that pass focus on: given focus, another element holds it one animation frame later. An element that
+    // never got the focus (focus() does nothing behind a native modal dialog) passed nothing on. Nothing is blurred first: a
+    // page may take back focus that is lost to nothing, and would move it off an element that keeps it. Focus is put back afterwards, so the Escape and Tab that may follow start where the walk stood.
+    async guards(ids) {
+      const before = document.activeElement;
+      const found = [];
+      for (const id of ids) {
+        const el = known[id];
+        // The event also fires when a guard passes focus on synchronously, inside focus().
+        let got = false;
+        const onFocus = () => { got = true; };
+        el.addEventListener('focus', onFocus);
+        el.focus({ preventScroll: true });
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+        el.removeEventListener('focus', onFocus);
+        const now = document.activeElement;
+        if (got && now && now !== el && now !== document.body && now !== document.documentElement) found.push(id);
+      }
+      if (before && before !== document.body) before.focus({ preventScroll: true });
+      else if (document.activeElement) document.activeElement.blur();
+      return found;
+    },
     // Focus at the document start: a click of a step moves the starting point of sequential navigation, so a
     // temporary element at the start of the body takes focus and goes away, leaving the point at the start.
     reset() {
@@ -128,12 +173,12 @@ function installAgent({ mark, temp, dialog }) {
       if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     },
     interactive() {
-      const root = rootEl();
-      const all = Array.from(root.querySelectorAll(SELECTOR));
-      if (root !== document.body && root.matches(SELECTOR)) all.unshift(root);
-      return all.filter(interactiveNow).map((el) => ({
+      // UI-WA-61: in dialog mode only the judged area and what is inside it are candidates.
+      return stops().filter((el) => area === null || area.contains(el)).map((el) => ({
         id: idOf(el),
         target: targetOf(el),
+        // UI-WA-64: only tabindex="0" can make a focus guard.
+        stop: el.getAttribute('tabindex') === '0',
         // A radio button counts as reached when any radio button of its group is (UI-WA-9).
         group: el.localName === 'input' && el.type === 'radio' && el.name !== '' ? `${el.form ? Array.from(document.forms).indexOf(el.form) : -1}|${el.name}` : null,
       }));
@@ -141,9 +186,12 @@ function installAgent({ mark, temp, dialog }) {
     snapshot() {
       const a = document.activeElement;
       // UI-WA-36: the dialog walk names where focus stands, `body` when nothing is focused.
-      if (!a || a === document.body || a === document.documentElement) return dialog ? { kind: 'body', target: 'body' } : { kind: 'body' };
+      if (!a || a === document.body || a === document.documentElement) return dialog || modal !== null ? { kind: 'body', target: 'body' } : { kind: 'body' };
       const root = rootEl();
-      if (!root.contains(a)) return dialog ? { kind: 'outside', target: targetOf(a) } : { kind: 'outside' };
+      if (modal !== null) {
+        // UI-WA-61, UI-WA-63: passing through the modal outside the judged area, or out of the modal (target from body).
+        if (!area.contains(a)) return modal.contains(a) ? { kind: 'modal', id: idOf(a) } : { kind: 'outside', id: idOf(a), target: targetOf(a, document.body) };
+      } else if (!root.contains(a)) return dialog ? { kind: 'outside', target: targetOf(a) } : { kind: 'outside' };
       const r = a.getBoundingClientRect();
       return { kind: 'inside', id: idOf(a), target: targetOf(a), box: { x: r.left, y: r.top, width: r.width, height: r.height } };
     },
@@ -159,11 +207,15 @@ const nextFrame = (page) => page.evaluate(() => new Promise((resolve) => request
 // the interactive elements never reached, of the elements reached without a visible focus, and of the trap.
 // `dialog` (UI-WA-35, UI-WA-36): `rootMark` tags a dialog element; the walk starts from the element focused now, ends when
 // Tab lands on an element already visited, and names focus that stands outside the dialog (`focusEscaped`). `isScreen`
-// asks for `empty` (UI-WA-37), which a story never gets.
-async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false } = {}) {
+// asks for `empty` (UI-WA-37), which a story never gets. A walk that is neither is a story's: its focus guards are no
+// finding (UI-WA-64), and with a modal element it runs in dialog mode (UI-WA-60..63). `emulatesFocus` (UI-WA-57): the story
+// paints its focus look without real focus, so the captures of UI-WA-10 can be equal where nothing is wrong and are not compared.
+async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false, emulatesFocus = false } = {}) {
   await page.evaluate(installAgent, { mark: rootMark, temp: `data-${p.name}-temp`, dialog });
   // A dialog is walked from where the steps left focus: opening a dialog moves focus into it.
   if (!dialog) await page.evaluate(() => window.__uiA11y.reset());
+  const story = !dialog && !isScreen && rootMark !== null;
+  const modal = story && await page.evaluate(() => window.__uiA11y.modalStory());
   const interactive = await page.evaluate(() => window.__uiA11y.interactive());
   const visited = new Set();
   const notVisible = [];
@@ -174,15 +226,20 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   // The element focused when a dialog walk starts: visited, but judged only when Tab comes back to it, since script
   // focus after a pointer click may legitimately show no ring.
   let startId = null;
+  // UI-WA-64: every element a Tab press was seen to hold focus on, wherever it is; never cleared.
+  const held = new Set();
 
   const tab = async () => {
     await page.keyboard.press('Tab');
     await nextFrame(page);
     presses++;
-    return page.evaluate(() => window.__uiA11y.snapshot());
+    const snap = await page.evaluate(() => window.__uiA11y.snapshot());
+    if (snap.id !== undefined) held.add(snap.id);
+    return snap;
   };
   // UI-WA-10: the box extended by 8 px, captured focused and again blurred; equal pixels mean no visible focus.
   const judgeFocus = async (snap) => {
+    if (emulatesFocus) return;
     const b = snap.box;
     const x = Math.max(0, Math.floor(b.x - FOCUS_MARGIN));
     const y = Math.max(0, Math.floor(b.y - FOCUS_MARGIN));
@@ -201,6 +258,30 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     released = true;
     await page.keyboard.press('Escape');
     return tab();
+  };
+
+  // UI-WA-61: the presses that only bring focus to the judged area of a modal story: where they stood, to see them loop, and
+  // whether one Escape was already spent to get past a control that holds Tab.
+  const sought = new Set();
+  let entered = false;
+  let seekReleased = false;
+  // UI-WA-63: where focus left the modal of a story past a guard. Apart from `focusEscaped`, which is a screen's.
+  let leak = null;
+
+  const heldNever = (id) => !held.has(id);
+  const guardsAmong = async (ids) => (ids.length === 0 ? [] : page.evaluate((list) => window.__uiA11y.guards(list), ids));
+  // The elements of `interactive` that Tab has not reached; a focus guard of a story is none (UI-WA-64).
+  const unreached = async () => {
+    const reached = new Set(interactive.filter((e) => e.group !== null && visited.has(e.id)).map((e) => e.group));
+    const rest = interactive.filter((e) => !visited.has(e.id) && !(e.group !== null && reached.has(e.group)));
+    if (!story) return rest;
+    const guards = new Set(await guardsAmong(rest.filter((e) => e.stop && heldNever(e.id)).map((e) => e.id)));
+    return rest.filter((e) => !guards.has(e.id));
+  };
+  // UI-WA-63: a guard anywhere inside the element root makes leaving the modal a leak.
+  const guardInPlay = async () => {
+    const candidates = await page.evaluate(() => window.__uiA11y.rootStops());
+    return (await guardsAmong(candidates.filter(heldNever))).length > 0;
   };
 
   let capped = false;
@@ -226,6 +307,33 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
       await judgeFocus(snap);
       continue;
     }
+    if (modal) {
+      if (!entered && snap.kind !== 'inside') {
+        const key = snap.kind === 'modal' ? snap.id : snap.target;
+        if (!sought.has(key)) { sought.add(key); continue; }
+        // Back where it was without reaching the area: one Escape, as for a trap (UI-WA-11), then give up.
+        if (seekReleased) break;
+        seekReleased = true;
+        sought.clear();
+        await page.keyboard.press('Escape');
+        continue;
+      }
+      entered = true;
+      // UI-WA-63: leaving the modal ends the walk, and is a finding only with a guard in play.
+      if (snap.kind !== 'inside' && snap.kind !== 'modal') {
+        if (await guardInPlay()) leak = snap.target;
+        break;
+      }
+      // UI-WA-62: cycling inside the modal is the expected end; with a control still unreached, one Escape and Tab first.
+      if (visited.has(snap.id)) {
+        if (released || (await unreached()).length === 0) break;
+        snap = await release();
+        if ((snap.kind !== 'inside' && snap.kind !== 'modal') || visited.has(snap.id)) break;
+      }
+      visited.add(snap.id);
+      if (snap.kind === 'inside') await judgeFocus(snap);
+      continue;
+    }
     if (snap.kind !== 'inside') break;
     if (visited.has(snap.id)) {
       if (released) { trap = snap.target; break; }
@@ -237,14 +345,13 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     await judgeFocus(snap);
   }
 
-  const reachedGroups = new Set(interactive.filter((e) => e.group !== null && visited.has(e.id)).map((e) => e.group));
   // UI-WA-10, UI-WA-11: a walk cut off at its cap did not walk the elements after it, so none is reported unreachable.
   // A walk that focus left (UI-WA-36) did not walk the rest of the dialog, so none of it is reported unreachable.
-  const unreachable = capped || focusEscaped !== null ? [] : interactive.filter((e) => !visited.has(e.id) && !(e.group !== null && reachedGroups.has(e.group))).map((e) => e.target);
+  const unreachable = capped || focusEscaped !== null || leak !== null ? [] : (await unreached()).map((e) => e.target);
   // UI-WA-37: no element reached by Tab and none to reach in the root. The element a dialog walk started on does not count.
   const empty = isScreen && interactive.length === 0 && [...visited].every((id) => id === startId);
   // cutOff: the number of elements reached when the walk was cut off at the cap, else null (UI-WA-26).
-  return { unreachable, notVisible, trap, cutOff: capped ? visited.size : null, focusEscaped, empty };
+  return { unreachable, notVisible, trap, cutOff: capped ? visited.size : null, focusEscaped, leak, empty };
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +359,7 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
 // ---------------------------------------------------------------------------
 
 function loadAxeBuilder() {
-  const attempts = [() => require('@axe-core/playwright'), () => require(require.resolve('@axe-core/playwright', { paths: [process.cwd()] }))];
+  const attempts = [() => require('@axe-core/playwright'), () => require(require.resolve('@axe-core/playwright', { paths: [uiRoot.packageLookupDir()] }))];
   let last = null;
   for (const attempt of attempts) {
     try { return attempt().AxeBuilder; } catch (e) { last = e; }
@@ -265,8 +372,8 @@ const targetText = (target) => target.map((t) => (Array.isArray(t) ? t.join(' ')
 // Runs axe and the keyboard walk on the page. `rootMark` is the attribute that tags the root element
 // of a story; null stands for the whole document of a screen. `screen` is null for a story and, for a screen state,
 // {dialogMark, dialogMissing}: the attribute that tags the dialog element (null without a `dialog`) and whether the
-// selector found none (UI-WA-33), in which case axe still runs and the walk does not.
-async function checkOpenPage(p, page, viewport, rootMark, screen = null) {
+// selector found none (UI-WA-33), in which case axe still runs and the walk does not. `story` holds the options of a story.
+async function checkOpenPage(p, page, viewport, rootMark, screen = null, story = {}) {
   const AxeBuilder = loadAxeBuilder();
   let builder = new AxeBuilder({ page }).withTags(TAGS);
   if (rootMark !== null) builder = builder.include(`[${rootMark}]`);
@@ -277,7 +384,7 @@ async function checkOpenPage(p, page, viewport, rootMark, screen = null) {
     return { violations, raw, keyboard: { unreachable: [], notVisible: [], trap: null, cutOff: null, focusEscaped: null, escapeNotClosed: null, empty: false, dialogMissing: true } };
   }
   const dialog = screen !== null && screen.dialogMark !== null;
-  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null });
+  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null, emulatesFocus: story.emulatesFocus === true });
   keyboard.escapeNotClosed = null;
   return { violations, raw, keyboard };
 }
@@ -310,7 +417,7 @@ async function tagDialog(page, selector, mark, timeoutMs = STEP_TIMEOUT_MS) {
   }
 }
 
-// A driver is { openStory(storyId) -> {ds, state}, checkStory(ds) -> result|null, checkUrl(url, ds) -> result|null,
+// A driver is { openStory(storyId) -> {ds, state}, checkStory(ds, worker, {emulatesFocus}) -> result|null, checkUrl(url, ds) -> result|null,
 // checkScreen(baseUrl, screen) -> {failed}|result, close() }; a result is {violations: [{rule, target}], raw,
 // keyboard: {unreachable, notVisible, trap}}; takeBlocked() -> [{url, where}], the requests aborted since the last call
 // (UI-WA-24). `runScan` knows nothing else about the browser.
@@ -415,14 +522,14 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       return pages[worker];
     };
     // With `wait`, a root that is absent is waited for (UI-WEB-65, browserLib.waitForRoot); null only after that.
-    const checkRoot = async (w, ds, wait) => {
+    const checkRoot = async (w, ds, wait, story) => {
       const { page } = w;
       const { rootWaitMs } = w;
       w.rootWaitMs = undefined;
       const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true, rootWaitMs }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
-      return checkOpenPage(p, page, viewport, rootMarkAttr);
+      return checkOpenPage(p, page, viewport, rootMarkAttr, null, story);
     };
     const settleStep = async (pg) => {
       try { await pg.waitForLoadState('load', { timeout: STEP_TIMEOUT_MS }); } catch (_) { /* the page did not navigate */ }
@@ -451,7 +558,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         if (params.ds && params.state) label.text = `${params.ds} ${params.state}`;
         return params.ds && params.state ? params : { ds: null, state: null };
       },
-      async checkStory(ds, worker = 0) { return checkRoot(await workerOf(worker), ds, true); },
+      async checkStory(ds, worker = 0, story = {}) { return checkRoot(await workerOf(worker), ds, true, story); },
       async checkUrl(url, ds) {
         const w = await workerOf(0);
         w.label = { text: `self-test ${ds}` };
@@ -564,11 +671,13 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
 // ---------------------------------------------------------------------------
 
 // `where` is `<component> <ID> <state>` for a story and `- screen <id>` for a screen. `screen` is {dialog, allowEmpty} of
-// the screen state, or null for a story: the dialog lines (UI-WA-33, UI-WA-36) and `KEYBOARD-EMPTY` (UI-WA-37) belong to
-// screens, and a story result carries none of them.
+// the screen state, or null for a story: `DIALOG-MISSING` (UI-WA-33), `DIALOG-ESCAPE-NOT-CLOSED` (UI-WA-36) and
+// `KEYBOARD-EMPTY` (UI-WA-37) belong to screens, and a story result carries none of them. A story writes `DIALOG-FOCUS-ESCAPED`
+// only for its `leak`, a modal that lets focus leave past a guard (UI-WA-63).
 function resultLines(where, result, screen = null) {
   const lines = [];
   const k = result.keyboard;
+  if (k.leak) lines.push(`DIALOG-FOCUS-ESCAPED ${where} ${k.leak}`);
   if (screen !== null) {
     if (k.dialogMissing) lines.push(`DIALOG-MISSING ${where} ${screen.dialog}`);
     if (k.focusEscaped) lines.push(`DIALOG-FOCUS-ESCAPED ${where} ${k.focusEscaped}`);
@@ -614,13 +723,13 @@ function artifactFile(outDir, parts) {
 // o.workers: the page count of UI-LAY-8 (the command reads it from the environment; a caller that passes none gets the serial run).
 async function runScan(p, o, createDriverFn) {
   const cfg = p.loadConfig(o.root);
-  const outDir = path.resolve(o.out);
+  const outDir = uiRoot.dirPath(o.root, o.out);
   // UI-RNA-12, UI-SCB-2: the gate writes to --out too, so it refuses the baselines folder of any entity as compare does.
   core.assertOutOutsideBaselines(o.root, o.out);
-  const ids = readIds(p, path.resolve(o.elements));
+  const ids = readIds(p, uiRoot.argPath(o.root, o.elements));
   const findings = [];
   // UI-WA-41: the route check needs the config and the printed routes only, so it is settled before any browser starts.
-  if (o.routes) findings.push(...routeFindings(readRoutes(o.routes), cfg.screens));
+  if (o.routes) findings.push(...routeFindings(readRoutes(uiRoot.argRef(o.root, o.routes)), cfg.screens));
   const cutOffs = [];
   let count = 0;
   // UI-WA-24: the origin of the application is allowed in every page the gate opens, screens listed or not.
@@ -642,7 +751,7 @@ async function runScan(p, o, createDriverFn) {
   // UI-LAY-11: the count is read where a browser opens, so a run that opens nothing never reads it; still before the browser starts.
   const opens = ids.length > 0 || cfg.screens.length > 0;
   const workers = !opens || o.workers !== undefined ? (o.workers === undefined ? 1 : o.workers) : (o.readWorkers ? o.readWorkers() : 1);
-  const driver = !opens ? null : await createDriverFn({ viewport: cfg.viewport, storybookDir: path.resolve(o.root, o.storybook), root: o.root, appOrigin, workers });
+  const driver = !opens ? null : await createDriverFn({ viewport: cfg.viewport, storybookDir: uiRoot.dirPath(o.root, o.storybook, o.root), root: o.root, appOrigin, workers });
   try {
     // The work in the serial order: every story of the components of the run's elements, then every state of every listed screen.
     // Up to `workers` items run at once, each story on the page of one worker and each screen state in a fresh context of its own
@@ -659,7 +768,7 @@ async function runScan(p, o, createDriverFn) {
       // The story files of the components that declare an element of the run, each story opened once.
       const components = new Set();
       for (const id of ids) for (const c of (map.elements[id] || { components: [] }).components) components.add(c);
-      const index = components.size > 0 ? core.readStoryIndex(path.resolve(o.root, o.storybook)) : [];
+      const index = components.size > 0 ? core.readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root)) : [];
       for (const component of [...components].sort(cmp)) {
         for (const story of core.storyFilesOf(component, index)) work.push({ story, component });
       }
@@ -677,22 +786,29 @@ async function runScan(p, o, createDriverFn) {
       const params = await driver.openStory(story.id, worker);
       if (!params.ds || !wanted.has(params.ds)) return out;
       if (!map.elements[params.ds].components.includes(component)) return out;
+      // UI-WA-67: a story that names a state with no visual is a finding, and is neither scanned nor walked nor counted.
+      const hidden = core.noVisualStoryLines(palette, story.importPath, params, Boolean(p.combinations));
+      if (hidden.length > 0) { out.findings.push(...hidden); return out; }
       // UI-WA-2, UI-WEB-267: with combinations (the web layer) the state of a story is the set of names it holds, and a combination story
       // of two or more distinct names is checked like a state story under its token; one that names an undeclared state is not checked.
       let state = params.state;
       let combination = false;
+      let shown = [state];
       if (p.combinations) {
         const names = core.stateNames(params.state);
         if (names === null) return out;
         const c = core.combinationOf(palette.get(params.ds), names);
         if (c === null) return out;
         state = c.token;
+        shown = c.names;
         combination = names.length > 1;
       }
       if (!palette.get(params.ds).states.some((s) => s.name === state) && !combination) return out;
       // A combination covers no state: it has no MISSING-STORY of its own (UI-WEB-269).
       if (!combination) out.covered = `${component}\n${params.ds}\n${state}`;
-      const result = await driver.checkStory(params.ds, worker);
+      // UI-WA-57, UI-WA-58: a story that holds a state which emulates focus, alone or in a combination, has no focus to compare.
+      const emulatesFocus = palette.get(params.ds).states.some((s) => s.emulatesFocus === true && shown.includes(s.name));
+      const result = await driver.checkStory(params.ds, worker, { emulatesFocus });
       if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${state}`); return out; }
       out.count = 1;
       out.findings.push(...resultLines(`${component} ${params.ds} ${state}`, result));
@@ -721,6 +837,7 @@ async function runScan(p, o, createDriverFn) {
     if (ids.length > 0) {
       for (const id of ids) {
         for (const state of palette.get(id).states) {
+          if (state.noVisual) continue; // UI-WA-67: no story is expected
           for (const component of (map.elements[id] || { components: [] }).components) {
             if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
           }
@@ -749,7 +866,7 @@ function renderScan(p, { lines, count }) {
 }
 
 function cmdCheckRoutes(o) {
-  readRoutes(o.routes);
+  readRoutes(uiRoot.argRef(o.root, o.routes));
   return 0;
 }
 
@@ -875,6 +992,8 @@ function parseArgs(argv) {
   }
   if (!COMMANDS.includes(o.command)) throw new UsageError(`missing or unknown command ${JSON.stringify(o.command)} (one of: ${COMMANDS.join(', ')})`);
   if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  o.root = uiRoot.appRootOf(o.root);
   if (o.release && o.command !== 'scan') throw new UsageError('--release belongs to scan only');
   if (o.command === 'scan') {
     if (o.elements === null) throw new UsageError('scan needs --elements <file> (the output of select)');

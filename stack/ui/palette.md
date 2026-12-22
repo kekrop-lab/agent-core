@@ -2,6 +2,8 @@
 
 The contract of the shared `stack/ui` layer: the structure model, the format of a palette element spec and the check that keeps components in step with it. It holds nothing that depends on a UI platform; a platform layer on top of it names the kind of file behind a style pointer.
 
+`src/` and `design/` paths are read from the application root (`appRoot`).
+
 <!-- id: structure -->
 ## 0. The structure model
 
@@ -36,7 +38,7 @@ Every UI entity is at one of four levels: base element, block, screen, layout (U
 
 No key says where the palette or the screen stylesheets lie: the entities are found by their `design/` subfolders (UI-STR-16), and a screen stylesheet lies in the `design/` subfolder of its screen (UI-STP-10, `design.md#mockup`). The keys `palette` and `screenStyles` of the previous layout are refused with a message that names the migration section of the README.
 
-Paths are repo-root-relative with `/` separators and stay inside the repository. An unreadable file, an unknown key or a value of the wrong type makes the script exit 2 with a message naming the key. A `tsconfig` that is set but missing, or any tsconfig file that is read and cannot be parsed (comments and trailing commas are allowed), exits 2 naming the file.
+Paths are relative to the application root, with `/` separators, and stay inside it. An unreadable file, an unknown key or a value of the wrong type makes the script exit 2 with a message naming the key. A `tsconfig` that is set but missing, or any tsconfig file that is read and cannot be parsed (comments and trailing commas are allowed), exits 2 naming the file.
 
 <!-- id: element-spec -->
 ## 3. Element spec
@@ -70,13 +72,15 @@ One passport per element, `design/<folder-name>.json` in the folder of its entit
 * `id`: `DS-` plus uppercase segments, matching `DS-[A-Z0-9]+(-[A-Z0-9]+)*`. Never renamed, never reused for another element: a renamed element is a new element and the old ID is removed.
 * `version`: an integer of 1 or more, written without a fraction or exponent. Increase it whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning. A purely visual change to the styles leaves it as is, and so does a change to `clipped` (below).
 * `sizes`, `variants`: arrays of unique lowercase names matching `[a-z0-9]+(-[a-z0-9]+)*`; empty for an element with a single look.
-* `states`: a non-empty array of `{name, sample}`; `name` as above and unique, and a name by look, never by sample data (UI-STR-13); `sample` is a pointer to a sample showing the element in exactly that state, `design/samples/<state>.<ext>` of its own folder (UI-STP-11). With `extends` the own array may be empty, because the resolved states must be non-empty.
+* `states`: a non-empty array of `{name, sample}`, or `{name, noVisual: true}` for a state with no visual (below); `name` as above and unique, and a name by look, never by sample data (UI-STR-13); `sample` is a pointer to a sample showing the element in exactly that state, `design/samples/<state>.<ext>` of its own folder (UI-STP-11). With `extends` the own array may be empty, because the resolved states must be non-empty.
+* `noVisual` (optional, a state of a base element or a block): `true`, written for a state in which the component renders nothing, a hidden banner or an empty toast, for example `{"name": "hidden", "noVisual": true}`. The state is declared like any other and takes no sample, story or baseline: a file left for it is the finding `NO-VISUAL-SAMPLE` or `NO-VISUAL-BASELINE` of the linkage check, a story naming it `NO-VISUAL-STORY` of the screenshot and accessibility checks, and the board shows the line `no visual`. Unlike `dropStates`, which removes an inherited state from the element, it removes nothing. It is MALFORMED (UI-PAL-35) when the value is not the boolean `true`, the entry also has a `sample`, the `base` of the spec or the one it inherits names such a state, or every resolved state has it. It is never a way to silence a finding for a state that shows something; an element that is invisible yet keeps its space has a visual and keeps its sample. A screen and a layout ignore the key.
+* `emulatesFocus` (optional, a key of a state object of a base element or a block; its only value is `true`): the Designer and the Coder set it on a state whose sample and story paint the focus look by a class or other static styling and not by real focus, so that the look is there with and without focus; the accessibility gate then does not judge there that focus is visible. Never set it on a state whose look comes from real focus, and never to silence a finding for a control that shows no focus. It cannot stand on every state with a visual of the element, one without `noVisual`: that, and any value but `true`, is a MALFORMED spec. It is declared, never inferred from the state name, is inherited with its state, and adding or removing it needs no `version` increase (UI-PAL-31, UI-PAL-32).
 * `events`: an array of `{name, meaning, payload}`; `name` as above and unique; `meaning` a non-empty sentence about what the user did or intends; `payload` optional, the value handed to the listener. Name an event by meaning, never by a platform event.
 * `textSlots`: an array of `{name, purpose}`; `name` as above and unique; `purpose` a non-empty sentence. Text reaches the element only through its slots; a spec holds no literal user-facing string and no translation key.
 * `styles`: a non-empty array of pointers to the files that carry the element's styles, in its own `design/` subfolder (UI-STP-10). The stylesheet of a base element paints; that of a block has layout properties and token values only (UI-STR-4, UI-DSG-40).
-* A pointer is a repo-root-relative path with `/` separators that stays inside the repository and names an existing file.
+* A pointer is a path relative to the application root, with `/` separators, that stays inside it and names an existing file.
 * `extends` (optional): a string `DS-<BASE>@<version>`, one base element and the base version the element was written against, spelled as a plain integer (the spelling rule of a declaration, section 4). Any other spelling is a MALFORMED spec. It names an element of the same level only: base to base, block to block (UI-STR-15, UI-STP-9).
-* `base` (optional, a base element or a block): a state name, the **base state** that an instance of several states is composed against (`stack/ui-web`, `style.md#embedded`). It names one of the resolved states of the element, an inherited one included. Without it the base state is `default` when the element has that state, and the element has none otherwise. With `extends` it is inherited down the chain like the other fields and an own `base` replaces it. A value that is no state name, or names a state the resolved element does not declare, is a MALFORMED spec (UI-PAL-13, UI-PAL-15); a screen and a layout ignore the key.
+* `base` (optional, a base element or a block): a state name, the **base state** that an instance of several states is composed against (`stack/ui-web`, `style.md#embedded`). It names one of the resolved states of the element, an inherited one included. Without it the base state is `default` when the element has that state with a visual, and the element has none otherwise. With `extends` it is inherited down the chain like the other fields and an own `base` replaces it. A value that is no state name, or names a state the resolved element does not declare, is a MALFORMED spec (UI-PAL-13, UI-PAL-15); a screen and a layout ignore the key.
 * `dropStates` (optional, a base element or a block with `extends`): an array of state names, each once, of inherited states the element genuinely does not have (UI-PAL-22). It is a MALFORMED spec (UI-PAL-23) when the element has no `extends`, a value is no array of state names, a name is repeated or is `default`, a name is the resolved base state, a name is no resolved state of the element it extends, or a name is also declared in the own `states`.
 * `clipped` (optional, a base element or a block): an array of `{"selector": "<selector>", "reason": "<text>"}`, one entry for each place where a stylesheet in the element's own `styles` cuts text with `text-overflow` or a line clamp (`stack/ui-web`, `style.md#ownership`). `selector` is the full selector text of the rule, `reason` says why cutting the text there is right; both are strings with a character other than white space, and a selector appears once, compared as the check compares a rule's selector: a line break, a run of white space and a comment become one space each, escapes of identifiers are decoded, and a double-quoted attribute value that is a plain name equals that name written bare; the case of a class name, white space around a combinator or a comma, and the kind of quote where quotes stay are not folded. A value that is no array, an entry that is no object with exactly these two keys, a blank or non-string value and a repeated selector make the spec MALFORMED (UI-PAL-29). An absent key and an empty array declare no place. `extends` does not inherit it: each element declares the clipping of its own stylesheets, a base rule once at the base (UI-PAL-30). A change to the key needs no `version` increase (UI-PAL-3), and a screen and a layout ignore it. Only the web class-ownership check reads it (UI-PAL-4, UI-WEB-558).
 * The other keys of the level are required. Any key a level does not define is ignored by the check, so another reader of the palette can add one (UI-STP-8).
@@ -92,7 +96,7 @@ An element with `extends` takes the contract of its base, then adds its own entr
 * `styles`: the base's resolved styles first, then the own ones (cascade order), a repeated pointer dropped.
 * `clipped`: never inherited and no entry of the resolved contract; the element lists the places of its own stylesheets only (UI-PAL-30).
 * `base`: an own `base` replaces the inherited one, else the one of the base element is inherited, down the chain; the name is judged against the resolved states, so it may name an inherited state, and a name that no resolved state has makes the spec MALFORMED.
-* The linkage map, the affected-components selection and the estimate read this resolved contract. The state enumeration of the accessibility and screenshot checks covers every resolved state, so no state that the element drops, and takes a sample only from the element's own `states`; a base's sample is never used in its place, so an inherited state the element does not redefine is reported by the screenshot check as `MISSING-SAMPLE <ID> <state>`.
+* The linkage map, the affected-components selection and the estimate read this resolved contract. The state enumeration of the accessibility and screenshot checks covers every resolved state, so no state that the element drops, except one with `noVisual`, which has nothing to render, and takes a sample only from the element's own `states`; a base's sample is never used in its place, so an inherited state the element does not redefine is reported by the screenshot check as `MISSING-SAMPLE <ID> <state>`.
 
 <!-- id: declaration -->
 ## 4. Declaring an implemented element
@@ -107,7 +111,7 @@ A component declares the element version it implements with the text `implements
 * One file may carry several declarations, one per line; each is judged on its own.
 * The version is the text after `@` up to the next whitespace, without trailing sentence or comment punctuation (`.` `,` `;` `:` `)` `]` `}` `>` quotes and `*/`), compared as written. Any spelling other than a plain integer (`@3.1`, `@03`, `@3x`, `@3.x`, `@3_`) is never read as a shorter number: it is a STALE finding, or an UNKNOWN one when the element does not exist. A plain integer is ordered against the element's version: an older one is a DEBT line, a newer one a NEWER finding.
 * A comment that reads like a declaration but is not one (a space before `@`, a lowercase ID, no version) is a NEAR-MISS finding that fails the check; it never makes its file a component, and `map` ignores it.
-* A component is a `.ts`, `.tsx`, `.js` or `.jsx` file with at least one declaration under a `components` directory. `node_modules` and files named `*.spec.*`, `*.test.*` or `*.stories.*` are skipped. A component is identified by its repo-root-relative path.
+* A component is a `.ts`, `.tsx`, `.js` or `.jsx` file with at least one declaration under a `components` directory. `node_modules` and files named `*.spec.*`, `*.test.*` or `*.stories.*` are skipped. A component is identified by its path relative to the application root.
 
 <!-- id: check -->
 ## 5. The check
@@ -125,6 +129,8 @@ A component declares the element version it implements with the text `implements
 | `UNKNOWN-BASE <spec path>: <ID> extends <BASE>@<pinned>, which names no usable palette element` | the base is no palette element, or its spec is malformed |
 | `CROSS-LEVEL <spec path>: <ID> extends <BASE>@<pinned>, an entity of the level <level>, ...` | the base is an entity of another level; `extends` stays within one level |
 | `CYCLE <ID> -> <ID> -> ... -> <ID>: extends forms a cycle` | the chain of `extends` reaches an element again; printed once per cycle, starting at its smallest ID |
+| `NO-VISUAL-SAMPLE <file> <ID> <state>` | a file of the element's own `design/samples/` named after a state with `noVisual` (its name up to the first `.`) |
+| `NO-VISUAL-BASELINE <file> <ID> <state>` | the element's own `design/baselines/<state>.png` exists for a state with `noVisual` |
 | `UNIMPLEMENTED <ID>: no component declares it` | only with `requireAllImplemented`; no component declares the element at any version |
 | `MALFORMED <path>: <reason>` | a passport is not valid JSON, breaks this format, points at a missing file or states a `level` that differs from its path |
 | `NEAR-MISS <path>:<line>: <text>` | a comment line has `implements` (any letter case) followed by a `ds-` operand but no valid declaration, e.g. `implements DS-A @3`, `implements ds-a@3`, `implements DS-A` |
@@ -142,20 +148,20 @@ A component declares the element version it implements with the text `implements
 ```json
 {
   "components": {
-    "src/form/login.component.ts": {
-      "composes": ["src/field/field-text.component.ts"],
+    "src/form/login.ts": {
+      "composes": ["src/field/field-text.ts"],
       "implements": { "DS-FORM": 1 }
     },
-    "src/field/field-text.component.ts": { "composes": [], "implements": { "DS-FIELD-TEXT": 3 } }
+    "src/field/field-text.ts": { "composes": [], "implements": { "DS-FIELD-TEXT": 3 } }
   },
   "elements": {
     "DS-FIELD-TEXT": {
-      "components": ["src/field/field-text.component.ts"],
+      "components": ["src/field/field-text.ts"],
       "styles": ["design/styles/field-text.css"],
       "version": 3
     },
     "DS-FORM": {
-      "components": ["src/form/login.component.ts"],
+      "components": ["src/form/login.ts"],
       "styles": ["design/styles/form.css"],
       "version": 1
     }

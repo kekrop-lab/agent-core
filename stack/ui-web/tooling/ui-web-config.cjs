@@ -18,7 +18,7 @@
 //              ignores its value (UI-WEB-217)
 // No key says where the baselines lie: they are `design/baselines/<state>.png` in the folder of each entity (UI-SCB-1), and the
 // key `baselines` of the old layout is refused with a message that names the migration section (UI-WEB-122).
-// Paths are repo-root-relative with "/" separators. Any other key, an unreadable file or a value of
+// Paths are relative to the application root, with "/" separators. Any other key, an unreadable file or a value of
 // the wrong type or shape is a ConfigError, which the scripts print as a usage error (exit 2).
 
 'use strict';
@@ -26,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeRel } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 // The file helpers are shared with stack/ui-react-native, so they live in stack/ui; re-exported here.
 const { isInside, listFiles } = require('../../ui/tooling/ui-files.cjs');
@@ -52,7 +53,7 @@ function parseViewport(value, what) {
 }
 
 // UI-WA-17: the `screens` value is read by the reader shared with stack/ui-react-native (stack/ui).
-const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root);
+const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root, CONFIG_REL);
 
 // UI-WEB-281: a non-empty list of distinct positive integers.
 function parseScreenWidths(value) {
@@ -67,7 +68,7 @@ function parseScreenWidths(value) {
 function loadConfig(root, options) {
   const readScreenWidths = Boolean(options && options.screenWidths);
   const cfg = { style: 'design/style', tokens: 'design/tokens', viewport: { width: 1280, height: 800 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001 };
-  const file = path.join(root, CONFIG_REL);
+  const file = uiRoot.configFile(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
   try {
@@ -82,6 +83,7 @@ function loadConfig(root, options) {
     if (PATH_KEYS.includes(key)) {
       const r = normalizeRel(raw[key]);
       if (r.error) throw new ConfigError(`config: key "${key}" ${r.error}, got ${JSON.stringify(raw[key])}`);
+      uiRoot.checkConfiguredPath(root, CONFIG_REL, key, r.path);
       cfg[key] = r.path;
     } else if (key === 'viewport') {
       cfg.viewport = parseViewport(raw.viewport, 'config: key "viewport"');

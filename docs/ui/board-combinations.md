@@ -1,9 +1,9 @@
 ### UI-BRD-86 — A web base element or block lists after its states one button per combination its stories name, named by the token, and lists no other
 - **kind:** req
-- **depends:** UI-BRD-7, UI-BRD-24, UI-BRD-87, UI-WEB-267, UI-WEB-268, UI-WEB-272, UI-WEB-273
+- **depends:** UI-BRD-7, UI-BRD-24, UI-BRD-87, UI-WEB-267, UI-WEB-268, UI-WEB-272, UI-WEB-273, UI-PAL-38
 
 On the page of a web base element or block, the stories that UI-BRD-24 finds with `ds` equal to the `id` are read as the screenshot job reads them: a `state` that is a set of names (UI-WEB-267, UI-WEB-273) is a combination, named by its token (UI-WEB-268), and not a state of UI-BRD-24. Each distinct combination that at least one such story names gets one switcher button (UI-BRD-7) after the buttons of the states, named by its token, the combinations in byte order of the token. Two stories naming one set give one button.
-A combination no story names is not listed. A set of one distinct name is that state (UI-WEB-267) and adds no button: a state is never listed twice. A set with a name that is not declared for the element, an empty name included, is undeclared (UI-WEB-272, UI-WEB-273) and is not listed.
+A combination no story names is not listed. A set of one distinct name is that state (UI-WEB-267) and adds no button: a state is never listed twice. A set with a name that is not declared for the element, an empty name included, is undeclared (UI-WEB-272, UI-WEB-273) and is not listed, and neither is a set that holds a state with `noVisual` (UI-PAL-38).
 
 ### UI-BRD-87 — A combination is previewed by the first story naming it by story id in byte order, in a frame sized as a state frame is
 - **kind:** req

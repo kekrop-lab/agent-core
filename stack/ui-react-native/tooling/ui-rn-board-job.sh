@@ -12,8 +12,12 @@
 # Exit: the first step that fails decides; 0 the board is written, 2 a refusal of the install, of the check or of the board.
 #
 # POSIX sh only (BusyBox-safe). The install and the check are the shared steps of the screenshot script, so they cannot drift
-# apart: UI_RN_JOB_LABEL is the prefix of their refusals.
+# apart: UI_RN_JOB_LABEL is the prefix of their refusals. With .claude/project-layout.json naming an `appRoot` the Storybook
+# build runs in that folder and ends in storybook-static of the repository root, like the install of the shared step (UI-ROOT-33).
 set -eu
+
+# shellcheck disable=SC1091  # sourced from the layer folder next to this one
+. "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
 SHOTS_JOB=.claude/stack/ui-react-native/tooling/ui-rn-screenshots-job.sh
 SAMPLES=.claude/stack/ui-react-native/tooling/ui-rn-samples.cjs
@@ -24,7 +28,8 @@ UI_RN_JOB_LABEL=ui-rn-board sh "$SHOTS_JOB" install
 UI_RN_JOB_LABEL=ui-rn-board sh "$SHOTS_JOB" require
 node "$SAMPLES"
 node "$BOARD" stories
-eval "$BUILD"
+ui_app_root_in_eval "$BUILD"
+ui_app_root_publish
 # The creation time of the pipeline, so every board of one pipeline shows one time and a rerun shows the time of the pipeline (UI-BRD-74). The
 # option is left out only when the variable is unset, which a CI pipeline never is: a run by hand is the one that reaches that case.
 node "$BOARD" build --storybook storybook-static ${CI_PIPELINE_CREATED_AT:+--build-time "$CI_PIPELINE_CREATED_AT"}

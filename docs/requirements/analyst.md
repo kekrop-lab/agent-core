@@ -125,7 +125,7 @@ The status is read from the fact files at base and at head and never from the lo
 - **depends:** VEN-KIND-4, MCP-MR-16, MCP-MR-33, REQ-ANL-14, REQ-CHK-16
 
 A requirements Task follows `chore` for the doc-first legs, and its purpose is to add, edit and remove requirements. The leg that every added or changed `req` fact has a test reference and the leg that no existing fact is edited or removed therefore leave the facts under the package out, whatever their `kind`; they judge every other fact as for a chore, so an implementation fact edited in the MR is still refused.
-The chore verdict leg is unchanged: the Reviewer sets `review::no-behaviour-change` as for any chore.
+The chore verdict leg does not apply to a requirements Task: the merge gate does not ask it for `review::no-behaviour-change`.
 
 ### REQ-ANL-20 — The Analyst's core text and tools text each have a budget entry, and the budget check fails above it
 - **kind:** req

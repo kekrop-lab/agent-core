@@ -11,7 +11,7 @@ Outside this rule are the jobs whose image the consumer chooses and that install
 - **kind:** req
 - **depends:** TOOL-IMG-1
 
-`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `angular-structure` and `java-verified-tree-probe`.
+`agent-core-base` is the image of the two jobs `bootstrap.sh` generates (`instructions-drift`, `sync-instructions`) and of every layer job whose tools are within it: `docs-facts-check`, `docs-linked-fetch`, `docs-linked-compare`, `docs-linked-compare-release`, `requirements-change-gate`, `ui-linkage-check`, `ui-locale-check`, `ui-structure-check`, `angular-structure`, `react-structure` and `java-verified-tree-probe`.
 The set follows what each job's script uses: Node for the layer scripts and for `sync-instructions`, `git` for the jobs that read history or run `git ls-files`, `curl` for the verified-tree probe and `sync-instructions`, and `coreutils` for the GNU `sha256sum -c --strict` of `instructions-drift`.
 A layer whose jobs need a tool beyond these has an image of its own and does not extend this one.
 

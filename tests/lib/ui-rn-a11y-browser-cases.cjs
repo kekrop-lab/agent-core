@@ -166,6 +166,9 @@ async function main() {
   eq('UI-RNA-19 the self-test passes in the CI image (exit)', 0, st.status);
   eq('UI-RNA-19 UI-RNA-39 the self-test prints its OK line and nothing else', 'ui-rn-a11y: self-test OK', st.stdout.trim());
 
+  // ---- the stories of a modal element (UI-WA-60..65)
+  await require('./ui-a11y-modal-browser.cjs').modalCases(fx.repo, 'data-testid');
+
   // ---- scan over a synthetic Storybook and screens
   const root = fx.project();
   const sb = path.join(root, 'storybook-static');

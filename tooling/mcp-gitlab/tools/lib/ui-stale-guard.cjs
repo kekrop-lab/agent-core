@@ -27,6 +27,12 @@
  * `.claude/ui-linkage.json` that cannot be parsed or validated fails closed, where the script exits 2; (3) the tsconfig
  * and the import graph are not read, because neither decides a DEBT line. tests/mcp-gitlab-ui-stale-close.test.sh runs
  * this reader and the script over the same fixture trees and compares the lines wherever the two are meant to agree.
+ *
+ * THE APPLICATION ROOT (UI-ROOT-14 to UI-ROOT-16). With the project layout file naming an `appRoot`, the sources lie below that
+ * directory: the file is read once per run at the same ref as the other files, a 404 for it means the repository root, and a read that
+ * fails, content the shared reader refuses or an `appRoot` the tree has no directory for fails closed like the linkage config. The
+ * listing is then cut to the application root and its paths are taken relative to it (the entity shapes, the debt lines), while
+ * `.claude/ui-linkage.json` is still read from the repository root.
  */
 
 'use strict';
@@ -41,6 +47,8 @@ const wi = require('../../work-items.cjs');
 const RULE = uiField.RULE;
 const INSTRUCTIONS_PATH = '.claude/instructions.yml';
 const CONFIG_REL = '.claude/ui-linkage.json';
+// The shared reader of the layout file (tooling/project-layout.cjs) is the one place that names and parses it; it is required where it is used.
+const layoutReader = () => require('../../../project-layout.cjs');
 const UI_LAYER = 'stack/ui';
 const DESIGN_KIND_LABEL = 'kind::design';
 const BATCH = 8;
@@ -231,7 +239,7 @@ async function validatePassport(exists, pathLevel, text, relPath) {
     if (!(await exists(r.path))) return { reason: `pointer ${JSON.stringify(value)} names no existing file` };
     return { path: r.path };
   };
-  const objectList = async (key, required, optional, nonEmptyArray) => {
+  const objectList = async (key, required, optional, nonEmptyArray, mayHideVisual = false) => {
     const v = spec[key];
     if (!Array.isArray(v)) return `"${key}" must be an array`;
     if (nonEmptyArray && v.length === 0) return `"${key}" must not be empty`;
@@ -243,6 +251,12 @@ async function validatePassport(exists, pathLevel, text, relPath) {
       seen.add(o.name);
       for (const f of required) {
         if (f === 'sample') {
+          // UI-PAL-34, UI-PAL-35: a state with `noVisual: true` renders nothing and names no sample.
+          if (mayHideVisual && 'noVisual' in o) {
+            if (o.noVisual !== true) return `"${key}" entry "${o.name}": "noVisual" must be the boolean true when present`;
+            if ('sample' in o) return `"${key}" entry "${o.name}" has both "noVisual" and "sample"`;
+            continue;
+          }
           if (typeof o.sample !== 'string') return `"${key}" entry "${o.name}" needs a "sample" pointer`;
           const p = await pointer(o.sample); // eslint-disable-line no-await-in-loop -- few pointers per passport
           if (p.reason) return `"${key}" entry "${o.name}": ${p.reason}`;
@@ -256,13 +270,23 @@ async function validatePassport(exists, pathLevel, text, relPath) {
     }
     return null;
   };
-  let err = await objectList('states', ['sample'], [], ext === null);
+  let err = await objectList('states', ['sample'], [], ext === null, true);
   if (err) return { reason: err };
+  // `emulatesFocus` (UI-PAL-31..33): the only value is `true`; that it stands on every state with a visual (UI-PAL-34) is judged only in
+  // a spec without `extends`, since this guard does not resolve it (UI-PAL-33). With no state with a visual the rule does not apply.
+  const badFocus = spec.states.find((s) => 'emulatesFocus' in s && s.emulatesFocus !== true);
+  if (badFocus !== undefined) return { reason: `state "${badFocus.name}", key "emulatesFocus": the only value is true, got ${JSON.stringify(badFocus.emulatesFocus)}` };
+  const visible = spec.states.filter((s) => s.noVisual !== true);
+  if (ext === null && visible.length > 0 && visible.every((s) => s.emulatesFocus === true)) return { reason: 'key "emulatesFocus" stands on every state with a visual, so the focus look would be checked in no state' };
   if ('dropStates' in spec) {
     const both = spec.dropStates.find((n) => spec.states.some((s) => s.name === n));
     if (both !== undefined) return { reason: `"dropStates" names "${both}", which "states" also declares` };
   }
   if ('base' in spec && ext === null && !spec.states.some((s) => s.name === spec.base)) return { reason: `"base" names the state "${spec.base}", which "states" does not declare` };
+  // UI-PAL-35, as far as the own spec tells: an own `base` naming an own state with `noVisual` (the own entry replaces an inherited one), and,
+  // without `extends`, a spec whose every state has none. What inherited states give needs the resolution, which only the check does.
+  if (spec.states.some((s) => s.name === spec.base && s.noVisual)) return { reason: `"base" names the state "${spec.base}", which carries "noVisual"` };
+  if (ext === null && spec.states.every((s) => s.noVisual)) return { reason: '"noVisual" is on every state' };
   err = await objectList('events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
   err = await objectList('textSlots', ['purpose'], [], false);
@@ -407,12 +431,50 @@ function paletteFolders(tree) {
   return out.sort((a, b) => cmp(a.dir, b.dir));
 }
 
-/** The whole tree of the default branch, once, with the old layout refused (MCP-WI-41). THROWS on a failed read. */
+/**
+ * The value of `appRoot` at `ref` (UI-ROOT-14, UI-ROOT-15): `.` for no layout file (a 404), else what the shared reader of the layout
+ * file accepts. THROWS, naming the file, on a failed read and on content the reader refuses; `readTree` adds the refusal of a tree that
+ * has no such directory. The shared reader is required here, the first time a selected layer needs it, so a project without the layer
+ * never loads it.
+ */
+async function readAppRoot(client, projectId, ref) {
+  const layout = layoutReader();
+  let raw;
+  try {
+    raw = await gate.readRaw(client, projectId, layout.LAYOUT_FILE, ref);
+  } catch (err) {
+    throw new Error(`${layout.LAYOUT_FILE} could not be read at ${ref} (${err && err.message ? err.message : err})`);
+  }
+  if (raw.absent) return '.';
+  try {
+    return layout.parseLayout(raw.text);
+  } catch (err) {
+    if (err instanceof layout.LayoutError) throw new Error(err.message);
+    throw err;
+  }
+}
+
+/**
+ * The whole tree of the default branch, once, cut to the application root, with the old layout refused (MCP-WI-41). Returns
+ * `{tree, at}`: the entries with their paths relative to the application root, and `at(rel)`, the repository path of one of them
+ * (the path to read it by). THROWS on a failed read.
+ */
 async function readTree(client, projectId, ref) {
-  const tree = await listTree(client, projectId, ref);
+  const full = await listTree(client, projectId, ref);
+  const value = await readAppRoot(client, projectId, ref);
+  let tree = full;
+  let at = (rel) => rel;
+  if (value !== '.') {
+    const prefix = `${value}/`;
+    tree = full.filter((e) => e && typeof e.path === 'string' && e.path.startsWith(prefix)).map((e) => ({ ...e, path: e.path.slice(prefix.length) }));
+    if (tree.length === 0 && !full.some((e) => e && e.path === value && e.type === 'tree')) {
+      throw new Error(`${layoutReader().LAYOUT_FILE}: key "appRoot" names ${JSON.stringify(value)}, but ${ref} has no such directory; create the directory or correct the value of "appRoot"`);
+    }
+    at = (rel) => `${prefix}${rel}`;
+  }
   const old = oldLayoutDirs(tree);
   if (old.length > 0) throw new OldLayoutError(old);
-  return tree;
+  return { tree, at };
 }
 
 /**
@@ -421,18 +483,18 @@ async function readTree(client, projectId, ref) {
  */
 async function readDebt(client, projectId, ref) {
   const cfg = await readConfig(client, projectId, ref);
-  const tree = await readTree(client, projectId, ref);
+  const { tree, at } = await readTree(client, projectId, ref);
 
   // Palette: the passports of the base and block folders; a passport that fails validation is no element, and two
   // passports with one ID are both malformed (UI-PAL-1).
   const presence = new Map();
   const exists = async (rel) => {
-    if (!presence.has(rel)) presence.set(rel, gate.readRaw(client, projectId, rel, ref).then((r) => !r.absent));
+    if (!presence.has(rel)) presence.set(rel, gate.readRaw(client, projectId, at(rel), ref).then((r) => !r.absent));
     return presence.get(rel);
   };
   const valid = [];
   await mapBatched(paletteFolders(tree), async (folder) => {
-    const raw = await gate.readRaw(client, projectId, folder.passport, ref);
+    const raw = await gate.readRaw(client, projectId, at(folder.passport), ref);
     if (raw.absent) return;
     const r = await validatePassport(exists, folder.level, raw.text.replace(/^﻿/, ''), folder.passport);
     if (r.element) valid.push(r.element);
@@ -464,7 +526,7 @@ async function readDebt(client, projectId, ref) {
     lines.set(line, { component: el.path, element: el.id, declared: el.extends.pin, current: String(base.version), line });
   }
   await mapBatched([...files].sort(cmp), async (file) => {
-    const raw = await gate.readRaw(client, projectId, file, ref);
+    const raw = await gate.readRaw(client, projectId, at(file), ref);
     if (raw.absent) return;
     for (const d of declarationsOf(raw.text)) {
       const el = elements.get(d.id);
@@ -505,10 +567,10 @@ function oldLayoutRefusal(what, ref, err) {
  * debt reader's. THROWS on a failed read or an old-layout directory (OldLayoutError).
  */
 async function readElementIds(client, projectId, ref) {
-  const tree = await readTree(client, projectId, ref);
+  const { tree, at } = await readTree(client, projectId, ref);
   const ids = new Set();
   await mapBatched(paletteFolders(tree), async (folder) => {
-    const raw = await gate.readRaw(client, projectId, folder.passport, ref);
+    const raw = await gate.readRaw(client, projectId, at(folder.passport), ref);
     if (raw.absent) return;
     let spec;
     try { spec = JSON.parse(raw.text.replace(/^﻿/, '')); } catch (_) { return; }
@@ -618,4 +680,4 @@ async function checkClose(client, projectId, ref, { iid, labels, uiElements, uiE
   return { ok: true, rule: RULE, applies: true, layerSelected: true };
 }
 
-module.exports = { isSelected, isSelectedStrict, readDebt, checkWrite, checkClose, parseConfig, declarationsOf };
+module.exports = { isSelected, isSelectedStrict, readDebt, checkWrite, checkClose, parseConfig, declarationsOf, validatePassport };

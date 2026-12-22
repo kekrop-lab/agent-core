@@ -5,7 +5,8 @@
  * A PreToolUse hook wired ONLY in the frontmatter of the Designer's agent definition, so Claude Code runs it
  * while the Designer subagent is active and never for the main session or another role. It allows a call of a
  * file-writing tool (Write, Edit, MultiEdit, NotebookEdit) whose target lies inside the style layer, the design
- * directory or the `design/` subfolder of an entity folder, and denies every other one before the tool runs.
+ * directory or the `design/` subfolder of an entity folder, or a scratch file in the temporary directory of the
+ * operating system that lies in no git working tree (ui-scratch.cjs), and denies every other one before the tool runs.
  *
  * Paths come from the project:
  *   .claude/ui-design.json   optional keys: `styleLayer` (array of repo-relative files or directories, default
@@ -20,7 +21,13 @@
  *
  * A target is resolved against the project root, case-insensitively, with `..` segments and symlinks followed
  * (the deepest existing ancestor is resolved for real, so a not-yet-existing file is judged by where it will land).
- * A target with no resolvable ancestor is denied.
+ * A link whose own target does not exist is followed, never taken as a new file. A target with no resolvable
+ * ancestor is denied.
+ *
+ * With the project layout file naming an `appRoot`, every path above is judged below that application root and a
+ * path of the right shape outside it is no entity folder (UI-ROOT-11); the `.claude/` configuration files are read from
+ * the repository root. A layout file that cannot be used refuses every write like any other configuration error
+ * (UI-ROOT-13). Without the file the project root is the application root and the verdicts are the ones above.
  *
  * Not judged (exit 0, no output): a tool outside the file-writing set, and a payload without a usable path.
  * A shell command is not a file-writing tool, so this hook does not fence it; the Designer's skill and the
@@ -74,8 +81,8 @@ function readConfig(root, rel) {
 
 // The allowed repo-relative paths, in the order style layer, design directory. The `design/` subfolders of the
 // entities are not a list: they are recognised from the target path (inEntityDesign).
-function allowedRel(root) {
-  const design = readConfig(root, DESIGN_CONFIG) || {};
+function allowedRel(repoRoot) {
+  const design = readConfig(repoRoot, DESIGN_CONFIG) || {};
   for (const k of Object.keys(design)) {
     if (!DESIGN_KEYS.includes(k)) throw new Error(`${DESIGN_CONFIG}: unknown key "${k}" (allowed: ${DESIGN_KEYS.join(', ')})`);
   }
@@ -106,7 +113,8 @@ function inEntityDesign(rootReal, real) {
 }
 
 // Resolves a path the way the tool will see it: the deepest existing ancestor for real (symlinks followed),
-// the not-yet-existing tail appended. Returns null when not one ancestor resolves.
+// the not-yet-existing tail appended. Returns null when not one ancestor resolves. A link that does not resolve
+// (its target does not exist) is no new file: where it leads is asked of ui-scratch.cjs.
 function canonicalize(p) {
   let cur = p.replace(/^\\\\\?\\/, '');
   const tail = [];
@@ -115,6 +123,10 @@ function canonicalize(p) {
       const real = fs.realpathSync(cur);
       return tail.length ? path.join(real, ...tail) : real;
     } catch (_) {
+      if (isLink(cur)) {
+        const real = require('../tooling/ui-scratch.cjs').landing(cur);
+        return real === null ? null : path.join(real, ...tail);
+      }
       const parent = path.dirname(cur);
       if (parent === cur) return null;
       tail.unshift(path.basename(cur));
@@ -123,20 +135,43 @@ function canonicalize(p) {
   }
 }
 
+function isLink(p) {
+  try { return fs.lstatSync(p).isSymbolicLink(); } catch (_) { return false; }
+}
+
 // True when `child` is `parent` or lies below it, case-insensitively.
 function isEqualOrUnder(child, parent) {
   const rel = path.relative(parent.toLowerCase(), child.toLowerCase());
   return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }
 
+// The two roots of the project (UI-ROOT-1): both are the project root unless the layout file names an `appRoot`.
+function uiRootOf(root) {
+  let uiRoot;
+  try {
+    uiRoot = require('../tooling/ui-root.cjs');
+  } catch (e) {
+    if (e.code !== 'MODULE_NOT_FOUND') throw e;
+    return { repoRoot: root, appRoot: root };
+  }
+  return uiRoot.resolveRoots(root);
+}
+
 // The refusal text for `target`, or null when the write is allowed. Throws when the configuration is invalid.
 function judge(root, target) {
-  const rel = allowedRel(root);
-  const rootReal = canonicalize(path.resolve(root));
+  // Required here, inside the judged call, so a module that cannot be loaded or a layout file that cannot be used
+  // denies the write instead of opening the boundary. The module ships with this hook in the layer; the one place where it is absent is a
+  // hook copied alone (the drift guard of a consumer reports a missing file), and there the project root is both roots, as it was.
+  const roots = uiRootOf(root);
+  const rel = allowedRel(roots.repoRoot);
+  // The allowed paths and the entity shapes lie below the application root, which is the project root without a layout file.
+  const rootReal = canonicalize(path.resolve(roots.appRoot));
   const real = canonicalize(path.resolve(root, target));
   if (rootReal !== null && real !== null && rel.some((r) => isEqualOrUnder(real, path.resolve(rootReal, r)))) return null;
   if (rootReal !== null && real !== null && inEntityDesign(rootReal, real)) return null;
-  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory and the \`design/\` subfolder of an entity folder: ${[...rel, '<entity folder>/design'].join(', ')}. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
+  // Required only here: a module that cannot be loaded denies the write.
+  if (require('../tooling/ui-scratch.cjs').allowsScratch(root, target)) return null;
+  return `**Blocked: \`${target}\` is outside the Designer's write boundary.** The Designer writes only the style layer, the design directory and the \`design/\` subfolder of an entity folder: ${[...rel, '<entity folder>/design'].join(', ')}, or a scratch file in the temporary directory of the operating system that lies in no git working tree. Component logic, tests, scripts and documents belong to other roles, and component logic to the Coder. Ask the Architect when this file needs a change.`;
 }
 
 // The project root is the checkout the role works in: the nearest ancestor of the payload cwd (the cwd itself included)

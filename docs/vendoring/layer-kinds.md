@@ -23,7 +23,7 @@ The route is read by the Architect when dispatching and by the roles; no tool en
 - **kind:** req
 - **depends:** VEN-KIND-2
 
-The `follows` field is mandatory and names one core kind; a layer kind has no way to declare that it follows none. Where the `stack/docs` layer treats a Task by its kind, a Task of a layer kind is treated as a Task of the kind it follows: the same merge-gate legs, the same Facts-field admission into `status::ready` and the same early doc-first warnings at handoff.
+The `follows` field is mandatory and names one core kind; a layer kind has no way to declare that it follows none. Where the `stack/docs` layer treats a Task by its kind, a Task of a layer kind is treated as a Task of the kind it follows: the same merge-gate legs, the same Facts-field admission into `status::ready` and the same early doc-first warnings at handoff. The one exception is the leg `chore-no-behaviour-change`: it applies only when the Task's own label is `kind::chore`, so a layer kind that follows `chore` is not asked for `review::no-behaviour-change`.
 The label stays `kind::<name>`; the followed kind is the effective kind only for these doc-first decisions. A layer kind that produces no fact follows `chore`; one that adds facts follows `feature`.
 
 ### VEN-KIND-5 — The followed kind has effect only while the `stack/docs` layer is on, and the route is independent of it

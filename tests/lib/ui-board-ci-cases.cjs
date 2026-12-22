@@ -105,6 +105,7 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   const real = tmp('ui-board-marker');
   fs.cpSync(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), path.join(real, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), { recursive: true });
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'), path.join(real, '.claude', 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'));
+  fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(real, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
   put(real, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').appendFileSync(process.env.STUB_LOG, 'board ' + process.argv.slice(2).join(' ') + '\\n');\n");
   const playReal = () => {
     const log = path.join(real, 'stub.log');
@@ -189,6 +190,7 @@ const inWeb = (p, hook) => ev.evaluate(webJob(hook), p).included;
     ['a file that steers the build', '.env.production', true],
     ['the layer of the screenshots, another fragment of it', '.claude/stack/ui-web/ci/ui-web-format.yml', true],
     ['the Storybook build script of the Angular layer', '.claude/stack/angular/tooling/angular-storybook-build.sh', true],
+    ['the Storybook build script of a platform layer no fragment names (UI-WEB-576)', '.claude/stack/zz-platform/tooling/storybook-build.sh', true],
     ['a style file of the style layer (UI_WEB_STYLE_INPUT)', 'design/style/base.css', true],
     ['a token source (UI_WEB_TOKENS_INPUT)', 'design/tokens/colors.json', true],
     ['a component stylesheet outside src, an input of the source variable of the screenshot job (UI_WEB_SOURCE_INPUT)', 'libs/x/button.css', true],
@@ -366,6 +368,7 @@ for (const P of PLATFORMS) {
   const pre = tmp('ui-board-release-preflight');
   fs.mkdirSync(path.join(pre, '.claude', 'stack', 'ui', 'tooling'), { recursive: true });
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'));
+  fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
   const bad = cp.spawnSync('sh', [path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), 'preflight'], { cwd: pre, encoding: 'utf8', env: Object.assign({}, process.env, { UI_WEB_JOB_LABEL: 'ui-web-board-release', CI_JOB_IMAGE: 'x/playwright:v0.0.1', UI_WEB_IMAGE: '' }) });
   eq('UI-WEB-134 UI-WEB-49 the mode preflight of the job script runs the version check alone: a mismatch is exit 2 under the label of the release job, with nothing installed', JSON.stringify([2, true]), JSON.stringify([bad.status, /^ui-web-board-release: /.test(bad.stderr)]));
   const src = readText(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'));

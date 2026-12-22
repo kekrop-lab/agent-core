@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const { loadConfig: loadLinkageConfig, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
 const ownership = require('./ui-web-class-ownership.cjs');
@@ -101,6 +102,8 @@ function main() {
       throw new UsageError(`expected one command (run or globs), got ${JSON.stringify(positional.join(' '))}`);
     }
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+    // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+    root = uiRoot.appRootOf(root);
     if (command === 'globs') {
       process.stdout.write(globs(root).join('\n') + '\n');
       process.exitCode = 0;

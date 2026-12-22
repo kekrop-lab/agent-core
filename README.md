@@ -89,7 +89,9 @@ have a single ad-hoc prompt file you are happy to maintain by hand.
   design layers (`stack/ui`, the stack-neutral part; `stack/ui-web` and `stack/ui-react-native` sit on top of
   it and require it, so selecting either pulls `stack/ui` in automatically) or the opt-in Angular layer
   (`stack/angular`, the project structure and stack conventions of an Angular web frontend; it requires `stack/ui-web`,
-  so selecting it pulls `stack/ui-web` and `stack/ui` in automatically, and it ships no role) or the opt-in requirements layer
+  so selecting it pulls `stack/ui-web` and `stack/ui` in automatically, and it ships no role) or the opt-in React layer
+  (`stack/react`, for a React web frontend built with Vite and React Router; it requires `stack/ui-web` and ships no role)
+  or the opt-in requirements layer
   (`stack/requirements`, for a project whose requirements come from a product owner; it requires `stack/docs`, so
   selecting it pulls `stack/docs` in automatically, and it adds the Analyst layer role) or the opt-in container layer
   (`stack/container`, the documentation for a project that builds a container image of its own in CI with the hidden job
@@ -208,7 +210,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.64.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.65.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -1021,6 +1023,34 @@ worth reporting.
 * The layer seam: which files are mine — `VEN-SEAM-1` to `VEN-SEAM-14`
 * `bootstrap.sh` flags and mechanics — `VEN-BOOT-1` to `VEN-BOOT-17`, `VEN-SEED-*`, `VEN-WIRE-*`
 * The `tooling` layer — mechanics — `VEN-SYNC-*`, `VEN-PROV-*`
+
+### Application sources in a subfolder
+
+The application may live in a subfolder of the repository. The project-owned file `.claude/project-layout.json` <!-- check-references: allow -->
+names it, for example `{ "appRoot": "app" }`. It is the only key; without the file, without the key or with `"."`
+the application root is the repository root and nothing changes. The layers then read sources and run their jobs
+there, and the sync records the value so that the drift guard fails when the file and the last sync disagree.
+
+| where | what |
+|---|---|
+| inside the application root | the sources, `design/`, the package manifest or root `pom.xml`, the lockfile, `.storybook`, the tool configurations |
+| outside, in the repository root | `.claude/`, `docs/`, `.gitlab-ci.yml`, any folder that is not part of the application |
+
+| kind of path | relative to |
+|---|---|
+| paths in `.claude/ui-*.json`; whole-command CI variables | the application root |
+| paths of `.claude/docs-facts.json` and `.claude/mcp-gitlab-config.json`; input CI variables; file options of `MAVEN_CLI_OPTS` | the repository root |
+
+**A project that already runs an earlier version** moves in one merge request:
+
+1. Move the application into the folder.
+2. Write `.claude/project-layout.json`. <!-- check-references: allow -->
+3. Sync the instructions to a release that supports `appRoot` (v2.65.0 or later), for example with `/sync-instructions`. A sync at an earlier release changes nothing.
+4. Drop the folder prefix from paths in `.claude/ui-*.json` and from whole-command CI variables. Input CI variables keep it, or gain it.
+5. Update the paths in `.claude/docs-facts.json` and `.claude/mcp-gitlab-config.json`.
+6. Change every relative path into `.claude/`, wherever the file lies: `extends`, `require` and `import` paths of the tool configurations and of `.storybook/`, and package scripts. Each folder level adds one `../`: in a file of `app/`, `./.claude/` becomes `../.claude/`; from `.storybook/` inside `app/` the path is `../../.claude/`.
+7. Moved test files make the test references of `docs/facts.lock` stale: accept them again with `docs-facts.cjs accept`.
+8. Commit all of it in that one merge request.
 
 ### Command index
 

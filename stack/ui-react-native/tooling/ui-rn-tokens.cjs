@@ -19,6 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { cmp, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { collect } = require('../../ui/tooling/ui-tokens-source.cjs');
 const { ConfigError, loadConfig } = require('./ui-rn-config.cjs');
 
@@ -181,6 +182,8 @@ function parseArgs(argv) {
     throw new UsageError(`unknown command ${JSON.stringify(positional[0])} (one of: ${Object.keys(COMMANDS).join(', ')})`);
   }
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  root = uiRoot.appRootOf(root);
   return { command: positional[0], root };
 }
 

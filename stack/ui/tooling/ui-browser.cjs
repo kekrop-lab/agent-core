@@ -55,7 +55,7 @@ const MIME = {
 };
 
 function loadPlaywright() {
-  const attempts = [() => require('playwright'), () => require(require.resolve('playwright', { paths: [process.cwd()] }))];
+  const attempts = [() => require('playwright'), () => require(require.resolve('playwright', { paths: [require('./ui-root.cjs').packageLookupDir()] }))];
   let last = null;
   for (const attempt of attempts) {
     try { return attempt(); } catch (e) { last = e; }
@@ -349,7 +349,10 @@ async function shootPage(page, { clip, measure, settleOptions } = {}) {
   }
 }
 
-// The PNG of the root's bounding box, or null when there is no root. `outset` (CSS px, default 0: the box itself) grows the region on
+// UI-WEB-570: what shootRoot returns for a root of zero size that cannot be captured.
+const ZERO_SIZE_ROOT = 'zero-size-root';
+
+// The PNG of the root's bounding box, null when there is no root, or ZERO_SIZE_ROOT. `outset` (CSS px, default 0: the box itself) grows the region on
 // every side, clamped to the page, so what a box paints outside itself (a focus ring) is in the shot. The default stays 0 because the
 // shared driver also serves a layer whose captured region is the box alone (UI-RN-19); the web renderer passes its own outset (UI-WEB-27).
 // `region` (optional, the web layer only) widens the region before the outset: `extent: true` takes the union of the root's border box and
@@ -358,8 +361,22 @@ async function shootPage(page, { clip, measure, settleOptions } = {}) {
 async function shootRoot(page, id, attribute, outset = 0, region = {}) {
   const root = await findRoot(page, id, attribute);
   if (root === null) return null;
+  // UI-WEB-570, UI-WEB-571: zero size alone is no finding. The capture is tried as before, and only a failed one of a root whose box has no
+  // width or no height is named; every other failure stays the error of the browser library.
+  const orZeroSize = async (capture) => {
+    try {
+      return await capture();
+    } catch (e) {
+      let zero = false;
+      try {
+        zero = await root.evaluate((el) => { const b = el.getBoundingClientRect(); return el.isConnected && (b.width === 0 || b.height === 0); });
+      } catch (_) { /* the page cannot answer: the capture error stands */ }
+      if (zero) return ZERO_SIZE_ROOT;
+      throw e;
+    }
+  };
   const options = { animations: 'disabled', caret: 'hide', type: 'png' };
-  if (!(outset > 0)) return root.screenshot(options);
+  if (!(outset > 0)) return orZeroSize(() => root.screenshot(options));
   const extra = { top: 0, right: 0, bottom: 0, left: 0, ...(region.extra || {}) };
   // Page coordinates, whole pixels, rounded outwards so the box is never cut by a fraction; the page is as large as its scrollable
   // content (never smaller than the viewport), which is where the region stops at an edge.
@@ -445,7 +462,8 @@ async function shootRoot(page, id, attribute, outset = 0, region = {}) {
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }, { grow: outset, wantExtent: region.extent === true, more: extra, view: shown || null });
   // The clip is in page coordinates and the root need not be inside the window: shootPage grows the window to it.
-  return shootPage(page, { clip: await measure(), measure, settleOptions: region.settle });
+  const clip = await measure();
+  return orZeroSize(() => shootPage(page, { clip, measure, settleOptions: region.settle }));
 }
 
 // A static file server on a local port for a built Storybook; a story page cannot load its modules from
@@ -530,4 +548,4 @@ function lazyServer(dir) {
   };
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, shootPage, serveStatic, pagePool, lazyServer };
+module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, shootPage, serveStatic, pagePool, lazyServer, ZERO_SIZE_ROOT };

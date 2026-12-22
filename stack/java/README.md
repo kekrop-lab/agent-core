@@ -69,6 +69,15 @@ Two channels, and they are NOT interchangeable — each can do something the oth
   `tags:`, `before_script:`, or REPLACE (not just widen) `image`, `variables:` or `cache:` wholesale. Use
   it for anything durable; use the CI/CD variable for a one-off value.
 
+**The reactor may lie in a subfolder of the repository.** A project whose root `pom.xml`, Maven wrapper and
+`.mvn/` are in the application folder names it in `.claude/project-layout.json`, key `appRoot`
+(`{ "appRoot": "app" }`). The Java jobs and scripts then start Maven in the repository root with
+`-f <value>/pom.xml`, so a file option of `MAVEN_CLI_OPTS` (for example `-s <settings>`) keeps its meaning
+relative to the repository root and an `-f` of your own in `MAVEN_CLI_OPTS` wins. The Java scripts read the
+value from the `# app-root:` line of `.claude/instructions.yml`, which the sync of the instructions writes
+from the layout file; without the file nothing changes.
+The setting as a whole: [Application sources in a subfolder](https://gitlab.com/kekrop-lab/agent-core/instructions/-/blob/master/README.md#application-sources-in-a-subfolder). <!-- check-references: allow -->
+
 **This hook is extended by BOTH `java-verify` AND `java-agent-layers-check`** (`ci/agent-layers-sync.yml`)
 — the same `extends: [.java-verify-defaults, .java-verify-project]`, in the same order, on both jobs.
 Anything put in this hook therefore applies to both, not only `java-verify`: a
@@ -194,6 +203,12 @@ only substitute the *value* of `QODANA_IMAGE` or `QODANA_REPORTS_PUBLIC_URL`; th
 anything durable the variable channel cannot — add `rules:`, `tags:`, `before_script:`, or replace
 `image`/`variables:`/`cache:` wholesale, per the same `extends:` deep-merge mechanics `ci/java-verify.yml`
 already documents and this job reuses unchanged.
+
+**Qodana scans the repository root, not the application folder.** `java-qodana` and `qodana-local.sh` give
+`qodana` the repository working tree and write `qodana/` in the repository root, for every layout. How the
+Maven project import behaves when the reactor lies in a subfolder was not measured. After the first run of
+a project with a subfolder reactor, look at the dependency-resolution check of the job (the run is refused
+as an error when the import left a library unresolved) before trusting a green result.
 
 **`QODANA_IMAGE` is not optional — the consumer MUST set it.** This layer ships no real
 default: `.java-qodana-defaults` pins `QODANA_IMAGE` to the placeholder string

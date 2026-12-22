@@ -38,9 +38,9 @@ The Designer commits a proposed baseline as `design/baselines/<state>@<width>.pn
 
 ### UI-WEB-286 — A merge request run selects a screen or a layout whose own files changed or that uses an element of the run
 - **kind:** req
-- **depends:** UI-BRD-8, UI-ENT-3, UI-SCB-3, UI-SCK-2, UI-STP-6, UI-WEB-31, UI-WEB-39, UI-WEB-287
+- **depends:** UI-BRD-8, UI-ENT-3, UI-SCB-3, UI-SCK-2, UI-STP-6, UI-WEB-31, UI-SCK-43, UI-WEB-39, UI-WEB-287
 
-A screen or a layout (UI-ENT-3) is selected when a file is added, changed, deleted or renamed in its entity folder, its `design/` subfolder and baselines included. It is also selected when it uses an element of the run (UI-WEB-31), directly or through any chain of `uses` of the composition record (UI-SCK-2), so a screen that uses a block that uses the element is selected too; "used in" of UI-BRD-8 is the inverse of that relation.
+A screen or a layout (UI-ENT-3) is selected when a file is added, changed, deleted or renamed in its entity folder, its `design/` subfolder and baselines included. It is also selected when it uses an element of the run (UI-WEB-31), directly or through any chain of `uses` of the composition record (UI-SCK-2), so a screen that uses a block that uses the element is selected too (with no composition adapter, UI-SCK-43 applies instead); "used in" of UI-BRD-8 is the inverse of that relation.
 A changed `.claude/ui-web.json` selects every screen and layout, as it selects every element (UI-WEB-39). A path in the `design/` subfolder of a screen or a layout still selects no element (UI-SCB-3).
 A selected layout also selects every screen that names it in `layout` (UI-STP-6), because a screen story renders the screen inside its layout. A changed screen selects no layout (UI-WEB-287).
 

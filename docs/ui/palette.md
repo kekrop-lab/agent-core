@@ -31,12 +31,12 @@ A key outside these is ignored by the linkage check, so another reader of the pa
 
 `sizes` and `variants` are JSON arrays of strings, each matching `[a-z0-9]+(-[a-z0-9]+)*` and unique within its array. An element with a single look has empty arrays.
 
-### UI-PAL-6 — States are named and each names a sample of that state
+### UI-PAL-6 — States are named and each names a sample of that state, unless it has no visual
 - **kind:** req
-- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9, UI-PAL-11, UI-PAL-22, UI-WEB-296
+- **depends:** UI-PAL-4, UI-PAL-5, UI-PAL-9, UI-PAL-11, UI-PAL-22, UI-WEB-296, UI-PAL-34
 
-`states` is an array of objects `{"name": ..., "sample": ...}`, non-empty once resolved (UI-PAL-11; the own array of a spec with `extends` may be empty, UI-PAL-4). `name` follows the naming rule of UI-PAL-5 (for example `default`, `hover`, `focus`, `disabled`, `error`) and is unique within the element.
-`sample` is the pointer of UI-PAL-9 to a sample that shows the element in exactly that state, so every state of every element is browsable and comparable.
+`states` is an array of objects `{"name": ..., "sample": ...}` or `{"name": ..., "noVisual": true}`, non-empty once resolved (UI-PAL-11; the own array of a spec with `extends` may be empty, UI-PAL-4). `name` follows the naming rule of UI-PAL-5 (for example `default`, `hover`, `focus`, `disabled`, `error`) and is unique within the element.
+`sample` is the pointer of UI-PAL-9 to a sample that shows the element in exactly that state, so every state of every element is browsable and comparable. The one exception is a state that renders nothing: it carries `noVisual: true` and has no `sample` (UI-PAL-34).
 The states an element declares are the states of its resolved list (UI-PAL-11): a state that the element drops with `dropStates` (UI-PAL-22) is not declared by it, whatever the element it extends declares.
 A state object may also carry the optional key `shotOutset`, which only the web screenshot layer reads (UI-WEB-296); it is no other reader's concern.
 
@@ -77,10 +77,10 @@ The spec has no syntax to remove an inherited entry other than `dropStates` for 
 
 ### UI-PAL-12 — Every reader that needs an element's contract uses the resolved contract
 - **kind:** req
-- **depends:** UI-PAL-11, UI-LNK-32, UI-AFF-14, UI-EST-2
+- **depends:** UI-PAL-11, UI-LNK-32, UI-AFF-14, UI-EST-2, UI-PAL-34
 
 The linkage map (UI-LNK-32), the affected-components selection (UI-AFF-14), the estimate (UI-EST-2) and the enumeration of the states of an element for the accessibility and screenshot checks read the resolved contract (UI-PAL-11), never the own entries of a spec alone.
-For a derived element, that enumeration takes one sample per resolved state from the derived element's own samples, exactly as for any element, and never falls back to the samples of the base.
+For a derived element, that enumeration takes one sample per resolved state that has a visual (none for a state with `noVisual`, UI-PAL-34) from the derived element's own samples, exactly as for any element, and never falls back to the samples of the base.
 
 ### UI-PAL-13 — The optional `base` key of a base element or a block names one of its states as the base state that combinations of states are composed against
 - **kind:** req
@@ -91,9 +91,9 @@ A `base` that is not a string or not a name makes the spec malformed, and one th
 
 ### UI-PAL-14 — The base state of an element resolves under `extends` like its other fields: its own `base`, else the one it inherits, else `default`
 - **kind:** req
-- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-13, UI-PAL-23
+- **depends:** UI-PAL-10, UI-PAL-11, UI-PAL-12, UI-PAL-13, UI-PAL-23, UI-PAL-34, UI-PAL-35
 
-The resolved base state of an element is the `base` of its own spec when the spec has one; otherwise the resolved base state of the element it extends (UI-PAL-10), down the whole chain; when neither the spec nor the chain has a `base`, it is the state `default` if the resolved states (UI-PAL-11) declare one, and the element has no base state otherwise.
+The resolved base state of an element is the `base` of its own spec when the spec has one; otherwise the resolved base state of the element it extends (UI-PAL-10), down the whole chain; when neither the spec nor the chain has a `base`, it is the state `default` if the resolved states (UI-PAL-11) declare one that has a visual (no `noVisual`, UI-PAL-34), and the element has no base state otherwise.
 The name is looked up among the resolved states, so an own `base` may name an inherited state, and a state that an element replaces by name stays the base state with the sample of the replacing one. A reader that needs the base state gets it with the resolved states (UI-PAL-12). The resolved base state is never a dropped state: the `dropStates` of the same spec may not name it (UI-PAL-23), and it is judged after the resolution of this fact.
 
 ### UI-PAL-15 — A `base` that names a state the resolved element does not declare is a palette finding: the spec is malformed
@@ -215,3 +215,27 @@ Every other shape is malformed too, and no entry is ignored. The finding is the 
 
 An element that extends another (UI-PAL-10) declares the places that its own spec lists and none of the element it extends, to any depth. The list is no entry of the resolved contract that UI-PAL-11 builds: it is not merged, replaced or removed along the chain.
 A rule of a base stylesheet is declared once, in the spec of the base, and the derived element neither repeats it nor needs to (UI-WEB-561). A reader other than the class-ownership check ignores the key (UI-PAL-4).
+
+### UI-PAL-31 — A state of a palette element may carry `emulatesFocus`, which says that the state shows the focus look without real focus
+- **kind:** req
+- **depends:** UI-PAL-3, UI-PAL-4, UI-PAL-6, UI-PAL-11, UI-PAL-32
+
+`emulatesFocus` is an optional key of a state object in the spec of a base element or a block, and its only value is `true`. It says that the sample and the story of that state paint the focus look themselves, for example a ring set by a class, so that the look does not depend on focus. It is declared, never inferred from the name of the state: a state named `focus` without the key is an ordinary state.
+It is part of its state entry, so it is inherited with the state, and an own state that replaces an inherited one of the same name carries only its own keys (UI-PAL-11). Setting or removing it raises no `version` (UI-PAL-3).
+Its readers are the accessibility gates and the validators of the spec; every other reader ignores it, and a screen passport and a layout passport define no such key.
+
+### UI-PAL-32 — An `emulatesFocus` other than `true`, or one on every state with a visual, makes the spec malformed
+- **kind:** req
+- **depends:** UI-PAL-11, UI-PAL-31, UI-ENT-3, UI-ENT-4, UI-PAL-34
+
+The spec of a base element or a block is malformed (UI-ENT-4) when any one of these holds:
+* a state carries `emulatesFocus` (UI-PAL-31) with a value other than the boolean `true`, `false` included;
+* at least one resolved state of the element (UI-PAL-11) has a visual, that is no `noVisual` (UI-PAL-34), and every such state carries it, so that the focus look of the element would be checked in no state. An element with no state that has a visual is not judged by this rule.
+The finding names the passport, the key and the reason, and the entity gets no resolved contract (UI-ENT-3).
+
+### UI-PAL-33 — Every reader and validator of a palette spec judges `emulatesFocus` alike
+- **kind:** req
+- **depends:** UI-PAL-31, UI-PAL-32, UI-PAL-16, UI-EST-35, UI-ENT-4, MCP-WI-30, MCP-WI-35, UI-PAL-34
+
+The palette reader (UI-ENT-4), the validation of the draft spec of a new element (UI-EST-35) and the validation of the passports of the default branch that the server makes for the UI-elements field (MCP-WI-30) reach the same verdict on `emulatesFocus` (UI-PAL-31, UI-PAL-32).
+The one exception is the server, which does not resolve `extends` (UI-PAL-16): it judges the value in every spec, and whether every state with a visual (UI-PAL-34) carries the key only in a spec without `extends` (MCP-WI-35).

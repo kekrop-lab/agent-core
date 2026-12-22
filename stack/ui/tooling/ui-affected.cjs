@@ -10,7 +10,7 @@
 // command's business), any reading of style files, any CI wiring. The map comes from ui-linkage.cjs
 // (buildMap), never from a second parser.
 //
-// Node core only; git is run only to list the changed paths. Run from the project root:
+// Node core only; git is run only to list the changed paths. Run from the repository root or the application root:
 //   node ui-affected.cjs --target <ref> [--root <dir>] [--map <file>] [--json]
 //   node ui-affected.cjs --full [--json]
 // Exit: 0 a verdict was printed (also `none` and `full run`); 1 no verdict could be reached;
@@ -22,7 +22,7 @@
 // (UI-AFF-14, UI-AFF-27). Every run but --full reads the entities, so a directory of the old layout is a usage
 // error (UI-ENT-6, UI-AFF-7).
 //
-// Project config (all keys optional arrays of repo-root-relative paths), `.claude/ui-affected.json`:
+// Project config (all keys optional arrays of paths relative to the application root), `.claude/ui-affected.json`:
 //   globalBase  a change forces a full run      tokens  a change forces a full run
 //   roots       extra directories that count as UI roots        ignore  declared not UI-relevant
 
@@ -33,6 +33,7 @@ const path = require('path');
 const cp = require('child_process');
 const linkage = require('./ui-linkage.cjs');
 const entities = require('./ui-entities.cjs');
+const uiRoot = require('./ui-root.cjs');
 
 const { UsageError, cmp, normalizeRel } = linkage;
 const CONFIG_REL = '.claude/ui-affected.json';
@@ -41,7 +42,8 @@ const TEST_FILE_RE = /\.(?:spec|test)\./;
 const STORY_FILE_RE = /\.stories\./;
 const SCRIPT_EXT_RE = /\.(?:ts|tsx|js|jsx)$/;
 // UI-AFF-19: a change to either file moves the UI roots, the palette or the global base.
-const CONFIG_FILES = ['.claude/ui-linkage.json', CONFIG_REL];
+// UI-ROOT-10: the layout file counts too, as it moves every path below the application root.
+const CONFIG_FILES = ['.claude/ui-linkage.json', CONFIG_REL, uiRoot.LAYOUT_FILE];
 
 class FailError extends Error {}
 
@@ -51,7 +53,7 @@ class FailError extends Error {}
 
 function loadConfig(root) {
   const cfg = { globalBase: [], tokens: [], roots: [], ignore: [] };
-  const file = path.join(root, CONFIG_REL);
+  const file = uiRoot.configFile(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
   try {
@@ -70,6 +72,7 @@ function loadConfig(root) {
     cfg[key] = raw[key].map((e) => {
       const r = normalizeRel(e);
       if (r.error) throw new UsageError(`config: key "${key}" entry ${JSON.stringify(e)} ${r.error}`);
+      uiRoot.checkConfiguredPath(root, CONFIG_REL, key, r.path);
       return r.path;
     });
   }
@@ -94,7 +97,9 @@ function git(root, args) {
   return r;
 }
 
-function changedPaths(root, target) {
+// `alsoOutside` lists more files of the repository root (a screenshot layer passes its own configuration file) that count
+// as changed paths when the application lies in a subfolder (UI-ROOT-10).
+function changedPaths(root, target, alsoOutside = []) {
   const inside = git(root, ['rev-parse', '--is-inside-work-tree']);
   if (inside.status !== 0 || inside.stdout.trim() !== 'true') {
     throw new FailError(`--root ${JSON.stringify(root)} is not a git work tree`);
@@ -107,7 +112,18 @@ function changedPaths(root, target) {
   if (diff.status !== 0) {
     throw new FailError(`git diff against ${JSON.stringify(target)} failed: ${diff.stderr.trim()}`);
   }
-  return diff.stdout.split('\0').filter((p) => p !== '');
+  const paths = diff.stdout.split('\0').filter((p) => p !== '');
+  const repoRoot = uiRoot.repoRootOf(root);
+  if (repoRoot === root) return paths;
+  // UI-ROOT-10: the layout file and the two configuration files lie in the repository root, outside the application
+  // root that --relative limits the listing to; a change to one of them is a configuration change (a full run),
+  // listed relative to the repository root. A path of the application that is spelled like one of them is no such file.
+  const outside = [...CONFIG_FILES, ...alsoOutside];
+  const extra = git(repoRoot, ['diff', '--name-only', '--no-renames', '-z', `${target}...HEAD`, '--', ...outside]);
+  if (extra.status !== 0) {
+    throw new FailError(`git diff against ${JSON.stringify(target)} failed: ${extra.stderr.trim()}`);
+  }
+  return [...paths.filter((p) => !outside.includes(p)), ...extra.stdout.split('\0').filter((p) => p !== '')];
 }
 
 // ---------------------------------------------------------------------------
@@ -302,7 +318,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--root') o.root = path.resolve(value(i++, a));
     else if (a === '--target') o.target = value(i++, a);
-    else if (a === '--map') o.map = path.resolve(value(i++, a));
+    else if (a === '--map') o.map = value(i++, a);
     else if (a === '--json') o.json = true;
     else if (a === '--full') o.full = true;
     else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
@@ -313,6 +329,10 @@ function parseArgs(argv) {
     // A ref starting with "-" would be read by git as an option.
     if (o.target === '' || o.target.startsWith('-')) throw new UsageError(`invalid --target ${JSON.stringify(o.target)}`);
   }
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in; a --map that
+  // exists from the working directory is taken as written, one that does not is looked for below the application root.
+  o.root = uiRoot.appRootOf(o.root);
+  if (o.map !== null) o.map = uiRoot.argPath(o.root, o.map);
   return o;
 }
 

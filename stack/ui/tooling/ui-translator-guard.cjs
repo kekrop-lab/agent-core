@@ -8,11 +8,13 @@
 //
 // A write (Write, Edit, MultiEdit, NotebookEdit) is allowed only when its target is a file under the locale
 // directory (`localeDir` of `.claude/ui-locale.json`, default `locales`, any depth) or exactly one of the paths of
-// the `glossary` key of `.claude/ui-translator.json`. Everything else is refused, and so is every write while a
+// the `glossary` key of `.claude/ui-translator.json`, or a scratch file in the temporary directory of the operating
+// system that lies in no git working tree (ui-scratch.cjs). Everything else is refused, and so is every write while a
 // config cannot be read (fail closed): an unreadable boundary must never become an open one.
 //
 // Node core only; no network, no git subprocess. The comparison is lexical (resolution against the project root, `.` and
-// `..` folded): a symbolic link inside the locale directory that points elsewhere is not followed.
+// `..` folded): a symbolic link inside the locale directory that points elsewhere is not followed. The temporary
+// directory allowance alone follows links.
 
 'use strict';
 
@@ -139,18 +141,29 @@ function decide(stdinText, env, cwd) {
   if (target === null) throw new Refusal('the hook payload names no write target (tool_input.file_path / notebook_path)');
 
   const root = projectRoot(payload && payload.cwd, env, cwd);
-  const localeDir = loadLocaleDir(root);
-  const glossary = loadGlossary(root);
+  // UI-ROOT-12, UI-ROOT-13: the configuration files are read from the repository root and the paths in them lie below
+  // the application root, which is the project root without a layout file. Required here, inside the judged call, so a
+  // module that cannot be loaded or a layout file that cannot be used blocks the write (an exit 1 at load time would not).
+  let roots;
+  try {
+    roots = require('./ui-root.cjs').resolveRoots(root);
+  } catch (e) {
+    throw new Refusal(e.message);
+  }
+  const localeDir = loadLocaleDir(roots.repoRoot);
+  const glossary = loadGlossary(roots.repoRoot);
 
   const fold = isCaseInsensitive(root) ? (p) => p.toLowerCase() : (p) => p;
   const abs = fold(path.resolve(root, target));
-  const dirAbs = fold(path.resolve(root, ...localeDir.split('/')));
+  const dirAbs = fold(path.resolve(roots.appRoot, ...localeDir.split('/')));
   const underLocaleDir = abs.startsWith(dirAbs + path.sep) || abs.startsWith(dirAbs + '/');
-  const isGlossary = glossary.some((g) => fold(path.resolve(root, ...g.split('/'))) === abs);
+  const isGlossary = glossary.some((g) => fold(path.resolve(roots.appRoot, ...g.split('/'))) === abs);
   if (underLocaleDir || isGlossary) return;
+  // Required here, inside the judged call: a module that cannot be loaded blocks the write.
+  if (require('./ui-scratch.cjs').allowsScratch(root, target)) return;
 
   const allowed = [`files under ${localeDir}/`].concat(glossary.map((g) => g));
-  throw new Refusal(`the Translator may not write ${target}; allowed: ${allowed.join(', ')}`);
+  throw new Refusal(`the Translator may not write ${target}; allowed: ${allowed.join(', ')}, or a scratch file in the temporary directory outside any git working tree`);
 }
 
 function main() {

@@ -282,28 +282,88 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   eq('UI-WEB-31 a token change runs every element: all samples are reported', `DS-BTN\nDS-CARD\nDS-LONE\n${EMBED_OK}\nMISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover\nMISSING-BASELINE DS-CARD default\nMISSING-BASELINE DS-LONE default`, r.stdout.trim());
 }
 // UI-WEB-33: the resolution order of the Storybook build command. Each case selects DS-CARD, so the job reaches the
-// build step; the stand-in npx logs the command it was given.
+// build step; the stand-in npx logs the command it was given. The platform layer is a stand-in no script of stack/ui-web names.
+const platformLayer = (root, name, manifest, script, label) => {
+  put(root, `.claude/stack/${name}/layer.json`, manifest);
+  if (script) put(root, `.claude/stack/${name}/${script}`, `#!/bin/sh\necho ${label} >> "$STUB_LOG"\n`);
+};
 {
-  const DEFAULT_BUILD = 'npx storybook build -o storybook-static';
-  const ANGULAR_BUILD = 'angular-build';
-  const resolve = (label, angular, explicit, expected) => {
+  const resolve = (label, platform, explicit, expected) => {
     const { root } = jobProject();
     put(root, 'src/card/card.tsx', "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = Btn + 1;\n");
     put(root, 'tools/build.sh', '#!/bin/sh\necho built >> "$STUB_LOG"\n');
-    // The Angular script is replaced by a stand-in that logs; the real one is tested in tests/ui-angular-layer.test.sh.
-    if (angular) put(root, '.claude/stack/angular/tooling/angular-storybook-build.sh', `#!/bin/sh\necho ${ANGULAR_BUILD} >> "$STUB_LOG"\n`);
+    if (platform) platformLayer(root, 'zz-platform', { storybookBuild: 'tooling/build.sh' }, 'tooling/build.sh', 'platform-build');
     fx.commitAll(root, 'card');
     const r = job(root, 'mr', { UI_WEB_STORYBOOK_BUILD: explicit });
     eq(`UI-WEB-33 ${label}`, `${NPM_CI}\n${expected}`, r.calls);
   };
-  resolve('a non-empty consumer value wins over the Angular layer', true, 'sh tools/build.sh', 'built');
-  resolve('a non-empty consumer value is used as written without the Angular layer', false, 'sh tools/build.sh', 'built');
-  resolve('without a value the vendored Angular layer supplies its script', true, '', ANGULAR_BUILD);
-  resolve('without a value and without the Angular layer the bare Storybook command runs', false, '', `npx storybook build -o storybook-static`);
-  check('UI-WEB-33 the job script names the three commands of the order', (() => {
-    const b = fs.readFileSync(path.join(LAYER, 'tooling', 'ui-web-screenshots-job.sh'), 'utf8');
-    return b.includes(DEFAULT_BUILD) && b.includes('sh .claude/stack/angular/tooling/angular-storybook-build.sh') && b.includes('-d .claude/stack/angular');
-  })());
+  resolve('UI-WEB-577 a non-empty consumer value wins over the script of a platform layer', true, 'sh tools/build.sh', 'built');
+  resolve('a non-empty consumer value is used as written without a platform layer', false, 'sh tools/build.sh', 'built');
+  resolve('UI-WEB-573 UI-WEB-577 without a value the platform layer supplies its script', true, '', 'platform-build');
+  resolve('UI-WEB-577 without a value and without a declaring layer the bare Storybook command runs', false, '', 'npx storybook build -o storybook-static');
+}
+// UI-WEB-573..577: the manifests are read by the run that builds, and a broken or doubled declaration is a refusal naming the layer.
+{
+  const build = (prepare, env) => {
+    const { root } = jobProject();
+    prepare(root);
+    return job(root, 'build', Object.assign({ UI_WEB_STORYBOOK_BUILD: '' }, env || {}));
+  };
+  const refused = (label, prepare, message) => {
+    const r = build(prepare);
+    eq(`UI-WEB-574 ${label}: exit 2, nothing is built`, '2|', `${r.status}|${r.calls}`);
+    eq(`UI-WEB-574 ${label}: one line naming the job, the layer and the cause`, `ui-web-screenshots: ${message}\n`, r.stderr);
+  };
+  const entry = (value) => (root) => platformLayer(root, 'zz-platform', value);
+  const insideText = (value) => `stack/zz-platform: layer.json: "storybookBuild" must be a path inside the layer with "/" separators, got ${JSON.stringify(value)}`;
+  for (const [label, value] of [['a number', 7], ['an empty string', ''], ['an absolute path', '/tmp/x.sh'], ['a drive path', 'C:/x.sh'], ['a path out of the layer', '../angular/x.sh'], ['a backslash', 'tooling\\build.sh'], ['null', null]]) {
+    refused(`${label} as the value`, entry({ storybookBuild: value }), insideText(value));
+  }
+  refused('a path that names no file', entry({ storybookBuild: 'tooling/gone.sh' }), 'stack/zz-platform: layer.json: "storybookBuild" names no file: tooling/gone.sh');
+  refused('a manifest that is no object', entry('[1]'), 'stack/zz-platform: layer.json must be a JSON object');
+  {
+    const r = build(entry('{ nope'));
+    eq('UI-WEB-574 a manifest that is not JSON: exit 2, nothing is built', '2|', `${r.status}|${r.calls}`);
+    check('UI-WEB-574 a manifest that is not JSON: one line naming the layer', /^ui-web-screenshots: stack\/zz-platform: layer\.json is not valid JSON: [^\n]+\n$/.test(r.stderr), r.stderr);
+  }
+  {
+    const r = build((root) => {
+      platformLayer(root, 'zz-platform', { storybookBuild: 'tooling/build.sh' }, 'tooling/build.sh', 'one');
+      platformLayer(root, 'aa-platform', { storybookBuild: 'tooling/build.sh' }, 'tooling/build.sh', 'two');
+    });
+    eq('UI-WEB-575 two declaring layers: exit 2, neither script runs', '2|', `${r.status}|${r.calls}`);
+    eq('UI-WEB-575 two declaring layers: one line naming both', 'ui-web-screenshots: stack/aa-platform and stack/zz-platform both declare storybookBuild; select one of the layers, or set UI_WEB_STORYBOOK_BUILD\n', r.stderr);
+  }
+  {
+    const r = build(entry('{ nope'), { UI_WEB_STORYBOOK_BUILD: 'sh tools/build.sh' });
+    eq('UI-WEB-577 a consumer value reads no manifest: a broken one is not refused', '0|built|', `${r.status}|${r.calls}|${r.stderr}`);
+    const { root } = jobProject();
+    platformLayer(root, 'zz-platform', '{ nope');
+    const skip = job(root, 'mr', { UI_WEB_STORYBOOK_BUILD: '' });
+    eq('UI-WEB-574 a run that ends before the build reads no manifest', '0||', `${skip.status}|${skip.calls}|${skip.stderr}`);
+  }
+  {
+    const odd = 'tooling/my build $x;.sh';
+    const r = build((root) => {
+      platformLayer(root, 'zz-platform', { storybookBuild: odd }, odd, 'odd-build');
+      // A directory without a manifest and a manifest without the key are skipped.
+      put(root, '.claude/stack/aa-none/readme.md', 'x\n');
+      put(root, '.claude/stack/bb-other/layer.json', {});
+    });
+    eq('UI-WEB-577 the path is one argument whatever it holds; a directory without a manifest or without the key is skipped', '0|odd-build', `${r.status}|${r.calls}`);
+  }
+}
+// UI-WEB-576: every rule with an input list of the three jobs that build Storybook names every vendored layer and no framework layer.
+for (const name of ['ui-web-screenshots', 'ui-web-a11y', 'ui-web-board']) {
+  const lists = Object.entries(fragment(name)).filter(([k]) => !k.startsWith('.')).flatMap(([, j]) => (j.rules || []).filter((r) => r.changes).map((r) => r.changes.paths));
+  check(`UI-WEB-576 ${name}: every input list names .claude/stack/**/*`, lists.length > 0 && lists.every((p) => p.includes('.claude/stack/**/*')), JSON.stringify(lists));
+  check(`UI-WEB-576 ${name}: no input list names a framework layer`, lists.every((p) => !p.some((x) => /stack\/(angular|ui-react-native)/.test(x))), JSON.stringify(lists));
+}
+{
+  const executable = (file) => fs.readFileSync(file, 'utf8').replace(/^\s*(#|\/\/).*$/gm, '');
+  const files = ['ci', 'tooling'].flatMap((d) => fs.readdirSync(path.join(LAYER, d)).map((f) => path.join(LAYER, d, f)));
+  files.push(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-board-story-cache.cjs'));
+  eq('UI-WEB-33 UI-WEB-577 UI-BRD-67 no executable line of the CI files, the tooling or the board cache names angular', '', files.filter((f) => /angular/i.test(executable(f))).map((f) => path.basename(f)).join(' '));
 }
 {
   const { root } = jobProject();
@@ -586,7 +646,7 @@ check('UI-WEB-43 the fragment header names UI_WEB_INSTALL', /UI_WEB_INSTALL/.tes
   check('UI-WEB-69 each element has a stylesheet of its own, written only by the Designer and named by the styles pointer', /each element has a stylesheet of its own, written only by the Designer, lying in the `design\/` subfolder of its folder and named by the `styles` pointer of the element spec/.test(ownership));
   check('UI-WEB-69 a stylesheet belongs to exactly one element', /A stylesheet belongs to exactly one element/.test(ownership));
   check('UI-WEB-70 an element stylesheet styles only the markup under its own root and never reaches into another element', /styles only the markup under the root of that element/.test(ownership) && /never reaches into the markup of another element/.test(ownership));
-  check('UI-WEB-71 the component links exactly the stylesheets its spec names through styleUrl or styleUrls, the style scoping the platform layer prescribes, no CSS of its own', /links exactly the stylesheet or stylesheets its spec names, through `styleUrl` or `styleUrls` with the style scoping the platform layer prescribes \(Angular: `ViewEncapsulation\.None`/.test(ownership) && /and writes no CSS of its own/.test(ownership));
+  check('UI-WEB-71 the component links exactly the stylesheets its spec names in the way and with the style scoping its platform layer prescribes, no CSS of its own, naming no framework', /links exactly the stylesheet or stylesheets its spec names, in the way and with the style scoping its platform layer prescribes, and writes no CSS of its own/.test(ownership) && !/styleUrl|ViewEncapsulation|[Aa]ngular/.test(ownership));
   check('UI-WEB-70 the root may sit on the host element and projected content is styled under the root', /content projected into it such as `\.panel-body p`/.test(ownership) && /host: \{ 'data-ds': '<ID>', class \}/.test(ownership));
   check('UI-WEB-72 a mockup and a sample link the .inline.css copies of the element stylesheets, generated from the files the components link', /A mockup and a sample link the `\.inline\.css` copies of the element stylesheets, generated from the same files the components link/.test(ownership) && !/the element stylesheets, the same files the components link, or their/.test(ownership));
   check('UI-WEB-73 the global stylesheets are only the tokens, the fonts and a small base; tokens stay under the tokens key, fonts and base under globalBase, no second list', /global stylesheets are only the tokens \(`tokens\.css`\), the self-hosted fonts and a small base/.test(ownership) && /The tokens stay under the existing `tokens` key \(`tokens\.css`\)/.test(ownership) && /the self-hosted fonts and the small base are named under `globalBase` of `\.claude\/ui-affected\.json`/.test(ownership) && /no second list of global stylesheets exists/.test(ownership) && /`globalBase` never lists a stylesheet of a palette element/.test(ownership));

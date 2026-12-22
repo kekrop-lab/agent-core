@@ -55,7 +55,7 @@ for f in index.md README.md structure.md invariants.md layer.json; do
   assert_eq "UI-ANG-3 UI-ANG-2 shipped file stack/angular/$f" "yes" "$(exists "$LAYER/$f")"
 done
 MANIFEST="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(Object.keys(m).join(",")+"|"+JSON.stringify(m.requires))' "$LAYER/layer.json")"
-assert_eq "UI-ANG-2 the manifest has the key requires with the single entry stack/ui-web and no roles key (its only other key is localChecks)" 'requires,localChecks|["stack/ui-web"]' "$MANIFEST"
+assert_eq "UI-ANG-2 the manifest has the key requires with the single entry stack/ui-web and no roles key (its other keys are compositionAdapter, UI-SCK-44, storybookBuild, UI-ANG-77, prettierOverrides, UI-ANG-80, and localChecks)" 'requires,compositionAdapter,storybookBuild,prettierOverrides,localChecks|["stack/ui-web"]' "$MANIFEST"
 for d in roles; do
   assert_eq "UI-ANG-5 the layer ships no $d directory" "no" "$(exists "$LAYER/$d")"
 done
@@ -199,6 +199,7 @@ for item in '`div`, `section`, `main`, `nav`, `header`, `footer`, `aside`, `arti
   assert_has "UI-ANG-61 UI-ANG-62 the section states $item" "$(section_body styles-and-behaviour)" "$item"
 done
 assert_has "UI-ANG-52 a palette component links the stylesheets of its element through styleUrl or styleUrls and writes no CSS of its own" "$(section_body styles-and-behaviour)" 'through `styleUrl` or `styleUrls`, writes no CSS of its own,'
+assert_has "UI-ANG-81 a palette component links the stylesheets of its element through styleUrl or styleUrls in the object passed to @Component(" "$(section_body styles-and-behaviour)" 'A palette component links the stylesheet or stylesheets of its element (the `styles` of its spec) through `styleUrl` or `styleUrls`, writes no CSS of its own, and writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`.'
 assert_has "UI-ANG-52 a palette component writes encapsulation: ViewEncapsulation.None explicitly" "$(section_body styles-and-behaviour)" 'writes `encapsulation: ViewEncapsulation.None` explicitly in the object passed to `@Component(`'
 assert_has "UI-ANG-52 the element stylesheet is bounded by its @scope block, not by Angular" "$(section_body styles-and-behaviour)" 'The boundary of the element'"'"'s styles is the `@scope` block of the element stylesheet'
 assert_has "UI-ANG-16 B10.10 the linter config under .claude" "$(section_body linter)" 'The layer ships an extendable `eslint.boundaries` config under `.claude/`'
@@ -269,6 +270,8 @@ assert_has "UI-ANG-6 the CI test selection watches the layer" "$(cat "$REPO_ROOT
 for f in tooling/angular-storybook-build.sh templates/storybook-target.json templates/storybook-preview.ts; do
   assert_eq "UI-ANG-37 UI-ANG-38 UI-ANG-39 shipped file stack/angular/$f" "yes" "$(exists "$LAYER/$f")"
 done
+
+assert_has "UI-ANG-77 the manifest declares the build script under storybookBuild" "$(cat "$LAYER/layer.json")" '"storybookBuild": "tooling/angular-storybook-build.sh"'
 
 # UI-ANG-37: the build script, run against fixture angular.json files with a stand-in npx that logs its arguments.
 BIN="$WORK_DIR/bin"

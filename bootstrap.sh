@@ -360,6 +360,15 @@
 #              step 6 finds every entry already present and only ever
 #              refreshes their env, never their args.
 #
+# Also read from the target, with no flag of its own: `.claude/project-layout.json`,
+# the project-owned file whose `appRoot` key names the subfolder that holds the
+# application sources. It is validated before anything is written (a bad file stops
+# the run with exit 1 and the target untouched), a non-root value is recorded as one
+# `# app-root: <value>` line of .claude/instructions.yml, and the token `@app-root/`
+# in a layer CI fragment is replaced with it while the fragment is spliced into
+# .gitlab-ci.yml. This script never writes the file. Without it (or with `.`) the
+# manifest and the CI block are byte-identical to a run without the feature.
+#
 # Requires: bash, git, sha256sum, awk, sort, mktemp — all present on a stock
 # Git-Bash (Windows) or any Linux box with git + coreutils. Plus `node`,
 # unconditionally: the `tooling` layer is always vendored, its settings.json
@@ -820,6 +829,37 @@ preflight_gitignore
 
 git -C "$SOURCE_REPO" rev-parse "$TAG" >/dev/null 2>&1 \
   || { echo "ERROR: tag '$TAG' not found in $SOURCE_REPO" >&2; exit 1; }
+
+# Preflight — the target's own `.claude/project-layout.json` (the TOOL-ROOT facts): the project-owned file whose
+# `appRoot` key names the directory that holds the application sources. Read and validated HERE, before the
+# first byte is written, so a bad file stops the run with the target untouched. Only the FORM of the value is
+# checked (the directory may be created in the same change that adds the file). The validation is the module
+# the pinned tag ships, loaded like layer-roles.cjs: one parser, never a second copy in shell. A target without
+# the file never reaches node, so nothing changes for it, and a tag that predates the module still works for it.
+# APP_ROOT_VALUE stays empty for the repository root (an absent file, an absent key or "."): that is what keeps
+# the manifest and the CI block byte-identical to a run without the feature. Otherwise it holds the validated
+# value, a relative path of [A-Za-z0-9._/-] only, which is why it is safe to write into the manifest and to
+# splice into CI text below.
+APP_ROOT_VALUE=""
+preflight_app_root() {
+  local layout="$TARGET/.claude/project-layout.json" pl_js out
+  [ -e "$layout" ] || return 0
+  pl_js="$(mktemp)"
+  if ! git -C "$SOURCE_REPO" show "$TAG:tooling/project-layout.cjs" > "$pl_js" 2>/dev/null; then
+    rm -f "$pl_js"
+    echo "ERROR: $layout exists but tooling/project-layout.cjs is missing at tag $TAG, so the file cannot be validated — use a tag that ships it, or delete the file; nothing has been written to $TARGET" >&2
+    exit 1
+  fi
+  if ! out="$(node "$pl_js" value --file "$layout")"; then
+    rm -f "$pl_js"
+    echo "       Nothing has been written to $TARGET." >&2
+    exit 1
+  fi
+  rm -f "$pl_js"
+  out="${out%$'\r'}"
+  if [ "$out" != "." ]; then APP_ROOT_VALUE="$out"; fi
+}
+preflight_app_root
 
 # Preflight: EVERY selected layer must exist (and be non-empty) at the pinned
 # tag BEFORE the first byte is written into the target — same "has written
@@ -1967,6 +2007,12 @@ done < "$TMP_FILES.stale"
   echo "# source: $SOURCE_URL"
   echo "# tag: $TAG"
   echo "# layers: $LAYERS"
+  # Regenerated from the target's project-layout.json on every run, never carried forward: the line is the
+  # record of the file at this sync, which the drift guard compares the file against. Nothing is written for
+  # the repository root, so such a manifest stays byte-identical to one written without the feature.
+  if [ -n "$APP_ROOT_VALUE" ]; then
+    echo "# app-root: $APP_ROOT_VALUE"
+  fi
   # Carried forward verbatim from whatever this consumer already had, never
   # computed here — see this variable's own read comment above for why.
   # Omitted entirely when absent/empty, exactly as it arrived: never an
@@ -2236,7 +2282,8 @@ wire_gitlab_ci() {
     # Re-reading the tag here (rather than caching content from the preflight
     # pass) keeps this function self-contained; the tag's objects are
     # immutable within one invocation, so the two reads always agree.
-    local frag_i frag_layer frag_path
+    local frag_i frag_layer frag_path frag_text frag_prefix
+    local APP_ROOT_TOKEN='@app-root/'
     for frag_i in "${!CI_FRAGMENT_PATHS[@]}"; do
       frag_layer="${CI_FRAGMENT_LAYERS[$frag_i]}"
       frag_path="${CI_FRAGMENT_PATHS[$frag_i]}"
@@ -2247,7 +2294,30 @@ wire_gitlab_ci() {
       # fragment with no final newline without touching its content, so the
       # next iteration's blank-line separator can never land glued onto the
       # fragment's last line.
-      printf '%s\n' "$(git -C "$SOURCE_REPO" show "$TAG:$frag_path")"
+      # A root-anchored path is marked in the fragment by the explicit token `@app-root/` (never guessed from
+      # the text of a path). It becomes "<appRoot>/" below the application root and nothing for the repository
+      # root, so the token never reaches .gitlab-ci.yml and, for the repository root, the block is the one
+      # spliced from the same fragment with every token deleted. The vendored copy keeps the token.
+      frag_text="$(git -C "$SOURCE_REPO" show "$TAG:$frag_path")"
+      frag_prefix=""
+      # ${...:-}: a harness that runs this function alone (the tests extract it) does not define the variable.
+      [ -z "${APP_ROOT_VALUE:-}" ] || frag_prefix="$APP_ROOT_VALUE/"
+      # A script line that ends with the comment `# @app-root-only` exists for a non-root application root only:
+      # the token alone cannot add an option and still leave the root block unchanged. Below a non-root value the
+      # comment and the spaces before it are dropped (the token of the line is replaced below); for the repository
+      # root the whole line goes, its line break included. Read at the end of a line only, so a line without it is
+      # never touched. Done before the token step so a removed line's token never matters.
+      # A comment needs at least one space or tab before the `#` (in a shell `x# y` is no comment), and a carriage
+      # return after the marker (a CRLF fragment) does not hide it: the CR is a literal byte in the pattern, so the
+      # verdict does not depend on whether this platform's sed strips it. A kept line keeps its CR.
+      local frag_cr
+      frag_cr="$(printf '\r')"
+      if [ -n "$frag_prefix" ]; then
+        frag_text="$(printf '%s\n' "$frag_text" | sed "s/[[:space:]][[:space:]]*# @app-root-only\(${frag_cr}\{0,1\}\)\$/\1/")"
+      else
+        frag_text="$(printf '%s\n' "$frag_text" | sed "/[[:space:]]# @app-root-only${frag_cr}\{0,1\}\$/d")"
+      fi
+      printf '%s\n' "${frag_text//"$APP_ROOT_TOKEN"/$frag_prefix}"
     done
 
     echo "$CI_END"

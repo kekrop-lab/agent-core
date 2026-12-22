@@ -17,7 +17,7 @@
 //   boardWidths  list of widths of the board's width switch; read and validated by ui-board.cjs only (UI-BRD-77), accepted and ignored here
 // No key says where the entities, their style files, samples, baselines or screen components lie: all of them are
 // found through the entities (ui-entities.cjs, UI-RN-66). The keys `baselines` and `screenDirs` of the old layout are
-// refused with a message that names the migration section. Paths are repo-root-relative with "/" separators. Any
+// refused with a message that names the migration section. Paths are relative to the application root, with "/" separators. Any
 // other key, an unreadable file or a value of the wrong type or shape is a ConfigError, which the scripts print as a
 // usage error (exit 2).
 
@@ -26,6 +26,7 @@
 const fs = require('fs');
 const path = require('path');
 const { normalizeRel, loadConfig: linkageConfig } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { discover, MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 const { parseScreens } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
@@ -54,7 +55,7 @@ function loadConfig(root) {
     style: 'design/style', tokens: 'design/tokens',
     viewport: { width: 390, height: 844 }, screens: [], channelTolerance: 8, pixelTolerance: 0.001,
   };
-  const file = path.join(root, CONFIG_REL);
+  const file = uiRoot.configFile(root, CONFIG_REL);
   if (!fs.existsSync(file)) return cfg;
   let raw;
   try {
@@ -69,6 +70,7 @@ function loadConfig(root) {
     if (PATH_KEYS.includes(key)) {
       const r = normalizeRel(raw[key]);
       if (r.error) throw new ConfigError(`config: key "${key}" ${r.error}, got ${JSON.stringify(raw[key])}`);
+      uiRoot.checkConfiguredPath(root, CONFIG_REL, key, r.path);
       cfg[key] = r.path;
     } else if (key === 'viewport') {
       cfg.viewport = parseViewport(raw.viewport, 'config: key "viewport"');
@@ -77,7 +79,7 @@ function loadConfig(root) {
       if (complaint !== null) throw new ConfigError(complaint);
       cfg[key] = raw[key];
     } else if (key === 'screens') {
-      cfg.screens = parseScreens(raw.screens, ConfigError, root);
+      cfg.screens = parseScreens(raw.screens, ConfigError, root, CONFIG_REL);
     } else if (BOARD_KEYS.includes(key)) {
       // Read and validated by ui-board.cjs only (UI-BRD-77): every other reader accepts the key and ignores its value.
     } else if (OLD_LAYOUT_KEYS.includes(key)) {

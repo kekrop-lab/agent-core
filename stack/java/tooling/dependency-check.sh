@@ -36,7 +36,9 @@
 #                              DEPENDENCY_CHECK_DATA_DIR. Default: the user cache directory
 #                              (XDG_CACHE_HOME, else ~/.cache) under agent-core/dependency-check-data.
 #   --report-dir <dir>         Where the report is written. Env: DEPENDENCY_CHECK_REPORT_DIR.
-#                              Default: target (relative to the current directory).
+#                              Default: target, or <app-root>/target when .claude/instructions.yml
+#                              of the current directory records a `# app-root:` line (relative to
+#                              the current directory either way).
 #   --plugin-version <version> Pin the dependency-check-maven version. Env:
 #                              DEPENDENCY_CHECK_PLUGIN_VERSION. Without it the version is the
 #                              project's own dependency-check.version property (inherited from
@@ -44,6 +46,8 @@
 #                              the parent's default. Maven is never left to pick the newest release:
 #                              13.x rejects every NVD call made without an API key.
 #   --                         Everything after it is passed to mvn unchanged (e.g. -f other-pom.xml).
+#                              With an application root, both mvn calls get `-f <app-root>/pom.xml`
+#                              AFTER these arguments, so an -f given here still wins.
 #
 # Exit: 0 green (no finding at or above CVSS 7); 1 red (the gate failed); 2 the
 # check did not complete (bad usage, no mvn, NVD download failed, ...) — no verdict.
@@ -71,7 +75,7 @@ die() {
 SETTINGS="${DEPENDENCY_CHECK_SETTINGS:-}"
 NVD_KEY_VAR="${DEPENDENCY_CHECK_NVD_KEY_VAR:-NVD_API_KEY}"
 DATA_DIR="${DEPENDENCY_CHECK_DATA_DIR:-}"
-REPORT_DIR="${DEPENDENCY_CHECK_REPORT_DIR:-target}"
+REPORT_DIR="${DEPENDENCY_CHECK_REPORT_DIR:-}"
 PLUGIN_VERSION="${DEPENDENCY_CHECK_PLUGIN_VERSION:-}"
 EXTRA_ARGS=()
 
@@ -93,6 +97,46 @@ while [ $# -gt 0 ]; do
     *) usage >&2; die "unknown argument: $1" ;;
   esac
 done
+
+# --- read_app_root: the text between these two lines is identical in agent-layers-sync.sh and dependency-check.sh ---
+# (each script must work alone in a consumer, so they cannot share a file; tests/java-app-root-scripts.test.sh
+# compares the two copies). It reads the `# app-root:` line of a manifest with sh-level tools and no node, because
+# a Java image need not hold node. Sets APP_ROOT: empty for the repository root (no file, no line), else the
+# validated value. A value outside the form of the layout file (non-empty `/`-separated segments of
+# [A-Za-z0-9._-], none of them `.`, `..` or ending in a dot, and not the single value `.`) is refused with a
+# message naming the manifest line; the caller picks its own exit status. The value is never used in a path unless
+# it passed the check, and a bad one never falls back to the repository root.
+read_app_root() {
+  local manifest="$1" line value
+  APP_ROOT=""
+  [ -f "$manifest" ] || return 0
+  line="$(awk '/^#[[:space:]]*app-root:/ { sub(/\r$/, ""); print; exit }' "$manifest")"
+  [ -n "$line" ] || return 0
+  value="$(printf '%s\n' "$line" | sed 's/^#[[:space:]]*app-root:[[:space:]]*//')"
+  if ! printf '%s\n' "$value" | LC_ALL=C awk -F/ '
+        { ok = ($0 != "" && $0 != ".")
+          for (i = 1; i <= NF; i++) {
+            s = $i
+            if (s == "" || s == "." || s == ".." || s ~ /\.$/ || s !~ /^[A-Za-z0-9._-]+$/) ok = 0
+          }
+          exit !ok }'; then
+    echo "ERROR: $manifest: the line '# app-root: $value' is not a valid application root (a relative path of segments from [A-Za-z0-9._-], never empty, '.' or a path with a '.', '..' or trailing-dot segment) -- run the sync of the instructions again at the same tag" >&2
+    return 1
+  fi
+  APP_ROOT="$value"
+}
+# --- end read_app_root ---
+
+# The application root comes from the manifest of the current directory (where the CI job runs), not from node
+# tooling: the job image is the project's own. Read before any Maven call; a bad value is "no verdict".
+read_app_root ".claude/instructions.yml" || exit 2
+if [ -z "$REPORT_DIR" ]; then
+  if [ -n "$APP_ROOT" ]; then REPORT_DIR="$APP_ROOT/target"; else REPORT_DIR="target"; fi
+fi
+# Maven starts in the current directory for every value; only a non-root value adds -f, after the arguments
+# given after `--` (two -f: Maven 3.9 uses the first, so a caller's own -f wins).
+APP_ROOT_MVN_ARGS=()
+[ -z "$APP_ROOT" ] || APP_ROOT_MVN_ARGS=(-f "$APP_ROOT/pom.xml")
 
 command -v mvn >/dev/null 2>&1 || die "mvn not found on PATH"
 
@@ -134,6 +178,7 @@ if [ -z "$PLUGIN_VERSION" ]; then
   [ -z "$SETTINGS" ] || EVAL_CMD+=(-s "$SETTINGS")
   EVAL_CMD+=(help:evaluate -Dexpression=dependency-check.version -DforceStdout)
   [ "${#EXTRA_ARGS[@]}" -eq 0 ] || EVAL_CMD+=("${EXTRA_ARGS[@]}")
+  [ "${#APP_ROOT_MVN_ARGS[@]}" -eq 0 ] || EVAL_CMD+=("${APP_ROOT_MVN_ARGS[@]}")
   # A failed evaluation (no pom, help plugin unreachable) is not an error: the fallback applies. An
   # undefined property prints a placeholder sentence, so only a bare version-shaped token is accepted.
   EVALUATED="$("${EVAL_CMD[@]}" 2>/dev/null | tail -n 1 | tr -d '\r' || true)"
@@ -160,6 +205,7 @@ MVN_CMD+=(
   "-Dodc.outputDirectory=$REPORT_DIR"
 )
 [ "${#EXTRA_ARGS[@]}" -eq 0 ] || MVN_CMD+=("${EXTRA_ARGS[@]}")
+[ "${#APP_ROOT_MVN_ARGS[@]}" -eq 0 ] || MVN_CMD+=("${APP_ROOT_MVN_ARGS[@]}")
 
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT

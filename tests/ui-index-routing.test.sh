@@ -19,6 +19,7 @@ set -eu
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/.."
 UI_IDX="$REPO_ROOT/stack/ui/index.md"
+REACT_IDX="$REPO_ROOT/stack/react/index.md"
 WEB_IDX="$REPO_ROOT/stack/ui-web/index.md"
 
 FAIL_COUNT=0
@@ -29,7 +30,7 @@ fail() {
 FAIL [$1]"
 }
 
-for f in "$UI_IDX" "$WEB_IDX"; do
+for f in "$UI_IDX" "$WEB_IDX" "$REACT_IDX"; do
   [ -f "$f" ] || { echo "ERROR: $f not found" >&2; exit 1; }
 done
 
@@ -70,6 +71,10 @@ N_QA_UI="$(tr -d '\r' < "$UI_IDX" | grep -c '^| qa | ' || true)"
 [ "$N_QA_UI" = "2" ] || fail "UI-LAY-7 expected 2 qa rows in stack/ui/index.md, found $N_QA_UI"
 N_QA_WEB="$(tr -d '\r' < "$WEB_IDX" | grep -c '^| qa | ' || true)"
 [ "$N_QA_WEB" = "2" ] || fail "UI-LAY-7 expected 2 qa rows in stack/ui-web/index.md (style.md and, UI-WA-15, a11y.md), found $N_QA_WEB"
+# UI-LAY-7, UI-RCT-22: stack/react has one qa row, for invariants.md
+check_row "UI-LAY-7" "$REACT_IDX" qa invariants.md "when verifying that the application code keeps its layer boundaries" linter layers
+N_QA_REACT="$(tr -d '\r' < "$REACT_IDX" | grep -c '^| qa | ' || true)"
+[ "$N_QA_REACT" = "1" ] || fail "UI-LAY-7 expected 1 qa row in stack/react/index.md, found $N_QA_REACT"
 check_row "UI-WA-15" "$WEB_IDX" qa a11y.md "when verifying the keyboard behaviour or the accessibility of a web interface" walk self-test
 check_row "UI-WA-15" "$WEB_IDX" coder a11y.md "is red, or when a web screen or component is created or changed" findings walk
 

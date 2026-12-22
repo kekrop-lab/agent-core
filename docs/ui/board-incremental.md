@@ -36,7 +36,7 @@ When `ui-board.cjs build` is given `--story-cache` and looks up every story for 
 - **kind:** req
 - **depends:** UI-BRD-53, UI-BRD-63
 
-A file that differs between the cached commit and the working tree (UI-BRD-63) gives a full lookup (UI-BRD-53) when it is under a `.storybook/` directory, is a Storybook preview or main template of the layers (`.claude/stack/ui-web/templates/` and `.claude/stack/angular/templates/`), is a lock file (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), is a `package.json`, or is a `tsconfig*.json` or `jsconfig*.json` file of any directory, one that another such file extends included.
+A file that differs between the cached commit and the working tree (UI-BRD-63) gives a full lookup (UI-BRD-53) when it is under a `.storybook/` directory, is under the `templates/` folder of a vendored layer (`.claude/stack/<layer>/templates/`, where the Storybook preview and main templates lie), whatever the layer is called, is a lock file (`package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), is a `package.json`, or is a `tsconfig*.json` or `jsconfig*.json` file of any directory, one that another such file extends included.
 Paths, base URL and aliases of those files remap imports, so a change to one may change what any story reaches; every doubt widens.
 
 ### UI-BRD-68 — A module load the walk cannot follow, and a failure to load the import graph, give a full lookup with the line of UI-BRD-66, and never an exit 2

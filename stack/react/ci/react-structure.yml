@@ -1,0 +1,29 @@
+# react-structure — this layer's blocking CI check of the project structure of structure.md and of the inline disable
+# ban of invariants.md#linter that the ESLint config cannot report (facts UI-RCT-40 to UI-RCT-52): a component without
+# its own folder or its test, a palette folder over 5 files, a feature without `index.ts` or with a misplaced component,
+# a public component without its description, a `.jsx` file, a style in a feature component, a `style` prop or a CSS
+# Module, a palette component whose linked stylesheets differ from its element spec, markup or literal text in a feature
+# component, and an inline disable naming the ban rule or a boundaries rule. Runs the vendored checker over `src` on every
+# pipeline, merge-request and default branch alike: no rules: filter, no report-only mode, like ui-linkage-check.
+#
+# The checker reads only files already in the repository and installs nothing, so the job needs nothing but Node:
+# the base image of the variable AGENT_CORE_BASE_IMAGE (default: agent-core-base of the project's own registry). A project whose source directory is not `src`, or that needs another
+# image, sets it in the `.react-structure-project` hook (extends order: defaults first, hook last, so a value set
+# in the hook wins; a key set in the job itself would win over both, which is why image and script sit in the
+# defaults). `interruptible: true` because the job only reads and reports.
+.react-structure-defaults:
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
+  script:
+    - node .claude/stack/react/tooling/react-structure.mjs src
+
+react-structure:
+  extends: [.react-structure-defaults, .react-structure-project]
+  stage: verify
+  needs: [agent-core-base-image-build]
+  interruptible: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
+    - when: on_success

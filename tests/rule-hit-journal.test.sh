@@ -431,7 +431,8 @@ module.exports = { name: 'mr_merge', description: 'stub', inputSchema: { type: '
 
 // --------------------------------------------------------------- 6. REPORT
 {
-  const NOW = Date.parse('2026-10-01T12:00:00Z');
+  // The real clock, not a fixed date: the CLI cases count their period back from the day they run.
+  const NOW = Date.now();
   const daysAgo = (d) => new Date(NOW - d * 86400000).toISOString();
   const mk = (rule, ts, session, kind) => JSON.stringify({ schema: 'rule-hit/1', ts, rule, source: rule.split(':')[0], kind: kind || 'deny', role: 'coder', agent_id: null, session_id: session });
   const dir = freshDir();
@@ -465,7 +466,9 @@ module.exports = { name: 'mr_merge', description: 'stub', inputSchema: { type: '
   const text = run(['--journal', file, '--days', '3650']);
   check('report-cli-prints-three-tables', text.status === 0 && /1\. Hit counts/.test(text.stdout) && /2\. Protective, \d+ hits — kept regardless/.test(text.stdout) && /3\. Repeat hits/.test(text.stdout) && /git-bans-guard:force-push/.test(text.stdout), text.stdout + text.stderr);
   const json = run(['--journal', file, '--json']);
-  check('report-cli-json-parses', json.status === 0 && JSON.parse(json.stdout).totalHits === 7);
+  const jsonRep = json.status === 0 ? JSON.parse(json.stdout) : { counts: [] };
+  // No --days: the default period is 90 days, and the entry of 200 days ago is left out of it.
+  check('report-cli-json-parses', jsonRep.days === 90 && jsonRep.totalHits === 7 && !jsonRep.counts.some((c) => c.rule === 'session-hygiene:role-conflict'), json.stdout + json.stderr);
   const empty = run(['--journal', path.join(dir, 'absent.jsonl')]);
   check('report-empty-journal-exits-zero-and-says-so', empty.status === 0 && /empty or absent/.test(empty.stdout), empty.stdout);
   // #734: an id as wide as (or wider than) the old 46-char column must still be separated from its count.

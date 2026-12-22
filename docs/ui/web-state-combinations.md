@@ -201,9 +201,9 @@ The baseline of a combination is `design/baselines/<token>.png` in the entity fo
 
 ### UI-WEB-269 — A combination that a story names is composed as an instance of several states is and compared with its baseline, and each story naming it with the same baseline
 - **kind:** req
-- **depends:** UI-WEB-28, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-274
+- **depends:** UI-WEB-28, UI-WEB-29, UI-WEB-30, UI-WEB-62, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-274, UI-WEB-568
 
-For every element of the run and every combination that at least one state story of a component declaring the element names, `compare` composes the sample of the combination as UI-WEB-274 says. It renders that sample like any sample and compares it with the baseline of UI-WEB-268: `MISSING-BASELINE` or `STALE-BASELINE` with the token in the state field. Each story naming the combination is compared with the same baseline: `MISMATCH` with the token. A combination with no baseline compares no story (UI-WEB-29), and the debt line of UI-WEB-62 applies to a `MISMATCH` of a combination as to one of a single state.
+For every element of the run and every combination that at least one state story of a component declaring the element names, unless it holds a state with `noVisual` (UI-WEB-568), `compare` composes the sample of the combination as UI-WEB-274 says. It renders that sample like any sample and compares it with the baseline of UI-WEB-268: `MISSING-BASELINE` or `STALE-BASELINE` with the token in the state field. Each story naming the combination is compared with the same baseline: `MISMATCH` with the token. A combination with no baseline compares no story (UI-WEB-29), and the debt line of UI-WEB-62 applies to a `MISMATCH` of a combination as to one of a single state.
 No combination is required: it exists for the job only because a story names it, so it has no `MISSING-STORY`. Single-state stories, their baselines, their findings and the clean OK line, N counting every image compared, are as before (UI-WEB-30).
 
 ### UI-WEB-274 — The sample of a combination is composed as `ui-web-embed` composes an instance of several states, from the samples as their files hold them

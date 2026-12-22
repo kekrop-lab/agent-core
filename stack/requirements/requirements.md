@@ -64,7 +64,7 @@ For a repository that implements requirements from such a package. This section 
 <!-- id: routing -->
 ## 6. Routing a `kind::requirements` Task
 
-For the Architect. A request that adds, reworks or removes requirements of the package is a `kind::requirements` Task. It follows `chore` for the doc-first legs of the merge gate and its route is Analyst, then Reviewer: there is no Tech-Writer stage and no Coder stage, because the Analyst writes the facts of the package itself and an implementation fact never changes in this Task.
+For the Architect. A request that adds, reworks or removes requirements of the package is a `kind::requirements` Task. It follows `chore` for the doc-first legs of the merge gate, without the `review::no-behaviour-change` verdict, and its route is Analyst, then Reviewer: there is no Tech-Writer stage and no Coder stage, because the Analyst writes the facts of the package itself and an implementation fact never changes in this Task.
 
 * File the Task under the Issue that holds the owner's request. The owner's approval is read on that parent Issue (`requirements.md#approval-record`); a Task with no parent Issue can approve nothing.
 * Relay the Analyst's questions to the owner and put the owner's answers into the Task before the next round. The Analyst writes a requirement only after the owner has answered.

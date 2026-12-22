@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const { cmp, UsageError } = require('../../ui/tooling/ui-linkage.cjs');
+const uiRoot = require('../../ui/tooling/ui-root.cjs');
 // The token sources (UI-WEB-5) are read by the part shared with stack/ui-react-native.
 const { collect } = require('../../ui/tooling/ui-tokens-source.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
@@ -83,13 +84,18 @@ function styleDictionaryConfig(root, files, baseTransforms) {
 // Style Dictionary is an ES module package. A bare `import()` finds it in the project's own node_modules; the layer image
 // carries it in the global directory named by NODE_PATH, which an ES module import never searches (only require does).
 // So when the import cannot find the package, the directories of NODE_PATH are looked at by hand, and the module is
-// imported by the file URL of the entry its package.json names. Any other failure of the import is kept as it is.
-async function loadStyleDictionary() {
+// imported by the file URL of the entry its package.json names. When a layout file names an application root, its node_modules come
+// last in that list: a script vendored in the repository root does not find the package of an application that lies below it by the bare
+// import (UI-ROOT-7). Without a layout file the list is the one of NODE_PATH alone, so the outcome is what it always was. Any other
+// failure of the import is kept as it is.
+async function loadStyleDictionary(root) {
   try {
     return (await import('style-dictionary')).default;
   } catch (first) {
     if (first.code !== 'ERR_MODULE_NOT_FOUND') throw first;
-    for (const dir of (process.env.NODE_PATH || '').split(path.delimiter).filter((d) => d !== '')) {
+    const dirs = (process.env.NODE_PATH || '').split(path.delimiter).filter((d) => d !== '');
+    if (uiRoot.resolveRoots(root).value !== '.') dirs.push(path.join(root, 'node_modules'));
+    for (const dir of dirs) {
       const pkgDir = path.join(dir, 'style-dictionary');
       let pkg;
       try {
@@ -110,7 +116,7 @@ async function loadStyleDictionary() {
 async function render(root, files) {
   let StyleDictionary;
   try {
-    StyleDictionary = await loadStyleDictionary();
+    StyleDictionary = await loadStyleDictionary(root);
   } catch (e) {
     throw new FailError(`style-dictionary cannot be loaded (${e.code || e.message}); install the version of the table in .claude/stack/ui-web/README.md, e.g. npm install --no-save style-dictionary@<version>`);
   }
@@ -180,6 +186,8 @@ function parseArgs(argv) {
     throw new UsageError(`unknown command ${JSON.stringify(positional[0])} (one of: ${Object.keys(COMMANDS).join(', ')})`);
   }
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new UsageError(`--root ${JSON.stringify(root)} is not a directory`);
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  root = uiRoot.appRootOf(root);
   return { command: positional[0], root };
 }
 

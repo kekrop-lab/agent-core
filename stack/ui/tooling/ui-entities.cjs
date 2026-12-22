@@ -284,7 +284,7 @@ function isObject(v) {
 
 // Entry lists of the passport. Returns an error text or null; `fill` receives nothing: the callers read the
 // validated array from the spec afterwards.
-function objectList(root, rootReal, spec, key, required, optional, nonEmptyArray) {
+function objectList(root, rootReal, spec, key, required, optional, nonEmptyArray, mayHideVisual) {
   const v = spec[key];
   if (!Array.isArray(v)) return `"${key}" must be an array`;
   if (nonEmptyArray && v.length === 0) return `"${key}" must not be empty`;
@@ -296,6 +296,12 @@ function objectList(root, rootReal, spec, key, required, optional, nonEmptyArray
     seen.add(o.name);
     for (const f of required) {
       if (f === 'sample') {
+        // UI-PAL-34, UI-PAL-35: a state of a base element or a block with `noVisual: true` renders nothing and names no sample.
+        if (mayHideVisual && 'noVisual' in o) {
+          if (o.noVisual !== true) return `"${key}" entry "${o.name}": "noVisual" must be the boolean true when present, got ${JSON.stringify(o.noVisual)}`;
+          if ('sample' in o) return `"${key}" entry "${o.name}" has both "noVisual" and "sample": a state with no visual names no sample`;
+          continue;
+        }
         if (typeof o.sample !== 'string') return `"${key}" entry "${o.name}" needs a "sample" pointer`;
         const p = checkPointer(root, rootReal, o.sample);
         if (p.reason) return `"${key}" entry "${o.name}": ${p.reason}`;
@@ -325,16 +331,48 @@ function idList(spec, key, nonEmpty, ownId) {
 }
 
 // A state as the readers carry it: its name and sample, and the optional `shotOutset` exactly as the passport wrote it (UI-WEB-296).
-// The key is read by the web screenshot layer alone, which judges its value (UI-WEB-298); here it is only kept, and an entry that
-// has none stays {name, sample}, so no other reader sees a changed shape.
+// The key is read by the web screenshot layer alone, which judges its value (UI-WEB-298); here it is only kept. `emulatesFocus`
+// (UI-PAL-31) is kept the same way for the accessibility gates; emulatesFocusReason judges it. An entry that has neither stays
+// {name, sample}, so no other reader sees a changed shape. A state with no visual (UI-PAL-34) is {name, noVisual}, with the
+// optional keys it has.
 function stateOf(s) {
-  return 'shotOutset' in s ? { name: s.name, sample: s.sample, shotOutset: s.shotOutset } : { name: s.name, sample: s.sample };
+  const out = s.noVisual === true ? { name: s.name, noVisual: true } : { name: s.name, sample: s.sample };
+  if ('shotOutset' in s) out.shotOutset = s.shotOutset;
+  if ('emulatesFocus' in s) out.emulatesFocus = s.emulatesFocus;
+  return out;
 }
 
-function statesOf(root, rootReal, spec, nonEmpty) {
-  const err = objectList(root, rootReal, spec, 'states', ['sample'], [], nonEmpty);
+// UI-PAL-32: the only value of `emulatesFocus` is `true`, and it may not stand on every resolved state with a visual (UI-PAL-34),
+// else the focus look would be checked in no state: a state with `noVisual` has no story to check it in. With no state with a
+// visual the rule does not apply. `resolved` says that `states` are all the states of the element: false for an own list under `extends`.
+function emulatesFocusReason(states, resolved) {
+  const bad = states.find((s) => 'emulatesFocus' in s && s.emulatesFocus !== true);
+  if (bad !== undefined) return `state "${bad.name}", key "emulatesFocus": the only value is true, got ${JSON.stringify(bad.emulatesFocus)}`;
+  const visible = states.filter((s) => s.noVisual !== true);
+  if (resolved && visible.length > 0 && visible.every((s) => s.emulatesFocus === true)) {
+    return 'key "emulatesFocus" stands on every state with a visual, so the focus look would be checked in no state';
+  }
+  return null;
+}
+
+// `palette`: only a base element or a block defines `noVisual`; a screen and a layout ignore the key (UI-PAL-34).
+function statesOf(root, rootReal, spec, nonEmpty, palette) {
+  const err = objectList(root, rootReal, spec, 'states', ['sample'], [], nonEmpty, palette);
   if (err) return { reason: err };
-  return { states: spec.states.map((s) => stateOf({ ...s, sample: checkPointer(root, rootReal, s.sample).path })) };
+  return {
+    states: spec.states.map((s) => {
+      if (palette && s.noVisual === true) return stateOf(s);
+      const { noVisual, ...rest } = s;
+      return stateOf({ ...rest, sample: checkPointer(root, rootReal, s.sample).path });
+    }),
+  };
+}
+
+// UI-PAL-35: the two verdicts on `noVisual` that need the resolved states and the `base` that a spec or its chain wrote.
+function noVisualReason(states, declaredBase) {
+  if (states.some((s) => s.name === declaredBase && s.noVisual)) return `"base" names the state "${declaredBase}", which carries "noVisual": the base state needs a visual`;
+  if (states.length > 0 && states.every((s) => s.noVisual)) return '"noVisual" is on every state: an element with no visual at all has nothing to show';
+  return null;
 }
 
 // The `extends` of a base element or a block: `DS-<BASE>@<version>` with the version spelled as a canonical
@@ -460,14 +498,20 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   // With `extends` the own states may be empty: the resolved states must be non-empty, and a base whose
   // own list is non-empty (or itself extends one) guarantees that.
-  const st = statesOf(root, rootReal, spec, e.ext === null);
+  const st = statesOf(root, rootReal, spec, e.ext === null, true);
   if (st.reason) return { reason: st.reason };
+  const focus = emulatesFocusReason(st.states, e.ext === null);
+  if (focus !== null) return { reason: focus };
   // A name both dropped and declared would drop and declare one state at once (UI-PAL-23).
   const both = dr.drops.find((n) => st.states.some((s) => s.name === n));
   if (both !== undefined) return { reason: `"dropStates" names "${both}", which "states" also declares` };
   // A spec without `extends` is judged on its own states (UI-PAL-15).
   if (base !== null && e.ext === null && !st.states.some((s) => s.name === base)) {
     return { reason: `"base" names the state "${base}", which "states" does not declare` };
+  }
+  if (e.ext === null) {
+    const hidden = noVisualReason(st.states, base);
+    if (hidden !== null) return { reason: hidden };
   }
   let err = objectList(root, rootReal, spec, 'events', ['meaning'], ['payload'], false);
   if (err) return { reason: err };
@@ -631,7 +675,7 @@ function resolveBase(ownBase, inheritedDeclared, states, label) {
   if (ownBase !== null && ownBase !== undefined && !states.some((s) => s.name === ownBase)) {
     return { reason: `"base" names the state "${ownBase}", which the resolved states of ${label} do not declare` };
   }
-  return { declared, base: declared !== null ? declared : (states.some((s) => s.name === 'default') ? 'default' : null) };
+  return { declared, base: declared !== null ? declared : (states.some((s) => s.name === 'default' && !s.noVisual) ? 'default' : null) };
 }
 
 // The resolved states of an element under `extends` (UI-PAL-11, UI-PAL-22): the resolved states of the element it extends minus the
@@ -675,8 +719,12 @@ function resolveContract(e, target) {
     res.textSlots = target ? [...target.textSlots] : [];
     mergeByName(res.textSlots, o.textSlots, false);
     res.styles = union(target ? target.styles : [], o.styles);
+    const focus = emulatesFocusReason(res.states, true);
+    if (focus !== null) return { reason: focus };
     const b = resolveBase(o.base, target ? target.baseDeclared : null, res.states, labelOf(e));
     if (b.reason) return { reason: b.reason };
+    const hidden = noVisualReason(res.states, b.declared);
+    if (hidden !== null) return { reason: hidden };
     res.baseDeclared = b.declared;
     res.base = b.base;
   }
@@ -876,12 +924,16 @@ function resolveDraft(palette, level, own) {
   const rs = resolveStates(base.states, base.baseDeclared, own, false, own.id);
   if (rs.reason) return { reason: rs.reason };
   const states = rs.states;
+  const focus = emulatesFocusReason(states, true);
+  if (focus !== null) return { reason: focus };
   const events = [...base.events];
   const textSlots = [...base.textSlots];
   mergeByName(events, own.events, false);
   mergeByName(textSlots, own.textSlots, false);
   const b = resolveBase(own.base, base.baseDeclared, states, own.id);
   if (b.reason) return { reason: b.reason };
+  const hidden = noVisualReason(states, b.declared);
+  if (hidden !== null) return { reason: hidden };
   return { element: { ...element, states, events, textSlots, base: b.base, baseDeclared: b.declared } };
 }
 

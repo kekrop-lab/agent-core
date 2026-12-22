@@ -33,19 +33,19 @@ The banner name of the role `designer` is `Designer`, so the role stamps exactly
 The file has two optional keys: `styleLayer`, an array of repo-relative paths (a file, or a directory that covers everything below it) naming the style layer, default none; and `designDir`, one repo-relative directory, default `design`.
 The `design/` subfolder of every entity folder is allowed too (UI-STR-8), so the passports, the entity stylesheets, the samples and the baselines stay writable wherever the entity folders lie, even when no `styleLayer` entry or `designDir` covers them. An absent file means the defaults. An unreadable file, an unknown key, a value of the wrong type, or a configured path that equals the repo root (`.`), is absolute or escapes the repo, makes the hook refuse every write, with a message naming the file and the key: a boundary that opens on a configuration error is no boundary.
 
-### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory or the `design/` subfolder of an entity folder
+### UI-DSG-6 — The hook allows a write only inside the style layer, the design directory, the `design/` subfolder of an entity folder or the temporary directory
 - **kind:** req
-- **depends:** UI-DSG-5, UI-DSG-35, UI-STR-8, UI-STR-11, UI-ENT-2
+- **depends:** UI-DSG-5, UI-DSG-35, UI-DSG-132, UI-STR-8, UI-STR-11, UI-ENT-2
 
 For a call of a file-writing tool made by the Designer, the hook allows the call when its target resolves inside one of the allowed paths of the configuration (a path equal to an allowed file, or below an allowed directory) or inside the `design/` subfolder of an entity folder (UI-STR-8). An entity folder is recognised by the path alone, by the shapes of UI-ENT-2 (a `_support` folder of a group or a domain, and everything below it, is no entity folder), and needs no passport yet, so the first file of a new entity (UI-STR-11) is writable. A path is resolved against the project root, case-insensitively, with `..` segments and symlinks followed.
 The project root is the one defined by UI-DSG-35.
-A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
+A target in the temporary directory is allowed too, on the terms of UI-DSG-132. A component source file, a test, a script, a document or any other path outside the allowed set is not allowed.
 
 ### UI-DSG-7 — The hook refuses every other write with a message naming the path and the allowed set
 - **kind:** req
-- **depends:** UI-DSG-6
+- **depends:** UI-DSG-6, UI-DSG-132
 
-A call whose target is outside the allowed set, or whose target the hook cannot resolve to a real ancestor, is denied before the tool runs. The message names the refused path and the allowed paths, and says that component logic belongs to the Coder.
+A call whose target is outside the allowed set, or whose target the hook cannot resolve to a real ancestor, is denied before the tool runs. The message names the refused path, the allowed paths and the temporary directory allowance (UI-DSG-132), and says that component logic belongs to the Coder.
 A call by a tool outside the file-writing tools its matcher names, or with an unexpected payload, is not judged.
 
 ### UI-DSG-8 — The hook is wired in the Designer agent definition and binds the Designer subagent alone
@@ -72,7 +72,7 @@ The route has no Tech-Writer stage: the requirements a design Task draws against
 - **kind:** req
 - **depends:** VEN-KIND-4, UI-DSG-10
 
-A design Task produces a mockup, screenshots, an estimate and palette and style files, none of which is a requirement. By the rule that a layer kind which produces no fact follows `chore`, its `follows` is `chore`: the doc-first legs treat it as a chore, with no Facts field, no new fact and no edit of an existing fact.
+A design Task produces a mockup, screenshots, an estimate and palette and style files, none of which is a requirement. By the rule that a layer kind which produces no fact follows `chore`, its `follows` is `chore`: the doc-first legs treat it as a chore, with no Facts field, no new fact and no edit of an existing fact. The merge gate does not ask it for `review::no-behaviour-change`.
 A Task whose design work needs a new or changed fact is not a design Task: the fact is written first, in the feature or change work that asks for it.
 
 ### UI-DSG-12 — The files of a design Task are never fact assets
@@ -346,4 +346,4 @@ A repo-file asset of any fact (a URL is not judged) whose path equals one of the
 - **kind:** req
 - **depends:** UI-DSG-5, UI-DSG-6, UI-STR-8, UI-LNK-1
 
-The allowed set of UI-DSG-6 comes from `.claude/ui-design.json` (UI-DSG-5) and from the `design/` subfolders of the entity folders (UI-STR-8) alone. A `.claude/ui-linkage.json` that is absent, unreadable or invalid, or that still holds the keys `palette` and `screenStyles` of the former layout (UI-LNK-1), changes nothing in the decision of the hook.
+The configured and entity parts of the allowed set of UI-DSG-6 come from `.claude/ui-design.json` (UI-DSG-5) and from the `design/` subfolders of the entity folders (UI-STR-8) alone. A `.claude/ui-linkage.json` that is absent, unreadable or invalid, or that still holds the keys `palette` and `screenStyles` of the former layout (UI-LNK-1), changes nothing in the decision of the hook.

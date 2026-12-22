@@ -6,7 +6,71 @@
 'use strict';
 
 const path = require('path');
-const { fakePage, inside, outside, body, el } = require('./ui-a11y-fake-page.cjs');
+const { fakePage, inside, outside, body, el, inModal, stop } = require('./ui-a11y-fake-page.cjs');
+
+// The in-page agent of the walk itself, run on a few hand-made elements: its focus guard probe and its snapshot. The walk
+// sends installAgent to the page, so a page that only takes the function down gets it.
+async function inPageCases({ eq }, core) {
+  let agent = null;
+  await core.walk({ name: 'gate' }, { async evaluate(fn) { if (fn.name === 'installAgent') { agent = fn; throw new Error('taken'); } } }, {}, 'data-gate-root', {}).catch(() => {});
+
+  const doc = {};
+  const body = { localName: 'body', parentElement: null, blur() {} };
+  const element = (name, onFocus) => {
+    const listeners = new Set();
+    const self = {
+      name, localName: 'div', parentElement: body, parentNode: { children: [] },
+      matches: (selector) => selector !== ':disabled',
+      getAttribute: (a) => (a === 'tabindex' ? '0' : a === 'aria-modal' && name === 'modal' ? 'true' : null),
+      hasAttribute: () => false,
+      closest: () => null,
+      getClientRects: () => [{}],
+      contains: (other) => other === self,
+      addEventListener: (type, fn) => listeners.add(fn),
+      removeEventListener: (type, fn) => listeners.delete(fn),
+      blur() { if (doc.activeElement === self) doc.activeElement = body; },
+      focus() { onFocus(self, () => { doc.activeElement = self; for (const fn of [...listeners]) fn(); }); },
+    };
+    return self;
+  };
+  const takes = (self, take) => take();
+  const held = element('held', takes);
+  const guard = element('guard', (self, take) => { take(); doc.activeElement = held; });
+  const noop = element('noop', () => {});
+  const drops = element('drops', (self, take) => { take(); doc.activeElement = body; });
+  const modal = element('modal', takes);
+  // A page that takes focus back when it is lost to nothing: a blur() of this element moves focus on by the next frame.
+  const frame = [];
+  const reclaims = element('reclaims', takes);
+  reclaims.blur = () => { if (doc.activeElement === reclaims) { doc.activeElement = body; frame.push(() => { doc.activeElement = modal; }); } };
+  const all = [held, guard, noop, drops];
+  Object.assign(doc, {
+    body, documentElement: {}, activeElement: body,
+    querySelector: () => ({ matches: () => false, querySelectorAll: () => all, getAttribute: () => 'true', getClientRects: () => [{}], parentElement: null, contains: () => false }),
+  });
+
+  const saved = { window: global.window, document: global.document, requestAnimationFrame: global.requestAnimationFrame };
+  Object.assign(global, { window: { getComputedStyle: () => ({ visibility: 'visible' }) }, document: doc, requestAnimationFrame: (fn) => { for (const task of frame.splice(0)) task(); fn(); } });
+  try {
+    agent({ mark: 'data-gate-root', temp: 'data-gate-temp', dialog: false });
+    const a11y = global.window.__uiA11y;
+    const ids = a11y.rootStops();
+    const names = async (list) => (await a11y.guards(list)).map((id) => all[ids.indexOf(id)].name).join(' ');
+    eq('UI-WA-64 only the element that got focus and passed it on is a guard: not one that keeps it, whose focus() does nothing, or that drops it to body', 'guard', await names(ids));
+    doc.activeElement = modal;
+    eq('UI-WA-64 the verdict does not depend on the order of the candidates or on where focus stood', 'guard', await names([...ids].reverse()));
+    eq('UI-WA-64 the probe puts focus back', 'modal', doc.activeElement.name);
+    doc.activeElement = held;
+    eq('UI-WA-64 an element whose focus() does nothing while another element stays focused is no guard', '', await names([ids[all.indexOf(noop)]]));
+    doc.activeElement = reclaims;
+    eq('UI-WA-64 a page that takes back lost focus does not make an element that keeps focus a guard', '', await names([ids[all.indexOf(held)]]));
+    a11y.modalStory();
+    doc.activeElement = body;
+    eq('UI-WA-63 focus on body in a modal story is named body', JSON.stringify({ kind: 'body', target: 'body' }), JSON.stringify(a11y.snapshot()));
+  } finally {
+    Object.assign(global, saved);
+  }
+}
 
 async function dialogCases({ check, eq }, repo, ids) {
   const core = require(path.join(repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'));
@@ -48,6 +112,56 @@ async function dialogCases({ check, eq }, repo, ids) {
   eq(`${ids.empty} a walk that is not a screen's is never empty`, false, story.empty);
   const screen = await bounded(`${ids.empty} screen`, core.walk(p, fakePage({ start: body, tabs: [body], interactive: [] }), VIEW, null, { dialog: false, isScreen: true }));
   eq(`${ids.empty} a screen whose first Tab leaves the page and that has no interactive element is empty`, true, screen.empty);
+
+  // ---- the walk of a story: dialog mode of a modal element (UI-WA-60..65) and its focus guards (UI-WA-64)
+  const walk = async (label, opts) => {
+    const page = fakePage(Object.assign({ start: body }, opts));
+    const result = await bounded(label, core.walk(p, page, VIEW, 'data-gate-root', opts.walk || {}));
+    return Object.assign({ keys: page.presses.join(' ') }, result);
+  };
+  const told = (w) => JSON.stringify({ u: w.unreachable, n: w.notVisible, t: w.trap, f: w.leak });
+  const clean = told({ unreachable: [], notVisible: [], trap: null, leak: null });
+  const two = [el(1), el(2)];
+
+  let w = await walk('UI-WA-62 cycle', { modal: true, tabs: [inside(1), inside(2), inside(1)], interactive: two });
+  eq('UI-WA-62 cycling inside the modal is its expected end: no finding and no Escape', `${clean} Tab Tab Tab`, `${told(w)} ${w.keys}`);
+  w = await walk('UI-WA-11 non-modal', { tabs: [inside(1), inside(2), inside(1)], interactive: two });
+  eq('UI-WA-11 UI-WA-60 the same cycle in a story without a modal is still a trap', 't1', w.trap);
+  w = await walk('UI-WA-61 seek', { modal: true, tabs: [outside('body > a'), inModal(9), inside(1), inside(2), inModal(9), inside(1)], interactive: two, noRing: [9] });
+  eq('UI-WA-61 the walk passes to the judged area and through the rest of the modal, judging neither', clean, told(w));
+  w = await walk('UI-WA-61 ring', { modal: true, tabs: [inside(1), inside(1)], interactive: two, noRing: [1] });
+  eq('UI-WA-61 a control of the area without a ring, and one the walk does not reach, are findings', told({ unreachable: ['t2'], notVisible: ['t1'], trap: null, leak: null }), told(w));
+  w = await walk('UI-WA-62 escape', { modal: true, tabs: [inside(1), inside(1), inside(2), inside(1)], interactive: two });
+  eq('UI-WA-62 a control holding Tab hides nothing: one Escape and Tab while a control is unreached', `${clean} Tab Tab Escape Tab Tab`, `${told(w)} ${w.keys}`);
+  w = await walk('UI-WA-62 escape leaves', { modal: true, tabs: [inside(1), inside(1), outside('body > a')], interactive: two, rootStops: [7], guards: [7] });
+  eq('UI-WA-62 UI-WA-63 the Tab after that Escape leaving the modal is no leak, even with a guard', told({ unreachable: ['t2'], notVisible: [], trap: null, leak: null }), told(w));
+  w = await walk('UI-WA-63 leak', { modal: true, tabs: [inside(1), outside('body > a')], interactive: two, rootStops: [7], guards: [7] });
+  eq('UI-WA-63 leaving the modal past a guard of the root is a leak, and nothing is reported unreachable', told({ unreachable: [], notVisible: [], trap: null, leak: 'body > a' }), told(w));
+  w = await walk('UI-WA-63 no trap', { modal: true, tabs: [inside(1), inside(2), body], interactive: two, rootStops: [2] });
+  eq('UI-WA-63 UI-WA-65 a modal with no guard that lets focus leave is clean', clean, told(w));
+  w = await walk('UI-WA-63 held', { modal: true, tabs: [inModal(7), inside(1), body], interactive: [el(1)], rootStops: [7], guards: [7] });
+  eq('UI-WA-64 an element Tab held focus on is no guard', clean, told(w));
+  w = await walk('UI-WA-64 held outside', { modal: true, tabs: [outside('body > div', 7), inside(1), outside('body > a')], interactive: [el(1)], rootStops: [7], guards: [7] });
+  eq('UI-WA-64 an element outside the modal that Tab held during the seek is no guard in play', clean, told(w));
+  w = await walk('UI-WA-64 held before Escape', { modal: true, tabs: [outside('body > div', 7), outside('body > div', 7), inside(1), outside('body > a')], interactive: [el(1)], rootStops: [7], guards: [7] });
+  eq('UI-WA-64 nor is one the seek held before its Escape', `${clean} Tab Tab Escape Tab Tab`, `${told(w)} ${w.keys}`);
+  w = await walk('UI-WA-64 guards', { modal: true, tabs: [inside(1), inside(2), inside(1)], interactive: [stop(5), el(1), el(2), stop(6)], guards: [5, 6] });
+  eq('UI-WA-64 a guard is never unreachable', clean, told(w));
+  w = await walk('UI-WA-64 ordinary', { tabs: [inside(1), body], interactive: [el(1), stop(5), stop(6), el(3)], guards: [5] });
+  eq('UI-WA-64 in a story without a modal a guard is none either, a tabindex="0" element that keeps focus and another element are', JSON.stringify(['t6', 't3']), JSON.stringify(w.unreachable));
+  w = await bounded('UI-WA-64 screen', core.walk(p, fakePage({ start: body, tabs: [inside(1), body], interactive: [el(1), stop(5)], guards: [5], modal: true }), VIEW, null, { isScreen: true }));
+  eq('UI-WA-60 UI-WA-64 a screen has no guard rule and no dialog mode', JSON.stringify(['t5']), JSON.stringify(w.unreachable));
+  const painted = { emulatesFocus: true };
+  w = await walk('UI-WA-57 modal', { walk: painted, modal: true, tabs: [inside(1), inside(1)], interactive: two, noRing: [1] });
+  eq('UI-WA-57 UI-WA-61 a modal story whose state emulates focus is not judged for a visible focus, a control it does not reach still is', told({ unreachable: ['t2'], notVisible: [], trap: null, leak: null }), told(w));
+  w = await walk('UI-WA-57 modal leak', { walk: painted, modal: true, tabs: [inside(1), outside('body > a')], interactive: two, rootStops: [7], guards: [7], noRing: [1] });
+  eq('UI-WA-57 UI-WA-63 and its leak past a guard is still a finding', told({ unreachable: [], notVisible: [], trap: null, leak: 'body > a' }), told(w));
+  w = await walk('UI-WA-62 empty', { modal: true, tabs: [body], interactive: [] });
+  eq('UI-WA-62 a modal with no interactive element gives no finding', clean, told(w));
+  eq('UI-WA-63 a story writes DIALOG-FOCUS-ESCAPED with its component, element and state', 'DIALOG-FOCUS-ESCAPED c DS-X default body',
+    core.resultLines('c DS-X default', { violations: [], keyboard: { unreachable: [], notVisible: [], trap: null, leak: 'body' } }).join('\n'));
+
+  await inPageCases({ eq }, core);
 
   // ---- the dialog lookup (ids.dialog): found, missing, failed
   const locatorPage = (impl) => ({ locator: () => impl, async waitForTimeout() { await new Promise((resolve) => setTimeout(resolve, 1)); } });

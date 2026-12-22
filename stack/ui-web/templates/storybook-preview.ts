@@ -5,6 +5,9 @@
 // look as the Designer's samples do, so nothing but the token CSS, the global stylesheets and the element
 // stylesheets that the components link styles it.
 //
+// With a non-root `appRoot` the copy lies in the application root, and each import of `.claude/` below takes one more `../` per
+// folder level (`../../.claude/` for `app`).
+//
 // 1. The token CSS comes first, then the global stylesheets only (the reset, the fonts, the base: the
 //    globalBase list), in the order the Designer's samples load them (add one import per file below).
 //    Never an element stylesheet: the components link their own.

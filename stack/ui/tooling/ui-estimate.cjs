@@ -31,6 +31,7 @@ const fs = require('fs');
 const path = require('path');
 const linkage = require('./ui-linkage.cjs');
 const entities = require('./ui-entities.cjs');
+const uiRoot = require('./ui-root.cjs');
 
 const { cmp, UsageError } = linkage;
 const ID_RE = /^DS-[A-Z0-9]+(?:-[A-Z0-9]+)*$/;
@@ -570,6 +571,7 @@ function featureSet(root, el) {
   for (const t of el.textSlots) f.add(`textSlot:${t.name}`);
   // roles come from the element's own samples, never from a base's (UI-PAL-12)
   for (const s of el.ownStates) {
+    if (s.noVisual) continue; // UI-PAL-37: a state with no visual has no sample to read
     let text;
     try { text = fs.readFileSync(path.join(root, ...s.sample.split('/')), 'utf8'); } catch (_) { continue; }
     for (const m of text.matchAll(ROLE_RE)) {
@@ -616,7 +618,9 @@ function estimate(root, mockupArg, allowUntagged) {
   // readPalette returns each element with its resolved contract (UI-PAL-11), so a tagged instance of a derived
   // element is judged against it (UI-EST-2); the version a tag names is the element's own.
   const palette = linkage.readPalette(root);
-  const abs = path.resolve(root, mockupArg);
+  // UI-ROOT-5: with a layout file a mockup that exists from the working directory is taken as written, else it is
+  // looked for below the application root; without one it is resolved from the root, as it always was.
+  const abs = uiRoot.argPath(root, mockupArg, root);
   let isDir = false;
   try { isDir = fs.statSync(abs).isDirectory(); } catch (_) { /* reported below */ }
   if (!isDir) throw new UsageError(`mockup ${JSON.stringify(mockupArg)} is not a directory`);
@@ -742,7 +746,8 @@ function parseArgs(argv) {
   }
   if (positional.length === 0) throw new UsageError('missing <mockup> folder');
   if (positional.length > 1) throw new UsageError(`unexpected argument ${JSON.stringify(positional[1])}`);
-  return { mockup: positional[0], root, json, allowUntagged };
+  // UI-ROOT-5: the project root is the application root, whichever directory the command starts in.
+  return { mockup: positional[0], root: uiRoot.appRootOf(root), json, allowUntagged };
 }
 
 function main() {

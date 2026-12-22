@@ -107,7 +107,10 @@ pom.xml as text.
                  "in sync" means); exits non-zero and names every
                  artifact/file that differs from what is already on disk.
   --manifest     Path to instructions.yml. Default: .claude/instructions.yml
-  --pom          Path to the consumer's own root pom.xml. Default: ./pom.xml
+  --pom          Path to the consumer's own root pom.xml. Default: the pom.xml
+                 of the application root (`# app-root:` line of the manifest),
+                 else ./pom.xml. Maven starts in the current directory either
+                 way, with `-f <pom>`.
   --target-root  Where each artifact unpacks to <target-root>/<artifactId>/.
                  Default: .claude/stack
   --settings     Passed straight through to every `mvn -s <file>` call, for
@@ -134,7 +137,8 @@ EOF
 }
 
 MANIFEST=".claude/instructions.yml"
-POM="./pom.xml"
+POM=""
+POM_SET=0
 TARGET_ROOT=".claude/stack"
 SETTINGS=""
 AGENT_LAYER_CHECK=".claude/stack/java/tooling/AgentLayerCheck.java"
@@ -144,7 +148,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK_MODE=1; shift ;;
     --manifest) MANIFEST="$2"; shift 2 ;;
-    --pom) POM="$2"; shift 2 ;;
+    --pom) POM="$2"; POM_SET=1; shift 2 ;;
     --target-root) TARGET_ROOT="$2"; shift 2 ;;
     --settings) SETTINGS="$2"; shift 2 ;;
     --agent-layer-check) AGENT_LAYER_CHECK="$2"; shift 2 ;;
@@ -153,8 +157,34 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-MVN_OPTS=(-B -f "$POM")
-[ -n "$SETTINGS" ] && MVN_OPTS+=(-s "$SETTINGS")
+# --- read_app_root: the text between these two lines is identical in agent-layers-sync.sh and dependency-check.sh ---
+# (each script must work alone in a consumer, so they cannot share a file; tests/java-app-root-scripts.test.sh
+# compares the two copies). It reads the `# app-root:` line of a manifest with sh-level tools and no node, because
+# a Java image need not hold node. Sets APP_ROOT: empty for the repository root (no file, no line), else the
+# validated value. A value outside the form of the layout file (non-empty `/`-separated segments of
+# [A-Za-z0-9._-], none of them `.`, `..` or ending in a dot, and not the single value `.`) is refused with a
+# message naming the manifest line; the caller picks its own exit status. The value is never used in a path unless
+# it passed the check, and a bad one never falls back to the repository root.
+read_app_root() {
+  local manifest="$1" line value
+  APP_ROOT=""
+  [ -f "$manifest" ] || return 0
+  line="$(awk '/^#[[:space:]]*app-root:/ { sub(/\r$/, ""); print; exit }' "$manifest")"
+  [ -n "$line" ] || return 0
+  value="$(printf '%s\n' "$line" | sed 's/^#[[:space:]]*app-root:[[:space:]]*//')"
+  if ! printf '%s\n' "$value" | LC_ALL=C awk -F/ '
+        { ok = ($0 != "" && $0 != ".")
+          for (i = 1; i <= NF; i++) {
+            s = $i
+            if (s == "" || s == "." || s == ".." || s ~ /\.$/ || s !~ /^[A-Za-z0-9._-]+$/) ok = 0
+          }
+          exit !ok }'; then
+    echo "ERROR: $manifest: the line '# app-root: $value' is not a valid application root (a relative path of segments from [A-Za-z0-9._-], never empty, '.' or a path with a '.', '..' or trailing-dot segment) -- run the sync of the instructions again at the same tag" >&2
+    return 1
+  fi
+  APP_ROOT="$value"
+}
+# --- end read_app_root ---
 
 # ---------------------------------------------------------------------------
 # Phase 0 — read the manifest. Absent file, absent line, or an empty line are
@@ -164,6 +194,15 @@ if [ ! -f "$MANIFEST" ]; then
   echo "No $MANIFEST found -- nothing to sync."
   exit 0
 fi
+
+# The application root decides only the default of --pom: the layers are still written below the current
+# directory's .claude/. A bad `# app-root:` line stops the run before any Maven call.
+read_app_root "$MANIFEST" || exit 1
+if [ "$POM_SET" = 0 ]; then
+  if [ -n "$APP_ROOT" ]; then POM="$APP_ROOT/pom.xml"; else POM="./pom.xml"; fi
+fi
+MVN_OPTS=(-B -f "$POM")
+[ -n "$SETTINGS" ] && MVN_OPTS+=(-s "$SETTINGS")
 
 AGENT_LAYERS_RAW="$(awk '
   /^#[[:space:]]*agent-layers:/ {

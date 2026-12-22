@@ -70,9 +70,9 @@ The stylesheet is `<name>.css` in a web project and `<name>.styles.ts` in a Reac
 
 ### UI-STP-11 — A sample of a state is `design/samples/<state>.<ext>` and its baseline is `design/baselines/<state>.png`
 - **kind:** info
-- **depends:** UI-STP-10, UI-PAL-6, UI-STL-5, UI-STL-6, UI-PAL-9
+- **depends:** UI-STP-10, UI-PAL-6, UI-STL-5, UI-STL-6, UI-PAL-9, UI-PAL-34
 
-`<state>` is the name of a state of the passport (UI-PAL-6) and `<ext>` is the sample file extension of the platform layer (UI-STL-5, UI-STL-6). The `sample` pointer of the state is the repo-relative path of that file (UI-PAL-9).
+`<state>` is the name of a state of the passport (UI-PAL-6) and `<ext>` is the sample file extension of the platform layer (UI-STL-5, UI-STL-6). The `sample` pointer of the state is the repo-relative path of that file (UI-PAL-9). A state of a base element or a block with `noVisual` has neither file (UI-PAL-34).
 The baseline of a state is the screenshot of its sample, `design/baselines/<state>.png`, taken as the screenshot check of the platform layer takes it.
 
 ### UI-STP-12 — A block passport may carry `singleUserBase`, a non-empty reason string that waives the `base-pair` rule for that block only

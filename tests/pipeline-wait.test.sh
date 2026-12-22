@@ -70,6 +70,10 @@
 #     and a direct unit check of classifyPipelineStatus() itself proving an
 #     unrecognized status returns "running".
 #
+# Temporary failures (retries, the 120 s and --timeout limits) run against a
+# second stub set — curl, date and sleep sharing one fake clock — so they cost
+# no real time.
+#
 # Usage: sh tests/pipeline-wait.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed
 # case and exits non-zero.
@@ -121,6 +125,7 @@ while [ $# -gt 0 ]; do
     -o) OUT_FILE="$2"; shift 2 ;;
     -w) shift 2 ;;
     -K) shift 2 ;;
+    --max-time) shift 2 ;;
     -sS) shift ;;
     *) URL="$1"; shift ;;
   esac
@@ -452,6 +457,158 @@ if [ -f "$WORK_DIR/call.log" ]; then
 FAIL [missing --host/--project is a usage error]: expected zero network calls, but the stub curl call log was written"
 fi
 
+# ===========================================================================
+# Temporary failures. "date" reads a fake clock file, "sleep" advances it, and
+# curl answers call N with word N of $PLAN (the last word repeats):
+#   ok / running  200 (MR body or success pipeline / running pipeline)
+#   refused       curl exit 7
+#   hang          curl exit 28 after its whole --max-time on the fake clock
+#   <number>      that HTTP status
+# ===========================================================================
+CLOCK_BIN="$WORK_DIR/clock-bin"
+mkdir -p "$CLOCK_BIN"
+cat > "$CLOCK_BIN/date" <<'STUB'
+#!/bin/sh
+cat "$STUB_STATE_DIR/clock"
+STUB
+cat > "$CLOCK_BIN/sleep" <<'STUB'
+#!/bin/sh
+echo $(($(cat "$STUB_STATE_DIR/clock") + $1)) > "$STUB_STATE_DIR/clock"
+STUB
+cat > "$CLOCK_BIN/curl" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$STUB_STATE_DIR/argv.log"
+OUT_FILE="" URL="" MAX=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT_FILE="$2"; shift 2 ;;
+    --max-time) MAX="$2"; shift 2 ;;
+    -w|-K) shift 2 ;;
+    -sS) shift ;;
+    *) URL="$1"; shift ;;
+  esac
+done
+cat >/dev/null
+echo "${MAX:-none}" >> "$STUB_STATE_DIR/max.log"
+N=$(($(wc -l < "$STUB_STATE_DIR/max.log")))
+set -- $PLAN
+[ "$N" -le $# ] || N=$#
+eval "WORD=\${$N}"
+case "$WORD" in
+  refused) echo "curl: (7) Failed to connect" >&2; printf '000'; exit 7 ;;
+  hang)
+    echo $(($(cat "$STUB_STATE_DIR/clock") + ${MAX:-100000})) > "$STUB_STATE_DIR/clock"
+    echo "curl: (28) Operation timed out" >&2; printf '000'; exit 28 ;;
+  ok|running)
+    case "$URL:$WORD" in
+      */merge_requests/*) BODY='{"iid":50,"head_pipeline":{"id":104}}' ;;
+      *:running) BODY='{"id":1,"status":"running"}' ;;
+      *) BODY='{"id":1,"status":"success"}' ;;
+    esac
+    printf '%s' "$BODY" > "$OUT_FILE"; printf '200' ;;
+  *) printf '{}' > "$OUT_FILE"; printf '%s' "$WORD" ;;
+esac
+STUB
+chmod +x "$CLOCK_BIN/curl" "$CLOCK_BIN/date" "$CLOCK_BIN/sleep"
+
+fail() {
+  FAIL_COUNT=$((FAIL_COUNT + 1))
+  FAILURES="$FAILURES
+FAIL [$1]: $2
+$(printf '%s\n' "$WAIT_OUTPUT" | sed 's/^/    /')"
+}
+
+# run_plan "<plan words>" <extra args...> — sets WAIT_RC, WAIT_OUTPUT, TOOK
+# (fake seconds) and CALLS.
+run_plan() {
+  RP_PLAN="$1"
+  shift
+  echo 1000 > "$WORK_DIR/clock"
+  : > "$WORK_DIR/max.log"
+  : > "$WORK_DIR/argv.log"
+  set +e
+  WAIT_OUTPUT="$(PATH="$CLOCK_BIN:$PATH" PLAN="$RP_PLAN" STUB_STATE_DIR="$WORK_DIR" GITLAB_TOKEN="dummy-token" \
+    sh "$TARGET_SCRIPT" --host "http://fake-gitlab.invalid" --project "1" "$@" 2>&1)"
+  WAIT_RC=$?
+  set -e
+  TOOK=$(($(cat "$WORK_DIR/clock") - 1000))
+  CALLS=$(($(wc -l < "$WORK_DIR/max.log")))
+}
+
+# assert_took <label> <min> <max>
+assert_took() {
+  if [ "$TOOK" -lt "$2" ] || [ "$TOOK" -gt "$3" ]; then fail "$1" "took ${TOOK}s, expected $2..$3"; fi
+}
+
+# assert_lines <label> <prefix> <count>
+assert_lines() {
+  AL_N="$(printf '%s\n' "$WAIT_OUTPUT" | grep -c "^$2" || true)"
+  [ "$AL_N" -eq "$3" ] || fail "$1" "expected $3 line(s) starting with $2, got $AL_N"
+}
+
+run_plan "running refused 503 ok" --pipeline-id 1
+assert_wait "transport error and 503 between good reads" 0 'reached terminal status "success"'
+assert_lines "one warning per series" "WARNING:" 1
+assert_lines "one recovery line" "RECOVERED:" 1
+if grep -qF "dummy-token" "$WORK_DIR/argv.log"; then fail "PAT stays out of argv" "token found in curl argv"; fi
+[ "$(sort -u "$WORK_DIR/max.log")" = "30" ] || fail "each request is time-limited" "max-time values: $(tr '\n' ' ' < "$WORK_DIR/max.log")"
+
+run_plan "429 ok" --pipeline-id 1
+assert_wait "429 is retried" 0 'reached terminal status "success"'
+
+run_plan "refused" --pipeline-id 1
+assert_wait "host that refuses connections" 4 "after 120s of failures, last error: curl error 7: curl: (7) Failed to connect"
+assert_took "refusing host gives up at 120 s" 120 120
+[ "$(printf '%s\n' "$WAIT_OUTPUT" | wc -l)" -eq 2 ] || fail "retries print nothing" "expected the warning and the give-up line only"
+
+run_plan "hang" --pipeline-id 1
+assert_wait "host that never answers" 4 "last error: curl error 28"
+assert_took "hanging host gives up inside the limit" 120 121
+
+run_plan "running hang" --pipeline-id 1 --timeout 300
+assert_wait "host lost after a good read" 4 "giving up on GET pipelines/1"
+assert_took "lost host gives up at --timeout, past 120 s" 300 301
+
+run_plan "running 503" --pipeline-id 1 --timeout 300
+assert_wait "5xx after a good read until --timeout" 4 "last error: HTTP 503"
+assert_took "5xx gives up at --timeout" 300 300
+
+run_plan "hang" --pipeline-id 1 --timeout 10
+assert_wait "short --timeout bounds a hung first read" 4 "giving up"
+assert_took "short --timeout" 10 11
+[ "$(head -n 1 "$WORK_DIR/max.log")" = "10" ] || fail "request limit respects --timeout" "first max-time: $(head -n 1 "$WORK_DIR/max.log")"
+
+run_plan "running" --pipeline-id 1 --timeout 30 --poll-interval 100
+assert_wait "healthy wait still times out with 2" 2 "TIMEOUT"
+assert_took "sleep does not pass --timeout" 30 30
+
+for CODE in 401 404; do
+  run_plan "$CODE ok" --pipeline-id 1
+  assert_wait "HTTP $CODE ends at once" 4 "failed with HTTP $CODE"
+  [ "$CALLS" -eq 1 ] || fail "HTTP $CODE ends at once" "expected 1 call, got $CALLS"
+done
+
+run_plan "503 refused ok" --mr-iid 50
+assert_wait "failure on the merge request read is retried" 0 "pipeline 104"
+
+run_plan "hang" --mr-iid 50 --timeout 50
+assert_wait "--timeout bounds the merge request read" 4 "giving up on GET merge_requests/50"
+assert_took "merge request read bounded" 50 51
+
+# ---- leading zeros are decimal, never octal ---------------------------------
+for N in 09 0100; do
+  WANT="${N#0}"
+  run_plan "running" --pipeline-id 1 --timeout "$N"
+  assert_wait "--timeout $N" 2 "(timeout ${WANT}s"
+  assert_took "--timeout $N" "$WANT" "$WANT"
+  run_plan "running ok" --pipeline-id 1 --poll-interval "$N"
+  assert_wait "--poll-interval $N" 0 'reached terminal status "success"'
+  assert_took "--poll-interval $N" "$WANT" "$WANT"
+done
+
+run_plan "ok" --pipeline-id 1 --timeout 00
+assert_wait "--timeout 00 is zero" 3 "must both be greater than zero"
+
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"
   echo ""
@@ -459,4 +616,4 @@ if [ "$FAIL_COUNT" -gt 0 ]; then
   exit 1
 fi
 
-echo "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call + manual/blocked awaiting-action exit 5 naming the waiting job + scheduled delayed group still waits until timeout + unrecognized status still waits until timeout + manual pipeline with a failed jobs GET still exits 5 + STATUS_GROUPS cross-checked against pipeline-poll.cjs's own real, live object and this script's own real case arms, proven to fail on real drift by mutation + classifyPipelineStatus direct unit check)"
+echo "OK: all pipeline-wait.sh table-driven cases passed (success after a genuine still-running poll + failed/canceled terminal statuses + timeout distinct from both + --mr-iid head-pipeline resolution incl. no-head-pipeline refusal + unknown pipeline id + usage error makes no network call + manual/blocked awaiting-action exit 5 naming the waiting job + scheduled delayed group still waits until timeout + unrecognized status still waits until timeout + manual pipeline with a failed jobs GET still exits 5 + STATUS_GROUPS cross-checked against pipeline-poll.cjs's own real, live object and this script's own real case arms, proven to fail on real drift by mutation + classifyPipelineStatus direct unit check + temporary failures retried within the 120 s and --timeout limits)"

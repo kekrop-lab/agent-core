@@ -53,8 +53,9 @@ With `gitlab-fence.cjs` denying `glab`, `curl` and `wget`, no cross-project trac
 
 ### TOOL-MCPENF-9 — The instructions-drift job reports a vendored file whose bytes differ from the manifest and is blind outside .claude
 - **kind:** info
+- **depends:** TOOL-ROOT-15
 
-`tooling/instructions-drift.sh` runs `sha256sum -c --strict` over every file `.claude/instructions.yml` lists plus a `git ls-files`-driven completeness check; it reports and never mutates.
+`tooling/instructions-drift.sh` runs `sha256sum -c --strict` over every file `.claude/instructions.yml` lists plus a `git ls-files`-driven completeness check and the comparison of `.claude/project-layout.json` with the manifest line `# app-root:` (TOOL-ROOT-15); it reports and never mutates.
 It is a merge gate only insofar as the project's pipeline-success merge setting is on. Its scope is exactly `.claude/`: it says nothing about `core/`, `stack/`, `tooling/`, `tests/`, `docs/`, `README.md` or `bootstrap.sh`.
 
 ### TOOL-MCPENF-10 — The gating CI jobs are detectors or regression tests, and branch protection is a platform mechanism outside this repository

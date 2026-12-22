@@ -46,8 +46,8 @@
 # The input list is the machinery that decides the board plus the layout-dependent paths below. The machinery, not overridable
 # (CI-FP-2): this fragment, the shared layer under .claude/stack/ui/, .gitlab-ci.yml and every tsconfig*.json (through which the
 # composition parser resolves the imports of a template and its `extends` chain), and every machinery path of ui-web-screenshots,
-# because the job builds the same Storybook: the layer under .claude/stack/ui-web/ and, with stack/angular, the Storybook build
-# script under .claude/stack/angular/, the layer config files (.claude/ui-web.json and .claude/ui-react-native.json, whose `viewport` keys set the widths of the width switch of a page), every package.json, the lock files the job installs from, the files
+# because the job builds the same Storybook: the layer under .claude/stack/ui-web/ and every other vendored layer under
+# .claude/stack/ (a platform layer supplies its Storybook build script there), the layer config files (.claude/ui-web.json and .claude/ui-react-native.json, whose `viewport` keys set the widths of the width switch of a page), every package.json, the lock files the job installs from, the files
 # that steer the install and the build (.npmrc, .yarnrc, .yarnrc.yml, .browserslistrc, .babelrc*, .postcssrc*, .nvmrc,
 # .node-version, .env*) and every .storybook/ directory. A consumer whose directories differ from the defaults sets the
 # matching variable in the `.ui-web-board-project` hook; one that set a UI_WEB_* variable in `.ui-web-screenshots-project` sets it
@@ -73,11 +73,11 @@
   image: $UI_WEB_IMAGE
   variables:
     UI_WEB_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-ui-web:v1.64.1-3"
-    UI_WEB_BOARD_DESIGN_INPUT: "src/**/design/**/*"
-    UI_WEB_BOARD_GLOBAL_INPUT: "design/**/*"
-    UI_WEB_BOARD_SOURCE_INPUT: "src/**/*"
-    UI_WEB_STYLE_INPUT: "design/style/**/*"
-    UI_WEB_TOKENS_INPUT: "design/tokens/**/*"
+    UI_WEB_BOARD_DESIGN_INPUT: "@app-root/src/**/design/**/*"
+    UI_WEB_BOARD_GLOBAL_INPUT: "@app-root/design/**/*"
+    UI_WEB_BOARD_SOURCE_INPUT: "@app-root/src/**/*"
+    UI_WEB_STYLE_INPUT: "@app-root/design/style/**/*"
+    UI_WEB_TOKENS_INPUT: "@app-root/design/tokens/**/*"
     UI_WEB_SOURCE_INPUT: "**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts,vue,svelte,astro,css,scss,sass,less,html,htm,svg,json,mdx,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot}"
     npm_config_cache: "$CI_PROJECT_DIR/.ui-deps-cache/npm"
     npm_config_store_dir: "$CI_PROJECT_DIR/.ui-deps-cache/pnpm"
@@ -98,21 +98,21 @@
   cache:
     - key:
         files:
-          - package-lock.json
+          - @app-root/package-lock.json
         prefix: ui-deps-npm${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/npm/
       policy: $UI_WEB_CACHE_POLICY
     - key:
         files:
-          - pnpm-lock.yaml
+          - @app-root/pnpm-lock.yaml
         prefix: ui-deps-pnpm${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/pnpm/
       policy: $UI_WEB_CACHE_POLICY
     - key:
         files:
-          - yarn.lock
+          - @app-root/yarn.lock
         prefix: ui-deps-yarn${UI_WEB_BOARD_DEPS_KEY_SUFFIX}
       paths:
         - .ui-deps-cache/yarn/
@@ -142,25 +142,25 @@ ui-web-board:
           - '.claude/stack/ui-web/ci/ui-web-board.yml'
           - '.claude/stack/ui-web/**/*'
           - '.claude/stack/ui/**/*'
-          - '.claude/stack/angular/**/*'
+          - '.claude/stack/**/*'
           - '.claude/ui-web.json'
           - '.claude/ui-react-native.json'
           - '.claude/ui-affected.json'
           - '.claude/ui-linkage.json'
           - '**/.storybook/**/*'
           - '**/package.json'
-          - 'package-lock.json'
-          - 'pnpm-lock.yaml'
-          - 'pnpm-workspace.yaml'
-          - 'yarn.lock'
+          - '@app-root/package-lock.json'
+          - '@app-root/pnpm-lock.yaml'
+          - '@app-root/pnpm-workspace.yaml'
+          - '@app-root/yarn.lock'
           - '**/.npmrc'
-          - '.yarnrc'
-          - '.yarnrc.yml'
+          - '@app-root/.yarnrc'
+          - '@app-root/.yarnrc.yml'
           - '**/.browserslistrc'
           - '**/.babelrc*'
           - '**/.postcssrc*'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '**/.env*'
           - '**/tsconfig*.json'
           - '$UI_WEB_BOARD_DESIGN_INPUT'
@@ -179,25 +179,25 @@ ui-web-board:
           - '.claude/stack/ui-web/ci/ui-web-board.yml'
           - '.claude/stack/ui-web/**/*'
           - '.claude/stack/ui/**/*'
-          - '.claude/stack/angular/**/*'
+          - '.claude/stack/**/*'
           - '.claude/ui-web.json'
           - '.claude/ui-react-native.json'
           - '.claude/ui-affected.json'
           - '.claude/ui-linkage.json'
           - '**/.storybook/**/*'
           - '**/package.json'
-          - 'package-lock.json'
-          - 'pnpm-lock.yaml'
-          - 'pnpm-workspace.yaml'
-          - 'yarn.lock'
+          - '@app-root/package-lock.json'
+          - '@app-root/pnpm-lock.yaml'
+          - '@app-root/pnpm-workspace.yaml'
+          - '@app-root/yarn.lock'
           - '**/.npmrc'
-          - '.yarnrc'
-          - '.yarnrc.yml'
+          - '@app-root/.yarnrc'
+          - '@app-root/.yarnrc.yml'
           - '**/.browserslistrc'
           - '**/.babelrc*'
           - '**/.postcssrc*'
-          - '.nvmrc'
-          - '.node-version'
+          - '@app-root/.nvmrc'
+          - '@app-root/.node-version'
           - '**/.env*'
           - '**/tsconfig*.json'
           - '$UI_WEB_BOARD_DESIGN_INPUT'

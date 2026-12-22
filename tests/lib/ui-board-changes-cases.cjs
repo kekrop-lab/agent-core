@@ -12,9 +12,10 @@ const cp = require('child_process');
 const crypto = require('crypto');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const w = require('./ui-board-changes-world.cjs');
+const { stackDir } = require('./ui-layers.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const BOARD = path.join(REPO, 'stack', 'ui', 'tooling', 'ui-board.cjs');
+const BOARD = path.join(stackDir(), 'ui', 'tooling', 'ui-board.cjs');
 const STUB = path.join(__dirname, 'ui-board-browser-stub.cjs');
 const TIME = '2026-12-02T10:20:30Z';
 const P = w.P;
@@ -44,10 +45,10 @@ function storybook(root, dir, ids, marker) {
 }
 
 // Each run starts without an earlier board unless `keep`, so a case is not decided by what a run before it left.
-function board(root, args, keep) {
+function board(root, args, keep, stories) {
   if (!keep) fs.rmSync(path.join(root, 'ui-board'), { recursive: true, force: true });
   const table = path.join(tmp('ui-board-changes-stub'), 'stub.json');
-  fs.writeFileSync(table, JSON.stringify({ stories: STORIES }));
+  fs.writeFileSync(table, JSON.stringify({ stories: stories || STORIES }));
   const r = cp.spawnSync(process.execPath, ['--require', STUB, BOARD, '--root', root, 'build', '--build-time', TIME, ...args],
     { encoding: 'utf8', cwd: root, env: Object.assign({}, process.env, { UI_BOARD_STUB: table, GIT_CONFIG_GLOBAL: path.join(__dirname, 'no-such-gitconfig') }) });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, out: path.join(root, 'ui-board') };
@@ -240,5 +241,25 @@ const aSnap = tree(a.out);
 const b = board(root, ['--storybook', 'sb', '--changes', 'main', '--before-storybook', 'sb-before', '--before-commit', SHA]);
 eq('UI-BRD-16 UI-BRD-81 two builds of the same tree with the same changes and before are byte-identical, the chosen width living in the script only', aSnap, tree(b.out));
 check('UI-BRD-16 the page names no host, no absolute path and no time but the build time', !/[A-Za-z]:[\\/]|\/tmp\/|ui-board-changes-/.test(decode(read(a.out, 'index.html'))));
+
+// ---- UI-PAL-38: a state with no visual on the changes page
+{
+  const hidden = w.world({ boardWidths: [390, 1280] });
+  const file = `${P.icon}/design/icon.json`;
+  const spec = JSON.parse(read(hidden, ...file.split('/')));
+  spec.states = spec.states.concat({ name: 'hidden', noVisual: true });
+  put(hidden, file, spec);
+  w.commit(hidden, 'a state with no visual');
+  const stories = Object.assign({ 'icon--hidden': { ds: 'DS-ICON', state: 'hidden' } }, STORIES);
+  storybook(hidden, 'sb', Object.keys(stories), 'after');
+  storybook(hidden, 'sb-before', Object.keys(stories), 'before');
+  const r = board(hidden, ['--storybook', 'sb', '--changes', 'main', '--before-storybook', 'sb-before'], false, stories);
+  eq('UI-PAL-38 the changes page of an element with such a state is built', 0, r.status);
+  const states = (sections(read(r.out, 'index.html')).find((s) => s.path === P.icon) || { states: [] }).states;
+  eq('UI-PAL-38 the changes page lists the state', JSON.stringify(['default', 'hidden']), JSON.stringify(states.map((s) => s.name)));
+  const html = (states[1] || { html: '' }).html;
+  check('UI-PAL-38 UI-BRD-92 it shows the line "no visual" in place of the two frames, also when the builds hold a story that names the state', html.includes('<p class="note">no visual</p>') && !html.includes('<iframe') && !html.includes('class="pair"') && !html.includes('Before'), html);
+  check('UI-PAL-38 the other state keeps both its frames', (states[0] || { html: '' }).html.includes('<div class="pair">'));
+}
 
 finish('the changes page of the board lists the changed element and every screen and layout that uses it (through a block and through a layout), shows each state as a before frame and an after frame with the width switch of its entity, names a missing before per state or for the whole build, says that nothing visible changed, lists every screen and layout of a full run, and is exit 2 for a ref or a before it cannot read');

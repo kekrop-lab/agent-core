@@ -12,8 +12,9 @@ A re-run replaces only the block and never touches the consumer's own jobs; the 
 
 ### VEN-WIRE-3 — Layer CI fragments are spliced into the block verbatim in a deterministic order
 - **kind:** req
+- **depends:** TOOL-ROOT-17, TOOL-ROOT-18, TOOL-ROOT-19, TOOL-ROOT-23
 
-Each fragment `<layer>/ci/*.yml` of the selected layers follows the two fixed jobs, preceded by `# --- CI fragment from layer '<layer>': <path> (spliced verbatim) ---` and otherwise emitted byte-for-byte, without reformatting or re-indentation. Order is layer order (as `# layers:` records it), then file name.
+Each fragment `<layer>/ci/*.yml` of the selected layers follows the two fixed jobs, preceded by `# --- CI fragment from layer '<layer>': <path> (spliced verbatim) ---` and otherwise emitted byte-for-byte, without reformatting or re-indentation, except that the explicit token `@app-root/` of TOOL-ROOT-17 is replaced as TOOL-ROOT-18 and TOOL-ROOT-19 state, and a line ending with the marker of TOOL-ROOT-23 is handled as that fact states. Order is layer order (as `# layers:` records it), then file name.
 A layer with no `ci/` directory contributes nothing; dropping a layer drops its section on the next run because the block is regenerated wholesale. The layer's vendored `ci/*.yml` files are pruned by the ordinary stale-file removal.
 
 ### VEN-WIRE-4 — The managed block's jobs and the spliced fragments use a declared stage (GitLab's built-in `.pre` and `.post` always count as declared), and a run never writes a file where one is undeclared unless an include may declare it
