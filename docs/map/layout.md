@@ -21,12 +21,12 @@ Describes and verifies: `docs/` (the facts this map belongs to), `tests/` (the s
 `bootstrap.sh` at the repository root is the one script that vendors the selected layers from a pinned tag, seeds the project-owned files and wires the consumer; a human, `install.sh` and the sync path through `tooling/apply.sh` (the CI sync button and `/sync-instructions`) all end in it. Its flags and mechanics are `VEN-BOOT-*`, `VEN-SEED-*` and `VEN-WIRE-*`.
 `scripts/install.sh.in` is the template from which the release renders the `install.sh` it attaches to the public Release (SCR-12, SCR-11, VEN-SYNC-16). It is not a vendored file and is never run from a checkout.
 
-### MAP-LAY-4 — pom.xml is the published parent POM of the java stack and scripts/ci-maven-settings.xml is the credential wiring of its publish job
+### MAP-LAY-4 — pom.xml is the parent POM of the java stack, published to Maven Central
 - **kind:** info
-- **depends:** VEN-FMT-1
+- **depends:** VEN-FMT-1, VEN-POM-1, VEN-POM-7
 
-`pom.xml` at the root is the one build file of this repository: a `pom`-packaging parent (`com.kekrop-lab.agent-core:agent-core-parent`) that carries the build configuration `stack/java/build-gates.md` describes, including the active google-java-format (AOSP) format gate of VEN-FMT-1. It is never built from a normal checkout; the `publish-maven-parent` job publishes it to this instance's Maven registry on a `vX.Y.Z` tag pipeline with the version set from the tag.
-`scripts/ci-maven-settings.xml` holds the authentication-only Maven settings that job passes with `mvn -s`; it is this repository's own and never vendored. A Java consumer reads `stack/java/maven-parent.md`, and when it disagrees with `pom.xml`, `pom.xml` wins.
+`pom.xml` at the root is the one build file of this repository: a `pom`-packaging parent (`org.kekrop.agent-core:agent-core-parent`, VEN-POM-1) that carries the build configuration `stack/java/build-gates.md` describes, including the active google-java-format (AOSP) format gate of VEN-FMT-1. The `publish-maven-parent` job publishes it to Maven Central on a `vX.Y.Z` tag pipeline under the version written in the file (VEN-POM-7).
+A Java consumer reads `stack/java/maven-parent.md`, and when it disagrees with `pom.xml`, `pom.xml` wins.
 
 ### MAP-LAY-5 — .gitlab-ci.yml, Dockerfile.ci and .mcp.json are this repository's own pipeline, CI image and MCP server declaration
 - **kind:** info

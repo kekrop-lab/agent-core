@@ -604,7 +604,7 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
     ]), JSON.stringify(seen_.map((x) => [x.id, x.dialog, x.allowEmpty])));
     eq('UI-WA-33 a state with a missing dialog still keeps its axe result', true, fs.existsSync(path.join(root, 'out/axe/screens/settings/gone.json')));
   }
-  await require('./ui-a11y-dialog-cases.cjs').dialogCases({ check, eq }, fx.repo, {"walk":"UI-WA-35","empty":"UI-WA-37","dialog":"UI-WA-33"});
+  await require('./ui-a11y-dialog-cases.cjs').dialogCases({ check, eq }, fx.repo, {"walk":"UI-WA-35","start":"UI-WA-35","empty":"UI-WA-37","dialog":"UI-WA-33"});
   {
     const core = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'));
     // A bound that does not fire would leave the first promise pending for ever and Node would end the file silently, so each

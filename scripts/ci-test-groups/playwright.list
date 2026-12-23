@@ -1,7 +1,17 @@
 sh tests/ui-rn-renderer.test.sh
 sh tests/ui-web-a11y-browser.test.sh
+sh tests/ui-web-a11y-modal-browser.test.sh
+sh tests/ui-web-a11y-shadow-browser.test.sh
+sh tests/ui-web-a11y-frames-browser.test.sh
+sh tests/ui-web-a11y-unscanned-browser.test.sh
+sh tests/ui-web-a11y-walk-start-browser.test.sh
+sh tests/ui-web-a11y-stories-browser.test.sh
+sh tests/ui-web-a11y-settle-browser.test.sh
 sh tests/ui-web-icons-browser.test.sh
 sh tests/ui-rn-a11y-browser.test.sh
+sh tests/ui-rn-a11y-modal-browser.test.sh
+sh tests/ui-rn-a11y-unscanned-browser.test.sh
+sh tests/ui-rn-a11y-settle-browser.test.sh
 sh tests/ui-browser-settle.test.sh
 sh tests/ui-web-renderer-browser.test.sh
 sh tests/ui-web-combination-browser.test.sh

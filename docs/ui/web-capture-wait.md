@@ -1,8 +1,8 @@
 ### UI-WEB-302 — A capture of a story waits, after `sb-show-main`, for its content, for the completed render with its `play`, and for a DOM quiet for 300 ms, before it settles
 - **kind:** req
-- **depends:** UI-BRD-48, UI-WA-47, UI-WEB-27, UI-WEB-28, UI-WEB-65, UI-WEB-282
+- **depends:** UI-BRD-48, UI-WA-47, UI-WA-88, UI-WEB-27, UI-WEB-28, UI-WEB-65, UI-WEB-282
 
-For every image the renderer takes of a story, the element story of UI-WEB-27 and the whole-page story of UI-WEB-282 alike, the wait of UI-WEB-65 for the marker `sb-show-main` is followed, before the settle of UI-WEB-28, by three waits in this order: content in the element Storybook mounts the story into (the story container); Storybook's own completion of the render of the story, its `play` included; a DOM with no mutation for 300 ms, the figure of UI-WA-47.
+For every image the renderer takes of a story, the element story of UI-WEB-27 and the whole-page story of UI-WEB-282 alike, the wait of UI-WEB-65 for the marker `sb-show-main` is followed, before the settle of UI-WEB-28, by three waits in this order: content in the element Storybook mounts the story into (the story container); Storybook's own completion of the render of the story, its `play` included; a DOM with no mutation for 300 ms, the figure of UI-WA-47, counted as UI-WA-88 says.
 The wait for content shares the 10 s of UI-WEB-65 with the wait for the root, and a story whose container stays empty goes on, so an element story whose root never appears stays `NO-ROOT` within about 10 s as before. The waits for the completed render and for the quiet DOM share the story timeout of the renderer.
 
 ### UI-WEB-303 — A story whose render or `play` fails, or that does not reach the completed render or a quiet DOM within the story timeout, is a browser error naming the story; an empty container is none, and a page with no render phase or no story container skips only that wait

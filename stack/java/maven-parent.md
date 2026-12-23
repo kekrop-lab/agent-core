@@ -2,40 +2,31 @@
 
 Stack-specific instance of "how a Java-stack consumer takes agent-core's own build configuration as a
 resolvable artifact instead of transcribing it". This file is consumer-facing: it documents
-`<parent>`, registry resolution, and the Spring Boot constraint for whoever adopts `stack/java` in a
+`<parent>`, the inherited gates, and the Spring Boot constraint for whoever adopts `stack/java` in a
 real Java project. It does not carry the artifact's own definition — that is `pom.xml` at the root of
 `kekrop-lab/agent-core/instructions` (this repository), which is this file's source of truth; if the two
 ever disagree, `pom.xml` wins and this file is stale.
 
 ## What gets published, and where
 
-* Coordinates: `com.kekrop-lab.agent-core:agent-core-parent`, packaging `pom`.
-* **The artifact version equals the release tag version, always** — `vX.Y.Z` publishes `X.Y.Z`. One
-  numbering scheme, never a second one; there is no independent "parent POM version" to track.
-* Published to **this GitLab instance's own Maven Package Registry**, on this (private) project — the
-  same host and numeric project id every role in this repository already reads from
-  `.claude/project_params.md#tracker-coordinates` (`http://localhost:8929`, project id `3` at the time of writing; treat
-  `project_params.md` as authoritative if this file and that one ever disagree). This is NOT published to
-  the public `gitlab.com` mirror `scripts/publish-release.sh` pushes the tree to — that script mirrors
-  git history and the `install.sh` release asset only, never a Package Registry artifact. A consumer of
-  this parent POM is therefore, by construction, a project living on the SAME private GitLab instance —
-  typically a sibling project under the `kekrop-lab` group.
-* Published by the `publish-maven-parent` CI job (`.gitlab-ci.yml`), on a `vX.Y.Z` tag pipeline of this
-  project, alongside the pre-existing `publish-release` job. It runs `mvn deploy -Drevision=<tag without
-  the leading v>` — never a hand-edited version in `pom.xml` itself (see that file's own header for the
-  `${revision}` / flatten-maven-plugin mechanics this parent both prescribes for consumers AND uses on
-  itself).
+* Coordinates: `org.kekrop.agent-core:agent-core-parent`, packaging `pom`.
+* **Current version of the parent: `1.0.0`.** The parent has its own version, written in its `pom.xml` and raised by
+  hand when that file changes. It is not the version of the release tag you vendored `stack/java` at.
+* Published to **Maven Central**, signed. Maven resolves it with no `<repository>` entry and no credential.
 
 ## Setting `<parent>`
 
 ```xml
 <parent>
-  <groupId>com.kekrop-lab.agent-core</groupId>
+  <groupId>org.kekrop.agent-core</groupId>
   <artifactId>agent-core-parent</artifactId>
-  <version>X.Y.Z</version> <!-- the SAME vX.Y.Z tag you vendored stack/java at, WITHOUT the leading v (tag vX.Y.Z publishes artifact version X.Y.Z) — never a range — the parent POM is published by that tag's own pipeline, so tying the two together is the one substitution that cannot go stale -->
-  <relativePath/> <!-- resolve from the repository below, not a sibling checkout -->
+  <version>X.Y.Z</version> <!-- the parent's current version, above; never a range -->
+  <relativePath/> <!-- resolve from the repository, not a sibling checkout -->
 </parent>
 ```
+
+**Declare your own `licenses`, `developers`, `scm` and `url`.** A project that does not declare them inherits this
+parent's, so its poms would claim the MIT license, this parent's developer and this parent's repository.
 
 That inherits, with **no further declaration needed** (both are bound to the default jar-packaging
 lifecycle automatically):
@@ -84,69 +75,6 @@ version this project builds on": this file states the compiler-side property, `c
 `stack/java/README.md` state the image, and keeping the two in agreement is the consumer's own
 obligation — no mechanism in this layer checks it.
 
-## Resolving the registry (read side)
-
-Add the repository (read-only is enough for a consumer — only `publish-maven-parent`'s CI job deploys).
-**This URL is a fact about wherever YOU host the publishing project, not a literal value to copy** —
-`stack/**` is portable layer content vendored into unrelated projects, and a lab-specific host plus a
-lab-specific numeric project id have no business surviving in an example a consumer takes verbatim:
-
-```xml
-<repositories>
-  <repository>
-    <id>gitlab-maven</id>
-    <url>https://<your-gitlab-host>/api/v4/projects/<numeric-project-id>/packages/maven</url>
-  </repository>
-</repositories>
-```
-
-Substitute your own GitLab instance's host and the publishing project's numeric id (for
-`kekrop-lab/agent-core/instructions` itself those are recorded in `.claude/project_params.md#tracker-coordinates` —
-`http://localhost:8929` / project id `3` at the time of writing — but that pair is this repository's
-OWN instance, not a general-purpose value; do not hardcode it into your build).
-
-**Caveat — resolving this registry from a consumer's own CI on the SAME GitLab instance as the
-publishing project:** the externally-visible host you substitute above (whatever a plain browser or
-`git clone` uses) is not guaranteed to be reachable from *inside* a runner job's own container network.
-On a self-hosted instance it commonly is not — the job container can resolve that same host name to
-itself rather than to the GitLab host, a deterministic connect failure, not a flake. (This project hit
-exactly this bug in its own `publish-maven-parent` CI job resolving `${env.CI_API_V4_URL}`, and fixed it
-by preferring a project CI/CD variable that names an address the runner's own network can actually
-reach — see `.gitlab-ci.yml`'s `publish-maven-parent` job and `project_params.md#release-and-versioning`'s
-`PRIVATE_API_V4_URL_OVERRIDE` for the concrete recipe.) If your consumer CI job cannot reach the
-substituted host above, provision an equivalent override variable naming an address your own runner's
-job containers CAN reach, and read that instead of the plain external host — never assume the
-externally-visible host works from inside a job container without checking.
-
-Credentials, in the consumer's own `settings.xml` (never committed — this is a local/CI secret exactly
-like every other PAT this toolchain uses, `.claude/workflow.md#agent-identities`):
-
-```xml
-<servers>
-  <server>
-    <id>gitlab-maven</id> <!-- MUST match the <repository> id above -->
-    <configuration>
-      <httpHeaders>
-        <property>
-          <name>Private-Token</name> <!-- or "Job-Token" inside this instance's own CI -->
-          <value>${env.GITLAB_TOKEN}</value>
-        </property>
-      </httpHeaders>
-    </configuration>
-  </server>
-</servers>
-```
-
-* **Local/manual build:** a personal or project access token (`read_api` scope is enough to resolve) as
-  `Private-Token`.
-* **A consumer project's own CI, on this same GitLab instance:** `CI_JOB_TOKEN` as `Job-Token` — no
-  extra CI/CD variable to provision — **provided this project's job-token allowlist permits the
-  consumer project to use it** (Settings > CI/CD > Job token permissions on THIS project, `kekrop-lab/
-  agent-core/instructions`); that allowlist entry is a one-time Maintainer action on this project, not
-  something a consumer's own settings can grant itself.
-* GitLab's `httpHeaders` mechanism (not `<username>`/`<password>`) is required either way — this
-  registry does not accept HTTP Basic auth for these token types.
-
 ## The Spring Boot constraint — read this before reaching for `spring-boot-starter-parent`
 
 **Maven allows exactly one `<parent>`.** A consumer that wants both this parent's build-gate
@@ -157,9 +85,9 @@ in `<dependencyManagement>` instead of `spring-boot-starter-parent`:
 
 ```xml
 <parent>
-  <groupId>com.kekrop-lab.agent-core</groupId>
+  <groupId>org.kekrop.agent-core</groupId>
   <artifactId>agent-core-parent</artifactId>
-  <version>X.Y.Z</version> <!-- the SAME vX.Y.Z tag you vendored stack/java at, WITHOUT the leading v (tag vX.Y.Z publishes artifact version X.Y.Z), per the note above -->
+  <version>X.Y.Z</version> <!-- the parent's current version, above -->
   <relativePath/>
 </parent>
 
@@ -190,8 +118,7 @@ an opt-in profile carried here, but that coupling forced a library
 that wants to ship a layer to also take this parent as its own `<parent>` — the wrong requirement
 for a library that is itself published and embedded elsewhere. The producer route is now entirely
 self-contained: a vendored assembly descriptor referenced by path, plus a vendored single-file
-Java check bound into the build directly, neither of which needs this pom, its registry, or its
-`<parent>` chain. See `agent-layer.md` for the full contract.
+Java check bound into the build directly, neither of which needs this pom or its `<parent>` chain. See `agent-layer.md` for the full contract.
 
 ## OWASP Dependency-Check — managed, inert, opt-in
 

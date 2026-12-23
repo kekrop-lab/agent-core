@@ -6,7 +6,8 @@
 //
 //   node react-structure.mjs <src-dir>
 //
-// One finding per stdout line, `<path>[:<line>]: [react-structure/<rule>] <message>`, then a summary line.
+// One finding per stdout line, `<path>[:<line>]: [react-structure/<rule>] <message>`, then a summary line;
+// folders that hold only design are named in one `waiting for code:` line before it (UI-ANG-82).
 // Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error (message on stderr, nothing on stdout).
 // The repository root is the current directory: the entities (base elements, blocks, screens, layouts) are found there
 // through ui-entities.cjs of stack/ui; no config file is read but `tsconfig.json`, for the path aliases.
@@ -333,7 +334,7 @@ function check(root) {
   const discovered = discover(repoRoot);
   const { files, dirs } = walk(root);
   const fileSet = new Set(files);
-  const { add, sorted } = findingList('react-structure', root);
+  const { add, sorted, waits } = findingList('react-structure', root);
 
   // The path of a file below the source directory, as the root-relative one the resolver and the entities speak of.
   const repoPath = (rel) => relative(repoRoot, resolve(root, rel)).replace(/\\/g, '/') || '.';
@@ -401,9 +402,9 @@ function check(root) {
 
   // palette-size, feature-index, feature-layout, palette (UI-RCT-44)
   paletteSize(add, files, dirs);
-  featureIndex(add, fileSet, dirs);
+  featureIndex(add, fileSet, dirs, waits);
   featureLayout(add, components);
-  palette(add, dirs, components);
+  palette(add, dirs, components, waits);
 
   // description (UI-RCT-45)
   for (const rel of components) {

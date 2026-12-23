@@ -9,7 +9,7 @@ Nine conventions for a React web frontend. Each is one section with a stable anc
 
 The palette is `src/ui/base/<group>/<element>/` (base elements) and `src/ui/blocks/<domain>/<element>/` (blocks), UI-STL-1; screens, blocks of features and layouts lie where UI-STL-2 and UI-STL-3 say, a layout in `src/app/layouts/<name>/`. Groups are by control type and domains by meaning (UI-STR-10). Nothing else lives in `src/ui/`, with one exception: the helpers of a group or a domain, in its `_support/` folder.
 The other folders of the source tree are `src/core/` (with `core/adapters/` and `core/hooks/`, the hooks through which views read `core`), `src/features/`, `src/app/` (with `app/routing/`) and `src/testing/` for test helpers. <!-- check-references: allow -->
-`react-structure` checks the placement of components (`palette`, `feature-layout`); `ui-structure-check` reports a component in `_support/` that draws a palette entity (`support-palette`, UI-SCK-30). The imports between the layers are the ESLint config's (`invariants.md#layers`).
+`react-structure` checks the placement of components (`palette`, `feature-layout`); `ui-structure-check` reports a component in `_support/` that draws a palette entity (`support-palette`, UI-SCK-30). A folder that holds only `design/` is no finding of `palette` or `feature-index`: the checker prints it as waiting for code. The imports between the layers are the ESLint config's (`invariants.md#layers`).
 
 <!-- id: unit-folder -->
 ## A folder per component

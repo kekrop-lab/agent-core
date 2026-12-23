@@ -88,16 +88,16 @@ The job passes the exit status through, so a status other than 0 turns it red.
 
 ### UI-RNA-13 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
 - **kind:** req
-- **depends:** UI-RNA-5, UI-WA-6, UI-RN-19, UI-A11Y-2
+- **depends:** UI-RNA-5, UI-WA-6, UI-RN-19, UI-A11Y-2, UI-WA-83
 
-The page of the story is rendered as UI-RN-19 renders it (deterministic, pseudo-locale off, at the `viewport` size of the config). axe-core runs on the first element tagged with the element ID with exactly the rule tags of UI-WA-6; best-practice and experimental rules are not run.
+The page of the story is rendered as UI-RN-19 renders it (deterministic, pseudo-locale off, at the `viewport` size of the config). axe-core runs on the first element tagged with the element ID with exactly the rule tags of UI-WA-6, less the frames of UI-WA-83; best-practice and experimental rules are not run.
 Every node of every violation is a finding, with no allowlist and no severity threshold. Results that axe reports as `incomplete` are no finding and are kept in the artifact JSON only. A name or a role that a component sets but react-native-web does not render into the DOM is seen by axe as missing and is a finding.
 
 ### UI-RNA-14 — The keyboard walk, its three findings and its cap are those of the web gate, over the react-native-web DOM
 - **kind:** req
-- **depends:** UI-RNA-5, UI-RNA-18, UI-RNA-40, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-A11Y-3, UI-A11Y-4
+- **depends:** UI-RNA-5, UI-RNA-18, UI-RNA-40, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-A11Y-3, UI-A11Y-4, UI-WA-69
 
-The walk presses Tab from the start of the page and judges each element focus lands on, by UI-WA-9: which elements are interactive, the cap of 200 presses, the radio group. `KEYBOARD-UNREACHABLE`, `KEYBOARD-FOCUS-NOT-VISIBLE` and `KEYBOARD-TRAP` mean what UI-WA-10 and UI-WA-11 say, including the Escape-then-Tab release and the target path. For a screen state with a `dialog` the root is the dialog element and the walk ends as UI-RNA-40 says, with no `KEYBOARD-TRAP` and no `KEYBOARD-UNREACHABLE` candidate outside the dialog.
+The walk presses Tab and judges each element focus lands on, by UI-WA-9 (a screen's starts and ends as UI-WA-69 says): which elements are interactive, the cap of 200 presses, the radio group. `KEYBOARD-UNREACHABLE`, `KEYBOARD-FOCUS-NOT-VISIBLE` and `KEYBOARD-TRAP` mean what UI-WA-10 and UI-WA-11 say, including the Escape-then-Tab release and the target path. For a screen state with a `dialog` the root is the dialog element and the walk ends as UI-RNA-40 says, with no `KEYBOARD-TRAP` and no `KEYBOARD-UNREACHABLE` candidate outside the dialog.
 A walk cut off at the cap is no finding and is recorded as UI-WA-26 says, in the file of UI-RNA-18. The walk is the hardware-keyboard rule of UI-A11Y-3 and UI-A11Y-4 as a browser can judge it; the keyboard of a device is not walked.
 
 ### UI-RNA-15 — The `screens` key of `.claude/ui-react-native.json` lists the screens of the application's react-native-web build, in the schema of the web gate
@@ -278,23 +278,22 @@ The expected findings are none for the correct modal, one `DIALOG-FOCUS-ESCAPED`
 
 ### UI-RNA-40 — With a `dialog` the walk is rooted in the dialog element: cycling inside it is its end, and focus outside it is `DIALOG-FOCUS-ESCAPED`
 - **kind:** req
-- **depends:** UI-RNA-14, UI-RNA-18, UI-RNA-38, UI-RNA-41, UI-WA-10, UI-WA-35
+- **depends:** UI-RNA-14, UI-RNA-18, UI-RNA-38, UI-RNA-41, UI-WA-10, UI-WA-35, UI-WA-73, UI-WA-75, UI-WA-81
 
-The root of the walk of UI-RNA-14 is the dialog element, and the walk starts from the element focused after the steps, not from the document start (UI-WA-35); the axe scan still covers the whole document. The walk ends as UI-WA-35 says: Tab landing on an element of the dialog already visited is the expected end and never a `KEYBOARD-TRAP`, an element outside the dialog is never a `KEYBOARD-UNREACHABLE` candidate, and the cap of 200 presses applies (UI-RNA-18).
-When the focused element at the start, or the element a Tab press lands on, is outside the dialog element, `body` included, the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as UI-WA-10 says. The rest of the dialog walk is skipped and the Escape check of UI-RNA-41 still runs.
-The start element (focused by the application) counts as visited; its focus is judged only when Tab lands on it again and it is interactive.
+The root of the walk of UI-RNA-14 is the dialog element, and the walk starts from the element focused after the steps, not from the document start (UI-WA-35); the axe scan still covers the whole document. The walk ends as UI-WA-35 says: Tab landing on an element of the dialog already visited (UI-WA-81 excepted) is the expected end and never a `KEYBOARD-TRAP`, an element outside the dialog is never a `KEYBOARD-UNREACHABLE` candidate, and the cap of 200 presses applies (UI-RNA-18).
+When the focused element at the start, or the element a Tab press lands on, is outside the dialog element, `body` included (UI-WA-75 excepted), the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as UI-WA-10 says. The rest of the dialog walk is skipped and the Escape check of UI-RNA-41 still runs.
 
 ### UI-RNA-41 — A dialog that is still visible after one Escape press is the finding `DIALOG-ESCAPE-NOT-CLOSED`
 - **kind:** req
-- **depends:** UI-RNA-17, UI-RNA-26, UI-RNA-40, UI-WA-36
+- **depends:** UI-RNA-17, UI-RNA-26, UI-RNA-40, UI-WA-36, UI-WA-86
 
-The rule is that of UI-WA-36: after the walk, whatever ended it, Escape is pressed once and the page settles; a dialog element still visible gives `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element. This is the hardware-keyboard dismissal of UI-RNA-26 as a browser can judge it; the back action of a device is not pressed.
+The rule is that of UI-WA-36: after the walk, whatever ended it, Escape is pressed once (after UI-WA-86) and the page settles; a dialog element still visible gives `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element. This is the hardware-keyboard dismissal of UI-RNA-26 as a browser can judge it; the back action of a device is not pressed.
 
 ### UI-RNA-42 — A screen state whose walk reaches no element and whose root holds no interactive element is the finding `KEYBOARD-EMPTY`
 - **kind:** req
-- **depends:** UI-RNA-14, UI-RNA-17, UI-RNA-38, UI-RNA-43, UI-WA-37
+- **depends:** UI-RNA-14, UI-RNA-17, UI-RNA-38, UI-RNA-43, UI-WA-37, UI-WA-87
 
-The rule is that of UI-WA-37: `KEYBOARD-EMPTY - screen <id>`, with no target, once per state, when the walk reaches no element and the root (the document, or the dialog element) holds no interactive element. It is given for the states of `screens` only, never for a story state, and not for a state that could not be checked or whose `dialog` is missing (UI-RNA-38). The element a dialog walk starts on is not an element the walk reached: a dialog with no interactive element is empty even when a container holds focus, and one whose only interactive element holds focus is not (UI-WA-37). `allowEmpty: true` (UI-RNA-43) turns it off.
+The rule is that of UI-WA-37: `KEYBOARD-EMPTY - screen <id>`, with no target, once per state (UI-WA-87 excepted), when the walk reaches no element and the root (the document, or the dialog element) holds no interactive element. It is given for the states of `screens` only, never for a story state, and not for a state that could not be checked or whose `dialog` is missing (UI-RNA-38). The element a dialog walk starts on is not an element the walk reached: a dialog with no interactive element is empty even when a container holds focus, and one whose only interactive element holds focus is not (UI-WA-37). `allowEmpty: true` (UI-RNA-43) turns it off.
 
 ### UI-RNA-43 — The boolean `allowEmpty` on a screen state turns off `KEYBOARD-EMPTY`; any other value is a usage error
 - **kind:** req

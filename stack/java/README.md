@@ -28,7 +28,7 @@ as role content; plus the two plug-in files this README belongs to:
 |---|---|
 | `testing.md` | the `qa`/`coder`/`reviewer` test-stack, unit/integration split and execution-oracle contract |
 | `build-gates.md` | the `devops`/Architect compiler-gate, surefire/failsafe and version-single-sourcing template |
-| `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, registry resolution, the Spring Boot BOM-import constraint |
+| `maven-parent.md` | consuming agent-core's own published parent POM: `<parent>`, the parent's own version, the Spring Boot BOM-import constraint |
 | `agent-layer.md` | the `devops`/Architect contract for a library publishing its own framework-specific agent rules as a zip artifact next to its jar |
 | `qodana.md` | the `devops`/Architect IDE-inspection gate, Docker-on-Windows mechanics, canonical local invocation |
 | `devops.md` | the `devops` role's build-tool facts and file-ownership boundary |

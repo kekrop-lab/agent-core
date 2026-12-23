@@ -37,11 +37,12 @@ const DETERMINISM_CSS = (() => {
   return css;
 })();
 
-// The longest settle() waits for the images a stylesheet draws (mask-image, -webkit-mask-image, background-image). A file served
-// by the local server or read from disk loads in well under a second; 5 s leaves room for a slow CI runner and a large icon set
-// yet stays far below the per-test timeout, so a url() whose server never answers costs a few seconds, not the run. On expiry
-// the wait ends like a failed image: the capture goes ahead without it.
-const CSS_IMAGE_WAIT_MS = 5000;
+// The longest one settle() waits for images, those of the <img> elements and those a stylesheet draws (mask-image,
+// -webkit-mask-image, background-image) together. A file served by the local server or read from disk loads in well under a second;
+// 5 s leaves room for a slow CI runner and a large icon set yet stays far below the per-test timeout and the 10 s a screen has to
+// settle, so an image whose server never answers costs a few seconds, not the run. On expiry the wait ends like a failed image: the
+// capture goes ahead without it.
+const IMAGE_WAIT_MS = 5000;
 
 // The longest a Storybook story page may take to show its root; defined once here so every renderer shares the same ceiling.
 const STORY_TIMEOUT_MS = 60000;
@@ -114,10 +115,26 @@ async function settle(page, options) {
   await page.addStyleTag({ content: DETERMINISM_CSS + hide });
   await page.evaluate(async (ceilingMs) => {
     await document.fonts.ready;
-    await Promise.all(Array.from(document.images).map((img) => (img.complete ? null : new Promise((resolve) => {
-      img.addEventListener('load', resolve);
-      img.addEventListener('error', resolve);
-    }))));
+    // UI-WEB-578: what a settle of this document gave up on (an <img> with the request it had then, the url of a stylesheet image) is
+    // not waited for again: a capture settles again when the window grows, and a screen after each step.
+    if (window.__uiImagesGivenUp === undefined) Object.defineProperty(window, '__uiImagesGivenUp', { value: new Map() });
+    const givenUp = window.__uiImagesGivenUp;
+    const request = (img) => [img.currentSrc, img.getAttribute('src'), img.getAttribute('srcset')].join(' ');
+    // What has not answered yet: the element or the url, with what to remember of it if the bound runs out.
+    const unanswered = new Map();
+    const answer = (image, key, remember) => new Promise((resolve) => {
+      unanswered.set(key, remember);
+      const done = () => { unanswered.delete(key); resolve(); };
+      image.addEventListener('load', done);
+      image.addEventListener('error', done);
+    });
+    const images = Array.from(document.images).filter((img) => !img.complete && !(givenUp.has(img) && givenUp.get(img) === request(img)));
+    // A lazy image far from the window is not asked for before somebody scrolls to it, so it would never answer: it is made eager,
+    // which starts its load at once wherever it is, with no scroll (HTML, lazy loading attributes), also under display:none. The
+    // attribute goes back as the page had it once the wait is over, which unloads nothing.
+    const lazy = images.filter((img) => img.loading === 'lazy').map((img) => ({ img, was: img.getAttribute('loading') }));
+    for (const { img } of lazy) img.setAttribute('loading', 'eager');
+    const elements = images.map((img) => answer(img, img, () => request(img)));
     // Images a stylesheet draws: the computed mask-image, -webkit-mask-image and background-image of every rendered element and of its
     // ::before and ::after, every url() of a list. An element that is not rendered (display none, itself or in an ancestor) and a
     // pseudo-element without a box (display none, content none/normal) paint nothing and are skipped. Out of scope: the string form
@@ -125,8 +142,7 @@ async function settle(page, options) {
     // Mask images are fetched in CORS mode, so the probe asks the same way (crossOrigin) to land on the entry the page paints
     // from, not on a second no-cors one; a failed load resolves like a failed <img> and a data: URL needs no wait.
     const URL_RE = /url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)'"\s]*))\s*\)/g;
-    const pending = new Map();
-    const collect = (style, cors) => {
+    const collect = (pending, style, cors) => {
       for (const prop of cors ? ['mask-image', '-webkit-mask-image'] : ['background-image']) {
         const value = style.getPropertyValue(prop);
         if (!value || value === 'none') continue;
@@ -137,38 +153,53 @@ async function settle(page, options) {
         }
       }
     };
-    // Not rendered = computed display:none on the element or an ancestor. Never judged by the box (checkVisibility(),
-    // getClientRects()): display:contents has no box of its own yet its ::before/::after and descendants are painted.
-    const hiddenCache = new Map();
-    const hidden = (el) => {
-      if (el === null) return false;
-      if (!hiddenCache.has(el)) hiddenCache.set(el, getComputedStyle(el).display === 'none' || hidden(el.parentElement));
-      return hiddenCache.get(el);
-    };
-    for (const el of Array.from(document.querySelectorAll('*'))) {
-      if (hidden(el)) continue;
-      for (const pseudo of [null, '::before', '::after']) {
-        const style = getComputedStyle(el, pseudo);
-        if (style.display === 'none') continue;
-        if (pseudo !== null && (style.content === 'none' || style.content === 'normal')) continue;
-        collect(style, true);
-        collect(style, false);
+    const probes = new Map();
+    // Asks for every image the stylesheets draw now that has not been asked for yet.
+    const probeStylesheets = () => {
+      const pending = new Map();
+      // Not rendered = computed display:none on the element or an ancestor. Never judged by the box (checkVisibility(),
+      // getClientRects()): display:contents has no box of its own yet its ::before/::after and descendants are painted.
+      const hiddenCache = new Map();
+      const hidden = (el) => {
+        if (el === null) return false;
+        if (!hiddenCache.has(el)) hiddenCache.set(el, getComputedStyle(el).display === 'none' || hidden(el.parentElement));
+        return hiddenCache.get(el);
+      };
+      for (const el of Array.from(document.querySelectorAll('*'))) {
+        if (hidden(el)) continue;
+        for (const pseudo of [null, '::before', '::after']) {
+          const style = getComputedStyle(el, pseudo);
+          if (style.display === 'none') continue;
+          if (pseudo !== null && (style.content === 'none' || style.content === 'normal')) continue;
+          collect(pending, style, true);
+          collect(pending, style, false);
+        }
       }
-    }
-    const probes = Array.from(pending.values()).map(({ url, cors }) => new Promise((resolve) => {
-      const probe = new Image();
-      if (cors) probe.crossOrigin = 'anonymous';
-      probe.addEventListener('load', resolve);
-      probe.addEventListener('error', resolve);
-      probe.src = url;
-    }));
+      for (const [key, { url, cors }] of pending) {
+        if (probes.has(key) || givenUp.has(key)) continue;
+        const probe = new Image();
+        if (cors) probe.crossOrigin = 'anonymous';
+        probes.set(key, answer(probe, key, () => true));
+        probe.src = url;
+      }
+    };
+    const everything = async () => {
+      // Asked for beside the <img> elements, so that one of those that never answers does not keep these from being asked for;
+      // and once more after them, for what a loaded image has changed.
+      if (elements.length > 0) probeStylesheets();
+      await Promise.all(elements);
+      probeStylesheets();
+      await Promise.all(probes.values());
+    };
     // A response that never ends must not hang the capture: the wait is raced against the ceiling.
     let timer = null;
-    await Promise.race([Promise.all(probes), new Promise((resolve) => { timer = setTimeout(resolve, ceilingMs); })]);
+    await Promise.race([everything(), new Promise((resolve) => { timer = setTimeout(resolve, ceilingMs); })]);
     clearTimeout(timer);
+    for (const [key, remember] of unanswered) givenUp.set(key, remember());
+    for (const { img, was } of lazy) img.setAttribute('loading', was);
     // One frame so the loaded images are painted before the capture.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }, CSS_IMAGE_WAIT_MS);
+  }, IMAGE_WAIT_MS);
 }
 
 // The first element in document order whose `attribute` value is <id> or <id>@<version>, or null. The
@@ -211,13 +242,84 @@ async function waitForRoot(page, id, attribute, options) {
 // UI-WEB-302: the DOM of a story counts as quiet after this long with no mutation (the figure of UI-WA-47).
 const QUIET_DOM_MS = 300;
 const PHASE_POLL_MS = 50;
+// UI-WA-88: a page that could not go on has not gone quiet, and the page itself says when that was: its record of long tasks
+// (PerformanceObserver, `longtask`, its child frames included). A task of LONG_TASK_MS or more since the last look starts the count again, as a
+// mutation does. How late a look is sent or answered says nothing: a loaded machine is late with a quiet page just as with a busy one, and a
+// look sent late can land at the end of a long task and be answered at once. A machine that stands still with no task running leaves no such
+// record; so each look adds the time since the one before it for at most QUIET_STEP_CAP_MS. The count is kept here and the page runs no timer
+// for it: a page that replaced its timers or its clock is waited for, and bounded, like any other. A page that replaced PerformanceObserver, or
+// has none, is judged without the record, by its mutations, its requests and the cap.
+const QUIET_STEP_MS = 50;
+const QUIET_STEP_CAP_MS = 100;
+const LONG_TASK_MS = 100;
+
+// The in-page calls of a page are answered only when its main thread is free: a page that is busy for good never answers
+// one. The promise is raced against the deadline (a time in ms); EXPIRED on expiry, else its value, or its rejection. On
+// expiry the call stays pending in the page (the context is closed by the caller) and its late rejection is read by the
+// race, never left unhandled. The timer is always cleared.
+const EXPIRED = Symbol('settle wait expired');
+async function raceDeadline(promise, deadline) {
+  let timer;
+  const expiry = new Promise((resolve) => { timer = setTimeout(() => resolve(EXPIRED), Math.max(deadline - Date.now(), 0)); });
+  try {
+    return await Promise.race([promise, expiry]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// True when the DOM of the page has had no mutation and the page no long task, and `requests` (optional: `{ inFlight(), changes() }`) none in flight and none started
+// or ended, for `quietMs` of the time the page ran (UI-WA-88); false when that does not happen before `deadline` (a time in ms, wall time).
+// The page keeps only counts of its mutations and long tasks, in a property that is not enumerable. A navigation discards it: it is installed
+// again and the count of quiet starts again. A look that fails throws the error of the browser; with `retryErrors` (the wait of a screen,
+// whose page may be navigating, so that the look finds no context) the count starts again and the wait goes on to its deadline.
+async function waitQuiet(page, quietMs, deadline, { requests, retryErrors = false } = {}) {
+  let quiet = 0;
+  let previous = null;
+  let seen;
+  while (Date.now() < deadline) {
+    try {
+      const answer = await raceDeadline(page.evaluate((longTaskMs) => {
+        let state = window.__uiQuiet;
+        const fresh = state === undefined;
+        if (fresh) {
+          state = { mutations: 0, longTasks: 0, take: null };
+          new MutationObserver(() => { state.mutations += 1; }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+          try {
+            const count = (entries) => { for (const entry of entries) if (entry.duration >= longTaskMs) state.longTasks += 1; };
+            const tasks = new PerformanceObserver((list) => count(list.getEntries()));
+            tasks.observe({ type: 'longtask' });
+            // What the observer has not yet been handed, a task that has just ended included.
+            state.take = () => count(tasks.takeRecords());
+          } catch (_) { /* no record of long tasks in this page */ }
+          Object.defineProperty(window, '__uiQuiet', { value: state });
+        }
+        try { if (state.take !== null) state.take(); } catch (_) { /* a replaced PerformanceObserver */ }
+        return { fresh, mutations: state.mutations, longTasks: state.longTasks };
+      }, LONG_TASK_MS), deadline);
+      if (answer === EXPIRED) return false;
+      const now = performance.now();
+      const look = `${answer.mutations} ${answer.longTasks} ${requests ? requests.changes() : 0}`;
+      const changed = previous === null || answer.fresh || look !== seen || (requests !== undefined && requests.inFlight() > 0);
+      quiet = changed ? 0 : quiet + Math.min(now - previous, QUIET_STEP_CAP_MS);
+      previous = now;
+      seen = look;
+      if (quiet >= quietMs) return true;
+    } catch (e) {
+      if (!retryErrors) throw e;
+      previous = null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, QUIET_STEP_MS));
+  }
+  return false;
+}
 // How long the event of a failed play function is waited for when the poll sees 'errored' first (well under a second).
 const ERRORED_GRACE_MS = 400;
 
 // The wait of a story that is captured or scanned, after Storybook marked it shown (`sb-show-main`, which only says the mount STARTED),
 // shared by the screenshot renderers and the accessibility story scan (UI-WEB-302, UI-RN-74, UI-WA-55), in this order: content in the
 // story container, sharing the ROOT_WAIT_MS of UI-WEB-65 with the later wait for the root; Storybook's completed render with its `play`;
-// a DOM with no mutation for QUIET_DOM_MS. The last two are bound by `storyTimeoutMs` together. Not a settle: the caller settles
+// a DOM with no mutation for QUIET_DOM_MS (waitQuiet, UI-WA-88). The last two are bound by `storyTimeoutMs` together. Not a settle: the caller settles
 // (UI-WEB-28) after. Returns `{ rootWaitMs }`, what is left of the shared bound, for the caller's waitForRoot. A story that fails or does not
 // get there in time is a BrowserError naming it (UI-WEB-303).
 async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIMEOUT_MS } = {}) {
@@ -289,19 +391,7 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   const outcome = await phase.jsonValue();
   if (outcome.playError !== undefined && outcome.playError !== null) throw new BrowserError(`the story ${storyId} failed to render or its play function threw: ${outcome.playError}`);
   if (outcome.state === 'errored') throw new BrowserError(`the story ${storyId} failed to render or its play function threw`);
-  // A mutation observer from here on: the DOM is quiet once the last mutation is QUIET_DOM_MS old.
-  await page.evaluate(() => {
-    const state = { last: performance.now() };
-    window.__uiWebQuiet = state;
-    new MutationObserver(() => { state.last = performance.now(); })
-      .observe(document, { childList: true, attributes: true, characterData: true, subtree: true });
-  });
-  try {
-    await page.waitForFunction((quietMs) => performance.now() - window.__uiWebQuiet.last >= quietMs, QUIET_DOM_MS, { timeout: remaining(), polling: PHASE_POLL_MS });
-  } catch (e) {
-    if (e.name === 'TimeoutError') throw new BrowserError(`the story ${storyId} does not reach a DOM quiet for ${QUIET_DOM_MS} ms within ${storyTimeoutMs} ms`);
-    throw e;
-  }
+  if (!(await waitQuiet(page, QUIET_DOM_MS, deadline))) throw new BrowserError(`the story ${storyId} does not reach a DOM quiet for ${QUIET_DOM_MS} ms within ${storyTimeoutMs} ms`);
   return { rootWaitMs };
 }
 
@@ -548,4 +638,4 @@ function lazyServer(dir) {
   };
 }
 
-module.exports = { CSS_IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, shootRoot, shootPage, serveStatic, pagePool, lazyServer, ZERO_SIZE_ROOT };
+module.exports = { IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, EXPIRED, raceDeadline, waitQuiet, shootRoot, shootPage, serveStatic, pagePool, lazyServer, ZERO_SIZE_ROOT };

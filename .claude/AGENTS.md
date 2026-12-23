@@ -58,9 +58,9 @@ a markdown + bash project with no Java source and no modules.
   ecosystem (`core/` + `stack/<name>/` + `bootstrap.sh`). It has no application code and no compiled
   artifacts of its own logic. Its "product" is still overwhelmingly markdown text plus one bash script,
   consumed by other repositories via `bootstrap.sh`. **The one deliberate exception, since Task #107:**
-  a single `pom.xml` at the repository root — a `pom`-packaging **parent POM**, published to this
-  GitLab instance's own Maven Package Registry by the `publish-maven-parent` CI job on a `vX.Y.Z` tag
-  pipeline — so a Java-stack consumer on the same instance resolves the build configuration
+  a single `pom.xml` at the repository root — a `pom`-packaging **parent POM**, published to Maven
+  Central (`org.kekrop.agent-core:agent-core-parent`, under its own version) by the `publish-maven-parent` CI job on a
+  `vX.Y.Z` tag pipeline — so a Java-stack consumer resolves the build configuration
   `stack/java/build-gates.md` documents (compiler gate, surefire/failsafe, JaCoCo, the
   `${revision}`/flatten-maven-plugin convention) as an artifact instead of transcribing it by hand
   (`stack/java/maven-parent.md` is the consumer-facing contract). **The boundary stays exact:** this

@@ -57,9 +57,9 @@ Where a rule of a finding speaks of a component, it means a component file; a `.
 
 ### UI-RCT-44 — `palette-size`, `feature-index`, `feature-layout` and `palette` check the folders
 - **kind:** req
-- **depends:** UI-RCT-41, UI-RCT-42, UI-ANG-45, UI-ANG-51, UI-ANG-74, UI-ANG-75
+- **depends:** UI-RCT-41, UI-RCT-42, UI-ANG-45, UI-ANG-51, UI-ANG-74, UI-ANG-75, UI-ANG-82
 
-`palette-size` and `feature-index` report what UI-ANG-45 says, `feature-layout` what UI-ANG-74 says, and `palette` what UI-ANG-51 and UI-ANG-75 say, with a component file in the place of a component of Angular, and with the same messages.
+`palette-size` and `feature-index` report what UI-ANG-45 says, `feature-layout` what UI-ANG-74 says, and `palette` what UI-ANG-51 and UI-ANG-75 say, with a component file in the place of a component of Angular, and with the same messages. A folder that holds only design is treated as UI-ANG-82 says.
 
 ### UI-RCT-45 — `description` checks that the component of a component file is preceded by a non-empty `/** */` comment
 - **kind:** req

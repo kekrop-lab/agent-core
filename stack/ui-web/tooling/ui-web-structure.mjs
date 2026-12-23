@@ -223,11 +223,33 @@ export const snippet = (text) => {
   return t.length > 30 ? `${t.slice(0, 30)}...` : t;
 };
 
+// ---- folders that wait for code --------------------------------------------------------------------------------------
+// UI-ANG-82: a folder that holds a file, with every file below a folder named `design` inside it. It reads the disk and
+// not the list of walk(), which leaves out `node_modules` and links: any entry that is no folder counts as a file.
+function holdsOnlyDesign(folder) {
+  let files = 0;
+  const onlyDesign = (path, below) =>
+    readdirSync(path, { withFileTypes: true }).every((e) => {
+      if (e.isDirectory()) return onlyDesign(`${path}/${e.name}`, below || e.name === 'design');
+      files++;
+      return below;
+    });
+  return onlyDesign(folder, false) && files > 0;
+}
+
 // ---- findings --------------------------------------------------------------------------------------------------------
 // The findings of one run of the checker `checker` over the directory `root`: one place and rule once, sorted by path,
-// line and rule. `add(rel, line, rule, message)` takes a path below the root, '' for the root itself.
+// line and rule. `add(rel, line, rule, message)` takes a path below the root, '' for the root itself. `waits(rel)` tells
+// whether that folder waits for its code and records it; the list of sorted() carries those paths as `waiting`.
 export function findingList(checker, root) {
   const out = new Map();
+  const waiting = [];
+  const waits = (rel) => {
+    const path = `${root}/${rel}`;
+    if (!holdsOnlyDesign(path)) return false;
+    waiting.push(path);
+    return true;
+  };
   const add = (rel, line, rule, message) => {
     const path = rel === '' ? root : `${root}/${rel}`;
     const loc = line === undefined ? path : `${path}:${line}`;
@@ -235,14 +257,16 @@ export function findingList(checker, root) {
     if (out.has(key)) return;
     out.set(key, { path, line: line ?? 0, rule, text: `${loc}: [${checker}/${rule}] ${message}` });
   };
-  const sorted = () =>
-    [...out.values()].sort(
+  const sorted = () => {
+    const findings = [...out.values()].sort(
       (a, b) =>
         (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
         a.line - b.line ||
         (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0),
     );
-  return { add, sorted };
+    return Object.assign(findings, { waiting: [...waiting].sort() });
+  };
+  return { add, sorted, waits };
 }
 
 // The problems of places collected and printed as ONE line each, ordered by `order`, then by the order of discovery.
@@ -276,9 +300,9 @@ export function paletteSize(add, files, dirs) {
   }
 }
 
-export function featureIndex(add, fileSet, dirs) {
+export function featureIndex(add, fileSet, dirs, waits) {
   for (const dir of dirs) {
-    if (/^features\/[^/]+$/.test(dir) && !fileSet.has(`${dir}/index.ts`)) add(dir, undefined, 'feature-index', 'no index.ts');
+    if (/^features\/[^/]+$/.test(dir) && !fileSet.has(`${dir}/index.ts`) && !waits(dir)) add(dir, undefined, 'feature-index', 'no index.ts');
   }
 }
 
@@ -302,12 +326,12 @@ export function featureLayout(add, components) {
 
 // A folder directly under a group folder (`ui/base/<group>` or `ui/blocks/<domain>`) holds a component file or lives in
 // `_support/`; `components` are the component files as the checker reads them.
-export function palette(add, dirs, components) {
+export function palette(add, dirs, components, waits) {
   const componentDirs = new Set(components.map(dirOf));
   for (const dir of dirs) {
     // a `_support` directly in ui/base/ or ui/blocks/ is no group, so nothing below it is a palette folder
     if (!/^ui\/(?:base|blocks)\/(?!_support\/)[^/]+\/[^/]+$/.test(dir) || nameOf(dir) === '_support') continue;
-    if (!componentDirs.has(dir)) add(dir, undefined, 'palette', 'folder holds no palette element; non-element helpers belong in _support/');
+    if (!componentDirs.has(dir) && !waits(dir)) add(dir, undefined, 'palette', 'folder holds no palette element; non-element helpers belong in _support/');
   }
   // a component that is no member of an element folder: directly in a group, in ui/base/, in ui/blocks/ or in ui/
   for (const rel of components) {
@@ -455,6 +479,8 @@ export function runChecker(name, argv, check) {
     return 2;
   }
   for (const f of findings) process.stdout.write(`${f.text}\n`);
+  const { waiting } = findings;
+  if (waiting.length > 0) process.stdout.write(`waiting for code: ${waiting.length} (${waiting.join(', ')})\n`);
   process.stdout.write(findings.length === 0 ? `${name}: OK\n` : `${name}: ${findings.length} findings\n`);
   return findings.length === 0 ? 0 : 1;
 }

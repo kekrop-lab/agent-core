@@ -21,6 +21,9 @@
 #         TEST_GROUP_VERIFIED_TREE_FILE  the verified-tree probe's verdict file (default
 #                            verified-tree.env): when it exists and tooling/verified-tree-skip.sh accepts
 #                            it for this group, the group is skipped like a selection skip.
+# When a test starts and when it ends, one line goes straight to the job log, outside any
+# collapsed section: "START <file>" and "END <file> (exit <rc>, <secs>s)". A job killed with
+# KILL prints no report, so a START with no END names the tests that were running.
 # Each test runs in the repository root with a private TMPDIR and RULE_HIT_JOURNAL_DIR (tests
 # that used to be isolated by a container of their own must not share scratch state), its
 # output captured to its own log. When all tests finished - or when the job is interrupted by
@@ -129,6 +132,7 @@ run_one() { # run_one <index> <interp> <file>
   local n="$1" interp="$2" file="$3" dir="$WORK/$1"
   mkdir -p "$dir/tmp" "$dir/journal"
   local t0 t1 rc
+  echo "START $file"
   t0="$(now_us)"
   # Run the test as our own background child and forward TERM to it, so stopping the group
   # stops the test too instead of orphaning it.
@@ -145,6 +149,8 @@ run_one() { # run_one <index> <interp> <file>
   fi
   echo "$(( (t1 - t0) / 1000 ))" > "$dir/ms"
   echo "$rc" > "$dir/rc"
+  local ms=$(( (t1 - t0) / 1000 ))
+  printf 'END %s (exit %s, %d.%03ds)\n' "$file" "$rc" $((ms / 1000)) $((ms % 1000))
 }
 
 xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' | LC_ALL=C tr -d '\000-\010\013\014\016-\037'; }

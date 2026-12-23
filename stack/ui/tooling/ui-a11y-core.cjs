@@ -57,9 +57,30 @@ const fixtures = require('./ui-a11y-fixtures.cjs');
 // UI-WA-6: exactly these rule tags; best-practice and experimental rules are not run.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const MAX_TABS = 200;
+// UI-WA-73: the Tab presses in a row that may stay on a native control with inner stops. Measured in the Chromium of the gate, as
+// the landings on one control: date and time 4, month and week 3, datetime-local 7, a time or datetime-local with step="1" one
+// more and with step="0.001" two more (the largest, 9), video with controls 1 without a source and up to 7 with one, audio with
+// controls 2 and 6. Judging the focus look (blur, then focus) puts the focus back on the first stop.
+const MAX_INNER_PRESSES = 20;
+// UI-WA-75: the Tab presses in a row that may leave the focus on `body` in a native modal dialog before it counts as an escape.
+// Measured in the headless Chromium of the gate (two buttons, a date input, a video, an iframe as the last control): 1 press
+// between the last control and the first, which is the stop in the browser's own interface.
+const MAX_BODY_PRESSES = 3;
+// UI-WA-82: the longest one read of the element active inside a frame may take; a frame that does not answer is unreadable.
+const FRAME_READ_TIMEOUT_MS = 5000;
+// UI-WA-89: how often a focus look is compared again because the frame changed it meanwhile.
+const MAX_LOOK_RETRIES = 3;
+// UI-WA-83: the longest one call of the axe scan in a frame may take once the frame has shown that its scripts run; a large
+// document takes longer to scan than to answer.
+const FRAME_SCAN_TIMEOUT_MS = 30000;
+// UI-WA-83: the longest a frame may take to show that its scripts run, and then to take in the axe source. A healthy frame of a loaded
+// machine is slow to do both, and one left out is content not scanned; so the bound is that of a read (FRAME_READ_TIMEOUT_MS). A frame that
+// says it runs no script is left out at once; one that says nothing and does not answer, such as an unloaded lazy frame, costs the bound,
+// which all such frames of a page spend together.
+const FRAME_PROBE_TIMEOUT_MS = 5000;
 const FOCUS_MARGIN = 8;
 const STEP_TIMEOUT_MS = 10000;
-const { STORY_TIMEOUT_MS } = browserLib;
+const { STORY_TIMEOUT_MS, EXPIRED, raceDeadline } = browserLib;
 // UI-WA-28: the longest a `setup` script may take to settle.
 const SETUP_TIMEOUT_MS = 30000;
 // UI-WA-19: a state with no `setup` is scanned once the network is idle and the DOM has had no mutation for SETTLE_QUIET_MS, the
@@ -68,9 +89,13 @@ const SETTLE_QUIET_MS = 300;
 const SETTLE_TIMEOUT_MS = 10000;
 const BLOCKED_FILE = 'blocked-requests.txt';
 const CUT_OFF_FILE = 'walk-cut-off.txt';
+const FRAMES_FILE = 'frames-not-scanned.txt';
 const SELF_TEST_VIEWPORT = { width: 1280, height: 800 };
 
 class AxeError extends browserLib.BrowserError {}
+// A frame that did not answer within its bound. It is not waited for alone again in the same scan; only the pass that asks all frames
+// for the axe source at once, after one did not take it in, asks it once more, which costs at most one bound.
+class SilentFrameError extends AxeError {}
 
 // ---------------------------------------------------------------------------
 // In-page agent (UI-WA-9..11). Runs in the browser: it must stay self-contained (Playwright sends its source).
@@ -78,6 +103,9 @@ class AxeError extends browserLib.BrowserError {}
 
 // dialog: the root is a dialog element of a screen (UI-WA-35), so a target is written from the body (UI-WA-20) and the focus
 // outside the root is described, not only noticed.
+// Open shadow roots are walked through (UI-WA-77..79): the DOM is read by the helpers below, never by
+// `document.activeElement`, a query, `contains`, `closest` or `parentElement` of one tree alone. A closed shadow root is not
+// reachable, so its host stays one element.
 function installAgent({ mark, temp, dialog }) {
   const INTERACTIVE_ROLES = ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'textbox', 'searchbox', 'combobox', 'slider', 'spinbutton', 'treeitem'];
   const SELECTOR = ['a[href]', 'button', 'input:not([type="hidden"])', 'select', 'textarea', 'summary', '[tabindex]', '[contenteditable]:not([contenteditable="false"])']
@@ -88,7 +116,38 @@ function installAgent({ mark, temp, dialog }) {
     if (i < 0) { known.push(el); i = known.length - 1; }
     return i;
   };
-  const rootEl = () => (mark ? document.querySelector(`[${mark}]`) : document.body);
+  // The elements of `scope` that match `selector`, in document order, with the content of an open shadow root right after its
+  // host. A slotted element is a child in the tree that holds it, so it is listed there and only there (UI-WA-78).
+  const deepAll = (selector, scope = document) => {
+    const found = [];
+    const visit = (tree) => {
+      for (const el of tree.querySelectorAll('*')) {
+        if (el.matches(selector)) found.push(el);
+        if (el.shadowRoot !== null) visit(el.shadowRoot);
+      }
+    };
+    visit(scope);
+    return found;
+  };
+  // The innermost element holding focus, not the host that `document.activeElement` names.
+  const activeElement = () => {
+    let a = document.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    return a;
+  };
+  // UI-WA-78: the parent in the rendered tree: the slot of a slotted element, the host of a shadow root.
+  const parentOf = (el) => el.assignedSlot || el.parentElement || (el.parentNode && el.parentNode.host) || null;
+  const lineage = (el) => {
+    const chain = [];
+    for (let n = el; n !== null; n = parentOf(n)) chain.push(n);
+    return chain;
+  };
+  const contains = (outer, el) => {
+    if (outer === null) throw new Error('the tagged root element of the walk is gone');
+    return lineage(el).includes(outer);
+  };
+  const delegates = (el) => el.shadowRoot !== null && el.shadowRoot.delegatesFocus;
+  const rootEl = () => (mark ? document.querySelector(`[${mark}]`) || deepAll(`[${mark}]`)[0] || null : document.body);
   // UI-WA-60: the modal of a story in dialog mode and the judged area; both stay null in every other walk.
   let modal = null;
   let area = null;
@@ -100,38 +159,83 @@ function installAgent({ mark, temp, dialog }) {
     const siblings = Array.from(el.parentNode.children).filter((c) => !c.hasAttribute(temp));
     return `${tag}:nth-child(${siblings.indexOf(el) + 1})`;
   };
+  // UI-WA-79: from a shadow root the way goes to its host, never through a slot, and ends at the body when it meets no root.
   const targetOf = (el, root = dialog ? document.body : rootEl()) => {
-    const chain = [];
-    for (let n = el; n !== null; n = n.parentElement) {
-      chain.unshift(n);
-      if (n === root) break;
+    const trees = [[]];
+    for (let n = el; n !== null;) {
+      trees[0].unshift(stepOf(n));
+      if (n === root || n === document.body) break;
+      if (n.parentElement !== null) n = n.parentElement;
+      else {
+        n = n.parentNode.host || null;
+        if (n !== null) trees.unshift([]);
+      }
     }
-    return chain.map(stepOf).join(' > ');
+    return trees.map((steps) => steps.join(' > ')).join(' >> ');
   };
   const rendered = (el) => el.getClientRects().length > 0 && window.getComputedStyle(el).visibility === 'visible';
+  const negativeTabindex = (el) => Number.parseInt(el.getAttribute('tabindex'), 10) < 0;
   const interactiveNow = (el) => {
-    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true' || el.closest('[inert]') !== null) return false;
-    const tabindex = el.getAttribute('tabindex');
-    if (tabindex !== null && Number.parseInt(tabindex, 10) < 0) return false;
+    const chain = lineage(el);
+    if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true' || chain.some((n) => n.matches('[inert]'))) return false;
+    if (negativeTabindex(el)) return false;
+    // UI-WA-80: Tab skips all that a shadow host or a slot with a negative tabindex holds, slotted content included; an ordinary
+    // ancestor excludes nothing. A closed shadow root cannot be seen from its host, so such a host is not recognised.
+    if (chain.slice(1).some((n) => (n.shadowRoot !== null || n.localName === 'slot') && negativeTabindex(n))) return false;
     // Only the first summary of a details element is its toggle.
     if (el.localName === 'summary' && !(el.parentElement && el.parentElement.localName === 'details' && el.parentElement.querySelector(':scope > summary') === el)) return false;
     return rendered(el);
   };
+  // Whether the element is rendered once the focus has just moved: a part shown or hidden with a CSS transition is still at the
+  // start of it (`visibility` of before), so the transitions of the element and of what holds it are finished first. Those of
+  // the rest of the page are left alone.
+  const renderedNow = (el) => {
+    for (const n of lineage(el)) {
+      for (const running of n.getAnimations()) if (running instanceof CSSTransition) running.finish();
+    }
+    return rendered(el);
+  };
   const stops = () => {
     const root = rootEl();
-    const all = Array.from(root.querySelectorAll(SELECTOR));
-    if (root !== document.body && root.matches(SELECTOR)) all.unshift(root);
-    return all.filter(interactiveNow);
+    // The root element itself counts, the body of a screen does not.
+    return deepAll(SELECTOR).filter((el) => el !== document.body && contains(root, el) && interactiveNow(el));
   };
+  // UI-WA-71: runs one synchronous blur or focus with the page's own focus listeners not reached: a capturing listener on
+  // window stops the event at the start of its path and is removed at once. A capturing window listener that the page
+  // registered before still runs; that is accepted, since nothing added later can get ahead of it.
+  const unseen = (act) => {
+    const types = ['blur', 'focusout', 'focus', 'focusin'];
+    const stop = (e) => e.stopImmediatePropagation();
+    // A focus move inside one shadow root never reaches window, so every open root gets the listeners too.
+    const targets = [window].concat(deepAll('*').filter((el) => el.shadowRoot !== null).map((el) => el.shadowRoot));
+    const listen = (method) => { for (const target of targets) for (const type of types) target[method](type, stop, true); };
+    listen('addEventListener');
+    try { act(); } finally { listen('removeEventListener'); }
+  };
+  // UI-WA-71, UI-WA-72: a temporary element that can hold the focus: out of the layout flow, no size and no paint, and
+  // carrying `temp`, so no path counts it.
+  const makeAside = () => {
+    const t = document.createElement('span');
+    t.setAttribute('tabindex', '-1');
+    t.setAttribute(temp, '');
+    const style = { display: 'block', position: 'fixed', width: '0', height: '0', margin: '0', padding: '0', border: '0', outline: '0', overflow: 'hidden', opacity: '0' };
+    for (const [name, value] of Object.entries(style)) t.style.setProperty(name, value, 'important');
+    return t;
+  };
+  // Puts the focus on `el`. A frame is focused through its window: after `iframe.focus()` the Chromium of the gate can keep naming
+  // that `iframe` as the active element when Tab goes on into another frame, which would be read as a revisit.
+  const giveFocus = (el, options) => ((el.localName === 'iframe' || el.localName === 'frame') && el.contentWindow !== null ? el.contentWindow.focus() : el.focus(options));
+  const take = (el) => unseen(() => giveFocus(el, { preventScroll: true, focusVisible: true }));
+  let aside = null;
   window.__uiA11y = {
     // UI-WA-60: the nearest visible aria-modal element that is the element root or wraps it, else the first visible one inside
     // it. role="dialog" alone is not looked at. True when the story is walked in dialog mode.
     modalStory() {
       const root = rootEl();
       const isModal = (el) => el.getAttribute('aria-modal') === 'true' && rendered(el);
-      for (let n = root; n !== null && modal === null; n = n.parentElement) if (isModal(n)) { modal = n; area = root; }
+      for (let n = root; n !== null && modal === null; n = parentOf(n)) if (isModal(n)) { modal = n; area = root; }
       if (modal === null) {
-        modal = Array.from(root.querySelectorAll('[aria-modal="true"]')).find(isModal) || null;
+        modal = deepAll('[aria-modal="true"]').find((el) => contains(root, el) && isModal(el)) || null;
         area = modal;
       }
       return modal !== null;
@@ -142,7 +246,7 @@ function installAgent({ mark, temp, dialog }) {
     // never got the focus (focus() does nothing behind a native modal dialog) passed nothing on. Nothing is blurred first: a
     // page may take back focus that is lost to nothing, and would move it off an element that keeps it. Focus is put back afterwards, so the Escape and Tab that may follow start where the walk stood.
     async guards(ids) {
-      const before = document.activeElement;
+      const before = activeElement();
       const found = [];
       for (const id of ids) {
         const el = known[id];
@@ -153,11 +257,13 @@ function installAgent({ mark, temp, dialog }) {
         el.focus({ preventScroll: true });
         await new Promise((resolve) => requestAnimationFrame(() => resolve()));
         el.removeEventListener('focus', onFocus);
-        const now = document.activeElement;
-        if (got && now && now !== el && now !== document.body && now !== document.documentElement) found.push(id);
+        const now = activeElement();
+        // UI-WA-80: a host that delegates focus into its own shadow root passes nothing on.
+        const delegated = delegates(el) && contains(el, now || el);
+        if (got && now && now !== el && now !== document.body && now !== document.documentElement && !delegated) found.push(id);
       }
       if (before && before !== document.body) before.focus({ preventScroll: true });
-      else if (document.activeElement) document.activeElement.blur();
+      else if (activeElement()) activeElement().blur();
       return found;
     },
     // Focus at the document start: a click of a step moves the starting point of sequential navigation, so a
@@ -170,64 +276,302 @@ function installAgent({ mark, temp, dialog }) {
       document.body.insertBefore(t, document.body.firstChild);
       t.focus({ preventScroll: true });
       t.remove();
-      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      if (activeElement() && activeElement() !== document.body) activeElement().blur();
     },
     interactive() {
       // UI-WA-61: in dialog mode only the judged area and what is inside it are candidates.
-      return stops().filter((el) => area === null || area.contains(el)).map((el) => ({
-        id: idOf(el),
-        target: targetOf(el),
-        // UI-WA-64: only tabindex="0" can make a focus guard.
-        stop: el.getAttribute('tabindex') === '0',
-        // A radio button counts as reached when any radio button of its group is (UI-WA-9).
-        group: el.localName === 'input' && el.type === 'radio' && el.name !== '' ? `${el.form ? Array.from(document.forms).indexOf(el.form) : -1}|${el.name}` : null,
-      }));
+      // A radio group is that of one form, or of the document or shadow root that holds its buttons (UI-WA-77).
+      const scopes = [];
+      const groupOf = (el) => {
+        const scope = el.form || el.getRootNode();
+        if (!scopes.includes(scope)) scopes.push(scope);
+        return `${scopes.indexOf(scope)}|${el.name}`;
+      };
+      return stops().filter((el) => area === null || contains(area, el)).map((el) => {
+        const entry = {
+          id: idOf(el),
+          target: targetOf(el),
+          // UI-WA-64: only tabindex="0" can make a focus guard.
+          stop: el.getAttribute('tabindex') === '0',
+          // A radio button counts as reached when any radio button of its group is (UI-WA-9).
+          group: el.localName === 'input' && el.type === 'radio' && el.name !== '' ? groupOf(el) : null,
+        };
+        // UI-WA-80: the host never holds focus, so it is reached through an interactive element of its shadow root.
+        const inner = delegates(el) ? deepAll(SELECTOR, el.shadowRoot).filter(interactiveNow) : [];
+        return inner.length > 0 ? Object.assign(entry, { within: inner.map(idOf) }) : entry;
+      });
     },
     snapshot() {
-      const a = document.activeElement;
+      const a = activeElement();
       // UI-WA-36: the dialog walk names where focus stands, `body` when nothing is focused.
       if (!a || a === document.body || a === document.documentElement) return dialog || modal !== null ? { kind: 'body', target: 'body' } : { kind: 'body' };
       const root = rootEl();
+      // UI-WA-73: while Tab moves through the inner stops of such a control the active element stays the control itself.
+      const native = a.matches('video[controls], audio[controls]') || (a.localName === 'input' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(a.type));
+      // UI-WA-81: while Tab moves through a frame the active element stays the `iframe`; the walk reads the inside itself.
+      const frame = a.localName === 'iframe' || a.localName === 'frame';
       if (modal !== null) {
         // UI-WA-61, UI-WA-63: passing through the modal outside the judged area, or out of the modal (target from body).
-        if (!area.contains(a)) return modal.contains(a) ? { kind: 'modal', id: idOf(a) } : { kind: 'outside', id: idOf(a), target: targetOf(a, document.body) };
-      } else if (!root.contains(a)) return dialog ? { kind: 'outside', target: targetOf(a) } : { kind: 'outside' };
+        if (!contains(area, a)) return contains(modal, a) ? { kind: 'modal', id: idOf(a), native, frame } : { kind: 'outside', id: idOf(a), native, frame, target: targetOf(a, document.body) };
+      } else if (!contains(root, a)) return dialog ? { kind: 'outside', target: targetOf(a) } : { kind: 'outside' };
       const r = a.getBoundingClientRect();
-      return { kind: 'inside', id: idOf(a), target: targetOf(a), box: { x: r.left, y: r.top, width: r.width, height: r.height } };
+      return { kind: 'inside', id: idOf(a), native, frame, target: targetOf(a), box: { x: r.left, y: r.top, width: r.width, height: r.height } };
     },
+    // UI-WA-81: handed to the browser driver, which alone can look into a frame of another origin.
+    active() { return activeElement(); },
+    // UI-WA-89: the box of the element holding focus, as in snapshot().
+    box() { const r = activeElement().getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; },
     rootTarget() { const r = rootEl(); return r === null ? null : targetOf(r); },
-    blur() { if (document.activeElement) document.activeElement.blur(); },
-    refocus(id) { known[id].focus({ preventScroll: true }); },
+    // UI-WA-85: the path of an element handed in by the browser driver.
+    targetOfElement(el) { return targetOf(el); },
+    // UI-WA-86: focus inside a frame goes to a temporary element of the dialog, which a dialog holding nothing but the frame
+    // can take too: beside the `iframe` when that is in the dialog, else last in the dialog. True when it was moved.
+    leaveFrame() {
+      const a = activeElement();
+      const root = rootEl();
+      if (root === null || !a || (a.localName !== 'iframe' && a.localName !== 'frame')) return false;
+      if (a !== root && contains(root, a)) this.placeAside(idOf(a));
+      else { aside = makeAside(); root.appendChild(aside); }
+      this.focusAside();
+      return true;
+    },
+    // UI-WA-75: the dialog element is, lies inside or holds a native modal (`showModal()`), so a wrapping host and a named
+    // content element count too.
+    nativeModal() { const r = rootEl(); return r !== null && (lineage(r).some((n) => n.matches(':modal')) || deepAll(':modal').some((m) => contains(r, m))); },
+    blur() { if (activeElement()) activeElement().blur(); },
+    refocus(id) { giveFocus(known[id], { preventScroll: true }); },
+    quietBlur() { unseen(() => { if (activeElement()) activeElement().blur(); }); },
+    // focusVisible: the look of the element is that after Tab, whatever held the focus in between.
+    quietRefocus(id) { take(known[id]); },
+    // It goes last into the parent of the element (which may be a shadow root), so no rule between the element and its next
+    // sibling changes.
+    placeAside(id) {
+      aside = makeAside();
+      // Beside an element slotted by name, only the same slot renders it.
+      if (known[id].hasAttribute('slot')) aside.setAttribute('slot', known[id].getAttribute('slot'));
+      known[id].parentNode.appendChild(aside);
+    },
+    focusAside() { take(aside); },
+    removeAside() { unseen(() => aside.remove()); aside = null; },
+    // UI-WA-72: an element hidden because nothing around it holds focus any more (`:focus-within`) cannot be focused itself:
+    // focus goes into an ancestor first, the nearest one that shows it again. When none does, the place where Tab goes on is
+    // left just before the hidden part, so that the walk continues as if nothing had been tried.
+    reopen(id) {
+      const el = known[id];
+      if (!el.isConnected) return;
+      // Up through slots and shadow roots; a slot has no box of its own and its children are only a fallback.
+      const above = (n) => n.assignedSlot || (n instanceof ShadowRoot ? n.host : n.parentNode);
+      for (let n = above(el); n !== null && n !== document && n !== document.body; n = above(n)) {
+        if (n.localName === 'slot') continue;
+        const t = makeAside();
+        n.appendChild(t);
+        take(t);
+        const shown = renderedNow(el);
+        if (shown) take(el);
+        unseen(() => t.remove());
+        if (shown) return;
+      }
+      let closed = el;
+      for (let up = parentOf(closed); up !== null && up !== document.body && !renderedNow(up); up = parentOf(closed)) closed = up;
+      const t = makeAside();
+      if (closed.hasAttribute('slot')) t.setAttribute('slot', closed.getAttribute('slot'));
+      closed.parentNode.insertBefore(t, closed);
+      take(t);
+      unseen(() => t.remove());
+    },
+    stillRendered(id) { return known[id].isConnected && renderedNow(known[id]); },
   };
 }
 
 const nextFrame = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
 
+// UI-WA-81: runs in a frame: the innermost element holding focus there, through its open shadow roots.
+const activeInFrame = () => {
+  let a = document.activeElement;
+  while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+  return a;
+};
+
+// UI-WA-89: runs in the document of the `iframe`: scrolls it into view when it is not, and says whether it did. It is in view when
+// it lies within the window and nothing covers it, asked at its middle and near its four edges: that also sees a scroll container
+// that clips it and a sticky header. One larger than the window is in view when it fills a quarter of it: Tab into its content has
+// scrolled to what has the focus there, which another scroll would move away, under a sticky header for one. `once` leaves an
+// element alone that was asked before. The scroll is instant, also where the page asks for a smooth one, so it is over when this
+// returns; on such a page the scroll of Tab itself is waited for first.
+const revealFrame = async (el, once) => {
+  if (once) {
+    if (window.__uiA11yRevealed === undefined) Object.defineProperty(window, '__uiA11yRevealed', { value: new WeakSet() });
+    if (window.__uiA11yRevealed.has(el)) return false;
+    window.__uiA11yRevealed.add(el);
+  }
+  const width = document.documentElement.clientWidth;
+  const height = document.documentElement.clientHeight;
+  let smooth = false;
+  for (let n = el; n !== null && !smooth; n = n.parentElement || n.getRootNode().host || null) smooth = window.getComputedStyle(n).scrollBehavior === 'smooth';
+  // Still once it has not moved for 10 frames; at most 120 frames.
+  for (let frames = 0, still = 0, before = ''; smooth && still < 10 && frames < 120; frames++) {
+    await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    const now = el.getBoundingClientRect();
+    const at = `${now.left} ${now.top}`;
+    still = at === before ? still + 1 : 0;
+    before = at;
+  }
+  const r = el.getBoundingClientRect();
+  const fitsX = r.width <= width;
+  const fitsY = r.height <= height;
+  const within = (start, end, size, fits) => (fits ? start >= -1 && end <= size + 1 : Math.min(end, size) - Math.max(start, 0) >= size / 4);
+  const uncovered = () => {
+    // An element that takes no pointer is never the one found at a point.
+    if (window.getComputedStyle(el).pointerEvents === 'none') return true;
+    const left = Math.max(r.left, 0) + 2;
+    const right = Math.min(r.right, width) - 2;
+    const top = Math.max(r.top, 0) + 2;
+    const bottom = Math.min(r.bottom, height) - 2;
+    if (right < left || bottom < top) return true;
+    const x = (left + right) / 2;
+    const y = (top + bottom) / 2;
+    const tree = el.getRootNode();
+    return [[x, y], [x, top], [x, bottom], [left, y], [right, y]].every((p) => tree.elementFromPoint(p[0], p[1]) === el);
+  };
+  if (within(r.left, r.right, width, fitsX) && within(r.top, r.bottom, height, fitsY) && uncovered()) return false;
+  el.scrollIntoView({ behavior: 'instant', block: fitsY ? 'center' : 'start', inline: 'nearest' });
+  return true;
+};
+
+// Runs in the frame of the element. The key stays the same between presses and differs between documents, so an element of a
+// frame that has navigated is a new one.
+const identifyInFrame = (el) => {
+  if (window.__uiA11yFrame === undefined) {
+    Object.defineProperty(window, '__uiA11yFrame', { value: { doc: `${performance.timeOrigin}-${Math.random()}`, ids: new WeakMap(), n: 0 } });
+  }
+  const s = window.__uiA11yFrame;
+  if (!s.ids.has(el)) s.ids.set(el, ++s.n);
+  // UI-WA-87: a frame that holds focus with no element of it focused names its body, which is no stop unless it is edited.
+  const stop = (el !== document.body && el !== document.documentElement) || el.isContentEditable;
+  return { key: `${s.doc}:${s.ids.get(el)}`, stop, native: el.matches('video[controls], audio[controls]') || (el.localName === 'input' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) };
+};
+
+// UI-WA-81, UI-WA-82: the element active inside the frame that holds the focus of the page, nested frames and frames of another
+// origin included, as {key, stop, native, handle}; null when it cannot be read: the frame is gone or navigating, does not answer, or
+// the page offers no element handles. Never rejects.
+// UI-WA-89: a nested `iframe` on the way is scrolled into view once, and `onReveal` is called when that scrolled.
+async function readFrame(page, onReveal, silent) {
+  if (typeof page.evaluateHandle !== 'function') return null;
+  const read = async () => {
+    let handle = await page.evaluateHandle(() => window.__uiA11y.active());
+    for (;;) {
+      const frame = await handle.asElement().contentFrame();
+      // A lazy frame that did not load has had its wait already.
+      if (silent.has(frame) && frame.url() === '') return null;
+      handle = await frame.evaluateHandle(activeInFrame);
+      if (!(await handle.evaluate((el) => el.localName === 'iframe' || el.localName === 'frame'))) break;
+      if (await handle.evaluate(revealFrame, true)) await onReveal();
+    }
+    return Object.assign(await handle.evaluate(identifyInFrame), { handle });
+  };
+  try {
+    const found = await raceDeadline(read(), Date.now() + FRAME_READ_TIMEOUT_MS);
+    return found === EXPIRED ? null : found;
+  } catch (_) {
+    return null;
+  }
+}
+
+// Judging the look of the `iframe` blurs it, and `iframe.focus()` leaves its frame with no element focused: in the Chromium of
+// the gate a nested frame then starts again at its first element, which would be read as a revisit. So the focus goes back to
+// the element of the frame that had it. A frame that is gone by now is left as it is: the next press reads it.
+async function focusInFrame(inner) {
+  try {
+    await raceDeadline(inner.handle.evaluate((el) => el.focus({ preventScroll: true, focusVisible: true })), Date.now() + FRAME_READ_TIMEOUT_MS);
+  } catch (_) { /* navigated or removed */ }
+}
+
 // UI-WA-9..11: presses Tab from the document start and judges each element focus lands on. Returns the targets of
 // the interactive elements never reached, of the elements reached without a visible focus, and of the trap.
+// A screen without a dialog starts where its steps left the focus, then goes on from the document start (UI-WA-69, UI-WA-70).
 // `dialog` (UI-WA-35, UI-WA-36): `rootMark` tags a dialog element; the walk starts from the element focused now, ends when
 // Tab lands on an element already visited, and names focus that stands outside the dialog (`focusEscaped`). `isScreen`
 // asks for `empty` (UI-WA-37), which a story never gets. A walk that is neither is a story's: its focus guards are no
 // finding (UI-WA-64), and with a modal element it runs in dialog mode (UI-WA-60..63). `emulatesFocus` (UI-WA-57): the story
 // paints its focus look without real focus, so the captures of UI-WA-10 can be equal where nothing is wrong and are not compared.
-async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false, emulatesFocus = false } = {}) {
+async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false, emulatesFocus = false, silent = new Set() } = {}) {
   await page.evaluate(installAgent, { mark: rootMark, temp: `data-${p.name}-temp`, dialog });
+  // The element focused when a walk starts in place: visited, but judged only when Tab lands on it, since script focus or a
+  // pointer click may legitimately show no ring.
+  let startId = null;
+  let startFrame = null;
+  // UI-WA-69: a screen state keeps the focus its steps left, so that a control that closes on lost focus is still open.
+  if (isScreen && !dialog) {
+    const focused = await page.evaluate(() => window.__uiA11y.snapshot());
+    if (focused.kind === 'inside') startId = focused.id;
+    // UI-WA-82: the element of a frame the walk starts on is one it has been on.
+    if (startId !== null && focused.frame === true) startFrame = focused;
+  }
+  const startedInPlace = !dialog && startId !== null;
   // A dialog is walked from where the steps left focus: opening a dialog moves focus into it.
-  if (!dialog) await page.evaluate(() => window.__uiA11y.reset());
+  if (!dialog && startId === null) await page.evaluate(() => window.__uiA11y.reset());
   const story = !dialog && !isScreen && rootMark !== null;
   const modal = story && await page.evaluate(() => window.__uiA11y.modalStory());
   const interactive = await page.evaluate(() => window.__uiA11y.interactive());
-  const visited = new Set();
+  const visited = new Set(startId === null ? [] : [startId]);
+  // UI-WA-69: what the first leg of a screen walk visited, set once the second leg runs from the document start.
+  let firstLeg = null;
+  let startJudged = false;
   const notVisible = [];
   let presses = 0;
   let released = false;
   let trap = null;
   let focusEscaped = null;
-  // The element focused when a dialog walk starts: visited, but judged only when Tab comes back to it, since script
-  // focus after a pointer click may legitimately show no ring.
-  let startId = null;
   // UI-WA-64: every element a Tab press was seen to hold focus on, wherever it is; never cleared.
   const held = new Set();
+  // UI-WA-73: the element the last press left the focus on, and how many presses in a row have stayed there.
+  let at = startId;
+  let stays = 0;
+  // UI-WA-81: the elements of frames the walk has been on, the one the focus is on, and the presses in a row on that one;
+  // UI-WA-82: the presses in a row that stayed on a frame which could not be read.
+  const inFrames = new Set();
+  let innerAt = null;
+  let innerStays = 0;
+  let unread = 0;
+  // UI-WA-87: whether a Tab press landed on an element inside a frame.
+  let landedInFrame = false;
+  // UI-WA-89: whether the walk has scrolled to an `iframe`, so that boxes are read again and looks compared again.
+  let scrolled = false;
+
+  const onReveal = async () => {
+    scrolled = true;
+    await nextFrame(page);
+  };
+  // UI-WA-89: scrolls the `iframe` that holds the focus into view when it is not. Never rejects for a frame that is gone or a
+  // page that offers no element handles, as readFrame does not.
+  const reveal = async () => {
+    if (typeof page.evaluateHandle !== 'function') return;
+    try {
+      const element = await page.evaluateHandle(() => window.__uiA11y.active());
+      if (await element.evaluate(revealFrame, false)) await onReveal();
+    } catch (_) { /* the frame is gone */ }
+  };
+  // UI-WA-81: reads the frame `snap` stands on; true when the press that stayed on its `iframe` moved inside it.
+  const movedInFrame = async (snap, stayed) => {
+    // Only on landing: while Tab moves through the frame the browser itself scrolls to what has the focus.
+    if (!stayed) await reveal();
+    const inner = await readFrame(page, onReveal, silent);
+    // The box for the focus look is that after any scroll, also one a nested frame caused.
+    if (scrolled && snap.box !== undefined) snap.box = await page.evaluate(() => window.__uiA11y.box());
+    if (inner === null) {
+      innerAt = null;
+      unread = stayed ? unread + 1 : 0;
+      return stayed && unread <= MAX_INNER_PRESSES;
+    }
+    snap.inner = inner;
+    unread = 0;
+    innerStays = stayed && inner.key === innerAt ? innerStays + 1 : 0;
+    innerAt = inner.key;
+    const fresh = !inFrames.has(inner.key);
+    inFrames.add(inner.key);
+    // A native control of a frame is one as on the page (UI-WA-73).
+    return stayed && (fresh || (inner.native && innerStays > 0 && innerStays <= MAX_INNER_PRESSES));
+  };
 
   const tab = async () => {
     await page.keyboard.press('Tab');
@@ -235,9 +579,30 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     presses++;
     const snap = await page.evaluate(() => window.__uiA11y.snapshot());
     if (snap.id !== undefined) held.add(snap.id);
+    const stayed = snap.id !== undefined && snap.id === at;
+    stays = stayed ? stays + 1 : 0;
+    at = snap.id;
+    // A move inside a native control (UI-WA-73, UI-WA-74) or inside a frame (UI-WA-81): counted as a press, looked at by no walk.
+    snap.movedInside = snap.native === true && stays > 0 && stays <= MAX_INNER_PRESSES;
+    if (snap.frame === true) snap.movedInside = await movedInFrame(snap, stayed);
+    if (snap.kind === 'inside' && snap.inner !== undefined && snap.inner.stop) landedInFrame = true;
     return snap;
   };
-  // UI-WA-10: the box extended by 8 px, captured focused and again blurred; equal pixels mean no visible focus.
+  const stillRendered = (id) => page.evaluate((i) => window.__uiA11y.stillRendered(i), id);
+  // The ways of taking the focus off a judged element, each with its way back (UI-WA-71). `seen` is the one of UI-WA-10.
+  const quietRefocus = (id) => page.evaluate((i) => window.__uiA11y.quietRefocus(i), id);
+  const seen = {
+    away: () => page.evaluate(() => window.__uiA11y.blur()),
+    back: (id) => page.evaluate((i) => window.__uiA11y.refocus(i), id),
+  };
+  const unseenBlur = { away: () => page.evaluate(() => window.__uiA11y.quietBlur()), back: quietRefocus };
+  const unseenAside = {
+    before: (id) => page.evaluate((i) => window.__uiA11y.placeAside(i), id),
+    away: () => page.evaluate(() => window.__uiA11y.focusAside()),
+    back: quietRefocus,
+    after: () => page.evaluate(() => window.__uiA11y.removeAside()),
+  };
+  // UI-WA-10: the box extended by 8 px, captured focused and again without focus; equal pixels mean no visible focus.
   const judgeFocus = async (snap) => {
     if (emulatesFocus) return;
     const b = snap.box;
@@ -247,17 +612,47 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     const y2 = Math.min(viewport.height, Math.ceil(b.y + b.height + FOCUS_MARGIN));
     if (x2 <= x || y2 <= y) { notVisible.push(snap.target); return; }
     const shot = () => page.screenshot({ clip: { x, y, width: x2 - x, height: y2 - y }, animations: 'disabled', caret: 'hide', type: 'png' });
-    const focused = await shot();
-    await page.evaluate(() => window.__uiA11y.blur());
-    const blurred = await shot();
-    await page.evaluate((id) => window.__uiA11y.refocus(id), snap.id);
-    if (png.same(focused, blurred)) notVisible.push(snap.target);
+    // UI-WA-71, UI-WA-72: in the first leg of a walk started in place the page first does not see focus leave, so that a
+    // component that closes then stays open. Pixels of an element that is gone say nothing about a focus look.
+    const inPlace = startedInPlace && firstLeg === null;
+    for (const way of inPlace ? [unseenAside, unseenBlur, seen] : [seen]) {
+      let visible = false;
+      // UI-WA-89: a frame whose content changes between the two captures changes the pixels by itself. So the look of an `iframe`
+      // counts only when the element, focused again, looks as it did before; else it is compared again, at most
+      // MAX_LOOK_RETRIES times. A frame that never stops changing then counts as having a look.
+      for (let retry = 0; ; retry++) {
+        if (way.before) await way.before(snap.id);
+        let focused;
+        try {
+          focused = await shot();
+          await way.away();
+          visible = !png.same(focused, await shot()) && (!inPlace || await stillRendered(snap.id));
+        } finally {
+          await way.back(snap.id);
+          if (way.after) await way.after();
+          if (snap.inner !== undefined) await focusInFrame(snap.inner);
+        }
+        if (!visible || !scrolled || snap.frame !== true || retry === MAX_LOOK_RETRIES || png.same(focused, await shot())) break;
+      }
+      if (visible) return;
+      if (inPlace && !(await stillRendered(snap.id))) {
+        await page.evaluate((i) => window.__uiA11y.reopen(i), snap.id);
+        if (snap.inner !== undefined) await focusInFrame(snap.inner);
+        // Closed for good: no further comparison has an element to look at.
+        if (!(await stillRendered(snap.id))) break;
+      }
+    }
+    notVisible.push(snap.target);
   };
   // UI-WA-11: one Escape and one Tab before a trap is reported.
   const release = async () => {
     released = true;
+    // At the cap there is no Tab left to see where Escape led: cut off, as inside a control.
+    if (presses >= MAX_TABS) return { movedInside: true };
     await page.keyboard.press('Escape');
-    return tab();
+    let snap = await tab();
+    while (snap.movedInside && presses < MAX_TABS) snap = await tab();
+    return snap;
   };
 
   // UI-WA-61: the presses that only bring focus to the judged area of a modal story: where they stood, to see them loop, and
@@ -273,7 +668,9 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   // The elements of `interactive` that Tab has not reached; a focus guard of a story is none (UI-WA-64).
   const unreached = async () => {
     const reached = new Set(interactive.filter((e) => e.group !== null && visited.has(e.id)).map((e) => e.group));
-    const rest = interactive.filter((e) => !visited.has(e.id) && !(e.group !== null && reached.has(e.group)));
+    // UI-WA-80: `within` are the elements a delegating host passes the focus to.
+    const landed = (e) => visited.has(e.id) || (e.within || []).some((id) => visited.has(id));
+    const rest = interactive.filter((e) => !landed(e) && !(e.group !== null && reached.has(e.group)));
     if (!story) return rest;
     const guards = new Set(await guardsAmong(rest.filter((e) => e.stop && heldNever(e.id)).map((e) => e.id)));
     return rest.filter((e) => !guards.has(e.id));
@@ -285,10 +682,14 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   };
 
   let capped = false;
+  // UI-WA-75: the presses in a row that have left the focus on `body` in a dialog walk.
+  let onBody = 0;
   if (dialog) {
     const start = await page.evaluate(() => window.__uiA11y.snapshot());
-    if (start.kind === 'inside') { startId = start.id; visited.add(start.id); } else focusEscaped = start.target;
+    if (start.kind === 'inside') { startId = at = start.id; visited.add(start.id); } else focusEscaped = start.target;
+    if (start.kind === 'inside' && start.frame === true) startFrame = start;
   }
+  if (startFrame !== null) await movedInFrame(startFrame, false);
   while (focusEscaped === null) {
     if (presses >= MAX_TABS) {
       // UI-WA-11: 200 presses that all landed on new elements are a walk cut off, not a trap.
@@ -296,7 +697,12 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
       break;
     }
     let snap = await tab();
+    if (snap.movedInside) continue;
     if (dialog) {
+      // UI-WA-75: a native modal keeps the page inert, so `body` after its last control is the browser's own interface and Tab
+      // comes back. Asked on each such press: a dialog that closed meanwhile is modal no more.
+      if (snap.kind === 'body' && onBody < MAX_BODY_PRESSES && await page.evaluate(() => window.__uiA11y.nativeModal())) { onBody++; continue; }
+      onBody = 0;
       // UI-WA-35, UI-WA-36: leaving the dialog is a finding, cycling back inside it is the end of a modal's walk.
       if (snap.kind !== 'inside') { focusEscaped = snap.target; break; }
       if (visited.has(snap.id)) {
@@ -328,28 +734,58 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
       if (visited.has(snap.id)) {
         if (released || (await unreached()).length === 0) break;
         snap = await release();
+        // Cut off inside a control or a frame: the walk is not over and nothing is known of a trap.
+        if (snap.movedInside) { capped = true; break; }
         if ((snap.kind !== 'inside' && snap.kind !== 'modal') || visited.has(snap.id)) break;
       }
       visited.add(snap.id);
       if (snap.kind === 'inside') await judgeFocus(snap);
       continue;
     }
-    if (snap.kind !== 'inside') break;
-    if (visited.has(snap.id)) {
-      if (released) { trap = snap.target; break; }
-      snap = await release();
-      if (snap.kind !== 'inside') break;
-      if (visited.has(snap.id)) { trap = snap.target; break; }
+    // UI-WA-69: the second leg ends on an element of the first, which is expected; a revisit of anything else is a trap.
+    const metFirstLeg = () => firstLeg !== null && firstLeg.has(snap.id);
+    let left = snap.kind !== 'inside';
+    if (!left && !metFirstLeg() && visited.has(snap.id)) {
+      if (released) trap = snap.target;
+      else {
+        snap = await release();
+        if (snap.movedInside) { capped = true; break; }
+        left = snap.kind !== 'inside';
+        if (!left && !metFirstLeg() && visited.has(snap.id)) trap = snap.target;
+      }
     }
+    // UI-WA-70: the start element is judged when Tab lands on it, also where that ends the walk.
+    if (!left && snap.id === startId && !startJudged && interactive.some((e) => e.id === startId)) {
+      startJudged = true;
+      await judgeFocus(snap);
+    }
+    if (trap !== null) break;
+    if (left) {
+      if (startId === null || firstLeg !== null) break;
+      // The first leg left the page: go on from the document start, with a release of its own for a trap there.
+      firstLeg = new Set(visited);
+      released = false;
+      await page.evaluate(() => window.__uiA11y.reset());
+      continue;
+    }
+    if (metFirstLeg()) break;
     visited.add(snap.id);
     await judgeFocus(snap);
   }
 
   // UI-WA-10, UI-WA-11: a walk cut off at its cap did not walk the elements after it, so none is reported unreachable.
   // A walk that focus left (UI-WA-36) did not walk the rest of the dialog, so none of it is reported unreachable.
-  const unreachable = capped || focusEscaped !== null || leak !== null ? [] : (await unreached()).map((e) => e.target);
-  // UI-WA-37: no element reached by Tab and none to reach in the root. The element a dialog walk started on does not count.
-  const empty = isScreen && interactive.length === 0 && [...visited].every((id) => id === startId);
+  let missed = capped || focusEscaped !== null || leak !== null ? [] : await unreached();
+  // UI-WA-70: what a walk started in place closed itself is not reported; Shift+Tab may reach it.
+  if (startedInPlace) {
+    const shown = [];
+    for (const e of missed) if (await stillRendered(e.id)) shown.push(e);
+    missed = shown;
+  }
+  const unreachable = missed.map((e) => e.target);
+  // UI-WA-37: no element reached by Tab and none to reach in the root. The element a walk started on does not count.
+  // UI-WA-87: an element of a frame that Tab landed on counts too, also inside the `iframe` the walk started on.
+  const empty = isScreen && interactive.length === 0 && !landedInFrame && [...visited].every((id) => id === startId);
   // cutOff: the number of elements reached when the walk was cut off at the cap, else null (UI-WA-26).
   return { unreachable, notVisible, trap, cutOff: capped ? visited.size : null, focusEscaped, leak, empty };
 }
@@ -369,24 +805,186 @@ function loadAxeBuilder() {
 
 const targetText = (target) => target.map((t) => (Array.isArray(t) ? t.join(' ') : String(t))).join(' >> ');
 
+// The value of the promise, or an error once `ms` have passed.
+async function answerWithin(promise, ms) {
+  const value = await raceDeadline(promise, Date.now() + ms);
+  if (value === EXPIRED) throw new SilentFrameError(`a frame did not answer within ${ms} ms`);
+  return value;
+}
+
+// UI-WA-83: rejects in a frame in which no script runs. A sandbox without `allow-scripts` says so itself, and a document whose scripts are off
+// (a sandbox of the response) matches the media feature `scripting: none`; any other frame is asked to run a timer, which never fires where
+// scripts do not run (the browser driver can still evaluate there) or where the thread is busy. Both values of the media feature are read,
+// so a page that replaced `matchMedia` with one that matches everything, or nothing, is judged by the timer.
+async function requireScripts(frame) {
+  const sandbox = await (await frame.frameElement()).getAttribute('sandbox');
+  if (sandbox !== null && !sandbox.toLowerCase().split(/\s+/).includes('allow-scripts')) throw new AxeError('no script runs in a sandboxed frame');
+  await frame.evaluate(() => {
+    const scripting = (value) => typeof matchMedia === 'function' && matchMedia(`(scripting: ${value})`)?.matches === true;
+    if (scripting('none') && !scripting('enabled')) throw new Error('no script runs in the frame');
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+// UI-WA-83, UI-WA-84: AxeBuilder waits for ever on a frame that runs no script or stops answering. It leaves out the content
+// of a frame whose injection or partial run fails (a null partial result of axe), and axe then judges the rest of the page,
+// the `iframe` element included; this builder makes such a frame fail, in bounded time, and keeps it in `leftOut`.
+// AxeBuilder takes the frames one after the other, so every child frame of the page, nested ones included, is asked at once when the
+// builder is made: silent frames cost their bound together, not each. The answer is kept for this scan; a frame that navigates is asked
+// anew, as is one attached since or one whose question failed in any other way. `done()` ends the listening.
+function frameBoundBuilder(AxeBuilder, page, leftOut, probeTimeoutMs, silent) {
+  const failing = async (frame, work) => {
+    try { return await work; } catch (e) { leftOut.add(frame); throw e; }
+  };
+  // Null for success, else the error: a question that no one comes to read is never an unhandled rejection.
+  const outcome = (work) => work.then(() => null, (e) => e);
+  const probe = (frame) => answerWithin(requireScripts(frame), probeTimeoutMs);
+  const children = () => page.frames().filter((frame) => frame !== page.mainFrame());
+  const unloaded = () => Promise.resolve(new SilentFrameError('a lazy frame did not load'));
+  const probed = new Map(children().map((frame) => [frame, silent.has(frame) ? unloaded() : outcome(probe(frame))]));
+  // A frame can answer and still not take the axe source in. Once one has not, the frames are not waited for one by one here either:
+  // all of them are asked and given the source at once, and the outcome is kept here.
+  let prepared = null;
+  const navigated = (frame) => { probed.delete(frame); if (prepared !== null) prepared.delete(frame); };
+  page.on('framenavigated', navigated);
+
+  class FrameBoundBuilder extends AxeBuilder {
+    // Not `super.inject`: it gives a frame 1 s of its own to take the source in and leaves out a frame that is only slow.
+    async takeSource(frame) {
+      await answerWithin(frame.evaluate(this.script()), probeTimeoutMs);
+      await answerWithin(this.axeConfigure().then((configure) => frame.evaluate(configure)), probeTimeoutMs);
+    }
+
+    async prepare(frame) {
+      if (prepared !== null && prepared.has(frame)) {
+        const failure = await prepared.get(frame);
+        if (failure === null) return;
+        if (failure instanceof SilentFrameError) throw failure;
+      }
+      const answer = await probed.get(frame);
+      if (answer instanceof SilentFrameError) throw answer;
+      if (answer !== null) await probe(frame);
+      try {
+        await this.takeSource(frame);
+      } catch (e) {
+        if (e instanceof SilentFrameError && prepared === null) {
+          prepared = new Map(children().filter((other) => other !== frame).map((other) => [other, outcome(probe(other).then(() => this.takeSource(other)))]));
+        }
+        throw e;
+      }
+    }
+
+    // A frame that fails here fails whatever `shouldThrow` says.
+    async inject(frames) {
+      for (const frame of frames) await failing(frame, this.prepare(frame));
+    }
+
+    // A child frame is handed on as its two calls, each bounded.
+    async runPartialRecursive(frame, context) {
+      if (frame === page.mainFrame() || frame.bounded === true) return super.runPartialRecursive(frame, context);
+      const call = (method) => (...args) => failing(frame, answerWithin(frame[method](...args), FRAME_SCAN_TIMEOUT_MS));
+      return super.runPartialRecursive({ bounded: true, evaluate: call('evaluate'), evaluateHandle: call('evaluateHandle') }, context);
+    }
+  }
+  return { builder: new FrameBoundBuilder({ page }), done: () => page.off('framenavigated', navigated) };
+}
+
+// UI-WA-85: the frames left out, each as the path of the `iframe` of the page that is or holds it. A frame that is gone by now
+// has no element to name.
+async function frameTargets(p, page, rootMark, frames) {
+  if (frames.size === 0) return [];
+  await page.evaluate(installAgent, { mark: rootMark, temp: `data-${p.name}-temp`, dialog: false });
+  const targets = [];
+  for (let frame of frames) {
+    try {
+      while (frame.parentFrame() !== null && frame.parentFrame() !== page.mainFrame()) frame = frame.parentFrame();
+      const element = await answerWithin(frame.frameElement(), FRAME_READ_TIMEOUT_MS);
+      targets.push(await page.evaluate((el) => window.__uiA11y.targetOfElement(el), element));
+    } catch (_) { /* the frame is detached */ }
+  }
+  return targets;
+}
+
+// Runs in the parent document of a lazy `iframe` not loaded yet: its load starts at once, wherever it is, with no scroll and no
+// focus (HTML, lazy loading attributes), and this resolves with its load event.
+const loadEager = (el) => new Promise((resolve) => {
+  el.addEventListener('load', () => resolve(), { once: true });
+  el.setAttribute('loading', 'eager');
+});
+
+// UI-WA-89: loads every `iframe` with `loading="lazy"` that has not loaded, those in shadow roots and in frames included, the
+// ones inside a frame once it has loaded, all within one bound; then puts the attribute back as the page had it, which
+// unloads nothing. Each is set once, so a page that renders the attribute again makes no loop. A page without such a frame is
+// not touched. Returns {any: one was set, silent: the frames that did not load within the bound}; these have had their wait, so
+// neither the scan nor the walk waits for them again while they stay unloaded.
+async function loadLazyFrames(page) {
+  if (typeof page.mainFrame !== 'function') return { any: false, silent: new Set() };
+  const set = [];
+  const visit = (frame) => Promise.all(frame.childFrames().map(async (child) => {
+    try {
+      // The address of a frame is empty until a document has come.
+      if (child.url() === '') {
+        const element = await child.frameElement();
+        const was = await element.getAttribute('loading');
+        if (was === null || was.toLowerCase() !== 'lazy') return;
+        set.push({ child, element, was });
+        await element.evaluate(loadEager);
+      }
+      await visit(child);
+    } catch (_) { /* the frame is gone */ }
+  }));
+  await raceDeadline(visit(page.mainFrame()), Date.now() + FRAME_READ_TIMEOUT_MS);
+  const silent = new Set(set.map((s) => s.child).filter((child) => child.url() === ''));
+  for (const { element, was } of set) {
+    try { await element.evaluate((el, value) => el.setAttribute('loading', value), was); } catch (_) { /* the frame is gone */ }
+  }
+  return { any: set.length > 0, silent };
+}
+
+// Waits for the page after a step.
+async function settleStep(pg) {
+  try { await pg.waitForLoadState('load', { timeout: STEP_TIMEOUT_MS }); } catch (_) { /* the page did not navigate */ }
+  await browserLib.settle(pg);
+  await nextFrame(pg);
+}
+
+// UI-WA-89: waits for the page once its lazy frames have loaded: settled as after a step, then quiet, both within one bound. The
+// state has passed its own wait already, so expiry is no finding and the page is checked as it is: settle waits for every image,
+// and a lazy one that is out of view never loads.
+async function settleLoaded(page) {
+  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
+  if ((await raceDeadline(settleStep(page), deadline)) === EXPIRED) return;
+  await browserLib.waitQuiet(page, SETTLE_QUIET_MS, deadline, { retryErrors: true });
+}
+
 // Runs axe and the keyboard walk on the page. `rootMark` is the attribute that tags the root element
 // of a story; null stands for the whole document of a screen. `screen` is null for a story and, for a screen state,
 // {dialogMark, dialogMissing}: the attribute that tags the dialog element (null without a `dialog`) and whether the
 // selector found none (UI-WA-33), in which case axe still runs and the walk does not. `story` holds the options of a story.
-async function checkOpenPage(p, page, viewport, rootMark, screen = null, story = {}) {
+async function checkOpenPage(p, page, viewport, rootMark, screen = null, story = {}, probeTimeoutMs = FRAME_PROBE_TIMEOUT_MS) {
+  const lazy = await loadLazyFrames(page);
+  if (lazy.any) await settleLoaded(page);
   const AxeBuilder = loadAxeBuilder();
-  let builder = new AxeBuilder({ page }).withTags(TAGS);
+  const leftOut = new Set();
+  const bound = frameBoundBuilder(AxeBuilder, page, leftOut, probeTimeoutMs, lazy.silent);
+  let builder = bound.builder.withTags(TAGS);
   if (rootMark !== null) builder = builder.include(`[${rootMark}]`);
-  const raw = await builder.analyze();
+  let raw;
+  try {
+    raw = await builder.analyze();
+  } finally {
+    bound.done();
+  }
   const violations = [];
   for (const v of raw.violations) for (const node of v.nodes) violations.push({ rule: v.id, target: targetText(node.target) });
+  const framesNotScanned = await frameTargets(p, page, rootMark, leftOut);
   if (screen !== null && screen.dialogMissing) {
-    return { violations, raw, keyboard: { unreachable: [], notVisible: [], trap: null, cutOff: null, focusEscaped: null, escapeNotClosed: null, empty: false, dialogMissing: true } };
+    return { violations, raw, framesNotScanned, keyboard: { unreachable: [], notVisible: [], trap: null, cutOff: null, focusEscaped: null, escapeNotClosed: null, empty: false, dialogMissing: true } };
   }
   const dialog = screen !== null && screen.dialogMark !== null;
-  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null, emulatesFocus: story.emulatesFocus === true });
+  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null, emulatesFocus: story.emulatesFocus === true, silent: lazy.silent });
   keyboard.escapeNotClosed = null;
-  return { violations, raw, keyboard };
+  return { violations, raw, framesNotScanned, keyboard };
 }
 
 // ---------------------------------------------------------------------------
@@ -434,68 +1032,27 @@ async function settlesWithin(promise, ms) {
   }
 }
 
-// UI-WA-19: the requests of a page in flight, and when the last one started or ended. Attached right after the page is
+// UI-WA-19: the requests of a page in flight, and the count of those that started or ended. Attached right after the page is
 // created, so a request made while the document loads is counted. A failed (aborted) request ends like a finished one.
 function trackRequests(page) {
   const open = new Set();
-  const state = { lastChange: Date.now(), inFlight: () => open.size };
-  const started = (r) => { open.add(r); state.lastChange = Date.now(); };
-  const ended = (r) => { open.delete(r); state.lastChange = Date.now(); };
+  let changes = 0;
+  const started = (r) => { open.add(r); changes += 1; };
+  const ended = (r) => { open.delete(r); changes += 1; };
   page.on('request', started);
   page.on('requestfinished', ended);
   page.on('requestfailed', ended);
-  return state;
-}
-
-// The in-page calls of a page are answered only when its main thread is free: a page that is busy for good never answers
-// one. The promise is raced against the deadline (a time in ms); EXPIRED on expiry, else its value, or its rejection. On
-// expiry the call stays pending in the page (the context is closed by the caller) and its late rejection is read by the
-// race, never left unhandled. The timer is always cleared.
-const EXPIRED = Symbol('settle wait expired');
-async function raceDeadline(promise, deadline) {
-  let timer;
-  const expiry = new Promise((resolve) => { timer = setTimeout(() => resolve(EXPIRED), Math.max(deadline - Date.now(), 0)); });
-  try {
-    return await Promise.race([promise, expiry]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// UI-WA-19: true when, for SETTLE_QUIET_MS together, no request is in flight and the DOM has had no mutation, before
-// `deadline` (the end of the 10 s of the state, SETTLE_TIMEOUT_MS after its load, shared with the settle of fonts and images
-// that runs first); false when that does not happen. One condition, so a request that starts after the page went quiet
-// restarts the window. The DOM side is a MutationObserver of the page that keeps the time of the last mutation; a
-// navigation (a redirect) discards it, and it is installed again with a fresh window.
-async function waitSettled(page, requests, deadline) {
-  while (Date.now() < deadline) {
-    let domQuietMs = 0;
-    try {
-      const answer = await raceDeadline(page.evaluate(() => {
-        if (window.__uiA11ySettle === undefined) {
-          const s = { last: performance.now() };
-          new MutationObserver(() => { s.last = performance.now(); }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-          Object.defineProperty(window, '__uiA11ySettle', { value: s });
-        }
-        return performance.now() - window.__uiA11ySettle.last;
-      }), deadline);
-      if (answer === EXPIRED) return false;
-      domQuietMs = answer;
-    } catch (_) { /* the page is navigating: the context is gone, ask again */ }
-    const netQuietMs = requests.inFlight() > 0 ? 0 : Date.now() - requests.lastChange;
-    if (domQuietMs >= SETTLE_QUIET_MS && netQuietMs >= SETTLE_QUIET_MS) return true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return false;
+  return { inFlight: () => open.size, changes: () => changes };
 }
 
 // setupTimeoutMs: the bound of a `setup` script, SETUP_TIMEOUT_MS unless a test of the driver narrows it.
+// frameProbeTimeoutMs: the bound of the answers a frame owes the axe scan, FRAME_PROBE_TIMEOUT_MS unless a test of the driver widens it.
 // workers: how many story pages the driver keeps (UI-LAY-8). A story is opened and checked on the page of one worker, the number the
 // caller passes as `worker` to openStory and checkStory (0 when it passes none); each worker's page is in a browser context of its
 // own. A screen state opens a fresh context of its own whatever the worker (UI-WA-27); the worker that takes it (the third argument of
 // checkScreen, optional) first closes its story page, so the pages alive never exceed the worker count (UI-LAY-10): the page is made
 // again if the worker opens another story.
-async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, workers = 1 }) {
+async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, frameProbeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, workers = 1 }) {
   const rootMarkAttr = `data-${p.name}-root`;
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
@@ -529,12 +1086,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true, rootWaitMs }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
-      return checkOpenPage(p, page, viewport, rootMarkAttr, null, story);
-    };
-    const settleStep = async (pg) => {
-      try { await pg.waitForLoadState('load', { timeout: STEP_TIMEOUT_MS }); } catch (_) { /* the page did not navigate */ }
-      await browserLib.settle(pg);
-      await nextFrame(pg);
+      return checkOpenPage(p, page, viewport, rootMarkAttr, null, story, frameProbeTimeoutMs);
     };
     return {
       async openStory(storyId, worker = 0) {
@@ -596,7 +1148,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
           // the start ends as the same finding. A setup is the declared readiness and skips the wait.
           if (screen.setup === null || screen.setup === undefined) {
             const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-            if ((await raceDeadline(browserLib.settle(sp), deadline)) === EXPIRED || !(await waitSettled(sp, requests, deadline))) return { failed: 'settle' };
+            if ((await raceDeadline(browserLib.settle(sp), deadline)) === EXPIRED || !(await browserLib.waitQuiet(sp, SETTLE_QUIET_MS, deadline, { requests, retryErrors: true }))) return { failed: 'settle' };
           } else {
             await browserLib.settle(sp);
           }
@@ -631,19 +1183,23 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
             }
             await settleStep(sp);
           }
-          if (screen.dialog === undefined || screen.dialog === null) return await checkOpenPage(p, sp, viewport, null, { dialogMark: null, dialogMissing: false });
+          if (screen.dialog === undefined || screen.dialog === null) return await checkOpenPage(p, sp, viewport, null, { dialogMark: null, dialogMissing: false }, {}, frameProbeTimeoutMs);
           // UI-WA-33: the first visible element the selector matches is the dialog. None within 10 s is a missing dialog
           // (axe still runs, the keyboard checks do not); a selector the browser rejects, or any browser failure while it is
           // looked for, is a screen that could not be checked, as for a step.
           const dialogMark = `data-${p.name}-dialog`;
           const found = await tagDialog(sp, screen.dialog, dialogMark);
           if (found === 'failed') return { failed: 'dialog' };
-          if (found === 'missing') return await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: true });
-          const result = await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: false });
+          if (found === 'missing') return await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: true }, {}, frameProbeTimeoutMs);
+          const result = await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: false }, {}, frameProbeTimeoutMs);
           // UI-WA-36: one Escape after the walk, whatever ended it; a dialog element still visible is not closed.
           const dialogTarget = await sp.evaluate(() => window.__uiA11y.rootTarget());
+          // UI-WA-86: an Escape sent into a frame says nothing about the dialog.
+          const left = await sp.evaluate(() => window.__uiA11y.leaveFrame());
           await sp.keyboard.press('Escape');
           await settleStep(sp);
+          // An Escape that navigates takes the page, and the temporary element, away.
+          if (left) await sp.evaluate(() => window.__uiA11y.removeAside()).catch(() => {});
           if (await sp.locator(`[${dialogMark}]`).first().isVisible()) result.keyboard.escapeNotClosed = dialogTarget;
           return result;
         } finally {
@@ -731,6 +1287,7 @@ async function runScan(p, o, createDriverFn) {
   // UI-WA-41: the route check needs the config and the printed routes only, so it is settled before any browser starts.
   if (o.routes) findings.push(...routeFindings(readRoutes(uiRoot.argRef(o.root, o.routes)), cfg.screens));
   const cutOffs = [];
+  const framesLeftOut = [];
   let count = 0;
   // UI-WA-24: the origin of the application is allowed in every page the gate opens, screens listed or not.
   const baseUrl = (p.appUrl() || '').replace(/\/+$/, '');
@@ -782,7 +1339,7 @@ async function runScan(p, o, createDriverFn) {
       for (const state of statesOf(screen)) work.push({ screen, state, setup });
     }
     const runStory = async ({ story, component }, worker) => {
-      const out = { findings: [], count: 0, cutOff: null, covered: null };
+      const out = { findings: [], count: 0, cutOff: null, covered: null, frames: [] };
       const params = await driver.openStory(story.id, worker);
       if (!params.ds || !wanted.has(params.ds)) return out;
       if (!map.elements[params.ds].components.includes(component)) return out;
@@ -812,17 +1369,19 @@ async function runScan(p, o, createDriverFn) {
       if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${state}`); return out; }
       out.count = 1;
       out.findings.push(...resultLines(`${component} ${params.ds} ${state}`, result));
+      out.frames = (result.framesNotScanned || []).map((target) => `${params.ds} ${state} ${target}`);
       if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `${params.ds} ${state} ${result.keyboard.cutOff}`;
       core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${state}.json`]), JSON.stringify(result.raw, null, 2));
       return out;
     };
     const runScreen = async ({ screen, state, setup }, worker) => {
-      const out = { findings: [], count: 1, cutOff: null, covered: null };
+      const out = { findings: [], count: 1, cutOff: null, covered: null, frames: [] };
       // UI-WA-32: `id` is what a finding writes for the screen: the bare id, or <id>/<state-name>.
       const id = state.name === null ? screen.id : `${screen.id}/${state.name}`;
       const result = await driver.checkScreen(baseUrl, { id, screen: screen.id, state: state.name, path: state.path, steps: state.steps, setup, dialog: state.dialog, allowEmpty: state.allowEmpty === true }, worker);
       if (result.failed !== undefined) { out.findings.push(`SCREEN-FAILED - screen ${id} ${result.failed}`); return out; }
       out.findings.push(...resultLines(`- screen ${id}`, result, { dialog: state.dialog, allowEmpty: state.allowEmpty === true }));
+      out.frames = (result.framesNotScanned || []).map((target) => `screen ${id} ${target}`);
       if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `screen ${id} ${result.keyboard.cutOff}`;
       core.write(artifactFile(outDir, state.name === null ? ['screens', `${screen.id}.json`] : ['screens', screen.id, `${state.name}.json`]), JSON.stringify(result.raw, null, 2));
       return out;
@@ -832,6 +1391,7 @@ async function runScan(p, o, createDriverFn) {
       findings.push(...r.findings);
       count += r.count;
       if (r.cutOff !== null) cutOffs.push(r.cutOff);
+      framesLeftOut.push(...r.frames);
       if (r.covered !== null) covered.add(r.covered);
     }
     if (ids.length > 0) {
@@ -850,6 +1410,9 @@ async function runScan(p, o, createDriverFn) {
     // UI-WA-26: a walk cut off at the cap is no finding but never silent; the file exists only when one was.
     fs.rmSync(path.join(outDir, CUT_OFF_FILE), { force: true });
     if (cutOffs.length > 0) core.write(path.join(outDir, CUT_OFF_FILE), sortedUnique(cutOffs).map((l) => `${l}\n`).join(''));
+    // UI-WA-85: a frame left out of the axe scan is no finding but never silent.
+    fs.rmSync(path.join(outDir, FRAMES_FILE), { force: true });
+    if (framesLeftOut.length > 0) core.write(path.join(outDir, FRAMES_FILE), sortedUnique(framesLeftOut).map((l) => `${l}\n`).join(''));
   } finally {
     if (driver !== null) await driver.close();
   }
@@ -1034,4 +1597,4 @@ function bind(p) {
   };
 }
 
-module.exports = { bind, createDriver, resultLines, signature, settlesWithin, tagDialog, walk, TAGS, MAX_TABS, SETUP_TIMEOUT_MS };
+module.exports = { bind, createDriver, resultLines, signature, settlesWithin, tagDialog, walk, TAGS, MAX_TABS, SETUP_TIMEOUT_MS, FRAME_PROBE_TIMEOUT_MS };

@@ -5,7 +5,8 @@
 //
 //   node angular-structure.mjs <src-dir>
 //
-// One finding per stdout line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then a summary line.
+// One finding per stdout line, `<path>[:<line>]: [angular-structure/<rule>] <message>`, then a summary line;
+// folders that hold only design are named in one `waiting for code:` line before it (UI-ANG-82).
 // Exit 0: no finding. Exit 1: at least one finding. Exit 2: a usage error (message on stderr, nothing on stdout).
 // The command works in the application root (the `appRoot` of `.claude/project-layout.json`, else the current directory): the
 // entities (base elements, blocks, screens, layouts) are found there through ui-entities.cjs of stack/ui (UI-ANG-57); no config
@@ -378,7 +379,7 @@ function check(root) {
   const discovered = discover(repoRoot);
   const { entries } = discovered;
   const { files, dirs } = walk(root);
-  const { add, sorted } = findingList('angular-structure', root);
+  const { add, sorted, waits } = findingList('angular-structure', root);
 
   const fileSet = new Set(files);
   const cache = new Map();
@@ -421,9 +422,9 @@ function check(root) {
   // palette-size, feature-index (UI-ANG-45), feature-layout (UI-ANG-74) and palette (UI-ANG-51, UI-ANG-75): the
   // component test of the last two is the same, so a spec or a story carrying the decorator text does not count.
   paletteSize(add, files, dirs);
-  featureIndex(add, fileSet, dirs);
+  featureIndex(add, fileSet, dirs, waits);
   featureLayout(add, components);
-  palette(add, dirs, components);
+  palette(add, dirs, components, waits);
 
   // description (UI-ANG-46)
   for (const rel of files) {

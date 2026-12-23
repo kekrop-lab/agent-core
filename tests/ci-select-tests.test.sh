@@ -49,8 +49,8 @@ sel "scripts/ci-run-test-group.sh
 "; runs "A2 scripts/ci-run-test-group.sh runs everything" "$ALL"
 sel "scripts/ci-select-tests.sh
 "; runs "A2 scripts/ci-select-tests.sh runs everything" "$ALL"
-sel "scripts/ci-maven-settings.xml
-"; runs "A2 scripts/ci-maven-settings.xml runs everything" "$ALL"
+sel "scripts/ci-helper.sh
+"; runs "A2 scripts/ci-helper.sh runs everything" "$ALL"
 sel "scripts/ci-test-groups/selection.map
 "; runs "A2 selection.map runs everything" "$ALL"
 sel "tests/lib/mark-ran.sh

@@ -18,7 +18,7 @@
 #   VEN-FMT-1 (a child with no declaration of its own is gated on a JDK 17)
 #   VEN-FMT-4 (verify fails naming the file; spotless:apply repairs it)
 #   VEN-FMT-5 (the default version of the formatter works on the build JVM the parent is used on)
-#   VEN-FMT-9 (the parent's own verify, as the publish job runs it, executes the check and passes; no skip)
+#   VEN-FMT-9 (the parent's own verify and its publishing build execute the check; no skip)
 #   VEN-FMT-11 (the gate works end to end on a JDK 17 build with the default formatter version)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
@@ -85,17 +85,15 @@ mvn_in "$C" verify
 assert_eq "VEN-FMT-4 after spotless:apply, verify passes the gate again" "0" "$MVN_RC"
 assert_has "VEN-FMT-4 BUILD SUCCESS after apply" "$MVN_OUT" "BUILD SUCCESS"
 
-# VEN-FMT-9: the parent's own build, as publish-maven-parent runs it (a pom-packaging project with no Java sources, a
-# release revision, no skip). The deploy step needs the registry and is not run; deploy runs verify first, which is this.
-mvn_in "$WORK_DIR/parent" verify -Drevision=1.2.3
+# VEN-FMT-9: the parent's own build (a pom-packaging project with no Java sources, no skip), and the build that
+# publishes it: scripts/central-publish.sh runs `verify` before it signs (tests/central-publish.test.sh runs it for real).
+mvn_in "$WORK_DIR/parent" verify
 assert_eq "VEN-FMT-9 verify on the parent pom itself: exit" "0" "$MVN_RC"
 assert_has "VEN-FMT-9 verify on the parent pom itself: BUILD SUCCESS" "$MVN_OUT" "BUILD SUCCESS"
 assert_has "VEN-FMT-9 the check goal was executed in the parent's own build" "$MVN_OUT" "spotless:3.12.0:check (spotless-check)"
 case "$MVN_OUT" in *[Ss]kipp*) fail "VEN-FMT-9 the check is not skipped" "the log mentions a skip" ;; esac
-PUBLISH_LINES="$(grep -E '^[[:space:]]+- mvn .* deploy' "$REPO_ROOT/.gitlab-ci.yml" || true)"
-PUBLISH_CMD="${PUBLISH_LINES%%
-*}"
-assert_has "VEN-FMT-9 the publish job runs mvn deploy" "$PUBLISH_CMD" "deploy"
+PUBLISH_CMD="$(grep -E 'mvn -B .*GPG_PLUGIN' "$REPO_ROOT/scripts/central-publish.sh" || true)"
+assert_has "VEN-FMT-9 the publishing build runs mvn verify" "$PUBLISH_CMD" " verify "
 case "$PUBLISH_CMD" in *spotless.check.skip*) fail "VEN-FMT-9 the publishing build does not set spotless.check.skip" "$PUBLISH_CMD" ;; esac
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

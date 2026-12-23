@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.66.1 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.67.0 — do not edit here; open a task in agent-core
 /*
  * tools/job-cancel.cjs — `job_cancel`. Cancels one running/stuck job by id
  * (`POST projects/:id/jobs/:job_id/cancel`) — the write counterpart to

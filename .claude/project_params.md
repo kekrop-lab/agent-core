@@ -345,18 +345,16 @@ the rules-not-rationale split: PROC-AUTH-1).
   each when it is next (`workflow_overrides.md#release-override` keeps the why).
 * Publish after the tag: `scripts/publish-release.sh`, run by the `publish-release` CI job on a
   `vX.Y.Z` tag pipeline on project `3`, mirroring the tag's full tree to the public repository.
-* **Second publish target, since Task #107: `pom.xml`** (`com.kekrop-lab.agent-core:agent-core-parent`),
-  deployed by `publish-maven-parent` on the SAME tag pipeline to project `3`'s own Maven Package Registry
-  (`${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/maven`, i.e.
-  `http://localhost:8929/api/v4/projects/3/packages/maven` from outside CI, `PRIVATE_API_V4_URL_OVERRIDE`
-  inside a runner container). Artifact version **equals the tag version** (`-Drevision=<tag without v>`
-  passed to `mvn deploy`; `pom.xml`'s own `<revision>` default `0-SNAPSHOT` is never published). Auth:
-  the CI-job-token recipe (`scripts/ci-maven-settings.xml`, also templated for a manual rehearsal with
-  `Private-Token`); no extra CI/CD variable needed. Never mirrored to the public `gitlab.com` project —
-  private-instance registry only. Consumer-facing contract: `stack/java/maven-parent.md`.
+* **Second publish target: `pom.xml`** (`org.kekrop.agent-core:agent-core-parent`), signed and uploaded to Maven
+  Central by `publish-maven-parent` (`scripts/central-publish.sh`, facts VEN-POM-*) on the SAME tag pipeline, only when
+  Central does not have the version written in `pom.xml`. That version is raised by hand when `pom.xml` changes
+  (`check-parent-version`), it is not the tag. The same job rehearses the upload on a `chore/release-vX.Y.Z` branch
+  pipeline and never publishes there. Consumer-facing contract: `stack/java/maven-parent.md`.
 * **CI/CD variables on project `3`:**
   * `PUBLIC_PUBLISH_TOKEN` — masked+protected, `api` + `write_repository` on the public mirror project.
     **Wired.**
+  * `SIGNING_KEY`, `SIGNING_KEY_PASSPHRASE`, `CENTRAL_TOKEN_USERNAME`, `CENTRAL_TOKEN_PASSWORD` — protected, for
+    `publish-maven-parent`; provisioned by the user (VEN-POM-12).
   * `PRIVATE_API_V4_URL_OVERRIDE` — not masked, not protected, value `http://gitlab:8929/api/v4`.
     Preferred over `CI_API_V4_URL` (`localhost` is unreachable inside the runner container, Task #84);
     confirmed reachable (401 without a token, 200 with one, against `projects/3`). The network mechanism
@@ -431,9 +429,8 @@ the rules-not-rationale split: PROC-AUTH-1).
     `scripts/check-contract-coverage.cjs`, `scripts/check-task-numbers.sh` — same as the previous
     bullet: pure local checks (`grep`/JSON diff over this checkout), no `GITLAB_TOKEN`/`PRIVATE-TOKEN`
     reference anywhere in any of the four, nothing to close.
-  * `publish-maven-parent`'s own inline `mvn deploy` step (`.gitlab-ci.yml`, no standalone script file)
-    — `CI_JOB_TOKEN` only, sent as `Job-Token`; `CI_JOB_TOKEN` cannot exist outside a running CI job and
-    this step has no PAT-file fallback of its own. Not session-reachable.
+  * `scripts/central-publish.sh` (`publish-maven-parent`, `check-parent-version`) — no GitLab API call and no
+    GitLab token; its Central credentials exist only as protected CI/CD variables. Not session-reachable.
   * **Net result: no accidental overlap was found to close.** The two already-closed scripts named at
     the top of this Task's own description turned out to be the whole "closable" set; every other
     CI-run script either uses no credential at all (nothing to close) or deliberately shares the

@@ -15,12 +15,20 @@
     "stage": "publish",
     "image": "maven:3.9-eclipse-temurin-17",
     "installs": [],
-    "rules": "tag",
+    "rules": "tag-or-release-branch",
     "command": [
-      "export MAVEN_ARTIFACT_VERSION=\"${CI_COMMIT_TAG#v}\"",
-      "export CI_API_V4_URL=\"${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}\"",
-      "echo \"publish-maven-parent - publishing pom.xml as ${MAVEN_ARTIFACT_VERSION} to project ${CI_PROJECT_ID}'s Maven Package Registry via ${CI_API_V4_URL}\"",
-      "mvn --batch-mode --no-transfer-progress -s scripts/ci-maven-settings.xml -Drevision=\"${MAVEN_ARTIFACT_VERSION}\" -Dmaven.auth.header.name=Job-Token -Dmaven.auth.header.value=\"${CI_JOB_TOKEN}\" deploy"
+      "if [ -n \"${CI_COMMIT_TAG:-}\" ]; then bash scripts/central-publish.sh publish; else bash scripts/central-publish.sh rehearsal; fi"
+    ],
+    "successSignature": null
+  },
+  {
+    "job": "check-parent-version",
+    "stage": "verify",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-ci:2",
+    "installs": [],
+    "rules": "mr",
+    "command": [
+      "bash scripts/central-publish.sh version-gate"
     ],
     "successSignature": null
   },

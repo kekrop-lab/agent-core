@@ -6,8 +6,8 @@ mechanics (which pom, which module map, the exact release-verification recipe) s
 own `project_patterns.md` and its release rules — this file carries only the Maven-generic template.
 
 **agent-core (this repository) now publishes this exact configuration as a resolvable `pom`-packaging
-parent POM** — a consumer on the same GitLab instance can inherit it via `<parent>` instead
-of transcribing the recipe below by hand. See `maven-parent.md` for `<parent>`, registry resolution and
+parent POM** — a consumer can inherit it via `<parent>` instead
+of transcribing the recipe below by hand. See `maven-parent.md` for `<parent>`, the parent's version and
 the Spring Boot constraint; the recipe below stays the authoritative template either way (the parent's
 own `pom.xml`, at this repository's root, is one concrete instance of it, publishing itself).
 
@@ -166,7 +166,7 @@ hold.
 * **Inherited automatically from the published parent POM** (`stack/java/maven-parent.md`):
   a consumer that takes `agent-core-parent` as `<parent>` gets both plugins' version pins and
   failsafe's goal bindings with no further declaration beyond the bare opt-in above — see that file
-  for the exact `<parent>` block and registry resolution.
+  for the exact `<parent>` block and the parent's version.
 * **Fallback for a project that cannot re-parent** (a second `<parent>` is impossible in Maven — see
   `maven-parent.md`'s Spring Boot constraint for the common reason one can't): paste this into your own
   root `pom.xml`'s `<pluginManagement>`, alongside the compiler-gate configuration above, then opt a

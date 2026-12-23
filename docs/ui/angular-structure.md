@@ -32,10 +32,10 @@ A unit is a `.ts` file (not `*.spec.ts`, `*.stories.ts`, `*.d.ts`) in which a ca
 
 ### UI-ANG-45 — `palette-size` and `feature-index` check the palette folders and the entry of a feature
 - **kind:** req
-- **depends:** UI-ANG-9, UI-ANG-10, UI-ANG-43, UI-ANG-44, UI-STR-8
+- **depends:** UI-ANG-9, UI-ANG-10, UI-ANG-43, UI-ANG-44, UI-STR-8, UI-ANG-82
 
 * `palette-size`: for every folder at or below `<src-dir>/ui/`, the group folders included, except a folder named `_support` or `design` and everything below it (the `design/` subfolder is the Designer's, UI-STR-8), the files lying directly in it are counted (every file type, folders not counted). Over 5: path is the folder; message `<n> files, at most 5`.
-* `feature-index`: path is a direct subfolder of `<src-dir>/features/` with no `index.ts`; message `no index.ts`.
+* `feature-index`: path is a direct subfolder of `<src-dir>/features/` with no `index.ts`, unless it waits for its code (UI-ANG-82); message `no index.ts`.
 
 ### UI-ANG-74 — `feature-layout` checks that a component of a feature lies in its own folder under `screens/` or `blocks/`, and a layout in its own folder under `layouts/`
 - **kind:** req
@@ -46,10 +46,17 @@ Another folder or file in a feature is not checked.
 
 ### UI-ANG-51 — `palette` reports a folder of a palette group that holds no component, outside `_support/`
 - **kind:** req
-- **depends:** UI-ANG-7, UI-ANG-43, UI-ANG-44, UI-ANG-45
+- **depends:** UI-ANG-7, UI-ANG-43, UI-ANG-44, UI-ANG-45, UI-ANG-82
 
-* `palette`: for every group folder (a direct subfolder of `<src-dir>/ui/base/` or of `<src-dir>/ui/blocks/`), every direct subfolder other than `_support` that has no component file lying directly in it is reported. A component file is a unit candidate in the sense of UI-ANG-44 (a `.ts` file, not `*.spec.ts`, `*.stories.ts` or `*.d.ts`) that contains `@Component(`; a spec, a story, a `.d.ts`, an `.mts` or an `.html` file with that text does not make the folder an element. Path is that folder; message `folder holds no palette element; non-element helpers belong in _support/`.
+* `palette`: for every group folder (a direct subfolder of `<src-dir>/ui/base/` or of `<src-dir>/ui/blocks/`), every direct subfolder other than `_support` that has no component file lying directly in it is reported, unless it waits for its code (UI-ANG-82). A component file is a unit candidate in the sense of UI-ANG-44 (a `.ts` file, not `*.spec.ts`, `*.stories.ts` or `*.d.ts`) that contains `@Component(`; a spec, a story, a `.d.ts`, an `.mts` or an `.html` file with that text does not make the folder an element. Path is that folder; message `folder holds no palette element; non-element helpers belong in _support/`.
 `_support/` below a group and everything below it are never reported. Not checked: a folder nested below an element, and a `_support` directly in `<src-dir>/ui/base/` or `<src-dir>/ui/blocks/`, which is not a group, so neither it nor anything below it is reported.
+
+### UI-ANG-82 — A folder that holds only design is no finding of `palette` or `feature-index` and is printed as waiting for code
+- **kind:** req
+- **depends:** UI-ANG-43, UI-ANG-45, UI-ANG-51, UI-STR-12
+
+A folder that `palette` (UI-ANG-51) or `feature-index` (UI-ANG-45) would report, that holds at least one file and whose files at any depth all lie below a folder named `design` inside it, is no finding of these two rules: it waits for its code. These folders are printed in one stdout line `waiting for code: <n> (<path>, <path>)` before the last line of UI-ANG-43, sorted, with the paths written as in a finding. The line is absent when there is none, and has no influence on the exit code, the last line and the number of findings.
+A folder with `design/` and any other file, and an empty folder, are judged as before. Whether design may stay without code is decided at the release checkpoint (UI-STR-12).
 
 ### UI-ANG-75 — `palette` also reports a component that lies outside its own element folder in the palette
 - **kind:** req

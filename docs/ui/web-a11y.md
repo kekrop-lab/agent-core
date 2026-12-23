@@ -35,9 +35,9 @@ The image is the variable `UI_WEB_IMAGE`, with the default of UI-WEB-35; a consu
 
 ### UI-WA-6 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
 - **kind:** req
-- **depends:** UI-WA-2, UI-WEB-27, UI-WEB-28, UI-A11Y-2
+- **depends:** UI-WA-2, UI-WEB-27, UI-WEB-28, UI-A11Y-2, UI-WA-83
 
-The page of the story is rendered as in UI-WEB-28 (deterministic, pseudo-locale off, at the `viewport` size). axe-core runs on the first element tagged with the element ID (UI-WEB-27), with exactly the rule tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. Best-practice and experimental rules are not run.
+The page of the story is rendered as in UI-WEB-28 (deterministic, pseudo-locale off, at the `viewport` size). axe-core runs on the first element tagged with the element ID (UI-WEB-27), less the frames of UI-WA-83, with exactly the rule tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` and `wcag22aa`. Best-practice and experimental rules are not run.
 Every node of every violation is a finding, with no allowlist and no severity threshold: any violation fails. Results that axe reports as `incomplete` (it cannot decide) are no finding and are kept in the artifact JSON only.
 
 ### UI-WA-7 — Findings are printed one per line, sorted in byte order, with exit 1; a clean run prints one OK line
@@ -57,26 +57,26 @@ The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --element
 `scan` and `self-test` exit 0 when clean, and 1 when there is at least one finding, when the browser cannot start, when a story fails to render, or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. They exit 2 on a usage error or a bad config (UI-WEB-3), including an `--out` inside the `design/baselines` folder of an entity (UI-SCB-2).
 The job passes the exit status through, so a status other than 0 turns it red. Neither command has an option or reads a variable that skips a check or substitutes a stub browser.
 
-### UI-WA-9 — The keyboard walk presses Tab from the start of the page and judges each element focus lands on
+### UI-WA-9 — The keyboard walk presses Tab and judges each element focus lands on
 - **kind:** req
-- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-WA-33, UI-WA-35, UI-A11Y-3, UI-A11Y-4, UI-WA-60
+- **depends:** UI-WA-2, UI-WA-6, UI-WA-7, UI-WA-33, UI-WA-35, UI-A11Y-3, UI-A11Y-4, UI-WA-60, UI-WA-69
 
-The walk starts with focus at the document start, presses Tab, and after each press records the active element. It ends when focus is on `body` or outside the root element of UI-WA-6, or after 200 presses. The interactive elements are those inside the root that are rendered and not `disabled`, not `aria-disabled="true"`, not `inert` and without `tabindex="-1"`, and that are a link with `href`, `button`, `input` other than `type="hidden"`, `select`, `textarea`, `summary`, an element with `tabindex` or `contenteditable`, or one with an ARIA role of an interactive widget (`button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `textbox`, `searchbox`, `combobox`, `slider`, `spinbutton`, `treeitem`).
+The walk starts at the document start, presses Tab, and after each press records the active element. It ends when focus is on `body` or outside the root element of UI-WA-6, or after 200 presses (screens: UI-WA-69). The interactive elements are those inside the root that are rendered and not `disabled`, not `aria-disabled="true"`, not `inert` and without `tabindex="-1"`, and that are a link with `href`, `button`, `input` other than `type="hidden"`, `select`, `textarea`, `summary`, an element with `tabindex` or `contenteditable`, or one with an ARIA role of an interactive widget (`button`, `link`, `checkbox`, `radio`, `switch`, `tab`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`, `textbox`, `searchbox`, `combobox`, `slider`, `spinbutton`, `treeitem`).
 A radio button counts as reached when any radio button of its group is.
-For a screen state with a `dialog` (UI-WA-33) the root element is the dialog element and not the page, and the walk ends otherwise as UI-WA-35 says. See UI-WA-60.
+For a screen state with a `dialog` (UI-WA-33) the root element is the dialog element and not the page, and the walk ends as UI-WA-35 says. See UI-WA-60.
 
 ### UI-WA-10 — An interactive element the walk never reaches, or reaches without a visible focus, is a finding
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-11, UI-WA-35, UI-WA-57, UI-WEB-28, UI-A11Y-3, UI-A11Y-4, UI-WA-61, UI-WA-64
+- **depends:** UI-WA-9, UI-WA-11, UI-WA-35, UI-WA-57, UI-WEB-28, UI-A11Y-3, UI-A11Y-4, UI-WA-61, UI-WA-64, UI-WA-70, UI-WA-71, UI-WA-79
 
-`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9, inside the root element of the walk (for a dialog, UI-WA-35, only inside it; for a modal story, UI-WA-61; never a focus guard of a story, UI-WA-64), on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed, and equal pixels mean no visible focus. A state that emulates focus is not judged for this (UI-WA-57). The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
-The `target` of the keyboard findings is the path from the root element to the element, each step `tag:nth-child(<n>)` or `tag#<id>` when the element has an id, joined with ` > `.
+`KEYBOARD-UNREACHABLE` names each interactive element of UI-WA-9, inside the root element of the walk (for a dialog, UI-WA-35, only inside it; for a modal story, UI-WA-61; never a focus guard of a story, UI-WA-64; for a screen walk, also UI-WA-70), on which focus never landed during a walk that was not cut off at its cap of presses (UI-WA-11). `KEYBOARD-FOCUS-NOT-VISIBLE` names each element on which focus landed and whose rendering did not change: the page region of the element's box extended by 8 CSS px is captured with the element focused and again after focus is removed (first leg of a screen walk: UI-WA-71), and equal pixels mean no visible focus. A state that emulates focus is not judged for this (UI-WA-57). The render is deterministic (UI-WEB-28), so the same sources give the same verdict.
+The `target` of the keyboard findings is the path from the root element to the element, each step `tag:nth-child(<n>)` or `tag#<id>` when the element has an id, joined with ` > ` (UI-WA-79).
 
 ### UI-WA-11 — A focus that cannot be left is a `KEYBOARD-TRAP`, naming the element holding focus
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-35, UI-A11Y-3, UI-WA-62
+- **depends:** UI-WA-9, UI-WA-35, UI-A11Y-3, UI-WA-62, UI-WA-69, UI-WA-73, UI-WA-81
 
-Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root. The walk of a dialog (UI-WA-35) or of a modal story (UI-WA-62) is the exception: Tab returning to a visited element inside it is its expected end and never a `KEYBOARD-TRAP`. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
+Focus is trapped when, inside the root element, a Tab press lands on an element already visited in this walk before focus has left the root, or visited in the second leg of UI-WA-69 (UI-WA-73, UI-WA-81 excepted). The walk of a dialog (UI-WA-35) or of a modal story (UI-WA-62) is the exception: Tab returning to a visited element inside it is its expected end and never a `KEYBOARD-TRAP`. Before the finding, the walk presses Escape once and then Tab once more: if focus then lands on `body`, outside the root, or on an element not yet visited, there is no trap, so a dialog that closes on Escape is not one.
 `KEYBOARD-TRAP` names the element that held focus when the walk gave up, once per state.
 When the 200 presses of UI-WA-9 are used up and every press landed on a new element, the walk is cut off and not trapped: it is no finding, since a large legitimate page cannot clear it, and no `KEYBOARD-UNREACHABLE` is reported for the state, because the elements after the cap were not walked.
 
@@ -139,17 +139,10 @@ The job runs the start command in the background in the job's workspace, after t
 
 ### UI-WA-19 — A screen is opened at its path, its steps are run, and the whole page is scanned and walked
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WA-47, UI-WEB-28, UI-WEB-3
+- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WA-47, UI-WEB-28, UI-WEB-3, UI-WA-69, UI-WA-83
 
-For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, waits, with no `setup`, for the page to settle (UI-WA-47), runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root, unless the state has a `dialog` (UI-WA-33): it ends when focus is on `body` or leaves the document.
+For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, waits, with no `setup`, for the page to settle (UI-WA-47), runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 (see UI-WA-83) then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root and starts and ends as UI-WA-69 says, unless the state has a `dialog` (UI-WA-33).
 The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a state that does not settle (UI-WA-47), a step whose selector matches no visible element within 10 s, a key press the browser rejects, or a `setup` that fails (UI-WA-30), is a finding that the screen could not be checked and never a pass.
-
-### UI-WA-47 — A state with no `setup` waits, bounded to 10 s, for the network to be idle and the DOM to be quiet for 300 ms before it is scanned, and one that does not settle is a finding
-- **kind:** req
-- **depends:** UI-WA-19, UI-WA-20, UI-WA-28, UI-WA-48, UI-WEB-28
-
-A state with no `setup` first waits for the page to settle: after the load event and fonts (UI-WEB-28), the network is idle and the DOM has had no mutation for 300 ms, the whole wait bounded to 10 s. Both numbers are fixed constants of the gate, with no environment variable and no config key. A state with a `setup` (UI-WA-28) skips this wait, since its `setup` is the declared readiness, and so is the way out for a screen that never goes quiet (polling, a live widget, an animation driven by script).
-A state with no `setup` that has not settled within the 10 s is a finding that the screen could not be checked (`SCREEN-FAILED - screen <id> settle`, UI-WA-48) and never a pass; a page that has not settled is not scanned.
 
 ### UI-WA-20 — A screen's findings are the lines of UI-WA-7 with `-` as the component, `screen` as the element and the screen id as the state
 - **kind:** req
@@ -271,24 +264,24 @@ A dialog whose start element has no focus ring gives `KEYBOARD-FOCUS-NOT-VISIBLE
 
 ### UI-WA-35 — With a `dialog` the keyboard walk is rooted in the dialog element: cycling inside it is its end
 - **kind:** req
-- **depends:** UI-WA-6, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-WA-33, UI-WA-36
+- **depends:** UI-WA-6, UI-WA-9, UI-WA-10, UI-WA-11, UI-WA-26, UI-WA-33, UI-WA-36, UI-WA-73, UI-WA-81
 
-The root element of the walk of UI-WA-9 is the dialog element and not the page; the axe scan (UI-WA-6) still covers the whole document. The walk starts from the element focused after the steps, not from the document start, since opening a dialog moves focus into it; it counts its presses as UI-WA-9 says and ends when Tab lands on an element of the dialog already visited in this walk, which is the expected end of a modal and never a `KEYBOARD-TRAP` (UI-WA-11), or after 200 presses (UI-WA-26).
+The root element of the walk of UI-WA-9 is the dialog element and not the page; the axe scan (UI-WA-6) still covers the whole document. The walk starts from the element focused after the steps, not from the document start, since opening a dialog moves focus into it; it counts its presses as UI-WA-9 says and ends when Tab lands on an element of the dialog already visited in this walk (UI-WA-73, UI-WA-81 excepted), which is the expected end of a modal and never a `KEYBOARD-TRAP` (UI-WA-11), or after 200 presses (UI-WA-26).
 The interactive elements of UI-WA-9 are those inside the dialog element only, so an element outside it is never a `KEYBOARD-UNREACHABLE` candidate (UI-WA-10). `KEYBOARD-UNREACHABLE` and `KEYBOARD-FOCUS-NOT-VISIBLE` inside the dialog are judged as UI-WA-10 says.
 The element focused at the start (by the application, not by Tab) counts as visited; its focus is judged for visibility only when Tab lands on it again and it is interactive, since script focus may show no ring.
 
 ### UI-WA-36 — Focus outside the dialog is `DIALOG-FOCUS-ESCAPED`, and a dialog still visible after one Escape press is `DIALOG-ESCAPE-NOT-CLOSED`
 - **kind:** req
-- **depends:** UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-35
+- **depends:** UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-35, UI-WA-75, UI-WA-86
 
-When the focused element at the start of the walk of UI-WA-35, or the element a Tab press lands on, is outside the dialog element, `body` included (nothing focused), the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as in UI-WA-10. The rest of the dialog walk is skipped; the Escape check below still runs.
-After the walk of UI-WA-35, whatever ended it, the gate presses Escape once and waits for the page to settle as UI-WA-19 does. When the dialog element is still visible, the state gets `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element, written as in UI-WA-10. A dialog element that is detached or hidden is closed.
+When the focused element at the start of the walk of UI-WA-35, or the element a Tab press lands on, is outside the dialog element, `body` included (nothing focused; UI-WA-75 excepted), the walk ends and the state gets `DIALOG-FOCUS-ESCAPED - screen <id> <target>`, once per state, the target being the path from `body` to that element, written as in UI-WA-10. The rest of the dialog walk is skipped; the Escape check below still runs.
+After the walk of UI-WA-35, whatever ended it, the gate presses Escape once (after UI-WA-86) and waits for the page to settle as UI-WA-19 does. When the dialog element is still visible, the state gets `DIALOG-ESCAPE-NOT-CLOSED - screen <id> <target>`, the target being the path from `body` to the dialog element, written as in UI-WA-10. A dialog element that is detached or hidden is closed.
 
 ### UI-WA-37 — A screen state whose walk reaches no element and whose root holds no interactive element is the finding `KEYBOARD-EMPTY`
 - **kind:** req
-- **depends:** UI-WA-2, UI-WA-9, UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-26, UI-WA-30, UI-WA-33, UI-WA-35, UI-WA-38
+- **depends:** UI-WA-2, UI-WA-9, UI-WA-10, UI-WA-19, UI-WA-20, UI-WA-26, UI-WA-30, UI-WA-33, UI-WA-35, UI-WA-38, UI-WA-87
 
-The finding is `KEYBOARD-EMPTY - screen <id>`, with no target, once per state, and is sorted with all others (UI-WA-20). It is given when the walk of UI-WA-9 reaches no element and the root element holds no interactive element as UI-WA-9 defines them: the whole document, or the dialog element of a `dialog` (UI-WA-35). A root with an interactive element the walk does not reach is `KEYBOARD-UNREACHABLE` (UI-WA-10) and not empty.
+The finding is `KEYBOARD-EMPTY - screen <id>`, with no target, once per state, and is sorted with all others (UI-WA-20). It is given (UI-WA-87 excepted) when the walk of UI-WA-9 reaches no element and the root element holds no interactive element as UI-WA-9 defines them: the whole document, or the dialog element of a `dialog` (UI-WA-35). A root with an interactive element the walk does not reach is `KEYBOARD-UNREACHABLE` (UI-WA-10) and not empty.
 The element a dialog walk starts on (UI-WA-35) is not an element the walk reached: a dialog with no interactive element is empty even when a container holds focus, and one whose only interactive element holds focus is not.
 It is given for the states of `screens` only, never for a story state (UI-WA-2), whose element may have no tab stop by design. A state that could not be checked (UI-WA-19, UI-WA-30) or whose `dialog` is missing (UI-WA-33) is not walked and so not empty. `allowEmpty: true` (UI-WA-38) turns the finding off.
 

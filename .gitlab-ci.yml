@@ -28,7 +28,7 @@ include: ['/core/ci/container-image-build.yml', '/.gitlab/image-builds.yml']
 # computes is safe to kill mid-run (nothing external is left half-done), so every
 # `verify`-stage job below is marked `interruptible: true`. A job that pushes to an
 # external system this project does not own outright — `publish-release` (the public
-# mirror) and `publish-maven-parent` (the Maven Package Registry) — is deliberately
+# mirror) and `publish-maven-parent` (Maven Central) — is deliberately
 # NOT marked: an aborted mid-push is exactly the kind of half-done external state
 # `interruptible` promises never happens. `contract-check` sits in the `publish`
 # stage for its own tag/release-branch-only `rules:` guard, but performs no write of
@@ -124,40 +124,50 @@ publish-release:
   script:
     - bash scripts/publish-release.sh
 
-# publish-maven-parent (Task #107) — publishes pom.xml, the pom-packaging parent POM this repository
-# now ships (see pom.xml's own header and stack/java/maven-parent.md), to THIS project's own Maven
-# Package Registry. Same tag-pipeline / $CI_PROJECT_ID == "3" guard as publish-release above, and for
-# the same reason: the full tree of the tag is mirrored verbatim to the public project (also project
-# "3" from the private instance's own numbering, but a genuinely different project there), so this job
-# definition runs there too and must not fire — a Maven Package Registry publish on the public mirror
-# is not this Task's scope and has no credential wired for it.
-#
-# The artifact version equals the tag version, one numbering scheme, never a second one: -Drevision is
-# set from $CI_COMMIT_TAG with the leading "v" stripped, never from pom.xml's own <revision> default
-# (0-SNAPSHOT, which is never itself published — see pom.xml). Auth is the GitLab-documented CI-job-
-# token recipe (scripts/ci-maven-settings.xml): no extra CI/CD variable to provision, CI_JOB_TOKEN is
-# already scoped to this job's own project.
-#
-# CI_API_V4_URL override (rework round 1, MR !117): pom.xml's <distributionManagement> resolves the
-# deploy URL through ${env.CI_API_V4_URL} — Maven's `env.*` reads strictly from the OS environment,
-# never from a -D system property, so the fix has to be an exported env var, not an mvn flag.
-# CI_API_V4_URL is derived from this instance's external URL (http://localhost:8929/api/v4), which is
-# NOT reachable from inside this job's own container on the runner's gitlab_default network:
-# `localhost` there resolves to the container itself, not the GitLab host — a deterministic connect
-# failure at the next real vX.Y.Z tag pipeline, the exact class of bug Task #84 already fixed for
-# scripts/publish-release.sh. Prefer the already-provisioned PRIVATE_API_V4_URL_OVERRIDE project
-# CI/CD variable (http://gitlab:8929/api/v4 — project_params.md §9) and fall back to CI_API_V4_URL
-# only when the override is unset, the same shape publish-release.sh uses.
+# publish-maven-parent (Task #107, #1416) — pom.xml, the parent POM of stack/java, on Maven Central (facts VEN-POM-*,
+# scripts/central-publish.sh). On a vX.Y.Z tag it publishes the version written in pom.xml when Central does not have it;
+# on a chore/release-vX.Y.Z branch pipeline it rehearses the same upload and drops it. Same $CI_PROJECT_ID == "3" guard
+# as publish-release above: the tree is mirrored to the public project, which must not run it. The credentials are
+# protected CI/CD variables, which only these two refs have. after_script drops what a cancelled job left armed.
+# resource_group: two uploads of one version never run side by side.
+# cache: the record of the last publish request, so that a retry does not upload again while it is still on its way
+# (keyed on the pom, hence on its version; `when: always`, as a retried job is usually a failed or cancelled one).
+# The limits: the script waits up to 1500 s for validation and again for publishing, plus the build (`timeout`), and the
+# drop in after_script waits up to 600 s (the runner cuts after_script off at 5 minutes by default).
 publish-maven-parent:
   stage: publish
   image: maven:3.9-eclipse-temurin-17
+  resource_group: publish-maven-parent
+  timeout: 1h 15m
+  variables:
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "12m"
+  cache:
+    key:
+      prefix: publish-maven-parent
+      files:
+        - pom.xml
+    paths:
+      - .central-publish-record
+    when: always
   rules:
     - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
+    - if: '$CI_COMMIT_BRANCH =~ /^chore\/release-v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_PROJECT_ID == "3"'
   script:
-    - export MAVEN_ARTIFACT_VERSION="${CI_COMMIT_TAG#v}"
-    - export CI_API_V4_URL="${PRIVATE_API_V4_URL_OVERRIDE:-$CI_API_V4_URL}"
-    - echo "publish-maven-parent - publishing pom.xml as ${MAVEN_ARTIFACT_VERSION} to project ${CI_PROJECT_ID}'s Maven Package Registry via ${CI_API_V4_URL}"
-    - mvn --batch-mode --no-transfer-progress -s scripts/ci-maven-settings.xml -Drevision="${MAVEN_ARTIFACT_VERSION}" -Dmaven.auth.header.name=Job-Token -Dmaven.auth.header.value="${CI_JOB_TOKEN}" deploy
+    - if [ -n "${CI_COMMIT_TAG:-}" ]; then bash scripts/central-publish.sh publish; else bash scripts/central-publish.sh rehearsal; fi
+  after_script:
+    - bash scripts/central-publish.sh cleanup
+
+# check-parent-version (Task #1416, fact VEN-POM-11): a pom.xml that differs from the one of the latest vX.Y.Z tag must
+# carry a greater version, or the tag pipeline would find the old version on Central and publish nothing. The script
+# fetches that tag itself (the clone may be shallow and without tags) and is red when it cannot.
+check-parent-version:
+  stage: verify
+  interruptible: true
+  image: $CI_REGISTRY_IMAGE/agent-core-ci:2
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - bash scripts/central-publish.sh version-gate
 
 # contract-check (Task #289) — this repository's first EXPENSIVE-leg check
 # (project_params.md §4): asserts that the hand-written GitLab fakes under
@@ -1207,7 +1217,7 @@ agent-layers-sync-test:
 
 # >>> agent-core managed block (bootstrap.sh) — do not edit inside >>>
 # Regenerated by agent-core's bootstrap.sh on every sync of the `tooling`
-# layer (currently agent-core@v2.66.1). Anything written INSIDE this block is
+# layer (currently agent-core@v2.67.0). Anything written INSIDE this block is
 # lost on the next sync — keep your own jobs outside it.
 #
 # instructions-drift runs the VENDORED drift guard and reads nothing but files

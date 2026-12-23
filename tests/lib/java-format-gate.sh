@@ -4,7 +4,7 @@
 # FAIL_COUNT/FAILURES accumulator and defines fail().
 #
 # A child project is a scratch directory whose pom names the REAL working-tree pom.xml as its parent
-# through <relativePath> (its ${revision} version is resolved by -Drevision, as the publish job does), so what is tested is the parent as written, not a copy of its text.
+# through <relativePath>, so what is tested is the parent as written, not a copy of its text.
 
 assert_eq() {
   [ "$3" = "$2" ] && return 0
@@ -19,6 +19,11 @@ assert_has() {
 # jdk_major - the major version of the JDK that runs Maven (the one the parent's profile keys on).
 jdk_major() {
   java -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p'
+}
+
+# parent_version - the literal version the parent pom.xml carries.
+parent_version() {
+  sed -n 's:^  <version>\(.*\)</version>.*:\1:p' "$REPO_ROOT/pom.xml" | sed -n '1p'
 }
 
 # mk_parent <dir> - the parent pom as a scratch copy at <dir>/pom.xml (a published pom is a copy too).
@@ -36,9 +41,9 @@ mk_child() {
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>
   <parent>
-    <groupId>com.kekrop-lab.agent-core</groupId>
+    <groupId>org.kekrop.agent-core</groupId>
     <artifactId>agent-core-parent</artifactId>
-    <version>\${revision}</version>
+    <version>$(parent_version)</version>
     <relativePath>$2/pom.xml</relativePath>
   </parent>
   <artifactId>format-gate-child</artifactId>

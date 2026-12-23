@@ -141,4 +141,6 @@ An inline `eslint-disable` (any form, a blanket one included) that names or cove
 | `palette-styles` | a component declaring a palette element (`implements DS-<NAME>@<v>` in a comment) links stylesheets other than the union of its elements' `styles` (the resolved `styles` of its entities, `extends` chain included, found through `ui-entities.cjs` from the application root; compared as normalized paths relative to it), or has a `styles` property, a `<style>` element, or no `encapsulation` or one other than `ViewEncapsulation.None`; a declared element with no entity, a problem of the entity or of its `extends` chain (a malformed passport, a level mismatch, an `extends` across levels, a missing base, a cycle), a `styleUrl` that is no string literal or has a backslash, a spread, an unreadable `encapsulation` and a non-literal `templateUrl` are findings too; the problems at one place are one line joined with ` | ` |
 | `disable-ban` | an inline disable names the ban rule or a `boundaries/*` or `angular-boundaries/*` rule, in any form |
 
+A folder that holds only `design/` is no finding of `palette` or `feature-index`: the script lists it in a `waiting for code:` line.
+
 The checker checks no literal user-visible text beyond what `screen-template` rejects in a feature template: the rest stays with `ui-locale-check`.

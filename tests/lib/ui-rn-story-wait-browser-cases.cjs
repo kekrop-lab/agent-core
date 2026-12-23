@@ -65,6 +65,17 @@ if (id === 'late--still') {
   var colors = ['rgb(0,0,255)', 'rgb(255,255,0)', 'rgb(255,0,255)', 'rgb(0,255,255)', 'rgb(0,0,0)'];
   colors.forEach(function (c, i) { setTimeout(function () { box(c, false); }, 150 * (i + 1)); });
   setTimeout(function () { box('rgb(0,255,0)', true); }, 150 * (colors.length + 1));
+} else if (id === 'stalled--draws') {
+  // UI-WA-88: the main thread is stalled for 450 ms again and again; 30 ms after each stall a timer draws, after the last one green and named.
+  box('rgb(255,0,0)', false);
+  var cycle = 0;
+  // Starts after the load event, so the stalls are those of the waits.
+  addEventListener('load', function () { setTimeout(function stall() {
+    var end = performance.now() + 450; while (performance.now() < end) { /* busy */ }
+    var last = ++cycle === 12;
+    setTimeout(function () { box(last ? 'rgb(0,255,0)' : (cycle % 2 ? 'rgb(0,0,255)' : 'rgb(255,0,0)'), last); }, 30);
+    if (!last) setTimeout(stall, 60);
+  }, 0); });
 } else if (id === 'never--quiet') {
   box('rgb(0,255,0)', true);
   var n = 0;
@@ -107,7 +118,7 @@ async function main() {
 
   const root = fx.project();
   const sb = path.join(root, 'storybook-static');
-  const IDS = ['late--still', 'never--quiet', 'empty--container', 'phase--completes', 'phase--stuck', 'phase--errored', 'plain--static'];
+  const IDS = ['late--still', 'never--quiet', 'empty--container', 'phase--completes', 'phase--stuck', 'phase--errored', 'plain--static', 'stalled--draws'];
   const indexOf = (ids) => {
     const index = { v: 5, entries: {} };
     for (const id of ids) index.entries[id] = { type: 'story', id, name: id, title: id, importPath: './src/btn/btn.stories.tsx' };
@@ -160,6 +171,14 @@ async function main() {
     await r.close();
   }
 
+  // UI-WA-88: the stalls take some 6 s, so this story needs the renderer's own story timeout, not the short one of the failing cases.
+  const patient = await renderer.create({ viewport: { width: 200, height: 100 }, storybookDir: sb, root });
+  try {
+    eq('UI-WA-88 UI-RN-74 a story on a page that stalls again and again is captured once its last drawing has come', '0,255,0', inBox(await patient.story('stalled--draws')));
+  } finally {
+    await patient.close();
+  }
+
   // ---- the story scan of the gate (UI-WA-55, UI-WA-56, UI-RNA-56): one story per run, so the run is its verdict
   const pages = tmp('ui-rn-story-wait-screens');
   put(pages, 'clean.html', '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Clean</title></head><body><main><h1>Clean</h1><p><button type="button">Save</button></p></main></body></html>\n');
@@ -181,6 +200,9 @@ async function main() {
     eq('UI-WA-55 a story drawn on later turns is scanned once it went still: its last drawing has no finding (exit)', 0, late1.status);
     eq('UI-WA-55 UI-RNA-56 a story drawn on later turns is scanned once it went still: the OK line with the story and the screen', 'ui-rn-a11y: OK (2 states)', late1.stdout.trim());
     check('UI-WA-56 a story drawn on later turns gives the same result in every run', late1.status === late2.status && late1.stdout === late2.stdout && late1.stderr === late2.stderr, `${late1.stdout} | ${late2.stdout}`);
+
+    const stalled = await scan('stalled--draws');
+    check('UI-WA-88 UI-WA-55 a story on a page that stalls again and again is scanned once its last drawing has come', stalled.status === 0 && stalled.stdout.trim() === 'ui-rn-a11y: OK (2 states)', stalled.stdout + stalled.stderr);
 
     const completes = await scan('phase--completes');
     check('UI-WA-55 a story whose render phase completes later is scanned after it', completes.status === 0 && completes.stdout.trim() === 'ui-rn-a11y: OK (2 states)', completes.stdout + completes.stderr);

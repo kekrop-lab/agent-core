@@ -1170,6 +1170,54 @@ src/features/orders/blocks/row/row.ts:2: [angular-structure/feature-styles] styl
 assert_eq "UI-ANG-43 the fifth finding is the palette unit, the last line the count" "src/ui/base/inputs/button/button.ts: [angular-structure/unit-test] no button.spec.ts beside it
 angular-structure: 5 findings" "$(printf '%s\n' "$OUT" | sed -n '5,6p')"
 
+# a folder that holds only design waits for its code (UI-ANG-82)
+LABEL=src/ui/base/display/label
+DEMO=src/features/demo
+design_only() {
+  new_case
+  put $LABEL/design/label.json <<'EOF'
+{}
+EOF
+  put $DEMO/screens/start/design/a/start.json <<'EOF'
+{}
+EOF
+}
+BOTH="waiting for code: 2 ($DEMO, $LABEL)"
+DEMO_FINDINGS="$DEMO: [angular-structure/feature-index] no index.ts
+$LABEL: [angular-structure/palette] $PALETTE_MSG
+angular-structure: 2 findings"
+
+design_only
+run
+assert_eq "UI-ANG-82 only design/ exits 0" "0" "$RC"
+assert_eq "UI-ANG-82 only design/ in a palette folder and in a feature" "$BOTH
+angular-structure: OK" "$OUT"
+
+for other in helper.ts label.spec.ts label.stories.ts label.d.ts README.md .gitkeep node_modules/pkg/a.js sub/a.ts; do
+  design_only
+  : | put "$LABEL/$other"
+  : | put "$DEMO/$other"
+  run
+  assert_eq "UI-ANG-82 design/ and $other exits 1" "1" "$RC"
+  assert_eq "UI-ANG-82 design/ and $other" "$DEMO_FINDINGS" "$OUT"
+done
+
+for sub in . design; do
+  new_case
+  mkdir -p "$LABEL/$sub" "$DEMO/$sub"
+  run
+  assert_eq "UI-ANG-82 an empty folder ($sub) exits 1" "1" "$RC"
+  assert_eq "UI-ANG-82 an empty folder ($sub)" "$DEMO_FINDINGS" "$OUT"
+done
+
+design_only
+rm src/features/orders/index.ts
+run
+assert_eq "UI-ANG-82 a waiting folder next to a finding exits 1" "1" "$RC"
+assert_eq "UI-ANG-82 a waiting folder next to a finding" "src/features/orders: [angular-structure/feature-index] no index.ts
+$BOTH
+angular-structure: 1 findings" "$OUT"
+
 usage_case() { # usage_case <label> <args...>
   local label="$1"; shift
   RC=0

@@ -50,7 +50,7 @@ The gate is active in a consumer whose parent is `agent-core-parent` at the vers
 - **kind:** req
 - **depends:** VEN-FMT-1, VEN-FMT-4
 
-`mvn verify` and `mvn deploy` on the parent `pom.xml` itself, as the publishing of the parent to the Maven registry runs them, execute the Spotless `check` goal like any child build. They end in BUILD SUCCESS, because a `pom`-packaging build with no Java sources has nothing to format. The publishing build does not set `spotless.check.skip`.
+`mvn verify` and `mvn deploy` on the parent `pom.xml` itself, and the Maven build that publishes the parent to Maven Central, execute the Spotless `check` goal like any child build. They end in BUILD SUCCESS, because a `pom`-packaging build with no Java sources has nothing to format. That publishing build does not set `spotless.check.skip`.
 
 ### VEN-FMT-10 — The 1.28.0 and 2.0.0 formatter releases may format the same source differently, so a build JVM moved across 21 reformats once
 - **kind:** info

@@ -103,8 +103,8 @@ class Page {
       const p = params[id] || {};
       return { ds: p.ds === undefined ? null : p.ds, state: p.state === undefined ? null : p.state };
     }
-    // The page's mutation observer of the quiet-DOM wait: the stub page never mutates, so there is nothing to install.
-    if (/MutationObserver/.test(String(fn))) return undefined;
+    // A look of the quiet-DOM wait (its observer of mutations): the stub page never mutates and is never replaced.
+    if (/MutationObserver/.test(String(fn))) return { fresh: false, mutations: 0, longTasks: 0 };
     return withDocument(fn, arg);
   }
   async evaluateHandle(fn, arg) {
@@ -116,10 +116,10 @@ class Page {
     } : null) };
   }
   // The waits of a capture after the story is shown: the predicate runs against the stub, so the render-phase wait sees a page with no
-  // preview; the quiet-DOM predicate reads a state that a MutationObserver of a real page keeps, and the stub page never mutates: it is quiet.
+  // preview.
   async waitForFunction(fn, arg, opts) {
     log({ call: 'waitForFunction', opts });
-    const value = /__uiWebQuiet/.test(String(fn)) ? true : await withDocument(fn, arg);
+    const value = await withDocument(fn, arg);
     return { jsonValue: async () => value };
   }
   async waitForSelector(sel, opts) { log({ call: 'waitForSelector', sel, opts }); }

@@ -23,7 +23,7 @@ const SLOW_DELAY_MS = 2000;
 const RUNS = 3;
 // Slack on top of the ceiling of settle() before a capture counts as hung.
 const MARGIN_MS = 5000;
-const CEILING_AND_MARGIN = browserLib.CSS_IMAGE_WAIT_MS + MARGIN_MS;
+const CEILING_AND_MARGIN = browserLib.IMAGE_WAIT_MS + MARGIN_MS;
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#f00"/></svg>';
 // The same icon inline: a data: URL needs no wait.
 const ICON_DATA = `data:image/svg+xml;base64,${Buffer.from(ICON).toString('base64')}`;
@@ -70,9 +70,13 @@ function available(name) {
 // Pages are answered at once, the .svg files after DELAY_MS; `served` counts the finished icon responses so a case can tell
 // whether settle() returned before the file was served.
 function server() {
-  const state = { served: 0 };
+  const state = { served: 0, asked: {} };
   const s = http.createServer((req, res) => {
     const name = new URL(req.url, 'http://127.0.0.1').pathname.slice(1);
+    state.asked[`/${name}`] = (state.asked[`/${name}`] || 0) + 1;
+    if (name.startsWith('lz-')) { res.writeHead(200, { 'Content-Type': 'image/png' }).end(png.encodeRgba(1, 1, Buffer.from([0, 255, 0, 255]))); return; }
+    // Never answered; close() ends the connection.
+    if (name.startsWith('never-')) return;
     if (PAGES[name] !== undefined) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGES[name]); return; }
     if (name === 'icon.svg' || name === 'other.svg' || name === 'slow.svg') {
       setTimeout(() => {
@@ -123,13 +127,78 @@ async function capture(browser, base, name, expectedIcons) {
     // settle() gets its own stop: a regression that hangs it fails this case in seconds, by name, instead of waiting for the
     // per-test timeout of the CI runner.
     let stop = null;
-    const guard = new Promise((resolve) => { stop = setTimeout(() => resolve('timeout'), browserLib.CSS_IMAGE_WAIT_MS + MARGIN_MS); });
+    const guard = new Promise((resolve) => { stop = setTimeout(() => resolve('timeout'), browserLib.IMAGE_WAIT_MS + MARGIN_MS); });
     const outcome = await Promise.race([browserLib.settle(page).then(() => 'settled'), guard]);
     clearTimeout(stop);
     const settled = { ms: Date.now() - started, servedDuring: base.state.served - before, expected: expectedIcons, timedOut: outcome === 'timeout' };
     if (settled.timedOut) return { settled, red: -1 };
     const shot = await browserLib.shootRoot(page, 'X');
     return { settled, red: redPixels(shot) };
+  } finally {
+    await context.close();
+  }
+}
+
+// UI-WEB-578: lazy images of every shape far below the fold, one path each, so the server says which were asked for.
+const LAZY_SHAPES = ['lz-plain', 'lz-srcset', 'lz-picture', 'lz-picsrc', 'lz-hidden', 'lz-upper', 'lz-sizes'];
+PAGES.shapes = `<!doctype html><html><head><meta charset="utf-8"></head><body><div style="height:20000px"></div>
+<img loading="lazy" src="lz-plain.png">
+<img loading="lazy" srcset="lz-srcset.png 1x">
+<picture><source srcset="lz-picture.png"><img loading="lazy"></picture>
+<picture><source srcset="lz-picsrc.png"><img loading="lazy" src="lz-fallback.png"></picture>
+<div style="display:none"><img loading="lazy" src="lz-hidden.png"></div>
+<img loading="LAZY" src="lz-upper.png">
+<img loading="lazy" srcset="lz-sizes.png 50w" sizes="50px">
+<img loading="lazy">
+<script>window.changes = []; window.scrolls = 0;
+addEventListener('scroll', function () { window.scrolls++; });
+new MutationObserver(function (list) { list.forEach(function (m) { window.changes.push(Array.from(document.images).indexOf(m.target) + ':' + m.target.getAttribute('loading')); }); }).observe(document.body, { subtree: true, attributeFilter: ['loading'] });</script></body></html>`;
+// Three images that are never answered (a lazy one far below the fold, one added by script, one of a stylesheet) beside an icon that is.
+PAGES.never = box(`#box::before{${ICON_BOX}mask-image:url("icon.svg");mask-size:24px 24px}#side{width:4px;height:4px;background:url("stall.svg")}`)
+  .replace('</body>', '<div id="side"></div><div style="height:20000px"></div><img id="lazy" loading="lazy" src="never-lazy.png"><script>var i = new Image(); i.src = "never-added.png"; document.body.appendChild(i);</script></body>');
+
+// The number of bounds of the image wait that ran out in the page: a count of the timers of exactly that length that fired.
+const countBounds = (ms) => {
+  window.bounds = 0;
+  const set = window.setTimeout;
+  window.setTimeout = (fn, delay, ...rest) => set(delay === ms ? () => { window.bounds++; fn(); } : fn, delay, ...rest);
+};
+
+// settle() that does not end within HUNG_MS fails its case by name instead of running into the limit of the test.
+const HUNG_MS = 60000;
+async function ends(page) {
+  let timer = null;
+  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(false), HUNG_MS); });
+  const done = await Promise.race([browserLib.settle(page).then(() => true), hung]);
+  clearTimeout(timer);
+  return done;
+}
+
+async function lazyCases(browser, base) {
+  const context = await browserLib.newContext(browser, { width: 200, height: 100 });
+  try {
+    await context.addInitScript(countBounds, browserLib.IMAGE_WAIT_MS);
+    const page = await context.newPage();
+    await page.goto(`${base.url}/shapes`);
+    check('UI-WEB-578 settle() ends on a page of lazy images far below the fold', await ends(page), 'still pending');
+    const seen = await page.evaluate(() => ({ complete: Array.from(document.images).every((i) => i.complete && (i.naturalWidth > 0 || !i.getAttribute('src') && !i.getAttribute('srcset') && i.parentElement.tagName !== 'PICTURE')), attributes: Array.from(document.images).map((i) => i.getAttribute('loading')).join(' '), changes: window.changes.slice().sort().join(' '), scrolls: window.scrolls + window.scrollY, bounds: window.bounds }));
+    eq('UI-WEB-578 every lazy image is asked for once, one hidden with display:none included', LAZY_SHAPES.map((n) => `${n} 1`).join(' '), LAZY_SHAPES.map((n) => `${n} ${base.state.asked[`/${n}.png`] || 0}`).join(' '));
+    check('UI-WEB-578 every lazy image has loaded when settle() returns, with no bound run out', seen.complete && seen.bounds === 0, JSON.stringify(seen));
+    eq('UI-WEB-578 the loading attribute is afterwards as before', 'lazy lazy lazy lazy lazy LAZY lazy lazy', seen.attributes);
+    eq('UI-WEB-578 each image that had not loaded is set once and put back once, the one with no source is not touched', [0, 1, 2, 3, 4, 5, 6].flatMap((i) => [`${i}:${i === 5 ? 'LAZY' : 'lazy'}`, `${i}:eager`]).sort().join(' '), seen.changes);
+    eq('UI-WEB-578 the page is not scrolled', 0, seen.scrolls);
+
+    await page.goto(`${base.url}/never`, { waitUntil: 'domcontentloaded' });
+    check('UI-WEB-578 settle() ends on images that are never answered', await ends(page), 'still pending');
+    const red = redPixels(await browserLib.shootRoot(page, 'X'));
+    check('UI-WEB-578 an image that is never answered does not keep the icon of a stylesheet from the capture', red >= 24 * 24 - 8, `red pixels: ${red}`);
+    const after = () => page.evaluate(() => `${window.bounds} ${document.getElementById('lazy').getAttribute('loading')}`);
+    eq('UI-WEB-578 the images of the elements and of a stylesheet cost one bound together, and the attribute is as before', '1 lazy', await after());
+    check('UI-WEB-578 a second settle() of the same document ends', await ends(page), 'still pending');
+    eq('UI-WEB-578 what did not answer is not waited for again in the same document', '1 lazy', await after());
+    await page.evaluate(() => { document.getElementById('lazy').src = 'never-other.png'; });
+    check('UI-WEB-578 settle() ends after the source of such an image changed', await ends(page), 'still pending');
+    eq('UI-WEB-578 an image that asks for another file is waited for again', '2 lazy', await after());
   } finally {
     await context.close();
   }
@@ -151,6 +220,7 @@ async function main() {
   }
   const base = await server();
   try {
+    await lazyCases(browser, base);
     for (let run = 1; run <= RUNS; run++) {
       for (const [name, files] of [['before-mask', 1], ['before-webkit-mask', 1], ['after-mask', 1], ['background', 1], ['several', 2], ['contents', 1]]) {
         const r = await capture(browser, base, name, files);
@@ -165,10 +235,10 @@ async function main() {
       // An icon whose response never ends: settle() gives up at its ceiling, not before, and the capture goes ahead.
       const stalled = await capture(browser, base, 'stalled', 0);
       check(`UI-WEB-28 a stalled icon response does not hang settle() (run ${run})`, !stalled.settled.timedOut, `settle() still pending after ${CEILING_AND_MARGIN} ms`);
-      check(`UI-WEB-28 a stalled icon response is waited for up to the ceiling (run ${run})`, stalled.settled.ms >= browserLib.CSS_IMAGE_WAIT_MS - 250, `settled after ${stalled.settled.ms} ms`);
+      check(`UI-WEB-28 a stalled icon response is waited for up to the ceiling (run ${run})`, stalled.settled.ms >= browserLib.IMAGE_WAIT_MS - 250, `settled after ${stalled.settled.ms} ms`);
       // Elements that are not rendered fetch nothing: a stalled file on them costs no wait.
       const hidden = await capture(browser, base, 'hidden', 0);
-      check(`UI-WEB-28 a stalled file on a display:none element or pseudo-element is not waited for (run ${run})`, !hidden.settled.timedOut && hidden.settled.ms < browserLib.CSS_IMAGE_WAIT_MS / 2, `settled after ${hidden.settled.ms} ms`);
+      check(`UI-WEB-28 a stalled file on a display:none element or pseudo-element is not waited for (run ${run})`, !hidden.settled.timedOut && hidden.settled.ms < browserLib.IMAGE_WAIT_MS / 2, `settled after ${hidden.settled.ms} ms`);
       // A data: URL needs no wait: it resolves well before a served file of the same icon (SLOW_DELAY_MS). The twin proves the
       // bound is a real wait; the data: case must stay under it, not under a figure settle()'s own cost on a loaded runner can reach.
       const twin = await capture(browser, base, 'data-twin', 1);

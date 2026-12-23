@@ -53,7 +53,7 @@ group tests-eslint          scripts/ci-test-groups/eslint.list
 always tests-core tests-core-coreutils
 
 # The CI definition, EVERY scripts/ci-* (helpers such as ci-run-test-group.sh, ci-select-tests.sh,
-# ci-maven-settings.xml, a future ci-timing.sh - and this map), the shared test libraries, test
+# ci-test-groups, a future ci-timing.sh - and this map), the shared test libraries, test
 # fixtures and the installer touch every group's environment: run everything. The one exemption is
 # the group list files (data: claimed by their own group, plus tests-core through scripts/*).
 exempt scripts/ci-test-groups/*.list
@@ -74,8 +74,8 @@ watch tests-core-curl tooling/*
 # tests-alpine: the drift guard, the publish script and the header stamp, on a bare alpine.
 watch tests-alpine tooling/* scripts/publish-release.sh scripts/install.sh.in
 
-# tests-maven: the Java agent-layer check/packaging (stack/java, the parent pom.xml).
-watch tests-maven stack/java/* pom.xml
+# tests-maven: the Java agent-layer check/packaging (stack/java, the parent pom.xml) and its publish to Maven Central.
+watch tests-maven stack/java/* pom.xml scripts/central-publish.sh
 
 # tests-maven-jdk25 (#1145): tests/java-format-gate.test.sh and tests/lib/java-format-gate.sh (an `all` path) run the parent pom.xml
 # as the <parent> of scratch projects; the stack/java prose is never read by it. The pom is the one repository file it reads.
@@ -94,7 +94,7 @@ watch agent-layers-sync-test stack/java/tooling/*
 # ui-rn-renderer.cjs (and reads ui-rn-screenshots.cjs as text), stack/ui/tooling/ui-browser.cjs and
 # stack/ui/tooling/ui-png.cjs; ui-rn-renderer.cjs requires only ui-browser.cjs. tests/lib/* is an `all` path.
 # The Playwright image/version lives in .gitlab-ci.yml (an `all` path). Watch the react-native tooling dir whole.
-# #1005: tests/ui-web-a11y-browser.test.sh -> tests/lib/ui-web-a11y-browser-cases.cjs runs stack/ui-web/tooling/ui-web-a11y.cjs, which
+# #1005: tests/ui-web-a11y-browser.test.sh -> tests/lib/ui-web-a11y-browser-cases.cjs (and the ui-web-a11y-*-browser files split off it) runs stack/ui-web/tooling/ui-web-a11y.cjs, which
 # requires ui-web-config.cjs and, from stack/ui/tooling, ui-a11y-core.cjs (-> ui-a11y-fixtures.cjs, ui-screens.cjs via the config), ui-screenshots-core.cjs (-> ui-linkage.cjs,
 # ui-affected.cjs, ui-png.cjs, ui-files.cjs) and ui-browser.cjs. Watch the web tooling dir whole and those files. #1006: tests/ui-rn-a11y-browser.test.sh runs stack/ui-react-native/tooling/ui-rn-a11y.cjs, the same engine with the React Native profile (its tooling dir is watched whole).
 # #1105: tests/ui-determinism-browser.test.sh loads stack/ui/tooling/ui-determinism.js in a real page, so a change to that file alone runs this group.

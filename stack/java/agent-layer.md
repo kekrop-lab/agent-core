@@ -3,7 +3,7 @@
 Describes how a Java library ships its own framework/library-specific agent rules as a separate
 Maven artifact next to its jar — never inside the jar itself, so the rules never leak into
 application runtime. **The producer needs no agent-core Maven artifact at all** — no `<parent>`,
-no plugin resolved from agent-core's own registry. Both the producer and the consumer already
+no plugin from agent-core. Both the producer and the consumer already
 vendor agent-core's `.claude/` (that is what "vendoring `stack/java`" means), so everything the
 producer needs to build and check its own layer already ships there.
 
@@ -23,7 +23,7 @@ Earlier revisions of this document made the parent-POM published by this reposit
 (`maven-parent.md`) the only supported way to build the zip — an opt-in profile a consumer module
 switched on. That profile was removed, for four reasons:
 
-1. **Every build had to resolve agent-core's own private Package Registry** — a hard dependency for
+1. **Every build had to resolve agent-core's own, then private, Package Registry** — a hard dependency for
    a library that has nothing else to do with agent-core.
 2. **It leaked into the library's own consumers** through the deployed pom's `<parent>` chain.
 3. **Maven allows exactly one `<parent>`.** A library with its own root/corporate parent, or one

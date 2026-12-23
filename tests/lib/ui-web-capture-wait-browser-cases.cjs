@@ -10,7 +10,10 @@
 
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
+const cp = require('child_process');
+const { pathToFileURL } = require('url');
 const { eq, check, tmp, put, finish, reached } = require('./ui-assert.cjs');
 
 const REPO = path.resolve(__dirname, '..', '..');
@@ -26,6 +29,20 @@ function available(name) {
 }
 
 const BOUND_MS = 2000;
+// UI-WEB-578: a capture that waits for ever fails its case after this long instead of running into the limit of the test.
+const HUNG_MS = 60000;
+const bounded = (work) => {
+  let timer = null;
+  const hung = new Promise((resolve) => { timer = setTimeout(() => resolve(null), HUNG_MS); });
+  return Promise.race([work, hung]).finally(() => clearTimeout(timer));
+};
+// A red image far below the fold: red pixels in a capture are that image.
+const LAZY_HTML = '<div data-ds="DS-BTN@1" style="width:100px"><div style="height:6000px"></div><img alt="" loading="lazy" src="red.png" width="20" height="20"></div>';
+const redPixels = (buf) => {
+  const d = png.decode(buf);
+  const ch = d.colorType === 6 ? 4 : 3;
+  return d.rows.reduce((n, row) => { for (let x = 0; x < d.width; x++) if (row[x * ch] === 255 && row[x * ch + 1] === 0 && row[x * ch + 2] === 0) n++; return n; }, 0);
+};
 
 async function main() {
   const playwright = available('playwright');
@@ -46,6 +63,8 @@ async function main() {
 
   const root = tmp('ui-web-capture-wait');
   const sb = path.join(root, 'storybook-static');
+  put(sb, 'red.png', png.encodeRgba(1, 1, Buffer.from([255, 0, 0, 255])));
+  put(root, 'lazy.html', `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0}</style></head><body>${LAZY_HTML.replace('red.png', 'storybook-static/red.png')}</body></html>`);
   put(sb, 'iframe.html', `<!doctype html><html><head><meta charset="utf-8"><style>
 body { margin: 0; }
 </style></head><body>
@@ -62,10 +81,34 @@ if (id === 'late--still') {
   box('rgb(255,0,0)');
   var colors = ['rgb(0,0,255)', 'rgb(255,255,0)', 'rgb(255,0,255)', 'rgb(0,255,255)', 'rgb(0,0,0)', 'rgb(0,255,0)'];
   colors.forEach(function (c, i) { setTimeout(function () { box(c); }, 150 * (i + 1)); });
+} else if (id === 'stalled--draws') {
+  // UI-WA-88: the main thread is stalled for 450 ms again and again; 30 ms after each stall a timer draws, and after the last one green.
+  box('rgb(255,0,0)');
+  var cycle = 0;
+  (function stall() {
+    var end = performance.now() + 450; while (performance.now() < end) { /* busy */ }
+    var last = ++cycle === 12;
+    setTimeout(function () { box(last ? 'rgb(0,255,0)' : (cycle % 2 ? 'rgb(0,0,255)' : 'rgb(255,0,0)')); }, 30);
+    if (!last) setTimeout(stall, 60);
+  })();
+} else if (id.indexOf('chunked--') === 0) {
+  // UI-WA-88: long tasks back to back, with no mutation in between; green only after the last one.
+  var S = { 'chunked--long': [500, 0, 20], 'chunked--short': [120, 0, 30], 'chunked--paused': [500, 30, 8] }[id];
+  box('rgb(255,0,0)');
+  var done = 0;
+  setTimeout(function go() {
+    var end = performance.now() + S[0]; while (performance.now() < end) { /* busy */ }
+    if (++done < S[2]) setTimeout(go, S[1]); else box('rgb(0,255,0)');
+  }, 0);
 } else if (id === 'never--quiet') {
   box('rgb(0,255,0)');
   var n = 0;
   setInterval(function () { container.firstChild.setAttribute('data-n', String(n++)); }, 50);
+} else if (id === 'lazy--element') {
+  container.innerHTML = ${JSON.stringify(LAZY_HTML)};
+} else if (id === 'lazy--screen') {
+  body.removeAttribute('data-ui-web-ds'); body.setAttribute('data-ui-web-screen', 'SCR-LAZY');
+  container.innerHTML = ${JSON.stringify(LAZY_HTML)};
 } else if (id === 'empty--container') {
   // The container stays empty and no root ever appears.
 } else if (id === 'no--container') {
@@ -130,8 +173,75 @@ if (id === 'late--still') {
       errored.error instanceof browserLib.BrowserError && /phase--errored/.test(errored.error.message), errored.error && errored.error.message);
     const none = await r.story('plain--static');
     eq('UI-WEB-303 a page with no render phase skips only that wait and is captured', '0,255,0', inBox(none));
+    const element = await bounded(r.story('lazy--element'));
+    check('UI-WEB-578 the capture of an element story shows the lazy image far below the fold', element !== null && redPixels(element.png) === 400, element === null ? 'hung' : String(redPixels(element.png)));
+    if (element !== null) {
+      const screen = await bounded(r.screenStory('lazy--screen', 200));
+      check('UI-WEB-578 the whole-page capture of a screen story shows the lazy image far below the fold', screen !== null && redPixels(screen.png) === 400, screen === null ? 'hung' : String(redPixels(screen.png)));
+    }
   } finally {
     await r.close();
+  }
+
+  // UI-WEB-578: the command of the Designer's check, on a page read from disk.
+  const shot = cp.spawnSync(process.execPath, [path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-shot.cjs'), path.join(root, 'lazy.html'), '--out', path.join(root, 'shot'), '--root', root], { encoding: 'utf8', timeout: HUNG_MS });
+  const shotFile = path.join(root, 'shot', 'lazy.png');
+  check('UI-WEB-578 ui-web-shot ends and its image shows the lazy image far below the fold', shot.status === 0 && redPixels(fs.readFileSync(shotFile)) === 400, `status ${shot.status} ${shot.signal} ${shot.stderr}`);
+
+  // UI-WA-88: the stalls take some 6 s, so this story needs the renderer's own story timeout, not the short one of the failing cases.
+  const patient = await renderer.create({ viewport: { width: 200, height: 100 }, storybookDir: sb });
+  try {
+    eq('UI-WA-88 UI-WEB-302 a story on a page that stalls again and again is waited for until its last drawing has come', '0,255,0', inBox(await patient.story('stalled--draws')));
+    for (const shape of ['long', 'short', 'paused']) {
+      eq(`UI-WA-88 UI-WEB-302 a story rendered in long tasks back to back (${shape}) is captured after the change that follows the last one`, '0,255,0', inBox(await patient.story(`chunked--${shape}`)));
+    }
+  } finally {
+    await patient.close();
+  }
+
+  // UI-WEB-303: a page that is gone during the wait of a story is the error of the browser, at once and with its own text; the wait of a
+  // screen (retryErrors) goes on to its bound instead and is not quiet.
+  const browser = await browserLib.launch();
+  try {
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${pathToFileURL(path.join(sb, 'iframe.html')).href}?id=never--quiet`);
+    setTimeout(() => { page.close().catch(() => {}); }, 500);
+    let error = null;
+    try { await browserLib.waitForStoryRendered(page, 'never--quiet', { storyTimeoutMs: 8000 }); } catch (e) { error = e; }
+    check('UI-WEB-303 a page closed during the wait of a story fails at once with the text of the browser, not as a DOM that is not quiet',
+      error !== null && !(error instanceof browserLib.BrowserError) && /closed/i.test(error.message), error && error.message);
+    eq('UI-WA-47 the wait of a screen on a page that is gone ends at its bound and is not quiet', false, await browserLib.waitQuiet(page, 300, Date.now() + 500, { retryErrors: true }));
+  } finally {
+    await browser.close();
+  }
+
+  // UI-WA-88: what the time of an answer says must not decide. A page is wrapped so that the looks of the wait meet what a loaded machine
+  // does to them, the same way on every machine: its answers come late, or the loop of Node is held after each one, so that the next look
+  // is sent at the end of a long task and is answered at once. The page's own record of its long tasks decides instead.
+  const looking = await browserLib.launch();
+  try {
+    const context = await looking.newContext();
+    // A new page for each case: the timers of a page outlive setContent.
+    const open = async (html) => { const page = await context.newPage(); await page.setContent(html); return page; };
+    const answeredLate = (page) => ({ evaluate: async (fn, arg) => { const answer = await page.evaluate(fn, arg); await new Promise((resolve) => setTimeout(resolve, 80)); return answer; } });
+    const nodeHeld = (page) => ({ evaluate: async (fn, arg) => { const answer = await page.evaluate(fn, arg); setImmediate(() => { const end = performance.now() + 90; while (performance.now() < end) { /* held */ } }); return answer; } });
+    const still = '<p id="t">still</p>';
+    eq('UI-WA-88 UI-WA-47 a quiet page whose every answer is late, as on a loaded machine, is quiet', true, await browserLib.waitQuiet(answeredLate(await open(still)), 300, Date.now() + 30000));
+    // 30 tasks of 120 ms back to back, the DOM changed only after the last one: in the page itself, or in a child frame of it.
+    const tasks = (target) => `var n = 0; setTimeout(function go() { var end = performance.now() + 120; while (performance.now() < end) { /* busy */ } if (++n < 30) setTimeout(go, 0); else ${target}.getElementById('t').textContent = 'after'; }, 0);`;
+    for (const [where, html] of [['the page', `<p id="t">before</p><script>${tasks('document')}</script>`], ['a child frame', `<p id="t">before</p><iframe srcdoc="<script>${tasks('parent.document')}</script>"></iframe>`]]) {
+      const page = await open(html);
+      const quiet = await browserLib.waitQuiet(nodeHeld(page), 300, Date.now() + 30000);
+      eq(`UI-WA-88 long tasks of ${where} back to back are no quiet while the loop of Node is held: quiet only after the change that follows them`, 'true after', `${quiet} ${await page.textContent('#t')}`);
+    }
+    // A page that replaced PerformanceObserver, or has none, is judged without the record of tasks, and its wait still ends.
+    for (const [how, script] of [['replaced', 'window.PerformanceObserver = function () { return { observe: function () {}, takeRecords: function () {} }; };'], ['removed', 'delete window.PerformanceObserver;']]) {
+      eq(`UI-WA-47 a quiet page whose PerformanceObserver is ${how} is quiet`, true, await browserLib.waitQuiet(await open(`${still}<script>${script}</script>`), 300, Date.now() + 30000));
+      const changing = await open(`${still}<script>${script} setInterval(function () { document.getElementById('t').textContent = Math.random(); }, 50);</script>`);
+      eq(`UI-WA-47 a page that keeps changing and whose PerformanceObserver is ${how} ends at its bound, not quiet`, false, await browserLib.waitQuiet(changing, 300, Date.now() + 1500));
+    }
+  } finally {
+    await looking.close();
   }
 
   finish('the real screenshot renderer, with a real Chromium, waits for the content, the completed render and a quiet DOM of a story before it captures, fails a story that does not reach them, and keeps NO-ROOT for an empty container');

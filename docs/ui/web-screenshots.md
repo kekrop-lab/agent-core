@@ -33,6 +33,15 @@ A story page counts as present once Storybook marks it with the class `sb-show-m
 The page is rendered at a device scale factor of 1 with animations and transitions disabled, the text caret hidden and the pseudo-locale off, after the fonts and images have loaded. The pseudo-locale toggle button (UI-PSL-3) is hidden too, so it never lands in an image, whichever pixels the element's box covers. Fonts come from files of the repository and not from the machine, so the same sources give the same pixels in the CI image.
 Two images are equal only when they have the same size, every channel of every pixel differs by at most `channelTolerance` levels, and at most the share `pixelTolerance` of the pixels differ at all (both keys of UI-WEB-3). With both keys 0 the comparison is exact, a single differing pixel being a difference. A difference of size, or an image that cannot be decoded, is a difference whatever the tolerance.
 
+### UI-WEB-578 — Lazy images are loaded with no scroll before a capture or a check, and the wait for images is bounded
+- **kind:** req
+- **depends:** UI-WEB-28, UI-WA-47
+
+Before a page or a story is captured or checked, by the screenshot renderers of the web and React Native layers, by `ui-web-shot` and by the accessibility gates, every `<img>` with `loading="lazy"` that has not loaded is loaded wherever it stands, with no scroll, and its attribute is afterwards as before. So a whole-page capture shows a lazy image below the fold.
+The images meant here are those of the page's own document: its `<img>` elements and those its stylesheets draw with `mask-image`, `-webkit-mask-image` or `background-image`. Images inside shadow roots and in child frames are neither loaded nor waited for.
+The wait for these images is bounded by a fixed time. When it runs out, the capture or the check goes on without the image, as with one that failed to load.
+That bound is of this wait alone: a screen state with no `setup` still needs an idle network (UI-WA-47), so there a request that never ends stays `SCREEN-FAILED - screen <id> settle`.
+
 ### UI-WEB-29 — A run compares each sample with its baseline and each state story with the same baseline
 - **kind:** req
 - **depends:** UI-PAL-6, UI-LNK-11, UI-WEB-18, UI-WEB-25, UI-WEB-28, UI-WEB-31, UI-WEB-99, UI-WEB-269, UI-WEB-275, UI-WEB-282, UI-WEB-567

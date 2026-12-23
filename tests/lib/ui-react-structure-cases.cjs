@@ -575,6 +575,31 @@ expect('UI-RCT-50 UI-RCT-35 disable-ban: a comment in JSX braces after a backtic
   at(`${literalWanted} | <style> element in a component`));
 }
 
+// ---- a folder that holds only design waits for its code (UI-ANG-82) ----------------------------------------------------
+{
+  const LABEL = 'src/ui/base/display/label';
+  const DEMO = 'src/features/demo';
+  const only = { [`${LABEL}/design/label.json`]: '{}', [`${DEMO}/screens/start/design/a/start.json`]: '{}' };
+  const both = `waiting for code: 2 (${DEMO}, ${LABEL})`;
+  const noElement = [LABEL, 'palette', 'folder holds no palette element; non-element helpers belong in _support/'];
+  const noIndex = [DEMO, 'feature-index', 'no index.ts'];
+  const says = (name, dir, status, out) => {
+    const got = run(dir);
+    eq(`UI-ANG-82 UI-RCT-44 ${name}`, `${status}|${out}`, `${got.status}|${got.out}`);
+  };
+  says('only design/ in a palette folder and in a feature', tree(only), 0, `${both}\nreact-structure: OK`);
+  for (const other of ['helper.ts', 'label.test.tsx', 'label.stories.tsx', 'label.d.ts', 'README.md', '.gitkeep', 'node_modules/pkg/a.js', 'sub/a.ts']) {
+    says(`design/ and ${other}`, tree({ ...only, [`${LABEL}/${other}`]: '', [`${DEMO}/${other}`]: '' }), 1, lines([noIndex, noElement]));
+  }
+  for (const [label, sub] of [['an empty folder', ''], ['a folder with an empty design/', 'design']]) {
+    const dir = tree();
+    for (const at of [LABEL, DEMO]) fs.mkdirSync(path.join(dir, at, sub), { recursive: true });
+    says(label, dir, 1, lines([noIndex, noElement]));
+  }
+  const [finding, summary] = lines([['src/features/orders', 'feature-index', 'no index.ts']]).split('\n');
+  says('a waiting folder next to a finding', tree({ ...only, 'src/features/orders/index.ts': null }), 1, [finding, both, summary].join('\n'));
+}
+
 // ---- C: order, usage errors, the application root --------------------------------------------------------------------
 expect('UI-RCT-41 findings are sorted by path, line and rule, one per place and rule',
   { 'src/core/a.ts': '// eslint-disable-line boundaries/x\n', 'src/app/x.tsx': 'export const x = <div style="a" style="b" />;\n' },

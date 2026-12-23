@@ -3033,35 +3033,13 @@ if [ "$_v" != allow ]; then FAIL_COUNT=$((FAIL_COUNT + 1)); FAILURES="$FAILURES
 FAIL [rerun-error: fence Bash path]: expected allow (fail open), got $_v"; fi
 run_fence_case "comment: subshell-open-comment-then-glob-denied" "$(printf '%s\n' "(# it${AP}s" '/usr/bin/gl* mr list)')" deny
 # --- exemptHeredocBodies runs in linear time (MCP-FENCE-34 / TOOL-CRED-24): a hostile command with tens of
-# thousands of heredocs, or of unterminated openers (equal or distinct delimiters), must not stall a hook. The quadratic version took 2.5 s
-# at 20,000 and 25 s at 60,000; the linear one takes a few tens of milliseconds, so a 5 s bound leaves a wide
-# margin for a slow runner. The ranges are asserted exactly, not only the time.
-PERF_RESULT="$(node -e '
-  const { exemptHeredocBodies } = require(process.argv[1]);
-  const N = 20000;
-  const many = [];
-  for (let i = 0; i < N; i++) many.push("cat > f <<\x27EOF\x27", "body " + i, "EOF");
-  const unterminated = [];
-  for (let i = 0; i < N; i++) unterminated.push("cat > f <<\x27EOF\x27", "body " + i);
-  // Same delimiter, a terminator without the S3 close line: every opener meets the same dead terminator.
-  const deadClose = [];
-  for (let i = 0; i < N; i++) deadClose.push("git commit -m \"$(cat <<\x27EOF\x27", "body", "EOF", "x");
-  // Distinct delimiters: no two openers share a terminator search.
-  const distinct = [];
-  for (let i = 0; i < 2 * N; i++) distinct.push("cat > f <<\x27D" + i + "\x27", "body");
-  const t0 = Date.now();
-  const a = exemptHeredocBodies(many.join("\n"));
-  const b = exemptHeredocBodies(unterminated.join("\n"));
-  const c = exemptHeredocBodies(deadClose.join("\n"));
-  const d = exemptHeredocBodies(distinct.join("\n"));
-  const ms = Date.now() - t0;
-  process.stdout.write(a.length + " " + b.length + " " + c.length + " " + d.length + " " + (ms < 5000 ? "fast" : "slow:" + ms));
-' "$SHELL_TOKENIZE_MOD")"
-if [ "$PERF_RESULT" != "20000 0 0 0 fast" ]; then
+# thousands of heredocs, or of unterminated openers (equal or distinct delimiters), must not stall a hook. The cases
+# judge the cost ratio and assert the ranges exactly (tests/lib/heredoc-cost-cases.cjs).
+PERF_RESULT="$(node "$SCRIPT_DIR/lib/heredoc-cost-cases.cjs" "$SHELL_TOKENIZE_MOD" 2>&1)" || {
   FAIL_COUNT=$((FAIL_COUNT + 1))
   FAILURES="${FAILURES}
-FAIL: exempt-heredoc-linear-time: expected '20000 0 0 0 fast', got '$PERF_RESULT'"
-fi
+FAIL: exempt-heredoc-linear-time: ${PERF_RESULT}"
+}
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

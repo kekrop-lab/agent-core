@@ -14,9 +14,9 @@ The interactive elements of UI-WA-9 are the judged area and those inside it. No 
 
 ### UI-WA-62 — Cycling inside the modal ends a story's walk, and a story gets no Escape check
 - **kind:** req
-- **depends:** UI-WA-9, UI-WA-11, UI-WA-36, UI-WA-37, UI-WA-60, UI-WA-63
+- **depends:** UI-WA-9, UI-WA-11, UI-WA-36, UI-WA-37, UI-WA-60, UI-WA-63, UI-WA-73, UI-WA-81
 
-In dialog mode, a Tab press that lands on an element of the modal already visited is the expected end of the walk and never a `KEYBOARD-TRAP` (UI-WA-11). If a control of the judged area is then still unreached, Escape and Tab are first pressed once, as in UI-WA-11, and the walk goes on when that reaches an unvisited element of the modal, so a control that holds Tab until Escape hides nothing; a Tab that leaves the modal there is no finding. The cap of 200 presses applies.
+In dialog mode, a Tab press that lands on an element of the modal already visited (UI-WA-73, UI-WA-81 excepted) is the expected end of the walk and never a `KEYBOARD-TRAP` (UI-WA-11). If a control of the judged area is then still unreached, Escape and Tab are first pressed once, as in UI-WA-11, and the walk goes on when that reaches an unvisited element of the modal, so a control that holds Tab until Escape hides nothing; a Tab that leaves the modal there is no finding. The cap of 200 presses applies.
 A story renders its modal permanently open, so the check of UI-WA-36 does not run for it: no Escape is pressed after the walk, a story has no `DIALOG-ESCAPE-NOT-CLOSED`, and what focus does after Escape is not judged. A modal with no interactive element gives no keyboard finding, since `KEYBOARD-EMPTY` belongs to screens (UI-WA-37).
 
 ### UI-WA-63 — Focus that leaves the modal of a story is a finding only with a focus guard in play

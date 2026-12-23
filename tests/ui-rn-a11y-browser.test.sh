@@ -6,7 +6,8 @@
 # a built Storybook (written the way react-native-web renders: data-testid, role, aria-label) and over served screens (a dialog
 # that closes on Escape, a radio group, elements the walk must not demand, a scrolled page, a missing page, a key press step,
 # a story that fails to render, an application that does not answer). No fake of Playwright or of axe. The Storybook build is
-# NOT run here. The cases live in tests/lib/ui-rn-a11y-browser-cases.cjs; the browser-free cases are tests/ui-rn-a11y.test.sh.
+# NOT run here. The cases live in tests/lib/ui-rn-a11y-browser-cases.cjs; the other real-browser cases of the gate are the
+# tests/ui-rn-a11y-<topic>-browser.test.sh files, the browser-free ones tests/ui-rn-a11y.test.sh.
 #
 # CI-only: picked up by the test group `playwright` (scripts/ci-test-groups/playwright.list), run by the job `tests-playwright`
 # in the Playwright image of the README table of the layer, with UI_RN_A11Y_REQUIRE_BROWSER=1. Anywhere else, without

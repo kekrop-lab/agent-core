@@ -1,3 +1,5 @@
 sh tests/agent-layer-check.test.sh
 bash tests/agent-layer-packaging.test.sh
 bash tests/java-format-gate-jdk17.test.sh
+bash tests/central-publish.test.sh
+bash tests/parent-pom.test.sh
