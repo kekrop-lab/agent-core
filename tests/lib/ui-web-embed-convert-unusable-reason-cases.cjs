@@ -73,7 +73,7 @@ const sum = (r) => `${r.code} ${r.lines.join('|')}`;
     const root = project({ [PAGE]: page(copy) }, ['DS-CHIP']);
     const before = fs.readFileSync(path.join(root, ...PAGE.split('/')), 'utf8');
     const r = await exec(root, 'convert', ['--dry-run']);
-    eq('UI-WEB-205 a copy no usable state matches, of an element with two unusable states, lists them in palette order before the nearest usable state', `1 CONVERT-UNMATCHED ${at(3)} DS-CHIP no state matches (unusable: zeta,beta); mid first differs at line 3: root class|${SUMMARY(0, 0, 1, 0)}`, sum(r));
+    eq('UI-WEB-205 a copy no usable state matches, of an element with two unusable states, lists them in palette order before the nearest usable state', `1 CONVERT-UNMATCHED ${at(3)} DS-CHIP no state matches (unusable: zeta,beta); mid first differs at line 3: root class (expected "chip chip-mid", found "chip")|${SUMMARY(0, 0, 1, 0)}`, sum(r));
     eq('UI-WEB-205 the dry run writes nothing', before, fs.readFileSync(path.join(root, ...PAGE.split('/')), 'utf8'));
     const real = await exec(root, 'convert');
     eq('UI-WEB-205 the run that writes gives the same reason', sum(r).replace('--dry-run ', ''), sum(real));
@@ -88,7 +88,7 @@ const sum = (r) => `${r.code} ${r.lines.join('|')}`;
   // ---- UI-WEB-205: no unusable state, the reason is unchanged ---------------------------------------------------------------------------------------
   {
     const root = project({ [PAGE]: page('<section data-ds="DS-PLAIN@1" class="plain">A</section>') }, ['DS-PLAIN']);
-    eq('UI-WEB-205 an element with no unusable state keeps `no state matches; <state> first differs …` with no list', `1 CONVERT-UNMATCHED ${at(3)} DS-PLAIN no state matches; mid first differs at line 3: root class|${SUMMARY(0, 0, 1, 0)}`, sum(await exec(root, 'convert', ['--dry-run'])));
+    eq('UI-WEB-205 an element with no unusable state keeps `no state matches; <state> first differs …` with no list', `1 CONVERT-UNMATCHED ${at(3)} DS-PLAIN no state matches; mid first differs at line 3: root class (expected "plain plain-mid", found "plain")|${SUMMARY(0, 0, 1, 0)}`, sum(await exec(root, 'convert', ['--dry-run'])));
   }
 
   // ---- UI-WEB-205 UI-WEB-366: no usable state, the reason is `sample unusable` and names no list ---------------------------------------------------------

@@ -1,7 +1,8 @@
 # java-qodana — this layer's own Qodana (JetBrains IDE-inspection) producer
 # job for stack/java. It is the EXPENSIVE tier of the two-tier quality gate
 # (manifesto.md §7, workflow.md §5): `java-verify` (ci/java-verify.yml) is
-# the cheap leg and keeps running on every push and every MR unchanged —
+# the cheap leg and keeps running on every push and every MR unchanged (on a
+# release MR or a tag it may finish early on an already verified tree) —
 # this job's own scope is what changed. It no longer runs on a task branch
 # or its MR at all; it fires at the RELEASE checkpoint (workflow.md §12
 # step 5) — the release branch's own pipeline and that branch's merge
@@ -351,7 +352,7 @@ java-qodana:
       - qodana/
   script:
     # Tag and release merge request pipelines only in effect: exits 0 here when the verified-tree probe proved this very tree
-    # green in the release merge request pipeline (verdict verified AND nonce == this CI_PIPELINE_ID).
+    # green for this job in the evidence pipeline (verdict verified, job listed, nonce == this CI_PIPELINE_ID).
     # Without a matching verdict (every other pipeline, a differing tree, a wrong nonce) it exits 1
     # inside the `if`, which is the normal "run in full" answer, never a failure.
     - if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi
@@ -477,8 +478,10 @@ java-qodana:
       # Dependency-resolution verdict (VEN-QOD-11..13): the vendored
       # qodana-local.sh in --check-results mode, the very check a local run
       # ends with, so the two cannot drift apart (the ci/dependency-check.yml
-      # precedent). A run whose Maven project import left a library unresolved
-      # evidences nothing about the code, however green or red its SARIF is;
+      # precedent). A run whose Maven project import left a library unresolved,
+      # or listed no library at all, evidences nothing about the code, however
+      # green or red its SARIF is (a project with no Maven dependency sets
+      # QODANA_ALLOW_NO_LIBRARIES=true in its .java-qodana-project hook);
       # the script prints the diagnosis and exits 2, and the job fails with it
       # instead of passing on the raw `qodana` exit status. It runs HERE, after
       # the relocation and publish steps above, so a degraded report is still

@@ -3,6 +3,8 @@ sh tests/ui-web-a11y-browser.test.sh
 sh tests/ui-web-a11y-modal-browser.test.sh
 sh tests/ui-web-a11y-shadow-browser.test.sh
 sh tests/ui-web-a11y-frames-browser.test.sh
+sh tests/ui-web-a11y-handover-browser.test.sh
+sh tests/ui-web-a11y-late-look-browser.test.sh
 sh tests/ui-web-a11y-unscanned-browser.test.sh
 sh tests/ui-web-a11y-walk-start-browser.test.sh
 sh tests/ui-web-a11y-stories-browser.test.sh
@@ -28,6 +30,7 @@ sh tests/ui-render-workers-browser.test.sh
 sh tests/ui-board-workers-browser.test.sh
 sh tests/ui-web-ondemand-browser.test.sh
 sh tests/ui-board-offset-restore.test.sh
+sh tests/ui-board-offset-empty-storage.test.sh
 sh tests/ui-board-combinations-browser.test.sh
 sh tests/ui-board-changes-browser.test.sh
 sh tests/ui-web-stylelint-real.test.sh

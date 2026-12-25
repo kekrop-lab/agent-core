@@ -195,7 +195,7 @@ const p = (id, cls, extra = '', inner = 'x') => `<p data-ds="${id}@1" class="${c
     eq('UI-WEB-233 the converted root class is the composition, the parent class after it and in data-ds-class', page(btn('btn btn-compact btn-ghost page__row', ' data-ds-state="compact ghost" data-ds-class="page__row"')), read(par, PAGE));
     eq('UI-WEB-237 and the refresh writes nothing', '0 ui-web-embed: OK (0 refreshed, 1 unchanged)', sum(await exec(par, 'refresh')));
     const bad = project({ [PAGE]: page(btn('btn btn-compact btn-ghost nobody')) }, ['DS-BUTTON']);
-    eq('UI-WEB-233 UI-WEB-195 a class that the parent does not own is the root class of the finding (the nearest state ties go by byte order: `compact` before `compact,ghost`), the copy untouched', `1 CONVERT-UNMATCHED ${at(3)} DS-BUTTON no state matches; compact first differs at line 3: root class|${SUMMARY(0, 0, 1, 0)}`, sum(await conv(bad)));
+    eq('UI-WEB-233 UI-WEB-195 a class that the parent does not own is the root class of the finding (the nearest state ties go by byte order: `compact` before `compact,ghost`), the copy untouched', `1 CONVERT-UNMATCHED ${at(3)} DS-BUTTON no state matches; compact first differs at line 3: root class (expected "btn btn-primary btn-compact", found "btn btn-compact btn-ghost nobody")|${SUMMARY(0, 0, 1, 0)}`, sum(await conv(bad)));
     eq('UI-WEB-233 a set with a class missing is no match either: the copy keeps its bytes', page(btn('btn btn-compact btn-ghost nobody')), read(bad, PAGE));
   }
 

@@ -1,4 +1,4 @@
-// tests/lib/ui-a11y-topic-browser-cases.cjs — runs one case module of the accessibility gate for one layer: `<web|rn> <modal|shadow|frames|unscanned>`.
+// tests/lib/ui-a11y-topic-browser-cases.cjs — runs one case module of the accessibility gate for one layer: `<web|rn> <modal|shadow|frames|handover|late-look|unscanned>`.
 // Run by the tests/ui-{web,rn}-a11y-<topic>-browser.test.sh files. The shared helpers are tests/lib/ui-a11y-browser-harness.cjs.
 //
 // CI-only: without Playwright, its browser and @axe-core/playwright it prints a SKIP line and exits 0, unless the variable of
@@ -20,6 +20,10 @@ const TOPICS = {
     await require('./ui-a11y-frame-browser.cjs').frameCases(l.fx.repo, l.rootAttr);
     await require('./ui-a11y-lazy-frame-browser.cjs').lazyFrameCases(l.fx.repo, l.rootAttr);
   }, 'the keyboard walk goes through an iframe and scrolls to one it lands on'],
+  // UI-WA-81: a press that moves the focus between two processes of the browser.
+  handover: [(l) => require('./ui-a11y-handover-browser.cjs').handoverCases(l.fx.repo, l.rootAttr), 'a press that lands late in another process is waited for'],
+  // UI-WA-10, UI-WA-89: a frame that is late to draw its focus look.
+  'late-look': [(l) => require('./ui-a11y-late-look-browser.cjs').lateLookCases(l.fx.repo, l.rootAttr), 'a frame is judged by the focus look it has drawn'],
   // UI-WA-83..87
   unscanned: [(l) => require('./ui-a11y-unscanned-browser.cjs').unscannedCases(Object.assign({ repo: l.fx.repo }, l)), 'a frame left out of the axe scan is named, and a dialog that starts with a frame is checked'],
 };

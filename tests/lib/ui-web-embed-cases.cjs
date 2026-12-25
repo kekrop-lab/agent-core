@@ -591,6 +591,34 @@ function tree(root) {
     const markedOpen = project({ [PAGE_SAMPLE]: '<main data-ds="DS-PAGE@1"><ul><li>a</ul><button data-ds="DS-BUTTON@1" data-ds-state="default">x</button></main>\n' });
     eq('UI-WEB-172 a file that contains data-ds-state and has an element with no end tag is EMBED-UNPARSABLE', `1 EMBED-UNPARSABLE ${PAGE_SAMPLE}`, sum(await exec(markedOpen, [], 'check')));
 
+    // UI-WEB-580: the copies of a sample with no `data-ds-state` are unmarked too, and the OK line says how many of them are such
+    const ok = (k, u, bare = null) => `0 ui-web-embed: OK (${k} checked, ${u} unmarked${bare === null ? '' : `, of them ${bare[0]} in ${bare[1]} samples that hold no mark`})`;
+    const plain = '<button data-ds="DS-BUTTON@1">x</button>';
+    const two = project({ [PAGE_SAMPLE]: page(plain, plain) });
+    eq('UI-WEB-580 a sample with two copies and no mark: both are unmarked, of one sample', ok(0, 2, [2, 1]), sum(await exec(two, [], 'check')));
+    const oneMarked = project({ [PAGE_SAMPLE]: page(current('DS-BUTTON@1'), plain) });
+    eq('UI-WEB-580 UI-WEB-162 one mark added to that file: the count falls by exactly one and the line is the plain one', ok(1, 1), sum(await exec(oneMarked, [], 'check')));
+    const copies = `<div data-ds="DS-ZONE@1"><div>${plain}</div></div>`;
+    const mix = project({ [PAGE_SAMPLE]: page(current('DS-BUTTON@1'), plain), [SCREEN_SAMPLE]: `${copies}\n` });
+    const mixWas = tree(mix);
+    eq('UI-WEB-580 marked and unmarked files: N is a part of S, a copy nested in a copy counted', ok(1, 3, [2, 1]), sum(await exec(mix, [], 'check')));
+    eq('UI-WEB-580 UI-WEB-169 counting writes nothing', mixWas, tree(mix));
+    const twoFiles = project({ [PAGE_SAMPLE]: page(plain), [SCREEN_SAMPLE]: `${copies}\n` });
+    eq('UI-WEB-580 M is the number of files that hold the copies', ok(0, 3, [3, 2]), sum(await exec(twoFiles, [], 'check')));
+    const own = project({ [SAMPLE('badge', 'default')]: `<span data-ds="DS-BADGE@1">${plain}<span data-ds="DS-BADGE@1">b</span></span>\n` });
+    eq('UI-WEB-580 UI-WEB-152 the own element of a sample is no copy, a second element with its ID is one', ok(0, 2, [2, 1]), sum(await exec(own, [], 'check')));
+    const extended = (inner) => `<section data-ds="DS-ZONE@1" data-ds-change="adds a frame">${inner}</section>`;
+    const ext = project({ [PAGE_SAMPLE]: page(extended(plain)) });
+    eq('UI-WEB-580 UI-WEB-159 an extension in a file with no mark prints no line and is in neither number, the copy in it is counted', ok(0, 1, [1, 1]), sum(await exec(ext, [], 'check')));
+    eq('UI-WEB-580 a file with no mark that holds an extension alone leaves the line as it was', ok(0, 0), sum(await exec(project({ [PAGE_SAMPLE]: page(extended('x')) }), [], 'check')));
+    eq('UI-WEB-580 UI-WEB-150 --only selects the copies of its element in a file with no mark', ok(0, 2, [2, 2]), sum(await exec(twoFiles, ['--only', 'DS-BUTTON'], 'check')));
+    eq('UI-WEB-580 UI-WEB-150 an --only that names a state selects no copy, a copy having none', ok(0, 0), sum(await exec(twoFiles, ['--only', 'DS-BUTTON:default'], 'check')));
+    const listFile = path.join(tmp('ui-web-embed-bare'), 'elements.txt');
+    fs.writeFileSync(listFile, 'DS-ZONE\n');
+    eq('UI-WEB-580 UI-WEB-163 --elements selects the copies of a listed element and of one that embeds it', ok(0, 1, [1, 1]), sum(await exec(twoFiles, ['--elements', listFile], 'check')));
+    const broken = project({ [PAGE_SAMPLE]: `<main data-ds="DS-PAGE@1"><ul><li>a</ul>${plain}</main>\n`, [SCREEN_SAMPLE]: `${plain}\n` });
+    eq('UI-WEB-580 UI-WEB-172 a file with no mark that would be EMBED-UNPARSABLE with one is silent and in neither number', ok(0, 1, [1, 1]), sum(await exec(broken, [], 'check')));
+
     // UI-WEB-163: --elements, and the elements that embed a listed one
     const list = (ids) => { const f = path.join(tmp('ui-web-embed-list'), 'elements.txt'); fs.writeFileSync(f, ids); return f; };
     const sel = project({ [PAGE_SAMPLE]: page(oldBtn('DS-BUTTON@1'), '<label data-ds="DS-FIELD@1" class="field" data-ds-state="default"></label>', '<article data-ds="DS-CARD@1" class="card" data-ds-state="default"></article>') });
@@ -1036,6 +1064,7 @@ function tree(root) {
     check('UI-DSG-61 the text names the check as the command that reports, without writing, the instances refresh would rewrite, to run before a sample is committed', section.includes('ui-web-embed.cjs check') && /without writing/.test(section));
     check('UI-DSG-61 it says the screenshot job runs it, an EMBED-DRIFT fails the job, a DEBT-EMBED-DRIFT only the release run, and refresh with a commit clears them', /screenshot job runs it/i.test(section) && /`EMBED-DRIFT`/.test(section) && /`DEBT-EMBED-DRIFT /.test(section) && /release run/.test(section) && /clears/.test(section));
     check('UI-DSG-61 it says an element with no data-ds-state is not judged by check', /no `data-ds-state`/.test(section) && /not judged/.test(section));
+    check('UI-DSG-61 UI-WEB-580 it says what the part about the samples with no mark in the OK line means', section.includes('`of them <N> in <M> samples that hold no mark`') && /stand in `<M>` sample files with no `data-ds-state`/.test(section));
     check('UI-DSG-62 the text tells how to author an instance: the element and the state, then an override at the place the sample marks, then a slot fill', /data-ds-text/.test(section) && /data-ds-slot/.test(section) && /second `refresh`|second run/.test(section));
     check('UI-DSG-63 the text says to mark texts and slots in the own sample, a container marking its slots first, and to give parent classes only through data-ds-class', /mark/.test(section) && /data-ds-class/.test(section) && /container/.test(section));
     check('UI-DSG-63 it says each finding leaves the instance untouched and is cleared by editing the instance or the sample of its element', /EMBED-NO-TARGET/.test(section) && /EMBED-FOREIGN-CLASS/.test(section) && /untouched/.test(section));

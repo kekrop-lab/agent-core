@@ -7,10 +7,10 @@ What makes the expansion the same as the one of `refresh` is UI-WEB-170. The opt
 
 ### UI-WEB-162 — `check` prints one `EMBED-DRIFT` line per drifted instance, the other findings as `refresh` defines them, and exits 0, 1 or 2 as `refresh` does
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224
+- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-580
 
 A drifted instance is `EMBED-DRIFT <file>:<line> <ID> <state>`, the line being that of its start tag as in UI-WEB-153. The findings of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222 and UI-WEB-224 are printed for the same causes and in the same shape, and `EMBED-EXTENSION` (UI-WEB-159) is a non-failing line. All lines are sorted by text in byte order.
-An instance skipped for want of a state (UI-WEB-171) prints no line, and `EMBED-UNPARSABLE` follows UI-WEB-172. With no finding the output ends with `ui-web-embed: OK (<K> checked, <S> unmarked)`, K being the number of instances compared and S the number skipped, after the non-failing lines. Exit 0 is no finding, 1 a finding, 2 a usage error or a bad config, each as UI-WEB-154 decides it; an unknown option, `--adopt-state` and an unreadable `--elements` file are exit 2.
+An instance skipped for want of a state (UI-WEB-171) prints no line, and `EMBED-UNPARSABLE` follows UI-WEB-172. With no finding the output ends with `ui-web-embed: OK (<K> checked, <S> unmarked)`, K being the number of instances compared and S the number skipped, after the non-failing lines; the copies of UI-WEB-580 are part of S and lengthen the line. Exit 0 is no finding, 1 a finding, 2 a usage error or a bad config, each as UI-WEB-154 decides it; an unknown option, `--adopt-state` and an unreadable `--elements` file are exit 2.
 
 ### UI-WEB-163 — `check --elements <file>` judges, in every sample, the instances of the listed elements and of the elements that embed them, and the default is every instance in every sample
 - **kind:** req
@@ -75,7 +75,16 @@ An instance that names a state but has no usable sample is still a finding of UI
 
 ### UI-WEB-172 — `check` does not judge the instances of a sample file that contains no `data-ds-state`, and reports `EMBED-UNPARSABLE` only for one that does
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-171, UI-WEB-370
+- **depends:** UI-WEB-153, UI-WEB-162, UI-WEB-171, UI-WEB-370, UI-WEB-580
 
-A sample file whose bytes contain no `data-ds-state` has none of its instances judged: no instance line, no `EMBED-UNPARSABLE` (UI-WEB-153) and no count in the OK line, whatever its markup or its encoding, so a sample written without state marks makes no run fail for an instance. Its `data-ds-attr` declarations are judged by their own rule, that of UI-WEB-370, which looks for `data-ds-attr` and not for `data-ds-state`.
+A sample file whose bytes contain no `data-ds-state` has none of its instances judged: no instance line and no `EMBED-UNPARSABLE` (UI-WEB-153), whatever its markup or its encoding, so a sample written without state marks makes no run fail for an instance. Its `data-ds-attr` declarations are judged by their own rule, that of UI-WEB-370, which looks for `data-ds-attr` and not for `data-ds-state`.
 `EMBED-UNPARSABLE <file>` is printed only for a file that contains `data-ds-state` and cannot be parsed or read, as UI-WEB-153 says it is for `refresh`; the instances of that file are not judged.
+The copies of a file with no `data-ds-state` are counted as UI-WEB-580 says; a file with no `data-ds-state` that would be `EMBED-UNPARSABLE` if it held one is counted in no number of the OK line.
+
+### UI-WEB-580 — `check` counts as unmarked the copies of a sample file with no `data-ds-state`, and the OK line says how many of them are such
+- **kind:** req
+- **depends:** UI-WEB-150, UI-WEB-152, UI-WEB-159, UI-WEB-162, UI-WEB-163, UI-WEB-172
+
+A copy in a sample file whose bytes contain no `data-ds-state` (UI-WEB-172) is counted in S of the OK line (UI-WEB-162) when it would be counted there if the file held one marked instance elsewhere: an element tagged `data-ds` that is not the own element (UI-WEB-152), a copy nested in another included, that is no extension (UI-WEB-159) and that `--only` and `--elements` select (UI-WEB-150, UI-WEB-163).
+With at least one such copy the line reads `ui-web-embed: OK (<K> checked, <S> unmarked, of them <N> in <M> samples that hold no mark)`: N is the number of these copies, a part of S, and M the number of sample files that hold them. With none, the line is byte for byte that of UI-WEB-162.
+The count adds no line for a file or a copy, an extension included, no finding and no change of the exit status.

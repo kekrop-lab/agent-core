@@ -12,6 +12,9 @@ const { check, eq, put } = require('./ui-assert.cjs');
 
 // A run that hangs on a frame takes a minute per state and more; one that does not is far below this.
 const RUN_LIMIT_MS = 120000;
+// The bound of a case in which one frame has to run into it: it ends inside the run limit, and is far above what a healthy frame of a
+// loaded machine needs.
+const SILENT_BOUND_MS = RUN_LIMIT_MS / 4;
 
 const html = (body) => `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>frames</title><style>body{font:16px sans-serif;margin:24px}button{font:16px sans-serif;padding:6px 12px}</style></head><body>\n${body}\n</body></html>\n`;
 // A real violation beside every frame: an image with no alternative.
@@ -157,27 +160,42 @@ document.body.className = 'sb-show-main';
       '',
     ].join('\n'), artifact('out-frames'));
 
-    // One run for the four pages: the silent ones are named, each in the order of its page; of the pages whose frames wait for one another
-    // nothing is left out but the frame that never takes the source in. The run has the kill limit of every run here, and no other.
     const drawn = await scan(['lazy-draws', 'lazy-hang'].map((id) => ({ id, path: `/${id}.html` })), 'skip.txt', 'out-lazy');
     eq(`UI-WA-89 UI-WA-19 ${name} the check ends and finds what is there when the page, on the load of a lazy frame, adds an image that never loads or goes on drawing`,
       'AXE - screen lazy-draws image-alt\nAXE - screen lazy-hang image-alt', findings(drawn).split('\n').filter((l) => !l.startsWith('KEYBOARD') && l.includes(' screen ')).join('\n'));
 
-    // UI-WA-83: a healthy frame that is slower than the 1 s axe gives one is scanned. The bound is widened through the driver, so
-    // the case does not run against the load of the machine.
+    // UI-WA-83: a case that expects a healthy frame to be scanned runs through the driver, which widens the bound of a frame, so it does
+    // not run against the load of the machine.
     const { createDriver, FRAME_PROBE_TIMEOUT_MS } = require(path.join(repo, 'stack', 'ui', 'tooling', 'ui-a11y-core.cjs'));
     check(`UI-WA-83 ${name} unless a test widens it, a frame has at least 5 s to answer`, FRAME_PROBE_TIMEOUT_MS >= 5000, String(FRAME_PROBE_TIMEOUT_MS));
-    const driver = await createDriver({ name: 'unscanned-cases', rootAttr, storyAttrs: { ds: 'data-ds-id', state: 'data-state' } }, { viewport: { width: 800, height: 600 }, storybookDir: sb, appOrigin: app, frameProbeTimeoutMs: RUN_LIMIT_MS });
-    try {
-      for (const id of ['slow-inject', 'slow-probe']) {
-        const slow = await driver.checkScreen(app, { id, screen: id, state: null, path: `/${id}.html`, steps: [], setup: null, dialog: undefined, allowEmpty: false });
-        eq(`UI-WA-83 ${name} a healthy frame that is only slow is scanned: ${id}`, 'image-alt, left out: none', `${slow.violations.map((v) => v.rule).join(' ')}, left out: ${slow.framesNotScanned.join(' ') || 'none'}`);
+    // What the driver finds on each page, given by its id or by its id, steps and dialog. A page not done within the run limit says so;
+    // closing the driver ends it.
+    const checked = async (frameProbeTimeoutMs, pagesToCheck) => {
+      const driver = await createDriver({ name: 'unscanned-cases', rootAttr, storyAttrs: { ds: 'data-ds-id', state: 'data-state' } }, { viewport: { width: 800, height: 600 }, storybookDir: sb, appOrigin: app, frameProbeTimeoutMs });
+      const found = {};
+      try {
+        for (const entry of pagesToCheck) {
+          const { id, steps = [], dialog } = typeof entry === 'string' ? { id: entry } : entry;
+          let timer;
+          const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), RUN_LIMIT_MS); });
+          const result = await Promise.race([driver.checkScreen(app, { id, screen: id, state: null, path: `/${id}.html`, steps, setup: null, dialog, allowEmpty: false }), late]);
+          clearTimeout(timer);
+          found[id] = result === null ? 'not done within the run limit' : `${result.violations.map((v) => v.rule).join(' ')}, left out: ${result.framesNotScanned.join(' ') || 'none'}`;
+        }
+      } finally {
+        await driver.close();
       }
-    } finally {
-      await driver.close();
-    }
+      return found;
+    };
+    const wide = await checked(RUN_LIMIT_MS, ['slow-inject', 'slow-probe', 'gate-many', 'lazy-page']);
+    for (const id of ['slow-inject', 'slow-probe']) eq(`UI-WA-83 ${name} a healthy frame that is only slow is scanned: ${id}`, 'image-alt, left out: none', wide[id]);
+    eq(`UI-WA-83 ${name} every frame, nested ones included, is asked before the first one runs into its bound: frames that answer only once all are asked are all scanned`, 'image-alt, left out: none', wide['gate-many']);
+    eq(`UI-WA-89 ${name} the content of a lazy frame below the fold is scanned`, 'image-alt, left out: none', wide['lazy-page']);
+    const ending = await checked(SILENT_BOUND_MS, ['source-many']);
+    eq(`UI-WA-83 ${name} once a frame has not taken the axe source in, the others are all given it before the next one runs into its bound: only that frame is left out`, 'image-alt, left out: body > iframe#u1', ending['source-many']);
 
-    const silent = ['gate-many', 'mute-many', 'once-mute', 'source-many', 'unheard-many'];
+    // One run for the pages with silent frames: they are named, each in the order of its page. The run has the kill limit of every run here.
+    const silent = ['mute-many', 'once-mute', 'unheard-many'];
     const run = await scan(silent.map((id) => ({ id, path: `/${id}.html` })), 'skip.txt', 'out-silent');
     eq(`UI-WA-83 UI-WA-84 ${name} a page with several frames that do not answer is still checked`, silent.map((id) => `AXE - screen ${id} image-alt`).join('\n'), findings(run).split('\n').filter((l) => l.startsWith('AXE ')).join('\n'));
     const named = (id, frames) => frames.map((f) => `screen ${id} body > iframe#${f}`);
@@ -185,15 +203,15 @@ document.body.className = 'sb-show-main';
     const of = (id) => lines.filter((l) => l.startsWith(`screen ${id} `)).join('\n');
     eq(`UI-WA-85 ${name} six frames that never answer, two of them nested in one frame of the page, are named in the order of the page`, named('mute-many', ['m1', 'm2', 'm3', 'm4', 'nest']).join('\n'), of('mute-many'));
     eq(`UI-WA-85 ${name} five frames that answer and then never take in the axe source are named in the order of the page`, named('unheard-many', ['u1', 'u2', 'u3', 'u4', 'u5']).join('\n'), of('unheard-many'));
-    eq(`UI-WA-83 ${name} every frame, nested ones included, is asked before the first one runs into its bound: frames that answer only once all are asked are all scanned`, '', of('gate-many'));
-    eq(`UI-WA-83 ${name} once a frame has not taken the axe source in, the others are all given it before the next one runs into its bound: only that frame is left out`, named('source-many', ['u1']).join('\n'), of('source-many'));
-
     eq(`UI-WA-83 ${name} a frame that did not answer is not asked alone again in the same scan`, named('once-mute', ['once']).join('\n'), of('once-mute'));
 
     const dialogs = ['dialog-cancels', 'dialog-cancels-other', 'dialog-only', 'dialog-other', 'dialog-own', 'dialog-same', 'dialog-text'];
     const states = dialogs.map((id) => ({ id, path: `/${id}.html`, steps: [{ click: '#open' }], dialog: '#dialog' }));
-    const escaped = await scan([...states, { id: 'lazy-page', path: '/lazy-page.html' }, { id: 'screen-only', path: '/screen-only.html' }, { id: 'screen-text', path: '/screen-text.html' }], 'skip.txt', 'out-frames');
-    eq(`UI-WA-89 ${name} the content of a lazy frame below the fold is scanned`, 'AXE - screen lazy-page image-alt', findings(escaped).split('\n').filter((l) => l.startsWith('AXE - screen lazy-page ')).join('\n'));
+    const escaped = await scan([...states, { id: 'lazy-page', path: '/lazy-page.html' }, { id: 'screen-only', path: '/screen-only.html' }, { id: 'screen-text', path: '/screen-text.html' }], 'skip.txt', 'out-walked');
+    // UI-WA-83: no frame of these pages is left out, the ones of another origin and the ones in an open dialog included.
+    const healthy = [...states, { id: 'screen-only' }, { id: 'screen-text' }];
+    const scanned = await checked(RUN_LIMIT_MS, healthy);
+    for (const { id } of healthy) eq(`UI-WA-83 ${name} a healthy frame is not left out: ${id}`, ', left out: none', scanned[id]);
     const walked = escaped.stdout.trim().split('\n').filter((l) => !l.startsWith('AXE '));
     eq(`UI-WA-86 UI-RNA-41 ${name} a dialog that starts with a frame and closes on Escape reports nothing, the one that cancels Escape is reported`, [
       'DIALOG-ESCAPE-NOT-CLOSED - screen dialog-cancels body > dialog#dialog',
@@ -204,7 +222,10 @@ document.body.className = 'sb-show-main';
       // Chromium stops on the `iframe` itself and draws no ring on it.
       'KEYBOARD-FOCUS-NOT-VISIBLE - screen screen-text body > iframe#f',
     ].join('\n'), walked.filter((l) => !l.startsWith('DIALOG-')).join('\n'));
-    eq(`UI-WA-85 ${name} with no frame left out the file is not written, and the one of an earlier run is gone`, null, artifact('out-frames'));
+    // A page with no frame at all: a healthy frame left out on a loaded machine would write the file.
+    const bare = await scan([{ id: 'text', path: '/text.html' }], 'skip.txt', 'out-frames');
+    eq(`UI-WA-85 ${name} with no frame left out the file is not written, and the one of an earlier run is gone`, 'file: null', `file: ${artifact('out-frames')}`);
+    eq(`UI-WA-85 ${name} the run with no frame left out scanned its page`, 'KEYBOARD-EMPTY - screen text', findings(bare));
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

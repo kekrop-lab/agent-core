@@ -271,17 +271,20 @@ const sum = (r) => `${r.code} ${r.lines.join('|')}`;
   {
     const root = project({ card: true, pa: [CARD_COPY], pab: [CARD_COPY] });
     const pab = read(root, sample(PAB));
-    const cardSample = read(root, sample(CARD_DIR));
     const before = tree(root);
-    const dry = await conv(root, [PA], ['--dry-run']);
-    eq('UI-WEB-320 UI-WEB-322 a scoped file whose copy nests another copy has both converted, inner first, and only its own lines are printed', `0 CONVERT-COPY ${at(sample(PA), 3)} DS-CARD default|${PA_COPY(4)}|${SUMMARY(0, 2, 0, 0, true)}`, sum(dry));
+    // The sample of the card holds a copy of its own: left outside the scope it stays a copy, so an instance of the card would read a sample
+    // `check` refuses, and the card copy is not converted (UI-WEB-585).
+    const alone = await conv(root, [PA], ['--dry-run']);
+    eq('UI-WEB-585 UI-WEB-587 a card whose sample keeps a copy outside the scope stays a copy, the button in it converted', `1 ${PA_COPY(4)}|CONVERT-UNMATCHED ${at(sample(PA), 3)} DS-CARD check: EMBED-SOURCE-UNPARSABLE line 3 DS-CARD|${SUMMARY(0, 1, 1, 0, true)}`, sum(alone));
+    const scope = [PA, sample(CARD_DIR)];
+    const dry = await conv(root, scope, ['--dry-run']);
+    eq('UI-WEB-320 UI-WEB-322 a scoped file whose copy nests another copy has both converted, inner first, and only the lines of the scope are printed', `0 CONVERT-COPY ${at(sample(CARD_DIR), 2)} DS-BUTTON default|CONVERT-COPY ${at(sample(PA), 3)} DS-CARD default|${PA_COPY(4)}|${SUMMARY(0, 3, 0, 0, true)}`, sum(dry));
     eq('UI-WEB-320 the dry run writes nothing', before, tree(root));
-    const r = await conv(root, [PA]);
+    const r = await conv(root, scope);
     eq('UI-WEB-320 the real run prints the same lines', sum(dry).replace(' --dry-run', ''), sum(r));
     const inner = '<button data-ds="DS-BUTTON@1" class="btn" title="tip" data-ds-state="default">Go</button>';
     eq('UI-WEB-320 the outer and the inner copy are both instances in the file of the scope', page('DS-PAGE-A', 'pa', `<article data-ds="DS-CARD@1" class="card" data-ds-state="default">\n    ${inner}\n  </article>`), read(root, sample(PA)));
     eq('UI-WEB-322 the file outside the scope, whose copies are converted in memory for the judgement, is byte-identical', pab, read(root, sample(PAB)));
-    eq('UI-WEB-322 the sample outside the scope that holds a copy of its own is byte-identical', cardSample, read(root, sample(CARD_DIR)));
   }
 
   // ---- UI-WEB-327, UI-WEB-328: the text the layer gives the Designer ----------------------------------------------------------------------------------

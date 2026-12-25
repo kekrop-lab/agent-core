@@ -90,7 +90,7 @@ const sum = (r) => `${r.code} ${r.lines.join('|')}`;
     eq('UI-WEB-198 UI-WEB-197 the panel is marked at the place of the box that stays a copy: its copy converts with that box in the slot, and the box is reported', [
       `CONVERT-COPY ${at(PAGE, 2)} DS-BOX default`, `CONVERT-COPY ${at(PAGE, 2)} DS-PANEL default`, `CONVERT-COPY ${at(PAGE, 3)} DS-PANEL default`,
       `CONVERT-MARK ${at(SAMPLE('panel'), 1)} DS-PANEL default slot slot-1`,
-      `CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BOX no state matches; default first differs at line 3: root class`,
+      `CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BOX no state matches; default first differs at line 3: root class (expected "box", found "odd")`,
       SUMMARY(1, 3, 1, 0)].join('|'), r.lines.join('|'));
   }
 

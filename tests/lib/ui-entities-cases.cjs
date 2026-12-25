@@ -507,6 +507,47 @@ const codes = (r) => r.problems.map((p) => `${p.code} ${p.path}`);
   eq('UI-PAL-19 UI-PAL-20 the palette gives its readers the own list of each element', 'p||h1 h2 h6 x-tag a1', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.ownedTags.join(' ')).join('|'));
 }
 
+// ---- UI-PAL-40, UI-PAL-41, UI-PAL-42, UI-PAL-4, UI-ENT-4, UI-STP-4, UI-STP-5, UI-STP-8: the optional list `ownedAttributes` of a base element or a block
+{
+  const root = tmp('ui-entities-owned-attributes');
+  const pp = (dir, name) => `${dir}/design/${name}.json`;
+  base(root, 'DS-LIST', 1, { ownedAttributes: ['data-do', 'href', 'a1-'] });
+  base(root, 'DS-NONE', 1);
+  base(root, 'DS-CHILD', 1, { extends: 'DS-LIST@1' });
+  base(root, 'DS-CHILDLIST', 1, { extends: 'DS-LIST@1', ownedAttributes: ['type'] });
+  block(root, 'DS-BLOCKLIST', 1, { ownedAttributes: ['id'] });
+  const bad = {
+    'DS-EMPTY': [], 'DS-NOTARRAY': 'href', 'DS-NOTARRAYOBJ': { href: 1 }, 'DS-NULL': null, 'DS-NUM': 7, 'DS-NONSTRING': ['href', 1], 'DS-UPPER': ['Href'],
+    'DS-DIGIT': ['1a'], 'DS-DASH': ['-a'], 'DS-UNDER': ['a_b'], 'DS-SPACE': ['a b'], 'DS-EMPTYNAME': [''], 'DS-DUP': ['href', 'data-do', 'href'], 'DS-NONASCII': ['h\u00e9'],
+  };
+  for (const [id, v] of Object.entries(bad)) base(root, id, 1, { ownedAttributes: v });
+  block(root, 'DS-BLOCKBAD', 1, { ownedAttributes: [] });
+  screen(root, 'with-list', { ownedAttributes: 'ignored' });
+  layout(root, 'with-list', { ownedAttributes: 7 });
+  const r = ent.discover(root);
+  const code = (p) => r.problems.filter((x) => x.path === p).map((x) => x.code).join(',');
+  const reason = (p) => r.problems.find((x) => x.path === p).reason;
+  const own = (id) => r.entries.find((e) => e.id === id).own.ownedAttributes.join(' ');
+  eq('UI-PAL-40 UI-PAL-4 UI-STP-4 the list is read in the order written', 'data-do href a1-', own('DS-LIST'));
+  eq('UI-PAL-40 an element without the key declares none', '', own('DS-NONE'));
+  eq('UI-PAL-40 UI-PAL-4 UI-STP-5 a block carries the list too', 'id', own('DS-BLOCKLIST'));
+  eq('UI-PAL-40 a valid list makes no passport malformed', '', code(pp(BASE('DS-LIST'), 'ds-list')));
+  for (const id of Object.keys(bad)) eq(`UI-PAL-40 UI-PAL-42 UI-ENT-4 a value or an entry that UI-PAL-40 does not describe makes the passport of ${id} malformed`, 'malformed', code(pp(BASE(id), id.toLowerCase())));
+  eq('UI-PAL-42 UI-ENT-4 UI-STP-8 a block with an empty list is malformed', 'malformed', code(pp(BLOCK('DS-BLOCKBAD'), 'ds-blockbad')));
+  eq('UI-PAL-42 the reason of an empty list names the key', '"ownedAttributes" must not be empty: leave the key out for an element that declares none', reason(pp(BASE('DS-EMPTY'), 'ds-empty')));
+  eq('UI-PAL-42 the reason of a value that is no array names the key and the value', '"ownedAttributes" must be an array of attribute names, got "href"', reason(pp(BASE('DS-NOTARRAY'), 'ds-notarray')));
+  eq('UI-PAL-42 the reason of an ill-formed name names the entry', '"ownedAttributes" entry "Href" must be a lower-case attribute name: a letter a-z followed by letters a-z, digits or "-"', reason(pp(BASE('DS-UPPER'), 'ds-upper')));
+  eq('UI-PAL-42 the reason of a repeated name names the entry', '"ownedAttributes" entry "href" is duplicated', reason(pp(BASE('DS-DUP'), 'ds-dup')));
+  const sl = r.problems.filter((x) => x.path.includes('/screens/') || x.path.includes('/layouts/'));
+  check('UI-PAL-40 UI-STP-8 a screen passport and a layout passport define no such key: it is ignored, whatever its value', sl.length === 0, JSON.stringify(sl));
+  eq('UI-PAL-41 an element that extends another has an empty own list, whatever the chain lists', '', own('DS-CHILD'));
+  eq('UI-PAL-41 an element that extends another and lists names has its own names and none of the chain', 'type', own('DS-CHILDLIST'));
+  const resolved = r.entries.find((e) => e.id === 'DS-CHILDLIST');
+  check('UI-PAL-41 the list is no entry of the resolved contract that UI-PAL-11 builds', !('ownedAttributes' in resolved) && resolved.states !== null, 'the resolved entry carries it');
+  const el = (id) => require(LINKAGE).readPalette(root).elements.get(id);
+  eq('UI-PAL-40 UI-PAL-41 the palette gives its readers the own list of each element', 'type||data-do href a1-', [el('DS-CHILDLIST'), el('DS-CHILD'), el('DS-LIST')].map((e) => e.ownedAttributes.join(' ')).join('|'));
+}
+
 // ---- UI-PAL-28, UI-PAL-29, UI-PAL-30, UI-PAL-3, UI-PAL-4, UI-ENT-4, UI-STP-4, UI-STP-5, UI-STP-8: the optional list `clipped` of a base element or a block ----
 {
   const root = tmp('ui-entities-clipped');

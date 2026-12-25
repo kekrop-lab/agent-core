@@ -567,7 +567,8 @@ function renderTree(nodes, fromFile, currentPath, marks) {
 
 // The one page script of the board (UI-BRD-32, UI-BRD-33, UI-BRD-7): the same text on every page, which is why the page holds
 // no client-side state. Plain ES5 with no dependency, so it runs from file://.
-//  - the tree: its scroll offset is kept in sessionStorage and put back when the next page opens; no kept offset leaves the top.
+//  - the tree: its scroll offset is kept in sessionStorage, with a copy in the name of the tab, and put back when the next page
+//    opens; no kept offset leaves the top.
 //  - the state switcher: shows the panel of the pressed state and hides the others; a button never navigates, so the page does
 //    not scroll (the scroll position is put back anyway, since a hidden tall panel can move it).
 //  - the width switch: sets the width of the frames of the shown panel; until a width is chosen the panel's own platform counts.
@@ -589,15 +590,34 @@ const PAGE_SCRIPT = `(function () {
     // offset the tree stands at when it differs from this one. A page left with its tree where the page put it writes nothing, so
     // a clamped restore never replaces the kept offset.
     var known = nav.scrollTop;
+    // The offset is written to sessionStorage and into the name of the tab. A Chromium on a loaded machine now and then gives a new
+    // page an empty sessionStorage for as long as that page lives, although the value was written long before (a reload sees it
+    // again), so waiting or reading twice does not help; the name stays with the tab from page to page. A name somebody else gave
+    // the tab is left alone.
+    var NAME = KEY + '=';
+    function ownName() { return String(window.name || '').indexOf(NAME) === 0; }
+    function carry(value) {
+      if (!window.name || ownName()) window.name = NAME + value;
+    }
+    function keep(value) {
+      try { window.sessionStorage.setItem(KEY, value); } catch (e) { /* no storage: the name of the tab has it */ }
+      carry(value);
+    }
+    function read() {
+      var kept = null;
+      try { kept = window.sessionStorage.getItem(KEY); } catch (e) { /* no storage */ }
+      if (kept === null && ownName()) kept = window.name.slice(NAME.length);
+      return kept;
+    }
     function restore() {
-      try {
-        var kept = window.sessionStorage.getItem(KEY);
-        if (kept === null) return;
-        restoring = true;
-        nav.scrollTop = Number(kept);
-        known = nav.scrollTop;
-        window.requestAnimationFrame(function () { restoring = false; });
-      } catch (e) { restoring = false; /* no storage: the tree starts at the top */ }
+      var kept = read();
+      if (kept === null) return;
+      // the value read, not where the tree ends up: the browser may clamp that
+      carry(kept);
+      restoring = true;
+      nav.scrollTop = Number(kept);
+      known = nav.scrollTop;
+      window.requestAnimationFrame(function () { restoring = false; });
     }
     restore();
     window.addEventListener('load', function () { if (!touched) restore(); });
@@ -605,12 +625,17 @@ const PAGE_SCRIPT = `(function () {
       if (restoring) return;
       touched = true;
       known = nav.scrollTop;
-      try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ }
+      keep(String(nav.scrollTop));
     });
-    window.addEventListener('pagehide', function () {
+    // A click on an entry comes before the page is left: the name of the tab has to be written here, since a name written in
+    // pagehide does not reach the next page. pagehide covers the ways of leaving that have no click through sessionStorage only:
+    // if the next page finds it empty, that page gets the offset the name already had.
+    function leave() {
       if (nav.scrollTop === known) return;
-      try { window.sessionStorage.setItem(KEY, String(nav.scrollTop)); } catch (e) { /* ignored */ }
-    });
+      keep(String(nav.scrollTop));
+    }
+    nav.addEventListener('click', leave);
+    window.addEventListener('pagehide', leave);
   }
   var buttons = all(document, '[data-state-button]');
   var panels = all(document, '[data-state-panel]');

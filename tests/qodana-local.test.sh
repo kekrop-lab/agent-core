@@ -41,6 +41,8 @@
 #   VEN-QOD-11 - qodana-local.sh refuses the verdict when the run's Maven project import left a library unresolved
 #   VEN-QOD-12 - When the signal source of the dependency-resolution check is missing or unreadable, qodana-local.sh gives the error verdict
 #   VEN-QOD-13 - The java-qodana CI job fails on a run with an unresolved Maven library by running the same check as qodana-local.sh
+#   VEN-QOD-16 - qodana-local.sh refuses the verdict when the project model lists no library
+#   VEN-QOD-17 - A project with no Maven dependency declares it with --allow-no-libraries or QODANA_ALLOW_NO_LIBRARIES=true
 #   VEN-QOD-14 - `qodana-local.sh` passes a consumer's env file to the container as `docker run --env-file <absolute path>`, and never touches its values
 #
 # Task #889 adds the dependency-resolution half: --check-results on fixture
@@ -62,6 +64,8 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 FAIL_COUNT=0
 FAILURES=""
+# The caller's own declaration must not decide any verdict asserted here.
+unset QODANA_ALLOW_NO_LIBRARIES
 
 fail() {
   FAIL_COUNT=$((FAIL_COUNT + 1))
@@ -838,8 +842,6 @@ assert_eq "VEN-QOD-11 all resolved, findings: exit" 1 "$V_RC"
 assert_contains "VEN-QOD-11 all resolved, findings: verdict" "$V_OUT" "2 finding"
 results_verdict resolved-threshold
 assert_eq "VEN-QOD-11 all resolved, threshold: exit" 1 "$V_RC"
-results_verdict no-libraries
-assert_eq "VEN-QOD-11 a project without libraries: exit" 0 "$V_RC"
 
 # (d) VEN-QOD-12: no signal source is the error verdict with its own message.
 results_verdict no-model
@@ -875,6 +877,84 @@ FAKE_SARIF="$SARIF_DIR/clean.sarif.json" run_full
 assert_eq "VEN-QOD-11 full run, healthy: exit" 0 "$R_RC"
 FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN=none run_full
 assert_eq "VEN-QOD-12 full run, stale project model not trusted: exit" 2 "$R_RC"
+
+# (e) VEN-QOD-16 / VEN-QOD-17: an empty library list is the whole import failing,
+# unless the project declares it has no Maven dependency.
+EMPTY_LINE="qodana-local: error (cannot confirm dependency resolution: the project model lists no library, so the Maven import probably failed as a whole. Next step: check the import, for example whether the container has /root/.m2/settings.xml; a project with no Maven dependency passes --allow-no-libraries or sets QODANA_ALLOW_NO_LIBRARIES=true)"
+mk_results empty-clean "$SARIF_DIR/clean.sarif.json" "$MAVEN_NONE"
+mk_results empty-findings "$SARIF_DIR/findings.sarif.json" "$MAVEN_NONE"
+mk_results empty-threshold "$SARIF_DIR/threshold.sarif.json" "$MAVEN_NONE"
+# The same empty list laid out over several lines.
+mk_results empty-pretty "$SARIF_DIR/clean.sarif.json" "$(printf '{\n  "libraries" : [\n\n  ]\n}')"
+allow_results() { # name env-value|"unset" [flag] -> V_OUT, V_RC
+  local name="$1" value="$2"
+  shift 2
+  V_RC=0
+  if [ "$value" = "unset" ]; then
+    V_OUT="$(env -u QODANA_ALLOW_NO_LIBRARIES bash "$SUBJECT" --check-results "$WORK_DIR/res/$name" "$@" 2>&1)" || V_RC=$?
+  else
+    V_OUT="$(QODANA_ALLOW_NO_LIBRARIES="$value" bash "$SUBJECT" --check-results "$WORK_DIR/res/$name" "$@" 2>&1)" || V_RC=$?
+  fi
+}
+for r in empty-clean empty-findings empty-threshold empty-pretty; do
+  for v in unset "" false; do
+    allow_results "$r" "$v"
+    assert_eq "VEN-QOD-16 $r, variable [$v]: exit" 2 "$V_RC"
+    assert_eq "VEN-QOD-16 $r, variable [$v]: the one diagnosis line, no verdict line" "$EMPTY_LINE" "$V_OUT"
+  done
+done
+for case_ in "empty-clean|0|qodana-local: green (0 findings, exitCode 0)" \
+  "empty-findings|1|qodana-local: red (2 finding(s), exitCode 0)" \
+  "empty-threshold|1|qodana-local: red (failure threshold tripped, exitCode 255, 0 finding(s))" \
+  "empty-pretty|0|qodana-local: green (0 findings, exitCode 0)"; do
+  IFS='|' read -r r rc line <<EOF
+$case_
+EOF
+  allow_results "$r" unset --allow-no-libraries
+  assert_eq "VEN-QOD-17 $r, flag: exit" "$rc" "$V_RC"
+  assert_eq "VEN-QOD-17 $r, flag: verdict" "$line" "$V_OUT"
+  allow_results "$r" true
+  assert_eq "VEN-QOD-17 $r, variable: exit" "$rc" "$V_RC"
+  assert_eq "VEN-QOD-17 $r, variable: verdict" "$line" "$V_OUT"
+done
+# The flag wins: the variable is not read, whatever it holds.
+for v in false 1 garbage; do
+  allow_results empty-clean "$v" --allow-no-libraries
+  assert_eq "VEN-QOD-17 flag over variable [$v]: exit" 0 "$V_RC"
+done
+# The flag takes no value and may precede the mode option.
+V_RC=0
+V_OUT="$(bash "$SUBJECT" --allow-no-libraries --check-results "$WORK_DIR/res/empty-clean" 2>&1)" || V_RC=$?
+assert_eq "VEN-QOD-17 flag before --check-results: exit" 0 "$V_RC"
+# The declaration lifts only the empty-list refusal.
+for r in one-unresolved no-model garbage-model; do
+  allow_results "$r" unset --allow-no-libraries
+  assert_eq "VEN-QOD-17 $r with the flag: still refused" 2 "$V_RC"
+  allow_results "$r" true
+  assert_eq "VEN-QOD-17 $r with the variable: still refused" 2 "$V_RC"
+done
+for v in 1 TRUE yes " true"; do
+  allow_results resolved-clean "$v"
+  assert_eq "VEN-QOD-17 invalid variable [$v]: exit" 2 "$V_RC"
+  assert_contains "VEN-QOD-17 invalid variable [$v]: names the variable" "$V_OUT" "QODANA_ALLOW_NO_LIBRARIES"
+  assert_not_contains "VEN-QOD-17 invalid variable [$v]: no verdict" "$V_OUT" "green"
+done
+
+# The full run: same refusal, same declaration, and an invalid value stops before docker.
+printf '%s\n' "$MAVEN_NONE" >"$WORK_DIR/maven-none.json"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN="$WORK_DIR/maven-none.json" run_full
+assert_eq "VEN-QOD-16 full run, empty list: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-16 full run, empty list: diagnosis" "$R_OUT" "$EMPTY_LINE"
+assert_not_contains "VEN-QOD-16 full run, empty list: never green" "$R_OUT" "green"
+FAKE_SARIF="$SARIF_DIR/clean.sarif.json" FAKE_MAVEN="$WORK_DIR/maven-none.json" run_full --allow-no-libraries
+assert_eq "VEN-QOD-17 full run, flag: exit" 0 "$R_RC"
+assert_contains "VEN-QOD-17 full run, flag: verdict" "$R_OUT" "green"
+FAKE_SARIF="$SARIF_DIR/findings.sarif.json" FAKE_MAVEN="$WORK_DIR/maven-none.json" QODANA_ALLOW_NO_LIBRARIES=true run_full
+assert_eq "VEN-QOD-17 full run, variable: exit" 1 "$R_RC"
+QODANA_ALLOW_NO_LIBRARIES=1 run_full
+assert_eq "VEN-QOD-17 full run, invalid variable: exit" 2 "$R_RC"
+assert_contains "VEN-QOD-17 full run, invalid variable: names it" "$R_OUT" "QODANA_ALLOW_NO_LIBRARIES"
+[ ! -e "$WORK_DIR/docker.log" ] || fail "VEN-QOD-17 full run, invalid variable: docker not called" "docker was invoked"
 
 # VEN-QOD-13: the java-qodana job runs the shared check through the vendored
 # script and fails on a refused run, with the relocation and publish steps
@@ -918,6 +998,11 @@ if [ -n "$L_CHECK" ]; then
   job_tail no-model 0
   assert_eq "VEN-QOD-13 job: no project model fails" 1 "$J_RC"
   assert_contains "VEN-QOD-13 job: cannot confirm" "$J_OUT" "cannot confirm dependency resolution"
+  job_tail empty-clean 0
+  assert_eq "VEN-QOD-13 job: empty library list fails" 1 "$J_RC"
+  assert_contains "VEN-QOD-13 job: empty list, same diagnosis as the script" "$J_OUT" "$EMPTY_LINE"
+  QODANA_ALLOW_NO_LIBRARIES=true job_tail empty-clean 0
+  assert_eq "VEN-QOD-13 job: declared in the job variable" 0 "$J_RC"
   # The check itself cannot run (script not vendored at that path: bash exits
   # 127; a script killed or crashing: other codes): never a silent pass.
   mv "$JOB_ROOT/.claude/stack/java/tooling/qodana-local.sh" "$JOB_ROOT/qodana-local.sh.away"

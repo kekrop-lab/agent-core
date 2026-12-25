@@ -16,12 +16,15 @@
 //     palette only and a second run changes nothing; only insertions of mark attributes are ever made (UI-WEB-203), the reordering of the
 //     attributes of a start tag into the order of the expansion (UI-WEB-479, UI-WEB-481), and the reordering
 //     of the root classes of a copy of several states (UI-WEB-233);
+//   - the whole result is judged once by the code of `check`; where it adds a failing finding, the marks and copies behind it are withheld and the
+//     run is made again (UI-WEB-585 to UI-WEB-587);
 //   - a copy may also match a set of several states of its element: the composition of that set (ui-web-embed-compose.cjs, the one
 //     `refresh` writes) is the sample it is compared with (UI-WEB-230). The sets compared follow from the copy (UI-WEB-231, UI-WEB-232).
 
 'use strict';
 
 const composer = require('./ui-web-embed-compose.cjs');
+const markup = require('./ui-web-markup.cjs');
 
 const PRE = new Set(['pre', 'textarea']);
 const WS = ' \t\n\r\f';
@@ -72,6 +75,43 @@ function nodesOf(side, idx, pre) {
   return out.filter((n) => n.k === 'e' || n.s !== '');
 }
 
+// A start tag with the whitespace between its attributes, after its name and before `>` or `/>` made one space or none (UI-WEB-210): a
+// formatter wraps a long start tag by the depth it stands at, so that whitespace is no difference. The attributes, as written, are; their
+// order is not (UI-WEB-479), unless the tag repeats a name (UI-WEB-480), when it is compared as written, order included. A tag that
+// cannot be read is its own text. `ordered` keeps the order of every tag: the comparison that the copies of the earlier releases had.
+const nameCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const repeatsName = (spans) => new Set(spans.map((s) => s.name)).size !== spans.length;
+// The indexes of `spans` in the order of the comparison: by name, or as written when a name repeats.
+const comparedOrder = (spans, ordered) => {
+  const ix = spans.map((_, i) => i);
+  return ordered || repeatsName(spans) ? ix : ix.sort((p, q) => nameCmp(spans[p].name, spans[q].name));
+};
+function spaced(tag, ordered = false) {
+  let e;
+  try { e = markup.elements(tag)[0]; } catch (err) { if (err instanceof markup.ParseError) return tag; throw err; }
+  if (e === undefined) return tag;
+  return `<${tag.slice(1, 1 + tag.slice(1).search(/[\t\n\f\r />]/))}${comparedOrder(e.spans, ordered).map((i) => ` ${tag.slice(e.spans[i].start, e.spans[i].end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
+}
+
+// The element `idx` of `side` as one string in which two elements are equal exactly when the plain comparison of UI-WEB-194 finds no
+// difference between them (the start tags as UI-WEB-216 compares them but for the order of their attributes, which is kept: the instance that `convert` writes holds the order of the expansion, UI-WEB-481, and `check` reads the bytes; the content as UI-WEB-210 does, the end tag as written). Iterative:
+// the content of an instance may nest far past the stack of the walk.
+function canon(side, idx) {
+  const out = [];
+  const todo = [{ idx, pre: false }];
+  while (todo.length > 0) {
+    const t = todo.pop();
+    if (typeof t === 'string') { out.push(t); continue; }
+    const e = side.els[t.idx];
+    const inPre = t.pre || PRE.has(e.name);
+    out.push(`<${JSON.stringify(spaced(side.text.slice(e.start, e.tagEnd), true))}`);
+    todo.push(`>${JSON.stringify(side.text.slice(e.closeStart, e.end))}`);
+    const nodes = nodesOf(side, t.idx, inPre);
+    for (let i = nodes.length - 1; i >= 0; i--) todo.push(nodes[i].k === 't' ? `t${JSON.stringify(nodes[i].s)}` : { idx: nodes[i].idx, pre: inPre });
+  }
+  return out.join('');
+}
+
 // What an override of a text may hold: `readInstance` (ui-web-embed.cjs) refuses a text that has a `<` in it, so a text with a comment or a
 // bare `<` is no text for a mark: it is a child list, and the mark is a slot. One predicate for the matching and the inference.
 const isPlainText = (s) => !s.includes('<');
@@ -97,9 +137,49 @@ function lineAt(f, off) {
   return lo + 1;
 }
 
+// The offset, in the file as it was read (`was`), of the offset `off` of `now`, a text of that file or of the part of it from the element `from` on.
+// The run only adds, moves and rewrites attributes, so an element keeps its index and every text outside a start tag is as it was: an offset
+// there keeps its distance to the tag before it, and one inside a start tag is that of the attribute of the same name, else of the element.
+function offsetAsRead(was, now, off, from) {
+  let lo = -1;
+  let hi = now.els.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (now.els[mid].start <= off) lo = mid; else hi = mid - 1;
+  }
+  if (lo < 0) return off;
+  const el = now.els[lo];
+  const old = was.els[from + lo];
+  if (off < el.tagEnd) {
+    const span = el.spans.find((s) => s.start <= off && off < s.end);
+    const same = span === undefined ? undefined : old.spans.find((s) => s.name === span.name);
+    return same === undefined ? old.start : same.start;
+  }
+  // The last end of a tag before `off`: the start tag of the element, or the end tag of it or of an element around it.
+  let at = el.tagEnd;
+  let oldAt = old.tagEnd;
+  for (let i = lo; i >= 0; i = now.els[i].parent) {
+    const e = now.els[i];
+    if (e.closed && e.end <= off && e.end > at) { at = e.end; oldAt = was.els[from + i].end; }
+  }
+  return oldAt + (off - at);
+}
+
+// The one function that gives a line `convert` prints: that of the file as it was read, whatever the run has written into it since.
+const lineAsRead = (was, now, off, from = 0) => lineAt(was, offsetAsRead(was, now, off, from));
+
+// The same for the line `n` of a finding of `check`, counted in `now`, whose first line is line `base` + 1 of the file: of the elements on that
+// line, the one tagged `id` is named.
+function findingLine(was, now, n, id, from = 0, base = 0) {
+  const on = now.els.filter((e) => lineAt(now, e.start) + base === n);
+  const hit = on.find((e) => (e.attrs.get('data-ds') || '').split('@')[0].trim() === id) || on[0];
+  return hit === undefined ? n : lineAsRead(was, now, hit.start, from);
+}
+
 // The walk of a copy follows the sample down, one call per level of its nesting, so the depth of a sample is bounded (the stack is).
 const MAX_WALK_DEPTH = 500;
 
+const cmpText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const firstDiffAt =(a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
 
 // UI-WEB-397: the attribute of the sample of an outer element at the slot of a nested instance; `convert` keeps it and never writes it.
@@ -107,7 +187,10 @@ const CLOSED = 'data-ds-closed-slot';
 // UI-WEB-537: the attribute that opens the slot of a nested instance inside a closed fill; like the closed one it is kept and never written by `convert` (UI-WEB-548).
 const OPEN = 'data-ds-open-slot';
 
-function convert(env) {
+// One conversion of the tree as the files are now, the marks and copies of `banned` withheld (UI-WEB-586) and the copies of `needed`, which
+// converted only with them, told why. Writes nothing: returns {code, lines, writes, journal}.
+function convertOnce(env, banned, needed) {
+  const journal = { marks: [], copies: [], uses: [] };
   const { dryRun, palette, files, shownBy, loadFile, setText: setTextRaw, resetSources, resolveSample, ownedOfParent, ownedOfElement, parseFile, checkInstance } = env;
   // The index of the readers of the state samples (`readersOf`) is dropped with every text that changes.
   let readerIndex = null;
@@ -238,12 +321,21 @@ function convert(env) {
   //          mark inside the fill of a closed slot is such a node as well (UI-WEB-434), the rest of that fill being compared as written.
   // A difference is {off: offset in the copy's file, place}; null is equal.
 
+  // The value of the attribute span `s` of `text` as written between its quotes.
+  const unquote = (text, s) => { const v = text.slice(s.valueStart, s.valueEnd); return v[0] === '"' || v[0] === "'" ? v.slice(1, -1) : v; };
+
+  // UI-WEB-595, UI-WEB-596: the place of a root that differs in its classes. `se` is the root of the sample or of the composed result, so
+  // without parent classes; `ce` is the root of the copy as the file holds it. A JSON string keeps a value with a line break on one line.
+  function rootClassPlace(g, se, ce) {
+    const list = (text, el) => { const s = spanOf(el, 'class'); return s === undefined ? 'none' : JSON.stringify(unquote(text, s)); };
+    return `root class (expected ${list(g.S.text, se)}, found ${list(g.C.text, ce)})`;
+  }
+
   function rootParents(g, se, ce) {
     const { S, C } = g;
     const sc = spanOf(se, 'class');
     const cc = spanOf(ce, 'class');
     if (cc === undefined) return { ok: true, P: [] };
-    const unquote = (text, s) => { const v = text.slice(s.valueStart, s.valueEnd); return v[0] === '"' || v[0] === "'" ? v.slice(1, -1) : v; };
     const cv = unquote(C.text, cc);
     if (g.setClasses !== undefined && sc !== undefined) {
       // A set of several states (UI-WEB-233): the classes the element owns, those of the composition included, are compared as a set,
@@ -277,24 +369,6 @@ function convert(env) {
     return { ok: true, P };
   }
 
-  // A start tag with the whitespace between its attributes, after its name and before `>` or `/>` made one space or none (UI-WEB-210): a
-  // formatter wraps a long start tag by the depth it stands at, so that whitespace is no difference. The attributes, as written, are; their
-  // order is not (UI-WEB-479), unless the tag repeats a name (UI-WEB-480), when it is compared as written, order included. A tag that
-  // cannot be read is its own text. `ordered` keeps the order of every tag: the comparison that the copies of the earlier releases had.
-  const nameCmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-  const repeatsName = (spans) => new Set(spans.map((s) => s.name)).size !== spans.length;
-  // The indexes of `spans` in the order of the comparison: by name, or as written when a name repeats.
-  const comparedOrder = (spans, ordered) => {
-    const ix = spans.map((_, i) => i);
-    return ordered || repeatsName(spans) ? ix : ix.sort((p, q) => nameCmp(spans[p].name, spans[q].name));
-  };
-  function spaced(tag, ordered = false) {
-    let e;
-    try { e = markup.elements(tag)[0]; } catch (err) { if (err instanceof markup.ParseError) return tag; throw err; }
-    if (e === undefined) return tag;
-    return `<${tag.slice(1, 1 + tag.slice(1).search(/[\t\n\f\r />]/))}${comparedOrder(e.spans, ordered).map((i) => ` ${tag.slice(e.spans[i].start, e.spans[i].end)}`).join('')}${e.selfClosing ? '/>' : '>'}`;
-  }
-
   // The attribute and the records that the expansion writes at a closed node and at a mark inside its fill (UI-WEB-442, UI-WEB-443). Each is
   // dropped from both tags when the copy holds it as the expansion writes it, and from the expected tag alone when the copy lacks it
   // (`missing`: the instance then takes the expected tag). A copy that holds one written otherwise keeps it, so the tags differ there. null
@@ -326,8 +400,9 @@ function convert(env) {
     return { expected: markup.applyEdits(expected, exEdits), tag: markup.applyEdits(cTag, cEdits), missing };
   }
 
-  // The first difference between the start tag `expected` (what the expansion has) and `cTag` (what the copy has).
-  function tagDiff(expected, cTag, ce, isRoot) {
+  // The first difference between the start tag `expected` (what the expansion has) and `cTag` (what the copy has). `classPlace` names the
+  // place of a difference in the classes of a root; it is null below the root.
+  function tagDiff(expected, cTag, ce, classPlace) {
     let ex;
     let cc;
     try { ex = markup.elements(expected)[0]; cc = markup.elements(cTag)[0]; } catch (e) { if (e instanceof markup.ParseError) return { off: ce.start, place: `element ${ce.name}` }; throw e; }
@@ -341,10 +416,16 @@ function convert(env) {
       const a = ex.spans[ex1[i]];
       const b = cc.spans[cc1[i]];
       if (a === undefined || b === undefined || a.name !== b.name || expected.slice(a.start, a.end) !== cTag.slice(b.start, b.end)) {
-        const name = (b || a).name;
+        let name = (b || a).name;
+        // UI-WEB-595: where the names differ at a root (or one tag has run out), a `class` that only one tag has is the difference, whatever
+        // the two names are. With a `class` on both, a `class` standing across from another attribute is not: that other one is.
+        if (classPlace !== null && (a === undefined || b === undefined || a.name !== b.name)) {
+          if ((spanOf(ex, 'class') === undefined) !== (spanOf(cc, 'class') === undefined)) name = 'class';
+          else if (a !== undefined && b !== undefined && (a.name === 'class' || b.name === 'class')) name = a.name === 'class' ? b.name : a.name;
+        }
         // The offset is that of the copy as written (`ce.spans`, in the file): `cTag` may be the tag with its class value rewritten to
         // the composition's, so its own offsets are not the file's.
-        return { off: b === undefined ? ce.start : ce.spans[cc1[i]].start, place: isRoot && name === 'class' ? 'root class' : `attribute ${name}` };
+        return { off: b === undefined ? ce.start : ce.spans[cc1[i]].start, place: classPlace !== null && name === 'class' ? classPlace() : `attribute ${name}` };
       }
     }
     return { off: ce.start, place: `element ${ce.name}` };
@@ -452,7 +533,7 @@ function convert(env) {
     let rootPoint = -1;
     if (isRoot) {
       const r = rootParents(g, se, ce);
-      if (!r.ok) return { diff: { off: r.off, place: 'root class' } };
+      if (!r.ok) return { diff: { off: r.off, place: rootClassPlace(g, se, ce) } };
       g.rec.P = r.P;
       classEdit = r.edit || null;
       const re = rootEdits(S.text, se, r.P.join(' '));
@@ -615,7 +696,7 @@ function convert(env) {
         orderBy = recorded;
         if (ownedPush !== null) ownedPush.hasRecord = true;
       } else {
-        return { diff: tagDiff(recorded !== null && spanOf(ce, 'data-ds-attr') !== undefined ? recorded : cmpExpected, cmpTag, ce, isRoot) };
+        return { diff: tagDiff(recorded !== null && spanOf(ce, 'data-ds-attr') !== undefined ? recorded : cmpExpected, cmpTag, ce, isRoot ? () => rootClassPlace(g, se, ce) : null) };
       }
     }
     // UI-WEB-481: the start tag of the copy takes the order of the attributes of the expansion; the class value of a copy of several states is
@@ -932,8 +1013,10 @@ function convert(env) {
       if (mode === 'match') {
         // The default content that the copy equals is the expansion's, so it is written in its order too; a fill is the copy's own and stays as written.
         const kept = g.rec.order.length;
+        const keptFix = (g.rec.closedFix || []).length;
         if (pairChildren(g, sk, ck, 'strict', inPre, ci) !== null || closedSpan(g, si, ce, mode) !== undefined) {
           g.rec.order.length = kept;
+          if (g.rec.closedFix !== undefined) g.rec.closedFix.length = keptFix;
           g.rec.fills.push({ si, name: slot });
         }
       }
@@ -1072,8 +1155,74 @@ function convert(env) {
   // The marks of the samples (UI-WEB-198 to UI-WEB-202)
   // ---------------------------------------------------------------------------
 
-  // The marks to write for the places recorded for one sample, and the ambiguities (UI-WEB-201).
-  function resolvePlaces(src, places) {
+  // The marks and places of a state sample that is no source (UI-WEB-588): the sample of the file as written, read by the rules of the marks, or
+  // where it breaks one by its `data-ds-text` and `data-ds-slot` attributes alone. null where the file has no such sample that parses.
+  const writtenSample = (id, st) => {
+    const f = typeof st.sample === 'string' ? loadFile(st.sample) : { error: true };
+    if (f.error) return null;
+    const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+    if (R === undefined) return null;
+    const T = f.text.slice(R.start, R.closed ? R.end : f.text.length);
+    const els = markup.elements(T);
+    let marks = readMarks(T, els, id);
+    if (marks.error !== undefined) {
+      marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map() };
+      els.forEach((e, i) => {
+        const entries = tokens(e.attrs.get('data-ds-text'));
+        for (const x of entries) marks.texts.set(x, { idx: i });
+        if (entries.length > 0) marks.entriesOf.set(i, entries);
+        if (e.attrs.has('data-ds-slot')) {
+          const name = markup.htmlTrim(e.attrs.get('data-ds-slot'));
+          marks.slots.set(name, i);
+          marks.slotOf.set(i, name);
+        }
+      });
+    }
+    return { kind: 'written', state: st.name, src: { T, els, marks } };
+  };
+
+  // The names of the inferred marks of one element (UI-WEB-588), for the samples of its states: `nameOf(state, si, kind, attr, hold)` is the name
+  // a place of the sample of that state takes. A place that the sample of another state marks already, or that this pass has named there, takes that
+  // name, the state first in the palette where they differ; else the least number whose name no sample of the element holds, so no composition has a
+  // name on two nodes. `hold` false (a sample outside the scope) reserves nothing.
+  function namerOf(id, pairOf) {
+    // EVERY state sample holds its names and places, one that is no source too.
+    const all = palette.get(id).states.map((st) => {
+      const s = stateSource(id, st);
+      return s.kind === 'ok' ? s : writtenSample(id, st);
+    }).filter((s) => s !== null);
+    const used = new Set();
+    for (const s of all) for (const set of [s.src.marks.texts, s.src.marks.slots, s.src.marks.nodeSlots]) if (set !== undefined) for (const k of set.keys()) used.add(k);
+    const planned = new Map();
+    const heldAt = (s, idx, kind, attr) => {
+      const m = s.src.marks;
+      const have = kind === 'slot' ? m.slotOf.get(idx)
+        : (m.entriesOf.get(idx) || []).find((x) => (kind === 'text' ? !x.includes('@') : x.endsWith(`@${attr}`)));
+      return have !== undefined ? have : planned.get(`${s.state}\0${idx}\0${kind}\0${attr}`);
+    };
+    return (state, si, kind, attr, hold) => {
+      const mine = all.find((s) => s.state === state);
+      let name;
+      for (const o of all) {
+        if (name !== undefined || o === mine) continue;
+        const idx = pairOf(mine, o).get(si);
+        if (idx !== undefined) name = heldAt(o, idx, kind, attr);
+      }
+      for (let n = 1; name === undefined; n++) {
+        const made = kind === 'attr' ? `${attr}-${n}@${attr}` : `${kind}-${n}`;
+        if (!used.has(made)) name = made;
+      }
+      if (hold) {
+        used.add(name);
+        planned.set(`${state}\0${si}\0${kind}\0${attr}`, name);
+      }
+      return name;
+    };
+  }
+
+  // The marks to write for the places recorded for one sample, and the ambiguities (UI-WEB-201). `name(si, kind, attr)` gives the name of a
+  // mark, or null for one that is withheld (UI-WEB-586), which is left out.
+  function resolvePlaces(src, places, name) {
     const byEl = new Map();
     for (const p of places) {
       if (!byEl.has(p.si)) byEl.set(p.si, { kinds: new Set(), attrs: new Set() });
@@ -1084,10 +1233,11 @@ function convert(env) {
     const slotEls = new Set(src.marks.slots.values());
     for (const [si, e] of byEl) if (e.kinds.has('children')) slotEls.add(si);
     const below = (si) => { for (let p = src.els[si].parent; p >= 0; p = src.els[p].parent) if (slotEls.has(p)) return true; return false; };
-    const taken = new Set(src.marks.texts.keys());
-    const takenSlots = new Set(src.marks.slots.keys());
-    const least = (make, set) => { for (let n = 1; ; n++) if (!set.has(make(n))) { const v = make(n); set.add(v); return v; } };
     const out = { marks: [], ambiguous: [] };
+    const mark = (si, kind, attr = '') => {
+      const n = name(si, kind, attr);
+      if (n !== null) out.marks.push(attr === '' ? { si, kind, name: n } : { si, kind, attr, name: n });
+    };
     // The attributes to mark on the element `si`: those the sample holds, in its order, then the optional ones (UI-WEB-468) in the order of
     // `ATTRS`, the order in which `tagCompare` expects a copy to carry them behind the entries that stand.
     const attrsOf = (si, e) => {
@@ -1098,14 +1248,14 @@ function convert(env) {
       if (below(si)) continue;
       const e = byEl.get(si);
       if (e.kinds.has('children')) {
-        for (const a of attrsOf(si, e)) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
-        out.marks.push({ si, kind: 'slot', name: least((n) => `slot-${n}`, takenSlots) });
+        for (const a of attrsOf(si, e)) mark(si, 'attr', a);
+        mark(si, 'slot');
         continue;
       }
       if (e.kinds.has('emptytext')) { out.ambiguous.push({ si, reason: 'empty element holds text' }); continue; }
       if (e.kinds.has('mixed')) { out.ambiguous.push({ si, reason: 'text beside elements' }); continue; }
-      if (e.kinds.has('text')) out.marks.push({ si, kind: 'text', name: least((n) => `text-${n}`, taken) });
-      for (const a of attrsOf(si, e)) out.marks.push({ si, kind: 'attr', attr: a, name: least((n) => `${a}-${n}@${a}`, taken) });
+      if (e.kinds.has('text')) mark(si, 'text');
+      for (const a of attrsOf(si, e)) mark(si, 'attr', a);
     }
     return out;
   }
@@ -1143,6 +1293,14 @@ function convert(env) {
   // ---------------------------------------------------------------------------
 
   const original = new Map();
+  const readCache = new Map();
+  // The file `rel` as it was read, before the run changed anything.
+  const asRead = (rel) => {
+    if (!readCache.has(rel)) readCache.set(rel, { text: original.get(rel), els: markup.elements(original.get(rel)) });
+    return readCache.get(rel);
+  };
+  // The line printed for the offset `off` of the file `f` as the run holds it now.
+  const lineOf = (f, off) => lineAsRead(asRead(f.rel), f, off);
   const touched = new Set();
   const unparsable = [];
   const procFiles = [];
@@ -1166,7 +1324,7 @@ function convert(env) {
   const markLines = new Set();
   const markedIds = new Set();
   const copyLines = [];
-  const pending = new Map(); // `${file}:${line} ${ID}` -> the finding line of a copy not converted yet
+  const pending = new Map(); // `${file}#${element index}` -> the finding line of a copy not converted yet
   const pendingKind = new Map();
   const pendingId = new Map(); // the same keys -> the element ID of the copy
   // The samples outside the scope that inference would have marked or found ambiguous, from the last inference pass (UI-WEB-326).
@@ -1258,17 +1416,18 @@ function convert(env) {
       const ambiguous = [];
       const outside = [];
       let anyAmbiguous = false;
+      const nameOf = namerOf(id, pairOf);
       for (const s of states) {
         const places = feed.get(s.state);
         if (places.length === 0) continue;
-        const r = resolvePlaces(s.src, places);
         const f = loadFile(s.rel);
         const map = mapSample(f, id, s.src.els);
         if (map === null) continue;
+        const r = resolvePlaces(s.src, places, (si, kind, attr) => (banned.marks.has(`${s.rel}#${map.get(si)}#${kind}#${attr}`) ? null : nameOf(s.state, si, kind, attr, inScope(s.rel))));
         if (r.ambiguous.length > 0) anyAmbiguous = true;
         // A sample outside the scope gets no mark and its ambiguity is no finding and no block (UI-WEB-325); it is noted for UI-WEB-326 below.
         if (!inScope(s.rel)) { outside.push({ rel: s.rel, id, state: s.state, ambiguous: r.ambiguous.length > 0, marks: r.marks.length > 0 }); continue; }
-        for (const a of r.ambiguous) ambiguous.push(`CONVERT-AMBIGUOUS ${s.rel}:${lineAt(f, f.els[map.get(a.si)].start)} ${id} ${s.state} ${a.reason}`);
+        for (const a of r.ambiguous) ambiguous.push(`CONVERT-AMBIGUOUS ${s.rel}:${lineOf(f, f.els[map.get(a.si)].start)} ${id} ${s.state} ${a.reason}`);
         writes.push({ s, f, map, marks: r.marks });
       }
       // What a run with no path would have done to the samples left out: add a mark (not where a state of the element is ambiguous) or find an ambiguity.
@@ -1285,7 +1444,11 @@ function convert(env) {
         for (const m of w.marks) {
           if (!bySi.has(m.si)) bySi.set(m.si, []);
           bySi.get(m.si).push(m);
-          markLines.add(`CONVERT-MARK ${w.s.rel}:${lineAt(w.f, w.f.els[w.map.get(m.si)].start)} ${id} ${w.s.state} ${m.kind === 'slot' ? 'slot' : 'text'} ${m.name}`);
+          const fe = w.map.get(m.si);
+          const line = `${w.s.rel}:${lineOf(w.f, w.f.els[fe].start)} ${id} ${w.s.state} ${m.kind === 'slot' ? 'slot' : 'text'} ${m.name}`;
+          markLines.add(`CONVERT-MARK ${line}`);
+          const order = palette.get(id).states.findIndex((st) => st.name === w.s.state);
+          journal.marks.push({ state: w.s.state, key: `${w.s.rel}#${fe}#${m.kind}#${m.attr || ''}`, optional: m.kind === 'attr' && spanOf(w.s.src.els[m.si], m.attr) === undefined, id, order, rel: w.s.rel, fe, kind: m.kind, name: m.name, line });
         }
         if (!perFile.has(w.s.rel)) perFile.set(w.s.rel, []);
         for (const [si, list] of bySi) perFile.get(w.s.rel).push(...markEdits(w.f, w.map.get(si), list));
@@ -1578,25 +1741,6 @@ function convert(env) {
     return out;
   }
 
-  // The element `idx` of `side` as one string in which two elements are equal exactly when the plain comparison of UI-WEB-194 finds no
-  // difference between them (the start tags as UI-WEB-216 compares them but for the order of their attributes, which is kept: the instance that `convert` writes holds the order of the expansion, UI-WEB-481, and `check` reads the bytes; the content as UI-WEB-210 does, the end tag as written). Iterative:
-  // the content of an instance may nest far past the stack of the walk.
-  function canon(side, idx) {
-    const out = [];
-    const todo = [{ idx, pre: false }];
-    while (todo.length > 0) {
-      const t = todo.pop();
-      if (typeof t === 'string') { out.push(t); continue; }
-      const e = side.els[t.idx];
-      const inPre = t.pre || PRE.has(e.name);
-      out.push(`<${JSON.stringify(spaced(side.text.slice(e.start, e.tagEnd), true))}`);
-      todo.push(`>${JSON.stringify(side.text.slice(e.closeStart, e.end))}`);
-      const nodes = nodesOf(side, t.idx, inPre);
-      for (let i = nodes.length - 1; i >= 0; i--) todo.push(nodes[i].k === 't' ? `t${JSON.stringify(nodes[i].s)}` : { idx: nodes[i].idx, pre: inPre });
-    }
-    return out.join('');
-  }
-
   // The parent and the nesting level `check` gives an instance at this place of the file as it is now: the nearest enclosing instance (an
   // unmarked copy is neither a parent nor a level for `check`, UI-WEB-152, UI-WEB-190) or, with none, the entities the file shows. This
   // is not the parent of the comparison of a copy (`parentOf`, UI-WEB-195); a copy that still encloses the element is judged again once it
@@ -1659,21 +1803,19 @@ function convert(env) {
     const text = markup.applyEdits(f.text.slice(lo, inside ? end : f.text.length), edits.map((e) => ({ start: e.start - lo, end: e.end - lo, insert: e.insert })));
     const file = parseFile(f.rel, text);
     const el = file.els[inside ? 0 : node.index];
-    const tolerate = (own, e) => {
-      let els;
-      try { els = markup.elements(own); } catch (err) { if (err instanceof markup.ParseError) return false; throw err; }
-      return els.length > 0 && canon({ text: own, els }, 0) === canon(file, e.index);
-    };
+    const tolerate = (own, e) => sameButWhitespace(file, own, e);
     const where = checkContext(f, node);
-    return checkInstance(file, el, where.parent, where.depth, fileParent(f.rel).ids, inside ? lineAt(f, start) - 1 : 0, tolerate, () => isReadSample(f.rel));
+    const base = inside ? lineAt(f, start) - 1 : 0;
+    const found = checkInstance(file, el, where.parent, where.depth, fileParent(f.rel).ids, base, tolerate, () => isReadSample(f.rel));
+    return { found, readLine: (n, id) => findingLine(asRead(f.rel), file, n, id, inside ? node.index : 0, base) };
   }
   function checkReason(f, c, edits) {
-    const found = findingsAt(f, c.el, edits);
+    const { found, readLine } = findingsAt(f, c.el, edits);
     if (found.length === 0) return null;
     const first = found.slice().sort(cmp)[0];
     const code = first.slice(0, first.indexOf(' '));
     const m = /^(\d+) (\S+)/.exec(first.slice(code.length + 1 + f.rel.length + 1));
-    return `check: ${code} line ${m[1]} ${m[2]}`;
+    return `check: ${code} line ${readLine(Number(m[1]), m[2])} ${m[2]}`;
   }
 
   // Judges one copy: {status: 'convert', edits, state, shown} | {status: 'unmatched', reason} | {status: 'ambiguous', detail}.
@@ -1724,7 +1866,8 @@ function convert(env) {
       // business of the instance around it, which is not in the text that is judged.
       const rejected = checkReason(f, c, c.nodeFill ? copyEdits(g, g.rec, c, names.join(' '), true) : edits);
       if (rejected !== null) return unmatched(rejected);
-      return { status: 'convert', edits, state: names.join(' '), shown: names.join(',') };
+      const uses = [...g.rec.overrides.map((x) => ({ kind: 'text', name: x.entry })), ...g.rec.fills.map((x) => ({ kind: 'slot', name: x.name }))];
+      return { status: 'convert', edits, state: names.join(' '), shown: names.join(','), uses: uses.map((u) => ({ ...u, id: c.id, states: names })) };
     }
     if (hits.length > 1) {
       const shown = hits.map(show).sort(cmp);
@@ -1734,8 +1877,7 @@ function convert(env) {
     if (ambiguousIds.has(c.id)) return unmatched(`marks of ${c.id} ambiguous`);
     if (sets.large) return unmatched('too large');
     // A dropped state ranks before the conflict of the set of all candidates (UI-WEB-462).
-    if (sets.dropped !== null) return unmatched(sets.dropped);
-    if (sets.conflict !== null) return unmatched(sets.conflict);
+    if (sets.dropped === null && sets.conflict !== null) return unmatched(sets.conflict);
     // The nearest state: the first difference that comes last in the copy, ties to the first state by byte order (UI-WEB-196). A set of
     // several states is a state here, its name the names joined by a comma (UI-WEB-239).
     misses.sort((a, b) => b.d.off - a.d.off || cmp(a.key, b.key));
@@ -1744,7 +1886,29 @@ function convert(env) {
     // chase the difference of the nearest usable state when a skipped one is the likely match (UI-WEB-205).
     const skipped = visualStates(c.id).filter((_, i) => infos[i].kind === 'unusable').map((st) => st.name);
     const list = skipped.length === 0 ? '' : ` (unusable: ${skipped.join(',')})`;
-    return unmatched(`no state matches${list}; ${near.key} first differs at line ${lineAt(f, near.d.off)}: ${near.d.place}`);
+    // UI-WEB-597: a state shown in part only is a second note, after the difference to the nearest state.
+    const note = sets.dropped === null ? '' : `; ${sets.dropped}`;
+    return unmatched(`no state matches${list}; ${near.key} first differs at line ${lineOf(f, near.d.off)}: ${near.d.place}${note}`);
+  }
+
+  // The start tags that the edits of one copy change, as they were and as they are: what withholding the copy puts back.
+  function tagEdits(f, edits) {
+    const per = new Map();
+    for (const e of edits) {
+      let lo = 0;
+      let hi = f.els.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (f.els[mid].start <= e.start) lo = mid; else hi = mid - 1;
+      }
+      if (!per.has(lo)) per.set(lo, []);
+      per.get(lo).push(e);
+    }
+    return [...per].map(([idx, list]) => {
+      const el = f.els[idx];
+      const before = f.text.slice(el.start, el.tagEnd);
+      return { idx, before, after: markup.applyEdits(before, list.map((e) => ({ start: e.start - el.start, end: e.end - el.start, insert: e.insert }))) };
+    });
   }
 
   function convertPass(useSets) {
@@ -1759,13 +1923,22 @@ function convert(env) {
         for (const c of scanCopies(f).filter((x) => x.depth === d)) {
           // The element index is stable (only attributes are inserted), the line alone is not unique when copies share it.
           const key = `${rel}#${c.el.index}`;
-          const at = `${rel}:${lineAt(f, c.el.start)} ${c.id}`;
-          const r = judge(f, c, useSets);
+          const at = `${rel}:${lineOf(f, c.el.start)} ${c.id}`;
+          let r = judge(f, c, useSets);
+          // UI-WEB-586, UI-WEB-587: a withheld copy, and one that needed a withheld mark, stays a copy with the reason of the finding.
+          const held = `${rel}#${c.el.index}`;
+          const why = banned.copies.has(held) ? banned.copies.get(held) : (r.status === 'unmatched' ? needed.get(held) : undefined);
+          if (why !== undefined && r.status !== 'ambiguous') r = { status: 'unmatched', reason: why };
           if (r.status === 'convert') {
+            if (inScope(rel)) journal.copies.push({ key: held, rel, id: c.id, tags: tagEdits(f, r.edits) });
+            // `idx` to `last` are the elements of the copy: it converts only with the marks used in that range.
+            let last = c.el.index;
+            while (last + 1 < f.els.length && f.els[last + 1].start < c.el.end) last++;
+            journal.uses.push({ key: held, rel, idx: c.el.index, last, needs: r.uses });
             edits.push(...r.edits);
             pending.delete(key);
             if (inScope(rel)) {
-              copyLines.push(`CONVERT-COPY ${rel}:${lineAt(f, c.el.start)} ${c.id} ${r.shown}`);
+              copyLines.push(`CONVERT-COPY ${rel}:${lineOf(f, c.el.start)} ${c.id} ${r.shown}`);
               converted++;
             }
           } else if (!inScope(rel)) {
@@ -1810,14 +1983,194 @@ function convert(env) {
   // UI-WEB-326: one notice per withheld sample whose element has an unmatched copy in the scope; no finding, counted nowhere.
   const unmatchedIds = new Set([...pendingKind.entries()].filter(([k, v]) => v === 'U' && pending.has(k)).map(([k]) => pendingId.get(k)));
   const notices = withheld.filter((w) => unmatchedIds.has(w.id)).map((w) => `CONVERT-MARKS-OUT-OF-SCOPE ${w.rel} ${w.id} ${w.state}`);
-  const lines = [...markLines, ...copyLines, ...pending.values(), ...inferAmbiguity, ...unparsable, ...notices].sort(cmp);
+  // UI-WEB-587: a withheld mark is a notice of its own, counted nowhere.
+  const withheldMarks = [...banned.marks.values()].map((b) => `CONVERT-MARK-WITHHELD ${b.line} ${b.reason}`);
+  const lines = [...markLines, ...copyLines, ...pending.values(), ...inferAmbiguity, ...unparsable, ...notices, ...withheldMarks].sort(cmp);
   const E = markedIds.size;
   const U = [...pendingKind.entries()].filter(([k, v]) => v === 'U' && pending.has(k)).length + unparsable.length;
   const A = [...pendingKind.entries()].filter(([k, v]) => v === 'A' && pending.has(k)).length + inferAmbiguity.length;
   lines.push(`ui-web-embed: convert${dryRun ? ' --dry-run' : ''} ${E} elements marked, ${converted} copies converted, ${U} unmatched, ${A} ambiguous`);
   const writes = [];
-  if (!dryRun) for (const rel of touched) { if (!inScope(rel)) continue; const text = loadFile(rel).text; if (text !== original.get(rel)) writes.push({ rel, text }); }
-  return { code: U + A === 0 ? 0 : 1, lines, writes };
+  for (const rel of touched) { if (!inScope(rel)) continue; const text = loadFile(rel).text; if (text !== original.get(rel)) writes.push({ rel, text }); }
+  return { code: U + A === 0 ? 0 : 1, lines, writes, journal, original };
 }
 
-module.exports = { convert, nodesOf };
+// ---------------------------------------------------------------------------
+// The invariant of the run (UI-WEB-585 to UI-WEB-587)
+// ---------------------------------------------------------------------------
+
+// The finding without the line number, the identity of UI-WEB-585.
+const keyOfFinding = (line) => line.replace(/:\d+ /, ' ');
+const countOf = (lines) => lines.reduce((m, l) => m.set(keyOfFinding(l), (m.get(keyOfFinding(l)) || 0) + 1), new Map());
+// The reason `check: <code> line <n> <ID>` of a finding, as UI-WEB-368 reads one; a line that names no element takes `id`.
+function reasonOf(line, id) {
+  const m = /^(\S+) .*?:(\d+) (\S+)/.exec(line);
+  if (m === null) return `check: ${line.split(' ')[0]} line 1 ${id}`;
+  const named = /^EMBED-(CLOSED|OPEN|NODE)-SLOT$/.test(m[1]) ? id : m[3];
+  return `check: ${m[1]} line ${m[2]} ${named}`;
+}
+
+// The sample `text` without the marks `list` on the element `fe` of the file.
+function unmark(text, fe, list) {
+  const e = markup.elements(text)[fe];
+  const edits = [];
+  const spanNamed = (name) => e.spans.find((s) => s.name === name);
+  const drop = (s) => {
+    let from = s.start;
+    while (from > e.start && isWsChar(text[from - 1])) from--;
+    edits.push({ start: from, end: s.end, insert: '' });
+  };
+  const slot = spanNamed('data-ds-slot');
+  if (slot !== undefined && list.some((m) => m.kind === 'slot' && m.name === markup.htmlTrim(e.attrs.get('data-ds-slot')))) drop(slot);
+  const ts = spanNamed('data-ds-text');
+  if (ts !== undefined) {
+    const gone = new Set(list.filter((m) => m.kind !== 'slot').map((m) => m.name));
+    const have = e.attrs.get('data-ds-text').split(/[ \t\n\r\f]+/).filter((x) => x !== '');
+    const kept = have.filter((x) => !gone.has(x));
+    if (kept.length === 0) drop(ts);
+    else if (kept.length < have.length) edits.push({ start: ts.start, end: ts.end, insert: `data-ds-text="${kept.join(' ')}"` });
+  }
+  return markup.applyEdits(text, edits);
+}
+
+// The texts of the run with the marks and copies of the sets undone: the copies from the last one back, then the marks.
+function without(written, journal, goneMarks, goneCopies) {
+  const texts = new Map(written);
+  for (let i = journal.copies.length - 1; i >= 0; i--) {
+    const c = journal.copies[i];
+    if (!goneCopies.has(c)) continue;
+    const text = texts.get(c.rel);
+    const els = markup.elements(text);
+    const edits = c.tags.filter((t) => text.slice(els[t.idx].start, els[t.idx].tagEnd) === t.after).map((t) => ({ start: els[t.idx].start, end: els[t.idx].tagEnd, insert: t.before }));
+    texts.set(c.rel, markup.applyEdits(text, edits));
+  }
+  const byPlace = new Map();
+  for (const unit of goneMarks) {
+    for (const m of unit) {
+      const at = `${m.rel}#${m.fe}`;
+      if (!byPlace.has(at)) byPlace.set(at, []);
+      byPlace.get(at).push(m);
+    }
+  }
+  for (const list of byPlace.values()) texts.set(list[0].rel, unmark(texts.get(list[0].rel), list[0].fe, list));
+  return texts;
+}
+
+// The last entry of `list` without which `clears` of the entries from it on is true, by bisection; null when removing all of them does not.
+function culprit(list, clears) {
+  if (list.length === 0 || !clears(list)) return null;
+  let lo = 1;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (clears(list.slice(list.length - mid))) hi = mid; else lo = mid + 1;
+  }
+  return list[list.length - lo];
+}
+
+// The finding `line` of `check` on the texts `written`, with the line of its file as read.
+function findingAsRead(written, original, line) {
+  const m = /^(\S+ (.*?):)(\d+) (\S+)(.*)$/.exec(line);
+  if (m === null || !written.has(m[2])) return line;
+  const read = (text) => ({ text, els: markup.elements(text) });
+  return `${m[1]}${findingLine(read(original.get(m[2])), read(written.get(m[2])), Number(m[3]), m[4])} ${m[4]}${m[5]}`;
+}
+
+// Withholds what makes the findings `added`, one finding at a time in byte order (UI-WEB-586): of marks and copies refused only together, the
+// latest goes. Marks are asked before copies. Each probe is the code of `check` on the file the finding names. Fills `banned`.
+function withhold(env, result, added, before, banned) {
+  const written = new Map(result.writes.map((w) => [w.rel, w.text]));
+  const { journal, original } = result;
+  // The reason of the finding `line`, at the line of its file as read (UI-WEB-368).
+  const reason = (line, id) => reasonOf(findingAsRead(written, original, line), id);
+  // The marks in the order of UI-WEB-586, the optional entry of several samples being one.
+  const units = new Map();
+  for (const m of journal.marks.slice().sort((a, b) => cmpText(a.id, b.id) || a.order - b.order || cmpText(a.rel, b.rel) || a.fe - b.fe)) {
+    const k = m.optional ? `${m.id}\0${m.name}` : m.key;
+    if (!units.has(k)) units.set(k, []);
+    units.get(k).push(m);
+  }
+  const marks = [...units.values()];
+  const goneMarks = new Set();
+  const goneCopies = new Set();
+  for (const line of added.slice().sort(cmpText)) {
+    const rel = /^\S+ (.*?):\d+ /.exec(line);
+    const only = rel === null ? null : new Set([rel[1]]);
+    const key = keyOfFinding(line);
+    const clear = (moreMarks, moreCopies) => {
+      const texts = without(written, journal, new Set([...goneMarks, ...moreMarks]), new Set([...goneCopies, ...moreCopies]));
+      return (countOf(env.checkTree(texts, only)).get(key) || 0) <= (before.get(key) || 0);
+    };
+    while (!clear([], [])) {
+      const restMarks = marks.filter((u) => !goneMarks.has(u));
+      const restCopies = journal.copies.filter((c) => !goneCopies.has(c));
+      let mark = culprit(restMarks, (l) => clear(l, []));
+      let copy = mark !== null ? null : culprit(restCopies, (l) => clear([], l));
+      if (mark === null && copy === null) {
+        const both = [...restMarks.map((u) => ({ u })), ...restCopies.map((c) => ({ c }))];
+        const hit = culprit(both, (l) => clear(l.filter((x) => x.u).map((x) => x.u), l.filter((x) => x.c).map((x) => x.c)));
+        if (hit === null) return;
+        mark = hit.u || null;
+        copy = hit.c || null;
+      }
+      if (mark !== null) {
+        goneMarks.add(mark);
+        for (const m of mark) banned.marks.set(m.key, { line: m.line, id: m.id, kind: m.kind, name: m.name, state: m.state, optional: m.optional, reason: reason(line, m.id) });
+      } else {
+        goneCopies.add(copy);
+        banned.copies.set(copy.key, reason(line, copy.id));
+      }
+    }
+  }
+}
+
+// `convert` (UI-WEB-585): the run is made, its whole result is judged once by the code of `check`, and only where that adds a failing finding are
+// the marks and copies behind it withheld and the run made again.
+function convert(env) {
+  const banned = { marks: new Map(), copies: new Map() };
+  const needed = new Map();
+  const uses = new Map(); // copy -> what it used in the run that last converted it
+  let before = null;
+  for (;;) {
+    env.reset();
+    const result = convertOnce(env, banned, needed);
+    if (result.writes.length === 0) return result;
+    const after = env.checkTree(new Map(result.writes.map((w) => [w.rel, w.text])), null);
+    if (after.length === 0) return result;
+    if (before === null) before = countOf(env.checkTree(new Map(), null));
+    const seen = new Map();
+    // Drift is left out: it is what the first `refresh` clears (UI-WEB-585), and each instance the run writes is accepted on its own (UI-WEB-589).
+    const added = after.filter((l) => !l.startsWith('EMBED-DRIFT ')).filter((l) => {
+      const k = keyOfFinding(l);
+      seen.set(k, (seen.get(k) || 0) + 1);
+      return seen.get(k) > (before.get(k) || 0);
+    });
+    if (added.length === 0) return result;
+    const had = banned.marks.size + banned.copies.size;
+    withhold(env, result, added, before, banned);
+    // Never a silent write of what `check` refuses: a finding that nothing of the run explains stops the run with nothing written.
+    if (banned.marks.size + banned.copies.size === had) throw env.stop(`convert: nothing is written: the run would add a finding of check that no mark and no copy of it explains: ${findingAsRead(new Map(result.writes.map((w) => [w.rel, w.text])), result.original, added[0])}`);
+    // A copy that converted only with withheld marks stays a copy with the reason of one of those, the first in byte order (UI-WEB-587).
+    for (const u of result.journal.uses) uses.set(u.key, u);
+    const marks = [...banned.marks.values()].sort((x, y) => env.helpers.cmp(x.reason, y.reason));
+    // The uses of withheld marks, each with the first reason in byte order that fits it; a copy needs its own and those of the copies inside it.
+    const hits = [...uses.values()].map((u) => ({ ...u, at: marks.findIndex((b) => u.needs.some((n) => isUseOf(n, b))) })).filter((u) => u.at >= 0);
+    for (const c of uses.values()) {
+      const at = hits.reduce((min, h) => (h.rel === c.rel && h.idx >= c.idx && h.idx <= c.last && (min < 0 || h.at < min) ? h.at : min), -1);
+      if (at >= 0) needed.set(c.key, marks[at].reason);
+    }
+  }
+}
+
+// Whether the use `u` of a mark by a copy is a use of the withheld mark `b`: the same element, kind and name, in a state the copy is of (or the
+// optional entry, one mark of all states).
+const isUseOf = (u, b) => u.id === b.id && (u.kind === 'slot') === (b.kind === 'slot') && u.name === b.name && (b.optional || u.states.includes(b.state));
+
+// Whether `own`, the expansion of the element `el` of the parsed `file`, equals it but for insignificant whitespace (UI-WEB-210, UI-WEB-216).
+function sameButWhitespace(file, own, el) {
+  let els;
+  try { els = markup.elements(own); } catch (err) { if (err instanceof markup.ParseError) return false; throw err; }
+  return els.length > 0 && canon({ text: own, els }, 0) === canon(file, el.index);
+}
+
+module.exports = { convert, nodesOf, sameButWhitespace };

@@ -22,6 +22,8 @@
 //   - `refresh` replaces an instance whole by its expansion; `check` is the same computation that writes nothing: an instance
 //     that differs from its expansion in any byte is `EMBED-DRIFT` (a version tag below the current plain integer is the
 //     non-failing `DEBT-EMBED-DRIFT` unless `--release`, UI-WEB-164);
+//   - `check` judges no instance of a sample file whose bytes contain no `data-ds-state` (UI-WEB-172), but counts its unmarked copies in the
+//     OK line and says how many of them stand in such files (UI-WEB-580);
 //   - an attribute that the sample declares owned (`data-ds-attr`, UI-WEB-247) is the instance's entirely: the expansion keeps the
 //     instance's own value or absence and takes nothing of it from the sample (UI-WEB-251, 252, 257); a declaration of a name that a
 //     stylesheet reads for the element (a read local to the @scope block of another element does not count, UI-WEB-261), or of class,
@@ -365,6 +367,27 @@ function sheetRefusal(list, readSheets, id) {
 const NO_ELEMENTS = new Set();
 const NO_PROPERTIES = [];
 const NO_TAGS = [];
+
+// The declaration in force on an element of a sample (UI-WEB-604): the names of its `data-ds-attr` in their order, then the names of `listed`
+// (the `ownedAttributes` of the element, given for the root of its sample only, UI-WEB-603) that it does not hold.
+const declaredOn = (e, listed) => {
+  const own = tokens(e.attrs.get('data-ds-attr'));
+  return own.concat(listed.filter((n) => !own.includes(n)));
+};
+
+// The `ownedAttributes` that the OWN spec of the element `id` lists (UI-PAL-40, UI-PAL-41); none for an element the palette lacks.
+const ownedAttributesOf = (palette, id) => (palette.has(id) && Array.isArray(palette.get(id).ownedAttributes) ? palette.get(id).ownedAttributes : NO_PROPERTIES);
+
+// UI-WEB-606: the reason that UI-WEB-248 gives for the first name of the `ownedAttributes` of `id` that it refuses, or null. Judged name by name,
+// in the order of the list, so the first refused one is reported whatever refuses it.
+function listedRefusal(palette, id, readSheets) {
+  const styleOk = customPropertiesOf(palette, id).length > 0;
+  for (const n of ownedAttributesOf(palette, id)) {
+    const why = deniedByName(n, n === 'style' && styleOk) ? deniedReason(n, id) : sheetRefusal([n], readSheets, id);
+    if (why !== null) return why;
+  }
+  return null;
+}
 
 // The tag name of the start tag of `el` as written, letter case included: an owned root tag is compared and written as it stands (UI-WEB-407).
 const startName = (text, el) => text.slice(el.start + 1, markup.nameEnd(text, el));
@@ -883,7 +906,7 @@ function nestedPlaceNames(list, isRoot, of) {
 // UI-WEB-485: `nodeSlotOf(e)` tells whether the `data-ds-slot` on the root `e` of a nested instance at the top of the sample is a node slot (the nested
 // element marks no slot of that name): `nodeSlots` (name -> idx), `nodeSlotOf` (idx -> name) and `nodeSlotPaths` (path -> name) carry them, and nothing
 // of the nested node, its root included, is a mark of X (UI-WEB-190). A name that another slot of the element already holds is {error} (UI-WEB-490).
-function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf = () => NO_TAGS, nestedOf = null, nodeSlotOf = null) {
+function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf = () => NO_TAGS, nestedOf = null, nodeSlotOf = null, listed = NO_PROPERTIES) {
   const owner = new Array(els.length);
   const children = new Array(els.length).fill(0);
   // `inFill[i]`: a strict ancestor of element i carries a slot mark and is an element of an instance (its content is a fill); parents
@@ -922,7 +945,7 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
     nodeEls.set(i, tplSlotName(e));
     tplIdx.add(i);
   }
-  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), nestedOwned: new Set(), nestedProps: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), closed: [], closedAt: new Map(), plainSlots: new Map(), tplSlots: new Set(), tplNames: new Set(), tplTop: new Set(), inertTpl: null, nodeSlots: new Map(), nodeSlotOf: new Map(), nodeSlotPaths: new Map(), ownNodes: [], paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null, rootTags: tagsOf(id), tagRoots: [], tagSet: new Map(), closedTags: [] };
+  const marks = { texts: new Map(), slots: new Map(), slotOf: new Map(), entriesOf: new Map(), owned: new Map(), nestedOwned: new Set(), nestedProps: new Map(), ownedByPath: new Map(), markEls: [], through: new Set(), closed: [], closedAt: new Map(), plainSlots: new Map(), tplSlots: new Set(), tplNames: new Set(), tplTop: new Set(), inertTpl: null, nodeSlots: new Map(), nodeSlotOf: new Map(), nodeSlotPaths: new Map(), ownNodes: [], paths: null, recordPaths: new Set(), fillPaths: [], styleProps: null, rootTags: tagsOf(id), listed, tagRoots: [], tagSet: new Map(), closedTags: [] };
   for (const i of tplIdx) { marks.tplSlots.add(i); marks.tplTop.add(tplSlotName(els[i])); }
   marks.tplTopIdx = tplIdx;
   // UI-WEB-523: a `template` of the own markup that carries `data-ds-slot` and is no template slot is no mark of any kind, and the expansion writes it as the
@@ -1003,7 +1026,9 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
       marks.slotOf.set(i, name);
       marked = true;
     }
-    if (!through && e.attrs.has('data-ds-attr')) {
+    // UI-WEB-603: a listed name counts as declared on the root of the sample, whether or not it holds the mark.
+    const listedHere = i === 0 ? listed : NO_PROPERTIES;
+    if (!through && (e.attrs.has('data-ds-attr') || listedHere.length > 0)) {
       const list = tokens(e.attrs.get('data-ds-attr'));
       // UI-WEB-380: `style` is admitted on the root of the sample (the first element) when the element lists custom properties.
       const styleOk = i === 0 && customProps.length > 0;
@@ -1015,13 +1040,15 @@ function readMarks(T, els, readSheets, id, customProps = NO_PROPERTIES, tagsOf =
       const refused = sheetRefusal(list, readSheets, id);
       if (refused !== null) return { error: refused };
       // UI-WEB-382: a sample that declares `style` never shows a property the element does not list, though its value is no default.
-      if (list.includes('style')) {
+      // A refused listed name is judged per element, never here (UI-WEB-606, UI-WEB-608).
+      const inForce = declaredOn(e, listedHere);
+      if (inForce.includes('style') && (list.includes('style') || styleOk)) {
         const sv = e.attrs.get('style');
         const bad = sv === undefined ? null : styleRefusal(sv, customProps);
         if (bad !== null) return { error: styleReason(bad, id) };
         marks.styleProps = customProps;
       }
-      marks.owned.set(i, list);
+      marks.owned.set(i, inForce);
       marked = true;
     }
     if (places !== null) {
@@ -1581,6 +1608,12 @@ function expand(src, inst, text, ownedP, ownedX, fillTexts, nodeFillMarks = null
 // and every mark and everything else as written. The places are read from the very marks the expansion uses (readMarks): the text and
 // slot marks, passed-through ones included, and the attributes declared owned, so an owned attribute of any kind (`style` among them)
 // is emptied here at its own place, with no second notion of what an instance owns.
+//
+// The owned attributes are compared for a PAIR of samples, not by one form per sample: an attribute that only one of the two writes is
+// removed from it, one that both write is emptied where it stands (UI-WEB-396, UI-WEB-609). No form of one sample can do that, because the
+// relation is not transitive: a sample with no owned attribute is indistinct both from one that writes `a b` and from one that writes `b a`,
+// which are distinct from each other. So the result is the form given the other sample: `places` lists, element by element in document
+// order, the owned attributes this sample writes, and `form(keeps)` is the text with those that `keeps(k, name)` accepts for element `k`.
 function neutralForm(src) {
   const { T, els, marks } = src;
   // The content of a slot is emptied whole, so a place inside it is no place of its own (the `covered` of expand).
@@ -1620,7 +1653,7 @@ function neutralForm(src) {
   }
   // UI-WEB-433: the places of the marks inside a closed fill are emptied like any other place an instance owns, and the rest of the fill stays
   // as written; the mark itself stays as written (UI-WEB-396).
-  const owned = [...marks.owned];
+  const owned = new Map(marks.owned);
   for (const cm of marks.closed) {
     const e = els[cm.idx];
     // UI-WEB-476: a mark of an own fill outside every closed fill is kept as written, so two states that differ only there stay distinct.
@@ -1635,24 +1668,19 @@ function neutralForm(src) {
       }
     }
     if (cm.slot !== null) edits.push({ start: e.tagEnd, end: e.closeStart, insert: '' });
-    if (cm.owned !== null) owned.push([cm.idx, cm.owned]);
+    if (cm.owned !== null) owned.set(cm.idx, cm.owned);
   }
-  for (const [idx, names] of owned) {
-    if (covered(idx)) continue;
-    // The attribute stays at its own place with an empty value, so where it stands in the start tag is part of the form; one the sample
-    // lacks stands where an expansion writes it, straight after the record (the `follow` of expand), so its absence is no difference.
-    const missing = [];
-    for (const n of names) {
-      const s = spanOf(els[idx], n);
-      if (s !== undefined) edits.push({ start: s.start, end: s.end, insert: `${n}=""` });
-      else missing.push(n);
-    }
-    if (missing.length > 0) {
-      const record = spanOf(els[idx], 'data-ds-attr');
-      edits.push({ start: record.end, end: record.end, insert: missing.map((n) => ` ${n}=""`).join('') });
-    }
-  }
-  return markup.applyEdits(T, edits);
+  // Two samples whose forms with none of these attributes are equal mark the same elements, so the `k`-th place of one is that of the other.
+  const places = [...owned].filter(([idx]) => !covered(idx)).sort((x, y) => x[0] - y[0])
+    .map(([idx, names]) => ({ e: els[idx], spans: new Map(names.map((n) => [n, spanOf(els[idx], n)]).filter(([, span]) => span !== undefined)) }));
+  const form = (keeps) => {
+    const all = [...edits];
+    places.forEach(({ e, spans }, k) => {
+      for (const [n, span] of spans) all.push(keeps(k, n) ? { start: span.start, end: span.end, insert: `${n}=""` } : removal(T, e, span));
+    });
+    return markup.applyEdits(T, all);
+  };
+  return { places, form };
 }
 
 // ---------------------------------------------------------------------------
@@ -1740,6 +1768,16 @@ async function run(o) {
     return r;
   };
 
+  // The bytes `check` reads: those of the text held in memory where the file is loaded, so that the result of `convert` is judged unwritten.
+  const bytesOf = (rel) => {
+    const held = loaded.get(rel);
+    return held !== undefined && !held.error ? Buffer.from(held.text, 'utf8') : fs.readFileSync(path.join(o.root, ...rel.split('/')));
+  };
+  // The files a probe of `convert` judges (null: every file), and whether a drift of a lower version fails (`--release`).
+  let probed = null;
+  let release = o.release;
+  const isJudged = (rel) => probed === null || probed.has(rel);
+
   const readSheets = sheetReader(o.root, palette);
   const tagsOf = (id) => ownedTagsOf(palette, id);
   // Whether any element lists `ownedTags`: where none does, no instance reads a tag and nothing below costs anything (UI-WEB-417).
@@ -1772,7 +1810,13 @@ async function run(o) {
     }
     return true;
   };
-  const readMarksOf = (T, els, id, stack = []) => readMarks(T, els, readSheets, id, customPropertiesOf(palette, id), tagsOf, nestedOf, (e) => nodeSlotOf(e, stack));
+  const readMarksOf = (T, els, id, stack = []) => readMarks(T, els, readSheets, id, customPropertiesOf(palette, id), tagsOf, nestedOf, (e) => nodeSlotOf(e, stack), ownedAttributesOf(palette, id));
+  // UI-WEB-606: one judgement per element of the palette, kept for the run.
+  const refusals = new Map();
+  const refusalOf = (id) => {
+    if (!refusals.has(id)) refusals.set(id, listedRefusal(palette, id, readSheets));
+    return refusals.get(id);
+  };
 
   // UI-WEB-186: the classes an entity owns, for the parent-class rule.
   const scans = new Map();
@@ -2150,6 +2194,9 @@ async function run(o) {
     const sample = rel === undefined ? '-' : rel;
     const bad = (reason) => ({ fail: 'source', sample, reason: oneLine(reason) });
     if (rel === undefined) return bad(`sample missing: ${id} declares no sample for the state ${state}`);
+    // UI-WEB-608: an element with a refused listed name has no usable sample.
+    const refusedName = refusalOf(id);
+    if (refusedName !== null) return bad(refusedName);
     const f = loadFile(rel);
     // `fileError` marks a file that cannot be read at all: `convert` keeps this text for it (UI-WEB-264) and says a file it could not parse
     // (UI-WEB-266) only of a file that reads but that it cannot work on.
@@ -2177,7 +2224,7 @@ async function run(o) {
       const instances = findInstances(f, R.tagEnd, R.closeStart, NO_ELEMENTS);
       // Where a sample has marks or instances, an element no end tag closes makes the nesting uncertain, as it does for a file
       // being rewritten: the sample cannot be a source.
-      const marked = [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
+      const marked = ownedAttributesOf(palette, id).length > 0 || [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
       if ((instances.length > 0 || marked) && inside.some((e) => !e.closed)) return bad('sample unparsable: an element inside the root has no end tag, so the nesting is uncertain');
       const ctx = newContext(f, 'refresh', stack, null);
       ctx.roots = new Set([R.index]);
@@ -2557,7 +2604,7 @@ async function run(o) {
       const tag = markup.htmlTrim(el.attrs.get('data-ds'));
       const declared = tag.slice(tag.indexOf('@') + 1);
       const version = element.version;
-      if (!o.release && tag.includes('@') && CANONICAL_VERSION_RE.test(declared) && Number.isSafeInteger(Number(declared)) && Number.isSafeInteger(version) && Number(declared) < version) {
+      if (!release && tag.includes('@') && CANONICAL_VERSION_RE.test(declared) && Number.isSafeInteger(Number(declared)) && Number.isSafeInteger(version) && Number(declared) < version) {
         ctx.lines.push(`DEBT-EMBED-DRIFT ${at} ${inst.id}@${declared} ${inst.state}, current version is ${version}`);
       } else {
         ctx.finding(`EMBED-DRIFT ${tail}`);
@@ -2614,7 +2661,7 @@ async function run(o) {
       if (!holds.has(rel)) {
         let bytes = null;
         try {
-          bytes = fs.readFileSync(path.join(o.root, ...rel.split('/')));
+          bytes = bytesOf(rel);
         } catch (e) {
           if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
         }
@@ -2623,9 +2670,12 @@ async function run(o) {
       return holds.get(rel);
     };
     for (const [id, element] of palette) {
+      const props = customPropertiesOf(palette, id);
+      // UI-WEB-607: an admitted `style` of the spec is judged on the root of every state sample, one with no declaration too.
+      const listedStyle = props.length > 0 && ownedAttributesOf(palette, id).includes('style');
       for (const state of element.states) {
         const rel = state.sample;
-        if (typeof rel !== 'string' || !holdsDeclaration(rel)) continue;
+        if (typeof rel !== 'string' || !isJudged(rel) || (!listedStyle && !holdsDeclaration(rel))) continue;
         const f = loadFile(rel);
         if (f.error) continue;
         const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
@@ -2634,13 +2684,13 @@ async function run(o) {
         // instance belongs to that instance and is judged with the sample of its own element.
         let refusal = null;
         for (const e of f.els) {
-          if (e.start < R.start || e.start >= R.end || f.owner[e.index] !== R.index || !e.attrs.has('data-ds-attr')) continue;
+          const styled = listedStyle && e === R;
+          if (e.start < R.start || e.start >= R.end || f.owner[e.index] !== R.index || (!styled && !e.attrs.has('data-ds-attr'))) continue;
           const names = tokens(e.attrs.get('data-ds-attr')).filter((n) => NAME_RE.test(n));
-          const props = customPropertiesOf(palette, id);
           const denied = names.find((n) => deniedByName(n, e === R && props.length > 0));
           let why = denied !== undefined ? deniedReason(denied, id) : sheetRefusal(names, readSheets, id);
           // UI-WEB-382: the value of a `style` that the root declares is judged as an instance judges it, whether or not one reads the sample.
-          if (why === null && names.includes('style') && e.attrs.has('style')) {
+          if (why === null && (styled || names.includes('style')) && e.attrs.has('style')) {
             const bad = styleRefusal(e.attrs.get('style'), props);
             if (bad !== null) why = styleReason(bad, id);
           }
@@ -2648,6 +2698,17 @@ async function run(o) {
         }
         if (refusal !== null) out.push(`EMBED-SOURCE-UNPARSABLE ${rel}:${markup.lineOf(f.text, refusal.at.start)} ${id} ${state.name} ${rel} ${oneLine(refusal.why)}`);
       }
+    }
+    return out;
+  }
+
+  // UI-WEB-606, UI-WEB-607: one `EMBED-OWNED-REFUSED <spec> <ID> <reason>` line per element whose `ownedAttributes` holds a refused name, whether
+  // or not an instance or a sample uses the element.
+  function listedAttributeFindings() {
+    const out = [];
+    for (const [id, element] of palette) {
+      const why = refusalOf(id);
+      if (why !== null) out.push(`EMBED-OWNED-REFUSED ${element.path} ${id} ${oneLine(why)}`);
     }
     return out;
   }
@@ -2666,9 +2727,10 @@ async function run(o) {
     const rels = new Set(shownBy.keys());
     for (const element of palette.values()) for (const st of element.states) if (typeof st.sample === 'string') rels.add(st.sample);
     for (const rel of [...rels].sort(cmp)) {
+      if (!isJudged(rel)) continue;
       let bytes = null;
       try {
-        bytes = fs.readFileSync(path.join(o.root, ...rel.split('/')));
+        bytes = bytesOf(rel);
       } catch (e) {
         if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
       }
@@ -2708,7 +2770,7 @@ async function run(o) {
       if (!holds.has(rel)) {
         let bytes = null;
         try {
-          bytes = fs.readFileSync(path.join(o.root, ...rel.split('/')));
+          bytes = bytesOf(rel);
         } catch (e) {
           if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
         }
@@ -2719,7 +2781,7 @@ async function run(o) {
     for (const [id, element] of palette) {
       for (const state of element.states) {
         const rel = state.sample;
-        if (typeof rel !== 'string' || !holdsSlot(rel)) continue;
+        if (typeof rel !== 'string' || !isJudged(rel) || !holdsSlot(rel)) continue;
         const f = loadFile(rel);
         if (f.error) continue;
         const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
@@ -2745,7 +2807,7 @@ async function run(o) {
       if (list.length === 0) continue;
       for (const state of element.states) {
         const rel = state.sample;
-        if (typeof rel !== 'string') continue;
+        if (typeof rel !== 'string' || !isJudged(rel)) continue;
         const f = loadFile(rel);
         if (f.error) continue;
         const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
@@ -2757,13 +2819,125 @@ async function run(o) {
     return out;
   }
 
+  // `check` and the judging half of `refresh` over every sample: the lines, the failing ones alone (`found`) and what `refresh` would write.
+  function checkAll(command, tolerateIn = null) {
+    // Every sample read and judged. An unparsable one is a finding and stays as it is.
+    const select = selectedBy(o.only);
+    const lines = [];
+    const found = [];
+    const fails = (line) => { failing = true; lines.push(line); found.push(line); };
+    let failing = false;
+    const counts = { refreshed: 0, unchanged: 0, compared: 0, unmarked: 0 };
+    const results = [];
+    // UI-WEB-580: the unmarked copies of the files with no `data-ds-state` that `check` does not judge, and how many files hold them.
+    const bareCopies = { copies: 0, files: 0 };
+    for (const rel of [...shownBy.keys()].sort(cmp)) {
+      if (!isJudged(rel)) continue;
+      const abs = path.join(o.root, ...rel.split('/'));
+      let bytes;
+      try {
+        bytes = bytesOf(rel);
+      } catch (e) {
+        // A path that is no file any more (a directory put in its place after the palette was read) is a file that is not there.
+        if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
+        // A file that is not there holds no marked instance: the check skips it silently (UI-WEB-172), refresh reports it.
+        if (command !== 'check') fails(`EMBED-UNPARSABLE ${rel}`);
+        continue;
+      }
+      // UI-WEB-172: the check judges a file whose bytes contain `data-ds-state` and no other, whatever its markup or encoding. The test
+      // is on the raw bytes (latin1 keeps ASCII and never throws). Such a file is still walked for its unmarked copies (UI-WEB-580),
+      // by the same rules as a marked one, and nothing else of the walk is kept: no line, no finding, silent where it is unparsable.
+      const bare = command === 'check' && !bytes.toString('latin1').includes('data-ds-state');
+      const f = loadFile(rel);
+      const shown = shownBy.get(rel);
+      const stack = shown.filter((e) => palette.has(e.id)).map((e) => e.id);
+      const parent = { ids: stack, ents: shown.filter((e) => !palette.has(e.id)) };
+      let ctx;
+      let edits = [];
+      try {
+        if (f.error) throw new markup.ParseError('the file cannot be read');
+        // The own element of a sample is the first element tagged with the ID of the entity it shows (UI-WEB-152).
+        const own = new Set();
+        for (const id of stack) {
+          const first = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
+          if (first !== undefined) own.add(first.index);
+        }
+        const outer = findInstances(f, 0, Infinity, own);
+        // The scanner models explicit end tags only: where a sample has an instance to cut out and any element no end tag closes, the
+        // nesting is not certain and the file is refused whole rather than written on a guess.
+        const open = f.els.find((e) => !e.closed);
+        if (outer.length > 0 && open !== undefined) {
+          throw new markup.ParseError(`the element <${open.name}> at line ${markup.lineOf(f.text, open.start)} has no end tag (an implied end tag is not read)`);
+        }
+        ctx = newContext(f, command, stack, select);
+        if (tolerateIn !== null) ctx.tolerate = tolerateIn(f);
+        ctx.roots = own;
+        for (const el of outer) edits.push(...processInstance(ctx, el, parent, 1).edits);
+      } catch (e) {
+        // A RangeError is a stack that ran out or two edits that overlap: the file is refused whole, never a crash.
+        if (e instanceof markup.ParseError || e instanceof RangeError) {
+          if (!bare) fails(`EMBED-UNPARSABLE ${rel}`);
+          continue;
+        }
+        throw e;
+      }
+      if (bare) {
+        const n = ctx.counts.unmarked;
+        counts.unmarked += n;
+        bareCopies.copies += n;
+        if (n > 0) bareCopies.files++;
+        continue;
+      }
+      lines.push(...ctx.lines);
+      found.push(...ctx.found);
+      failing = failing || ctx.failed;
+      for (const k of Object.keys(counts)) counts[k] += ctx.counts[k];
+      if (command !== 'check' && edits.length > 0) results.push({ abs, rel, text: markup.applyEdits(f.text, edits) });
+    }
+
+    // UI-WEB-370, UI-WEB-371, UI-WEB-373: the declarations of every state sample of every palette element are judged with or without an
+    // instance that reads the sample, whatever `--only` and `--elements` select (UI-WEB-372). A sample cannot be rewritten for a refused
+    // declaration, so this only adds findings.
+    for (const line of sampleDeclarationFindings()) fails(line);
+    // UI-WEB-606, UI-WEB-607: the `ownedAttributes` of every element, on the same terms.
+    for (const line of listedAttributeFindings()) fails(line);
+    // UI-WEB-401, UI-WEB-402: the same for the attribute `data-ds-closed-slot` of every sample, whatever the options select.
+    const closed = closedSlotFindings();
+    for (const line of closed.lines) fails(line);
+    // UI-WEB-490: the node slots of every state sample, on the same terms.
+    const nodes = nodeSlotFindings();
+    for (const line of nodes.lines) fails(line);
+    // UI-WEB-411: the root tag of every state sample of every element that lists `ownedTags`, on the same terms.
+    for (const line of sampleTagFindings()) fails(line);
+    // UI-WEB-390, UI-WEB-393, UI-WEB-394: every pair of states of every element, for `check` and `refresh`, whatever the options select.
+    for (const line of stateIndistinctFindings()) fails(line);
+    return { lines, found, failing, counts, results, closed, nodes, bareCopies };
+  }
+
   // The conversion of copies without marks (UI-WEB-192 to UI-WEB-211) works on the same files, samples and ownership as the commands
   // above; it only needs to replace the text of a file it has marked and to forget the samples resolved from the old text.
   if (o.command === 'convert') {
     const files = [...shownBy.keys()].sort(cmp);
+    const reset = () => { loaded.clear(); sources.clear(); rawSources.clear(); };
     const result = convertModule.convert({
       dryRun: o.dryRun, palette, files, shownBy, inScope,
       loadFile,
+      reset,
+      // A run that must write nothing ends as a usage error does: the message alone, exit 2.
+      stop: (message) => new UsageError(message),
+      // The failing lines of `check --release` on the tree with `texts` in place of those files, limited to the files of `only` (UI-WEB-585).
+      checkTree: (texts, only) => {
+        reset();
+        for (const [rel, text] of texts) loaded.set(rel, parseFile(rel, text));
+        probed = only;
+        release = true;
+        try {
+          return checkAll('check', (file) => (own, e) => convertModule.sameButWhitespace(file, own, e)).found;
+        } finally {
+          probed = null;
+          release = o.release;
+        }
+      },
       setText: (rel, text) => { loaded.set(rel, parseFile(rel, text)); },
       resetSources: () => { sources.clear(); rawSources.clear(); },
       resolveSample, ownedOfParent, ownedOfElement,
@@ -2787,106 +2961,46 @@ async function run(o) {
       },
       helpers: { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks: readMarksOf, hasChange, markup, VOID, cmp, ATTRS, OWN_MARKS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, ownedTagsOf: tagsOf, fillRecordOf, marksSlotName },
     });
-    for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
+    if (!o.dryRun) for (const w of result.writes) writeWhole(path.join(o.root, ...w.rel.split('/')), w.text);
     return { code: result.code, lines: result.lines };
   }
 
   // UI-WEB-390 to UI-WEB-392: `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>`, one per pair of states of one element whose neutral
   // forms are equal, at the sample of the state that comes second, with or without an instance. A sample that cannot be a source is not
-  // judged. The pairs are found by grouping the states on their neutral form, so a run costs one expansion per state, not one per pair.
+  // judged. A run costs one expansion per state: the states are grouped on the form with no owned attribute, which an indistinct pair
+  // shares, and only the pairs inside a group are compared with their attributes (neutralForm).
   function stateIndistinctFindings() {
     const out = [];
     for (const [id, element] of palette) {
+      if (!element.states.some((s) => typeof s.sample === 'string' && isJudged(s.sample))) continue;
       const groups = new Map();
       for (const state of element.states) {
         if (typeof state.sample !== 'string') continue;
         const src = resolveSample(id, state.name, []);
         if (src.fail !== undefined) continue;
-        const key = neutralForm(src);
+        const neutral = neutralForm(src);
+        const key = neutral.form(() => false);
         if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(state);
+        groups.get(key).push({ state, neutral });
       }
       for (const group of groups.values()) {
+        // The form of `a` as it is compared with `b`: what `b` does not write at the same element is removed.
+        const against = (a, b) => a.neutral.form((k, n) => b.neutral.places[k].spans.has(n));
         for (let j = 1; j < group.length; j++) {
-          const f = loadFile(group[j].sample);
+          const { state } = group[j];
+          const f = loadFile(state.sample);
           const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
-          for (let i = 0; i < j; i++) out.push(`EMBED-STATE-INDISTINCT ${group[j].sample}:${markup.lineOf(f.text, R.start)} ${id} ${group[i].name} ${group[j].name}`);
+          for (let i = 0; i < j; i++) {
+            if (against(group[i], group[j]) !== against(group[j], group[i])) continue;
+            out.push(`EMBED-STATE-INDISTINCT ${state.sample}:${markup.lineOf(f.text, R.start)} ${id} ${group[i].state.name} ${state.name}`);
+          }
         }
       }
     }
     return out;
   }
 
-  // Every sample read and judged. An unparsable one is a finding and stays as it is.
-  const select = selectedBy(o.only);
-  const lines = [];
-  let failing = false;
-  const counts = { refreshed: 0, unchanged: 0, compared: 0, unmarked: 0 };
-  const results = [];
-  for (const rel of [...shownBy.keys()].sort(cmp)) {
-    const abs = path.join(o.root, ...rel.split('/'));
-    let bytes;
-    try {
-      bytes = fs.readFileSync(abs);
-    } catch (e) {
-      // A path that is no file any more (a directory put in its place after the palette was read) is a file that is not there.
-      if (e.code !== 'ENOENT' && e.code !== 'EISDIR') throw e;
-      // A file that is not there holds no marked instance: the check skips it silently (UI-WEB-172), refresh reports it.
-      if (!isCheck) { failing = true; lines.push(`EMBED-UNPARSABLE ${rel}`); }
-      continue;
-    }
-    // UI-WEB-172: the check judges a file whose bytes contain `data-ds-state` and no other, whatever its markup or encoding. The test
-    // is on the raw bytes (latin1 keeps ASCII and never throws).
-    if (isCheck && !bytes.toString('latin1').includes('data-ds-state')) continue;
-    const f = loadFile(rel);
-    const shown = shownBy.get(rel);
-    const stack = shown.filter((e) => palette.has(e.id)).map((e) => e.id);
-    const parent = { ids: stack, ents: shown.filter((e) => !palette.has(e.id)) };
-    let ctx;
-    let edits = [];
-    try {
-      if (f.error) throw new markup.ParseError('the file cannot be read');
-      // The own element of a sample is the first element tagged with the ID of the entity it shows (UI-WEB-152).
-      const own = new Set();
-      for (const id of stack) {
-        const first = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
-        if (first !== undefined) own.add(first.index);
-      }
-      const outer = findInstances(f, 0, Infinity, own);
-      // The scanner models explicit end tags only: where a sample has an instance to cut out and any element no end tag closes, the
-      // nesting is not certain and the file is refused whole rather than written on a guess.
-      const open = f.els.find((e) => !e.closed);
-      if (outer.length > 0 && open !== undefined) {
-        throw new markup.ParseError(`the element <${open.name}> at line ${markup.lineOf(f.text, open.start)} has no end tag (an implied end tag is not read)`);
-      }
-      ctx = newContext(f, o.command, stack, select);
-      ctx.roots = own;
-      for (const el of outer) edits.push(...processInstance(ctx, el, parent, 1).edits);
-    } catch (e) {
-      // A RangeError is a stack that ran out or two edits that overlap: the file is refused whole, never a crash.
-      if (e instanceof markup.ParseError || e instanceof RangeError) { failing = true; lines.push(`EMBED-UNPARSABLE ${rel}`); continue; }
-      throw e;
-    }
-    lines.push(...ctx.lines);
-    failing = failing || ctx.failed;
-    for (const k of Object.keys(counts)) counts[k] += ctx.counts[k];
-    if (!isCheck && edits.length > 0) results.push({ abs, rel, text: markup.applyEdits(f.text, edits) });
-  }
-
-  // UI-WEB-370, UI-WEB-371, UI-WEB-373: the declarations of every state sample of every palette element are judged with or without an
-  // instance that reads the sample, whatever `--only` and `--elements` select (UI-WEB-372). A sample cannot be rewritten for a refused
-  // declaration, so this only adds findings.
-  for (const line of sampleDeclarationFindings()) { failing = true; lines.push(line); }
-  // UI-WEB-401, UI-WEB-402: the same for the attribute `data-ds-closed-slot` of every sample, whatever the options select.
-  const closed = closedSlotFindings();
-  for (const line of closed.lines) { failing = true; lines.push(line); }
-  // UI-WEB-490: the node slots of every state sample, on the same terms.
-  const nodes = nodeSlotFindings();
-  for (const line of nodes.lines) { failing = true; lines.push(line); }
-  // UI-WEB-411: the root tag of every state sample of every element that lists `ownedTags`, on the same terms.
-  for (const line of sampleTagFindings()) { failing = true; lines.push(line); }
-  // UI-WEB-390, UI-WEB-393, UI-WEB-394: every pair of states of every element, for `check` and `refresh`, whatever the options select.
-  for (const line of stateIndistinctFindings()) { failing = true; lines.push(line); }
+  const { lines, failing, counts, results, closed, nodes, bareCopies } = checkAll(o.command);
 
   // Nothing is written before every instance is judged.
   // A sample that holds a refused `data-ds-closed-slot` or `data-ds-open-slot` is left byte for byte as it is, its instances included (UI-WEB-402, UI-WEB-545).
@@ -2894,7 +3008,8 @@ async function run(o) {
 
   const out = [...lines].sort(cmp);
   if (failing) return { code: 1, lines: out };
-  if (isCheck) out.push(`${NAME}: OK (${counts.compared} checked, ${counts.unmarked} unmarked)`);
+  const ofBare = bareCopies.copies === 0 ? '' : `, of them ${bareCopies.copies} in ${bareCopies.files} samples that hold no mark`;
+  if (isCheck) out.push(`${NAME}: OK (${counts.compared} checked, ${counts.unmarked} unmarked${ofBare})`);
   else out.push(`${NAME}: OK (${counts.refreshed} refreshed, ${counts.unchanged} unchanged)`);
   return { code: 0, lines: out };
 }
@@ -2920,4 +3035,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL, readMarks, blockedNames, oneLine, sheetReader, hasDs, tagIdOf };
+module.exports = { refresh: run, check: run, run, parseArgs, CONFIG_REL, readMarks, blockedNames, oneLine, sheetReader, hasDs, tagIdOf, ownedAttributesOf, listedRefusal };

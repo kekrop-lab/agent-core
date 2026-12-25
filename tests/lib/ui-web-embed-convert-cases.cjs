@@ -172,7 +172,7 @@ const wrap = (loc, items) => (loc === PAGE ? page(...items) : `<div class="scree
     eq('UI-WEB-211 the refresh writes nothing', '0 ui-web-embed: OK (0 refreshed, 2 unchanged)', sum(await exec(root, 'refresh')));
     const foreign = project({ [PAGE]: page(btn('Add', ' badge'), btn('Add', ' big')) });
     const f = await conv(foreign);
-    eq('UI-WEB-195 UI-WEB-205 a class owned by a third element and one nobody owns is the root class, naming the nearest state, the line of the start tag and the place', `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BUTTON no state matches; default first differs at line 3: root class|CONVERT-UNMATCHED ${at(PAGE, 4)} DS-BUTTON no state matches; default first differs at line 4: root class|${SUMMARY(0, 0, 2, 0)}`, sum(f));
+    eq('UI-WEB-195 UI-WEB-205 a class owned by a third element and one nobody owns is the root class, naming the nearest state, the line of the start tag and the place', `1 CONVERT-UNMATCHED ${at(PAGE, 3)} DS-BUTTON no state matches; default first differs at line 3: root class (expected "btn", found "btn badge")|CONVERT-UNMATCHED ${at(PAGE, 4)} DS-BUTTON no state matches; default first differs at line 4: root class (expected "btn", found "btn big")|${SUMMARY(0, 0, 2, 0)}`, sum(f));
     eq('UI-WEB-205 the copies are left as they are and no mark is inferred from them', `${page(btn('Add', ' badge'), btn('Add', ' big'))}|${BTN}`, `${read(foreign, PAGE)}|${read(foreign, SAMPLE('btn'))}`);
   }
 
@@ -313,7 +313,7 @@ const wrap = (loc, items) => (loc === PAGE ? page(...items) : `<div class="scree
       `CONVERT-UNMATCHED ${at(PAGE, 4)} DS-BUTTON no state matches; default first differs at line 4: attribute data-extra`,
       `CONVERT-UNMATCHED ${at(PAGE, 5)} DS-NONE unknown element`,
       `CONVERT-UNMATCHED ${at(PAGE, 6)} DS-BUTTON marks without a state`,
-      `CONVERT-UNMATCHED ${at(PAGE, 7)} DS-BUTTON no state matches; hover first differs at line 7: root class`,
+      `CONVERT-UNMATCHED ${at(PAGE, 7)} DS-BUTTON no state matches; hover first differs at line 7: root class (expected "btn btn-hover", found "btn")`,
       SUMMARY(1, 1, 4, 0),
     ].join('|'), r.lines.join('|'));
     eq('UI-WEB-208 a finding is exit 1 and does not stop the run', 1, r.code);
@@ -326,7 +326,7 @@ const wrap = (loc, items) => (loc === PAGE ? page(...items) : `<div class="scree
       `CONVERT-UNMATCHED ${at(PAGE, 4)} DS-BUTTON no state matches; default first differs at line 4: attribute data-extra`,
       `CONVERT-UNMATCHED ${at(PAGE, 5)} DS-NONE unknown element`,
       `CONVERT-UNMATCHED ${at(PAGE, 6)} DS-BUTTON marks without a state`,
-      `CONVERT-UNMATCHED ${at(PAGE, 7)} DS-BUTTON no state matches; hover first differs at line 7: root class`,
+      `CONVERT-UNMATCHED ${at(PAGE, 7)} DS-BUTTON no state matches; hover first differs at line 7: root class (expected "btn btn-hover", found "btn")`,
       SUMMARY(0, 0, 4, 0),
     ].join('|'), again.lines.join('|'));
 

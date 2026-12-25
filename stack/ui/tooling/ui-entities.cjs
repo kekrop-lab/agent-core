@@ -38,6 +38,8 @@ const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CUSTOM_PROPERTY_RE = /^--[A-Za-z0-9_-]+$/;
 // UI-PAL-19: a root tag name of `ownedTags`: a letter a-z, then letters a-z, digits and `-`, compared with letter case.
 const OWNED_TAG_RE = /^[a-z][a-z0-9-]*$/;
+// UI-PAL-40: a name of `ownedAttributes`, in the grammar of `data-ds-attr` (UI-WEB-247).
+const OWNED_ATTRIBUTE_RE = /^[a-z][a-z0-9-]*$/;
 
 // UI-PAL-29, UI-WEB-560: the selector of a `clipped` entry and the selector of a rule are the same selector when they are equal after this
 // normalisation, so the reader that judges duplicates and the web check that matches rules use this one function (stack/ui works without
@@ -454,6 +456,19 @@ function validatePalette(root, rootReal, spec, text, level) {
     }
   }
 
+  // UI-PAL-40: the optional list of the attributes an instance owns on the root in every state; an empty list is no list. Like `ownedTags` it
+  // belongs to the own spec (UI-PAL-41) and stays out of the resolved contract.
+  const ownedAttributes = [];
+  if ('ownedAttributes' in spec) {
+    if (!Array.isArray(spec.ownedAttributes)) return { reason: `"ownedAttributes" must be an array of attribute names, got ${JSON.stringify(spec.ownedAttributes)}` };
+    if (spec.ownedAttributes.length === 0) return { reason: '"ownedAttributes" must not be empty: leave the key out for an element that declares none' };
+    for (const n of spec.ownedAttributes) {
+      if (typeof n !== 'string' || !OWNED_ATTRIBUTE_RE.test(n)) return { reason: `"ownedAttributes" entry ${JSON.stringify(n)} must be a lower-case attribute name: a letter a-z followed by letters a-z, digits or "-"` };
+      if (ownedAttributes.includes(n)) return { reason: `"ownedAttributes" entry ${JSON.stringify(n)} is duplicated` };
+      ownedAttributes.push(n);
+    }
+  }
+
   // UI-PAL-28, UI-PAL-29: the optional list of the places where the stylesheets of the element cut text, each a selector and a reason. An empty
   // list declares no place, so it is no list. It belongs to the own spec (UI-PAL-30) and stays out of the resolved contract. No entry is ignored:
   // any shape that UI-PAL-29 does not describe makes the spec malformed. Only the web class-ownership check reads the entries (UI-WEB-558).
@@ -527,7 +542,7 @@ function validatePalette(root, rootReal, spec, text, level) {
   }
   return {
     own: {
-      id: spec.id, version: spec.version, ext: e.ext, base, dropStates: dr.drops, customProperties, ownedTags, clipped,
+      id: spec.id, version: spec.version, ext: e.ext, base, dropStates: dr.drops, customProperties, ownedTags, ownedAttributes, clipped,
       sizes: [...spec.sizes], variants: [...spec.variants], states: st.states,
       // Entries keep the form of the spec and print their keys in byte order, which is the order `map` writes.
       events: spec.events.map((ev) => (ev.payload === undefined ? { meaning: ev.meaning, name: ev.name } : { meaning: ev.meaning, name: ev.name, payload: ev.payload })),

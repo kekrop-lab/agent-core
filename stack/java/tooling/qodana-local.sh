@@ -81,10 +81,18 @@
 #                             No docker, no image needed. This is the same step
 #                             the full run ends with, and the one the java-qodana
 #                             CI job calls on its results directory.
+#   --allow-no-libraries      QODANA_ALLOW_NO_LIBRARIES  declare that the project
+#                             has no Maven dependency, so an empty library list
+#                             is not refused. Takes no value; the variable is
+#                             `true`, `false`, empty or unset (any other value
+#                             is refused, exit 2), and it is not read when the
+#                             flag is given. Off by default. Works in the full
+#                             run and with --check-results. It lifts only the
+#                             empty-list refusal below.
 #
 # Exit status: 0 green, 1 red, 2 error (a failed analysis, an unreadable
-# report, unresolved dependencies, or invalid input). Red and error are
-# therefore distinguishable.
+# report, unresolved dependencies, an empty library list, or invalid input).
+# Red and error are therefore distinguishable.
 #
 # Dependency resolution is checked whenever a SARIF report exists, before the
 # finding count is trusted: if the Maven project import left even one library
@@ -95,8 +103,11 @@
 # "unresolved": <bool> per library; it turns true on a degraded import
 # (reproduced on jetbrains/qodana-jvm-community:2026.2). If that file is missing
 # or is not a project model, the verdict is error too ("cannot confirm
-# dependency resolution"), never a silent pass. The check runs on the results
-# directory alone, so the CI job runs this script in --check-results mode.
+# dependency resolution"), never a silent pass. A project model listing no
+# library at all is the error verdict too (the Maven import probably failed as a
+# whole), unless --allow-no-libraries declares a dependency-free project. The
+# check runs on the results directory alone, so the CI job runs this script in
+# --check-results mode.
 #
 # When docker run leaves no SARIF report (exit 2), the script prints one
 # diagnosis line with its next step, from what Docker reported about the
@@ -229,7 +240,7 @@ EOF
   return 0
 }
 
-# --- dependency-resolution check (VEN-QOD-11, VEN-QOD-12) ----------------------
+# --- dependency-resolution check (VEN-QOD-11, 12, 16, 17) ----------------------
 # A run whose Maven project import left a library unresolved evidences nothing:
 # every symbol from that library is unknown to the inspections, so findings
 # (thousands of false "unused") AND an empty result list are both untrustworthy.
@@ -240,9 +251,12 @@ EOF
 # green SARIF (exitCode 0, 0 results). The log line "Roots ... of the library
 # 'Maven: ...' ... were not resolved" (log/idea.log) is the same fact in prose;
 # the flag is read instead because it is structured data, not message text.
-# Prints the verdict line and returns 0 when every library is resolved, 2 when
-# one or more is not, or when the file is missing/unreadable/not a project
-# model (a run that cannot confirm resolution is not passed as green).
+# An import that fails as a whole leaves "libraries": [] with nothing to flag, so
+# an empty list is refused too unless ALLOW_NO_LIBRARIES is true.
+# Returns 0, printing nothing, when the list passes; prints the error line and
+# returns 2 when a library is unresolved, the list is empty and not declared so,
+# or the file is missing/unreadable/not a project model (a run that cannot
+# confirm resolution is not passed as green).
 check_dependencies() {
   local file="$1" n
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
@@ -257,6 +271,13 @@ check_dependencies() {
   n="$(LC_ALL=C grep -oE '"unresolved"[[:space:]]*:[[:space:]]*true' "$file" | wc -l | tr -d '[:space:]')"
   if [ "$n" -gt 0 ]; then
     echo "$PROG: error (dependency resolution incomplete: $n Maven librar$([ "$n" -eq 1 ] && echo y || echo ies) unresolved, so the analysis evidences nothing about the code, neither its findings nor their absence. Next step: re-run; the cause is outside the code, typically a registry or network problem during the project import)"
+    return 2
+  fi
+  # Whitespace is dropped first, so the layout of the JSON does not matter. A
+  # library name cannot fake the match: a quote inside a string is escaped.
+  if [ "$ALLOW_NO_LIBRARIES" != "true" ] &&
+    LC_ALL=C tr -d '[:space:]' <"$file" | LC_ALL=C grep -q '"libraries":\[\]'; then
+    echo "$PROG: error (cannot confirm dependency resolution: the project model lists no library, so the Maven import probably failed as a whole. Next step: check the import, for example whether the container has /root/.m2/settings.xml; a project with no Maven dependency passes --allow-no-libraries or sets QODANA_ALLOW_NO_LIBRARIES=true)"
     return 2
   fi
   return 0
@@ -285,9 +306,14 @@ MAVEN_SETTINGS="${QODANA_MAVEN_SETTINGS:-}"
 ENV_FILE="${QODANA_ENV_FILE:-}"
 CHECK_ONLY=""
 CHECK_MODE=""
+ALLOW_NO_LIBRARIES=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --allow-no-libraries)
+      ALLOW_NO_LIBRARIES=true
+      shift
+      ;;
     --image|--baseline|--project-dir|--cache-root|--maven-settings|--env-file|--check-sarif|--check-results)
       [ $# -ge 2 ] || die "option $1 needs a value"
       case "$1" in
@@ -309,6 +335,15 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1" ;;
   esac
 done
+
+# The flag wins, so the variable is read (and validated) only without it.
+if [ -z "$ALLOW_NO_LIBRARIES" ]; then
+  case "${QODANA_ALLOW_NO_LIBRARIES:-}" in
+    true) ALLOW_NO_LIBRARIES=true ;;
+    ""|false) ALLOW_NO_LIBRARIES=false ;;
+    *) die "QODANA_ALLOW_NO_LIBRARIES must be true, false or empty, got: $QODANA_ALLOW_NO_LIBRARIES" ;;
+  esac
+fi
 
 if [ -n "$CHECK_ONLY" ]; then
   rc=0

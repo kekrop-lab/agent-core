@@ -1,15 +1,15 @@
 ### UI-WEB-247 — The sample of X declares the attributes an instance owns with `data-ds-attr`, and an entry is the name of an attribute of its element
 - **kind:** req
-- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248, UI-WEB-337, UI-WEB-370, UI-WEB-430, UI-WEB-453
+- **depends:** UI-WEB-74, UI-WEB-174, UI-WEB-182, UI-WEB-248, UI-WEB-337, UI-WEB-370, UI-WEB-430, UI-WEB-453, UI-WEB-603
 
-`data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples declare, and the tool holds no list of names.
-The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and a declaration inside an instance in the sample of X is a declaration of the nested element, though the attributes it records are places of X (UI-WEB-453, UI-WEB-430), none inside an open fill (UI-WEB-337). It is declared in each state sample that needs it, as the text marks are. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
+`data-ds-attr` holds space-separated attribute names: the attributes that an instance of X owns on that element, whatever the sample writes there. A name is lower-case letters, digits and `-`, starting with a letter, and occurs once in one declaration; the same name may be declared on several elements. The allowed set is what the samples and specs declare, and the tool holds no list of names.
+The mark belongs to the element whose root is its nearest `data-ds` ancestor-or-self, and a declaration inside an instance in the sample of X is a declaration of the nested element, though the attributes it records are places of X (UI-WEB-453, UI-WEB-430), none inside an open fill (UI-WEB-337). Where it is declared is told by UI-WEB-603. A sample whose declaration breaks one of these rules, or is refused by UI-WEB-248, cannot be a source (UI-WEB-182), and a declaration refused by UI-WEB-248 is reported even when no instance reads the sample (UI-WEB-370).
 
 ### UI-WEB-248 — A declaration of `class`, `style` that UI-WEB-380 does not admit, `hidden`, a `data-ds` attribute, a text-valued attribute or an attribute that a stylesheet reads for the element is refused as `EMBED-SOURCE-UNPARSABLE`
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371, UI-WEB-380, UI-WEB-387
+- **depends:** UI-WEB-174, UI-WEB-182, UI-WEB-205, UI-WEB-247, UI-WEB-249, UI-WEB-250, UI-WEB-261, UI-WEB-262, UI-WEB-263, UI-WEB-370, UI-WEB-371, UI-WEB-380, UI-WEB-387, UI-WEB-603, UI-WEB-606, UI-WEB-608
 
-A declared name is refused when it is `class` or `hidden`; when it is `style` and UI-WEB-380 does not admit it; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371). What follows from a refusal is told by UI-WEB-387.
+A declared name is refused when it is `class` or `hidden`; when it is `style` and UI-WEB-380 does not admit it; when it is `data-ds` or starts with `data-ds-`; when it is one of the five attributes of an entry of UI-WEB-174 (`value`, `placeholder`, `aria-label`, `title`, `alt`); or when an attribute selector or an `attr()` of the stylesheets of UI-WEB-249 reads it, as UI-WEB-250 defines a read, and the read blocks it for the element of the sample, as UI-WEB-261 decides. Names are compared without letter case. A sample is judged with no instance (UI-WEB-370, UI-WEB-371). A name of `ownedAttributes` (UI-WEB-603) is refused for the same causes, judged for the root of the samples of its element, with the finding of UI-WEB-606. What follows from a refusal is told by UI-WEB-387 and UI-WEB-608.
 
 ### UI-WEB-470 — An optional text-valued attribute is a text mark, never an owned attribute: `hidden` and a text-valued attribute in `data-ds-attr` stay refused
 - **kind:** req
@@ -17,12 +17,12 @@ A declared name is refused when it is `class` or `hidden`; when it is `style` an
 
 Marking a text-valued attribute that the sample lacks with `<name>@<attr>` (UI-WEB-464) changes nothing in UI-WEB-248. A `data-ds-attr` that declares `hidden`, or one of `value`, `placeholder`, `aria-label`, `title`, `alt`, is refused as `EMBED-SOURCE-UNPARSABLE` as UI-WEB-248 says, whether or not the same element holds an optional entry for that attribute, and `hidden` stays a state of the element: no text entry names it, since it is none of the five attributes of UI-WEB-174.
 
-### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration
+### UI-WEB-249 — The stylesheets read for the refusal are the `.css` files behind the `styles` of every palette element, and only when a sample holds a declaration or a spec holds `ownedAttributes`
 - **kind:** req
-- **depends:** UI-PAL-9, UI-PAL-11, UI-WEB-72, UI-WEB-73, UI-WEB-78, UI-WEB-184, UI-WEB-248, UI-WEB-261
+- **depends:** UI-PAL-9, UI-PAL-11, UI-PAL-40, UI-WEB-72, UI-WEB-73, UI-WEB-78, UI-WEB-184, UI-WEB-248, UI-WEB-261
 
 The files read are those that the `styles` pointers (UI-PAL-9) of the resolved spec (UI-PAL-11) of every element of the palette name, a pointer to a file that is not `.css` left out, as UI-WEB-78 leaves it. The `.inline.css` copies are not read, being generated from the same files (UI-WEB-72), and nor are the global stylesheets (UI-WEB-73), a built Storybook or a browser (UI-WEB-184).
-The files are read when a sample that the command reads holds a declaration, and not otherwise, so a project that declares none reads no stylesheet. A pointer whose file cannot be read, or that the parser of a stylesheet rejects, leaves every declaration unverifiable: each is refused as UI-WEB-248 says, and none is accepted on a guess. The file of every element is read, whichever element the sample belongs to, since a read of one element's file can block a name for another (UI-WEB-261).
+The files are read when a sample that the command reads holds a declaration or a spec of the palette holds `ownedAttributes` (UI-PAL-40), and not otherwise, so a project with neither reads no stylesheet. A pointer whose file cannot be read, or that the parser of a stylesheet rejects, leaves every declaration unverifiable: each is refused as UI-WEB-248 says, and none is accepted on a guess. The file of every element is read, whichever element the sample belongs to, since a read of one element's file can block a name for another (UI-WEB-261).
 
 ### UI-WEB-250 — A stylesheet reads an attribute when an attribute selector in it, or an `attr()` in a declaration value, at any depth, names it
 - **kind:** req
@@ -47,10 +47,10 @@ The `data-ds-attr` of an element of the instance keeps the place of the mark in 
 
 ### UI-WEB-253 — A name listed in the `data-ds-attr` of an instance that the sample does not declare there, or that the element does not carry, is `EMBED-NO-TARGET`
 - **kind:** req
-- **depends:** UI-WEB-177, UI-WEB-181, UI-WEB-189, UI-WEB-247, UI-WEB-251, UI-WEB-252
+- **depends:** UI-WEB-177, UI-WEB-181, UI-WEB-189, UI-WEB-247, UI-WEB-251, UI-WEB-252, UI-WEB-603
 
 An element of the instance corresponds to the element of the sample of X at the same place in the expansion (UI-WEB-177). A listed name is `EMBED-NO-TARGET <file>:<line> <ID> <state> <entry>`, `<entry>` the name, when the sample does not declare it on that element, when that element of the instance has no such attribute written, or when the same name is listed twice on it (UI-WEB-181). The instance is left untouched with everything inside it.
-So removing a declaration from the sample makes each instance that lists it a finding and never a silent loss of the attribute. A name declared on two elements and listed on both is no finding, though UI-WEB-189 makes a text entry listed on two elements one.
+So removing a declaration from the sample makes each instance that lists it a finding and never a silent loss of the attribute, unless the element is the root and the `ownedAttributes` of X lists the name (UI-WEB-603). A name declared on two elements and listed on both is no finding, though UI-WEB-189 makes a text entry listed on two elements one.
 
 ### UI-WEB-254 — A copy matches a state, or a set of states, also when it differs from the expansion at a declared attribute, by value or by presence
 - **kind:** req
@@ -108,9 +108,9 @@ UI-WEB-248 judges the declaration of the nested element Y as before: a name it r
 
 ### UI-WEB-457 — The neutral form empties an owned attribute of a nested root as any owned place, so two states that differ only there are `EMBED-STATE-INDISTINCT`
 - **kind:** req
-- **depends:** UI-WEB-391, UI-WEB-396, UI-WEB-416, UI-WEB-433, UI-WEB-453
+- **depends:** UI-WEB-391, UI-WEB-396, UI-WEB-416, UI-WEB-433, UI-WEB-453, UI-WEB-611
 
-The owned places of UI-WEB-453 are places that an instance of X owns, so the neutral form of UI-WEB-391 replaces the value of each by a placeholder at its own place in the start tag, value and presence being the instance's, as it does for an owned root tag of a nested root (UI-WEB-416) and for an owned attribute inside a closed fill (UI-WEB-433). Two state samples of X that differ only in the value or in the presence of such an attribute are therefore `EMBED-STATE-INDISTINCT`, though the same pair was a difference of the own markup of X before UI-WEB-453, and was distinct. The place of such an attribute in the start tag stays part of the form (UI-WEB-396).
+The owned places of UI-WEB-453 are places that an instance of X owns, so the neutral form of UI-WEB-391 replaces the value of each by a placeholder at its own place in the start tag, value and presence being the instance's, as it does for an owned root tag of a nested root (UI-WEB-416) and for an owned attribute inside a closed fill (UI-WEB-433). Two state samples of X that differ only in the value or in the presence of such an attribute are therefore `EMBED-STATE-INDISTINCT`, though the same pair was a difference of the own markup of X before UI-WEB-453, and was distinct. Where both samples write such an attribute, its place in the start tag stays part of the comparison (UI-WEB-396, UI-WEB-611).
 
 ### UI-WEB-258 — A conflict at the declaration itself is cleared by nothing: two states that change `data-ds-attr` differently, or one that drops it while another changes it, are an `EMBED-STATE-CONFLICT`
 - **kind:** req
@@ -178,10 +178,10 @@ A copy has one reason. When a sample file cannot be read, the reason is the text
 
 ### UI-WEB-370 — `check` judges the `data-ds-attr` declarations of every state sample of every palette element, whether or not an instance uses that element or state
 - **kind:** req
-- **depends:** UI-PAL-6, UI-PAL-9, UI-PAL-11, UI-WEB-182, UI-WEB-247, UI-WEB-248, UI-WEB-249
+- **depends:** UI-PAL-6, UI-PAL-9, UI-PAL-11, UI-WEB-182, UI-WEB-247, UI-WEB-248, UI-WEB-249, UI-WEB-607
 
 The samples judged are those that the `sample` pointers (UI-PAL-9) of the resolved states (UI-PAL-11) of every element of the palette name, as UI-PAL-6 reads them, each for the declarations that belong to the element of the sample (UI-WEB-247): a declaration inside an instance in the sample belongs to that instance and is judged with that instance's own element. Each name of such a declaration is judged by UI-WEB-248, so a name refused there is refused here for the same cause, with the same `<reason>`.
-The judgement needs no instance: an element that no sample embeds and a state that no instance names are judged as any other. A sample file whose bytes contain no `data-ds-attr` is not judged and reads no stylesheet (UI-WEB-249). A missing or unparsable sample, and a declaration that breaks UI-WEB-247 without being refused by UI-WEB-248, are no findings of this judgement; an instance that reads the sample finds them (UI-WEB-182).
+The judgement needs no instance: an element that no sample embeds and a state that no instance names are judged as any other. A sample file whose bytes contain no `data-ds-attr` is not judged and reads no stylesheet (UI-WEB-249), save as UI-WEB-607 says. A missing or unparsable sample, and a declaration that breaks UI-WEB-247 without being refused by UI-WEB-248, are no findings of this judgement; an instance that reads the sample finds them (UI-WEB-182).
 
 ### UI-WEB-371 — A refused declaration in a sample is `EMBED-SOURCE-UNPARSABLE` at the sample's own file and line, and it fails the run without counting in the summary
 - **kind:** req
@@ -204,11 +204,11 @@ A run with `--elements <file>` or `--only <ID>[:<state>]` still judges the decla
 `refresh` judges the declarations of every state sample of every palette element as UI-WEB-370 says and prints the line of UI-WEB-371 for a refused one, sorted with its other findings (UI-WEB-153), whatever its `--only`. The line is a finding, so the exit status is 1 (UI-WEB-154). The sample is left byte for byte as it is: no declaration is removed or corrected, and the instances of the other samples are still rewritten.
 What `refresh` rewrites is unchanged by this: it writes the instances of the samples as before and never writes a declaration of a sample, and an instance that reaches a sample with a refused declaration is left as it is with its own finding (UI-WEB-182).
 
-### UI-WEB-374 — Judging every sample reads each element stylesheet at most once per run, and none when no sample declares an attribute
+### UI-WEB-374 — Judging every sample reads each element stylesheet at most once per run, and none when no sample and no spec declares an attribute
 - **kind:** req
-- **depends:** UI-WEB-249, UI-WEB-370
+- **depends:** UI-PAL-40, UI-WEB-249, UI-WEB-370
 
-The stylesheets of UI-WEB-249 are read, parsed and indexed for their attribute reads once per run of `check` or `refresh`, whatever the number of samples, states and declarations, and the same result serves the instances and the samples. A run in which no sample file holds `data-ds-attr` reads no stylesheet, so the cost of UI-WEB-370 for a project that declares none is the read of each sample file for that text.
+The stylesheets of UI-WEB-249 are read, parsed and indexed for their attribute reads once per run of `check` or `refresh`, whatever the number of samples, states and declarations, and the same result serves the instances, the samples and the specs. A run in which no sample file holds `data-ds-attr` and no spec holds `ownedAttributes` (UI-PAL-40) reads no stylesheet, so the cost of UI-WEB-370 for a project that declares none is the read of each sample file for that text.
 
 ### UI-WEB-380 — A `data-ds-attr` entry `style` is admitted only on the root of a state sample whose element lists custom properties, and is refused as UI-WEB-248 says everywhere else
 - **kind:** req

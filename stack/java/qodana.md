@@ -36,7 +36,7 @@ Qodana Cloud dependency, against a self-hosted GitLab CE the same way the CI job
 Docker; Git-Bash on Windows is supported.
 
 ```sh
-QODANA_IMAGE=<the image pinned in your CI configuration>   .claude/stack/java/tooling/qodana-local.sh [--baseline <path>] [--cache-root <dir>] [--maven-settings <file>]
+QODANA_IMAGE=<the image pinned in your CI configuration>   .claude/stack/java/tooling/qodana-local.sh [--baseline <path>] [--cache-root <dir>] [--maven-settings <file>] [--allow-no-libraries]
 ```
 
 `QODANA_IMAGE` is required and has no default: it must be the same value your project has pinned in its
@@ -107,6 +107,28 @@ since the cause is outside the code. A run with no readable `Maven.json` is the 
 runs the check on a results directory without Docker, and the CI job calls that mode on its results
 directory after relocation and publishing, so a degraded report is still published and looked at, but
 the job fails.
+
+**An empty library list gets the error verdict too.** When the Maven import fails as a whole,
+`Maven.json` holds `"libraries": []`, so there is no unresolved library to count and the findings, or
+their absence, say nothing about the code. The script and the job refuse such a run with exit status `2`.
+A project that really has no Maven dependency declares it: `--allow-no-libraries`, or
+`QODANA_ALLOW_NO_LIBRARIES=true` (in CI, set the variable in the `.java-qodana-project` hook). The flag
+wins over the variable; the variable accepts `true`, `false` or nothing. The declaration lifts this
+refusal only.
+
+**Supply `/root/.m2/settings.xml` if the import fails as a whole.** Without that file in the container the
+embedded Maven import can fail completely (reported on `jetbrains/qodana-jvm-community:2026.2`). A
+settings file holding only an empty `<servers>` element is enough:
+
+```xml
+<settings>
+  <servers/>
+</settings>
+```
+
+Supply it in one of two ways, not both: pass it with `--maven-settings <file>`, or let the `bootstrap:`
+step of your `qodana.yaml` write it. The CI job has no `--maven-settings`, so there use the `bootstrap:`
+step.
 
 Set `QODANA_IMAGE` to **the same value your project has pinned in its own `.gitlab-ci.yml`**
 (the `.java-qodana-project` hook's `QODANA_IMAGE`, or the project/group CI/CD variable of the same

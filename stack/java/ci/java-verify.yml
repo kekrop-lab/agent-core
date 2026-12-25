@@ -27,6 +27,16 @@
 # for this job: it needs converting the report to another format, extra
 # machinery beyond the two surfaces above.
 #
+# Early finish on an already verified tree: the first script line reads the verdict of the verified-tree
+# probe (ci/verified-tree-probe.yml). On a vX.Y.Z tag pipeline and a release merge request pipeline, when
+# this job succeeded in the evidence pipeline on the same tree, it prints "tree already verified at
+# pipeline <id>" and exits 0, uploading no JaCoCo report, no JUnit report and no coverage number: those
+# are in that pipeline. Anywhere else, or on any doubt, it runs in full. No `needs:` on the probe: its
+# file arrives through the default artifact dependencies of earlier stages, so a hook that gives this job
+# `needs:` or `dependencies:` must include java-verified-tree-probe, or the job just runs in full.
+# FORCE_FULL_TESTS or VERIFIED_TREE_FORCE_FULL forces a full run. java-agent-layers-check shares the
+# project hook but has no such line.
+#
 # When the job is in the pipeline (the CI-FP facts, VEN-STK-6): the job is blocking and has no report-only mode;
 # its `rules:` decide only whether it is in the pipeline. A merge-request pipeline holds it only when the merge
 # request changes a path of the input list below, compared with the default branch, so a documentation-only merge
@@ -320,7 +330,10 @@ java-verify:
   # below prints, never from the report file itself — GitLab's `coverage:`
   # key only ever reads the job's own log output.
   coverage: '/Total.*?([0-9]{1,3}(?:\.[0-9]+)?)%/'
+  # The first script line exits 0 only on a verified verdict file listing this job (see "Early finish" in the
+  # header); otherwise it fails inside the `if`, the normal "run in full" answer.
   script:
+    - if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi
     - |
       # In-script guard — normally UNREACHABLE,
       # not the primary mechanism: GitLab Runner resolves `image.name`

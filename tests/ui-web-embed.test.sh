@@ -28,9 +28,15 @@
 # tests/lib/ui-web-embed-template-slot-cases.cjs.
 # The same attribute at a node outside the own element of the sample it stands in, in the fill of a layout instance (Task #1336, UI-WEB-427), is in
 # tests/lib/ui-web-embed-closed-slot-fill-cases.cjs.
+# The invariant of `convert`, that `check --release` reports nothing new after it, with the names of marks across states and the withheld ones (Task #1434,
+# UI-WEB-585 to UI-WEB-590, UI-DSG-140), is in tests/lib/ui-web-embed-convert-invariant-cases.cjs.
 # The order of the inference of the marks against the copies nested in a copy (Task #1326) is in
 # tests/lib/ui-web-embed-convert-nested-order-cases.cjs; a nested copy that only a combination of states matches (Task #1327) is in
 # tests/lib/ui-web-embed-convert-nested-combination-cases.cjs.
+# The reason of an unmatched copy, the nearest difference before the dropped state and the two class lists of `root class` (Task #1435, UI-WEB-595 to
+# UI-WEB-597, UI-DSG-142, UI-DSG-143), is in tests/lib/ui-web-embed-convert-reason-cases.cjs.
+# The line numbers `convert` prints, those of the file as it was on disk when the run began (Task #1439, UI-WEB-205, UI-WEB-207), are in
+# tests/lib/ui-web-embed-convert-lines-cases.cjs.
 # An instance of a combination of states whose text mark inside a closed fill holds the value of the instance, written by `refresh` and read back by `convert` (Task #1360,
 # UI-WEB-194, UI-WEB-434, UI-WEB-461), is in tests/lib/ui-web-embed-convert-closed-combination-cases.cjs.
 # The owned attributes that a nested instance outside every slot fill passes through to the composite that embeds it (Task #1338, UI-WEB-453 to
@@ -42,6 +48,8 @@
 # A copy that holds the records of its expansion at its inner nodes (Task #1349, UI-WEB-459) is in tests/lib/ui-web-embed-convert-copy-records-cases.cjs.
 # The text entries and owned attributes inside an own fill of a nested instance (Task #1348, UI-WEB-471 to UI-WEB-476, UI-DSG-106) are in
 # tests/lib/ui-web-embed-convert-fill-places-cases.cjs.
+# The key `ownedAttributes` of a passport (Task #1436, UI-WEB-603 to UI-WEB-610, UI-DSG-144, UI-DSG-145) is in
+# tests/lib/ui-web-embed-owned-attributes-cases.cjs; the key is read and judged in tests/lib/ui-entities-cases.cjs.
 # The custom properties an instance owns in `style` (Task #1314, UI-WEB-380 to UI-WEB-388, UI-PAL-17, UI-PAL-18) are in
 # tests/lib/ui-web-embed-style-cases.cjs.
 # The root tag an instance owns (Task #1319, UI-WEB-407 to UI-WEB-418, UI-PAL-19, UI-PAL-20, UI-DSG-86 to UI-DSG-88) is in
@@ -91,12 +99,16 @@ node "$SCRIPT_DIR/lib/ui-web-embed-convert-scope-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-order-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-attr-order-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-unusable-reason-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-reason-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-lines-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-nested-combination-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-closed-combination-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-check-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-convert-invariant-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-nested-attr-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-sample-attr-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-owned-attributes-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-indistinct-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-drop-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-optional-attr-cases.cjs"

@@ -6,9 +6,9 @@ The text the web layer gives the Designer (`stack/ui-web`, the file its index ro
 
 ### UI-DSG-61 — The Designer's instructions of the web layer name `ui-web-embed.cjs check` and the screenshot job's use of it, and say that `refresh` clears each drift
 - **kind:** req
-- **depends:** UI-WEB-161, UI-WEB-162, UI-WEB-164, UI-WEB-165, UI-DSG-60
+- **depends:** UI-WEB-161, UI-WEB-162, UI-WEB-164, UI-WEB-165, UI-WEB-580, UI-DSG-60
 
-The text the web layer gives the Designer (the file its index routes to the designer) names `ui-web-embed.cjs check` (UI-WEB-161) as the command that reports, without writing, the instances that `refresh` would rewrite, to be run before a sample is committed. It says that the screenshot job runs it (UI-WEB-165), that an `EMBED-DRIFT` fails the job and a `DEBT-EMBED-DRIFT` fails it only in the release run (UI-WEB-164), and that running `refresh` (UI-DSG-60) and committing the result clears them. It also says that an element with no `data-ds-state` is not judged by `check` (UI-WEB-162), so the check protects only the instances the Designer marked.
+The text the web layer gives the Designer (the file its index routes to the designer) names `ui-web-embed.cjs check` (UI-WEB-161) as the command that reports, without writing, the instances that `refresh` would rewrite, to be run before a sample is committed. It says that the screenshot job runs it (UI-WEB-165), that an `EMBED-DRIFT` fails the job and a `DEBT-EMBED-DRIFT` fails it only in the release run (UI-WEB-164), and that running `refresh` (UI-DSG-60) and committing the result clears them. It also says that an element with no `data-ds-state` is not judged by `check` (UI-WEB-162), so the check protects only the instances the Designer marked. It says that the part `of them <N> in <M> samples that hold no mark` of the OK line (UI-WEB-580) means that N of the unmarked copies stand in M sample files with no `data-ds-state` at all.
 
 ### UI-DSG-62 — The Designer's instructions of the web layer say how to author an instance: the state, then text overrides and slot fills at the places the sample of the element marks
 - **kind:** req
@@ -58,9 +58,9 @@ It says that a conflict at a place that the instance overrides with a `data-ds-t
 
 ### UI-DSG-77 — The Designer's instructions of the web layer say how to declare an attribute that an instance owns, what is refused and why, and that the tool never infers a declaration
 - **kind:** req
-- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-WEB-261, UI-DSG-63, UI-DSG-78, UI-DSG-79
+- **depends:** UI-WEB-247, UI-WEB-248, UI-WEB-250, UI-WEB-251, UI-WEB-255, UI-WEB-261, UI-DSG-63, UI-DSG-78, UI-DSG-79, UI-DSG-144
 
-The text the web layer gives the Designer tells to declare, in the sample of a state, the attributes that an instance owns on an element: write `data-ds-attr` with their names on that element (UI-WEB-247). The instance carries each one with its own value or without it, lists the ones it carries in its own `data-ds-attr` on that element, and the sample's value is no default (UI-WEB-251). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it (UI-WEB-255).
+The text the web layer gives the Designer tells to declare, in a sample or the spec (UI-DSG-144), the attributes that an instance owns on an element: write `data-ds-attr` with their names on that element (UI-WEB-247). The instance carries each one with its own value or without it, lists the ones it carries in its own `data-ds-attr` on that element, and the sample's value is no default (UI-WEB-251). It says that the declaration is the Designer's decision, made by hand, and that `convert` never infers it (UI-WEB-255).
 It tells what is refused, as a sample that breaks the rules of the marks: `class`, `style` except as UI-DSG-78 tells, `hidden`, any `data-ds` attribute, the five text-valued attributes and any attribute that a stylesheet reads for the element with an attribute selector or an `attr()` (UI-WEB-248, UI-WEB-250, UI-WEB-261), since what a stylesheet reads is a visual state of the palette and is declared as a state, never owned by an instance. UI-DSG-79 tells how it is cleared.
 
 ### UI-DSG-78 — The Designer's instructions of the web layer say how to let an instance own custom properties in `style`, and what is refused
@@ -85,27 +85,27 @@ It tells that a node inside the fill of an open slot stays the nearest instance'
 
 ### UI-DSG-101 — The Designer's instructions of the web layer say that an owned attribute of a nested instance is no change between two states of the composite
 - **kind:** req
-- **depends:** UI-WEB-457, UI-DSG-80, UI-DSG-88, UI-DSG-100
+- **depends:** UI-WEB-457, UI-WEB-611, UI-DSG-80, UI-DSG-88, UI-DSG-100
 
-The text the web layer gives the Designer tells that an owned attribute of a nested instance outside every fill is an owned place like any other (UI-WEB-457): two states of the composite whose samples differ only in its value or presence, a link target of a nested link for example, are `EMBED-STATE-INDISTINCT`, since an instance writes its own value whatever state it names, so every state needs a change of its own elsewhere (UI-DSG-80), as for an owned root tag (UI-DSG-88). It says that the place of the attribute in the start tag still counts as a change.
+The text the web layer gives the Designer tells that an owned attribute of a nested instance outside every fill is an owned place like any other (UI-WEB-457): two states of the composite whose samples differ only in its value or presence, a link target of a nested link for example, are `EMBED-STATE-INDISTINCT`, since an instance writes its own value whatever state it names, so every state needs a change of its own elsewhere (UI-DSG-80), as for an owned root tag (UI-DSG-88). It says that the place of the attribute in the start tag counts as a change only where both samples write it (UI-WEB-611).
 
 ### UI-DSG-80 — The Designer's instructions of the web layer say to give every state of an element an own change at a place no instance owns
 - **kind:** req
-- **depends:** UI-WEB-391, UI-WEB-433, UI-DSG-77, UI-DSG-85, UI-DSG-89
+- **depends:** UI-WEB-391, UI-WEB-433, UI-WEB-609, UI-WEB-611, UI-DSG-77, UI-DSG-85, UI-DSG-89
 
-The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that no `data-ds-attr` declares (UI-WEB-391). A text, the content of a slot that an instance can fill or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one, and so is the fill of a closed slot outside the marks inside it (UI-DSG-85, UI-WEB-433). What `EMBED-STATE-INDISTINCT` means is told by UI-DSG-89.
+The text the web layer gives the Designer tells to give every state of an element, the base state included, a change of its own at a place that no instance owns: a class of the root, a text that no entry marks, the structure, or an attribute that neither `data-ds-attr` nor, on the root, `ownedAttributes` declares (UI-WEB-391, UI-WEB-609). A text, the content of a slot that an instance can fill or an owned attribute that differs between two states is no such change, since an instance writes its own there whatever state it names; the place of an owned attribute in the start tag is one only where both samples write it (UI-WEB-611), and so is the fill of a closed slot outside the marks inside it (UI-DSG-85, UI-WEB-433). What `EMBED-STATE-INDISTINCT` means is told by UI-DSG-89.
 
 ### UI-DSG-89 — The Designer's instructions of the web layer say what `EMBED-STATE-INDISTINCT` means
 - **kind:** req
-- **depends:** UI-WEB-390, UI-WEB-392, UI-DSG-61, UI-DSG-80
+- **depends:** UI-WEB-390, UI-WEB-392, UI-DSG-61, UI-DSG-80, UI-DSG-81
 
-The text the web layer gives the Designer says that `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>` (UI-WEB-392) means that the two named states differ only at places an instance owns, so an instance cannot be told to be in one of them rather than the other and `check` can never catch a state named wrongly (UI-WEB-390). It tells that the line is printed for the samples whether or not an instance names either state, that it fails `check` (UI-DSG-61) and `refresh`, and that only a change of a sample clears it.
+The text the web layer gives the Designer says that `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>` (UI-WEB-392) means that the two named states differ only at places an instance owns, so an instance cannot be told to be in one of them rather than the other and `check` can never catch a state named wrongly (UI-WEB-390). It tells that the line is printed for the samples whether or not an instance names either state, that it fails `check` (UI-DSG-61) and `refresh`, and that only a change of a sample or of the passport clears it (UI-DSG-81).
 
 ### UI-DSG-81 — The Designer's instructions of the web layer say how `EMBED-STATE-INDISTINCT` is cleared, and that the tool never invents the difference
 - **kind:** req
 - **depends:** UI-WEB-393, UI-WEB-394, UI-DSG-63, UI-DSG-80
 
-The text the web layer gives the Designer tells to clear the finding by editing the sample of the state named second so that it differs from the sample of the state named first at a place no instance owns (UI-DSG-80), or by removing a state that stands for no visible difference. It says that changing the default text, the default content of a slot that an instance can fill or the value of an owned attribute clears nothing, and that `refresh` never writes a sample for the finding (UI-WEB-394), since the tool never guesses (UI-DSG-63).
+The text the web layer gives the Designer tells to clear the finding by editing the sample of the state named second so that it differs from the sample of the state named first at a place no instance owns (UI-DSG-80), or by removing a state that stands for no visible difference, or, where the attribute is a real look of the state, by no longer declaring it owned. It says that changing the default text, the default content of a slot that an instance can fill or the value of an owned attribute clears nothing, and that `refresh` never writes a sample for the finding (UI-WEB-394), since the tool never guesses (UI-DSG-63).
 It tells that the finding is judged for every state sample of every element on every run, whatever `--elements`, `--only` and `--release` select (UI-WEB-393), so a sample that no Task changed is reported too, and that two states of one element that name one sample file are always a pair.
 
 ### UI-DSG-82 — The Designer's instructions of the web layer say that an owned `style` is no change between two states and a `style` the sample does not declare owned is
@@ -206,3 +206,17 @@ It tells that a tag outside the list is `EMBED-TAG-REFUSED` naming the nested el
 
 The text the web layer gives the Designer tells that the neutral form keeps the root tag of a nested instance inside a closed fill as written (UI-WEB-452): two states of the composite whose samples differ there only in such a tag are not `EMBED-STATE-INDISTINCT`, unlike a tag outside every fill (UI-DSG-88).
 It says that this holds although an instance of the composite may then write its own tag at that node (UI-DSG-98), so a state is not to rely on that tag to be told apart from another state.
+
+### UI-DSG-144 — The Designer's instructions of the web layer say when to declare an owned attribute in the spec, and that a listed attribute is no change between two states
+- **kind:** req
+- **depends:** UI-PAL-40, UI-WEB-251, UI-WEB-603, UI-WEB-604, UI-WEB-609, UI-DSG-77, UI-DSG-80
+
+The text the web layer gives the Designer names both ways of declaring an owned attribute: `ownedAttributes` in the spec (UI-PAL-40), for an attribute of the root that every state may carry, and `data-ds-attr` in a sample, for one state or for an inner element (UI-WEB-603).
+It tells that a listed attribute is owned in every state (UI-WEB-609): two states whose samples differ only in it are `EMBED-STATE-INDISTINCT`, so each state needs a change of its own elsewhere (UI-DSG-80). It says that adding a name to the list makes the value that a state sample writes there no default (UI-WEB-604).
+So where a state sample writes a listed name on the root undeclared, an instance of that state that carries it has no record of it: `check` reports drift and `refresh` removes the attribute (UI-WEB-251). After adding the name and before `refresh`, the Designer writes it into the `data-ds-attr` of each instance that must keep it.
+
+### UI-DSG-145 — The Designer's instructions of the web layer say how `EMBED-OWNED-REFUSED` is cleared
+- **kind:** req
+- **depends:** UI-WEB-606, UI-WEB-608, UI-DSG-77
+
+The text the web layer gives the Designer tells that `EMBED-OWNED-REFUSED` (UI-WEB-606) names the spec and the element, that the instances and copies of that element are left as they are until it is cleared (UI-WEB-608), and that it is cleared by removing the name from `ownedAttributes` or by making the attribute a state of the element.

@@ -144,6 +144,9 @@ function toElement(entry) {
     customProperties: own.customProperties,
     // The root tags an instance may choose (UI-PAL-19): always the own spec's list, never the chain's (UI-PAL-20); the embed command is its reader.
     ownedTags: own.ownedTags,
+    // The attributes an instance owns on the root in every state (UI-PAL-40): always the own spec's list, never the chain's (UI-PAL-41); the embed
+    // command is its reader.
+    ownedAttributes: own.ownedAttributes,
     // The places where the stylesheets cut text (UI-PAL-28): always the own spec's list, never the chain's (UI-PAL-30). Not a key of the map:
     // the one reader that needs it is the web class-ownership check (UI-WEB-558); every other reader ignores it (UI-PAL-4).
     clipped: own.clipped,

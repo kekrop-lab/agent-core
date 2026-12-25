@@ -17,12 +17,12 @@ An ID matches `DS-[A-Z0-9]+(-[A-Z0-9]+)*`, for example `DS-FIELD-TEXT`. It is ne
 `version` is a JSON integer of 1 or more, written without a fraction or exponent. It is increased whenever a change obliges implementing components to change: a size, variant, state, event or text slot added, removed or changed in meaning.
 A purely visual change that only touches the element's styles does not change the version, because components render the Designer's styles and need no change. Nor does a change to the optional key `clipped` (UI-PAL-28): it records where the styles cut text and obliges no component to change.
 
-### UI-PAL-4 — A spec has eight required keys, `extends`, `dropStates`, `base`, `customProperties`, `ownedTags` and `clipped` are its optional keys, and every reader ignores any other key
+### UI-PAL-4 — A spec has eight required keys, `extends`, `dropStates`, `base`, `customProperties`, `ownedTags`, `clipped` and `ownedAttributes` are its optional keys, and every reader ignores any other key
 - **kind:** req
-- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-PAL-17, UI-PAL-19, UI-PAL-22, UI-PAL-28, UI-STP-2, UI-STP-5, UI-WEB-558
+- **depends:** UI-PAL-1, UI-PAL-2, UI-PAL-3, UI-PAL-5, UI-PAL-9, UI-PAL-10, UI-PAL-11, UI-PAL-13, UI-PAL-17, UI-PAL-19, UI-PAL-22, UI-PAL-28, UI-PAL-40, UI-STP-2, UI-STP-5, UI-WEB-558
 
 The eight required keys are `id`, `version`, `sizes`, `variants`, `states`, `events`, `textSlots` and `styles` (UI-PAL-5 to UI-PAL-9). A missing required key, or a value of the wrong JSON type, makes the spec malformed. Besides them the passport of a base element or a block carries `level` (UI-STP-2), and that of a block `builtFrom` (UI-STP-5).
-The optional keys are `extends` (UI-PAL-10), `dropStates` (UI-PAL-22), `base` (UI-PAL-13), `customProperties` (UI-PAL-17), `ownedTags` (UI-PAL-19) and `clipped` (UI-PAL-28). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
+The optional keys are `extends` (UI-PAL-10), `dropStates` (UI-PAL-22), `base` (UI-PAL-13), `customProperties` (UI-PAL-17), `ownedTags` (UI-PAL-19), `clipped` (UI-PAL-28) and `ownedAttributes` (UI-PAL-40). In a spec with `extends` the own `states` may be empty, because the resolved `states` must be non-empty (UI-PAL-11); the other seven keys stay required.
 A key outside these is ignored by the linkage check, so another reader of the palette can add one without breaking the check. A well-formed `clipped` is read only by the web class-ownership check (UI-WEB-558).
 
 ### UI-PAL-5 — Sizes and variants are lists of unique lowercase names and may be empty
@@ -239,3 +239,23 @@ The finding names the passport, the key and the reason, and the entity gets no r
 
 The palette reader (UI-ENT-4), the validation of the draft spec of a new element (UI-EST-35) and the validation of the passports of the default branch that the server makes for the UI-elements field (MCP-WI-30) reach the same verdict on `emulatesFocus` (UI-PAL-31, UI-PAL-32).
 The one exception is the server, which does not resolve `extends` (UI-PAL-16): it judges the value in every spec, and whether every state with a visual (UI-PAL-34) carries the key only in a spec without `extends` (MCP-WI-35).
+
+### UI-PAL-40 — The optional `ownedAttributes` key of a base element or a block lists the attributes that an instance owns on the root in every state
+- **kind:** req
+- **depends:** UI-PAL-4, UI-STP-8, UI-ENT-4, UI-WEB-247, UI-WEB-603
+
+`ownedAttributes` is a non-empty JSON array of distinct attribute names in the grammar of `data-ds-attr` (UI-WEB-247). A value that is not an array, an empty array, an entry that is not a string or not such a name, or a name listed twice makes the spec malformed (UI-ENT-4).
+A screen passport and a layout passport define no such key and ignore it (UI-STP-8). The key is written by hand: no tool writes or infers it, `convert` included. What a listed name does is told by UI-WEB-603.
+
+### UI-PAL-41 — The list `ownedAttributes` belongs to the own spec of an element, and `extends` does not inherit it
+- **kind:** req
+- **depends:** UI-PAL-4, UI-PAL-10, UI-PAL-11, UI-PAL-40, UI-WEB-603
+
+An element that extends another (UI-PAL-10) has the names that its own spec lists and none of the element it extends, to any depth. The list is no entry of the resolved contract of UI-PAL-11: it is not merged, replaced by name or removed along the chain.
+It applies to the samples that the resolved states of the element name, an inherited state included (UI-WEB-603). A reader other than the web embedded-instance tool ignores a well-formed list (UI-PAL-4).
+
+### UI-PAL-42 — A wrong list key of a base element or a block is a `malformed` problem of the entity
+- **kind:** req
+- **depends:** UI-ENT-4, UI-PAL-17, UI-PAL-19, UI-PAL-29, UI-PAL-40
+
+The problem `malformed` (UI-ENT-4) is returned when the `customProperties`, `ownedTags`, `clipped` or `ownedAttributes` of a base element or a block is not a list that UI-PAL-17, UI-PAL-19, UI-PAL-29 or UI-PAL-40 describes.

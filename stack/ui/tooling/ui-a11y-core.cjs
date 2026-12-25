@@ -451,6 +451,120 @@ const identifyInFrame = (el) => {
   return { key: `${s.doc}:${s.ids.get(el)}`, stop, native: el.matches('video[controls], audio[controls]') || (el.localName === 'input' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) };
 };
 
+// UI-WA-77, UI-WA-81: runs in the document that holds `iframe`: whether `active` is the host of a closed shadow root in which
+// the `iframe` is. Such a host stays one element, also while the focus is in that frame.
+const hiddenBehind = (iframe, active) => {
+  let host = null;
+  for (let root = iframe.getRootNode(); root !== iframe.ownerDocument; root = root.host.getRootNode()) if (root.mode === 'closed') host = root.host;
+  return host !== null && host === active;
+};
+
+// UI-WA-81: whether the documents agree on where the focus is. `keyboard.press` resolves when the process that had the focus has
+// handled the key; a frame in another process takes or gives up the focus later, and until then a read of the page or of the
+// frame is not that of a finished press. A frame element is active exactly when the document of its frame has the focus, at every
+// level. A frame that does not say within `answerMs` cannot say: it counts as agreeing, is kept in `unanswering` and is not
+// asked again. `holders` gets every frame seen to have the focus, one behind a closed shadow root included. Rejects for a frame
+// that is removed or navigating.
+async function focusAgrees(page, silent, unanswering, answerMs, holders) {
+  // null when the frame cannot say.
+  const hasFocus = async (frame) => {
+    if (unanswering.has(frame) || (silent.has(frame) && frame.url() === '')) return null;
+    try {
+      const answer = await raceDeadline(frame.evaluate(() => document.hasFocus()), Date.now() + answerMs);
+      if (answer !== EXPIRED) return answer;
+      unanswering.add(frame);
+    } catch (_) { /* gone or navigating */ }
+    return null;
+  };
+  let frame = page.mainFrame();
+  let active = await page.evaluateHandle(() => window.__uiA11y.active());
+  for (;;) {
+    const element = active.asElement();
+    const inner = element === null ? null : await element.contentFrame();
+    if (inner === null) {
+      const claims = await Promise.all(frame.childFrames().map(async (child) => {
+        if ((await hasFocus(child)) !== true) return false;
+        if (!(await (await child.frameElement()).evaluate(hiddenBehind, active))) return true;
+        holders.add(child);
+        return false;
+      }));
+      return !claims.includes(true);
+    }
+    const focused = await hasFocus(inner);
+    if (focused !== true) return focused === null;
+    holders.add(inner);
+    frame = inner;
+    active = await frame.evaluateHandle(activeInFrame);
+  }
+}
+
+// UI-WA-81: waits, a frame of the page at a time, until the focus has arrived where the last press sent it; true when it did not
+// within `timeoutMs`. One frame may take half of that to answer, so a silent one does not use up the wait. A frame that is
+// removed or navigating is asked again. A frame whose script holds Tab agrees at once, so a trap is neither delayed nor hidden.
+// A read of no element (`none`) is the one that ends a walk, and the documents agree also while the focus is on its way and none
+// has it: so it has to hold twice, a frame apart. Known limit: no sign that does not depend on time tells that apart from focus
+// that left the page. A hand-over that takes longer than that frame is read as `body`, which is what a walk without the wait
+// reads: it can repeat that finding and add no other.
+async function awaitFocus(page, silent, unanswering, none, timeoutMs, holders = new Set()) {
+  const deadline = Date.now() + timeoutMs;
+  const needed = none ? 2 : 1;
+  for (let held = 0; ;) {
+    let agrees = false;
+    try {
+      agrees = await raceDeadline(focusAgrees(page, silent, unanswering, timeoutMs / 2, holders), deadline);
+    } catch (_) { /* a frame is removed or navigating */ }
+    held = agrees === true ? held + 1 : 0;
+    if (held >= needed) return false;
+    if (agrees === EXPIRED || Date.now() >= deadline) return true;
+    await nextFrame(page);
+  }
+}
+
+// UI-WA-83: whether the `sandbox` attribute of the `iframe` of `frame` takes scripts away.
+async function sandboxedOff(frame) {
+  const sandbox = await (await frame.frameElement()).getAttribute('sandbox');
+  return sandbox !== null && !sandbox.toLowerCase().split(/\s+/).includes('allow-scripts');
+}
+
+// UI-WA-83: runs in a frame: whether the media feature says that scripts are off there (a sandbox of the response, say). Both
+// values are read, so a page that replaced `matchMedia` with one that matches everything, or nothing, is not taken for one.
+const scriptingOff = () => {
+  const scripting = (value) => typeof matchMedia === 'function' && matchMedia(`(scripting: ${value})`)?.matches === true;
+  return scripting('none') && !scripting('enabled');
+};
+
+// Whether no animation frame callback runs in `frame`: no script runs there, by its own sandbox, by that of a frame above it
+// (a sandbox is inherited) or by one of the response.
+async function givesNoFrame(frame) {
+  for (let f = frame; f.parentFrame() !== null; f = f.parentFrame()) if (await sandboxedOff(f)) return true;
+  return frame.evaluate(scriptingOff);
+}
+
+// UI-WA-10: waits until each of `frames` has drawn what it was last told to. A frame of another process draws, and drops, its
+// focus look later than the call that moved the focus returns, and a capture of the page does not wait for it. The second
+// animation frame begins after the first one has been drawn. `draws` is that of one walk: the frames that have drawn in it, and
+// whether a wait ran into `timeoutMs`. After that only a frame that has drawn is waited for, so frames that never give an
+// animation frame cost the bound once. A frame that is gone or navigating has nothing to wait for.
+// Known limit: a frame without this sign (givesNoFrame, or one first met after a wait ran out) is judged by what the captures
+// show without a wait for it, so one that is then late to draw or drop its look can give a false KEYBOARD-FOCUS-NOT-VISIBLE.
+async function awaitDraw(frames, draws, timeoutMs) {
+  await Promise.all([...frames].map(async (frame) => {
+    if (draws.expired && !draws.drawn.has(frame)) return;
+    const draw = async () => {
+      if (await givesNoFrame(frame)) return false;
+      await frame.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      return true;
+    };
+    try {
+      const drawn = await raceDeadline(draw(), Date.now() + timeoutMs);
+      if (drawn === EXPIRED) {
+        draws.expired = true;
+        draws.drawn.delete(frame);
+      } else if (drawn) draws.drawn.add(frame);
+    } catch (_) { /* gone or navigating */ }
+  }));
+}
+
 // UI-WA-81, UI-WA-82: the element active inside the frame that holds the focus of the page, nested frames and frames of another
 // origin included, as {key, stop, native, handle}; null when it cannot be read: the frame is gone or navigating, does not answer, or
 // the page offers no element handles. Never rejects.
@@ -494,7 +608,7 @@ async function focusInFrame(inner) {
 // asks for `empty` (UI-WA-37), which a story never gets. A walk that is neither is a story's: its focus guards are no
 // finding (UI-WA-64), and with a modal element it runs in dialog mode (UI-WA-60..63). `emulatesFocus` (UI-WA-57): the story
 // paints its focus look without real focus, so the captures of UI-WA-10 can be equal where nothing is wrong and are not compared.
-async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false, emulatesFocus = false, silent = new Set() } = {}) {
+async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = false, emulatesFocus = false, silent = new Set(), focusTimeoutMs = FRAME_READ_TIMEOUT_MS } = {}) {
   await page.evaluate(installAgent, { mark: rootMark, temp: `data-${p.name}-temp`, dialog });
   // The element focused when a walk starts in place: visited, but judged only when Tab lands on it, since script focus or a
   // pointer click may legitimately show no ring.
@@ -537,6 +651,12 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   let landedInFrame = false;
   // UI-WA-89: whether the walk has scrolled to an `iframe`, so that boxes are read again and looks compared again.
   let scrolled = false;
+  // UI-WA-81: the frames that did not say whether they have the focus, and whether a wait for the focus ran into its bound: after
+  // that the walk waits no more, so a page on which the documents never agree costs the bound once.
+  const unanswering = new Set();
+  let waitExpired = false;
+  // UI-WA-10: what the waits of this walk for a frame to draw have found.
+  const draws = { drawn: new Set(), expired: false };
 
   const onReveal = async () => {
     scrolled = true;
@@ -574,10 +694,22 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   };
 
   const tab = async () => {
+    // Asked before the press too: a frame that the press removes may have had the focus on its way.
+    const frames = () => typeof page.frames === 'function' && page.frames().length > 1;
+    const framed = frames();
     await page.keyboard.press('Tab');
     await nextFrame(page);
     presses++;
-    const snap = await page.evaluate(() => window.__uiA11y.snapshot());
+    const read = () => page.evaluate(() => window.__uiA11y.snapshot());
+    let snap = await read();
+    // UI-WA-81: a press that moved to another element of this document has landed. A read of a frame element, of nothing or of
+    // the element of the press before may be one of a focus that is on its way between two processes. The read that is judged is
+    // one taken after the documents agree: the focus may have arrived between the first read and that check.
+    const unsure = snap.frame === true || snap.id === undefined || snap.id === at;
+    if (unsure && !waitExpired && (framed || frames())) {
+      waitExpired = await awaitFocus(page, silent, unanswering, snap.id === undefined, focusTimeoutMs);
+      snap = await read();
+    }
     if (snap.id !== undefined) held.add(snap.id);
     const stayed = snap.id !== undefined && snap.id === at;
     stays = stayed ? stays + 1 : 0;
@@ -589,6 +721,19 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     return snap;
   };
   const stillRendered = (id) => page.evaluate((i) => window.__uiA11y.stillRendered(i), id);
+  // UI-WA-10: a focus that has just moved, on a page with frames, is waited for as after a press (UI-WA-81). `holders` collects
+  // the frames that had it, so that their picture is waited for too, after they lost it as well (awaitDraw).
+  const handOver = async (holders = new Set()) => {
+    if (waitExpired || typeof page.frames !== 'function' || page.frames().length < 2) return;
+    waitExpired = await awaitFocus(page, silent, unanswering, false, focusTimeoutMs, holders);
+  };
+  const handedOverAndDrawn = async (holders) => {
+    await handOver(holders);
+    if (holders.size === 0) return;
+    await awaitDraw(holders, draws, focusTimeoutMs);
+    // The page composes what the frame has drawn.
+    await nextFrame(page);
+  };
   // The ways of taking the focus off a judged element, each with its way back (UI-WA-71). `seen` is the one of UI-WA-10.
   const quietRefocus = (id) => page.evaluate((i) => window.__uiA11y.quietRefocus(i), id);
   const seen = {
@@ -611,7 +756,12 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
     const x2 = Math.min(viewport.width, Math.ceil(b.x + b.width + FOCUS_MARGIN));
     const y2 = Math.min(viewport.height, Math.ceil(b.y + b.height + FOCUS_MARGIN));
     if (x2 <= x || y2 <= y) { notVisible.push(snap.target); return; }
-    const shot = () => page.screenshot({ clip: { x, y, width: x2 - x, height: y2 - y }, animations: 'disabled', caret: 'hide', type: 'png' });
+    const holders = new Set();
+    // Each capture is that of a finished hand-over.
+    const shot = async () => {
+      await handedOverAndDrawn(holders);
+      return page.screenshot({ clip: { x, y, width: x2 - x, height: y2 - y }, animations: 'disabled', caret: 'hide', type: 'png' });
+    };
     // UI-WA-71, UI-WA-72: in the first leg of a walk started in place the page first does not see focus leave, so that a
     // component that closes then stays open. Pixels of an element that is gone say nothing about a focus look.
     const inPlace = startedInPlace && firstLeg === null;
@@ -630,6 +780,8 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
         } finally {
           await way.back(snap.id);
           if (way.after) await way.after();
+          // Before the element of the frame is focused again, and so also before the next press.
+          await handOver(holders);
           if (snap.inner !== undefined) await focusInFrame(snap.inner);
         }
         if (!visible || !scrolled || snap.frame !== true || retry === MAX_LOOK_RETRIES || png.same(focused, await shot())) break;
@@ -637,6 +789,7 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
       if (visible) return;
       if (inPlace && !(await stillRendered(snap.id))) {
         await page.evaluate((i) => window.__uiA11y.reopen(i), snap.id);
+        await handOver(holders);
         if (snap.inner !== undefined) await focusInFrame(snap.inner);
         // Closed for good: no further comparison has an element to look at.
         if (!(await stillRendered(snap.id))) break;
@@ -664,7 +817,13 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   let leak = null;
 
   const heldNever = (id) => !held.has(id);
-  const guardsAmong = async (ids) => (ids.length === 0 ? [] : page.evaluate((list) => window.__uiA11y.guards(list), ids));
+  const guardsAmong = async (ids) => {
+    if (ids.length === 0) return [];
+    const found = await page.evaluate((list) => window.__uiA11y.guards(list), ids);
+    // The focus is put back where it was, and a press may follow.
+    await handOver();
+    return found;
+  };
   // The elements of `interactive` that Tab has not reached; a focus guard of a story is none (UI-WA-64).
   const unreached = async () => {
     const reached = new Set(interactive.filter((e) => e.group !== null && visited.has(e.id)).map((e) => e.group));
@@ -766,6 +925,7 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
       firstLeg = new Set(visited);
       released = false;
       await page.evaluate(() => window.__uiA11y.reset());
+      await handOver();
       continue;
     }
     if (metFirstLeg()) break;
@@ -814,16 +974,11 @@ async function answerWithin(promise, ms) {
 
 // UI-WA-83: rejects in a frame in which no script runs. A sandbox without `allow-scripts` says so itself, and a document whose scripts are off
 // (a sandbox of the response) matches the media feature `scripting: none`; any other frame is asked to run a timer, which never fires where
-// scripts do not run (the browser driver can still evaluate there) or where the thread is busy. Both values of the media feature are read,
-// so a page that replaced `matchMedia` with one that matches everything, or nothing, is judged by the timer.
+// scripts do not run (the browser driver can still evaluate there) or where the thread is busy.
 async function requireScripts(frame) {
-  const sandbox = await (await frame.frameElement()).getAttribute('sandbox');
-  if (sandbox !== null && !sandbox.toLowerCase().split(/\s+/).includes('allow-scripts')) throw new AxeError('no script runs in a sandboxed frame');
-  await frame.evaluate(() => {
-    const scripting = (value) => typeof matchMedia === 'function' && matchMedia(`(scripting: ${value})`)?.matches === true;
-    if (scripting('none') && !scripting('enabled')) throw new Error('no script runs in the frame');
-    return new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  if (await sandboxedOff(frame)) throw new AxeError('no script runs in a sandboxed frame');
+  if (await frame.evaluate(scriptingOff)) throw new AxeError('no script runs in the frame');
+  await frame.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
 
 // UI-WA-83, UI-WA-84: AxeBuilder waits for ever on a frame that runs no script or stops answering. It leaves out the content
@@ -961,7 +1116,7 @@ async function settleLoaded(page) {
 // of a story; null stands for the whole document of a screen. `screen` is null for a story and, for a screen state,
 // {dialogMark, dialogMissing}: the attribute that tags the dialog element (null without a `dialog`) and whether the
 // selector found none (UI-WA-33), in which case axe still runs and the walk does not. `story` holds the options of a story.
-async function checkOpenPage(p, page, viewport, rootMark, screen = null, story = {}, probeTimeoutMs = FRAME_PROBE_TIMEOUT_MS) {
+async function checkOpenPage(p, page, viewport, rootMark, screen = null, story = {}, probeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, focusTimeoutMs = FRAME_READ_TIMEOUT_MS) {
   const lazy = await loadLazyFrames(page);
   if (lazy.any) await settleLoaded(page);
   const AxeBuilder = loadAxeBuilder();
@@ -982,7 +1137,7 @@ async function checkOpenPage(p, page, viewport, rootMark, screen = null, story =
     return { violations, raw, framesNotScanned, keyboard: { unreachable: [], notVisible: [], trap: null, cutOff: null, focusEscaped: null, escapeNotClosed: null, empty: false, dialogMissing: true } };
   }
   const dialog = screen !== null && screen.dialogMark !== null;
-  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null, emulatesFocus: story.emulatesFocus === true, silent: lazy.silent });
+  const keyboard = await walk(p, page, viewport, dialog ? screen.dialogMark : rootMark, { dialog, isScreen: screen !== null, emulatesFocus: story.emulatesFocus === true, silent: lazy.silent, focusTimeoutMs });
   keyboard.escapeNotClosed = null;
   return { violations, raw, framesNotScanned, keyboard };
 }
@@ -1047,12 +1202,13 @@ function trackRequests(page) {
 
 // setupTimeoutMs: the bound of a `setup` script, SETUP_TIMEOUT_MS unless a test of the driver narrows it.
 // frameProbeTimeoutMs: the bound of the answers a frame owes the axe scan, FRAME_PROBE_TIMEOUT_MS unless a test of the driver widens it.
+// focusTimeoutMs: the bound of the wait of the walk for a focus on its way (UI-WA-81), FRAME_READ_TIMEOUT_MS unless a test widens it.
 // workers: how many story pages the driver keeps (UI-LAY-8). A story is opened and checked on the page of one worker, the number the
 // caller passes as `worker` to openStory and checkStory (0 when it passes none); each worker's page is in a browser context of its
 // own. A screen state opens a fresh context of its own whatever the worker (UI-WA-27); the worker that takes it (the third argument of
 // checkScreen, optional) first closes its story page, so the pages alive never exceed the worker count (UI-LAY-10): the page is made
 // again if the worker opens another story.
-async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, frameProbeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, workers = 1 }) {
+async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, frameProbeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, focusTimeoutMs = FRAME_READ_TIMEOUT_MS, workers = 1 }) {
   const rootMarkAttr = `data-${p.name}-root`;
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
@@ -1086,7 +1242,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       const root = wait === true ? await browserLib.waitForRoot(page, ds, p.rootAttr, { hideToggle: true, rootWaitMs }) : await browserLib.findRoot(page, ds, p.rootAttr);
       if (root === null) return null;
       await root.evaluate((el, mark) => el.setAttribute(mark, ''), rootMarkAttr);
-      return checkOpenPage(p, page, viewport, rootMarkAttr, null, story, frameProbeTimeoutMs);
+      return checkOpenPage(p, page, viewport, rootMarkAttr, null, story, frameProbeTimeoutMs, focusTimeoutMs);
     };
     return {
       async openStory(storyId, worker = 0) {
@@ -1183,15 +1339,15 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
             }
             await settleStep(sp);
           }
-          if (screen.dialog === undefined || screen.dialog === null) return await checkOpenPage(p, sp, viewport, null, { dialogMark: null, dialogMissing: false }, {}, frameProbeTimeoutMs);
+          if (screen.dialog === undefined || screen.dialog === null) return await checkOpenPage(p, sp, viewport, null, { dialogMark: null, dialogMissing: false }, {}, frameProbeTimeoutMs, focusTimeoutMs);
           // UI-WA-33: the first visible element the selector matches is the dialog. None within 10 s is a missing dialog
           // (axe still runs, the keyboard checks do not); a selector the browser rejects, or any browser failure while it is
           // looked for, is a screen that could not be checked, as for a step.
           const dialogMark = `data-${p.name}-dialog`;
           const found = await tagDialog(sp, screen.dialog, dialogMark);
           if (found === 'failed') return { failed: 'dialog' };
-          if (found === 'missing') return await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: true }, {}, frameProbeTimeoutMs);
-          const result = await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: false }, {}, frameProbeTimeoutMs);
+          if (found === 'missing') return await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: true }, {}, frameProbeTimeoutMs, focusTimeoutMs);
+          const result = await checkOpenPage(p, sp, viewport, null, { dialogMark, dialogMissing: false }, {}, frameProbeTimeoutMs, focusTimeoutMs);
           // UI-WA-36: one Escape after the walk, whatever ended it; a dialog element still visible is not closed.
           const dialogTarget = await sp.evaluate(() => window.__uiA11y.rootTarget());
           // UI-WA-86: an Escape sent into a frame says nothing about the dialog.

@@ -56,7 +56,8 @@ own `pom.xml`, at this repository's root, is one concrete instance of it, publis
   so other merges can ship in that window without running through this job unless case 3 exists. When
   the tag commit's tree IS the tree of the release MR's head and `java-qodana` succeeded in that MR's
   own pipeline, case 3 finishes the job at once, naming that pipeline (the verified-tree probe, see "Verified-tree
-  probe" in `stack/java/README.md`); otherwise it runs in full. An
+  probe" in `stack/java/README.md`); otherwise it runs in full. `java-verify` reads the same verdict on
+  the tag and release merge-request pipelines, and the probe judges each of the two jobs on its own. An
   MR-pipelines-only consumer (one that does not wire branch-creation pipelines in `.gitlab-ci.yml`) has
   cases 2 and 3; a full consumer has all three.
   

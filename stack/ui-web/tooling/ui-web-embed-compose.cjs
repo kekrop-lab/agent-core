@@ -650,6 +650,9 @@ function compose(baseSrc, named, overrides) {
   }
   const placed = composedMarks(baseSrc, bt, chosenMarks);
   const declared = new Map([...placed].filter(([, m]) => m.owned !== null).map(([p, m]) => [p, new Set(m.owned)]));
+  // UI-WEB-605: a name listed in the spec is in force on the root whatever the states write in the mark, so it is never a conflict.
+  const listed = baseSrc.marks.listed || [];
+  if (listed.length > 0) declared.set(bt.root.path, new Set([...(declared.get(bt.root.path) || []), ...listed]));
   // The places the instance overrides: the content of an element named by a text entry or a slot, the attribute named by an
   // `<name>@<attr>` entry, where the composed result carries that mark. A node a state adds has no place in the base.
   const coverContent = new Set();

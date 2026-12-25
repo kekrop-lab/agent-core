@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.67.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.68.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):

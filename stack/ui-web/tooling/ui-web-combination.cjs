@@ -17,7 +17,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const markup = require('./ui-web-markup.cjs');
 const { compose } = require('./ui-web-embed-compose.cjs');
-const { readMarks, sheetReader, hasDs, tagIdOf, oneLine } = require('./ui-web-embed.cjs');
+const { readMarks, sheetReader, hasDs, tagIdOf, oneLine, ownedAttributesOf, listedRefusal } = require('./ui-web-embed.cjs');
 
 const tokens = markup.htmlTokens;
 
@@ -52,13 +52,17 @@ function createComposer(root, palette) {
     const rel = declared === undefined ? undefined : declared.sample;
     const bad = (reason) => ({ fail: { sample: rel === undefined ? '-' : rel, reason: oneLine(reason) } });
     if (rel === undefined) return bad(`sample missing: ${id} declares no sample for the state ${state}`);
+    // UI-WEB-608: an element with a refused listed name has no usable sample.
+    const refusedName = listedRefusal(palette, id, readSheets);
+    if (refusedName !== null) return bad(refusedName);
     const f = loadFile(rel);
     if (f.error) return bad(f.missing ? `sample missing: ${rel} does not exist` : `sample unparsable: the file ${rel} is not valid UTF-8 markup`);
     const R = f.els.find((e) => hasDs(e) && tagIdOf(e.attrs.get('data-ds')) === id);
     if (R === undefined) return bad(`sample unparsable: no element of the file carries data-ds ${id}`);
     if (!R.closed) return bad(`sample unparsable: the root element of ${id} has no end tag`);
     const inside = f.els.filter((e) => e.start > R.start && e.start < R.end);
-    const marked = [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
+    const listed = ownedAttributesOf(palette, id);
+    const marked = listed.length > 0 || [R, ...inside].some((e) => e.attrs.has('data-ds-text') || e.attrs.has('data-ds-slot') || e.attrs.has('data-ds-attr'));
     if (marked && inside.some((e) => !e.closed)) return bad('sample unparsable: an element inside the root has no end tag, so the nesting is uncertain');
     let T;
     let els;
@@ -66,7 +70,7 @@ function createComposer(root, palette) {
     try {
       T = f.text.slice(R.start, R.end);
       els = markup.elements(T);
-      marks = readMarks(T, els, readSheets, id, palette.get(id).customProperties || []);
+      marks = readMarks(T, els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, listed);
     } catch (e) {
       if (e instanceof markup.ParseError) return bad(`sample unparsable: the expansion of the sample cannot be parsed: ${e.message}`);
       throw e;
@@ -116,7 +120,7 @@ function createComposer(root, palette) {
     }
     let els;
     try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
-    const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(composed.text, els, readSheets, id, palette.get(id).customProperties || []);
+    const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(composed.text, els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, ownedAttributesOf(palette, id));
     if (marks.error !== undefined) return unparsable(baseSrc.sample, marks.error.replace('mark rule broken: ', 'mark rule broken in the composed text: '));
     if (!els[0].closed) return unparsable(baseSrc.sample, 'sample unparsable: the root of the composed text has no end tag');
     return { html: pageOf(baseSrc, composed.text, baseFor), sample: baseSrc.sample };

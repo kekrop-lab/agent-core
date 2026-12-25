@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.67.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.68.0 — do not edit here; open a task in agent-core
 /*
  * tools/release-create.cjs — `release_create` (#270). `tag_create.cjs`
  * exists; the Release object it seeds does not, and this repository's own

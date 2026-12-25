@@ -132,16 +132,16 @@ Outside the places of UI-WEB-458 and the records of UI-WEB-459 a node of the sta
 
 ### UI-WEB-461 — When no set matches a copy that shows some but not all of the changes of a state, the reason names that state and the first change of it that does not hold
 - **kind:** req
-- **depends:** UI-WEB-205, UI-WEB-208, UI-WEB-220, UI-WEB-231, UI-WEB-232, UI-WEB-243, UI-WEB-244, UI-WEB-367, UI-WEB-458, UI-WEB-460
+- **depends:** UI-WEB-205, UI-WEB-208, UI-WEB-220, UI-WEB-231, UI-WEB-232, UI-WEB-243, UI-WEB-244, UI-WEB-367, UI-WEB-458, UI-WEB-460, UI-WEB-597
 
-A state of X with an own change (UI-WEB-220) is dropped for a copy when at least one of its changes holds in the copy and at least one does not, judged as UI-WEB-244 and UI-WEB-458 to UI-WEB-460 say (a place that a mark frees is not judged). A state none of whose changes holds, an unrelated state, is not dropped. When no set matches (UI-WEB-232) and at least one state is dropped, the copy is `CONVERT-UNMATCHED <file>:<line> <ID> state <S> dropped at <place>` (UI-WEB-205).
-`<S>` is the first dropped state in the order of the palette, and `<place>` the first in byte order of the places of its changes that do not hold, named as UI-WEB-243 names it; for a class change it is `class <name>`. The copy is left as it is and counts in the unmatched number (UI-WEB-208). It is given only for an element with sets (UI-WEB-232), at least two non-base states with an own change; for an element with fewer, or with no state dropped, the reasons are those of UI-WEB-367 without it, as `no state matches`.
+A state of X with an own change (UI-WEB-220) is dropped for a copy when at least one of its changes holds in the copy and at least one does not, judged as UI-WEB-244 and UI-WEB-458 to UI-WEB-460 say (a place that a mark frees is not judged). A state none of whose changes holds, an unrelated state, is not dropped. When no set matches (UI-WEB-232) and at least one state is dropped, its reason (UI-WEB-205) ends with the note `state <S> dropped at <place>` (UI-WEB-597).
+`<S>` is the first dropped state in the order of the palette, and `<place>` the first in byte order of the places of its changes that do not hold, named as UI-WEB-243 names it; for a class change it is `class <name>`. The copy is left as it is and counts in the unmatched number (UI-WEB-208). It is given only for an element with sets (UI-WEB-232), at least two non-base states with an own change; for an element with fewer, or with no state dropped, no reason carries the note.
 
-### UI-WEB-462 — The reasons of `CONVERT-UNMATCHED` rank the dropped state of UI-WEB-461 where they ranked the conflict of UI-WEB-236, and the conflict is named when no state is dropped
+### UI-WEB-462 — The reasons of `CONVERT-UNMATCHED` rank a `no state matches` that notes a dropped state where they ranked the conflict of UI-WEB-236, and the conflict is named when no state is dropped
 - **kind:** req
-- **depends:** UI-WEB-236, UI-WEB-367, UI-WEB-461
+- **depends:** UI-WEB-236, UI-WEB-367, UI-WEB-461, UI-WEB-597
 
-The ranking of UI-WEB-367 is: the ambiguity of marks, `too large`, `state <S> dropped at <place>` (UI-WEB-461), `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), `no state matches`, `check`. The reason `states conflict` is given to a copy for which no state is dropped, that is, none of whose states is shown in part only; otherwise the dropped state is named. A state none of whose changes holds in the copy never hides a conflict.
+The ranking of UI-WEB-367 is: the ambiguity of marks, `too large`, `no state matches` noting `state <S> dropped at <place>` (UI-WEB-461, UI-WEB-597), `states conflict at <place>: <S1>,<S2>` (UI-WEB-236), `no state matches` with no note, `check`. The reason `states conflict` is given to a copy for which no state is dropped, that is, none of whose states is shown in part only; otherwise the reason notes the dropped state. A state none of whose changes holds in the copy never hides a conflict.
 
 ### UI-WEB-463 — A copy that converts without UI-WEB-458 converts with the same bytes, and the instance of a copy that it admits carries the copy's own text and attributes and passes `check --release`
 - **kind:** req

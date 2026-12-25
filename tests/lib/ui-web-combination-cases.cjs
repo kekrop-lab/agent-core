@@ -393,5 +393,23 @@ const block273 = (async () => {
     check('UI-WEB-469 UI-WEB-467 the composed page has the classes of both states and keeps the entry of the base, which no state sample removes', composed.html.includes('class="tog tog-secondary tog-pressed"') && composed.html.includes('data-ds-text="tip@title"'), composed.html);
   }
 
+  // ---- UI-WEB-603 UI-WEB-605 UI-WEB-608: the composer reads `ownedAttributes` as the instance composer does ---------------------------------------------
+  {
+    const spec = (root, names) => {
+      const file = path.join(root, ...`${TOG}/design/tog.json`.split('/'));
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), ownedAttributes: names }));
+    };
+    const sample = (cls, attrs) => page('DS-TOG@1', cls, '').replace(`class="${cls}"`, `class="${cls}"${attrs}`);
+    const samples = { secondary: sample('tog tog-secondary', ' data-x="s"'), pressed: sample('tog tog-pressed', ' data-x="p"') };
+    const composer = (root) => require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-combination.cjs')).createComposer(root, require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-linkage.cjs')).readPalette(root).elements);
+    const listed = world({ samples });
+    spec(listed, ['data-x']);
+    eq('UI-WEB-603 UI-WEB-605 two states that differ at a listed attribute of the root compose without a conflict', undefined, composer(listed)('DS-TOG', ['secondary', 'pressed']).refused);
+    check('UI-WEB-605 without the key the same states conflict', String(composer(world({ samples }))('DS-TOG', ['secondary', 'pressed']).refused).startsWith('EMBED-STATE-CONFLICT '));
+    const refused = world({ samples });
+    spec(refused, ['hidden']);
+    check('UI-WEB-608 an element with a refused listed name has no usable sample for a combination', /^EMBED-SOURCE-UNPARSABLE DS-TOG secondary,pressed .* owned attribute "hidden" is refused for DS-TOG/.test(String(composer(refused)('DS-TOG', ['secondary', 'pressed']).refused)));
+  }
+
   finish('combination stories: the token, the baseline, the comparison, the findings, the accessibility gate and the preview templates');
 })();

@@ -219,7 +219,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET' && p === base + '/merge_requests') {
       return list(world.mrs.filter((x) => (!q.source_branch || x.source_branch === q.source_branch) && (!q.state || q.state === 'all' || x.state === q.state)).sort((a, b) => b.iid - a.iid));
     }
-    if (req.method === 'GET' && p.match(/^\/api\/v4\/projects\/1\/merge_requests\/\d+\/pipelines$/)) return list([]);
+    if (req.method === 'GET' && p.match(/^\/api\/v4\/projects\/1\/merge_requests\/\d+\/pipelines$/)) return list(world.mrPipelines || []);
     return json(404, { message: 'not found in stub: ' + req.method + ' ' + p });
   });
 });
@@ -616,6 +616,21 @@ async function main() {
   releaseWorld(90, 100);
   s = await exec();
   assertTrue('c9g-drop-basis', s.state === 'manual' && /total\.count/.test(s.evidence) && /Tests run/.test(s.evidence), s.evidence);
+
+  // (h) the release MR pipeline whose java-verify finished early and uploaded no report: the probe's evidence
+  // (the push pipeline of the same commit) is counted.
+  releaseWorld(null, 100);
+  world.pipelines = [pipeline(300, 'success', 'refs/merge-requests/81/head', HEAD, 'merge_request_event'),
+    pipeline(290, 'success', BRANCH, HEAD), pipeline(200, 'success', PREV_BRANCH, SHA2)];
+  world.mrs = [mr(81, 'opened', BRANCH, 'master')];
+  world.mrPipelines = [world.pipelines[0]];
+  world.reports[300] = { status: 200, body: summary(0) };
+  report(290, 150);
+  probe(300, verified(300, 290));
+  world.jobs[300].push({ id: 3002, name: 'java-verify', status: 'success' });
+  s = await exec();
+  assertEq('c9h-release-mr-early-java-verify-done', s.state, 'done');
+  assertTrue('c9h-release-mr-early-java-verify-counts', /150 test\(s\) in pipeline #290/.test(s.evidence) && /followed verified-tree evidence from #300 to #290/.test(s.evidence), s.evidence);
 
   // =====================================================================
   // Case 8: placement, a project's own not-applicable record, GET-only.

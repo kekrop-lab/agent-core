@@ -93,7 +93,7 @@ async function exec(root, command, ...extra) {
 }
 // The counts of the instances that a run judges are the fixture's (every sample of the palette holds some), so they are no part of a verdict
 // here: `N` and `M` stand for them, and the number of refreshed instances stays.
-const sum = (r) => `${r.code} ${r.lines.join('|')}`.replace(/\(\d+ checked, \d+ unmarked\)/g, '(N checked, M unmarked)').replace(/, \d+ unchanged\)/g, ', N unchanged)');
+const sum = (r) => `${r.code} ${r.lines.join('|')}`.replace(/\(\d+ checked, \d+ unmarked[^)]*\)/g, '(N checked, M unmarked)').replace(/, \d+ unchanged\)/g, ', N unchanged)');
 const at = (n) => `${PAGE}:${n}`;
 const CHECK_OK = '0 ui-web-embed: OK (N checked, M unmarked)';
 const NO_DRIFT = '0 ui-web-embed: OK (0 refreshed, N unchanged)';

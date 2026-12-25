@@ -123,7 +123,7 @@ const converted = (r) => r.lines.filter((l) => l.startsWith('CONVERT-COPY')).len
     const inner = '<button data-ds="DS-BUTTON@1" class="btn zone__title" title="tip">Go</button>';
     const stays = project({ [PAGE]: page(zone(inner, 'Zone', 'zone extra')) });
     const sr = await exec(stays, 'convert');
-    eq('UI-WEB-365 a copy inside a copy that stays a copy is judged as check judges it there, with the file as its parent: the class is foreign, the button stays a copy', `1 CONVERT-UNMATCHED ${at(3)} DS-ZONE no state matches; default first differs at line 3: root class|CONVERT-UNMATCHED ${at(5)} DS-BUTTON check: EMBED-FOREIGN-CLASS line 5 DS-BUTTON|${SUMMARY(0, 0, 2, 0)}`, sum(sr));
+    eq('UI-WEB-365 a copy inside a copy that stays a copy is judged as check judges it there, with the file as its parent: the class is foreign, the button stays a copy', `1 CONVERT-UNMATCHED ${at(3)} DS-ZONE no state matches; default first differs at line 3: root class (expected "zone", found "zone extra")|CONVERT-UNMATCHED ${at(5)} DS-BUTTON check: EMBED-FOREIGN-CLASS line 5 DS-BUTTON|${SUMMARY(0, 0, 2, 0)}`, sum(sr));
     const goes = project({ [PAGE]: page(zone(inner)) });
     const gr = await exec(goes, 'convert');
     eq('UI-WEB-365 and once the zone is an instance the button is judged with the zone as its parent: both are converted, and check finds nothing', `0 0 ${SUMMARY(1, 2, 0, 0)}`, `${gr.code} ${(await exec(goes, 'check')).code} ${gr.lines[gr.lines.length - 1]}`);
@@ -185,7 +185,7 @@ const converted = (r) => r.lines.filter((l) => l.startsWith('CONVERT-COPY')).len
     const root = project({ [PAGE]: page(zone(BAD, 'Hello')), [SAMPLE('zone')]: MARKED_ZONE, ...reader });
     const before = read(root, PAGE);
     const r = await exec(root, 'convert');
-    eq('UI-WEB-365 UI-WEB-445 a copy whose fill holds a copy that does not convert stays a copy with the reason of check, EMBED-NO-STATE, in a state sample that an instance reads', `1 CONVERT-UNMATCHED ${at(3)} DS-ZONE check: EMBED-NO-STATE line 5 DS-BUTTON|CONVERT-UNMATCHED ${at(5)} DS-BUTTON no state matches; default first differs at line 5: root class|${SUMMARY(0, 0, 2, 0)}`, sum(r));
+    eq('UI-WEB-365 UI-WEB-445 a copy whose fill holds a copy that does not convert stays a copy with the reason of check, EMBED-NO-STATE, in a state sample that an instance reads', `1 CONVERT-UNMATCHED ${at(3)} DS-ZONE check: EMBED-NO-STATE line 5 DS-BUTTON|CONVERT-UNMATCHED ${at(5)} DS-BUTTON no state matches; default first differs at line 5: root class (expected "btn", found "btn zzz")|${SUMMARY(0, 0, 2, 0)}`, sum(r));
     eq('UI-WEB-365 and nothing is written', before, read(root, PAGE));
     // In a file that no instance reads, the instance is written as before (UI-WEB-366 keeps its meaning: the copy left is no finding of the instance).
     const alone = project({ [PAGE]: page(zone(BAD, 'Hello')), [SAMPLE('zone')]: MARKED_ZONE });

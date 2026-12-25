@@ -2,8 +2,8 @@
 # ---------------------------------------------------------------------------
 # verified-tree-skip.sh - the heavy-job side of the verified-tree probe (tooling/verified-tree-probe.sh).
 #
-# Decides whether the calling heavy job may skip its work on a tag pipeline because the probe
-# proved the tagged tree was already verified. Exit 0 means SKIP (it printed
+# Decides whether the calling heavy job may skip its work on a tag pipeline or a release merge request
+# pipeline because the probe proved this tree was already verified green for this job. Exit 0 means SKIP (it printed
 # `tree already verified at pipeline <id> (job <name>)`); exit 1 means RUN IN FULL and is the
 # normal answer, not an error. Skip needs ALL of:
 #   - the verdict FILE written by this pipeline's probe job (default ./verified-tree.env, the probe's
@@ -27,8 +27,8 @@
 # A job that declares its own `dependencies:` or `needs:` must include the probe job, or the file
 # never reaches it and it runs in full.
 #
-# Classified ci-only, Task #1075 - runs only as the first script line of a heavy CI job on a tag
-# pipeline; it reads the probe's verdict file and prints one line, nothing a session calls.
+# Classified ci-only, Task #1075 - runs only as the first script line of a heavy CI job; it can say
+# skip only on a tag or release merge request pipeline; it reads the probe's verdict file and prints one line, nothing a session calls.
 #
 # Usage: sh tooling/verified-tree-skip.sh <job-name> [<verdict-file>]
 # Exit:  0 skip; 1 run in full; 2 usage error (no job name) - which also runs the job in full.

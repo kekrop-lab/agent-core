@@ -1062,18 +1062,18 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   returns without pushing, told so before it starts, and the Architect performs the push; where no such
   protection exists every role pushes its own commits.
 * **Tag pipeline on an already-verified tree.** A project may let the tag pipeline's expensive-tier jobs finish
-  early through a verified-tree probe: one read-only job that finds the merged release MR and succeeds only
-  when the tag commit's tree equals that MR's head tree and the named jobs succeeded in its newest pipeline;
-  a skipping job names the pipeline that verified the tree. **Trade-off:** on an identical tree the tag
-  relies on the release MR pipeline's verdict instead of a run of its own. Whenever the default branch
-  moved after the release MR merged the trees differ and the tag pipeline runs the tier in full, as it does
-  whenever the probe cannot decide (API error, no MR, red pipeline). The probe never fails the pipeline, and
-  a variable set by hand cannot trigger a skip.
+  early through a verified-tree probe: one read-only job that finds the merged release MR and succeeds only when
+  the tag commit's tree equals that MR's head tree and its newest pipeline is green; a job finishes early only
+  when it succeeded there itself, the others run in full; a skipping job names the pipeline that verified the
+  tree. **Trade-off:** on an identical tree the tag relies on the release MR pipeline's verdict instead of a run
+  of its own. Whenever the default branch moved after the release MR merged the trees differ and the tag
+  pipeline runs the tier in full, as it does whenever the probe cannot decide (API error, no MR, red pipeline).
+  The probe never fails the pipeline, and a variable set by hand cannot trigger a skip.
 * **Release MR on an already-verified commit.** The same probe has a release-MR case: on the release MR's
-  pipeline a heavy job relies on the release branch's push pipeline for the identical commit, when that
-  pipeline succeeded and the named jobs succeeded in it; the skipping job names that pipeline. The release
-  order is unchanged: the branch pipeline is the discovery pass and the MR opens after it is green. A push
-  after the MR opened leaves no push pipeline for that commit (GitLab suppresses it while an MR pipeline
-  exists), and a running, failed or missing push pipeline is no evidence either, so the MR pipeline then
-  runs the tier in full; the probe never waits. Push-only jobs and task-branch pipelines are untouched,
-  and the MR pipeline still holds the heavy jobs, so the host's merge gate keeps keying on it.
+  pipeline a heavy job relies on the release branch's push pipeline for the identical commit, when that pipeline
+  succeeded, and only a job that succeeded in it itself finishes early (the others run in full); the skipping
+  job names that pipeline. The release order is unchanged: the branch pipeline is the discovery pass and the MR
+  opens after it is green. A push after the MR opened leaves no push pipeline for that commit (GitLab suppresses
+  it while an MR pipeline exists), and a running, failed or missing push pipeline is no evidence either, so the
+  MR pipeline then runs the tier in full; the probe never waits. Push-only jobs and task-branch pipelines are
+  untouched, and the MR pipeline still holds the heavy jobs, so the host's merge gate keeps keying on it.

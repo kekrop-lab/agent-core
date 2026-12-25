@@ -302,7 +302,7 @@ const ROOT_REASON = (tag, id = 'DS-HEADING', set = SET) => `root tag ${JSON.stri
     const note = (tag) => `<section data-ds="DS-NOTE@1" class="note" data-ds-state="default"><${tag} data-ds="DS-HEADING@1" class="heading" data-ds-text="title">Title</${tag}></section>`;
     const files = { [SAMPLE('note')]: '<section data-ds="DS-NOTE@1" class="note"><h2 data-ds="DS-HEADING@1" class="heading" data-ds-text="title">Title</h2></section>\n' };
     const withNote = (tag) => project({ ...files, [PAGE]: page(note(tag)) }, {}, [['note', 'DS-NOTE', ['default'], {}]]);
-    eq('UI-WEB-412 UI-WEB-330 the tag of an unmarked copy that the sample holds as plain markup is a place too, and a tag of the list is clean', CHECK_OK(2), sum(await exec(project({ ...files, [PAGE]: page(note('h1'), note('h3')) }, {}, [['note', 'DS-NOTE', ['default'], {}]]), 'check')));
+    eq('UI-WEB-412 UI-WEB-330 the tag of an unmarked copy that the sample holds as plain markup is a place too, and a tag of the list is clean', `0 ui-web-embed: OK (${2 + BASE} checked, 1 unmarked, of them 1 in 1 samples that hold no mark)`, sum(await exec(project({ ...files, [PAGE]: page(note('h1'), note('h3')) }, {}, [['note', 'DS-NOTE', ['default'], {}]]), 'check')));
     eq('UI-WEB-408 UI-WEB-412 UI-WEB-420 a tag outside the list at an unmarked copy is refused with `-` for the state, which the copy does not have', `1 ${REFUSED(3, 'DS-HEADING', '-', 'h4')}`, sum(await exec(withNote('h4'), 'check')));
   }
 

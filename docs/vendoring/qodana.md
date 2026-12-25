@@ -67,7 +67,7 @@ A container exit status above 128 with no OOM kill recorded does not show who se
 
 A Qodana run whose project import left one or more Maven libraries unresolved evidences nothing about the code: its findings and equally its absence of findings are not trustworthy. Whenever a SARIF report exists, the script checks dependency resolution before it trusts the finding count of VEN-QOD-7, and one unresolved library is enough to refuse. The verdict is then error, exit status 2, never red and never green, even when the SARIF says exit code `0` with no results.
 The script prints one diagnosis line naming the cause (dependency resolution incomplete), the number of unresolved libraries and the next step (re-run; the cause is outside the code).
-The 0 green, 1 red and 2 error contract of VEN-QOD-6 and VEN-QOD-7 is otherwise unchanged, and a run with every library resolved gets the verdicts it got before.
+The 0 green, 1 red and 2 error contract of VEN-QOD-6 and VEN-QOD-7 is otherwise unchanged, and a run that lists at least one library, every one resolved, gets the verdicts of VEN-QOD-7.
 
 ### VEN-QOD-12 — When the signal source of the dependency-resolution check is missing or unreadable, `qodana-local.sh` gives the error verdict
 - **kind:** req
@@ -77,10 +77,10 @@ On a run that produced a SARIF report, a missing or unreadable signal source of 
 
 ### VEN-QOD-13 — The `java-qodana` CI job fails on a run with an unresolved Maven library by running the same check as `qodana-local.sh`
 - **kind:** req
-- **depends:** VEN-QOD-11, VEN-QOD-12, VEN-DEPCHK-6
+- **depends:** VEN-QOD-11, VEN-QOD-12, VEN-QOD-16, VEN-QOD-17, VEN-DEPCHK-6
 
-The `java-qodana` job of `stack/java/ci/qodana.yml` runs the checks of VEN-QOD-11 and VEN-QOD-12 by calling the vendored script under `stack/java/tooling/`, and does not repeat them in its own script, so the CI run and a local run cannot drift apart (the precedent is VEN-DEPCHK-6). On a run that those facts refuse, the job fails with the same diagnosis instead of passing on the raw exit status of `qodana`.
-The report is still relocated and published as for any run: a degraded report is still worth looking at. The outcome of an ordinary run, one with every library resolved, is unchanged.
+The `java-qodana` job of `stack/java/ci/qodana.yml` runs the checks of VEN-QOD-11, VEN-QOD-12 and VEN-QOD-16 by calling the vendored script under `stack/java/tooling/`, and does not repeat them in its own script, so the CI run and a local run cannot drift apart (the precedent is VEN-DEPCHK-6). On a run that those facts refuse, the job fails with the same diagnosis instead of passing on the raw exit status of `qodana`.
+The report is still relocated and published as for any run: a degraded report is still worth looking at. A consumer makes the declaration of VEN-QOD-17 for the job with its variable, set in the `.java-qodana-project` hook. An ordinary run, one that lists at least one library, every one resolved, ends with the raw `qodana` status.
 
 ### VEN-QOD-14 — `qodana-local.sh` passes a consumer's env file to the container as `docker run --env-file <absolute path>`, and never touches its values
 - **kind:** req
@@ -95,3 +95,23 @@ A missing or unreadable file is refused before any docker call, with exit status
 - **depends:** VEN-QOD-4, VEN-QOD-14
 
 `--maven-settings` mounts the given file read-only at `/root/.m2/settings.xml`, so a `bootstrap:` step of the consumer's `qodana.yaml` that writes that same path collides with the mount. The supported shape for such a consumer is to omit `--maven-settings` and let its bootstrap write the file, taking registry credentials and host from the variables of the env file of VEN-QOD-14. The mount stays for a consumer whose settings file is ready-made and whose bootstrap does not write that path.
+
+### VEN-QOD-16 — `qodana-local.sh` refuses the verdict when the project model lists no library
+- **kind:** req
+- **depends:** VEN-QOD-7, VEN-QOD-11, VEN-QOD-12, VEN-QOD-17
+
+On a run that produced a SARIF report, a signal source of VEN-QOD-11 whose `libraries` list holds no entry, however the JSON is laid out, is the error verdict, exit status 2, whatever the SARIF says: never red and never green. Only the declaration of VEN-QOD-17 lifts this refusal. The script prints this one diagnosis line, and no verdict line of VEN-QOD-7:
+`qodana-local: error (cannot confirm dependency resolution: the project model lists no library, so the Maven import probably failed as a whole. Next step: check the import, for example whether the container has /root/.m2/settings.xml; a project with no Maven dependency passes --allow-no-libraries or sets QODANA_ALLOW_NO_LIBRARIES=true)`
+
+### VEN-QOD-17 — A project with no Maven dependency declares it with `--allow-no-libraries` or `QODANA_ALLOW_NO_LIBRARIES=true`
+- **kind:** req
+- **depends:** VEN-QOD-7, VEN-QOD-11, VEN-QOD-12, VEN-QOD-16
+
+The declaration is off by default and works in the full run and in `--check-results` mode. It is the flag `--allow-no-libraries`, which takes no value, or the variable `QODANA_ALLOW_NO_LIBRARIES`; the flag wins, and with it given the variable is not read. The variable accepts `true` (declared), `false`, and empty or unset (both not declared). Any other value, `1` and `TRUE` included, is refused with exit status 2, before any docker call, with a message naming the variable.
+The declaration lifts only the refusal of VEN-QOD-16: an empty list then gets the verdict of VEN-QOD-7. An unresolved library (VEN-QOD-11), and a missing or unreadable signal source or one with no `libraries` key (VEN-QOD-12), are refused as without it. The script does not look for a `pom.xml`.
+
+### VEN-QOD-18 — Without `/root/.m2/settings.xml` in the container the embedded Maven import can fail as a whole
+- **kind:** info
+- **depends:** VEN-QOD-15, VEN-QOD-16
+
+A reported observation on `jetbrains/qodana-jvm-community:2026.2`, not re-measured for this repository: with no `/root/.m2/settings.xml` in the container, the embedded import can fail as a whole, which gives the empty library list of VEN-QOD-16. A settings file holding only an empty `<servers>` element is enough. It is supplied by `--maven-settings`, or written by the `bootstrap:` step of `qodana.yaml`, never both (VEN-QOD-15).

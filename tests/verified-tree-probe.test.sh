@@ -12,6 +12,7 @@
 #   VEN-VTP-6 (release merge request case: same-sha push pipeline; no other pipeline affected)
 #   VEN-VTP-7 (java-qodana uses the probe on the tag and release merge request cases)
 #   VEN-VTP-8 (opt-in: only listed jobs, a consumer that does nothing sees no change)
+#   VEN-VTP-9 (java-verify is on the default list and finishes early; each job is judged on its own)
 # A local http.createServer stub plays GitLab (a scenario file read per request), so there is no
 # token and no network. Lives at the repo root, outside every vendored layer.
 # CI: job tests-core-curl (bash). Needs node, curl, bash.
@@ -158,6 +159,15 @@ expect_not_verified() { # expect_not_verified <name> <reason fragment>
   assert_eq "$1/one-line" "$(printf '%s\n' "$PROBE_OUT" | wc -l | tr -d ' ')" "1"
 }
 
+# assert_partial <name> <verified list> <text naming the jobs left out> (VEN-VTP-2, VEN-VTP-3, VEN-VTP-4)
+assert_partial() {
+  assert_eq "$1/rc" "$PROBE_RC" "0"
+  assert_eq "$1/verdict" "$(envval VERIFIED_TREE_VERDICT)" "verified"
+  assert_eq "$1/jobs" "$(envval VERIFIED_TREE_JOBS_VERIFIED)" "$2"
+  assert_contains "$1/line" "$PROBE_OUT" "not succeeded there, run in full: $3"
+  assert_eq "$1/one-line" "$(printf '%s\n' "$PROBE_OUT" | wc -l | tr -d ' ')" "1"
+}
+
 # 2. pipeline failed
 set_scenario "$MR_OK" '[{"id":778,"status":"failed","source":"merge_request_event","ref":"refs/merge-requests/9/head","sha":"'"$HEAD_SHA"'"}]' "$GREEN_JOBS"
 run_probe
@@ -176,16 +186,16 @@ set_scenario "$MR_OK" "$PIPE_OK" "$GREEN_JOBS"
 PROBE_CWD="$WORK_DIR/not-a-repo" run_probe
 expect_not_verified "no-checkout" "git fetch of the release merge request head"
 
-# 4. a named job missing / failed
+# 4. a named job missing / failed / skipped: the others stay verified (VEN-VTP-2, VEN-VTP-4)
 set_scenario "$MR_OK" "$PIPE_OK" "$(jobs_json java-qodana:success java-verify:success)"
 run_probe
-expect_not_verified "job-missing" "job java-qodana-freeze did not run in pipeline 777"
+assert_partial "job-missing" java-qodana "java-qodana-freeze (did not run)"
 set_scenario "$MR_OK" "$PIPE_OK" "$(jobs_json java-qodana:failed java-qodana-freeze:success)"
 run_probe
-expect_not_verified "job-failed" "job java-qodana has status failed in pipeline 777, not success"
+assert_partial "job-failed" java-qodana-freeze "java-qodana (status failed)"
 set_scenario "$MR_OK" "$PIPE_OK" "$(jobs_json java-qodana:skipped java-qodana-freeze:success)"
 run_probe
-expect_not_verified "job-skipped" "job java-qodana has status skipped"
+assert_partial "job-skipped" java-qodana-freeze "java-qodana (status skipped)"
 
 # 5. merge request not found
 set_scenario '[]' "$PIPE_OK" "$GREEN_JOBS"
@@ -414,10 +424,10 @@ for st in running pending failed canceled; do
 done
 set_scenario '[]' "[$PUSH_OK]" "$(jobs_json java-qodana:success java-verify:success)"
 run_mr_probe
-expect_not_verified "mr-job-missing" "job java-qodana-freeze did not run in pipeline 810"
+assert_partial "mr-job-missing" java-qodana "java-qodana-freeze (did not run)"
 set_scenario '[]' "[$PUSH_OK]" "$(jobs_json java-qodana:failed java-qodana-freeze:success)"
 run_mr_probe
-expect_not_verified "mr-job-failed" "job java-qodana has status failed in pipeline 810, not success"
+assert_partial "mr-job-failed" java-qodana-freeze "java-qodana (status failed)"
 set_scenario '[]' "[$PUSH_OK]" "$GREEN_JOBS" '"pipelinesStatus":500'
 run_mr_probe
 expect_not_verified "mr-api-error" "API error: GET /pipelines returned HTTP 500"
@@ -438,6 +448,40 @@ run_mr_probe
 run_skip java-qodana "$WORK_DIR/out.env"
 assert_eq "mr-roundtrip/rc" "$SKIP_RC" "0"
 assert_contains "mr-roundtrip/line" "$SKIP_OUT" "tree already verified at pipeline 810 (job java-qodana)"
+
+# --- the shipped default list, each job judged on its own (VEN-VTP-9, VEN-VTP-2), on the tag and the release
+# merge request case: the job left out runs in full, the listed one skips
+DEFAULT_JOBS="$(sed -n 's/^    VERIFIED_TREE_JOBS: "\(.*\)"$/\1/p' "$REPO_ROOT/stack/java/ci/verified-tree-probe.yml")"
+assert_eq "default-list" "$DEFAULT_JOBS" "java-qodana java-verify"
+skip_rc() { run_skip "$1" "$WORK_DIR/out.env"; printf '%s' "$SKIP_RC"; }
+for kind in tag mr; do
+  if [ "$kind" = tag ]; then pipes="$PIPE_OK"; mr="$MR_OK"; probe=run_probe; else pipes="[$PUSH_OK]"; mr='[]'; probe=run_mr_probe; fi
+  set_scenario "$mr" "$pipes" "$(jobs_json java-qodana:success java-verify:success)"
+  "$probe" VERIFIED_TREE_JOBS="$DEFAULT_JOBS"
+  assert_eq "default-$kind-all/jobs" "$(envval VERIFIED_TREE_JOBS_VERIFIED)" "java-qodana java-verify"
+  assert_eq "default-$kind-all/skips" "$(skip_rc java-qodana) $(skip_rc java-verify)" "0 0"
+  case "$PROBE_OUT" in *"run in full"*) fail "default-$kind-all/line" "a job is named as run in full: $PROBE_OUT" ;; esac
+  for state in missing skipped failed; do
+    for left in java-qodana java-verify; do
+      if [ "$left" = java-qodana ]; then kept=java-verify; else kept=java-qodana; fi
+      if [ "$state" = missing ]; then
+        jobs="$(jobs_json "$kept:success")"; why="$left (did not run)"
+      else
+        jobs="$(jobs_json "$kept:success" "$left:$state")"; why="$left (status $state)"
+      fi
+      set_scenario "$mr" "$pipes" "$jobs"
+      "$probe" VERIFIED_TREE_JOBS="$DEFAULT_JOBS"
+      assert_partial "default-$kind-$left-$state" "$kept" "$why"
+      assert_eq "default-$kind-$left-$state/skips" "$(skip_rc "$kept") $(skip_rc "$left")" "0 1"
+    done
+  done
+  set_scenario "$mr" "$pipes" "$(jobs_json java-qodana:failed)"
+  "$probe" VERIFIED_TREE_JOBS="$DEFAULT_JOBS"
+  assert_eq "default-$kind-none/verdict" "$(envval VERIFIED_TREE_VERDICT)" "not-verified"
+  assert_eq "default-$kind-none/jobs" "$(envval VERIFIED_TREE_JOBS_VERIFIED)" ""
+  assert_contains "default-$kind-none/reason" "$(envval VERIFIED_TREE_REASON)" "no declared job succeeded in pipeline"
+  assert_contains "default-$kind-none/named" "$(envval VERIFIED_TREE_REASON)" "java-qodana (status failed), java-verify (did not run)"
+done
 
 # --- the group runner's verified-tree skip (this repository's own tag wiring) ---------------------
 RUNNER="$REPO_ROOT/scripts/ci-run-test-group.sh"
@@ -514,8 +558,14 @@ managed_needs="$(grep -c '^  needs: \[[a-z-]*-image-build\]$' "$REPO_ROOT/.gitla
 assert_eq "ci/no-needs" "$(grep -c '^  needs:' "$REPO_ROOT/.gitlab-ci.yml")" "$(( $(grep -c '^    - job: build-image-[a-z-]*$' "$REPO_ROOT/.gitlab-ci.yml") + managed_needs ))"
 assert_eq "ci/needs-only-optional-build" "$(grep -A2 '^  needs:$' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^      optional: true$')" "$own_needs"
 assert_eq "ci/test-groups-no-needs" "$(sed -n '/^tests-[a-z-]*:/,/^[a-z]/p' "$REPO_ROOT/.gitlab-ci.yml" | grep -c '^  needs:')" "0"
-# the probe's default list names java-qodana (VEN-VTP-8: only named jobs are ever skipped)
-assert_contains "frag/list" "$(cat "$FRAG")" 'VERIFIED_TREE_JOBS: "java-qodana"'
+# the probe's default list names java-qodana and java-verify (VEN-VTP-9; VEN-VTP-8: only named jobs are ever skipped)
+assert_contains "frag/list" "$(cat "$FRAG")" 'VERIFIED_TREE_JOBS: "java-qodana java-verify"'
+# VEN-VTP-9: java-verify takes the skip rule as its first script line and gains no needs:; the layers
+# check job that shares its hook has no skip rule
+ver_job="$(sed -n '/^java-verify:/,$p' "$REPO_ROOT/stack/java/ci/java-verify.yml")"
+assert_eq "verify/skip-first" "$(printf '%s\n' "$ver_job" | sed -n '/^  script:/{n;p;}')" '    - if sh .claude/tooling/verified-tree-skip.sh "$CI_JOB_NAME"; then exit 0; fi'
+assert_eq "verify/no-needs" "$(printf '%s\n' "$ver_job" | grep -c '^  needs:\|^  dependencies:')" "0"
+assert_eq "layers-check/no-skip" "$(grep -c 'verified-tree' "$REPO_ROOT/stack/java/ci/agent-layers-sync.yml" || true)" "0"
 # the three qodana rules cases are unchanged (VEN-VTP-6/7): branch push, release MR, tag
 assert_eq "qodana/exclusion-first" "$(printf '%s\n' "$qod_job" | sed -n '/^  rules:/,/^  environment:/p' | grep "^    - if:" | sed -n 1p)" "$EXCLUDE_IF"
 assert_eq "qodana/rules" "$(printf '%s\n' "$qod_job" | sed -n '/^  rules:/,/^  environment:/p' | grep -c "^    - if:")" "4"

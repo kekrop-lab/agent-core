@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.67.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.68.0 — do not edit here; open a task in agent-core
 /*
  * tooling/mcp-gitlab/schema-validate.cjs — the central argument validator
  * that closes the class of gap Task #304 exists to fix: `server.cjs` used

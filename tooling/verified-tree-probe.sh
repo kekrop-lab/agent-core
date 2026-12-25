@@ -16,15 +16,18 @@
 #      is the default branch;
 #   2. the newest pipeline OF THAT MERGE REQUEST (source merge_request_event, ref refs/merge-requests/<iid>/head) for its final head commit has status `success`;
 #   3. the tag commit's tree equals the head commit's tree (git: fetch the head, compare the two trees);
-#   4. every job named in VERIFIED_TREE_JOBS ran in that pipeline and has status `success`;
+#   4. at least one job named in VERIFIED_TREE_JOBS ran in that pipeline and has status `success`;
 #   5. all of it was read without an API error.
+# The declared jobs are judged one by one: one that is missing, skipped or failed there is left out of
+# VERIFIED_TREE_JOBS_VERIFIED (it runs in full, the log line names it) and the others stay verified.
+# Jobs have different `rules:`, so one absent job must not cost the others their early finish.
 #
 # "Verified" needs ALL of (release merge request case, Task #1074): the pipeline is a
 # merge_request_event pipeline whose source branch is chore/release-vX.Y.Z; the NEWEST push pipeline
-# of that branch for exactly $CI_COMMIT_SHA exists and has status `success`; every job named in
-# VERIFIED_TREE_JOBS succeeded in it; all of it was read without an API error. A running or pending,
-# missing, other-sha, failed or missing-job case is "not verified" with a reason: the probe never
-# waits. (A push after the merge request opened is suppressed by GitLab's push/MR dedup, so no push
+# of that branch for exactly $CI_COMMIT_SHA exists and has status `success`; at least one job named in
+# VERIFIED_TREE_JOBS succeeded in it (judged one by one, as above); all of it was read without an API
+# error. A running or pending, missing, other-sha, failed or no-green-job case is "not verified" with a
+# reason: the probe never waits. (A push after the merge request opened is suppressed by GitLab's push/MR dedup, so no push
 # pipeline exists for that commit and the merge request pipeline simply runs in full.)
 #
 # Layout: lookup_tag_case() / lookup_release_mr_case() find the evidence and are the ONLY
@@ -41,13 +44,13 @@
 #
 # Usage: sh tooling/verified-tree-probe.sh [--out <verdict-file>]   (default: verified-tree.env)
 # Env:   CI_JOB_TOKEN CI_PROJECT_ID CI_COMMIT_TAG CI_PIPELINE_SOURCE CI_MERGE_REQUEST_SOURCE_BRANCH_NAME CI_COMMIT_SHA CI_DEFAULT_BRANCH CI_PIPELINE_ID
-#        VERIFIED_TREE_JOBS      space-separated heavy job names that must have succeeded
+#        VERIFIED_TREE_JOBS      space-separated heavy job names to judge
 #        VERIFIED_TREE_API_URL   optional API base override (<host>/api/v4); else PRIVATE_API_V4_URL_OVERRIDE
 #                                (a runner-reachable host), else CI_API_V4_URL
 # Output (a plain file artifact, NEVER a dotenv report - see below - plus one log line): on verified,
 #        VERIFIED_TREE_VERDICT=verified,
 #        VERIFIED_TREE_EVIDENCE_PIPELINE=<id>, VERIFIED_TREE_NONCE=$CI_PIPELINE_ID (this probe job's
-#        own pipeline id) and VERIFIED_TREE_JOBS_VERIFIED=<the declared names>; on not-verified ONLY
+#        own pipeline id) and VERIFIED_TREE_JOBS_VERIFIED=<the declared names that succeeded>; on not-verified ONLY
 #        VERIFIED_TREE_VERDICT=not-verified and VERIFIED_TREE_REASON=<the reason line>.
 # Why a file and not a dotenv report: a dotenv value is an ordinary job variable, and a project or
 # pipeline variable of the same name outranks it, so a hand-set variable could stand in for the
@@ -70,6 +73,8 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 
 EVIDENCE=""
+JOBS_GREEN=""
+JOBS_OTHER=""
 
 # finish <verified|not-verified> <reason> - writes the verdict and ends the job with exit 0.
 finish() {
@@ -80,7 +85,7 @@ finish() {
     if [ "$_verdict" = "verified" ]; then
       printf 'VERIFIED_TREE_EVIDENCE_PIPELINE=%s\n' "$EVIDENCE"
       printf 'VERIFIED_TREE_NONCE=%s\n' "$CI_PIPELINE_ID"
-      printf 'VERIFIED_TREE_JOBS_VERIFIED=%s\n' "${VERIFIED_TREE_JOBS:-}"
+      printf 'VERIFIED_TREE_JOBS_VERIFIED=%s\n' "$JOBS_GREEN"
     else
       # No nonce, no evidence: a not-verified file can never be mistaken for a verified one.
       printf 'VERIFIED_TREE_REASON=%s\n' "$_reason"
@@ -224,9 +229,15 @@ verify_pipeline() {
         _st="$(printf '%s\n' "$_line" | str_field status)"
       fi
     done < "$W/jobs"
-    [ -n "$_st" ] || finish not-verified "job $_job did not run in pipeline $PIPELINE_ID"
-    [ "$_st" = "success" ] || finish not-verified "job $_job has status $_st in pipeline $PIPELINE_ID, not success"
+    if [ "$_st" = "success" ]; then
+      JOBS_GREEN="${JOBS_GREEN:+$JOBS_GREEN }$_job"
+    else
+      _why="did not run"
+      [ -z "$_st" ] || _why="status $_st"
+      JOBS_OTHER="${JOBS_OTHER:+$JOBS_OTHER, }$_job ($_why)"
+    fi
   done
+  [ -n "$JOBS_GREEN" ] || finish not-verified "no declared job succeeded in pipeline $PIPELINE_ID: ${JOBS_OTHER:-VERIFIED_TREE_JOBS names no job}"
 }
 
 # --- dispatch: one lookup per pipeline kind ------------------------------------------------------
@@ -239,4 +250,4 @@ else
   finish not-verified "not a tag pipeline or a release merge request pipeline: no verified-tree lookup applies"
 fi
 verify_pipeline
-finish verified "tree already verified at pipeline $PIPELINE_ID (head $HEAD_SHA, jobs: $VERIFIED_TREE_JOBS)"
+finish verified "tree already verified at pipeline $PIPELINE_ID (head $HEAD_SHA, jobs: $JOBS_GREEN)${JOBS_OTHER:+; not succeeded there, run in full: $JOBS_OTHER}"
