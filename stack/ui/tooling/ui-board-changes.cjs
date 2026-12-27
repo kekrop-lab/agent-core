@@ -43,9 +43,10 @@ function verdictOf(root, ref) {
 }
 
 // The changed entities of a verdict with components: the base elements and blocks one of whose components is among the verdict's components
-// (a composer is in the list already, UI-AFF-11), and the screens and layouts with a changed path in their own entity folder.
+// (a composer is in the list already, UI-AFF-11), the screens and layouts with a changed path in their own entity folder and those the
+// verdict names (UI-AFF-37).
 function changedEntities(root, ref, model, verdict) {
-  const seeds = new Set();
+  const seeds = new Set(verdict.screens || []);
   if (verdict.components.length > 0) {
     const built = linkage.buildMap(root);
     if (built.malformed) throw new UsageError(`--changes ${JSON.stringify(ref)}: the linkage map is malformed: ${built.malformed.join(' ')}`);

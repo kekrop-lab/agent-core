@@ -82,7 +82,8 @@ A linked worktree has no entry of its own and no `settings.local.json`, yet a ro
 
 `server.cjs` loads every tool module once at startup and caches it for the process lifetime; there is no hot reload or file watch. `tooling/apply.sh` therefore ends its output with a "RESTART THE CLAUDE CODE SESSION" notice listing the changed server, hook, `settings.json` and `.mcp.json` files whenever the sync touched any, and the CI sync job carries the same notice into the bump-MR description.
 
-### MCP-REG-16 — The server holds no state between calls, so a restart is always a valid recovery
+### MCP-REG-16 — The server keeps no state a restart could lose, so a restart is always a valid recovery
 - **kind:** info
+- **depends:** MCP-MR-53, MCP-MR-60
 
-The process lives exactly as long as the session that spawned it. A restart has nothing to migrate or replay, and a fresh process needs nothing its `.mcp.json` entry does not already carry.
+The process lives exactly as long as the session that spawned it. What it holds in memory, the reuse of MCP-MR-53 and the marks of MCP-MR-60, is only a shortcut. A restart has nothing to migrate or replay, and a fresh process needs nothing its `.mcp.json` entry does not already carry.

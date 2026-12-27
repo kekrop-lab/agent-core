@@ -7,7 +7,8 @@
 // path, relative to the application root, of a script of the consumer (UI-WA-28, UI-WA-29); states is a non-empty array of
 // {name, steps?, path?, dialog?, allowEmpty?} (UI-WA-27), and an entry has `steps` or `states`, never both. `dialog` (a
 // non-empty CSS selector, UI-WA-33) and `allowEmpty` (a boolean, UI-WA-38) belong to a state, or to an entry without
-// `states`, where they mean its one unnamed state; on an entry with `states` they are a usage error.
+// `states`, where they mean its one unnamed state; on an entry with `states` they are a usage error. The web reader alone
+// also knows `entities` (UI-WA-92), the screen entities an entry shows.
 //
 //
 // It also holds the route coverage of the gate (UI-WA-39..41, UI-RNA-44..46): `parseRoutes` reads the output of the
@@ -110,8 +111,10 @@ function parseStates(value, at, ConfigError) {
 // Validates the `screens` value and returns it as {id, path, steps, setup?} entries, or {id, path, setup?, states:
 // [{name, path?, steps}]} for an entry with states. An entry with none of the newer keys is exactly what it was before
 // they existed. `root` is the application root, for the `setup` path, and `configRel` the configuration file that holds the value, named
-// by the usage error of a `setup` path that repeats the application root (UI-ROOT-6).
-function parseScreens(value, ConfigError, root, configRel) {
+// by the usage error of a `setup` path that repeats the application root (UI-ROOT-6). `options.entities`: the caller knows the key
+// `entities` (UI-WA-92, the web layer only); for every other caller it stays an unknown key.
+function parseScreens(value, ConfigError, root, configRel, options = {}) {
+  const known = options.entities ? [...SCREEN_KEYS, 'entities'] : SCREEN_KEYS;
   const what = 'config: key "screens"';
   if (!Array.isArray(value)) throw new ConfigError(`${what} must be an array, got ${JSON.stringify(value)}`);
   const seen = new Set();
@@ -119,7 +122,7 @@ function parseScreens(value, ConfigError, root, configRel) {
     const at = `${what} entry ${n + 1}`;
     if (!isObject(entry)) throw new ConfigError(`${at} must be an object`);
     for (const key of Object.keys(entry)) {
-      if (!SCREEN_KEYS.includes(key)) throw new ConfigError(`${at}: unknown key "${key}" (known: ${SCREEN_KEYS.join(', ')})`);
+      if (!known.includes(key)) throw new ConfigError(`${at}: unknown key "${key}" (known: ${known.join(', ')})`);
     }
     if (typeof entry.id !== 'string' || !SLUG_RE.test(entry.id)) throw new ConfigError(`${at}: key "id" must match ${SLUG_RE}, got ${JSON.stringify(entry.id)}`);
     if (seen.has(entry.id)) throw new ConfigError(`${at}: key "id" ${JSON.stringify(entry.id)} is a duplicate`);
@@ -136,6 +139,13 @@ function parseScreens(value, ConfigError, root, configRel) {
       parseStateChecks(entry, out, at, ConfigError);
     }
     if ('setup' in entry) out.setup = checkSetup(entry.setup, root, at, ConfigError, configRel);
+    if ('entities' in entry) {
+      const list = entry.entities;
+      if (!Array.isArray(list) || list.length === 0 || list.some((e) => typeof e !== 'string' || e === '') || new Set(list).size !== list.length) {
+        throw new ConfigError(`${at}: key "entities" must be a non-empty array of distinct non-empty strings, got ${JSON.stringify(list)}`);
+      }
+      out.entities = [...list];
+    }
     return out;
   });
 }

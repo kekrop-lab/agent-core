@@ -25,12 +25,19 @@ For a pair of UI-WEB-390, an attribute that an instance owns and both samples wr
 A sample has no one form: the relation is not transitive. A sample with no owned attribute is indistinct both from one that writes `a b` and from one that writes `b a`, and those two are distinct.
 For an indistinct pair, an instance that carries no attribute that only one of the two samples writes expands to the same bytes for either state once every place it owns is its own, so a state named wrongly is caught neither by `check` nor by `refresh` (UI-WEB-333).
 
+### UI-WEB-612 — A place inside a content or a node that the neutral form empties is no place of its own
+- **kind:** req
+- **depends:** UI-WEB-390, UI-WEB-391, UI-WEB-396, UI-WEB-416, UI-WEB-433, UI-WEB-492, UI-WEB-497, UI-WEB-541, UI-WEB-611
+
+Where the neutral form (UI-WEB-391) empties a content or removes a node, a mark, an owned attribute (UI-WEB-611) or an owned root tag (UI-WEB-416) inside it takes no part, whatever kinds of mark the outer and the inner place are and however deep they nest. So `check` judges such a pair like any other: two states that differ only inside the emptied place are indistinct (UI-WEB-390), and a difference outside it keeps them distinct. The start tag of an element whose content alone is emptied lies outside that place, so its own places are emptied as ever.
+
 ### UI-WEB-392 — The finding is `EMBED-STATE-INDISTINCT <file>:<line> <ID> <S1> <S2>`, one per pair, at the sample of the state that comes second, and it fails the run
 - **kind:** req
-- **depends:** UI-PAL-11, UI-WEB-153, UI-WEB-162, UI-WEB-164, UI-WEB-177, UI-WEB-390
+- **depends:** UI-PAL-11, UI-WEB-153, UI-WEB-162, UI-WEB-164, UI-WEB-177, UI-WEB-390, UI-WEB-666
 
 `<ID>` is the element, `<S1>` and `<S2>` the two states in the order of the resolved states (UI-PAL-11), `<file>` the sample file of `<S2>` and `<line>` the line of the start tag of the first element tagged with the element in that sample (UI-WEB-177). One line is printed for each indistinct pair, so three states that are pairwise indistinct print three lines.
 The line sorts with the other findings (UI-WEB-162) and is a finding like them: exit status 1, and no `ui-web-embed: OK` line. The counts of the OK line are instances, so a pair is in neither (UI-WEB-162), and the finding has no debt form: `DEBT-EMBED-DRIFT` of UI-WEB-164 never applies, since no instance is drifted and nothing is tolerated for an older version. The finding is the same whether or not an instance names either state.
+The line may end with the tail of UI-WEB-666, which follows `<S2>` and leaves what stands before it unchanged.
 
 ### UI-WEB-393 — `--elements`, `--only` and `--release` narrow the instances `check` judges and never the pairs of states of the samples
 - **kind:** req

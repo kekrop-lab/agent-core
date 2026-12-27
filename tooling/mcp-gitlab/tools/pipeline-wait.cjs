@@ -248,6 +248,7 @@
 
 const ctxLib = require('../context.cjs');
 const pipelinePoll = require('./lib/pipeline-poll.cjs');
+const { createCall, createGate } = require('../call-context.cjs');
 
 // See this file's own header, "WHY A CONSERVATIVE DEFAULT TIMEOUT", for the
 // measurement these constants are derived from. Single source, agent-core
@@ -318,7 +319,7 @@ module.exports = {
     },
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, call = createCall()) {
     const a = args || {};
 
     const hasPipelineId = a.pipelineId !== undefined;
@@ -353,7 +354,8 @@ module.exports = {
     }
 
     return ctxLib.asToolResult(async () => {
-      const { client, projectId } = ctxLib.getClient();
+      // An aborted call starts no further request (MCP-MR-57).
+      const { client, projectId } = ctxLib.getClient({ beforeRequest: createGate(call).beforeRequest });
 
       let pipelineId = a.pipelineId;
       if (hasMrIid) {
@@ -370,7 +372,7 @@ module.exports = {
       // own header for why every caller of its poll loop always hands it an
       // already-computed absolute deadlineMs rather than a duration.
       const deadlineMs = Date.now() + timeoutSeconds * 1000;
-      const waited = await pipelinePoll.waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds });
+      const waited = await pipelinePoll.waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds, call });
 
       // The guidance bound to a specific outcome lives in the result, where the caller reads it when it applies,
       // not in the tool description.

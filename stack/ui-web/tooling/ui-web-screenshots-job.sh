@@ -15,6 +15,7 @@
 #                                          prints `ui-web-screenshots-ondemand: phase <install|build|render> <N>s` after each step (UI-WEB-140)
 #   sh ui-web-screenshots-job.sh install   only the dependency install below, in the current directory (for tests)
 #   sh ui-web-screenshots-job.sh preflight only the image/package version check below (UI-WEB-49, UI-WEB-50)
+#   sh ui-web-screenshots-job.sh lockfile  only the refusals of the install below, for a run that installs nothing (the accessibility job)
 #   sh ui-web-screenshots-job.sh board-changes the board build of a merge request with the changes page (UI-BRD-95, UI-BRD-98): fetches the
 #                                          target branch, looks for the before Storybook of the default branch and runs ui-board.cjs build --changes
 #   sh ui-web-screenshots-job.sh reuse     only the check that storybook-static/index.json, the build another job published, is here
@@ -54,6 +55,7 @@ PLAYWRIGHT_VERSION=1.64.1
 LABEL="${UI_WEB_JOB_LABEL:-ui-web-screenshots}"
 OUT=ui-web-screenshots
 TOOL=.claude/stack/ui-web/tooling/ui-web-screenshots.cjs
+CACHE=.claude/stack/ui-web/tooling/ui-web-shot-cache.cjs
 # The Storybook build command (UI-WEB-33): the consumer's non-empty UI_WEB_STORYBOOK_BUILD as written; else the
 # build script a vendored platform layer supplies under `storybookBuild` of its layer.json (UI-WEB-573..577); else the
 # bare command. The fragment sets no default of its own, so an empty or unset variable falls through to the next rule.
@@ -173,6 +175,10 @@ if [ "$mode" = auto ]; then
   fi
 fi
 case "$mode" in
+  lockfile)
+    find_lockfile
+    exit 0
+    ;;
   install)
     # Only the dependency install, in the current directory; the tests of the layer run it with stand-ins for the
     # package managers.
@@ -327,9 +333,25 @@ esac
 
 # The artifacts of the job list storybook-static/ (UI-WEB-128), and only the push to the default branch publishes it: every other mode removes the
 # build when the job ends, whatever the outcome, so the listed path matches nothing there.
-if [ "$mode" != push ]; then
-  trap 'rm -rf storybook-static' EXIT
-fi
+# The directory holds the store found for this run; nothing of it is published.
+store_dir=""
+# The trap reads nothing it cannot do without: a variable that is not set yet is nothing to clean up, never a failure of its own.
+cleanup() {
+  if [ -n "${mode:-}" ] && [ "$mode" != push ]; then
+    rm -rf storybook-static
+  fi
+  if [ -n "${store_dir:-}" ]; then
+    rm -rf "$store_dir"
+  fi
+  # UI-WEB-681: a run that died before its store got its list leaves pictures that are no store and that nothing holds under the limit.
+  if [ -n "${OUT:-}" ]; then
+    rm -rf "$OUT/.trial"
+    if [ ! -f "$OUT/store/store.json" ]; then
+      rm -rf "$OUT/store"
+    fi
+  fi
+}
+trap cleanup EXIT
 mkdir -p "$OUT"
 # shellcheck disable=SC2086  # select_args is two words on purpose
 node "$TOOL" select $select_args > "$OUT/select.txt"
@@ -348,22 +370,62 @@ if grep -q '^ui-web-screenshots: skipped' "$OUT/select.txt"; then
 fi
 
 # The instances of other elements in the samples against the samples of their elements (UI-WEB-165, UI-WEB-166): the first step after the
-# select step, before the install and the Storybook build, because the check reads sample files only and needs no build. Exit 2 ends the
-# job here; otherwise the build and compare run whatever the check found, so one run reports both, and the job fails when either step does.
+# select step, before the install and the Storybook build, because the check reads sample files only and needs no build. Any status but 0
+# (no finding) and 1 (a finding), so 2 (usage or config error) and 3 (unexpected exception), ends the job here with that status; otherwise the
+# build and compare run whatever the check found, so one run reports both, and the job fails when either step does.
 embed_rc=0
 embed_start=$(date +%s)
 # shellcheck disable=SC2086  # embed_args is empty or whole words without blanks
 node .claude/stack/ui-web/tooling/ui-web-embed.cjs check $embed_args || embed_rc=$?
 echo "$LABEL: phase embed-check $(($(date +%s) - embed_start))s"
-if [ "$embed_rc" -eq 2 ]; then
-  exit 2
+if [ "$embed_rc" -ne 0 ] && [ "$embed_rc" -ne 1 ]; then
+  exit "$embed_rc"
+fi
+# The store of an earlier run (UI-WEB-645): searched before the install, so a bad UI_WEB_SCREENSHOTS_STORE is refused before it. The
+# release run reads none and publishes none; a push to the default branch publishes one and reads none (UI-WEB-651).
+store_dir="$(mktemp -d)"
+node "$CACHE" fetch --mode "$mode" --dir "$store_dir"
+store_args=""
+case "$mode" in
+  mr) store_args="--store read --store-dir $store_dir" ;;
+  push) store_args="--store write --store-dir $store_dir" ;;
+esac
+# The early end (UI-WEB-653, UI-WEB-654): when the kept story list is certainly that of the checkout, compare is tried with the store
+# alone. The first picture it would have to render ends the try with nothing kept, and the run goes on to install and build.
+if [ "$mode" = mr ] && grep -q '"archive"' "$store_dir/from.json" && node "$CACHE" index --dir "$store_dir" --out "$store_dir/storybook"; then
+  find_lockfile
+  trial_rc=0
+  # shellcheck disable=SC2086  # store_args is whole words without blanks
+  node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT/.trial" --storybook "$store_dir/storybook" \
+    $store_args --trial > "$store_dir/stdout" 2> "$store_dir/stderr" || trial_rc=$?
+  if [ -f "$store_dir/trial-done" ]; then
+    mkdir -p "$OUT/.trial"
+    cp -R "$OUT/.trial/." "$OUT/"
+    rm -rf "$OUT/.trial"
+    cat "$store_dir/stderr" >&2
+    cat "$store_dir/stdout"
+    echo "$LABEL: nothing to render: no install, no Storybook build and no browser" >&2
+    if [ "$trial_rc" -ne 0 ]; then
+      exit "$trial_rc"
+    fi
+    exit "$embed_rc"
+  fi
+  rm -rf "$OUT/.trial"
+  # 75 is the try saying that a picture is missing; anything else is shown, and the full run below judges it again.
+  if [ "$trial_rc" -ne 75 ]; then
+    cat "$store_dir/stderr" >&2
+  fi
+  echo "$LABEL: the run installs and builds: a picture has to be rendered" >&2
 fi
 install_dependencies
 require_storybook
 build_storybook
+if [ "$mode" = full ]; then
+  echo "$LABEL: store: not used: the release run renders everything and publishes no store" >&2
+fi
 compare_rc=0
-# shellcheck disable=SC2086  # compare_args is empty or the one word --release
-node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args || compare_rc=$?
+# shellcheck disable=SC2086  # compare_args is empty or the one word --release, store_args whole words without blanks
+node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args $store_args || compare_rc=$?
 if [ "$compare_rc" -ne 0 ]; then
   exit "$compare_rc"
 fi

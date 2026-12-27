@@ -49,9 +49,10 @@
 //          a sample is compared with that sample by structure and geometry: the renderer's `sampleSnapshot(file, width)` reads the sample alone in a window as
 //          wide as the content area of the story, and a difference is `SAMPLE-DRIFT <path> <state>@<width> <fact> sample=<value> story=<value>`, a failing
 //          finding; a sample or story that cannot be rendered is its `render` line. No image is compared.
-// The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the states of the run are
-// rendered by that many workers, each state serial inside, and the findings, the files and the exit code are those of the serial run
-// (UI-WEB-133, UI-LAY-9). A bad value is exit 2 naming the variable (UI-LAY-11).
+// The renderer serves up to `UI_RENDER_WORKERS` calls at once (default 4, 1 = serial; UI-WEB-132, UI-LAY-8): the samples and the stories
+// of the run are one list of render jobs that many workers take from (UI-WEB-671), the pictures wait on disk until they are judged
+// (UI-WEB-673), and the findings, the files and the exit code are those of the serial run (UI-WEB-133, UI-WEB-672, UI-LAY-9). A bad value
+// is exit 2 naming the variable (UI-LAY-11).
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -85,7 +86,7 @@ const { isInside } = require('./ui-files.cjs');
 const { discover } = require('./ui-entities.cjs');
 const uiRoot = require('./ui-root.cjs');
 const { ZERO_SIZE_ROOT } = require('./ui-browser.cjs');
-const { readWorkerCount, runPool } = require('./ui-workers.cjs');
+const { readWorkerCount, runPool, createQueue } = require('./ui-workers.cjs');
 
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
@@ -150,33 +151,40 @@ function runAffected(root, target) {
   const r = cp.spawnSync(process.execPath, [AFFECTED_SCRIPT, '--target', target, '--root', root, '--json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.status === 2) throw new UsageError(r.stderr.trim().replace(/^ui-affected: /, ''));
   if (r.status !== 0) throw new FailError(r.stderr.trim() || 'ui-affected.cjs reached no verdict');
-  return JSON.parse(r.stdout);
+  // UI-WEB-627: the lines of the changed modules that select nothing go to the job log after the verdict.
+  const nothing = r.stderr.split('\n').filter((l) => l.startsWith('ui-affected: nothing renders '));
+  return Object.assign(JSON.parse(r.stdout), { nothing });
 }
 
 // UI-WEB-286, UI-WEB-287: the screens and layouts a run selects, as the paths of their entity folders. `all` (a full run) selects every one.
 // Otherwise a screen or a layout is selected when a file of its folder changed (its `design/` subfolder and baselines included), when the
 // config changed, or when it uses an element of the run, directly or through any chain of `uses` of the composition record; a selected
-// layout also selects the screens that name it in `layout`, and a changed screen selects no layout.
-function selectScreens(root, { all, changed, configChanged, ids }) {
-  const everything = discover(root).entries;
+// layout also selects the screens that name it in `layout`, and a changed screen selects no layout. `named` are the screens and layouts the
+// verdict names (UI-WEB-617).
+function selectScreens(root, { all, changed, configChanged, ids, named = new Set() }, memo = {}) {
+  if (memo.entries === undefined) memo.entries = discover(root).entries;
+  const everything = memo.entries;
   const screens = everything.filter((e) => e.level === 'screen' || e.level === 'layout');
   if (all) return new Set(screens.map((e) => e.path));
   const chosen = new Set();
   for (const e of screens) {
-    if (configChanged || [...changed].some((p) => p.startsWith(`${e.path}/`))) chosen.add(e.path);
+    if (configChanged || named.has(e.path) || [...changed].some((p) => p.startsWith(`${e.path}/`))) chosen.add(e.path);
   }
   if (ids.size > 0 && screens.some((e) => !chosen.has(e.path))) {
     const composition = require('./ui-composition.cjs');
     // UI-SCK-43: with no adapter nobody knows who uses an element, so every screen and layout is taken: never a missed one.
     if (!composition.hasAdapter()) return new Set(screens.map((e) => e.path));
     // The composition record is read only when an element of the run could select a screen no file of which changed.
-    const usedBy = new Map();
-    for (const { entity, composition: record } of composition.compose(root).entities) {
-      for (const u of record.uses) {
-        if (!usedBy.has(u.path)) usedBy.set(u.path, []);
-        usedBy.get(u.path).push(entity.path);
+    if (memo.usedBy === undefined) {
+      memo.usedBy = new Map();
+      for (const { entity, composition: record } of composition.compose(root).entities) {
+        for (const u of record.uses) {
+          if (!memo.usedBy.has(u.path)) memo.usedBy.set(u.path, []);
+          memo.usedBy.get(u.path).push(entity.path);
+        }
       }
     }
+    const { usedBy } = memo;
     const seen = new Set(everything.filter((e) => e.id !== null && e.id !== undefined && ids.has(e.id)).map((e) => e.path));
     const queue = [...seen];
     while (queue.length > 0) {
@@ -191,6 +199,52 @@ function selectScreens(root, { all, changed, configChanged, ids }) {
   return chosen;
 }
 
+// UI-WEB-619: the verdict and, for a full run, the first reasons, on standard error before the list of standard output.
+const REASONS_PRINTED = 10;
+function reportVerdict(verdict, reasons) {
+  const lines = [`ui-affected: ${verdict === 'full' ? 'full run' : verdict}`, ...reasons.slice(0, REASONS_PRINTED).map((r) => `reason: ${r}`)];
+  if (reasons.length > REASONS_PRINTED) lines.push(`and ${reasons.length - REASONS_PRINTED} more reasons`);
+  process.stderr.write(lines.join('\n') + '\n');
+}
+
+// Plus every element whose own files changed: a new or restyled element no component declares yet.
+function addOwnChanges(profile, { palette, entries }, changed, ids) {
+  for (const [id, el] of palette) {
+    // The resolved styles (a base stylesheet restyles the derived element) but only the element's OWN samples:
+    // a base sample is never a file of the derived element (UI-PAL-12).
+    const own = [el.path, ...el.styles, ...el.ownStates.map((s) => s.sample)];
+    if (own.some((p) => changed.has(p))) ids.add(id);
+  }
+  // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element.
+  if (changed.has(profile.configRel)) for (const id of palette.keys()) ids.add(id);
+  // UI-SCB-3: a file added, edited or deleted anywhere in the `design/` subfolder of a base element or a block
+  // (passport, stylesheet, samples, baselines) selects that element, so a commit of baselines is itself verified.
+  // A screen and a layout have no ID, so the palette (base elements and blocks) lacks them and they select nothing; a path in no
+  // entity folder selects nothing either.
+  for (const e of entries) {
+    if (!palette.has(e.id)) continue;
+    const prefix = `${e.path}/design/`;
+    for (const p of changed) if (p.startsWith(prefix)) ids.add(e.id);
+  }
+}
+
+// UI-WA-110: the screens and layouts `select` would name for a change of the content of one file, the same rules over one reading of the
+// tree. Returns (path, relative to the application root) -> {all: true} for a full run, else {screens: Set of entity paths}.
+function createFileSelection(profile, root) {
+  const { map, palette, entries } = loadProject(root);
+  const select = affected.createSelector(root);
+  const memo = {};
+  return (file) => {
+    const verdict = select([file]);
+    if (verdict.verdict === 'full') return { all: true };
+    const ids = new Set();
+    for (const c of verdict.components) for (const id of Object.keys((map.components[c] || { implements: {} }).implements)) if (palette.has(id)) ids.add(id);
+    const changed = new Set([file]);
+    addOwnChanges(profile, { palette, entries }, changed, ids);
+    return { screens: selectScreens(root, { all: false, changed, configChanged: changed.has(profile.configRel), ids, named: new Set(verdict.screens || []) }, memo) };
+  };
+}
+
 function cmdSelect(profile, o) {
   const layerCfg = profile.loadConfig(o.root);
   checkAffectedConfig(o.root, profile, layerCfg);
@@ -198,9 +252,12 @@ function cmdSelect(profile, o) {
   const ids = new Set();
   let screenRun = { all: true };
   if (o.full) {
+    reportVerdict('full', ['--full: requested']);
     for (const id of palette.keys()) ids.add(id);
   } else {
     const verdict = runAffected(o.root, o.target);
+    reportVerdict(verdict.verdict, verdict.reasons);
+    for (const line of verdict.nothing) process.stderr.write(`${line}\n`);
     screenRun = null;
     if (verdict.verdict === 'full') {
       screenRun = { all: true };
@@ -209,26 +266,9 @@ function cmdSelect(profile, o) {
       // Every element declared by a component the verdict lists.
       for (const c of verdict.components) for (const id of Object.keys((map.components[c] || { implements: {} }).implements)) if (palette.has(id)) ids.add(id);
     }
-    // Plus every element whose own files changed: a new or restyled element no component declares yet.
     const changed = new Set(affected.changedPaths(o.root, o.target, [profile.configRel]));
-    for (const [id, el] of palette) {
-      // The resolved styles (a base stylesheet restyles the derived element) but only the element's OWN samples:
-      // a base sample is never a file of the derived element (UI-PAL-12).
-      const own = [el.path, ...el.styles, ...el.ownStates.map((s) => s.sample)];
-      if (own.some((p) => changed.has(p))) ids.add(id);
-    }
-    // UI-WEB-39 / UI-RN-21: the layer config can alter every image, so it selects every element.
-    if (changed.has(profile.configRel)) for (const id of palette.keys()) ids.add(id);
-    // UI-SCB-3: a file added, edited or deleted anywhere in the `design/` subfolder of a base element or a block
-    // (passport, stylesheet, samples, baselines) selects that element, so a commit of baselines is itself verified.
-    // A screen and a layout have no ID, so the palette (base elements and blocks) lacks them and they select nothing; a path in no
-    // entity folder selects nothing either.
-    for (const e of entries) {
-      if (!palette.has(e.id)) continue;
-      const prefix = `${e.path}/design/`;
-      for (const p of changed) if (p.startsWith(prefix)) ids.add(e.id);
-    }
-    if (screenRun === null) screenRun = { all: false, changed, configChanged: changed.has(profile.configRel), ids };
+    addOwnChanges(profile, { palette, entries }, changed, ids);
+    if (screenRun === null) screenRun = { all: false, changed, configChanged: changed.has(profile.configRel), ids, named: new Set(verdict.screens || []) };
   }
   // UI-WEB-286: the layer that compares screens (the web one) also prints the screens and layouts of the run, `screen <path>` and
   // `layout <path>` after the element IDs, in byte order of the path; a run with none of either ends at once (UI-WEB-288).
@@ -331,6 +371,65 @@ function storyFilesOf(component, stories) {
 function write(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, data);
+}
+
+// The scratch directory of a run, outside --out and the repository, made at the first file and removed at the end: a picture waits here
+// and not in memory from its render to its judgement (UI-WEB-673), and so does a file that a judgement writes until its turn.
+function createScratch() {
+  let dir = null;
+  let count = 0;
+  const next = () => {
+    if (dir === null) dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-render-'));
+    return path.join(dir, String(count++));
+  };
+  return {
+    next,
+    keep(data) {
+      const file = next();
+      fs.writeFileSync(file, data);
+      return file;
+    },
+    remove() {
+      if (dir !== null) fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+// UI-WEB-672: the judgements of one phase, numbered in the serial order. `judge(i, fn)` runs one as soon as the caller has its pictures:
+// `fn(emit)` returns {found, compared} and writes its files with `emit(rel, data)`. Files, findings and the image count reach --out and
+// `totals` only once every earlier judgement has, so a failed run leaves what the serial run had left when it stopped. A write to --out
+// that fails is the failure of the judgement being published, whichever call published it, and every earlier one has succeeded: `failure()`
+// gives its error, the one the serial run stopped at.
+function createLedger(scratch, outDir, totals) {
+  const judged = new Map();
+  let turn = 0;
+  let failed = null;
+  return {
+    failure: () => failed,
+    judge(i, fn) {
+      let dir = null;
+      const files = new Set();
+      const result = fn((rel, data) => {
+        if (dir === null) dir = scratch.next();
+        write(path.join(dir, rel), data);
+        files.add(rel);
+      });
+      judged.set(i, { ...result, dir, files });
+      for (; judged.has(turn); turn++) {
+        const unit = judged.get(turn);
+        judged.delete(turn);
+        try {
+          // Written as the serial run wrote it, so a write that fails, fails with the same error.
+          for (const rel of unit.files) write(path.join(outDir, rel), fs.readFileSync(path.join(unit.dir, rel)));
+        } catch (e) {
+          failed = e;
+          throw e;
+        }
+        totals.findings.push(...unit.found);
+        totals.images += unit.compared;
+      }
+    },
+  };
 }
 
 // UI-WEB-53, UI-WEB-61: the debt line (`prefix` is DEBT-MISMATCH or DEBT-MISSING-STORY, one judgement for both) for
@@ -513,10 +612,10 @@ async function cmdCompare(profile, o) {
   // UI-WEB-298: only a layer that reads `shotOutset` (the web layer) judges it; a bad value is exit 2 before any image is taken.
   if (profile.shotOutset) for (const id of wanted) for (const state of palette.get(id).states) shotOutsetOfState(id, state);
   const shotOutsetFor = (id, names) => (profile.shotOutset ? shotOutsetOfNames(palette.get(id), names) : NO_SHOT_OUTSET);
-  const findings = [];
-  let images = 0;
+  const totals = { findings: [], images: 0 };
+  const { findings } = totals;
+  // The stories rendered: the result of the renderer, its picture replaced by the scratch file that holds it.
   const storyCache = new Map();
-  const storyPending = new Map();
   let storyIndex = null;
   // UI-WEB-41 / UI-RN-34: --renderer is the only seam, for the tests of the layer; a relative path is resolved from the
   // current directory. No environment variable selects a renderer, and the CI jobs never pass the flag.
@@ -524,47 +623,33 @@ async function cmdCompare(profile, o) {
   const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: uiRoot.dirPath(o.root, o.storybook, o.root), root: o.root, workers,
     // UI-WEB-296: the manual outset of a story, asked for once the renderer has read the `ds` and the `state` of the story it shows.
     shotOutsetOf: (ds, state) => shotOutsetFor(ds, stateNames(state)) });
+  const scratch = createScratch();
   try {
-    // A story several states match is rendered once: the first state to ask starts it and the others wait for the same result, a
-    // failure included (UI-WEB-132).
-    const storyOf = (storyId) => {
-      if (!storyPending.has(storyId)) {
-        storyPending.set(storyId, (async () => renderer.story(storyId))().then((info) => { storyCache.set(storyId, info); return info; }));
-      }
-      return storyPending.get(storyId);
+    const wantedSet = new Set(wanted);
+    const baselineOf = (el, name) => {
+      const file = path.join(o.root, ...baselineRel(el, name).split('/'));
+      return fs.existsSync(file) ? fs.readFileSync(file) : null;
     };
-    // One state: its sample, then the stories of the components that declare its element, in the order the serial run rendered
-    // them. The work of a state is serial inside; the states run up to `workers` at a time (UI-WEB-132, UI-LAY-10). It returns the
-    // findings and the image count of the state; every file it writes has a path of the state alone.
-    const runState = async (id, el, state) => {
-      const found = [];
-      let compared = 0;
-      // A derived element is enumerated through its resolved states; the sample of each is its own, never a
-      // base's (UI-PAL-12), so an inherited state it does not redefine has nothing to render.
-      if (!el.ownStates.some((s) => s.name === state.name)) { found.push(`MISSING-SAMPLE ${id} ${state.name}`); return { found, compared }; }
-      const baselineFile = path.join(o.root, ...baselineRel(el, state.name).split('/'));
-      const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
-      const sample = await renderer.sample(path.join(o.root, ...state.sample.split('/')), id, { shotOutset: shotOutsetFor(id, [state.name]) });
-      if (sample === null) { found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`); return { found, compared }; }
-      if (sample === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${state.sample} ${id} ${state.name}`); return { found, compared }; }
-      compared += judgeSample(id, state.name, sample, baseline, found);
-      for (const component of map.elements[id].components) {
-        if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
-        const matches = [];
-        for (const story of storyFilesOf(component, storyIndex)) {
-          const info = await storyOf(story.id);
-          // UI-WEB-267: with combinations, a story of one distinct name stands for that state however it wrote its `state`.
-          if (info.ds === id && (combinations ? isSingle(info.state, state.name) : info.state === state.name)) matches.push({ story, info });
-        }
-        if (matches.length === 0) { found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`); continue; }
-        for (const { story, info } of matches) compared += judgeStory(component, story, info, id, state.name, baseline, found);
-      }
-      return { found, compared };
+    const isPicture = (image) => image !== null && image !== ZERO_SIZE_ROOT;
+
+    // ---- render one job: a sample or a story, its picture put away on disk ------------------------------------------------
+    const renderSample = async (file, id, names) => {
+      const sample = await renderer.sample(file, id, { shotOutset: shotOutsetFor(id, names) });
+      return isPicture(sample) ? scratch.keep(sample) : sample;
     };
+    const renderStory = async (storyId) => {
+      const info = await renderer.story(storyId);
+      // UI-WEB-673: only a story of an element of the run is compared; any other keeps its parameters and no picture.
+      const held = !isPicture(info.png) ? info.png : wantedSet.has(info.ds) ? scratch.keep(info.png) : true;
+      storyCache.set(storyId, { ...info, png: held });
+    };
+
+    // ---- judge one state or one combination -------------------------------------------------------------------------------
     // The sample of a state or of a combination, written to --out as the proposed baseline and compared with the baseline: returns the
     // number of images compared (0 or 1).
-    const judgeSample = (id, name, sample, baseline, found) => {
-      write(path.join(outDir, id, `${name}.png`), sample);
+    const judgeSample = (id, name, held, baseline, found, emit) => {
+      const sample = fs.readFileSync(held);
+      emit(path.join(id, `${name}.png`), sample);
       if (baseline === null) { found.push(`MISSING-BASELINE ${id} ${name}`); return 0; }
       const verdict = png.compare(sample, baseline, tolerance);
       if (!verdict.equal) {
@@ -572,61 +657,158 @@ async function cmdCompare(profile, o) {
         const measured = verdict.pixels === null ? '' : ` max-delta=${verdict.maxDelta} pixels=${verdict.pixels}`;
         found.push(`STALE-BASELINE ${id} ${name}${measured}`);
         const d = png.diff(baseline, sample);
-        if (d !== null) write(path.join(outDir, 'diff', id, `${name}.png`), d);
+        if (d !== null) emit(path.join('diff', id, `${name}.png`), d);
       }
       return 1;
     };
     // One story that stands for the state or combination `name`: its image is written and compared with the baseline; returns 0 or 1.
-    const judgeStory = (component, story, info, id, name, baseline, found) => {
+    const judgeStory = (component, story, info, id, name, baseline, found, emit) => {
       // UI-WEB-568: a story that names a state with no visual has its own finding and no other one about its root or image.
       if (noVisualStoryLines(palette, story.importPath, info, combinations !== null).length > 0) return 0;
       if (info.png === null) { found.push(`NO-ROOT ${story.importPath} ${id} ${name}`); return 0; }
       if (info.png === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${story.importPath} ${id} ${name}`); return 0; }
-      write(path.join(outDir, 'stories', ...component.split('/'), id, `${name}.png`), info.png);
+      const image = fs.readFileSync(info.png);
+      emit(path.join('stories', ...component.split('/'), id, `${name}.png`), image);
       // A state without a baseline compares no story: there is nothing to judge it against.
       if (baseline === null) return 0;
-      if (!png.compare(info.png, baseline, tolerance).equal) {
+      if (!png.compare(image, baseline, tolerance).equal) {
         found.push(debtMismatch(map, component, id, name, o.release) || `MISMATCH ${component} ${id} ${name}`);
-        const d = png.diff(baseline, info.png);
-        if (d !== null) write(path.join(outDir, 'diff', ...component.split('/'), id, `${name}.png`), d);
+        const d = png.diff(baseline, image);
+        if (d !== null) emit(path.join('diff', ...component.split('/'), id, `${name}.png`), d);
       }
       return 1;
     };
-    // One combination: composed, rendered and compared with its baseline, and each story that names it with the same baseline.
-    const runCombination = async (c) => {
+    // The sample of one state, `outcome` being its render: the scratch file, null or ZERO_SIZE_ROOT; undefined for a state with no sample of
+    // its own. A derived element is enumerated through its resolved states; the sample of each is its own, never a base's (UI-PAL-12), so
+    // an inherited state it does not redefine has nothing to render.
+    const judgeStateSample = ({ id, el, state }, outcome, emit) => {
       const found = [];
       let compared = 0;
+      if (outcome === undefined) found.push(`MISSING-SAMPLE ${id} ${state.name}`);
+      else if (outcome === null) found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`);
+      else if (outcome === ZERO_SIZE_ROOT) found.push(`ZERO-SIZE-ROOT ${state.sample} ${id} ${state.name}`);
+      else compared = judgeSample(id, state.name, outcome, baselineOf(el, state.name), found, emit);
+      return { found, compared };
+    };
+    // The stories of one component that declares the element of the state.
+    const judgeStateStories = ({ id, el, state }, component, stories, emit) => {
+      const found = [];
+      let compared = 0;
+      const matches = [];
+      for (const story of stories) {
+        const info = storyCache.get(story.id);
+        // UI-WEB-267: with combinations, a story of one distinct name stands for that state however it wrote its `state`.
+        if (info.ds === id && (combinations ? isSingle(info.state, state.name) : info.state === state.name)) matches.push({ story, info });
+      }
+      if (matches.length === 0) found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
+      const baseline = baselineOf(el, state.name);
+      for (const { story, info } of matches) compared += judgeStory(component, story, info, id, state.name, baseline, found, emit);
+      return { found, compared };
+    };
+    const nothing = () => ({ found: [], compared: 0 });
+
+    // ---- which jobs are needed --------------------------------------------------------------------------------------------
+    // The serial order: the states, each its sample and then the stories of the components that declare its element. A job's place is that
+    // of the first state that needs it, a judgement's number counts the sample and then each component of each state.
+    const states = [];
+    let units = 0;
+    for (const id of wanted) {
+      for (const state of palette.get(id).states) {
+        if (state.noVisual) continue;
+        states.push({ id, el: palette.get(id), state, unit: units });
+        units += 1 + map.elements[id].components.length;
+      }
+    }
+    // More than any build has stories.
+    const place = (s, k) => s * 2 ** 24 + k;
+    const queue = createQueue();
+    const ledger = createLedger(scratch, outDir, totals);
+    // A judgement that fails stops the run at its place, like a render (UI-LAY-10). A failed write is the earliest failure there is
+    // (createLedger), so nothing more starts.
+    const judgeAt = (pos, unit, fn) => {
+      try { ledger.judge(unit, fn); } catch (e) { queue.fail(ledger.failure() === null ? pos : -1, e); }
+    };
+    const storyJobs = new Map();
+    // A state whose sample gave a root: the stories of its components enter the list, each once (UI-WEB-126, UI-WEB-671).
+    const needStories = (s) => {
+      const { id, unit } = states[s];
+      const components = map.elements[id].components;
+      if (components.length === 0) return;
+      try {
+        if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
+      } catch (e) {
+        queue.fail(place(s, 1), e);
+        return;
+      }
+      let k = 0;
+      components.forEach((component, j) => {
+        const stories = storyFilesOf(component, storyIndex);
+        // The place of this judgement: after the last story of its component and of those before it, and before the next one. It is set once
+        // these stories are counted, because a render calls `run` when the count of the whole state is reached.
+        let at;
+        const judgement = { left: 0, run: () => judgeAt(at, unit + 1 + j, (emit) => judgeStateStories(states[s], component, stories, emit)) };
+        for (const story of stories) {
+          k++;
+          if (storyCache.has(story.id)) continue;
+          let entry = storyJobs.get(story.id);
+          if (entry === undefined) {
+            entry = { waiting: [] };
+            const own = entry;
+            entry.job = queue.add(place(s, k), async () => {
+              await renderStory(story.id);
+              for (const w of own.waiting) if (--w.left === 0) w.run();
+            });
+            storyJobs.set(story.id, entry);
+          } else queue.lower(entry.job, place(s, k));
+          entry.waiting.push(judgement);
+          judgement.left++;
+        }
+        at = place(s, k + 0.5);
+        if (judgement.left === 0) judgement.run();
+      });
+    };
+    const sampleDone = (s, outcome) => {
+      const { id, unit } = states[s];
+      judgeAt(place(s, 0), unit, (emit) => judgeStateSample(states[s], outcome, emit));
+      if (outcome !== undefined && isPicture(outcome)) needStories(s);
+      else map.elements[id].components.forEach((_, j) => judgeAt(place(s, 0), unit + 1 + j, nothing));
+    };
+    states.forEach(({ id, el, state }, s) => {
+      if (!el.ownStates.some((own) => own.name === state.name)) sampleDone(s, undefined);
+      else queue.add(place(s, 0), async () => sampleDone(s, await renderSample(path.join(o.root, ...state.sample.split('/')), id, [state.name])));
+    });
+    await queue.drain(workers);
+
+    // One combination: composed, rendered and compared with its baseline, and each story that names it with the same baseline.
+    const runCombination = async (c, judge) => {
       const el = palette.get(c.id);
       const composed = combinations.compose(c.id, c.names);
       // UI-WEB-270: a refusal of the composer is one failing finding; the stories and the baseline are compared with nothing.
-      if (composed.refused !== undefined) { found.push(`UNCOMPOSABLE-COMBINATION ${c.id} ${c.token} ${composed.refused}`); return { found, compared }; }
-      const baselineFile = path.join(o.root, ...baselineRel(el, c.token).split('/'));
-      const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
+      if (composed.refused !== undefined) { judge(() => ({ found: [`UNCOMPOSABLE-COMBINATION ${c.id} ${c.token} ${composed.refused}`], compared: 0 })); return; }
       // The page is written outside --out and the repository, once, and removed at once: the renderer reads it from a file.
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-combination-'));
       let sample;
       try {
         const page = path.join(dir, 'sample.html');
         fs.writeFileSync(page, composed.html);
-        sample = await renderer.sample(page, c.id, { shotOutset: shotOutsetFor(c.id, c.names) });
+        sample = await renderSample(page, c.id, c.names);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
-      if (sample === null) { found.push(`NO-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
-      if (sample === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
-      compared += judgeSample(c.id, c.token, sample, baseline, found);
-      for (const { component, story, info } of c.stories) compared += judgeStory(component, story, info, c.id, c.token, baseline, found);
-      return { found, compared };
+      judge((emit) => {
+        const found = [];
+        let compared = 0;
+        if (sample === null) { found.push(`NO-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
+        if (sample === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
+        const baseline = baselineOf(el, c.token);
+        compared += judgeSample(c.id, c.token, sample, baseline, found, emit);
+        for (const { component, story, info } of c.stories) compared += judgeStory(component, story, info, c.id, c.token, baseline, found, emit);
+        return { found, compared };
+      });
     };
-    // The states in the serial order: the failed run names the first of them that failed (UI-LAY-10), and the findings are
-    // gathered in that order (they are sorted below, so the order only keeps the run readable).
-    const states = [];
-    for (const id of wanted) for (const state of palette.get(id).states) if (!state.noVisual) states.push({ id, el: palette.get(id), state });
-    const done = await runPool(states.length, workers, (i) => runState(states[i].id, states[i].el, states[i].state));
-    for (const r of done) { findings.push(...r.found); images += r.compared; }
     if (combinations !== null) {
       // UI-WEB-269: the combinations that a story names, for the elements of the run: the stories of the components that declare an element
-      // which the loop above rendered (the cache, as for UI-WEB-126). A combination is named by its token, so the stories of one set meet.
+      // which the list above rendered (the cache, as for UI-WEB-126). A combination is named by its token, so the stories of one set meet.
       if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
       const named = new Map();
       for (const id of wanted) {
@@ -647,8 +829,9 @@ async function cmdCompare(profile, o) {
         }
       }
       const list = [...named.values()].sort((a, b) => cmp(`${a.id} ${a.token}`, `${b.id} ${b.token}`));
-      const doneCombinations = await runPool(list.length, workers, (i) => runCombination(list[i]));
-      for (const r of doneCombinations) { findings.push(...r.found); images += r.compared; }
+      const combinationLedger = createLedger(scratch, outDir, totals);
+      await runPool(list.length, workers, (i) => runCombination(list[i], (fn) => combinationLedger.judge(i, fn)))
+        .catch((e) => { throw combinationLedger.failure() || e; });
     }
     if (profile.undeclaredState || profile.geometry) {
       if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
@@ -766,9 +949,11 @@ async function cmdCompare(profile, o) {
         return drift.judge({ sample, story: snapshot, removed: new Set(pair.removed), width, narrowest: width === narrowest })
           .map((d) => `${label} ${d.fact} sample=${d.sample} story=${d.story}`);
       };
-      const done = await runPool(jobs.length, workers, async (i) => {
+      const screenLedger = createLedger(scratch, outDir, totals);
+      await runPool(jobs.length, workers, async (i) => {
         const { story, entity, state, width, pair } = jobs[i];
         const found = [];
+        const judged = (compared, emit = () => {}) => screenLedger.judge(i, (write) => { emit(write); return { found, compared }; });
         const name = `${state}@${width}`;
         const baselineFile = path.join(o.root, ...screenBaselineRel(entity, state, width).split('/'));
         const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
@@ -779,23 +964,25 @@ async function cmdCompare(profile, o) {
           // UI-WEB-316: a story that does not render is the finding of its pair, never the end of the run; a state with no pair keeps the failure.
           if (pair === null) throw e;
           found.push(...await driftLines(entity, name, width, pair, null, 'error', e));
-          return { found, compared: 0 };
+          judged(0);
+          return;
         }
         if (pair !== null) found.push(...await driftLines(entity, name, width, pair, shot, null));
         // A story that gives no page at this width (its parameters changed between the two reads) is no screen state story: nothing to compare.
-        if (shot.png === null) { found.push(`NO-ROOT ${story.importPath} ${entity} ${name}`); return { found, compared: 0 }; }
-        write(path.join(outDir, ...entity.split('/'), `${name}.png`), shot.png);
+        if (shot.png === null) { found.push(`NO-ROOT ${story.importPath} ${entity} ${name}`); judged(0); return; }
+        const rel = path.join(...entity.split('/'), `${name}.png`);
         // UI-WEB-282: the page is judged by the geometry rules at every width, with or without a baseline.
         if (profile.geometry) found.push(...geometryLines(profile.geometry, palette, false, story.importPath, { ds: null, screen: entity, state, geometry: shot.geometry }));
-        if (baseline === null) { found.push(`MISSING-BASELINE ${entity} ${name}`); return { found, compared: 0 }; }
-        if (!png.compare(shot.png, baseline, tolerance).equal) {
-          found.push(`MISMATCH ${story.importPath} ${entity} ${name}`);
-          const d = png.diff(baseline, shot.png);
-          if (d !== null) write(path.join(outDir, 'diff', ...entity.split('/'), `${name}.png`), d);
-        }
-        return { found, compared: 1 };
-      });
-      for (const r of done) { findings.push(...r.found); images += r.compared; }
+        if (baseline === null) { found.push(`MISSING-BASELINE ${entity} ${name}`); judged(0, (emit) => emit(rel, shot.png)); return; }
+        judged(1, (emit) => {
+          emit(rel, shot.png);
+          if (!png.compare(shot.png, baseline, tolerance).equal) {
+            found.push(`MISMATCH ${story.importPath} ${entity} ${name}`);
+            const d = png.diff(baseline, shot.png);
+            if (d !== null) emit(path.join('diff', rel), d);
+          }
+        });
+      }).catch((e) => { throw screenLedger.failure() || e; });
     }
     if (profile.geometry) {
       // UI-WEB-275: every story the run rendered is judged by the geometry rules: the cache for a run without --release, the whole build with it.
@@ -855,13 +1042,14 @@ async function cmdCompare(profile, o) {
       }
     }
   } finally {
+    scratch.remove();
     await renderer.close();
   }
   const unique = [...new Set(findings)].sort(cmp);
   if (unique.length > 0) process.stdout.write(unique.join('\n') + '\n');
   // A DEBT-MISMATCH or DEBT-MISSING-STORY is printed with the findings but is not a failure; a run with only such lines is clean.
   if (unique.some((l) => !isDebtLine(l))) return 1;
-  process.stdout.write(`${profile.name}: OK (${images} images)\n`);
+  process.stdout.write(`${profile.name}: OK (${totals.images} images)\n`);
   return 0;
 }
 
@@ -931,4 +1119,4 @@ async function main(profile) {
 
 // The element, story and palette readers are shared with the accessibility gate of stack/ui-web (ui-web-a11y.cjs,
 // UI-WA-2), which enumerates the same elements and stories.
-module.exports = { main, FailError, noVisualStoryLines, validParams, stateNames, combinationOf, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write, selectScreens };
+module.exports = { main, FailError, noVisualStoryLines, validParams, stateNames, combinationOf, baselineRel, assertOutOutsideBaselines, isDebtLine, debtMissingStory, loadProject, readElements, readStoryIndex, storyFilesOf, write, selectScreens, createFileSelection };

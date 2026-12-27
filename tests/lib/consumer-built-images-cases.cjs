@@ -37,7 +37,7 @@ const FIXTURES = {
 };
 // jobs the `all` fixture must hold on each image (a subset check: a job added to a layer later is found by the dynamic scan below)
 const MUST_BE_ON = {
-  AGENT_CORE_BASE_IMAGE: ['instructions-drift', 'sync-instructions', 'docs-facts-check', 'docs-linked-fetch', 'docs-linked-compare', 'docs-linked-compare-release', 'requirements-change-gate', 'ui-linkage-check', 'ui-locale-check', 'ui-structure-check', 'angular-structure', 'java-verified-tree-probe'],
+  AGENT_CORE_BASE_IMAGE: ['instructions-drift', 'sync-instructions', 'docs-facts-check', 'docs-linked-fetch', 'docs-linked-compare', 'docs-linked-compare-release', 'requirements-change-gate', 'ui-linkage-check', 'ui-locale-check', 'ui-structure-check', 'angular-structure', 'java-verified-tree-probe', 'tooling-weakened-tests'],
   UI_WEB_IMAGE: ['ui-web-tokens', 'ui-web-stylelint', 'ui-web-icons', 'ui-web-format', 'ui-web-screenshots', 'ui-web-screenshots-release', 'ui-web-a11y', 'ui-web-a11y-release', 'ui-web-board', 'ui-web-board-release'],
   UI_RN_IMAGE: ['ui-react-native-tokens', 'ui-react-native-lint', 'ui-react-native-format', 'ui-react-native-screenshots', 'ui-react-native-screenshots-release', 'ui-react-native-a11y', 'ui-react-native-a11y-release', 'ui-react-native-board', 'ui-react-native-board-release'],
 };
@@ -149,7 +149,8 @@ for (const [fixture, selected] of Object.entries(FIXTURES)) {
   for (const v of selected) {
     check(`TOOL-IMG-14 ${fixture}: some job runs on ${IMAGES[v].name}`, (seenOn[v] || []).length > 0);
   }
-  if (fixture === 'base') eq('VEN-WIRE-13 VEN-SYNC-17 base only: the two generated jobs are the jobs on the base image', 'instructions-drift sync-instructions', (seenOn.AGENT_CORE_BASE_IMAGE || []).sort().join(' '));
+  // the tooling layer is always selected, so its own job is on the base image beside the generated ones (TOOL-IMG-2)
+  if (fixture === 'base') eq('VEN-WIRE-13 VEN-SYNC-17 TOOL-IMG-2 base only: the two generated jobs and the job of the tooling layer are the jobs on the base image', 'instructions-drift sync-instructions tooling-weakened-tests', (seenOn.AGENT_CORE_BASE_IMAGE || []).sort().join(' '));
   if (fixture === 'all') {
     for (const [v, names] of Object.entries(MUST_BE_ON)) {
       for (const n of names) check(`VEN-SYNC-6 VEN-WIRE-13 TOOL-IMG-14 all: ${n} runs on ${IMAGES[v].name} and waits for its build job`, (seenOn[v] || []).includes(n), (seenOn[v] || []).join(' '));

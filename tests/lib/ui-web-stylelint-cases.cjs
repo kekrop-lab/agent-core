@@ -80,6 +80,8 @@ function rulesFor(file) {
 // metacharacters in one-character classes, as the config writes them).
 function overrideMatches(glob, file) {
   if (glob === '**/*.fonts.css') return file.endsWith('.fonts.css');
+  // A frame stylesheet override names the one file.
+  if (glob.endsWith('.frame.css')) return glob.replace(/\[([()[\]{}!@+?*|])\]/g, '$1') === file;
   const dir = glob.slice(0, -'/**/*.css'.length).replace(/\[([()[\]{}!@+?*|])\]/g, '$1');
   return glob.endsWith('/**/*.css') && file.startsWith(dir + '/') && file.endsWith('.css');
 }
@@ -414,9 +416,9 @@ const SCOPED_ELEMENT = [
   }
   // UI-WEB-109, UI-WEB-83: the one top-level @scope of a block stylesheet is allowed, in a screen or a layout stylesheet it is not
   const atRules = (file) => [...rulesFor(file)['at-rule-allowed-list']].sort().join(' ');
-  eq('UI-WEB-109 a block of ui/blocks may hold @scope besides the three at-rules', 'container media scope supports', atRules(`${base}/${BLOCK_ENTITY}/design/field.css`));
+  eq('UI-WEB-624 UI-WEB-109 a block of ui/blocks may hold @scope besides the three at-rules', 'container media scope supports', atRules(`${base}/${BLOCK_ENTITY}/design/field.css`));
   eq('UI-WEB-109 a block of a feature may hold @scope besides the three at-rules', 'container media scope supports', atRules(`${base}/${FEATURE_BLOCK_ENTITY}/design/row.css`));
-  eq('UI-WEB-109 a screen stylesheet allows exactly the three at-rules', 'container media supports', atRules(screenFile));
+  eq('UI-WEB-624 UI-WEB-109 a screen stylesheet allows exactly the three at-rules', 'container media supports', atRules(screenFile));
   eq('UI-WEB-109 a layout stylesheet allows exactly the three at-rules', 'container media supports', atRules(`${base}/${LAYOUT_ENTITY}/design/shell.css`));
   const baseFile = `${base}/${BASE_ENTITY}/design/chip.css`;
   eq('UI-WEB-117 UI-DSG-40 a base stylesheet paints: color with a token passes', null, judge('color', 'var(--color-brand-primary)', baseFile));
@@ -463,6 +465,42 @@ const SCOPED_ELEMENT = [
   eq('UI-WEB-106 the runner lists the design subfolder of the screen entity','design/style/**/*.css\nsrc/**/*.css\nsrc/features/cart/screens/cart/design/**/*.css', run(RUNNER, ['--root', moved, 'globs']).stdout.trim());
 }
 
+// ---- the frame stylesheet of an entity (UI-WEB-620): value rules, no layout-only rule, and names of its own (UI-WEB-8, UI-WEB-117) -----------------
+const FRAME_ENTITIES = [[BASE_ENTITY, 'chip', 'base'], [BLOCK_ENTITY, 'field', 'block'], [LAYOUT_ENTITY, 'shell', 'layout']];
+function putFrames(dir) {
+  putScreen(dir);
+  for (const [entity, , level] of FRAME_ENTITIES) putEntity(dir, entity, level);
+  put(dir, 'design/style/tokens.css', ':root { --space-2: 8px; --color-brand-primary: #000; }\n');
+  for (const [entity, name] of FRAME_ENTITIES.concat([[SCREEN, 'home']])) put(dir, `${entity}/design/${name}.frame.css`, `body { --${name}-stage: var(--space-2); }\n`);
+}
+{
+  const framed = tmp('ui-web-stylelint-frame');
+  putFrames(framed);
+  const c = configModule.build(framed);
+  const base = framed.split(path.sep).join('/');
+  const rulesOf = (file) => c.overrides.filter((o) => o.files.some((g) => overrideMatches(g, file))).reduce((all, o) => Object.assign(all, o.rules), Object.assign({}, c.rules));
+  const unknown = (file, name) => {
+    const entries = rulesOf(file)['declaration-property-value-disallowed-list'][0];
+    return Object.entries(entries).some(([key, list]) => keyMatches(key, 'width') && list.some((re) => re.test(`var(--${name})`)));
+  };
+  for (const [entity, name] of FRAME_ENTITIES.concat([[SCREEN, 'home']])) {
+    const frame = `${base}/${entity}/design/${name}.frame.css`;
+    const rules = rulesOf(frame);
+    eq(`UI-WEB-117 UI-WEB-620 ${name}.frame.css takes no property list`, true, rules['property-allowed-list'] === undefined || rules['property-allowed-list'] === null);
+    eq(`UI-WEB-117 UI-WEB-620 ${name}.frame.css takes no at-rule list of stylelint`, true, rules['at-rule-allowed-list'] === undefined || rules['at-rule-allowed-list'] === null);
+    eq(`UI-WEB-620 ${name}.frame.css takes no position list, only the font-family list`, 1, Object.keys(rules['declaration-property-value-allowed-list']).length);
+    eq(`UI-WEB-620 the value rules of ${name}.frame.css reject a function colour`, true, rules['function-disallowed-list'].some((re) => re.test('rgb')));
+    eq(`UI-WEB-8 ${name}.frame.css knows the name it declares`, false, unknown(frame, `${name}-stage`));
+    eq(`UI-WEB-8 ${name}.frame.css knows a name another frame stylesheet declares`, false, unknown(frame, 'chip-stage'));
+    eq(`UI-WEB-8 ${name}.frame.css knows a token`, false, unknown(frame, 'space-2'));
+    eq(`UI-WEB-8 ${name}.frame.css reports a name nobody declares`, true, unknown(frame, 'nowhere'));
+    eq(`UI-WEB-8 the stylesheet ${name}.css does not know a name only a frame stylesheet declares`, true, unknown(`${base}/${entity}/design/${name}.css`, `${name}-stage`));
+  }
+  eq('UI-WEB-8 a style layer stylesheet does not know a name only a frame stylesheet declares', true, unknown(`${base}/design/style/base.css`, 'field-stage'));
+  eq('UI-WEB-117 a stylesheet beside the frame stylesheet keeps the layout-only rules', true, rulesOf(`${base}/${BLOCK_ENTITY}/design/field.css`)['property-allowed-list'] !== undefined);
+  eq('UI-WEB-620 a project with no frame stylesheet has no frame override', true, config.overrides.every((o) => o.files.every((g) => !g.endsWith('.frame.css'))));
+}
+
 // ---- the real stylelint, when this machine has it ---------------------------------------------------------
 let stylelint = null;
 try { stylelint = require('stylelint'); } catch (_) { stylelint = null; }
@@ -494,7 +532,14 @@ if (stylelint !== null) {
     ['.a { color: rgb(0 0 0); }', true, 'rgb()'], ['.a { margin: 4px; }', true, 'px'], ['.a { font-weight: 700; }', true, 'font-weight'],
   ];
   const cases = corpus.map(([p, v, e, l]) => [`.a { ${p}: ${v}; }`, e, l]).concat(realCases);
+  putFrames(real);
+  put(real, 'design/style/tokens.css', fs.readFileSync(path.join(root, 'design/style/tokens.css'), 'utf8'));
   (async () => {
+    const frameFile = `${BLOCK_ENTITY}/design/field.frame.css`;
+    eq('stylelint UI-WEB-117 UI-WEB-620 a frame stylesheet of a block may paint its wrappers, with @media', false, await lint(frameFile, ':root { --field-stage: var(--space-2); }\n@media (min-width: 600px) { .stage { background: var(--color-brand-primary); width: var(--field-stage); position: absolute; } }\n'));
+    eq('stylelint UI-WEB-620 a raw value in a frame stylesheet is a finding', true, await lint(frameFile, '.stage { width: 320px; }'));
+    eq('stylelint UI-WEB-8 a name only a frame stylesheet declares is unknown to the block stylesheet', true, await lint(`${BLOCK_ENTITY}/design/field.css`, '.a { width: var(--field-stage); }'));
+    put(real, frameFile, 'body { --field-stage: var(--space-2); }\n');
     for (const [css, expected, label] of cases) eq(`stylelint ${label}: ${css}`, expected, await lint('src/comp/c.css', css));
     eq('stylelint accepts @font-face descriptors in a *.fonts.css file', false, await lint('design/style/inter.fonts.css', '@font-face { font-family: "Inter"; font-weight: 400; src: url(fonts/inter.woff2) format("woff2"); font-display: swap; unicode-range: U+0000-00FF; }'));
     // UI-WEB-106, UI-WEB-108: a screen stylesheet under the default screenStyles directory

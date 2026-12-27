@@ -37,6 +37,7 @@
 'use strict';
 
 const ctxLib = require('../../context.cjs');
+const { heartbeat, sleep } = require('../../call-context.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 
 // Measured harness ceiling (see this file's own header / tools/pipeline-wait.cjs
@@ -116,10 +117,6 @@ const MR_MERGE_WAIT_BUDGET = {
   pollIntervalSeconds: DEFAULT_POLL_INTERVAL_SECONDS,
 };
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /**
  * The ONE poll loop. Calls `poll()` at least once; `poll()` resolves to
  * `{terminal, ...fields}` — whatever else it returns is threaded straight
@@ -137,24 +134,32 @@ function sleep(ms) {
  * never push this loop past its own deadline by more than one poll's own
  * round trip.
  */
-async function pollWithDeadline({ deadlineMs, pollIntervalSeconds, poll }) {
+async function pollWithDeadline({ deadlineMs, pollIntervalSeconds, poll, call, waitingFor }) {
   const startedAtMs = Date.now();
   let pollCount = 0;
-  for (;;) {
-    pollCount += 1;
-    // eslint-disable-next-line no-await-in-loop -- polling is inherently sequential
-    const snapshot = await poll();
-    const nowMs = Date.now();
-    const elapsedSeconds = Math.floor((nowMs - startedAtMs) / 1000);
-    if (snapshot.terminal) {
-      return { pollCount, elapsedSeconds, timedOut: false, snapshot };
+  const waiting = () => `waiting for ${waitingFor} (${Math.floor((Date.now() - startedAtMs) / 1000)} s)`;
+  // The heartbeat covers a slow read too, not only the delay between two reads (MCP-MR-56).
+  const stopHeartbeat = call ? heartbeat(call, waiting) : () => {};
+  try {
+    for (;;) {
+      pollCount += 1;
+      // eslint-disable-next-line no-await-in-loop -- polling is inherently sequential
+      const snapshot = await poll();
+      const nowMs = Date.now();
+      const elapsedSeconds = Math.floor((nowMs - startedAtMs) / 1000);
+      if (snapshot.terminal) {
+        return { pollCount, elapsedSeconds, timedOut: false, snapshot };
+      }
+      const remainingMs = deadlineMs - nowMs;
+      if (remainingMs <= 0) {
+        return { pollCount, elapsedSeconds, timedOut: true, snapshot };
+      }
+      if (call) call.progress(waiting());
+      // eslint-disable-next-line no-await-in-loop -- the clamped, awaited delay this whole module exists to get right
+      await sleep(Math.min(pollIntervalSeconds * 1000, remainingMs), call && call.signal);
     }
-    const remainingMs = deadlineMs - nowMs;
-    if (remainingMs <= 0) {
-      return { pollCount, elapsedSeconds, timedOut: true, snapshot };
-    }
-    // eslint-disable-next-line no-await-in-loop -- the clamped, awaited delay this whole module exists to get right
-    await sleep(Math.min(pollIntervalSeconds * 1000, remainingMs));
+  } finally {
+    stopHeartbeat();
   }
 }
 
@@ -209,10 +214,12 @@ async function fetchAwaitingActionJobs({ client, projectId, pipelineId }) {
  * world — and, agent-core Task #638, ALSO carries `statusGroup` (so a
  * caller can see "timed out while delayed" vs. "timed out while running").
  */
-async function waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds }) {
+async function waitForPipelineTerminal({ client, projectId, pipelineId, deadlineMs, pollIntervalSeconds, call }) {
   const { pollCount, elapsedSeconds, timedOut, snapshot } = await pollWithDeadline({
     deadlineMs,
     pollIntervalSeconds,
+    call,
+    waitingFor: `pipeline #${pipelineId}`,
     poll: async () => {
       const res = await client.rest({ method: 'GET', path: ctxLib.projectPath(projectId, `/pipelines/${pipelineId}`) });
       const p = res.json || {};
@@ -263,7 +270,6 @@ module.exports = {
   STATUS_GROUPS,
   classifyPipelineStatus,
   MR_MERGE_WAIT_BUDGET,
-  sleep,
   pollWithDeadline,
   resolveHeadPipelineId,
   fetchAwaitingActionJobs,

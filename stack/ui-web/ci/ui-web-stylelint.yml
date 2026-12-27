@@ -16,7 +16,8 @@
 # and the shared one under .claude/stack/ui/, .gitlab-ci.yml, the layer config files, the stylelint config files
 # of the project, .stylelintignore (it decides which files are linted), .npmrc (it steers the install of stylelint) and
 # the package.json whose `stylelint` key may hold a config; not overridable) plus the three
-# layout-dependent paths below (UI-WEB-107, UI-WEB-118). A consumer whose directories differ from the defaults, or who set
+# layout-dependent paths below (UI-WEB-107, UI-WEB-118), and the stories files, a fixed pattern from the repository root: the class-ownership
+# check reads them for a link to a frame stylesheet (UI-WEB-625). A consumer whose directories differ from the defaults, or who set
 # `style` in .claude/ui-web.json or `components` in .claude/ui-linkage.json, sets the matching variable in the
 # `.ui-web-stylelint-project` hook; so does a project whose source folder is not `src`. A variable holds ONE glob, so
 # several directories are written with braces.
@@ -70,6 +71,7 @@ ui-web-stylelint:
           - '$UI_WEB_STYLE_INPUT'
           - '$UI_WEB_COMPONENTS_INPUT'
           - '$UI_WEB_ENTITIES_INPUT'
+          - '**/*.stories.{ts,tsx,js,jsx,mjs,cjs,mts,cts}'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
   script:

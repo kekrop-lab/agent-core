@@ -11,7 +11,8 @@
 # client (no network, no token): picked up by the shared tests-core CI job via its tests/mcp-gitlab-*.test.sh glob. The
 # fake serves a truncated, offset-capped tree to any request that does not ask for keyset pagination, so a reader that
 # walks the tree the wrong way fails here instead of passing on a fake that is kinder than the real endpoint.
-# The paginated tree walk against the real instance is proved by the contract-check point `rest-repository-tree`.
+# The tree listing against the real instance is proved by the contract-check points `rest-repository-tree` (recursive) and
+# `rest-repository-tree-directory` (one directory).
 #
 # Cases:
 #   1. the measured overflow (changes_count "239+", 232 /diffs entries, 1702 changed paths across 3000/3702-entry trees)
@@ -25,6 +26,7 @@
 #   8. the fast path (plain count equal to the /diffs entries) reads no tree; a disagreeing plain count uses the trees.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export TREE_LISTING="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/tree-listing.cjs"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
@@ -44,6 +46,7 @@ RUNNER="$WORK_DIR/run.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 const caseGuard = require(process.env.CASE_GUARD);
+const { treeListing } = require(process.env.TREE_LISTING);
 const path = require('path');
 const { readMrChangedDiffs } = require(path.join(process.env.TOOLS_DIR, 'lib', 'mr-support.cjs'));
 
@@ -78,6 +81,8 @@ function treeRows(files) {
 // endpoint honours pagination=keyset (Link rel="next" with page_token); any other request gets an offset-capped first
 // page of 20 rows and no Link, the truncation a wrongly-walked tree would silently accept.
 function fakeClient(o) {
+  // Each case is another repository under the same shas, so no listing the server keeps may cross into it.
+  require(path.join(process.env.TOOLS_DIR, 'lib', 'repo-tree.cjs')).clearListings();
   const calls = [];
   const treeRequests = [];
   return {
@@ -99,12 +104,12 @@ function fakeClient(o) {
         if (o.failTree === ref) throw new Error('HTTP 404 for ref ' + ref);
         if (o.endlessTree) {
           const n = req.query.page_token ? Number(req.query.page_token) : 0;
-          const rows = Array.from({ length: 100 }, (_, i) => ({ id: 'e' + (n * 100 + i), name: 'x', type: 'blob', path: 'e/' + (n * 100 + i), mode: '100644' }));
+          const rows = Array.from({ length: 100 }, (_, i) => ({ id: 'e' + (n * 100 + i), name: 'x', type: 'blob', path: 'e' + (n * 100 + i), mode: '100644' }));
           return { json: rows, headers: { link: '<http://gl/api/v4/p?page_token=' + (n + 1) + '&pagination=keyset>; rel="next"' } };
         }
-        const all = o.trees[ref];
-        if (!all) throw new Error('unknown tree ref ' + ref);
-        if (req.query.pagination !== 'keyset' || req.query.recursive !== 'true') return { json: all.slice(0, 20), headers: {} };
+        if (!o.trees[ref]) throw new Error('unknown tree ref ' + ref);
+        const all = treeListing(o.trees[ref], req.query.path || '', req.query.recursive === 'true');
+        if (req.query.pagination !== 'keyset') return { json: all.slice(0, 20), headers: {} };
         const offset = req.query.page_token ? Number(req.query.page_token) : 0;
         const rows = all.slice(offset, offset + req.query.per_page);
         const hasNext = offset + req.query.per_page < all.length;
@@ -158,7 +163,7 @@ async function main() {
     );
     check(
       '1-trees-walked-with-keyset',
-      c.treeRequests.length > 0 && c.treeRequests.every((q) => q.pagination === 'keyset' && q.recursive === 'true' && q.per_page === 100),
+      c.treeRequests.length > 0 && c.treeRequests.every((q) => q.pagination === 'keyset' && q.per_page === 100),
       JSON.stringify(c.treeRequests[0]),
     );
     check('1-both-trees-read', c.treeRequests.some((q) => q.ref === BASE) && c.treeRequests.some((q) => q.ref === HEAD), 'base and head ref both requested');

@@ -330,5 +330,8 @@ function digest(dir) {
   const selfTest = core.slice(core.indexOf('async function cmdSelfTest'), core.indexOf('// Arguments'));
   check('UI-WA-54 self-test stays serial: the variable is read once, by scan, and the self-test code never reads it or makes a driver for more than one worker', reads.length === 1 && !/readWorkerCount|workers/.test(selfTest), `${reads.length}`);
 
-  finish('the worker count of the browser work: UI_RENDER_WORKERS is 4 unset, 1 to 8 legal and anything else a usage error naming it before a browser; the pool keeps at most N items in flight, one per worker, returns the results by index and names the first failure of the serial order; the screenshot compare of the web and the React Native layer and the accessibility scan of both give the serial findings, files and exit code for 2, 4 and 8 workers with the calls answering out of order');
+  // ---- UI-WEB-671 to UI-WEB-673: the list of render jobs ------------------------------------------------------------------
+  require('./ui-render-list-cases.cjs');
+
+  finish('the worker count of the browser work: UI_RENDER_WORKERS is 4 unset, 1 to 8 legal and anything else a usage error naming it before a browser; the pool keeps at most N items in flight, one per worker, returns the results by index and names the first failure of the serial order; the screenshot compare of the web and the React Native layer and the accessibility scan of both give the serial findings, files and exit code for 2, 4 and 8 workers with the calls answering out of order; the screenshot compare takes its renders from one list, holds no more pictures than it needs, and with random delays and failures gives the result of the run with 1 worker');
 })();

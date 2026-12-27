@@ -199,6 +199,10 @@ function convertOnce(env, banned, needed) {
   // no path; only what is written, printed and counted is limited to the files of the scope, and the marks inferred for a sample outside it
   // are withheld.
   const inScope = env.inScope === undefined || env.inScope === null ? () => true : env.inScope;
+  // UI-WEB-613: every loop over samples names the unit in work (`env.during`).
+  const { during, whereOf } = env;
+  const fileAt = (rel) => whereOf(rel);
+  const stateAt = (id) => (st) => ({ rel: typeof st.sample === 'string' ? st.sample : null, id, state: st.name });
   const { hasDs, tagIdOf, tokens, spanOf, removal, nameEnd, rootEdits, readMarks, hasChange, markup, VOID, cmp, ATTRS, MAX_DEPTH, MAX_SIZE, startName, endNameSpan, fillRecordOf, marksSlotName } = env.helpers;
 
   // ---------------------------------------------------------------------------
@@ -219,6 +223,13 @@ function convertOnce(env, banned, needed) {
       ownCache.set(f, s);
     }
     return s;
+  };
+
+  // Whether the node `p` of an instance may hold phrasing markup, by the sample of the element of the nearest instance around it (UI-WEB-662).
+  const permittedText = (f, p) => {
+    let a = f.owner[p];
+    while (a >= 0 && !f.els[a].attrs.has('data-ds-state')) a = f.els[a].parent >= 0 ? f.owner[f.els[a].parent] : -1;
+    return a >= 0 && env.inlineNodesOf(f, a).has(p);
   };
 
   // The copies of the file (UI-WEB-193): in document order, each {el, id, depth (1 for a copy outside every copy), marksOnly (marks and no
@@ -249,7 +260,8 @@ function convertOnce(env, banned, needed) {
         under[i] = under[p];
         // A fill belongs to the nearest instance: below an instance the markup is its expansion again, and only a slot element of that instance opens a fill.
         // The record on an element that fills a node slot of the instance around it is no slot of that element, so its content is no fill (UI-WEB-486).
-        inFill[i] = (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') && !(hasDs(els[p]) && els[p].attrs.has('data-ds-state') && (fillRecordOf(f, p) || {}).attr === 'data-ds-slot') ? 1 : 0);
+        // The content of a listed inline text is the instance's own, as a fill is: a copy there is judged (UI-WEB-664).
+        inFill[i] = (under[p] && els[p].attrs.has('data-ds-text') && tokens(els[p].attrs.get('data-ds-text')).some((x) => !x.includes('@')) && env.anyInline() && permittedText(f, p)) ? 1 : (hasDs(els[p]) && els[p].attrs.has('data-ds-state') ? 0 : inFill[p]) || (under[p] && els[p].attrs.has('data-ds-slot') && !(hasDs(els[p]) && els[p].attrs.has('data-ds-state') && (fillRecordOf(f, p) || {}).attr === 'data-ds-slot') ? 1 : 0);
         // UI-WEB-540: the content of a slot that `data-ds-open-slot` opens is the instance's own fill: a copy there is judged as in any open fill.
         inClosed[i] = (inClosed[p] && !(els[p].attrs.has('data-ds-slot') && els[p].attrs.has(OPEN))) || (under[p] && els[p].attrs.has('data-ds-slot') && els[p].attrs.has(CLOSED) && instCount[f.owner[p] >= 0 ? f.owner[p] : p] >= (els[f.owner[p] >= 0 ? f.owner[p] : p].attrs.has('data-ds-state') ? 2 : 1) ? 1 : 0);
       }
@@ -544,7 +556,11 @@ function convertOnce(env, banned, needed) {
       // UI-WEB-488: the default node of a node slot as the expansion writes it, without the record of the slot.
       const s = spanOf(se, 'data-ds-slot');
       if (s !== undefined) edits.push(removal(S.text, se, s));
-    } else if (mode !== 'plain' && !inert && !(real && g.marks.through.has(si))) {
+    }
+    // The expansion carries no `data-ds-text-inline` (UI-WEB-658); a root loses it in `rootEdits`.
+    const inlineSpan = isRoot ? undefined : spanOf(se, markup.INLINE);
+    if (inlineSpan !== undefined) edits.push(removal(S.text, se, inlineSpan));
+    if (!isRoot && mode !== 'plain' && !inert && !(real && g.marks.through.has(si))) {
       // The record at a passed-through node is the nested instance's own and stays in every expansion (UI-WEB-331, UI-WEB-332).
       for (const name of ['data-ds-text', 'data-ds-slot']) {
         const s = spanOf(se, name);
@@ -1020,6 +1036,13 @@ function convertOnce(env, banned, needed) {
           g.rec.fills.push({ si, name: slot });
         }
       }
+    } else if (textEntry !== undefined && markup.inlineName(se) === textEntry && (ck.some((n) => n.k === 'e' || !isPlainText(n.s)) || sk.some((n) => n.k === 'e' || !isPlainText(n.s)))) {
+      // UI-WEB-664: markup on either side at an inline text. The copy's is its own where it is phrasing content, and it is the value of the entry
+      // unless it equals the default.
+      const bad = markup.inlineRefused(C.els, ci);
+      if (bad >= 0) return { off: C.els[bad].start, place: `element ${C.els[bad].name}` };
+      const content = (side, e) => (inPre ? side.text.slice(e.tagEnd, e.closeStart) : markup.htmlTrim(side.text.slice(e.tagEnd, e.closeStart)));
+      if (mode === 'match' && content(S, se) !== content(C, ce)) g.rec.overrides.push({ si, entry: textEntry });
     } else if (textEntry !== undefined) {
       const firstEl = ck.find((n) => n.k === 'e');
       if (firstEl !== undefined) return { off: C.els[firstEl.idx].start, place: `element ${C.els[firstEl.idx].name}` };
@@ -1056,7 +1079,7 @@ function convertOnce(env, banned, needed) {
   const edgesAll = new Map();
   for (const [id, el] of palette) {
     const all = new Set();
-    for (const st of el.states) {
+    for (const st of during(el.states, stateAt(id))) {
       const f = typeof st.sample === 'string' ? loadFile(st.sample) : { error: true };
       const set = new Set();
       if (!f.error) {
@@ -1107,6 +1130,11 @@ function convertOnce(env, banned, needed) {
   const sourceCache = new Map();
   // {kind: 'ok', src, state, rel} or the reason the sample of the state is no source.
   const stateSource = (id, st) => {
+    let r;
+    for (const one of during([st], stateAt(id))) r = readState(id, one);
+    return r;
+  };
+  const readState = (id, st) => {
     const key = `${id}\0${st.name}`;
     if (sourceCache.has(key)) return sourceCache.get(key);
     const src = resolveSample(id, st.name, []);
@@ -1187,10 +1215,12 @@ function convertOnce(env, banned, needed) {
   // name on two nodes. `hold` false (a sample outside the scope) reserves nothing.
   function namerOf(id, pairOf) {
     // EVERY state sample holds its names and places, one that is no source too.
-    const all = palette.get(id).states.map((st) => {
+    const all = [];
+    for (const st of during(palette.get(id).states, stateAt(id))) {
       const s = stateSource(id, st);
-      return s.kind === 'ok' ? s : writtenSample(id, st);
-    }).filter((s) => s !== null);
+      const held = s.kind === 'ok' ? s : writtenSample(id, st);
+      if (held !== null) all.push(held);
+    }
     const used = new Set();
     for (const s of all) for (const set of [s.src.marks.texts, s.src.marks.slots, s.src.marks.nodeSlots]) if (set !== undefined) for (const k of set.keys()) used.add(k);
     const planned = new Map();
@@ -1304,7 +1334,7 @@ function convertOnce(env, banned, needed) {
   const touched = new Set();
   const unparsable = [];
   const procFiles = [];
-  for (const rel of files) {
+  for (const rel of during(files, fileAt)) {
     const f = loadFile(rel);
     original.set(rel, f.error ? null : f.text);
     let bad = f.error === true;
@@ -1354,7 +1384,7 @@ function convertOnce(env, banned, needed) {
     ambiguousIds.clear();
     const byId = new Map();
     const openIn = new Map(); // file -> whether it holds an open copy
-    for (const rel of procFiles) {
+    for (const rel of during(procFiles, fileAt)) {
       const f = loadFile(rel);
       const open = scanCopies(f).filter(isOpenCopy);
       openIn.set(rel, open.length > 0);
@@ -1365,12 +1395,18 @@ function convertOnce(env, banned, needed) {
       });
     }
     const perFile = new Map();
-    for (const id of [...palette.keys()].sort(cmp)) {
+    for (const id of during([...palette.keys()].sort(cmp), () => null)) {
       const copies = byId.get(id);
       if (copies === undefined) continue;
       const states = statesOf(id).filter((s) => s.kind === 'ok');
       if (states.length === 0) continue;
-      if (defer && (states.some((s) => openIn.get(s.rel) === true || (!openIn.has(s.rel) && scanCopies(loadFile(s.rel)).some(isOpenCopy))) || copies.some((x) => x.nested))) continue;
+      let held = false;
+      if (defer) {
+        for (const s of during(states, (x) => ({ rel: x.rel, id, state: x.state }))) {
+          held = held || openIn.get(s.rel) === true || (!openIn.has(s.rel) && scanCopies(loadFile(s.rel)).some(isOpenCopy));
+        }
+      }
+      if (defer && (held || copies.some((x) => x.nested))) continue;
       const feed = new Map(states.map((s) => [s.state, []]));
       // The node of a sample in another state of the element, by path (UI-WEB-468): the pairing of the two samples, cached for the pass.
       const pairs = new Map();
@@ -1379,7 +1415,7 @@ function convertOnce(env, banned, needed) {
         if (!pairs.has(key)) pairs.set(key, composer.pairedElements(a.src, b.src));
         return pairs.get(key);
       };
-      for (const { f, c } of copies) {
+      for (const { f, c } of during(copies, (x) => ({ rel: x.f.rel, id, state: null }))) {
         if (sizedOut(c) > MAX_SIZE) continue;
         const ownedP = ownedOf(parentOf(f, c.el));
         const ownedX = ownedOfElement(id);
@@ -1400,7 +1436,7 @@ function convertOnce(env, banned, needed) {
       // An optional entry inferred for a node goes into every state sample that holds the node and lacks the attribute (UI-WEB-468), so that a
       // copy that only a combination of states matches can carry it: the places are fed to those samples as well.
       const fed = new Map(states.map((s) => [s.state, feed.get(s.state).slice()]));
-      for (const s of states) {
+      for (const s of during(states, (x) => ({ rel: x.rel, id, state: x.state }))) {
         for (const pl of fed.get(s.state)) {
           if (pl.kind !== 'attr' || spanOf(s.src.els[pl.si], pl.attr) !== undefined) continue;
           for (const o of states) {
@@ -1417,7 +1453,7 @@ function convertOnce(env, banned, needed) {
       const outside = [];
       let anyAmbiguous = false;
       const nameOf = namerOf(id, pairOf);
-      for (const s of states) {
+      for (const s of during(states, (x) => ({ rel: x.rel, id, state: x.state }))) {
         const places = feed.get(s.state);
         if (places.length === 0) continue;
         const f = loadFile(s.rel);
@@ -1438,7 +1474,7 @@ function convertOnce(env, banned, needed) {
         inferAmbiguity.push(...ambiguous);
         continue;
       }
-      for (const w of writes) {
+      for (const w of during(writes, (x) => ({ rel: x.s.rel, id, state: x.s.state }))) {
         if (w.marks.length === 0) continue;
         const bySi = new Map();
         for (const m of w.marks) {
@@ -1455,7 +1491,7 @@ function convertOnce(env, banned, needed) {
         markedIds.add(id);
       }
     }
-    for (const [rel, edits] of perFile) {
+    for (const [rel, edits] of during(perFile, ([x]) => whereOf(x))) {
       setText(rel, markup.applyEdits(loadFile(rel).text, edits));
       touched.add(rel);
     }
@@ -1499,7 +1535,7 @@ function convertOnce(env, banned, needed) {
       // The attributes of the copy that the sample's spans correspond to: not a mark, and not a declared name the copy lacks.
       const lacking = new Set((g.marks.owned.get(si) || []).filter((n) => info.attr === null || !info.attr.includes(n)));
       // A passed-through node of the copy holds the records of its nested instance as the sample has them, so they count there.
-      const plain = se.spans.filter((s) => held.has(s.name) || (through || (s.name !== 'data-ds-text' && s.name !== 'data-ds-slot')) && s.name !== 'data-ds-attr' && !lacking.has(s.name));
+      const plain = se.spans.filter((s) => s.name !== markup.INLINE).filter((s) => held.has(s.name) || (through || (s.name !== 'data-ds-text' && s.name !== 'data-ds-slot')) && s.name !== 'data-ds-attr' && !lacking.has(s.name));
       const adds = addsOf(si, info);
       for (const k of kept) {
         // The whitespace before the mark as the sample has it, after the attribute the sample has before it.
@@ -1779,7 +1815,7 @@ function convertOnce(env, banned, needed) {
   const readersOf = () => {
     if (readerIndex === null) {
       readerIndex = new Map();
-      for (const rel of files) {
+      for (const rel of during(files, fileAt)) {
         for (const e of loadFile(rel).els) {
           if (!hasDs(e)) continue;
           const id = tagIdOf(e.attrs.get('data-ds'));
@@ -1913,14 +1949,14 @@ function convertOnce(env, banned, needed) {
 
   function convertPass(useSets) {
     let changed = false;
-    for (const rel of procFiles) {
+    for (const rel of during(procFiles, fileAt)) {
       let f = loadFile(rel);
       const top = scanCopies(f).reduce((m, c) => Math.max(m, c.depth), 0);
       // The deepest copies first, so a copy is compared with the copies nested in it as the instances they became (UI-WEB-197).
       for (let d = top; d >= 1; d--) {
         f = loadFile(rel);
         const edits = [];
-        for (const c of scanCopies(f).filter((x) => x.depth === d)) {
+        for (const c of during(scanCopies(f).filter((x) => x.depth === d), (x) => ({ rel, id: x.id, state: null }))) {
           // The element index is stable (only attributes are inserted), the line alone is not unique when copies share it.
           const key = `${rel}#${c.el.index}`;
           const at = `${rel}:${lineOf(f, c.el.start)} ${c.id}`;
@@ -1991,7 +2027,7 @@ function convertOnce(env, banned, needed) {
   const A = [...pendingKind.entries()].filter(([k, v]) => v === 'A' && pending.has(k)).length + inferAmbiguity.length;
   lines.push(`ui-web-embed: convert${dryRun ? ' --dry-run' : ''} ${E} elements marked, ${converted} copies converted, ${U} unmatched, ${A} ambiguous`);
   const writes = [];
-  for (const rel of touched) { if (!inScope(rel)) continue; const text = loadFile(rel).text; if (text !== original.get(rel)) writes.push({ rel, text }); }
+  for (const rel of during(touched, fileAt)) { if (!inScope(rel)) continue; const text = loadFile(rel).text; if (text !== original.get(rel)) writes.push({ rel, text }); }
   return { code: U + A === 0 ? 0 : 1, lines, writes, journal, original };
 }
 
@@ -2034,15 +2070,17 @@ function unmark(text, fe, list) {
 }
 
 // The texts of the run with the marks and copies of the sets undone: the copies from the last one back, then the marks.
-function without(written, journal, goneMarks, goneCopies) {
+function without(env, written, journal, goneMarks, goneCopies) {
   const texts = new Map(written);
   for (let i = journal.copies.length - 1; i >= 0; i--) {
     const c = journal.copies[i];
     if (!goneCopies.has(c)) continue;
-    const text = texts.get(c.rel);
-    const els = markup.elements(text);
-    const edits = c.tags.filter((t) => text.slice(els[t.idx].start, els[t.idx].tagEnd) === t.after).map((t) => ({ start: els[t.idx].start, end: els[t.idx].tagEnd, insert: t.before }));
-    texts.set(c.rel, markup.applyEdits(text, edits));
+    env.on(c.rel, () => {
+      const text = texts.get(c.rel);
+      const els = markup.elements(text);
+      const edits = c.tags.filter((t) => text.slice(els[t.idx].start, els[t.idx].tagEnd) === t.after).map((t) => ({ start: els[t.idx].start, end: els[t.idx].tagEnd, insert: t.before }));
+      texts.set(c.rel, markup.applyEdits(text, edits));
+    });
   }
   const byPlace = new Map();
   for (const unit of goneMarks) {
@@ -2052,7 +2090,7 @@ function without(written, journal, goneMarks, goneCopies) {
       byPlace.get(at).push(m);
     }
   }
-  for (const list of byPlace.values()) texts.set(list[0].rel, unmark(texts.get(list[0].rel), list[0].fe, list));
+  for (const list of env.during(byPlace.values(), (l) => env.whereOf(l[0].rel))) texts.set(list[0].rel, unmark(texts.get(list[0].rel), list[0].fe, list));
   return texts;
 }
 
@@ -2069,11 +2107,11 @@ function culprit(list, clears) {
 }
 
 // The finding `line` of `check` on the texts `written`, with the line of its file as read.
-function findingAsRead(written, original, line) {
+function findingAsRead(env, written, original, line) {
   const m = /^(\S+ (.*?):)(\d+) (\S+)(.*)$/.exec(line);
   if (m === null || !written.has(m[2])) return line;
   const read = (text) => ({ text, els: markup.elements(text) });
-  return `${m[1]}${findingLine(read(original.get(m[2])), read(written.get(m[2])), Number(m[3]), m[4])} ${m[4]}${m[5]}`;
+  return env.on(m[2], () => `${m[1]}${findingLine(read(original.get(m[2])), read(written.get(m[2])), Number(m[3]), m[4])} ${m[4]}${m[5]}`);
 }
 
 // Withholds what makes the findings `added`, one finding at a time in byte order (UI-WEB-586): of marks and copies refused only together, the
@@ -2082,7 +2120,7 @@ function withhold(env, result, added, before, banned) {
   const written = new Map(result.writes.map((w) => [w.rel, w.text]));
   const { journal, original } = result;
   // The reason of the finding `line`, at the line of its file as read (UI-WEB-368).
-  const reason = (line, id) => reasonOf(findingAsRead(written, original, line), id);
+  const reason = (line, id) => reasonOf(findingAsRead(env, written, original, line), id);
   // The marks in the order of UI-WEB-586, the optional entry of several samples being one.
   const units = new Map();
   for (const m of journal.marks.slice().sort((a, b) => cmpText(a.id, b.id) || a.order - b.order || cmpText(a.rel, b.rel) || a.fe - b.fe)) {
@@ -2093,12 +2131,13 @@ function withhold(env, result, added, before, banned) {
   const marks = [...units.values()];
   const goneMarks = new Set();
   const goneCopies = new Set();
-  for (const line of added.slice().sort(cmpText)) {
-    const rel = /^\S+ (.*?):\d+ /.exec(line);
+  const relOf = (line) => /^\S+ (.*?):\d+ /.exec(line);
+  for (const line of env.during(added.slice().sort(cmpText), (l) => (relOf(l) === null ? null : env.whereOf(relOf(l)[1])))) {
+    const rel = relOf(line);
     const only = rel === null ? null : new Set([rel[1]]);
     const key = keyOfFinding(line);
     const clear = (moreMarks, moreCopies) => {
-      const texts = without(written, journal, new Set([...goneMarks, ...moreMarks]), new Set([...goneCopies, ...moreCopies]));
+      const texts = without(env, written, journal, new Set([...goneMarks, ...moreMarks]), new Set([...goneCopies, ...moreCopies]));
       return (countOf(env.checkTree(texts, only)).get(key) || 0) <= (before.get(key) || 0);
     };
     while (!clear([], [])) {
@@ -2149,7 +2188,7 @@ function convert(env) {
     const had = banned.marks.size + banned.copies.size;
     withhold(env, result, added, before, banned);
     // Never a silent write of what `check` refuses: a finding that nothing of the run explains stops the run with nothing written.
-    if (banned.marks.size + banned.copies.size === had) throw env.stop(`convert: nothing is written: the run would add a finding of check that no mark and no copy of it explains: ${findingAsRead(new Map(result.writes.map((w) => [w.rel, w.text])), result.original, added[0])}`);
+    if (banned.marks.size + banned.copies.size === had) throw env.stop(`convert: nothing is written: the run would add a finding of check that no mark and no copy of it explains: ${findingAsRead(env, new Map(result.writes.map((w) => [w.rel, w.text])), result.original, added[0])}`);
     // A copy that converted only with withheld marks stays a copy with the reason of one of those, the first in byte order (UI-WEB-587).
     for (const u of result.journal.uses) uses.set(u.key, u);
     const marks = [...banned.marks.values()].sort((x, y) => env.helpers.cmp(x.reason, y.reason));

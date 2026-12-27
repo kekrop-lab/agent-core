@@ -338,6 +338,10 @@ const button = (imports, body = '<button />') => ({ [`${BTN}/Button.tsx`]: `// i
 const differs = (line, message) => [`${BTN}/Button.tsx:${line}`, 'palette-styles', `linked styles differ from the spec: ${message}`];
 expect('UI-RCT-48 UI-RCT-34 palette-styles: the wrong stylesheet', button("import './design/other.css';"),
   differs(2, `missing ${BTN}/design/button.css; extra ${BTN}/design/other.css`));
+for (const file of ['button.frame.css', 'button.frame.inline.css']) {
+  expect(`UI-WEB-620 palette-styles: a component that imports ${file}, the frame stylesheet of the samples`, { ...button(`import './design/button.css';\nimport './design/${file}';`), [`${BTN}/design/${file}`]: '' },
+    differs(2, `extra ${BTN}/design/${file}`));
+}
 expect('UI-RCT-48 palette-styles: no stylesheet, on the line of the declaration', button(''),
   differs(4, `missing ${BTN}/design/button.css`));
 expect('UI-RCT-48 palette-styles: an unknown element', { [`${BTN}/Button.tsx`]: '// implements DS-NOPE@1\n/** A button. */\nexport const Button = () => <button />;\n' },

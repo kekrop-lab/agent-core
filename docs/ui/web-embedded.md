@@ -14,9 +14,9 @@ The states of an instance are the names in the value of `data-ds-state` on the s
 
 ### UI-WEB-153 — The findings of `refresh` leave the instance they name untouched and are printed sorted, one per line
 - **kind:** req
-- **depends:** UI-WEB-30, UI-WEB-65, UI-WEB-80, UI-WEB-152, UI-WEB-159, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-226, UI-WEB-263
+- **depends:** UI-WEB-30, UI-WEB-65, UI-WEB-80, UI-WEB-152, UI-WEB-159, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-226, UI-WEB-263, UI-WEB-660
 
-A finding is `EMBED-NO-STATE <file>:<line> <ID>` (no determinable state, UI-WEB-152) or one of those of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222 and UI-WEB-224, each naming the file, the line of the start tag of the instance and the element; its `<state>` is as UI-WEB-226 says. An instance with a finding is left as it is with everything inside it, so the instances in its fills are not judged either; an unmarked copy (`EMBED-NO-STATE`) is left as it is, but the marked instances inside it are judged on their own, and so are those inside an extension (UI-WEB-159). The other instances of the file are still rewritten.
+A finding is `EMBED-NO-STATE <file>:<line> <ID>` (no determinable state, UI-WEB-152) or one of those of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224 and UI-WEB-660, each naming the file, the line of the start tag of the instance and the element; its `<state>` is as UI-WEB-226 says. An instance with a finding is left as it is with everything inside it, so the instances in its fills are not judged either; an unmarked copy (`EMBED-NO-STATE`) is left as it is, but the marked instances inside it are judged on their own, and so are those inside an extension (UI-WEB-159). The other instances of the file are still rewritten.
 The lines are sorted by text in byte order, as the findings of UI-WEB-30 are, a trailing `<reason>` of UI-WEB-263 included. With no finding the output ends with `ui-web-embed: OK (<R> refreshed, <U> unchanged)`, after the `EMBED-EXTENSION` lines of UI-WEB-159, which are no findings.
 ### UI-WEB-154 — `refresh` exits 0 with no finding, 1 with a finding and 2 on a usage or config error, and writes nothing into a baseline folder
 - **kind:** req
@@ -24,6 +24,12 @@ The lines are sorted by text in byte order, as the findings of UI-WEB-30 are, a 
 
 Exit 1 is the result of any finding of UI-WEB-153, a sample that cannot be parsed included, each with its line. Exit 2 is a usage error or a bad config: an unknown option (`--storybook` and `--adopt-state` included, UI-WEB-184), an `--only` that names an element the palette does not have or a state the element does not declare, and an unreadable `.claude/ui-web.json` (UI-WEB-3). Exit 2 is decided before any file is written.
 The command writes only sample files and has no option that writes a baseline (UI-WEB-26). A sample pointer inside the `design/baselines` folder of an entity is exit 2 with one message naming it, and nothing is written there (UI-SCB-2).
+
+### UI-WEB-613 — An unexpected exception of `ui-web-embed.cjs` exits 3 with one line that names the file and element being processed
+- **kind:** req
+- **depends:** UI-WEB-154, UI-WEB-162, UI-WEB-192, UI-WEB-208
+
+An exception of `refresh`, `check` or `convert` that no documented finding or error covers ends the run with exit status 3, apart from 1 (a finding) and 2 (a usage or config error): such a run has none of the outcomes of UI-WEB-154, UI-WEB-162 and UI-WEB-208. Standard error starts with one line that begins `ui-web-embed: ` and names the sample file and the element, with its state where one is known, that the run was working on, and the message of the exception, its line breaks collapsed; where the run was working on no sample, the line names none. The stack may follow. Standard output holds no `ui-web-embed: OK` line and no summary line of `convert` (UI-WEB-192), so the run reads neither as OK nor as free of findings.
 
 ### UI-WEB-155 — `refresh` changes the bytes of the instances it rewrites and no other byte, and a second run changes nothing
 - **kind:** req

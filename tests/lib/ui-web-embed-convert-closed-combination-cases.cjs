@@ -70,7 +70,9 @@ const found = (r) => r.lines.filter((l) => l.startsWith('CONVERT-') && / DS-PANE
     const kind = states === 'a b' ? 'the combination' : `the single state ${states} (control)`;
     const root = project(page(inst(states)));
     const refreshed = await exec(root, 'refresh');
-    eq(`UI-WEB-194 refresh writes ${kind} with no finding`, '0 ui-web-embed: OK (1 refreshed, 11 unchanged)', `${refreshed.code} ${refreshed.lines.join('|')}`);
+    // The buttons the skeleton holds as `default` and the refresh changes are named (UI-WEB-669).
+    const nested = `EMBED-NESTED-STATE ${PAGE}:2 DS-PANEL DS-BTN "default" "wide"${states === 'a b' ? ' (first of 2)' : ''}`;
+    eq(`UI-WEB-194 UI-WEB-669 refresh writes ${kind} with no finding`, `0 ${nested}|ui-web-embed: OK (1 refreshed, 11 unchanged)`, `${refreshed.code} ${refreshed.lines.join('|')}`);
     const written = read(root, PAGE);
     eq(`UI-WEB-430 UI-WEB-434 refresh writes the value of the instance at the marks of the closed fill (${kind})`, page(`<section data-ds="DS-PANEL@1" class="panel" data-ds-state="${states}">${frame(btn(first, MINE) + btn(second, MINE, 'two'))}</section>`), written);
     put(root, PAGE, page(copyOf(first, second)));

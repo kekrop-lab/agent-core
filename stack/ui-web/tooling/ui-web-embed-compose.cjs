@@ -375,13 +375,13 @@ function sameNode(sSrc, sn, cn) {
   if (sn.kind === 'text') return foldWs(sn.core) === foldWs(cn.core);
   if (sn.name !== cn.name) return false;
   const free = freeOf(sSrc, sn.idx);
-  const keep = (n) => [...n.el.attrs].filter(([k]) => !free.attrs.has(k) && !MARK_ATTRS.has(k)).map(([k, v]) => [k, foldWs(v)]);
+  const keep = (n) => [...n.el.attrs].filter(([k]) => !free.attrs.has(k) && !MARK_ATTRS.has(k) && k !== markup.INLINE).map(([k, v]) => [k, foldWs(v)]);
   const a = keep(sn);
   const b = keep(cn);
   if (a.length !== b.length || a.some(([k, v], i) => k !== b[i][0] || v !== b[i][1])) return false;
   if (free.content === 'slot') return true;
   // A text entry stands on an element that holds text only; the instance writes the text of the copy there.
-  if (free.content === 'text') return cn.children.every((x) => x.kind === 'text');
+  if (free.content === 'text') return sn.el.attrs.has(markup.INLINE) || cn.children.every((x) => x.kind === 'text');
   if (sn.children.length !== cn.children.length) return false;
   for (let i = 0; i < sn.children.length; i++) {
     const s = sn.children[i];
@@ -437,7 +437,8 @@ function showsChanges(baseSrc, stateSrc, copy) {
   // to write, so a change of one is no place either (UI-WEB-459).
   for (const [path, changes] of d.attrs) {
     for (const [name, ch] of changes) {
-      if (MARK_ATTRS.has(name) || m.attr.has(`${path}${SEP}${name}`) || inCover(path)) continue;
+      // No copy carries `data-ds-text-inline` (UI-WEB-664), so a state that changes it is told by no copy.
+      if (MARK_ATTRS.has(name) || name === markup.INLINE || m.attr.has(`${path}${SEP}${name}`) || inCover(path)) continue;
       const mine = here.attrs.has(path) ? here.attrs.get(path).get(name) : undefined;
       judge(mine !== undefined && sig(mine) === sig(ch), `attribute ${path} ${name}`);
     }
@@ -823,7 +824,7 @@ function needsOf(baseSrc, srcs, copy) {
     const keys = [];
     // A mark attribute is the sample's own: no copy carries `data-ds-attr`, `data-ds-text` or `data-ds-slot`, so the copy always differs from a
     // base root that has one, and no state has to make that difference. They are never a key, or every proper subset would be rejected.
-    if (here !== undefined) for (const name of here.keys()) if (!MARK_ATTRS.has(name) && !attr.has(`${rootPath}${SEP}${name}`)) keys.push(name);
+    if (here !== undefined) for (const name of here.keys()) if (!MARK_ATTRS.has(name) && name !== markup.INLINE && !attr.has(`${rootPath}${SEP}${name}`)) keys.push(name);
     return { keys };
   } catch (e) {
     if (e instanceof Unusable || e instanceof TooLarge) return null;

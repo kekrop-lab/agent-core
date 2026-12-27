@@ -8,10 +8,10 @@ A `screenWidths` of another shape (not a list, an empty list, a duplicate, or an
 
 ### UI-WEB-282 — A state story of a screen or a layout is compared, whole page, at each configured width
 - **kind:** req
-- **depends:** UI-BRD-29, UI-WEB-27, UI-WEB-28, UI-WEB-127, UI-WEB-275, UI-WEB-281, UI-WEB-283, UI-WEB-286, UI-WEB-292
+- **depends:** UI-BRD-29, UI-WEB-27, UI-WEB-28, UI-WEB-127, UI-WEB-275, UI-WEB-281, UI-WEB-283, UI-WEB-286, UI-WEB-292, UI-WEB-642
 
-For every story with `screen`, no `ds` and a string `state` (UI-BRD-29) of a screen or a layout that the run selects (UI-WEB-286) and whose `state` is declared (UI-WEB-127), `compare` renders the story at each width of UI-WEB-281 and compares the image of the whole page, from the top to the end of the document, with the baseline of UI-WEB-283.
-It is no cropped element box: a screen has no tagged root, so the root, the extent and the outsets of UI-WEB-27 do not apply. The determinism and the tolerance of UI-WEB-28 apply to this image as to every other. A story is rendered at every width, so the geometry rules judge it at every width (UI-WEB-275).
+For every story with `screen`, no `ds` and a string `state` (UI-BRD-29) of a screen or a layout that the run selects (UI-WEB-286) and whose `state` is declared (UI-WEB-127), `compare` takes the picture of the story, rendered or kept (UI-WEB-642), at each width of UI-WEB-281 and compares the image of the whole page, from the top to the end of the document, with the baseline of UI-WEB-283.
+It is no cropped element box: a screen has no tagged root, so the root, the extent and the outsets of UI-WEB-27 do not apply. The determinism and the tolerance of UI-WEB-28 apply to this image as to every other. A story is taken at every width, so the geometry rules judge it at every width (UI-WEB-275).
 
 ### UI-WEB-283 — The baseline of a screen or layout state at a width is `design/baselines/<state>@<width>.png` in its entity folder
 - **kind:** req
@@ -31,9 +31,9 @@ The exception of UI-WEB-62 does not apply to a screen or a layout, so these find
 
 ### UI-WEB-285 — `compare` writes the proposed baseline of a screen or layout state as `<path>/<state>@<width>.png`, and a baseline change needs the look record
 - **kind:** req
-- **depends:** UI-SCB-2, UI-SCB-4, UI-WEB-283, UI-WEB-284
+- **depends:** UI-SCB-2, UI-SCB-4, UI-WEB-283, UI-WEB-284, UI-WEB-642
 
-`compare` writes into `--out` the proposed baseline `<path>/<state>@<width>.png` of each story it rendered at a width, `<path>` being the entity path (UI-SCB-2), and the difference image of each `MISMATCH`. It still refuses an `--out` inside any `design/baselines` folder.
+`compare` writes into `--out` the proposed baseline `<path>/<state>@<width>.png` of each story it rendered, or took from the store (UI-WEB-642), at a width, `<path>` being the entity path (UI-SCB-2), and the difference image of each `MISMATCH`. It still refuses an `--out` inside any `design/baselines` folder.
 The Designer commits a proposed baseline as `design/baselines/<state>@<width>.png` of the entity folder (UI-WEB-283). Every file under `design/baselines/` of the entity is a baseline of UI-SCB-4, so adding or changing one needs the Architect's "look accepted" record.
 
 ### UI-WEB-286 — A merge request run selects a screen or a layout whose own files changed or that uses an element of the run
@@ -46,16 +46,16 @@ A selected layout also selects every screen that names it in `layout` (UI-STP-6)
 
 ### UI-WEB-287 — The release run and a full run select every screen and layout, and a changed screen selects no layout
 - **kind:** req
-- **depends:** UI-SCK-2, UI-WEB-34, UI-WEB-286
+- **depends:** UI-SCK-2, UI-WEB-34, UI-WEB-286, UI-AFF-39
 
 `select` with `--full`, and a `full run` verdict, select every screen and layout, and `ui-web-screenshots-release` (UI-WEB-34) compares every one of them in every run.
-A layout is not selected by the change of one of its screens, because the slot of a layout is no use (UI-SCK-2); the selection of a screen by its layout is that of UI-WEB-286.
+A layout is not selected by the change of one of its screens, because the slot of a layout is no use (UI-SCK-2); the selection of a screen by its layout is that of UI-WEB-286. This is about the slot: a layout whose code imports a changed file of a screen is selected by UI-AFF-39.
 
 ### UI-WEB-288 — The job runs when a screen or a layout file changes, and a run ends at once only with no element and no screen or layout selected
 - **kind:** req
-- **depends:** UI-WEB-32, UI-WEB-67, UI-WEB-139, UI-WEB-286
+- **depends:** UI-WEB-32, UI-WEB-67, UI-WEB-139, UI-WEB-286, UI-WEB-653
 
-The input list of the fragment of `ui-web-screenshots` (UI-WEB-67) holds the entity folders of screens and layouts as it holds those of elements, so a merge request that changes only a file of a screen starts the job. `select` prints the screens and layouts of the run next to the elements, and the end before the Storybook build of UI-WEB-32 applies only when the run has neither an element nor a screen or a layout.
+The input list of the fragment of `ui-web-screenshots` (UI-WEB-67) holds the entity folders of screens and layouts as it holds those of elements, so a merge request that changes only a file of a screen starts the job. `select` prints the screens and layouts of the run next to the elements, and the end before the Storybook build of UI-WEB-32 applies only when the run has neither an element nor a screen or a layout. A run that selected some and has nothing to render can end before the build too (UI-WEB-653).
 The on-demand job names elements and compares no screen or layout (UI-WEB-139).
 
 ### UI-WEB-289 — The comparison of screens and layouts has no cut: every selected screen is rendered at every configured width
@@ -72,9 +72,9 @@ An unreadable file, a key other than the eight of UI-WEB-3 or a value of the wro
 
 ### UI-WEB-292 — The screenshot job reads the `ds`, `screen` and `state` of all stories in one call to the Storybook preview on one page, and opens no story to find the state stories
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-34, UI-WEB-123, UI-WEB-126, UI-WEB-282, UI-WEB-286
+- **depends:** UI-BRD-24, UI-WEB-34, UI-WEB-123, UI-WEB-126, UI-WEB-282, UI-WEB-286, UI-WEB-653
 
-When a run needs the parameters of the stories (UI-WEB-126, UI-WEB-282), `compare` reads the `ds`, `screen` and `state` parameters of every story entry of the built Storybook's `index.json` in one call to the preview of Storybook, `window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })` on the `iframe.html` of the build (Storybook 10.x), on one page of the browser it already starts, and navigates to no story for it. A story with `ds` is an element story and a story with `screen`, no `ds` and a string `state` is a state story, as UI-BRD-24 reads them.
+When a building run needs the parameters of the stories (UI-WEB-126, UI-WEB-282), `compare` reads the `ds`, `screen` and `state` parameters of every story entry of the built Storybook's `index.json` in one call to the preview of Storybook, `window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })` on the `iframe.html` of the build (Storybook 10.x), on one page of the browser it already starts, and navigates to no story for it. A story with `ds` is an element story and a story with `screen`, no `ds` and a string `state` is a state story, as UI-BRD-24 reads them.
 The merge request run and the release run (UI-WEB-34) use this one lookup. The stories found, the screens and layouts compared and the findings are the same as when each story is opened and its body read (UI-WEB-123).
 A failure of the call itself, or a preview without it, gives a lookup that opens every story and says so; a story that does not load in the preview is a failure of the run like a story that does not render.
 
@@ -97,3 +97,10 @@ These are the targets for the time of the lookup of UI-WEB-292; the lookup that 
 
 The lookup of UI-WEB-292, in the screenshot job and in the board (UI-BRD-24), waits for `window.__STORYBOOK_PREVIEW__` on the `iframe.html` page of the build for at most 5 s after the load event of that page. The 5 s is a fixed constant of the layer and no config key. When the object does not exist by then, the lookup is unavailable (UI-WEB-293): the lookup that opens every story follows at once, after the stderr line of UI-WEB-293 (for the board, the line of UI-BRD-24) that gives the absence of the object as its reason.
 Once the object exists, the waits that remain, for the call of UI-WEB-292 to be offered and for the stories of the preview, keep the bound of one story, 60 s, as a story opened by UI-BRD-48 does, so a slow preview that has the object is not cut short. The lookup on a Storybook of version 10.x, whose preview has the object, is unchanged.
+
+### UI-WEB-617 — The web `select` adds the screens and layouts the verdict names
+- **kind:** req
+- **depends:** UI-AFF-37, UI-WEB-286
+
+`select --target` of the web layer takes every screen and layout in the `screens` of the verdict (UI-AFF-37) as selected, besides those of UI-WEB-286. An entry adds no element. A layout taken so also selects every screen that names it, as UI-WEB-286 says for a selected layout.
+A run whose verdict holds screens and no component therefore prints `screen` and `layout` lines and is not skipped.

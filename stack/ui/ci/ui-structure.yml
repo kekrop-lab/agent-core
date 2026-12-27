@@ -6,7 +6,8 @@
 # (the UI-SCK facts). The one job serves every platform: the templates are read by the composition adapters of the
 # vendored platform layers (`compositionAdapter` in their layer.json), each reading the files it claims. With no
 # adapter the job fails (exit 2) as soon as an entity has code, and names the layers to select.
-# Runs the vendored script's `check` command on every pipeline. There is deliberately no report-only mode and no
+# Runs the vendored script's `check` command on every pipeline. The job has no report-only mode (only a sentence repeated in
+# a passport `note` is reported without failing until `failRepeatedNotes` of the config is true) and no
 # input filter: like ui-linkage-check, the job only reads files already in the repository and costs seconds.
 #
 # The release checkpoint adds one check (a designed entity with no code that a screen with code reaches). Three

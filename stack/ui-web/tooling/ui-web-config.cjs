@@ -7,7 +7,8 @@
 //   viewport   "<width>x<height>" in whole pixels, every screenshot     default "1280x800"
 //   screens    application screens the accessibility gate checks besides   default []
 //              the element states (UI-WA-17): [{id, path, steps?}]; id is a lower-case slug, unique; path starts
-//              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}
+//              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}; the optional `entities` names the screen entities
+//              an entry shows (UI-WA-92)
 //   channelTolerance  integer 0..255, the most a channel may differ in a screenshot comparison   default 8
 //   pixelTolerance    number 0..1, the largest share of pixels that may differ                  default 0.001
 //              (both 0 is the exact comparison, UI-WEB-28)
@@ -53,7 +54,7 @@ function parseViewport(value, what) {
 }
 
 // UI-WA-17: the `screens` value is read by the reader shared with stack/ui-react-native (stack/ui).
-const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root, CONFIG_REL);
+const parseScreens = (value, root) => parseScreensShared(value, ConfigError, root, CONFIG_REL, { entities: true });
 
 // UI-WEB-281: a non-empty list of distinct positive integers.
 function parseScreenWidths(value) {

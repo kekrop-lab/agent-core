@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { prove } = require('./ui-web-embed-tail-proof.cjs');
 
 const embed = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs'));
 const { UsageError } = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-linkage.cjs'));
@@ -50,7 +51,7 @@ function project(states, files = {}, panelExtra = {}) {
 }
 
 const read = (root, rel) => fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
-async function exec(root, command, ...extra) {
+async function execOnly(root, command, ...extra) {
   try {
     const r = await embed.run(embed.parseArgs([command, '--root', root, ...extra]));
     return { code: r.code, lines: r.lines };
@@ -59,8 +60,15 @@ async function exec(root, command, ...extra) {
     throw e;
   }
 }
+async function exec(root, command, ...extra) {
+  const r = await execOnly(root, command, ...extra);
+  if (command === 'check') await prove(root, r.lines, async (copy) => (await execOnly(copy, 'check', ...extra)).lines, check);
+  return r;
+}
 const sum = (r) => `${r.code} ${r.lines.join('|')}`;
 // The finding of a pair, at the sample of the state that comes second.
+// UI-WEB-666: the tail of a pair that closing the slot of the box would separate.
+const TAIL = '; the samples differ only inside slot "body" of DS-BOX: data-ds-closed-slot="body" on it, directly behind data-ds-slot, in every state sample makes that content part of the state';
 const IND = (second, s1, s2, line = 1, id = 'DS-PANEL') => `EMBED-STATE-INDISTINCT ${SAMPLE('panel', second)}:${line} ${id} ${s1} ${s2}`;
 const OK_CHECK = 'ui-web-embed: OK (0 checked, 0 unmarked)';
 
@@ -80,7 +88,7 @@ const OK_CHECK = 'ui-web-embed: OK (0 checked, 0 unmarked)';
   for (const [what, states] of Object.entries(owned)) {
     const root = project(states);
     const before = read(root, SAMPLE('panel', 'loading'));
-    const line = IND('loading', 'default', 'loading');
+    const line = `${IND('loading', 'default', 'loading')}${what.includes('(UI-WEB-333): the content of the slot') ? TAIL : ''}`;
     eq(`UI-WEB-390 UI-WEB-392 check reports the pair that differs only at ${what}, with no instance in the project`, `1 ${line}`, sum(await exec(root, 'check')));
     eq(`UI-WEB-390 UI-WEB-394 refresh reports the same line and exits 1`, `1 ${line}`, sum(await exec(root, 'refresh')));
     eq(`UI-WEB-394 refresh leaves the sample of that pair as it is, byte for byte`, before, read(root, SAMPLE('panel', 'loading')));

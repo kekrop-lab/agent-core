@@ -75,6 +75,7 @@
 const ctxLib = require('../context.cjs');
 const policy = require('../policy.cjs');
 const mergeGate = require('./lib/merge-gate.cjs');
+const { createCall, createGate } = require('../call-context.cjs');
 const { fetchMergeabilityChecks } = require('./lib/mergeability-checks.cjs');
 
 function refusal(rule, reason, extra) {
@@ -121,7 +122,7 @@ module.exports = {
     required: ['mrIid', 'requireQaPassed'],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, call = createCall()) {
     const a = args || {};
 
     if (!Number.isInteger(a.mrIid) || a.mrIid <= 0) return refusal('args', '"mrIid" must be a positive integer.');
@@ -129,11 +130,16 @@ module.exports = {
       return refusal('args', '"requireQaPassed" is required and must be a boolean — this project\'s route is never assumed.');
     }
 
-    return ctxLib.asToolResult(async () => {
-      const { client, projectId } = ctxLib.getClient();
+    // An aborted call starts no further request (MCP-MR-57).
+    const gate = createGate(call);
+    const step = (name) => call.progress(`mr_merge_checks !${a.mrIid}: ${name}`);
+
+    const result = await ctxLib.asToolResult(async () => {
+      const { client, projectId } = ctxLib.getClient({ beforeRequest: gate.beforeRequest });
       const basePath = ctxLib.projectPath(projectId, `/merge_requests/${a.mrIid}`);
 
       let mr;
+      step('mr-state');
       try {
         const res = await client.rest({ method: 'GET', path: basePath });
         mr = res.json;
@@ -155,6 +161,7 @@ module.exports = {
       // Only pipelines of the MR head sha count (#980): with none yet the leg
       // fails naming the head sha (this dry run never waits for one).
       let covered = [];
+      step('pipeline');
       const coveredResult = await mergeGate.resolveCoveredPipelines({ client, projectId, mr, mrIid: a.mrIid });
       let pipelineLegResult = coveredResult;
       if (coveredResult.ok) {
@@ -169,15 +176,17 @@ module.exports = {
 
       // ---- leg: source branch carries the target's current tip (#693) —
       // read-only (two GETs) ------------------------------------------------
+      step('branch-currency');
       legs.push(toLegEntry('branch-currency', await mergeGate.evaluateBranchCurrencyLeg({
         client, projectId, mr, mrIid: a.mrIid,
       })));
 
       // ---- legs: doc-first (stack/docs layer, Task #749) — read-only, all
       // not-applicable unless .claude/docs-facts.json exists at the MR base or head (MCP-MR-43) ----
+      step('doc-first');
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
-        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
+        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming, call,
       });
       for (const docFirstLeg of docFirstLegs) legs.push(toLegEntry(docFirstLeg.leg, docFirstLeg.result));
 
@@ -185,6 +194,7 @@ module.exports = {
       // module's own header ------------------------------------------------
       const barrierConfig = ctxLib.getProjectConfig().barrier;
       const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
+      step('barrier');
       const barrierResult = await mergeGate.evaluateBarrierLeg({
         client, projectId, pipelines: covered, barrierJobNames, mrIid: a.mrIid, dryRun: true,
       });
@@ -194,26 +204,31 @@ module.exports = {
       // plus qa::passed when requireQaPassed, both under rule "approval",
       // matching mr_merge's own combined check exactly ----------------------
       const isRevendorMr = policy.DEFAULT_REVENDOR_BRANCH_PATTERN.test(String(mr.source_branch || ''));
+      step('approval');
       const approvalResult = mergeGate.evaluateApprovalLeg({ mr, requireQaPassed: a.requireQaPassed, isRevendorMr });
       legs.push(toLegEntry('approval', approvalResult));
       const usedNotApplicable = approvalResult.ok === true && approvalResult.usedNotApplicable === true;
 
       // ---- leg: review::not-applicable is CHECKED against the diff --------
+      step('not-applicable-diff');
       const notApplicableDiffResult = await mergeGate.evaluateNotApplicableDiffLeg({
         client, projectId, mr, usedNotApplicable, mrIid: a.mrIid,
       });
       legs.push(toLegEntry('not-applicable-diff', notApplicableDiffResult));
 
       // ---- leg: a baseline change needs the Architect's "look accepted" record (stack/ui only; MCP-LOOK-4) ----
+      step('baseline-look-accepted');
       legs.push(toLegEntry('baseline-look-accepted', await mergeGate.evaluateBaselineLookAcceptedLeg({
         client, projectId, mr, mrIid: a.mrIid,
       })));
 
       // ---- leg: zero unresolved threads, COUNTED ---------------------------
+      step('unresolved-threads');
       const unresolvedResult = await mergeGate.evaluateUnresolvedThreadsLeg({ client, basePath, mrIid: a.mrIid });
       legs.push(toLegEntry('unresolved-threads', unresolvedResult));
 
       // ---- leg: no closing keyword in EITHER channel -----------------------
+      step('closing-keyword');
       const closingKeywordResult = await mergeGate.evaluateClosingKeywordLeg({ client, basePath, mr, mrIid: a.mrIid });
       legs.push(toLegEntry('closing-keyword', closingKeywordResult));
 
@@ -226,6 +241,7 @@ module.exports = {
       // into `legs` above. A failure to read it is reported IN this section,
       // never as a failure of the whole dry run.
       // =====================================================================
+      step('host checks');
       const projectConfig = ctxLib.getProjectConfig();
       let host;
       try {
@@ -247,5 +263,6 @@ module.exports = {
 
       return ctxLib.textResult({ mrIid: a.mrIid, requireQaPassed: a.requireQaPassed, legs, host, summary });
     });
+    return gate.stopped === null ? result : refusal(gate.stopped.rule, gate.stopped.message);
   },
 };

@@ -160,7 +160,7 @@ for f in .gitlab-ci.yml .gitattributes .gitignore; do
   assert_no_file "VEN-BOOT-13 $f half block: no .claude written" "$D/.claude"
 done
 # a consumer job of a managed name outside the block
-for job in instructions-drift sync-instructions; do
+for job in instructions-drift sync-instructions .agent-core-stage; do
   empty_dir "a-own-$job"
   printf '%s:\n  script:\n    - echo mine\n' "$job" > "$D/.gitlab-ci.yml"
   run_bs "$D" "$SRC"
@@ -185,6 +185,15 @@ assert_has "VEN-WIRE-4 undeclared fragment stage: names the stage" "$OUT" "uses 
 assert_has "VEN-WIRE-4 undeclared fragment stage: names the fix" "$OUT" "Add 'verify' to that 'stages:' list"
 assert_no_file "VEN-WIRE-4 undeclared fragment stage: no .claude written" "$D/.claude"
 assert_eq "VEN-WIRE-4 undeclared fragment stage: the consumer file is untouched" "$(cat "$WORK_DIR/a-stage-undeclared.before")" "$(cat "$D/.gitlab-ci.yml")"
+
+# TOOL-TEST-16: an own stages: without verify and the layers core,tooling alone - no fragment asks for a stage of its own
+empty_dir a-stage-tooling
+printf 'stages:\n  - build\n  - test\n\nmy-own-job:\n  stage: build\n  script:\n    - echo mine\n' > "$D/.gitlab-ci.yml"
+run_bs "$D" "$SRC" --layers core,tooling
+assert_eq "TOOL-TEST-16 own stages without verify, core,tooling: exit" "0" "$RC"
+assert_eq "TOOL-TEST-16 the hidden job, the drift job and no other stage line name test" ".agent-core-stage instructions-drift sync-instructions" \
+  "$(awk '/^[^ #]/ { job = $0; sub(/:.*/, "", job) } /^  stage: test$/ { print job }' "$D/.gitlab-ci.yml" | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "TOOL-TEST-16 no job runs in verify" "0" "$(grep -c '^  stage: verify$' "$D/.gitlab-ci.yml" || true)"
 
 # VEN-ROW-5: a mod folder the previous sync did not write is never taken over - without a manifest, and with one
 # that lists no file under it.
@@ -483,7 +492,7 @@ assert_eq "VEN-WIRE-4 both fixed jobs in the verify stage" "2" "$(printf '%s\n' 
 assert_eq "VEN-WIRE-4 the block adds no stages: key of its own" "1" "$(grep -c '^stages:' "$CI_A" || true)"
 # VEN-WIRE-3: fragments of the selected layers in layer order, then file name, each spliced verbatim
 EXPECTED_MARKERS=""
-for l in core stack/docs stack/java; do
+for l in core tooling stack/docs stack/java; do
   for f in $(git -C "$SRC" ls-tree --name-only HEAD "$l/ci/" | grep '\.yml$' | LC_ALL=C sort); do
     EXPECTED_MARKERS="$EXPECTED_MARKERS# --- CI fragment from layer '$l': $f (spliced verbatim) ---
 "
@@ -597,7 +606,10 @@ assert_eq "VEN-BOOT-9 the default recorded URL is the canonical one, never the o
 assert_eq "VEN-SEED-4 a fresh CLAUDE.md is the fixed two-line import" "$(printf '# run-b — Project Memory\n@.claude/AGENTS.md')" "$(cat "$TB/CLAUDE.md")"
 assert_eq "VEN-WIRE-2 the file is created, the block first" "$CI_BEGIN" "$(head -n 1 "$TB/.gitlab-ci.yml")"
 assert_eq "VEN-WIRE-4 no consumer YAML: the block declares the verify stage itself" "1" "$(awk '/^stages:/ { s = 1; next } s && /^  - verify$/ { n++ } s && /^[^ ]/ { s = 0 } END { print n + 0 }' "$TB/.gitlab-ci.yml")"
-assert_eq "VEN-WIRE-4 and both fixed jobs run in it" "2" "$(grep -c '^  stage: verify$' "$TB/.gitlab-ci.yml" || true)"
+# the two fixed jobs and the hidden job from which the tooling layer's own fragment, which every consumer gets, takes its stage
+assert_eq "TOOL-TEST-16 the tooling fragment's job extends the hidden stage job" "  extends: [.agent-core-stage]" "$(awk '/^[^ #]/ { on = ($0 == "tooling-weakened-tests:") } on && /^  extends:/' "$TB/.gitlab-ci.yml")"
+assert_eq "VEN-WIRE-4 and both fixed jobs and the tooling fragment's stage run in it" ".agent-core-stage instructions-drift sync-instructions" \
+  "$(awk '/^[^ #]/ { job = $0; sub(/:.*/, "", job) } /^  stage: verify$/ { print job }' "$TB/.gitlab-ci.yml" | tr '\n' ' ' | sed 's/ $//')"
 assert_file "VEN-ROW-1 a fresh install carries the mod" "$TB/.claude/skills/agent-row/.claude-plugin/plugin.json"
 assert_eq "VEN-ROW-10 a fresh install gets no subagentStatusLine" "" "$(jsget "$TB/.claude/settings.json" 's.subagentStatusLine')"
 

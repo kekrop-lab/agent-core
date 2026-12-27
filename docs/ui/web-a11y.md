@@ -19,18 +19,18 @@ A combination story (UI-WEB-267) of such a component is checked like a state sto
 `.claude/stack/ui-web/ci/ui-web-a11y.yml` defines `ui-web-a11y`, with a `rules:` entry for merge-request-event pipelines, filtered by its input list (CI-FP-1, CI-FP-2, CI-FP-4), and one for a push to the default branch, unfiltered (CI-FP-3), and `ui-web-a11y-release`, on a push to the release branch (`chore/release-v<X.Y.Z>`) and on the release tag (`v<X.Y.Z>`), never on a merge request or a task branch. Both are in the `verify` stage; `ui-web-a11y` is `interruptible`, the release one is not. Neither has `allow_failure`, so both block, and a finding of the release run is a defect of the release (UI-WEB-34).
 `ui-web-a11y` runs `select --target` with the merge request's target branch on a merge request pipeline and `select --full` on a default-branch push, and the release job runs `select --full`, as UI-WEB-31 says. The release job passes `--release` to `scan` and `ui-web-a11y` never does, on a default-branch push too (UI-WA-46). Each job extends the hook `.<job>-project` (UI-WEB-23).
 
-### UI-WA-4 — A run with no element, no listed screen and no route coverage ends green at once, before the install, the Storybook build and the browser
+### UI-WA-4 — A run with no element, no selected screen and no route coverage ends green at once, before the install, the Storybook build and the browser
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-17, UI-WA-39, UI-WA-44, UI-WEB-32, UI-WEB-36
+- **depends:** UI-WA-3, UI-WA-17, UI-WA-18, UI-WA-39, UI-WA-44, UI-WA-93, UI-WA-94, UI-WEB-32, UI-WEB-36
 
-When `select` prints the single line `ui-web-screenshots: skipped (no affected element)` (UI-WEB-32), the `screens` list is empty (UI-WA-17) and route coverage is off (`UI_WEB_ROUTES` unset or empty, UI-WA-39), the job prints `ui-web-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser. With route coverage on the early exit is not taken (UI-WA-44), because the routes of the application are then checked on every run.
+When `select` names no element (UI-WEB-32), no listed screen is selected (none is listed, UI-WA-17, or the run leaves every one out, UI-WA-93, UI-WA-94) and route coverage is off (`UI_WEB_ROUTES` unset or empty, UI-WA-39), the job prints `ui-web-a11y: skipped (no affected element)` and exits 0 before it installs, builds Storybook, runs the self-test or starts a browser. With route coverage on the early exit is not taken (UI-WA-44), because the routes of the application are then checked on every run. With screens listed, the check of the settings of UI-WA-18 comes before this exit.
 The job runs the `select` of `ui-web-screenshots.cjs` itself, so the set of a merge request is the one the screenshot job gets, with the refusals of UI-WEB-36.
 
 ### UI-WA-5 — The job installs, self-tests, scans, and publishes `ui-web-a11y/` whether it passes or fails
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WA-44, UI-WEB-35, UI-WEB-42, UI-WEB-43
+- **depends:** UI-WA-3, UI-WA-4, UI-WA-7, UI-WA-12, UI-WA-14, UI-WA-44, UI-WA-93, UI-WEB-35, UI-WEB-42, UI-WEB-43, UI-WA-105, UI-WA-106
 
-With a non-empty set of elements or of screens, or with route coverage on (UI-WA-44), the job, in order: installs the consumer's dependencies by the rules of UI-WEB-42 and UI-WEB-43, with the same variable `UI_WEB_INSTALL`, and no tool, because the pinned tools are in the image (UI-WA-14); builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when screens are listed; runs the self-test (UI-WA-12); runs the scan (UI-WA-7); stops the application.
+With a non-empty set of elements or of selected screens (UI-WA-93), or with route coverage on (UI-WA-44), the job, unless it ends early (UI-WA-105), in order: installs the consumer's dependencies by the rules of UI-WEB-42 and UI-WEB-43, with the same variable `UI_WEB_INSTALL`, and no tool, because the pinned tools are in the image (UI-WA-14); builds Storybook with the command of `UI_WEB_STORYBOOK_BUILD`, only when the set of elements is not empty; starts the application, only when a screen is to be scanned; runs the self-test when anything is scanned (UI-WA-12, UI-WA-106); runs `scan` (UI-WA-7); stops the application.
 The image is the variable `UI_WEB_IMAGE`, with the default of UI-WEB-35; a consumer who changes it sets it in the hook of each of the two a11y jobs, as the screenshot jobs have theirs. The job publishes the directory `ui-web-a11y/` as an artifact with `when: always`: the element list and, per checked state, the raw result of axe as JSON.
 
 ### UI-WA-6 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
@@ -87,11 +87,11 @@ When the 200 presses of UI-WA-9 are used up and every press landed on a new elem
 `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs self-test` opens two HTML pages from `file://`, with the page checks of `scan` and no Storybook. The broken fixture holds an image without a text alternative, an element with the role `button` and no `tabindex`, a focusable element whose focus style is removed, and a pair of controls that traps Tab and ignores Escape.
 The expected findings are fixed in the self-test: `AXE` with rule `image-alt`, one `KEYBOARD-UNREACHABLE`, one `KEYBOARD-FOCUS-NOT-VISIBLE` and one `KEYBOARD-TRAP`. The self-test passes only when the broken fixture gives exactly these (a fixture rule other than the expected one fails it) and the clean fixture, which holds at least two interactive elements the walk reaches, gives none. It prints `ui-web-a11y: self-test OK` and exits 0, otherwise it prints the difference and exits 1.
 
-### UI-WA-13 — The job runs the self-test before the scan, on every run with a non-empty set, so a harness that passes everything turns the job red
+### UI-WA-13 — The job runs the self-test before the scan, on every run that scans anything, so a harness that passes everything turns the job red
 - **kind:** req
-- **depends:** UI-WA-5, UI-WA-8, UI-WA-12
+- **depends:** UI-WA-5, UI-WA-8, UI-WA-12, UI-WA-106
 
-The job runs `self-test` in the CI image with the pinned tools, after the Storybook build and before `scan`, and ends there with its exit status when it is not 0: no scan result is then trusted. The self-test is not part of the element set and is not skipped by an environment variable (UI-WA-8).
+The job runs `self-test` in the CI image with the pinned tools, after the Storybook build and before `scan`, on every run that scans anything (UI-WA-106), and ends there with its exit status when it is not 0: no scan result is then trusted. The self-test is not part of the element set and is not skipped by an environment variable (UI-WA-8).
 So a browser, an axe or a walk that silently finds nothing is caught in the same image and run that would have passed a consumer's states.
 
 ### UI-WA-14 — `@axe-core/playwright` and `axe-core` are pinned in the README table and carried by the image
@@ -118,9 +118,9 @@ The elements beyond the 200th tab stop of a state are not walked: a state whose 
 
 ### UI-WA-17 — The `screens` key of `.claude/ui-web.json` lists application screens, each with an id, a path and optional steps, setup and states
 - **kind:** req
-- **depends:** UI-WA-1, UI-WA-27, UI-WA-28, UI-WA-31, UI-WA-33, UI-WA-38, UI-WA-40, UI-WA-45, UI-WEB-3
+- **depends:** UI-WA-1, UI-WA-27, UI-WA-28, UI-WA-31, UI-WA-33, UI-WA-38, UI-WA-40, UI-WA-45, UI-WA-92, UI-WEB-3
 
-`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry is an object with `id` (matching `[a-z0-9]+(-[a-z0-9]+)*`, unique in the array), `path` (a string starting with `/`, the URL path with an optional query, opened under the base URL of the application) and optional `steps`, `setup` (UI-WA-28), `states` (UI-WA-27), `dialog` (UI-WA-33) and `allowEmpty` (UI-WA-38). UI-WA-45 says what an entry without the newer keys keeps.
+`screens` is an array, empty by default; an absent key or an empty array means the gate checks the element states only. Each entry is an object with `id` (matching `[a-z0-9]+(-[a-z0-9]+)*`, unique in the array), `path` (a string starting with `/`, the URL path with an optional query, opened under the base URL of the application) and optional `steps`, `setup` (UI-WA-28), `states` (UI-WA-27), `dialog` (UI-WA-33), `allowEmpty` (UI-WA-38) and `entities` (UI-WA-92). UI-WA-45 says what an entry without the newer keys keeps.
 `steps` is an array run in order after the page loads and after `setup`; a step is `{"click": "<CSS selector>"}`, `{"press": "<key>"}`, the key written as Playwright names it (`Enter`, `Control+k`), or `{"fill": "<CSS selector>", "value": "<text>"}` (UI-WA-31). A step of any other shape, an entry with an unknown key, a duplicate `id` or both `steps` and `states` is a usage error: exit 2 with one message naming the key (UI-WEB-3).
 
 ### UI-WA-45 — A screen can be reached signed in and with typed input, and an entry with none of the new keys keeps its meaning and its finding lines
@@ -139,9 +139,9 @@ The job runs the start command in the background in the job's workspace, after t
 
 ### UI-WA-19 — A screen is opened at its path, its steps are run, and the whole page is scanned and walked
 - **kind:** req
-- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WA-47, UI-WEB-28, UI-WEB-3, UI-WA-69, UI-WA-83
+- **depends:** UI-WA-17, UI-WA-18, UI-WA-6, UI-WA-9, UI-WA-27, UI-WA-28, UI-WA-30, UI-WA-33, UI-WA-47, UI-WEB-28, UI-WEB-3, UI-WA-69, UI-WA-83, UI-WA-93
 
-For each listed screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, waits, with no `setup`, for the page to settle (UI-WA-47), runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 (see UI-WA-83) then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root and starts and ends as UI-WA-69 says, unless the state has a `dialog` (UI-WA-33).
+For each scanned screen in array order, and for each of its states (UI-WA-27) in array order, `scan` opens `<UI_WEB_APP_URL><path>` at the `viewport` size, waits for the load event and for fonts as UI-WEB-28 does, waits, with no `setup`, for the page to settle (UI-WA-47), runs the `setup` of the screen if it has one (UI-WA-28), runs the steps in order and waits for the page to settle after each. The axe scan of UI-WA-6 (see UI-WA-83) then runs on the whole document with the same tags, and the keyboard walk of UI-WA-9 has the whole page as its root and starts and ends as UI-WA-69 says, unless the state has a `dialog` (UI-WA-33).
 The screen is not marked by `data-ds`, so there is no `NO-ROOT` for it. A status of 400 or more for the opened URL, a state that does not settle (UI-WA-47), a step whose selector matches no visible element within 10 s, a key press the browser rejects, or a `setup` that fails (UI-WA-30), is a finding that the screen could not be checked and never a pass.
 
 ### UI-WA-20 — A screen's findings are the lines of UI-WA-7 with `-` as the component, `screen` as the element and the screen id as the state
@@ -159,13 +159,13 @@ The state of a line is the screen id alone for an entry without `states`; for a 
 
 A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle` (a state with no `setup` that did not settle, UI-WA-19), `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30) or `SCREEN-FAILED - screen <id> dialog` (UI-WA-33). The lines are sorted with all others and the exit is 1. The state of a line is written as UI-WA-20 says.
 
-### UI-WA-21 — Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen
+### UI-WA-21 — A merge request run selects the listed screens its changes can reach, and a push and a release run select every listed screen
 - **kind:** req
-- **depends:** UI-WA-3, UI-WA-4, UI-WA-5, UI-WA-17, UI-WA-19, UI-WA-39, UI-WA-41, UI-WEB-31
+- **depends:** UI-WA-3, UI-WA-4, UI-WA-5, UI-WA-17, UI-WA-19, UI-WA-39, UI-WA-41, UI-WA-93, UI-WA-94, UI-WEB-31, UI-WA-97, UI-WA-104, UI-WA-105
 
-The affected selection (UI-WEB-31) names components and elements, and no rule links a file of the application to a screen, so `ui-web-a11y` checks all listed screens on each merge request pipeline in which it runs, and `ui-web-a11y-release` on each of its pipelines, together with the elements each selects.
-So a merge request that touches no element still installs, starts the application and scans the listed screens, which is the cost of the list; a consumer who wants less lists fewer screens.
-With route coverage on (UI-WA-39), the route check of UI-WA-41 also runs on every run of both jobs, for the same reason.
+`ui-web-a11y` selects on a merge request pipeline the listed screens UI-WA-93 and UI-WA-94 say, and on a push to the default branch every listed screen; `ui-web-a11y-release` selects every listed screen on each of its pipelines. Each judges them together with the elements the run selects (UI-WEB-31, UI-WA-97); the push and the release run scan all of them (UI-WA-104).
+So a merge request that touches no element still judges the screens it selects, and installs and starts the application when one has no usable kept result (UI-WA-105); a consumer who wants less lists fewer screens.
+With route coverage on (UI-WA-39), the route check of UI-WA-41 runs on every run of both jobs, since it does not depend on the change.
 
 ### UI-WA-23 — Both a11y jobs run the Playwright version preflight first, before the self-test and the scan
 - **kind:** req
@@ -344,11 +344,11 @@ The set of such a run counts as non-empty for the install (UI-WA-5), while the r
 With `--release` the line stays a failing `MISSING-STORY`. Only the job `ui-web-a11y-release` passes `--release` and the merge request job `ui-web-a11y` never does (UI-WA-3): the flag is the only way a run learns it is a release run, never an environment variable (UI-WEB-34).
 `--release` is accepted by `scan` only: `self-test` and `check-routes` exit 2 on it, a usage error as for any unknown option.
 
-### UI-WA-53 — `scan` checks the stories and the states of the listed screens with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
+### UI-WA-53 — `scan` checks the stories and the states of the listed screens with up to `UI_RENDER_WORKERS` pages of one browser, a new browser after a context that did not close, and its findings, files and exit code are those of the serial run
 - **kind:** req
-- **depends:** UI-WA-19, UI-WA-27, UI-WA-54, UI-LAY-8, UI-LAY-10, UI-RNA-55
+- **depends:** UI-WA-19, UI-WA-27, UI-WA-54, UI-LAY-8, UI-LAY-10, UI-RNA-55, UI-WA-93, UI-WA-102
 
-The shared core of the accessibility run (`ui-a11y-core.cjs`, run by `ui-web-a11y.cjs` and, for React Native, by `ui-rn-a11y.cjs`, UI-RNA-55) does the browser work of `scan` with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the driver starts: the opening and the check of each story of the components of the selected elements, and the check of each state of each listed screen (UI-WA-27). With the value 1 the run is the serial one.
+The shared core of the accessibility run (`ui-a11y-core.cjs`, run by `ui-web-a11y.cjs` and, for React Native, by `ui-rn-a11y.cjs`, UI-RNA-55) does the browser work of `scan` with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of one browser: the opening and the check of each story of the components of the selected elements, and the check of each state of each listed screen the run scans (UI-WA-27, UI-WA-93). After a context that did not close (UI-WA-102) the next screen gets a new browser. With the value 1 the run is the serial one.
 A story is opened and checked on the page of one worker, one story at a time on that page, as the one page of the serial run did. Each state of a screen is still opened in a fresh browser context of its own, closed after the state is scanned (UI-WA-27), so no cookie, web storage or service worker passes between states or screens and the verdict of a state never depends on which state ran beside it or before it.
 ### UI-WA-54 — The findings, the files and the exit code of `scan` are the same for every `UI_RENDER_WORKERS`
 - **kind:** req

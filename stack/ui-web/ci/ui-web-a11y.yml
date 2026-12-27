@@ -12,8 +12,22 @@
 # Both are blocking (no allow_failure) and publish ui-web-a11y/ (the element list and the raw axe result of each state)
 # as an artifact whether the job passes or fails.
 #
+# Kept results (UI-WA-97..110): ui-web-a11y publishes in that artifact a store (ui-web-a11y/store/) of what it scanned, and a merge request
+# run takes from the store of its merge request, else of the default branch (read with the job's own token), every state and screen whose key
+# is unchanged; it judges them all the same. With nothing left to scan it installs nothing, builds no Storybook, does not start the application
+# and runs no self-test. The keys are those of the checkout before the install. A screen whose page asks for data other than its own static
+# files (by any kind of request but a document, stylesheet, script, image, font or media) or asks another origin, with a failed or aborted
+# request or a service or shared worker, and a state that failed, timed out or did not settle, is never kept. Everything scans again on a changed lockfile, manifest,
+# setting, vendored layer, image or axe version; for screens also on any file the selection does not account for. A push to the default branch
+# scans everything and publishes a store; ui-web-a11y-release neither reads nor publishes one. UI_WEB_A11Y_STORE=off stops a merge request run
+# reading it.
+# What ui-web-a11y publishes stays within 90 MB (UI-WEB-681..684): kept results are left out for it, and the log says how many.
+# UI_WEB_ARTIFACT_LIMIT_MB, a whole number from 1 to 1024, the variable of the screenshot jobs too, raises it for a project whose GitLab
+# allows a larger artifact; another value is exit 2.
+#
 # - ui-web-a11y: a merge-request pipeline that changes one of the inputs listed below (the CI-FP facts, UI-WEB-67): the
-#   elements ui-affected.cjs selects (as for the screenshot job) and every listed screen. And a push to the default
+#   elements ui-affected.cjs selects (as for the screenshot job) and the listed screens the change can reach (UI-WA-93,
+#   UI-WA-94). And a push to the default
 #   branch, with no input filter: the whole palette (`select --full`, mode `push` of the job script) and every listed
 #   screen, but WITHOUT `--release`, so the debt lines stay tolerated as on a merge request. This push run is what
 #   catches a merge request that was left out wrongly because the input list omitted a path the job reads (CI-FP-7).

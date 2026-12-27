@@ -211,7 +211,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.69.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.70.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -370,7 +370,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    `AGENTS.md` import by hand to `CLAUDE.md` if it already existed.
 3. **`.gitlab-ci.yml`** — the agent-core **managed block**, delimited by
    `# >>> agent-core managed block …` / `# <<< …`, carrying the `instructions-drift` job, the manual
-   `sync-instructions` job, and — if you selected a layer that ships one — that layer's own CI job
+   `sync-instructions` job, the opt-in [`tooling-weakened-tests`](#the-weakened-tests-check) job, and — if you selected a layer that ships one — that layer's own CI job
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    facts `VEN-WIRE-2` and `VEN-WIRE-3`). Your own jobs are
    outside it and untouched.
@@ -912,6 +912,39 @@ message naming what it could not do — never silently, never by falling back to
 So a red `instructions-drift` says one of exactly two things: someone edited a vendored file in place
 (fix it upstream instead — [chapter 6](#6-contribution-rule)), or your `.claude/` tree is out of sync
 with its own manifest (re-run the sync).
+
+### The weakened-tests check
+
+Off until you switch it on. Commit `.claude/weakened-tests.json` and every merge request pipeline gets the job <!-- check-references: allow -->
+`tooling-weakened-tests`, which compares the tests with the merge base and fails on a removed test, a test that
+lost assertions, a new `skip`/`only`/`todo`/`fixme`/`fail` mark (as a modifier, a call, an annotation or a key of an
+options object such as `{ skip: true }`), a removed test file or a test file it cannot read. A moved or
+renamed test is no finding. A mark on a condition (`test.skip(isMobile, 'why')`, `skipIf`, `DisabledOnOs`) counts only
+when a test that was there before comes under it, and a test added under a mark that was there already is none. The file needs `testFiles` alone:
+
+```json
+{ "testFiles": ["src/**/*.spec.ts", "**/*Test.java"] }
+```
+
+`testCalls`, `suiteCalls`, `testAnnotations`, `assertions` and `marks` each replace a default when set;
+Playwright's `test.describe` and `fixme` are among the defaults. Add the names of your own assertion helpers to
+`assertions`, or a test whose checks moved into one reads as weakened.
+
+**To settle a finding** you made on purpose, paste the line the job prints into the merge request description, with
+the reason filled in, and start a new pipeline:
+
+```
+test-reason: gone Cart > rejects an empty order -- the rule was dropped
+```
+
+A `test.skip()` that stands outside every suite marks its whole file, and the finding names the path:
+`test-reason: mark e2e/cart.spec.ts -- <reason>`.
+
+Before a push, run the vendored `weakened-tests.cjs` under `.claude/tooling/` with `--base <ref>` and
+`--description <file>`. It reads text, so it does not see every way a test gets weaker (a removed table row, an
+exact comparison made truthy, an `.expect()` removed from the chain of one request, a new test behind a condition
+that always holds, `this.skip()` or `ctx.skip()`). It never hangs: a test file that takes too much work to read is
+a finding, and in a change too large to compare throughout, the cases it did not get to count as removed.
 
 ### The stale-pin warning
 

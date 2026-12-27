@@ -766,7 +766,7 @@ preflight_tooling() {
     # job names, not just instructions-drift.
     remainder="$(mktemp)"
     ci_strip_managed_block "$ci_abs" "$remainder"
-    for job in agent-core-base-image-build instructions-drift sync-instructions; do
+    for job in agent-core-base-image-build instructions-drift sync-instructions .agent-core-stage; do
       if grep -qE "^${job}:" < <(tr -d '\r' < "$remainder"); then
         rm -f "$remainder"
         echo "ERROR: $ci_abs already defines its own '$job' job outside the" >&2
@@ -2147,10 +2147,13 @@ wire_gitlab_ci() {
   # (the included file may be remote), so it neither writes `stages:` nor
   # refuses; one warning line names what the included list must contain.
   if [ "$CI_STAGE_PLAN" = "include" ] && [ "${#CI_FRAGMENT_PATHS[@]}" -gt 0 ]; then
-    local warn_stages="" warn_path warn_stage
+    # The stage of the block's own jobs, and of every fragment job that extends `.agent-core-stage`, comes first.
+    local warn_stages="$stage" warn_path warn_stage
     for warn_path in "${CI_FRAGMENT_PATHS[@]}"; do
       while IFS= read -r warn_stage; do
         [ -n "$warn_stage" ] || continue
+        # GitLab's own `.pre` and `.post` are in every pipeline: an included list never declares them.
+        case "$warn_stage" in .pre|.post) continue ;; esac
         case " $warn_stages " in *" $warn_stage "*) ;; *) warn_stages="${warn_stages:+$warn_stages }$warn_stage" ;; esac
       done < <(ci_fragment_stages "$warn_path")
     done
@@ -2267,6 +2270,11 @@ wire_gitlab_ci() {
     echo "    - if: '\$CI_PIPELINE_SOURCE == \"api\" && \$ONDEMAND_JOB'"
     echo "      when: never"
     echo "    - when: on_success"
+    echo ""
+    # The stage of the drift job for a spliced fragment job that names none of its own: it extends this hidden job, so its text is copied
+    # unchanged and it asks the project's `stages:` for nothing the block's own jobs do not (fact TOOL-TEST-16).
+    echo ".agent-core-stage:"
+    echo "  stage: $stage"
     echo ""
     echo "instructions-drift:"
     echo "  stage: $stage"

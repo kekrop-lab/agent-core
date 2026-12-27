@@ -2,13 +2,14 @@
 // ui-affected.cjs — which components a merge request must screenshot (the shared `stack/ui` layer).
 //
 // Owns: listing the merge request's changed paths, classifying each against the linkage map and the
-// project config `.claude/ui-affected.json`, and printing one verdict: a component list, `full run`
-// or `none`. The specification of record is the UI-AFF facts; where this file and
+// project config `.claude/ui-affected.json`, and printing one verdict: a component list (with the screens and
+// layouts it names, UI-AFF-37), `full run` or `none`. The specification of record is the UI-AFF facts; where this file and
 // that contract differ, the contract wins.
 //
 // Deliberately NOT here: any judgement of the linkage itself (stale declarations are the `check`
 // command's business), any reading of style files, any CI wiring. The map comes from ui-linkage.cjs
-// (buildMap), never from a second parser.
+// (buildMap), never from a second parser. A story helper (UI-AFF-32) is judged by ui-story-helpers.cjs,
+// and the screens a changed script reaches (UI-AFF-38) by ui-screen-walk.cjs.
 //
 // Node core only; git is run only to list the changed paths. Run from the repository root or the application root:
 //   node ui-affected.cjs --target <ref> [--root <dir>] [--map <file>] [--json]
@@ -34,6 +35,8 @@ const cp = require('child_process');
 const linkage = require('./ui-linkage.cjs');
 const entities = require('./ui-entities.cjs');
 const uiRoot = require('./ui-root.cjs');
+const { createHelpers } = require('./ui-story-helpers.cjs');
+const { createScreenWalk } = require('./ui-screen-walk.cjs');
 
 const { UsageError, cmp, normalizeRel } = linkage;
 const CONFIG_REL = '.claude/ui-affected.json';
@@ -224,23 +227,71 @@ function checkScreenDesign(cfg, dirs) {
 }
 
 // `getGraph()` returns the import-graph queries of the one scan of this run (UI-AFF-28, UI-AFF-29);
-// it is called only when a path needs it, and the scan happens once.
-function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph, entries) {
+// it is called only when a path needs it, and the scan happens once. `memo` keeps what one walk over the tree found, for a caller that
+// selects many times over the same tree.
+function select(paths, map, cfg, lcfg, tsconfig, root, getGraph, entries, memo = {}) {
   const dirs = designDirs(entries);
   const uiRoots = [...new Set([...entries.map((e) => e.path), ...lcfg.components, ...cfg.roots])];
   const seeds = new Set();
   const reasons = new Set();
+  // UI-AFF-37: the one place that seeds a screen or a layout; no composition closure applies to it.
+  const levels = new Map(entries.map((e) => [e.path, e.level]));
+  const screens = new Set();
+  const seedScreen = (entity) => screens.add(entity);
+  const storyHelpers = () => {
+    if (memo.helpers === undefined) memo.helpers = createHelpers({ root, lcfg, tsconfig, map, entries, getGraph, componentsOf: (id) => componentsWithDerived(map, id) });
+    return memo.helpers;
+  };
+  // UI-AFF-38: one walk over one graph for every changed file of the run.
+  const screenWalk = () => {
+    if (memo.walker === undefined) memo.walker = createScreenWalk({ shared: storyHelpers().shared, map, entries, uiRoots, tsconfig, getGraph, componentsOf: (id) => componentsWithDerived(map, id) });
+    return memo.walker;
+  };
+  const nothing = new Set();
+
+  // UI-AFF-29, UI-AFF-39, UI-AFF-46: what the script `s` seeds and names; `p` is the changed path the reason names (the script itself,
+  // or a template it loads), `given` says a seed rule already gave an element.
+  const judge = (s, p, hit, given) => {
+    const reached = Object.prototype.hasOwnProperty.call(map.components, s) ? [s] : [...getGraph().reachedBy(s)];
+    for (const c of reached) seeds.add(c);
+    const found = screenWalk().of(s);
+    for (const c of [...found.components, ...found.stories]) seeds.add(c);
+    for (const x of found.screens) seedScreen(x);
+    const above = reached.length > 0 || found.components.size > 0;
+    if (found.doubt !== null) {
+      // a component reaches the file: every doubt but a Storybook entry names every screen and layout instead
+      if (!found.doubt.always && above) for (const x of screenWalk().everyScreen) seedScreen(x);
+      else reasons.add(`${p}: ${found.doubt.why}`);
+      return;
+    }
+    if (given || above || found.stories.size > 0 || found.screens.size > 0) return;
+    if (found.dead) nothing.add(p);
+    else reasons.add(`${p}: no component imports it (${hit})`);
+  };
+  const exists = (p) => fs.existsSync(path.join(root, ...p.split('/')));
+  // UI-AFF-38: the changed scripts the screen walk starts at.
+  const walkable = (p) => SCRIPT_EXT_RE.test(p) && !TEST_FILE_RE.test(path.posix.basename(p)) && !STORY_FILE_RE.test(path.posix.basename(p))
+    && !dirs.some((d) => p.startsWith(`${d.dir}/`)) && matchEntry(uiRoots, p) !== null && exists(p);
 
   for (const original of paths) {
     // UI-AFF-23: a generated style copy is judged as its source stylesheet, before every rule below.
     const p = original.endsWith('.inline.css') ? `${original.slice(0, -'.inline.css'.length)}.css` : original;
     // Step 1 (UI-AFF-19, UI-AFF-12, UI-AFF-13): the full-run rules come before everything, so no
     // `ignore` entry can hide a configuration file, the global base or a token.
-    if (CONFIG_FILES.includes(p) || tsconfigFiles.includes(p)) { reasons.add(`${p}: configuration (${p})`); continue; }
+    if (CONFIG_FILES.includes(p) || tsconfig.files.includes(p)) { reasons.add(`${p}: configuration (${p})`); continue; }
     let hit = matchEntry(cfg.globalBase, p);
-    if (hit !== null) { reasons.add(`${p}: global base (${hit})`); continue; }
-    hit = matchEntry(cfg.tokens, p);
-    if (hit !== null) { reasons.add(`${p}: token (${hit})`); continue; }
+    const token = matchEntry(cfg.tokens, p);
+    // UI-AFF-12: a test file is judged as if no global base entry matched it, and a story helper selects what the stories that import it
+    // stand for; both only when no other rule of this step matches, and no `ignore` entry hides a helper.
+    if (hit !== null && !TEST_FILE_RE.test(path.posix.basename(p))) {
+      if (token !== null || !storyHelpers().isHelper(p)) { reasons.add(`${p}: global base (${hit})`); continue; }
+      const found = storyHelpers().seedsOf(p, hit);
+      if (found.reason !== undefined) { reasons.add(`${p}: ${found.reason}`); continue; }
+      for (const c of found.components) seeds.add(c);
+      for (const s of found.screens) seedScreen(s);
+      continue;
+    }
+    if (token !== null) { reasons.add(`${p}: token (${token})`); continue; }
     // Step 2
     if (matchEntry(cfg.ignore, p) !== null) continue;
 
@@ -256,8 +307,8 @@ function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph, entries) {
     }
     // UI-AFF-14, UI-AFF-27: a path inside the `design/` subfolder of an entity. A base element or a block seeds
     // the components of that element (its passport, samples and baselines included); a screen or a layout
-    // seeds no component and is never a full run, because the accessibility jobs already check every listed
-    // screen. Reached only after steps 1 and 2, so a `tokens` entry still forces a full run and an `ignore`
+    // seeds no component and is never a full run, because no element can look different (the screenshot selection
+    // picks the screen up itself). Reached only after steps 1 and 2, so a `tokens` entry still forces a full run and an `ignore`
     // entry still hides the path.
     for (const d of dirs) {
       if (p !== d.dir && !p.startsWith(`${d.dir}/`)) continue;
@@ -270,29 +321,38 @@ function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph, entries) {
       // An element the map does not know (a map file older than the tree) is no seed and no classification, so
       // the path falls through to the UI-root rules and widens to a full run: the map cannot say what to select.
     }
-    if (classified) continue;
+    if (classified) {
+      if (walkable(p)) judge(p, p, matchEntry(uiRoots, p), true);
+      continue;
+    }
 
     if (TEST_FILE_RE.test(path.posix.basename(p))) continue;
     hit = matchEntry(uiRoots, p);
     if (hit === null) continue;
     // A deleted path cannot be walked; its importers changed too and are seeded on their own (UI-AFF-30).
-    const deleted = !fs.existsSync(path.join(root, ...p.split('/')));
-    if (!deleted && SCRIPT_EXT_RE.test(p)) {
-      // UI-AFF-28: a stories file seeds what it imports; UI-AFF-29: any other source module seeds every
-      // component whose import walk reaches it. No component found is a full run: an unresolvable import
-      // may hide an importer, so a walk that finds nothing proves nothing.
-      const isStory = STORY_FILE_RE.test(path.posix.basename(p));
-      const found = isStory ? getGraph().reachFrom(p) : getGraph().reachedBy(p);
+    if (exists(p) && SCRIPT_EXT_RE.test(p)) {
+      // UI-AFF-28: a stories file seeds what it imports; UI-AFF-29, UI-AFF-39: any other source module seeds every component whose
+      // import walk reaches it and names the screens above it.
+      if (!STORY_FILE_RE.test(path.posix.basename(p))) { judge(p, p, hit, false); continue; }
+      const found = getGraph().reachFrom(p);
       if (found.size > 0) { for (const c of found) seeds.add(c); continue; }
-      reasons.add(isStory ? `${p}: story imports no component (${hit})` : `${p}: no component imports it (${hit})`);
+      reasons.add(`${p}: story imports no component (${hit})`);
       continue;
     }
+    // UI-AFF-26: a template that scripts name by `templateUrl` is judged as each of them is.
+    const users = exists(p) ? screenWalk().templateScripts(p) : [];
+    if (users.length > 0) { for (const s of users) judge(s, p, hit, false); continue; }
     reasons.add(`${p}: unclassified under UI root (${hit})`);
   }
 
-  if (reasons.size > 0) return { verdict: 'full', components: [], reasons: [...reasons].sort(cmp) };
+  if (reasons.size > 0) return { verdict: 'full', components: [], reasons: [...reasons].sort(cmp), nothing: [...nothing] };
   const components = [...closure(map, seeds)].sort(cmp);
-  return { verdict: components.length > 0 ? 'components' : 'none', components, reasons: [] };
+  const result = { verdict: components.length > 0 || screens.size > 0 ? 'components' : 'none', components, reasons: [], nothing: [...nothing] };
+  if (screens.size > 0) {
+    result.screens = [...screens].sort(cmp);
+    result.levels = levels;
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -300,12 +360,15 @@ function select(paths, map, cfg, lcfg, tsconfigFiles, root, getGraph, entries) {
 // ---------------------------------------------------------------------------
 
 function render(result, json) {
+  const screens = result.screens || [];
   if (json) {
-    return JSON.stringify({ version: 1, verdict: result.verdict, components: result.components, reasons: result.reasons }, null, 2) + '\n';
+    // UI-AFF-37: a verdict with no screen has no `screens` key, so its bytes do not change.
+    const listed = screens.length > 0 ? { screens } : {};
+    return JSON.stringify({ version: 1, verdict: result.verdict, components: result.components, ...listed, reasons: result.reasons }, null, 2) + '\n';
   }
   if (result.verdict === 'full') return ['full run', ...result.reasons.map((r) => `reason: ${r}`)].join('\n') + '\n';
   if (result.verdict === 'none') return 'none\n';
-  return ['components', ...result.components].join('\n') + '\n';
+  return ['components', ...result.components, ...screens.map((s) => `${result.levels.get(s)} ${s}`)].join('\n') + '\n';
 }
 
 function parseArgs(argv) {
@@ -336,11 +399,9 @@ function parseArgs(argv) {
   return o;
 }
 
-function run(o) {
-  if (o.full) return { verdict: 'full', components: [], reasons: ['--full: requested'] };
-  if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) {
-    throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
-  }
+// What a selection reads of the tree once; `mapFile` is the `--map` of the command line.
+function context(root, mapFile) {
+  const o = { root, map: mapFile };
   const cfg = loadConfig(o.root);
   let map = null;
   let lcfg;
@@ -372,13 +433,26 @@ function run(o) {
     }
     return graph;
   };
-  return select(changedPaths(o.root, o.target), map, cfg, lcfg, tsconfig.files, o.root, getGraph, entries);
+  const memo = {};
+  return { select: (paths) => select(paths, map, cfg, lcfg, tsconfig, o.root, getGraph, entries, memo) };
+}
+
+function run(o) {
+  if (o.full) return { verdict: 'full', components: [], reasons: ['--full: requested'] };
+  if (!fs.existsSync(o.root) || !fs.statSync(o.root).isDirectory()) {
+    throw new UsageError(`--root ${JSON.stringify(o.root)} is not a directory`);
+  }
+  const ctx = context(o.root, o.map);
+  return ctx.select(changedPaths(o.root, o.target));
 }
 
 function main() {
   try {
     const o = parseArgs(process.argv.slice(2));
-    process.stdout.write(render(run(o), o.json));
+    const result = run(o);
+    process.stdout.write(render(result, o.json));
+    // UI-AFF-45: on standard error, so standard output keeps its bytes
+    for (const p of result.nothing || []) process.stderr.write(`ui-affected: nothing renders ${p}\n`);
     process.exitCode = 0;
   } catch (e) {
     if (e instanceof UsageError) {
@@ -397,4 +471,7 @@ function main() {
 // listing, the config reader and the entry matcher instead of a second copy of them.
 if (require.main === module) main();
 
-module.exports = { changedPaths, loadConfig, matchEntry, FailError };
+// UI-WA-110: the selection asked for changes of the caller's choosing, over one reading of the tree.
+const createSelector = (root) => context(root, null).select;
+
+module.exports = { changedPaths, loadConfig, matchEntry, createSelector, FailError };

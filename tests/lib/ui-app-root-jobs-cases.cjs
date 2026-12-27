@@ -7,6 +7,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -248,7 +251,11 @@ for (const layer of ['web', 'rn']) {
     put(root, `${T}/${A11Y_SCRIPT}`, fs.readFileSync(path.join(REPO, 'stack', 'ui-web', 'tooling', A11Y_SCRIPT)));
     put(root, `${T}/ui-web-screenshots.cjs`, 'process.stdout.write("EL-1\\n");\n');
     put(root, `${T}/ui-web-config.cjs`, "class ConfigError extends Error {}\nmodule.exports = { ConfigError, loadConfig: () => ({ screens: ['/'] }) };\n");
+    // the one listed screen is scanned: the job asks this tool which of them are
+    put(root, `${T}/ui-web-a11y-screens.cjs`, "require('fs').writeFileSync(process.argv[process.argv.indexOf('--out') + 1], 'home\\n');\n");
     put(root, `${T}/ui-web-a11y.cjs`, "require('fs').appendFileSync('a11y.log', process.argv[2] + '\\n');\n");
+    // The kept results (UI-WA-104) are a tool of their own; the release mode asks it only to check the variable.
+    put(root, `${T}/ui-web-a11y-cache.cjs`, "");
     put(root, `${base}package-lock.json`, '');
     put(root, `${base}node_modules/storybook/package.json`, '{}');
     put(root, `${base}app-server.cjs`, "require('fs').writeFileSync('started.txt', '1');\nrequire('http').createServer((q, s) => s.end('ok')).listen(Number(process.argv[2]), '127.0.0.1');\n");

@@ -1,16 +1,16 @@
 ### UI-SCK-7 — `ui-structure.cjs check` runs the structure checks, with `--release` for the release checkpoint, and exits 0 clean, 1 on findings and 2 on a usage error
 - **kind:** req
-- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-SCK-34, UI-SCK-37, UI-SCK-38, UI-SCK-39
+- **depends:** UI-LAY-3, UI-ENT-6, UI-SCK-1, UI-SCK-8, UI-SCK-9, UI-SCK-13, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-SCK-34, UI-SCK-37, UI-SCK-38, UI-SCK-39, UI-SCK-46
 
 The layer ships `.claude/stack/ui/tooling/ui-structure.cjs`, a Node-core-only script with one command, `check`, and the options `--root <dir>` (default: the current directory) and `--release`. It reads the entities through `ui-composition.cjs` (UI-SCK-1), reads, besides the layer manifests of UI-SCK-34, only the optional config file of UI-SCK-22, and writes nothing.
-`check` runs the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30 and UI-SCK-31; with `--release` it also runs the release checkpoint of UI-SCK-14.
+`check` runs the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31 and UI-SCK-46; with `--release` it also runs the release checkpoint of UI-SCK-14.
 Exit 0: no finding. Exit 1: at least one finding, each printed as UI-SCK-8 says. Exit 2: a usage error, that is an unknown command or option, a `--root` that is not a directory, a config file that UI-SCK-22 rejects, or a directory of the old layout under the root (UI-ENT-6), which stops the run with the one message of that fact on standard error and nothing on standard output, or a case of UI-SCK-37, UI-SCK-38 or UI-SCK-39.
 
 ### UI-SCK-8 — A finding is one stdout line `<entity path>: [ui-structure/<rule>] <message>`, and the last line is `ui-structure: OK` or `ui-structure: <n> findings`
 - **kind:** req
-- **depends:** UI-SCK-7, UI-SCK-14, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-ENT-3
+- **depends:** UI-SCK-7, UI-SCK-14, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-ENT-3, UI-SCK-48
 
-The path is the path of the entity folder, relative to the root with `/` separators (UI-ENT-3); for the rule `support-palette` and for a `template` finding of a `_support/` component it is the path of the component file (UI-SCK-30, UI-SCK-31). The rules are `base-palette`, `composition`, `nested-screen`, `built-from`, `base-pair`, `domain-word`, `design-first`, `release-design`, `support-palette`, `template` and `entity`, each stated by its own fact; a finding about a template names the template file and the line in its message, as `at <file>:<line>`.
+The path is the path of the entity folder, relative to the root with `/` separators (UI-ENT-3); for the rule `support-palette` and for a `template` finding of a `_support/` component it is the path of the component file (UI-SCK-30, UI-SCK-31). The rules are `base-palette`, `composition`, `nested-screen`, `built-from`, `base-pair`, `domain-word`, `design-first`, `release-design`, `support-palette`, `template`, `entity` and `repeated-note` (a finding only under UI-SCK-48), each stated by its own fact; a finding about a template names the template file and the line in its message, as `at <file>:<line>`.
 Findings are sorted by path, then rule, then message in byte order, and an identical line is printed once. The last line carries no `[ui-structure/`, and `<n>` counts the finding lines.
 With `--release`, the lines `designed, not implemented: <entity path>` of UI-SCK-14 come before the last line; they are not findings and carry no `[ui-structure/`.
 
@@ -69,10 +69,10 @@ An entity with a problem is judged by no other rule: its template set or its pas
 
 ### UI-SCK-16 — The layer ships the blocking CI job `ui-structure-check`, run on every pipeline, with `--release` on the release checkpoint pipelines
 - **kind:** req
-- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-WEB-142
+- **depends:** UI-LAY-3, UI-SCK-1, UI-SCK-7, UI-SCK-9, UI-SCK-13, UI-LNK-15, UI-SCK-14, UI-SCK-19, UI-SCK-21, UI-SCK-22, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31, UI-WEB-142, UI-SCK-46
 
 `.claude/stack/ui/ci/ui-structure.yml` defines the job `ui-structure-check` in the `verify` stage, on the base image of the other node-only layer jobs, running `node .claude/stack/ui/tooling/ui-structure.cjs check` from the repository root. It is blocking, needs only Node and is interruptible.
-Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30 and UI-SCK-31, and a release checkpoint pipeline also runs UI-SCK-14.
+Its `rules:` start with the exclusion rule of UI-WEB-142 and then have three release-checkpoint entries, a push pipeline on a `chore/release-vX.Y.Z` branch, a merge-request pipeline from such a branch and a `vX.Y.Z` tag pipeline, each setting the variable of the script line to `--release`, and a last entry with no condition. So a merge-request and a default-branch pipeline run the checks of UI-SCK-9 to UI-SCK-13, UI-SCK-19, UI-SCK-21, UI-SCK-26, UI-SCK-27, UI-SCK-30, UI-SCK-31 and UI-SCK-46, and a release checkpoint pipeline also runs UI-SCK-14.
 
 ### UI-SCK-29 — The CI job `ui-structure-check` is one job for every platform, and the manifest of the layer declares no local check and declares the config file
 - **kind:** req
@@ -108,12 +108,12 @@ Never reported: a layout block with an empty `builtFrom` (UI-STR-18), a block wh
 Message `is built only from the base element <base path> and the part elements <ids>; merge them into one base element that draws its own parts (UI-STR-2)`, with `<base path>` the path of the base entity folder and `<ids>` the part IDs, sorted and comma-separated. The finding has the path of the block, so it names both entities.
 The rule fails on every run, `--release` or not, and finds nothing while the part list of UI-SCK-22 is empty.
 
-### UI-SCK-22 — The config is `.claude/ui-structure.json` with two optional keys, `partElements` and `domainWords`, and an absent file means all defaults
+### UI-SCK-22 — The config is `.claude/ui-structure.json` with three optional keys, `partElements`, `domainWords` and `failRepeatedNotes`, and an absent file means all defaults
 - **kind:** req
-- **depends:** UI-SCK-7, UI-SCK-21, UI-SCK-24, UI-SCK-25, UI-PAL-2
+- **depends:** UI-SCK-7, UI-SCK-21, UI-SCK-24, UI-SCK-25, UI-PAL-2, UI-SCK-48
 
-The second key, `domainWords`, is stated by UI-SCK-25. `partElements` is an array of palette element IDs (UI-PAL-2), default `[]`: the elements that a block may drop into the holes of a base element without becoming more than a part of it, such as a button, a link or a skeleton. A repeated ID counts once. An ID that names no element of the palette is a usage error, so a typo never switches the rule off; it is stated by UI-SCK-24.
-An absent file means all defaults. An unreadable file, a file that is not a JSON object, an unknown key, or a value of the wrong type (not an array, or an entry that is not a string of the form of UI-PAL-2) is a usage error: exit 2 with one message naming the key, and nothing on standard output.
+The second key, `domainWords`, is stated by UI-SCK-25, and `failRepeatedNotes` by UI-SCK-48. `partElements` is an array of palette element IDs (UI-PAL-2), default `[]`: the elements that a block may drop into the holes of a base element without becoming more than a part of it, such as a button, a link or a skeleton. A repeated ID counts once. An ID that names no element of the palette is a usage error, so a typo never switches the rule off; it is stated by UI-SCK-24.
+An absent file means all defaults. An unreadable file, a file that is not a JSON object, an unknown key, or a value of the wrong type (not an array, or an entry that is not a string of the form of UI-PAL-2, or a `failRepeatedNotes` that is not a boolean) is a usage error: exit 2 with one message naming the key, and nothing on standard output.
 
 ### UI-SCK-24 — A `partElements` ID that is the `id` of no base element or block of the palette is a usage error naming the key and the ID
 - **kind:** req
@@ -176,3 +176,28 @@ Not a finding: a component whose template has only foreign elements (UI-SCK-2), 
 A finding of UI-SCK-30 or UI-SCK-31 is sorted with the others, by its path, then rule, then message (UI-SCK-8), and an identical line is printed once.
 What a use is, and which files are read, is what the adapter of the file says (UI-SCK-35), as for an entity. Names and imports are resolved against the entities of the discovery, so a tag or an imported name of another `_support/` component is foreign.
 There is no config key, no list of allowed components and no opt-out: the fix of a finding is the one its message names.
+
+### UI-SCK-46 — `repeated-note` compares the sentences of one passport's `note` and takes those of at least 40 characters that stand more than once
+- **kind:** req
+- **depends:** UI-SCK-47, UI-SCK-48, UI-SCK-15, UI-STP-1, UI-STP-8
+
+`ui-structure.cjs check` compares the sentences (UI-SCK-47) of the top-level `note` of each passport (UI-STP-1) of all four levels, as written in that file: a note is not resolved through `extends`, and the same sentence in two passports is no repeat.
+In each sentence every run of white space becomes one space, and leading and trailing space is removed. A sentence is repeated when the result has at least 40 characters and stands more than once in the note, compared exactly, case included.
+A passport with no `note`, or with a `note` that is not a string, has nothing to compare and is no error (UI-STP-8). An entity with a problem (UI-SCK-15) is not judged. What is printed is UI-SCK-48.
+
+### UI-SCK-47 — A sentence of a `note` ends at the end of the note, or at a `.`, `?` or `!` that stands before the next sentence, outside brackets and quotes
+- **kind:** req
+- **depends:** UI-SCK-46
+
+A `.`, `?` or `!` ends a sentence only when white space follows it, and the next character after that space is neither a lower-case letter nor a digit; the end of the note ends the last one. So the mark inside a version number or a file name ends nothing.
+A `.` ends nothing when the word before it is one letter, holds another `.` (`e.g.`, `i.e.`) or is, ignoring case, `etc`, `vs`, `cf`, `approx`, `no`, `fig`, `mr`, `mrs`, `dr` or `incl`.
+A mark inside `()`, `[]`, `{}`, `""`, `“”`, `«»`, backticks, `''` or `‘’` ends nothing. A `'` or `‘` opens a quote only at the start or after white space or an opening bracket, and closes one only when no letter follows, so an apostrophe does neither. A bracket or quote that is never closed holds the rest of the note; a closing one with no opening is ignored.
+So a doubtful place joins two sentences, and a repeat may be missed.
+
+### UI-SCK-48 — A repeated sentence in a `note` is a line that does not fail the run, and a finding when `failRepeatedNotes` is `true`
+- **kind:** req
+- **depends:** UI-SCK-46, UI-SCK-8, UI-SCK-14, UI-SCK-22
+
+Each passport with a repeated sentence (UI-SCK-46) gives one message, `its note repeats sentences (<n>), the first: "<sentence>"`: `<n>` counts the different repeated sentences, and `<sentence>` is the one that stands first in the note, one longer than 80 characters cut to its first 80 followed by `...`.
+By default it is the line `repeated note: <entity path>: <message>`, which is no finding and carries no `[ui-structure/`: it changes neither the exit code nor the count of the last line. These lines are sorted by path, after the findings and before the `designed, not implemented` lines (UI-SCK-14).
+With the optional key `failRepeatedNotes` of the config (UI-SCK-22) `true`, it is instead the finding `<entity path>: [ui-structure/repeated-note] <message>` (UI-SCK-8). The key is a boolean, default `false`; any other value is a usage error: exit 2 with one message naming the key, and nothing on standard output.

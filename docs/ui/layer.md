@@ -50,7 +50,7 @@ A consumer that selects a UI layer commits these files without the drift guard r
 - **depends:** UI-LAY-4, UI-LAY-9, UI-LAY-10, UI-LAY-11, UI-BRD-60, UI-WEB-132, UI-WA-53, UI-RN-72, UI-RNA-55, CI-FP-4
 
 One variable serves every job of the layers that opens stories or screens in the browser, web and React Native alike: `UI_RENDER_WORKERS`, read by the shared code of `stack/ui` and set by a project in the hook of each job that does the work (CI-FP-4), as the other project values of the layers are. The jobs are the board job, the screenshot jobs and the accessibility jobs; a project that sets it in some hooks only gets the default in the others.
-Its value is a whole number from 1 to 8, written in decimal digits. Unset or empty means 4. The value 1 is the serial behaviour of the layer before the variable existed: one page, one story or state at a time. The ceiling of 8 is where a measured run began to fail a story per run (none at 4 or below) for 6 to 12 percent more throughput than 4.
+Its value is a whole number from 1 to 8, written in decimal digits. Unset or empty means 4. The value 1 is the serial behaviour of the layer before the variable existed: one page, one story or state at a time. The ceiling is 8: a measured run lost a story per run there (none at 4 or below), and more pages than 4 gain little and not steadily for more memory.
 The count is the number of pages of one browser, each in a browser context of its own (UI-LAY-10); it is never a number of browsers or of processes. An illegal value is UI-LAY-11.
 
 ### UI-LAY-11 — A value of `UI_RENDER_WORKERS` that is not a whole number from 1 to 8 is exit 2 naming the variable, before a browser starts
@@ -68,7 +68,7 @@ The timeouts, the waits and the settle rules are unchanged and apply to each sto
 
 ### UI-LAY-10 — At most `UI_RENDER_WORKERS` stories or states are in the browser at once, each worker keeps the isolation of the serial code, and a failed run names the same story or state
 - **kind:** req
-- **depends:** UI-LAY-8, UI-LAY-9, UI-WA-27
+- **depends:** UI-LAY-8, UI-LAY-9, UI-WA-27, UI-WEB-671
 
 At most `UI_RENDER_WORKERS` stories or states are in the browser at any moment, and every page lives in a browser context of its own, closed with the browser. Each worker keeps the isolation the serial code gave it: a state that was opened in a fresh browser context of its own (UI-WA-27) is still opened in one, and a story that was opened on the one page of the run is opened on the page of its worker, one story at a time on that page.
-A run that fails because a story or screen cannot be opened (the run-level error of its script, not a finding) names the one the serial run named: when pages fail, the failing story or state first in the serial order. Starting a story or state stops after the first failure, the ones in flight finish, and then the error is reported, so the message is the same for every legal value.
+A run that fails because a story or screen cannot be opened (the run-level error of its script, not a finding) names the one the serial run named: when pages fail, the failing story or state first in the serial order. After a failure nothing later in the serial order starts, those in flight finish, then the error is reported, so the message is the same for every legal value. Only the screenshot compare still starts earlier renders (UI-WEB-671), as one may be the failure the serial run names; the board and the accessibility scan start nothing more.

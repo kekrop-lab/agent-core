@@ -7,9 +7,9 @@ A slot that passes through as a mark of X (UI-WEB-330) is no own fill: its conte
 
 ### UI-WEB-472 — A `data-ds-text` entry or a `data-ds-attr` owned attribute on a node inside an own fill is a mark of X, as UI-WEB-430 makes it inside a closed fill
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-190, UI-WEB-247, UI-WEB-336, UI-WEB-430, UI-WEB-456, UI-WEB-471, UI-WEB-493
+- **depends:** UI-WEB-174, UI-WEB-190, UI-WEB-247, UI-WEB-336, UI-WEB-430, UI-WEB-456, UI-WEB-471, UI-WEB-493, UI-WEB-662
 
-A `data-ds-text` entry (a text mark or a `<name>@<attr>` entry) or a `data-ds-attr` owned attribute written on a node inside an own fill (UI-WEB-471), to any depth, is a mark of X for `check`, `refresh` and `convert` alike, when the entry syntax is valid and, for an owned attribute, the element of the nested instance that the node belongs to accepts the name (UI-WEB-190), and no slot that is a mark of X holds the node. The sample of the nested element is not consulted: the author writes the record in the sample of X.
+A `data-ds-text` entry (a text mark or a `<name>@<attr>` entry) or a `data-ds-attr` owned attribute written on a node inside an own fill (UI-WEB-471), to any depth, is a mark of X for `check`, `refresh` and `convert` alike, when the entry syntax is valid and, for an owned attribute, the element of the nested instance that the node belongs to accepts the name (UI-WEB-190), and no slot that is a mark of X holds the node. The sample of the nested element is not consulted for the mark, only for phrasing content (UI-WEB-662): the author writes the record in the sample of X.
 The entry syntax and the text-only rule are those of UI-WEB-174 and UI-WEB-336, and the owned attribute is that of UI-WEB-247. A `data-ds-slot` record on the root of a nested instance is a mark of X when it is a node slot (UI-WEB-493); any other `data-ds-slot` record, an invalid entry and a name that the element refuses (UI-WEB-456) are no mark of X, and give no finding.
 
 ### UI-WEB-473 — A mark of UI-WEB-472 is told by its node in the own fill, never by its name

@@ -8,6 +8,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const path = require('path');
 const { check, eq, finish, readText } = require('./ui-assert.cjs');
@@ -18,10 +21,10 @@ const read = (rel) => readText(path.join(REPO, ...rel.split('/')));
 const stripComments = (text) => text.replace(/^\s*#.*$/gm, '');
 const list = (dir, ext) => fs.readdirSync(path.join(REPO, dir)).filter((n) => n.endsWith(ext)).sort().map((n) => `${dir}/${n}`);
 
-// every fragment of every layer, as {rel, text, code (no comment lines), doc (parsed)}
-const FRAGMENTS = fs.readdirSync(path.join(REPO, 'stack'))
-  .filter((l) => fs.existsSync(path.join(REPO, 'stack', l, 'ci')))
-  .flatMap((l) => list(`stack/${l}/ci`, '.yml'))
+// every fragment of the tooling layer and of every stack layer, as {rel, text, code (no comment lines), doc (parsed)}
+const FRAGMENTS = ['tooling', ...fs.readdirSync(path.join(REPO, 'stack')).map((l) => `stack/${l}`)]
+  .filter((l) => fs.existsSync(path.join(REPO, ...l.split('/'), 'ci')))
+  .flatMap((l) => list(`${l}/ci`, '.yml'))
   .map((rel) => ({ rel, text: read(rel), code: stripComments(read(rel)), doc: yaml.parse(read(rel)) }));
 const BY_NAME = (name) => FRAGMENTS.find((f) => f.rel.endsWith(`/${name}.yml`));
 
@@ -66,13 +69,14 @@ const BASE_JOBS = [
   ['ui', 'ui-linkage', ['ui-linkage-check']],
   ['ui', 'ui-locale', ['ui-locale-check']],
   ['ui', 'ui-structure', ['ui-structure-check']],
+  ['tooling', 'weakened-tests', ['tooling-weakened-tests']],
 ];
 const BASE_DEFAULT_RE = /^\$CI_REGISTRY_IMAGE\/agent-core-base:([1-9][0-9]*)$/;
 const baseDefaults = [];
 {
   for (const [layer, frag, jobs] of BASE_JOBS) {
     const f = BY_NAME(frag);
-    check(`TOOL-IMG-2 the fragment ${frag} is found`, f !== undefined && f.rel.startsWith(`stack/${layer}/`), frag);
+    check(`TOOL-IMG-2 the fragment ${frag} is found`, f !== undefined && f.rel.startsWith(layer === 'tooling' ? 'tooling/' : `stack/${layer}/`), frag);
     for (const j of jobs) {
       eq(`TOOL-IMG-2 ${j} runs on the base image variable`, '$AGENT_CORE_BASE_IMAGE', f.doc[j].image);
       baseDefaults.push(f.doc[j].variables.AGENT_CORE_BASE_IMAGE);
@@ -158,8 +162,8 @@ eq('TOOL-IMG-5 the Dockerfiles of the four images and of the own-job images are 
 check('TOOL-IMG-5 no shipped fragment or generated job names agent-core-ci', !/agent-core-ci/.test(FRAGMENTS.map((f) => f.code).join('') + stripComments(read('bootstrap.sh')).split('\n').filter((l) => /^\s*echo /.test(l)).join('')));
 
 const uniq = (a) => [...new Set(a)];
-eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (eleven fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
-eq('TOOL-IMG-6 the base image variable is set in 13 places: eleven fragment jobs and the two generated jobs', 13, baseDefaults.length);
+eq('TOOL-IMG-6 every default of AGENT_CORE_BASE_IMAGE is the same string (twelve fragment jobs and both generated jobs)', 1, uniq(baseDefaults).length);
+eq('TOOL-IMG-6 the base image variable is set in 14 places: twelve fragment jobs and the two generated jobs', 14, baseDefaults.length);
 const baseDefault = baseDefaults[0];
 check('TOOL-IMG-6 the base default is the registry reference of agent-core-base with an exact tag', BASE_DEFAULT_RE.test(baseDefault), baseDefault);
 eq('TOOL-IMG-7 the base default tag is the tag of its build job', `${REG}/agent-core-base:${tagOf['agent-core-base']}`, baseDefault);

@@ -7,9 +7,9 @@ The first lines of the page are the cause line of UI-BRD-94, then, when the buil
 
 ### UI-BRD-91 — The changes page lists the entities the merge request changes and every screen and layout that uses one of them, transitively
 - **kind:** req
-- **depends:** UI-AFF-1, UI-AFF-2, UI-AFF-4, UI-AFF-6, UI-AFF-11, UI-BRD-8, UI-BRD-90, UI-BRD-92, UI-ENT-3
+- **depends:** UI-AFF-1, UI-AFF-2, UI-AFF-4, UI-AFF-6, UI-AFF-11, UI-BRD-8, UI-BRD-90, UI-BRD-92, UI-ENT-3, UI-AFF-37
 
-The selection is the verdict of `ui-affected.cjs --json --target <ref>` (UI-AFF-1, UI-AFF-6), the same affected selection the screenshot job uses, so the board and the screenshot comparison name the same components. An entity is changed when its component is among the verdict's `components`; the composers of a changed component are already in that list (UI-AFF-11). The page also lists, as changed, a screen or a layout that has a path of UI-AFF-2 in its own entity folder.
+The selection is the verdict of `ui-affected.cjs --json --target <ref>` (UI-AFF-1, UI-AFF-6), the same affected selection the screenshot job uses, so the board and the screenshot comparison name the same components. An entity is changed when its component is among the verdict's `components`; the composers of a changed component are already in that list (UI-AFF-11). The page also lists, as changed, a screen or a layout that has a path of UI-AFF-2 in its own entity folder. So is each of the verdict's `screens` (UI-AFF-37).
 To these the page adds every screen and every layout that reaches a listed entity through "used in" (UI-BRD-8), by any chain of uses, a screen reaching its layout and a layout its screens as UI-BRD-8 says. Each entity is listed once, in byte order of its path (UI-ENT-3), with its level and a link to its entity page, and carries the before and after panels of UI-BRD-92.
 An entity of the selection that the build has no page for (a removed entity) is not listed.
 

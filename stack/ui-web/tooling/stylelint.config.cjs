@@ -30,6 +30,10 @@
 // from every `*.css` under the `design/` subfolder of every entity (UI-WEB-8), of the project the command runs in
 // (the current directory, or its application root), once, when the config loads. Visibility is global: a hook one entity declares is
 // defined for the stylesheets of all.
+//
+// A frame stylesheet (UI-WEB-620, `design/<name>.frame.css`) is for the samples only: it takes the value rules and no layout-only rule, and a
+// name that only frame stylesheets declare is defined for frame stylesheets and for no other (UI-WEB-8). What it may select and set is the
+// class-ownership check's.
 
 'use strict';
 
@@ -38,7 +42,7 @@ const path = require('path');
 const { loadConfig, listFiles } = require('./ui-web-config.cjs');
 const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { appRootOf } = require('../../ui/tooling/ui-root.cjs');
-const { CSS_ESCAPE, CSS_IDENT, decodeIdent, asciiLower, preprocess } = require('./ui-web-class-ownership.cjs');
+const { CSS_ESCAPE, CSS_IDENT, decodeIdent, asciiLower, preprocess, frameSheets } = require('./ui-web-class-ownership.cjs');
 
 // The white space of CSS in the text of a value: a space, a tab, a newline, a carriage return and a form feed (stylelint hands over the value as
 // written, so CR and FF are still there). Never `\s`, which also takes U+00A0 and the other Unicode spaces, characters of an identifier in CSS.
@@ -314,14 +318,22 @@ function definedNames(source, names) {
   }
 }
 
-// The names (without the leading "--") of the custom properties declared in the style layer.
+// The names (without the leading "--") of the custom properties declared in the style layer and the entity stylesheets: `names` for every
+// stylesheet, `frameNames` for the frame stylesheets, which see those and their own (UI-WEB-8). `frames` are the frame stylesheets.
 function definedCustomProperties(root, style) {
   const names = new Set();
+  const { entries } = discover(root);
+  const frames = frameSheets(root, entries);
   // A block sets the hook of a base element nested in it, so the hooks of an entity are not private (UI-WEB-8).
-  const dirs = [style, ...discover(root).entries.map((e) => `${e.path}/design`)];
+  const dirs = [style, ...entries.map((e) => `${e.path}/design`)];
   const files = [...new Set(dirs.flatMap((d) => listFiles(root, d, '.css')))];
-  for (const rel of files) definedNames(fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8'), names);
-  return [...names].sort();
+  const read = (rel, into) => definedNames(fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8'), into);
+  // The copy of a frame stylesheet declares what its source declares.
+  const isFrame = (rel) => frames.has(rel) || frames.has(rel.replace(/\.inline\.css$/, '.css'));
+  for (const rel of files) if (!isFrame(rel)) read(rel, names);
+  const frameNames = new Set(names);
+  for (const rel of frames) read(rel, frameNames);
+  return { names: [...names].sort(), frameNames: [...frameNames].sort(), frames: [...frames].sort() };
 }
 
 // A var() naming anything but a defined name. With no definition at all every var() is unknown. The name that a var() references is compared as written, with
@@ -346,7 +358,7 @@ function globLiteral(p) {
 
 function build(root) {
   const cfg = loadConfig(root);
-  const defined = definedCustomProperties(root, cfg.style);
+  const { names: defined, frameNames, frames } = definedCustomProperties(root, cfg.style);
   const everyProperty = '/.*/';
   const sizeProperties = `/^${SIZE_PROPERTIES}$/i`;
   const fourProperties = `/^(?:${spellAny(['font-weight', 'line-height', 'z-index', 'opacity'])})$/i`;
@@ -354,8 +366,8 @@ function build(root) {
   const fontFamily = new RegExp(`^${WS}*${part}(?:${WS}*,${WS}*${part})*${WS}*$`, 'i');
   // A property key of stylelint's rules is the name or a `/regular expression/`: a name would miss the spellings of the property (`\66 ont-family`).
   const propertyKey = (name) => `/^${spell(name)}$/i`;
-  const valueRules = (withFourProperties) => {
-    const list = { [everyProperty]: [RAW_UNIT, unknownVariable(defined), RAW_FALLBACK, ESCAPED_COLOUR_FUNCTION] };
+  const valueRules = (withFourProperties, names) => {
+    const list = { [everyProperty]: [RAW_UNIT, unknownVariable(names), RAW_FALLBACK, ESCAPED_COLOUR_FUNCTION] };
     if (withFourProperties) list[fourProperties] = [RAW_BARE_NUMBER];
     // The rule reports a declaration when any entry whose key matches the property holds a matching pattern, so this key adds to the one above and replaces nothing (a size
     // property is still judged for a raw length and the rest); only a key written the same would replace another, and the keys differ.
@@ -363,7 +375,7 @@ function build(root) {
     return list;
   };
   // The primary option, and the one secondary option the rule takes: the text of a finding.
-  const disallowed = (withFourProperties) => [valueRules(withFourProperties), { message: disallowedMessage }];
+  const disallowed = (withFourProperties, names = defined) => [valueRules(withFourProperties, names), { message: disallowedMessage }];
   const slash = (p) => p.split(path.sep).join('/');
   // One glob per block, screen and layout entity: its `design/` subfolder (UI-WEB-117). A base element paints, so its
   // subfolder has none. A directory of the old layout under the root is the error of the discovery (UI-WEB-119).
@@ -410,6 +422,16 @@ function build(root) {
       ...(blockOnly.length === 0 ? [] : [{
         files: blockOnly,
         rules: { 'at-rule-allowed-list': ['media', 'container', 'supports', 'scope'] },
+      }]),
+      // Listed after the layout-only overrides, so a frame stylesheet takes none of them (UI-WEB-117).
+      ...(frames.length === 0 ? [] : [{
+        files: frames.map((rel) => globLiteral(slash(path.join(root, ...rel.split('/'))))),
+        rules: {
+          'property-allowed-list': null,
+          'at-rule-allowed-list': null,
+          'declaration-property-value-disallowed-list': disallowed(true, frameNames),
+          'declaration-property-value-allowed-list': { [propertyKey('font-family')]: [fontFamily] },
+        },
       }]),
       {
         files: ['**/*.fonts.css'],

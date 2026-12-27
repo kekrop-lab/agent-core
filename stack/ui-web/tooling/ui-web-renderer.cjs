@@ -30,6 +30,9 @@
 //                      wide and as high as the viewport, settled as a sample is (UI-WEB-306). It throws an error with `reason: 'unreadable'` when the file
 //                      cannot be loaded; any other failure is an error with no reason
 //   close()
+// Every call takes an optional `report`, an object in its last argument ({shotOutset, report}, {geometry, report}, or the argument after the
+// width), which the call fills when it succeeds (UI-WEB-644): `files` the absolute paths the page loaded from the file system, `outside` the
+// addresses it asked for beyond those, the built Storybook and `data:`, and `unsettled` whether the settle gave up on a picture.
 // `shotOutsetOf(ds, state)` (optional, create's argument) gives the `shotOutset` of a story once its `ds` and `state` are read (UI-WEB-296).
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
 // of its own, all of the one browser (UI-LAY-8, UI-LAY-10). The caller never has more calls in flight than that.
@@ -43,7 +46,7 @@
 
 'use strict';
 
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
 const { snapshotInPage } = require('./ui-web-geometry.cjs');
 
@@ -68,11 +71,31 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
     // serial renderer; with workers = 1 there is that one page.
     const pool = browserLib.pagePool(browser, viewport, workers);
     await pool.warm();
+    // What the page of one call asks for, read into `report` (UI-WEB-644). Without one nothing is watched.
+    const use = (report, fn) => pool.use(async (page) => {
+      if (!report) return fn(page);
+      const asked = [];
+      const watch = (request) => asked.push(request.url());
+      page.on('request', watch);
+      try {
+        const result = await fn(page);
+        report.unsettled = await page.evaluate(() => Boolean(window.__uiImagesGivenUp && window.__uiImagesGivenUp.size > 0));
+        const own = [...origins];
+        report.files = [...new Set(asked.filter((u) => u.startsWith('file:')).map((u) => fileURLToPath(u.split('#')[0].split('?')[0])))];
+        report.outside = asked.filter((u) => !/^(?:file|data|blob|about):/.test(u) && !own.some((o) => u.startsWith(`${o}/`)));
+        return result;
+      } finally {
+        page.off('request', watch);
+      }
+    });
+    // The addresses the built Storybook was served from.
+    const origins = new Set();
     // Opens the story page and returns once Storybook shows the story; a story that failed to render is a BrowserError.
     // `lookup` is the read of parameters only: nothing is captured, so the page is not settled (fonts, images, DOM quiet) and
     // the navigation is not held for the page's load event (UI-BRD-24, UI-BRD-34).
     const show = async (page, storyId, { lookup = false } = {}) => {
       const { url } = await server.get();
+      origins.add(url);
       await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`, lookup ? { waitUntil: 'domcontentloaded' } : undefined);
       // Storybook marks the body when the story is shown or when it failed to render.
       await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
@@ -92,14 +115,14 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
       return { rootWaitMs };
     };
     return {
-      sample: (file, id, { shotOutset = NO_OUTSET } = {}) => pool.use(async (page) => {
+      sample: (file, id, { shotOutset = NO_OUTSET, report } = {}) => use(report, async (page) => {
         await page.goto(pathToFileURL(file).href);
         await browserLib.settle(page, { hideToggle: true });
         return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutset, settle: { hideToggle: true } });
       }),
       // UI-WEB-306: the sample as a page of its own in a window of the width given, for the SAMPLE-DRIFT judgement. The page goes back to the viewport
       // before the call ends, because the pool hands it to the next call.
-      sampleSnapshot: (file, width) => pool.use(async (page) => {
+      sampleSnapshot: (file, width, { report } = {}) => use(report, async (page) => {
         await page.setViewportSize({ width, height: viewport.height });
         try {
           try {
@@ -115,7 +138,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
         }
       }),
-      storyParams: (storyId, { geometry = false } = {}) => pool.use(async (page) => {
+      storyParams: (storyId, { geometry = false, report } = {}) => use(report, async (page) => {
         // The same wait as story() for Storybook to show the story, then for the story to have rendered, and no settle and no wait for
         // the `ds`-tagged root: the board only needs which entity and state the story stands for, and a story whose root is absent is
         // still that story (UI-BRD-34). A story whose container stays empty is a BrowserError below, never a story with no parameters.
@@ -201,7 +224,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
       // UI-WEB-282: a state story of a screen or a layout in a window of the given width (the height is that of the viewport): the story is
       // settled, its geometry read and the whole page shot, from the top to the end of the document. The page goes back to the viewport
       // before the call ends, because the pool hands it to the next call. A story that is no state story of a screen has no image.
-      screenStory: (storyId, width) => pool.use(async (page) => {
+      screenStory: (storyId, width, { report } = {}) => use(report, async (page) => {
         await page.setViewportSize({ width, height: viewport.height });
         try {
           await show(page, storyId);
@@ -218,7 +241,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
         }
       }),
-      story: (storyId) => pool.use(async (page) => {
+      story: (storyId, { report } = {}) => use(report, async (page) => {
         const { rootWaitMs } = await show(page, storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-web-ds'),

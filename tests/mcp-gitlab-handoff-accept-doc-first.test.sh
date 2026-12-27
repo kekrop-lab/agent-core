@@ -207,6 +207,8 @@ const server = http.createServer((req, res) => {
 });
 
 async function accept(over) {
+  // Scenarios reuse one full sha for different contents, which real shas never do.
+  require(path.join(toolsDir, 'lib', 'commit-paths.cjs')).clearCache();
   sc = scenario(over);
   log = [];
   const res = await handoffAccept.handler({ iid: TASK_IID, to: 'status::ready' });

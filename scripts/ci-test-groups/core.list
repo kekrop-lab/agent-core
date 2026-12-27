@@ -127,6 +127,8 @@ sh tests/ui-web-board-before.test.sh
 sh tests/ui-board-ci.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
+sh tests/ui-story-helpers.test.sh
+sh tests/ui-screen-walk.test.sh
 sh tests/ui-estimate.test.sh
 sh tests/ui-palette-extends.test.sh
 sh tests/ui-determinism.test.sh
@@ -154,6 +156,8 @@ sh tests/ui-web-ondemand-install.test.sh
 sh tests/rn-java-ci-rules.test.sh
 sh tests/ui-render-workers.test.sh
 sh tests/ui-web-a11y.test.sh
+sh tests/ui-web-a11y-screens.test.sh
+sh tests/ui-web-a11y-store.test.sh
 sh tests/ui-rn-a11y.test.sh
 sh tests/ui-a11y-pid-probe.test.sh
 bash tests/ui-angular-layer.test.sh
@@ -165,8 +169,13 @@ sh tests/ui-web-combination.test.sh
 sh tests/ui-web-shot-outset.test.sh
 sh tests/ui-web-geometry.test.sh
 sh tests/ui-web-screen-baselines.test.sh
+sh tests/ui-web-shot-key.test.sh
+sh tests/ui-web-shot-store.test.sh
+sh tests/ui-web-shot-job.test.sh
+sh tests/ui-web-embed-inline-text.test.sh
 sh tests/ui-web-embed-open-slot.test.sh
 sh tests/ui-web-embed-slow-host.test.sh
+sh tests/ui-web-embed-own-root-state.test.sh
 sh tests/ui-rn-config.test.sh
 sh tests/ui-rn-tokens.test.sh
 sh tests/ui-rn-screenshots.test.sh
@@ -194,6 +203,7 @@ sh tests/container-layer.test.sh
 sh tests/java-verify-cache.test.sh
 sh tests/ui-deps-cache.test.sh
 sh tests/ci-tool-images.test.sh
+sh tests/weakened-tests.test.sh
 sh tests/check-image-tags.test.sh
 sh tests/container-image-presence.test.sh
 bash tests/layer-checks.test.sh

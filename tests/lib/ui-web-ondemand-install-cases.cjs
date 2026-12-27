@@ -6,6 +6,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 require('./case-guard.cjs');
 const fs = require('fs');
 const path = require('path');

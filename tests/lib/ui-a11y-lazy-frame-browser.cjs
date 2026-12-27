@@ -1,5 +1,5 @@
 // tests/lib/ui-a11y-lazy-frame-browser.cjs — a lazy `iframe` is loaded before the page is checked, and the walk scrolls to an
-// `iframe` it lands on (UI-WA-89), in a real browser; run by the frames topic of the web layer. A page and its frames come from one loopback server that notes every request: a page of a frame
+// `iframe` it lands on (UI-WA-89), in a real browser; run by the lazy-frames topic of the web layer. A page and its frames come from one loopback server that notes every request: a page of a frame
 // that is asked for, and every focus a button of a frame reports. A screen is opened on `localhost`, so a frame on 127.0.0.1 is
 // of another origin. No case has a limit in seconds: whether the walk waited in vain is told by the reads of a frame that ran into
 // their bound.

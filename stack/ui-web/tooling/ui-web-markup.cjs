@@ -156,4 +156,49 @@ function removal(text, el, span) {
   return { start: from, end: span.end, insert: '' };
 }
 
-module.exports = { HTML_SPACE, htmlTrim, htmlTokens, ParseError, tokenize, elements, lineOf, applyEdits, nameEnd, removal };
+// The attribute that lets the content text of one node hold phrasing markup (UI-WEB-656).
+const INLINE = 'data-ds-text-inline';
+// The HTML phrasing content that is allowed there, and the names of it whose content HTML judges itself (UI-WEB-659).
+const PHRASING = new Set(('a abbr area audio b bdi bdo br button canvas cite code data datalist del dfn em embed i iframe img input ins kbd label map mark math meter object '
+  + 'output picture progress q rp rt ruby s samp select small span strong sub sup svg textarea time u var video wbr').split(' '));
+const PHRASING_OPAQUE = new Set('svg math select datalist picture audio video object map'.split(' '));
+
+// The entry of the content text that `el` marks as inline, or null: the value is one name that its `data-ds-text` lists.
+function inlineName(el) {
+  if (!el.attrs.has(INLINE)) return null;
+  const v = htmlTrim(el.attrs.get(INLINE));
+  return v !== '' && !v.includes('@') && htmlTokens(el.attrs.get('data-ds-text') || '').includes(v) ? v : null;
+}
+
+// The index of the first element in the content of `els[i]` that is no phrasing content, or -1. An element tagged `data-ds` is judged by its
+// root alone, as what it holds belongs to its own element; so is one whose content HTML judges. One pass over the content.
+function inlineRefused(els, i) {
+  const end = els[i].end === null ? Infinity : els[i].end;
+  let skipTo = -1;
+  for (let k = i + 1; k < els.length && els[k].start < end; k++) {
+    const e = els[k];
+    if (e.start < skipTo) continue;
+    // A name with a hyphen is a custom element.
+    if (!PHRASING.has(e.name) && !e.name.includes('-')) return k;
+    if (PHRASING_OPAQUE.has(e.name) || (e.attrs.has('data-ds') && htmlTrim(e.attrs.get('data-ds')).split('@')[0] !== '')) skipTo = e.end === null ? Infinity : e.end;
+  }
+  return -1;
+}
+
+// Whether element `i` lies in the content of an element that carries the attribute: that content is opaque, as a slot fill is. Found once per
+// parsed text, parents first, since a caller asks for element after element of a page that nests thousands deep.
+const opaqueOf = new WeakMap();
+function underInline(els, i) {
+  let under = opaqueOf.get(els);
+  if (under === undefined) {
+    under = new Uint8Array(els.length);
+    for (let k = 0; k < els.length; k++) {
+      const p = els[k].parent;
+      if (p >= 0 && (under[p] === 1 || els[p].attrs.has(INLINE))) under[k] = 1;
+    }
+    opaqueOf.set(els, under);
+  }
+  return under[i] === 1;
+}
+
+module.exports = { INLINE, inlineName, inlineRefused, underInline, HTML_SPACE, htmlTrim, htmlTokens, ParseError, tokenize, elements, lineOf, applyEdits, nameEnd, removal };

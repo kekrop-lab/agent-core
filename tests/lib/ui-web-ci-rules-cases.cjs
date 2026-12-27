@@ -126,7 +126,7 @@ const MATRIX = [
   ['src/app/components/button/button.component.ts', ENGINE],
   ['src/app/shared/format.ts', ENGINE],
   ['src/app/shared/format.html', ENGINE],
-  ['libs/ui/button/button.stories.ts', ENGINE],
+  ['libs/ui/button/button.stories.ts', ONLY('ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
   // UI-WEB-79, UI-WEB-120: a passport, a sample, a stylesheet or a baseline of an entity starts the icons, the stylelint, the screenshot and the accessibility jobs.
   ['src/ui/base/controls/btn/design/baselines/default.png', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
   ['src/ui/base/controls/btn/design/btn.json', ONLY('ui-web-icons', 'ui-web-stylelint', 'ui-web-screenshots', 'ui-web-a11y')],
@@ -186,6 +186,13 @@ for (const f of ['src/features/home/screens/main/design/main.css', 'src/features
 eq('UI-WEB-107 the entities of the default input still start the job once the hook moves the style layer', true, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_STYLE_INPUT: 'assets/css/**/*' } }));
 eq('UI-WEB-118 the entities input of the hook starts the job for a project whose source folder is not src', true, included('ui-web-stylelint', mr(['web/ui/base/controls/btn/design/btn.json']), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
 eq('UI-WEB-118 the default entities input no longer starts the job once the hook moves it away', false, included('ui-web-stylelint', mr([`${ENTITY}/btn.json`]), { variables: { UI_WEB_ENTITIES_INPUT: 'web/**/design/**/*' } }));
+// UI-WEB-107, UI-WEB-626: a merge request that changes one stories file, of any script extension and also at the repository root, starts the stylelint job,
+// whose class-ownership check reads the stories files; a change of other code alone does not start it.
+for (const ext of ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'mts', 'cts']) {
+  eq(`UI-WEB-107 UI-WEB-626 a merge request that changes only libs/x.stories.${ext} is in ui-web-stylelint`, true, included('ui-web-stylelint', mr([`libs/x.stories.${ext}`])));
+}
+eq('UI-WEB-107 UI-WEB-626 a stories file at the repository root starts the job', true, included('ui-web-stylelint', mr(['x.stories.ts'])));
+eq('UI-WEB-107 UI-WEB-626 a change of other code alone does not start the job', false, included('ui-web-stylelint', mr(['libs/ui/button/button.ts', 'libs/ui/button/stories.ts'])));
 // UI-WEB-118: no fragment reads the variables of the old layout, so a hook that sets one changes nothing.
 for (const old of ['UI_WEB_PALETTE_INPUT', 'UI_WEB_SAMPLES_INPUT', 'UI_WEB_SCREENS_INPUT', 'UI_WEB_BASELINES_INPUT']) {
   for (const name of FILTERED) {

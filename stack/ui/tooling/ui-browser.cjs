@@ -109,11 +109,12 @@ async function newContext(browser, viewport, options) {
 // Designer's own render keeps it. The element carries data-pseudo-skip, the attribute of ui-pseudo-locale.js.
 const HIDE_TOGGLE_CSS = '[data-pseudo-skip]{display:none!important}';
 
-// options.hideToggle: hide the pseudo-locale toggle (the screenshot comparison does).
+// options.hideToggle: hide the pseudo-locale toggle (the screenshot comparison does). True when the page holds an image that a settle of
+// this document gave up on, so what is read from the page now may not be what a later run reads.
 async function settle(page, options) {
   const hide = options && options.hideToggle ? HIDE_TOGGLE_CSS : '';
   await page.addStyleTag({ content: DETERMINISM_CSS + hide });
-  await page.evaluate(async (ceilingMs) => {
+  return page.evaluate(async (ceilingMs) => {
     await document.fonts.ready;
     // UI-WEB-578: what a settle of this document gave up on (an <img> with the request it had then, the url of a stylesheet image) is
     // not waited for again: a capture settles again when the window grows, and a screen after each step.
@@ -199,6 +200,7 @@ async function settle(page, options) {
     for (const { img, was } of lazy) img.setAttribute('loading', was);
     // One frame so the loaded images are painted before the capture.
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return givenUp.size > 0;
   }, IMAGE_WAIT_MS);
 }
 
@@ -228,6 +230,7 @@ const ROOT_POLL_MS = 100;
 // for a caller that has already spent part of the shared bound (UI-WEB-302). Also a root found at the first look is settled: it may have
 // appeared while that earlier settle was running, after it had listed the images to wait for, so only a settle that starts after
 // the root is there is sure to wait for the root's images (a slow machine moves the root into that window, never out of it).
+// `options.onLapse` is called when that settle gave up on an image.
 async function waitForRoot(page, id, attribute, options) {
   let root = await findRoot(page, id, attribute);
   const waitMs = options && options.rootWaitMs !== undefined ? options.rootWaitMs : ROOT_WAIT_MS;
@@ -235,7 +238,7 @@ async function waitForRoot(page, id, attribute, options) {
     await new Promise((resolve) => setTimeout(resolve, ROOT_POLL_MS));
     root = await findRoot(page, id, attribute);
   }
-  if (root !== null) await settle(page, options);
+  if (root !== null && await settle(page, options) && options && options.onLapse) options.onLapse();
   return root;
 }
 
@@ -320,7 +323,8 @@ const ERRORED_GRACE_MS = 400;
 // shared by the screenshot renderers and the accessibility story scan (UI-WEB-302, UI-RN-74, UI-WA-55), in this order: content in the
 // story container, sharing the ROOT_WAIT_MS of UI-WEB-65 with the later wait for the root; Storybook's completed render with its `play`;
 // a DOM with no mutation for QUIET_DOM_MS (waitQuiet, UI-WA-88). The last two are bound by `storyTimeoutMs` together. Not a settle: the caller settles
-// (UI-WEB-28) after. Returns `{ rootWaitMs }`, what is left of the shared bound, for the caller's waitForRoot. A story that fails or does not
+// (UI-WEB-28) after. Returns `{ rootWaitMs, lapsed }`: what is left of the shared bound, for the caller's waitForRoot, and whether no content
+// came within that bound. A story that fails or does not
 // get there in time is a BrowserError naming it (UI-WEB-303).
 async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIMEOUT_MS } = {}) {
   const contentStart = Date.now();
@@ -328,12 +332,14 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   // No container at all is a page that is no Storybook: there is nothing to wait for. An empty one is not an error either: the
   // capture goes on after the bound and the story is judged as before (an element story with no root is NO-ROOT).
   // #storybook-root is the container of Storybook 7+, #root the older one.
+  let lapsed = false;
   if (hasContainer) {
     try {
       await page.waitForFunction(() => [document.getElementById('storybook-root'), document.getElementById('root')]
         .some((el) => el !== null && (el.childElementCount > 0 || el.textContent.trim() !== '')), undefined, { timeout: ROOT_WAIT_MS });
     } catch (e) {
       if (e.name !== 'TimeoutError') throw e;
+      lapsed = true;
     }
   }
   const rootWaitMs = Math.max(0, ROOT_WAIT_MS - (Date.now() - contentStart));
@@ -392,7 +398,7 @@ async function waitForStoryRendered(page, storyId, { storyTimeoutMs = STORY_TIME
   if (outcome.playError !== undefined && outcome.playError !== null) throw new BrowserError(`the story ${storyId} failed to render or its play function threw: ${outcome.playError}`);
   if (outcome.state === 'errored') throw new BrowserError(`the story ${storyId} failed to render or its play function threw`);
   if (!(await waitQuiet(page, QUIET_DOM_MS, deadline))) throw new BrowserError(`the story ${storyId} does not reach a DOM quiet for ${QUIET_DOM_MS} ms within ${storyTimeoutMs} ms`);
-  return { rootWaitMs };
+  return { rootWaitMs, lapsed };
 }
 
 // UI-WEB-28: a shot that never passes through a 1x1 window. Playwright's `fullPage` capture shrinks the window and restores it, and a

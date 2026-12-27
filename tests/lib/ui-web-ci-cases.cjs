@@ -7,6 +7,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -207,6 +210,8 @@ function job(root, mode, env, extra) {
       // The preflight (UI-WEB-49) reads the image: the default is the table's, and a CI_JOB_IMAGE of the host
       // running this test must not leak in.
       UI_WEB_IMAGE: WEB_DEFAULT, CI_JOB_IMAGE: '',
+      // No token, so the search for a store of an earlier run asks no server (UI-WEB-650).
+      CI_JOB_TOKEN: '',
     }, env || {}),
   });
   // The seconds of the phase line (UI-WEB-166) differ from run to run, so `stdout` holds the output without it; `raw` has every line.
@@ -234,7 +239,7 @@ const NPM_CI = 'npm ci --no-audit --no-fund';
   eq('UI-WEB-33 a selected set runs and finds the absent baseline (exit 1)', 1, r.status);
   eq('UI-WEB-33 select printed the element and compare reported it', `DS-CARD\n${EMBED_OK}\nMISSING-BASELINE DS-CARD default`, r.stdout.trim());
   eq('UI-WEB-33 the job ran the lockfile install and nothing else, then built Storybook with the variable\'s command', `${NPM_CI}\nbuilt`, r.calls);
-  eq('UI-WEB-33 the artifact directory holds the output of select, the element list, the (empty) screen list, the proposed baseline and the story image of the selected set only', 'DS-CARD/default.png elements.txt screens.txt select.txt stories/src/card/card.tsx/DS-CARD/default.png', (() => {
+  eq('UI-WEB-33 the artifact directory holds the output of select, the element list, the (empty) screen list, the proposed baseline and the story image of the selected set only, and the store that names those two pictures (UI-WEB-648)', 'DS-CARD/default.png elements.txt screens.txt select.txt store/store.json stories/src/card/card.tsx/DS-CARD/default.png', (() => {
     const out = [];
     const walk = (d, rel) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(path.join(d, e.name), p); else out.push(p); } };
     walk(path.join(root, 'ui-web-screenshots'), '');
@@ -340,7 +345,7 @@ const platformLayer = (root, name, manifest, script, label) => {
     const { root } = jobProject();
     platformLayer(root, 'zz-platform', '{ nope');
     const skip = job(root, 'mr', { UI_WEB_STORYBOOK_BUILD: '' });
-    eq('UI-WEB-574 a run that ends before the build reads no manifest', '0||', `${skip.status}|${skip.calls}|${skip.stderr}`);
+    eq('UI-WEB-574 a run that ends before the build reads no manifest', '0||ui-affected: none\n', `${skip.status}|${skip.calls}|${skip.stderr}`);
   }
   {
     const odd = 'tooling/my build $x;.sh';
@@ -392,7 +397,7 @@ for (const name of ['ui-web-screenshots', 'ui-web-a11y', 'ui-web-board']) {
   fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
   const r = job(root, 'full');
   eq('UI-WEB-44 a dependency tree without storybook is exit 2', 2, r.status);
-  eq('UI-WEB-44 the refusal is one line on standard error naming storybook and saying to add it to the dependencies', 'ui-web-screenshots: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.trim());
+  eq('UI-WEB-44 the refusal is one line on standard error naming storybook and saying to add it to the dependencies', 'ui-web-screenshots: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.replace(/^ui-affected: full run\nreason: --full: requested\n/, '').trim());
   eq('UI-WEB-44 the refused job ran the lockfile install only: no add, no build', NPM_CI, r.calls);
   const withOwn = job(jobProject().root, 'full');
   check('UI-WEB-44 with storybook in the tree the job builds', withOwn.calls.endsWith('built'), withOwn.calls);
@@ -481,6 +486,12 @@ const PHASE_RE = /^ui-web-screenshots: phase embed-check \d+s$/;
   const bad = job(root, 'mr', { STUB_EMBED_RC: '2' });
   eq('UI-WEB-165 exit 2 of the check is exit 2 of the job', 2, bad.status);
   eq('UI-WEB-165 and the job ends at once: nothing is installed, no Storybook is built, no renderer is created, no OK line', '0 false embed check --elements ui-web-screenshots/elements.txt', `${bad.stdout.includes('OK (') ? 1 : 0} ${bad.fake} ${bad.calls}`);
+  // Any status but 0 and 1 ends the job at once with that status: 3 is an unexpected exception (UI-WEB-613).
+  for (const rc of ['3', '70']) {
+    fs.rmSync(path.join(root, 'fake.log'), { force: true });
+    const crashed = job(root, 'mr', { STUB_EMBED_RC: rc });
+    eq(`UI-WEB-165 UI-WEB-613 exit ${rc} of the check is exit ${rc} of the job, before the install and the build`, `${rc} false embed check --elements ui-web-screenshots/elements.txt`, `${crashed.status} ${crashed.fake} ${crashed.calls}`);
+  }
   const failedCheck = job(root, 'mr', { STUB_EMBED_RC: '1' });
   eq('UI-WEB-165 a finding of the check (exit 1) does not stop the install and the build: one run reports both', `embed check --elements ui-web-screenshots/elements.txt\n${NPM_CI}\nbuilt`, failedCheck.calls);
   fs.rmSync(path.join(root, 'src/ui/base/controls/card/design/baselines'), { recursive: true });

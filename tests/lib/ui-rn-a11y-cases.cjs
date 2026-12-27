@@ -9,6 +9,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -157,7 +160,7 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   check('UI-RNA-29 the topic file says which rules are review and QA judgements', /review and QA judgements/.test(topic));
 }
 
-// ---- UI-RNA-2, UI-RNA-3: every non-neutral mechanism of the web gate has its counterpart here, and two have none ------------
+// ---- UI-RNA-2, UI-RNA-3: every non-neutral mechanism of the web gate has its counterpart here, and two have none (UI-RNA-3) ------------
 {
   const exists = (rel) => fs.existsSync(path.join(LAYER, ...rel.split('/')));
   const webJob = readText(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-a11y-job.sh'));
@@ -166,9 +169,11 @@ check('UI-RNA-20 the job script installs neither latest nor a range', !/@latest|
   check('UI-RNA-2 the listed screens, the application start and the network policy have their variables (UI-RNA-15 UI-RNA-16 UI-RNA-18)', /UI_RN_APP_START/.test(body) && /UI_RN_APP_URL/.test(body) && /UI_RN_APP_TIMEOUT/.test(body));
   check('UI-RNA-2 the topic file and its index rows exist (UI-RNA-22 UI-RNA-31)', exists('a11y.md') && /a11y\.md/.test(read('index.md')));
   check('UI-RNA-2 the pinned tools are in the README table (UI-RNA-20)', SEMVER.test(AXE_PW) && SEMVER.test(AXE));
-  // UI-RNA-3: the two mechanisms without a counterpart (the Playwright version preflight is no longer one: UI-RNA-10).
+  // UI-RNA-3: the two mechanisms without a counterpart, the Angular layer and the narrowing of the screens (the Playwright version preflight is no longer one: UI-RNA-10).
   check('UI-RNA-10 the Playwright version preflight has its counterpart: both jobs call the preflight of their screenshot job', /SHOTS_JOB" preflight/.test(webJob) && /SHOTS_JOB" preflight/.test(body.replace(/^\s*#.*$/gm, '')));
   check('UI-RNA-3 the layer names nothing of stack/angular: the gate takes no Angular builder', !/angular/i.test(body));
+  check('UI-RNA-3 UI-RNA-50 the narrowing of the listed screens has no counterpart: the job runs no selection of screens', !/ui-web-a11y-screens|--screen-ids/.test(body) && !exists('tooling/ui-rn-a11y-screens.cjs'));
+  eq('UI-RNA-2 UI-RNA-3 the command takes no list of screens', 2, run(path.join(LAYER, 'tooling', 'ui-rn-a11y.cjs'), ['scan', '--elements', 'e.txt', '--out', 'o', '--screen-ids', 's.txt']).status);
 }
 
 // ---- UI-RNA-13, UI-RNA-12, UI-RNA-14: constants and the absence of a seam ------------------------------------------------
@@ -840,6 +845,8 @@ const SELF = 'node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs self-tes
 const SCAN = 'node .claude/stack/ui-react-native/tooling/ui-rn-a11y.cjs scan --elements ui-rn-a11y/elements.txt --out ui-rn-a11y';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const { dead } = require('./pid-probe.cjs');
+// The lines the select of a job writes to standard error ahead of everything the job itself says.
+const SELECT_LINES = /^ui-affected: [^\n]*\n(?:reason: [^\n]*\n)*/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -925,7 +932,7 @@ async function jobCases() {
     eq('UI-RNA-10 the preflight runs before the target branch is looked at', 2, job(root, 'mr', { UI_RN_IMAGE: other, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }).status);
     const ok = job(root, 'full');
     eq('UI-RNA-10 a matching tag proceeds to the end (exit)', 0, ok.status);
-    eq('UI-RNA-10 a matching tag adds no output of its own', '', ok.stderr);
+    eq('UI-RNA-10 a matching tag adds no output of its own', '', ok.stderr.replace(SELECT_LINES, ''));
     const body0 = body.replace(/^\s*#.*$/gm, '');
     check('UI-RNA-10 the script runs the preflight mode of the screenshot script, in the mr, the full and the push mode', (body0.match(/sh "\$SHOTS_JOB" preflight/g) || []).length === 3);
     check('UI-RNA-10 the script holds no copy of the tag parsing', !body0.includes('%%[@]*') && !body0.includes('does not match playwright package version'));
@@ -951,6 +958,26 @@ async function jobCases() {
     eq('UI-RNA-17 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, SELF, SCAN].join('\n'), ok.calls.join('\n'));
     const refused = await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
     eq('UI-RNA-16 the application is stopped when the job ends', true, refused);
+    // UI-RNA-50, UI-RNA-3: a change that reaches one screen only still scans every listed one; the screens of the verdict are not read.
+    {
+      const app = jobProject({ viewport: '640x480', screens: [{ id: 'home', path: '/' }, { id: 'about', path: '/about' }] });
+      fx.git(app, 'checkout', '-q', 'main');
+      // the screen entity of the fixture, and the token modules its style files import, so that the walk can follow every load
+      const dir = 'src/features/shop/screens/home';
+      for (const [, lower] of fx.ELEMENTS) put(app, `${fx.entityDir(lower)}/design/tokens.ts`, 'export const space2 = 2;\n');
+      put(app, `${dir}/home.page.ts`, 'export const page = 1;\n');
+      put(app, 'index.html', `<script type="module" src="/${dir}/home.page.ts"></script>\n`);
+      fx.commitAll(app, 'application');
+      fx.git(app, 'push', '-q', 'origin', 'main');
+      fx.git(app, 'checkout', '-q', '-B', 'feature');
+      put(app, `${dir}/home.page.ts`, 'export const page = 2;\n');
+      fx.commitAll(app, 'screen');
+      const verdict = JSON.parse(run(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-affected.cjs'), ['--json', '--target', 'main', '--root', app]).stdout);
+      eq('UI-RNA-50 the verdict of the fixture names the screen', dir, (verdict.screens || []).join(' '));
+      const r = job(app, 'mr', { UI_RN_APP_START: server, UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30' });
+      eq('UI-RNA-50 UI-RNA-3 the job scans without a list of screens', `0|${[NPM_CI, SELF, SCAN].join('\n')}`, `${r.status}|${r.calls.join('\n')}`);
+      check('UI-RNA-50 and leaves none out', !/left out/.test(r.stdout), r.stdout);
+    }
 
     const early = job(root, 'mr', { UI_RN_APP_START: 'exit 3', UI_RN_APP_URL: url, UI_RN_APP_TIMEOUT: '30' });
     eq('UI-RNA-16 a start command that ends first is exit 1', 1, early.status);
@@ -1056,16 +1083,16 @@ async function jobCases() {
       fx.commitAll(root, 'docs only');
       const failed = job(root, 'mr', { [ROUTES]: 'echo /x; exit 3' });
       eq('UI-RNA-47 a failing routes command is exit 1', 1, failed.status);
-      eq('UI-RNA-47 with the one message naming its status', 'ui-rn-a11y: the routes command exited with status 3\n', failed.stderr);
+      eq('UI-RNA-47 with the one message naming its status', 'ui-rn-a11y: the routes command exited with status 3\n', failed.stderr.replace(SELECT_LINES, ''));
       eq('UI-RNA-47 the install ran, nothing after it', [NPM_CI].join('\n'), failed.calls.join('\n'));
       check('UI-RNA-47 no OK line and no route finding', !/OK|ROUTE-NOT-COVERED/.test(failed.stdout), failed.stdout);
       const silent = job(root, 'mr', { [ROUTES]: 'true' });
       eq('UI-RNA-47 a command that prints nothing is exit 1', 1, silent.status);
-      eq('UI-RNA-47 with its message', 'ui-rn-a11y: the routes command printed no route\n', silent.stderr);
+      eq('UI-RNA-47 with its message', 'ui-rn-a11y: the routes command printed no route\n', silent.stderr.replace(SELECT_LINES, ''));
       eq('UI-RNA-47 blank output counts as nothing', 1, job(root, 'mr', { [ROUTES]: 'echo; echo "  "' }).status);
       const bad = job(root, 'mr', { [ROUTES]: 'echo /a; echo hello' });
       eq('UI-RNA-47 a malformed line is exit 1', 1, bad.status);
-      eq('UI-RNA-47 with its message naming the line', 'ui-rn-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr);
+      eq('UI-RNA-47 with its message naming the line', 'ui-rn-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr.replace(SELECT_LINES, ''));
       eq('UI-RNA-47 and no self-test or scan runs', [NPM_CI].join('\n'), bad.calls.join('\n'));
     }
     // the routes command runs after the install and before the Storybook build and the start of the application
@@ -1097,7 +1124,7 @@ async function jobCases() {
     fs.rmSync(path.join(root, 'node_modules', missing), { recursive: true });
     const r = job(root, 'full');
     eq(`UI-RN-50 the accessibility job refuses a tree without ${missing} (exit)`, 2, r.status);
-    eq(`UI-RN-50 the refusal names ${missing} and the job`, `ui-rn-a11y: the package ${missing} is missing from the installed dependencies; add it to the project's dependencies (the image carries no ${missing})`, r.stderr.trim());
+    eq(`UI-RN-50 the refusal names ${missing} and the job`, `ui-rn-a11y: the package ${missing} is missing from the installed dependencies; add it to the project's dependencies (the image carries no ${missing})`, r.stderr.replace(SELECT_LINES, '').trim());
     eq(`UI-RN-50 without ${missing} nothing ran after the install: no build, no self-test, no scan`, NPM_CI, r.calls.join('\n'));
   }
   // ---- the install step shared with the screenshot jobs (UI-RNA-8, UI-RNA-20)

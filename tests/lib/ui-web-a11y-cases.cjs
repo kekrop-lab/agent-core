@@ -9,6 +9,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -25,6 +28,19 @@ const JOB = path.join(TOOLING, 'ui-web-a11y-job.sh');
 const gate = require(A11Y);
 const { loadConfig, ConfigError } = require(path.join(TOOLING, 'ui-web-config.cjs'));
 const SKIPPED = 'ui-web-screenshots: skipped (no affected element)';
+
+// ---- the cases are closed off from the pipeline they run in -----------------------------------------------------------
+// UI-WA-103: the job reads its store through the CI variables of its job, so a case file that names a job script that reads one removes the
+// real ones before it starts anything.
+{
+  const open = fs.readdirSync(__dirname).filter((name) => name.endsWith('-cases.cjs')).filter((name) => {
+    const text = readText(path.join(__dirname, name));
+    return /ui-web-(?:a11y|screenshots)-job\.sh/.test(text) && !text.includes("require('./closed-env.cjs')");
+  });
+  eq('UI-WA-103 every case file that names a job script reading a store is closed off from the CI variables', '', open.join(' '));
+  const left = cp.spawnSync(process.execPath, ['-e', 'require(process.argv[1]); process.stdout.write(Object.keys(process.env).filter((n) => /^(CI|GITLAB_CI|CI_.*|AGENT_CORE_CI_.*)$/.test(n)).join(" "))', path.join(__dirname, 'closed-env.cjs')], { encoding: 'utf8', env: { ...process.env, CI: 'true', CI_API_V4_URL: 'http://x', CI_JOB_TOKEN: 't', GITLAB_CI: 'true', AGENT_CORE_CI_SERVER_URL: 'http://x' } });
+  eq('UI-WA-103 closed-env removes them', '0|', `${left.status}|${left.stdout}`);
+}
 
 // ---- the README table -------------------------------------------------------------------------------------
 const readme = read('README.md');
@@ -303,6 +319,7 @@ function loadOutcome(value) {
   eq('UI-WA-46 --release belongs to scan: self-test refuses it', 2, cli(['self-test', '--release']).status);
   eq('UI-WA-46 --release belongs to scan: check-routes refuses it', 2, cli(['check-routes', '--routes', 'r.txt', '--release']).status);
   eq('UI-WA-8 self-test takes no option', 2, cli(['self-test', '--out', 'o']).status);
+  eq('UI-WA-95 --screen-ids belongs to scan: self-test refuses it', 2, cli(['self-test', '--screen-ids', 's.txt']).status);
   const inside = cli(['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'src/ui/base/controls/btn/design/baselines/a11y')]);
   eq('UI-WA-8 UI-SCB-2 an --out inside the baselines folder of an entity is exit 2', 2, inside.status);
   check('UI-WA-8 UI-SCB-2 the message names the baselines folder', inside.stderr.includes('baselines folder'), inside.stderr);
@@ -323,6 +340,15 @@ function loadOutcome(value) {
   const noUrl = run(A11Y, ['scan', '--elements', path.join(root, 'elements.txt'), '--out', path.join(root, 'o'), '--root', root], { env: Object.assign({}, process.env, { UI_WEB_APP_URL: '' }) });
   eq('UI-WA-18 screens without UI_WEB_APP_URL are exit 2 before any browser starts', 2, noUrl.status);
   check('UI-WA-18 the message names the variable', noUrl.stderr.includes('UI_WEB_APP_URL'), noUrl.stderr);
+  // UI-WA-95: a release run takes no list of screens, and a list is never silent about what it leaves out
+  put(root, 'none.txt', `${SKIPPED}\n`);
+  put(root, 'ids.txt', '');
+  const listed = (extra) => run(A11Y, ['scan', '--elements', path.join(root, 'none.txt'), '--out', path.join(root, 'o'), '--screen-ids', path.join(root, 'ids.txt'), '--root', root].concat(extra), { env: Object.assign({}, process.env, { UI_WEB_APP_URL: 'http://localhost:9' }) });
+  const release = listed(['--release']);
+  eq('UI-WA-95 --screen-ids together with --release is a usage error', 2, release.status);
+  check('UI-WA-95 the message names both options', release.stderr.includes('--screen-ids') && release.stderr.includes('--release'), release.stderr);
+  const given = listed([]);
+  eq('UI-WA-95 scan says on one line how many listed screens it was not given', '0|ui-web-a11y: 1 of 1 listed screens not given to scan (--screen-ids)\n|ui-web-a11y: OK (0 states)\n', `${given.status}|${given.stderr}|${given.stdout}`);
 }
 
 // ---- UI-WA-2, UI-WA-7, UI-WA-19, UI-WA-20: the scan, against a stub driver ------------------------------------------------
@@ -367,15 +393,17 @@ function stubDriver(root, stories, screens, log) {
     };
   };
 }
-async function scan(root, elements, stories, screens, env, routesText, release) {
+async function scan(root, elements, stories, screens, env, routesText, release, screenIdsText) {
   put(root, 'elements.txt', elements);
   const routes = routesText === undefined ? undefined : path.join(root, 'routes.txt');
   if (routes !== undefined) put(root, 'routes.txt', routesText);
+  const screenIds = screenIdsText === undefined ? undefined : path.join(root, 'screen-ids.txt');
+  if (screenIds !== undefined) put(root, 'screen-ids.txt', screenIdsText);
   const log = [];
   const saved = process.env.UI_WEB_APP_URL;
   if (env && env.UI_WEB_APP_URL !== undefined) process.env.UI_WEB_APP_URL = env.UI_WEB_APP_URL; else delete process.env.UI_WEB_APP_URL;
   try {
-    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes, release: release === true }, stubDriver(root, stories, screens || {}, log));
+    const out = await gate.runScan({ root, elements: path.join(root, 'elements.txt'), out: path.join(root, 'out'), storybook: 'storybook-static', routes, release: release === true, screenIds }, stubDriver(root, stories, screens || {}, log));
     return { out, log };
   } catch (e) {
     return { error: e, log };
@@ -531,7 +559,15 @@ async function scan(root, elements, stories, screens, env, routesText, release) 
     const badUrl = await scan(root, `${SKIPPED}\n`, {}, {}, { UI_WEB_APP_URL: 'not a url' });
     check('UI-WA-24 a base URL that is not a URL is a usage error before the driver is created', badUrl.error !== undefined && /is not a URL/.test(badUrl.error.message) && badUrl.log.length === 0, badUrl.error && badUrl.error.message);
     const none = await scan(root, `${SKIPPED}\n`, {}, { home: {}, login: {}, gone: {} }, { UI_WEB_APP_URL: 'http://localhost:9' });
-    eq('UI-WA-21 a run with no element still checks every listed screen', 'ui-web-a11y: OK (3 states)\n', gate.renderScan(none.out).text);
+    eq('UI-WA-21 with no list of screens (a push, a release) a run with no element checks every listed screen', 'ui-web-a11y: OK (3 states)\n', gate.renderScan(none.out).text);
+    // UI-WA-93, UI-WA-95: `screenIds` narrows what is opened; the route check still counts every listed screen.
+    const narrow = await scan(root, `${SKIPPED}\n`, {}, { home: {} }, { UI_WEB_APP_URL: 'http://localhost:9' }, '/\n/login\n/gone\n/other\n', false, 'home\n');
+    eq('UI-WA-95 only the named screens are opened', 'create 640x480 screen home http://localhost:9/ steps=0 close', narrow.log.join(' '));
+    eq('UI-WA-95 a screen left out stays a covered route and only the uncovered one is a finding', 'ROUTE-NOT-COVERED /other', narrow.out.lines.join('\n'));
+    const nothing = await scan(root, `${SKIPPED}\n`, {}, {}, { UI_WEB_APP_URL: 'http://localhost:9' }, undefined, false, '');
+    eq('UI-WA-95 an empty list and no element opens no browser', '|0', `${nothing.log.join(' ')}|${nothing.out.count}`);
+    const stranger = await scan(root, `${SKIPPED}\n`, {}, {}, { UI_WEB_APP_URL: 'http://localhost:9' }, undefined, false, 'nope\n');
+    check('UI-WA-95 an id that is no listed screen is a usage error before the driver is created', stranger.error !== undefined && /"nope" is not a listed screen/.test(stranger.error.message) && stranger.log.length === 0, stranger.error && stranger.error.message);
     const noUrl = await scan(root, `${SKIPPED}\n`, {}, {}, {});
     check('UI-WA-18 screens listed with no base URL are a usage error before the driver is created', noUrl.error !== undefined && /UI_WEB_APP_URL/.test(noUrl.error.message) && noUrl.log.length === 0, noUrl.error && noUrl.error.message);
   }
@@ -748,7 +784,7 @@ case "$*" in
   *ui-web-a11y.cjs*) case "$2" in check-routes) exec "$REAL_NODE" "$@" ;; esac
     echo "node $*" >> "$STUB_LOG"
     args="$*"
-    case "$args" in *--routes*) cat "\${args##*--routes }" > "$STUB_LOG.routes" ;; esac
+    case "$args" in *--routes*) file="\${args##*--routes }"; cat "\${file%% *}" > "$STUB_LOG.routes" ;; esac
     case "$2" in
       self-test) exit "\${STUB_SELFTEST_STATUS:-0}" ;;
       *) exit "\${STUB_SCAN_STATUS:-0}" ;;
@@ -793,13 +829,18 @@ function job(root, mode, env, script) {
       UI_WEB_IMAGE: `$CI_REGISTRY_IMAGE/agent-core-ui-web:${table['Layer image tag']}`, CI_JOB_IMAGE: '',
     }, env || {}),
   });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [] };
+  // The store options of scan hold a temporary directory: the calls are compared without them, and `stores` keeps the mode of each scan.
+  const logged = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => l !== '') : [];
+  const stores = logged.map((l) => (/ --store (\S+) --store-dir \S+/.exec(l) || [])[1]).filter((m) => m !== undefined);
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, stores, calls: logged.map((l) => l.replace(/ --store \S+ --store-dir \S+/, '')) };
 }
 const NPM_CI = 'npm ci --no-audit --no-fund';
 const SELF = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs self-test';
 const SCAN = 'node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --elements ui-web-a11y/elements.txt --out ui-web-a11y';
 const freePort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 const { dead } = require('./pid-probe.cjs');
+// The lines the select of a job writes to standard error ahead of everything the job itself says.
+const SELECT_LINES = /^ui-affected: [^\n]*\n(?:reason: [^\n]*\n)*/;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -935,7 +976,7 @@ async function jobCases() {
     const url = `http://127.0.0.1:${port}`;
     const server = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(${port},'127.0.0.1')"`;
     const ok = job(root, 'mr', { UI_WEB_APP_START: server, UI_WEB_APP_URL: url, UI_WEB_APP_TIMEOUT: '30' });
-    eq('UI-WA-21 a merge request that touches no element still scans the listed screens (exit)', 0, ok.status);
+    eq('UI-WA-21 UI-WA-93 a merge request that touches no element still scans a listed screen it cannot link (exit)', 0, ok.status);
     eq('UI-WA-21 it installs, starts the application, runs the self-test and the scan, and builds no Storybook (no element)', [NPM_CI, SELF, SCAN].join('\n'), ok.calls.join('\n'));
     const refused = await new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(false); }); c.on('error', () => resolve(true)); });
     eq('UI-WA-18 the application is stopped when the job ends', true, refused);
@@ -991,6 +1032,70 @@ async function jobCases() {
     eq('UI-WA-17 and installs nothing', '', r.calls.join('\n'));
   }
 
+  // ---- the listed screens of a merge request (UI-WA-4, UI-WA-5, UI-WA-21, UI-WA-93 to UI-WA-96) ------------------------------
+  {
+    const HOME = 'src/features/profile/screens/home';
+    const ABOUT = 'src/features/profile/screens/about';
+    const port = await freePort();
+    const url = `http://127.0.0.1:${port}`;
+    const server = `node -e "require('http').createServer((q,s)=>s.end('ok')).listen(${port},'127.0.0.1')"`;
+    const env = { UI_WEB_APP_START: server, UI_WEB_APP_URL: url, UI_WEB_APP_TIMEOUT: '30' };
+    // The application is part of the base commit, so a merge request changes only what a case changes.
+    const application = (screens) => {
+      const root = jobProject({ viewport: '640x480', screens });
+      fx.git(root, 'checkout', '-q', 'main');
+      for (const [dir, route] of [[HOME, '/home'], [ABOUT, '/about']]) {
+        const name = path.posix.basename(dir);
+        put(root, `${dir}/design/samples/default.html`, '<p></p>');
+        put(root, `${dir}/design/${name}.json`, { level: 'screen', route, layout: 'main', builtFrom: ['DS-BTN'], states: [{ name: 'default', sample: `${dir}/design/samples/default.html` }] });
+        put(root, `${dir}/${name}.page.ts`, 'export const page = 1;\n');
+      }
+      put(root, `${HOME}/home.page.ts`, "import { state } from './state';\nexport const page = state;\n");
+      put(root, `${HOME}/state.ts`, 'export const state = 1;\n');
+      put(root, 'index.html', '<script type="module" src="/src/main.ts"></script>\n');
+      put(root, 'src/main.ts', "import './features/profile/screens/home/home.page';\nimport './features/profile/screens/about/about.page';\n");
+      fx.commitAll(root, 'application');
+      fx.git(root, 'push', '-q', 'origin', 'main');
+      fx.git(root, 'checkout', '-q', '-B', 'feature');
+      return root;
+    };
+    const commit = (root, rel, text) => { put(root, rel, text); fx.commitAll(root, rel); };
+    const ids = (root) => fs.readFileSync(path.join(root, 'ui-web-a11y/screens.txt'), 'utf8');
+    const linked = [{ id: 'home', path: '/home' }, { id: 'about', path: '/about' }];
+
+    const one = application(linked);
+    commit(one, `${HOME}/state.ts`, 'export const state = 2;\n');
+    const r = job(one, 'mr', env);
+    eq('UI-WA-93 UI-WA-21 a changed module of one screen: the scan gets that screen alone', `${[NPM_CI, SELF, `${SCAN} --screen-ids ui-web-a11y/screens.txt`].join('\n')}|home\n`, `${r.calls.join('\n')}|${ids(one)}`);
+    check('UI-WA-96 the job log says how many are selected and names the one left out', r.stdout.includes('ui-web-a11y: screens: 1 of 2 selected, 1 left out\nui-web-a11y: screen about left out\n'), r.stdout);
+    for (const mode of ['full', 'push']) {
+      const all = job(one, mode, Object.assign({ CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' }, env));
+      eq(`UI-WA-93 the ${mode} mode scans every listed screen`, 'home\nabout\n', ids(one));
+      check(`UI-WA-93 UI-WA-96 and says so without narrowing the scan (${mode})`, all.status === 0 && all.stdout.includes('ui-web-a11y: screens: 2 of 2 selected, 0 left out\n') && !all.calls.join('\n').includes('--screen-ids'), `${all.stdout}\n${all.stderr}`);
+    }
+
+    const none = application(linked);
+    commit(none, 'README.md', 'changed\n');
+    const out = job(none, 'mr', env);
+    eq('UI-WA-4 every screen left out and no element ends green before the install (exit, calls)', '0|', `${out.status}|${out.calls.join('\n')}`);
+    check('UI-WA-4 UI-WA-96 it names the screens left out and then says it is skipped', out.stdout.endsWith('ui-web-a11y: screens: 0 of 2 selected, 2 left out\nui-web-a11y: screen home left out\nui-web-a11y: screen about left out\nui-web-a11y: skipped (no affected element)\n'), out.stdout);
+    const unset = job(none, 'mr', { UI_WEB_APP_URL: url });
+    eq('UI-WA-4 UI-WA-18 the settings of the application are checked before that exit', 2, unset.status);
+    // With route coverage on the run goes on; no screen is to be scanned, so the application is not started.
+    const routed = job(none, 'mr', { UI_WEB_ROUTES: "printf '/home\\n/about\\n'", UI_WEB_APP_START: 'exit 3', UI_WEB_APP_URL: url });
+    eq('UI-WA-4 UI-WA-5 with route coverage on and no screen to scan the application is not started', '0|1', `${routed.status}|${routed.calls.filter((c) => c.startsWith('node ')).length}`);
+    check('UI-WA-95 the scan gets the routes and the empty list of screens', routed.calls.some((c) => c.includes(' --routes ') && c.endsWith(' --screen-ids ui-web-a11y/screens.txt')) && ids(none) === '', routed.calls.join('\n'));
+    commit(none, 'package-lock.json', '{ }');
+    const lock = job(none, 'mr', env);
+    check('UI-WA-94 UI-WA-96 a changed lockfile scans every listed screen and names the path', lock.status === 0 && lock.stdout.includes('ui-web-a11y: every listed screen selected: package-lock.json is not accounted for by the selection\n') && ids(none) === 'home\nabout\n' && !lock.calls.join('\n').includes('--screen-ids'), `${lock.stdout}\n${lock.stderr}`);
+
+    const unlinked = application(linked.concat({ id: 'menu', path: '/home', steps: [{ click: '#menu' }] }));
+    commit(unlinked, 'README.md', 'changed\n');
+    const u = job(unlinked, 'mr', env);
+    eq('UI-WA-4 UI-WA-93 an unlinked entry is scanned although nothing is reached', `${[NPM_CI, SELF, `${SCAN} --screen-ids ui-web-a11y/screens.txt`].join('\n')}|menu\n`, `${u.calls.join('\n')}|${ids(unlinked)}`);
+    check('UI-WA-96 and named with its reason', u.stdout.includes('ui-web-a11y: screen menu always selected: it has steps or setup\n'), u.stdout);
+  }
+
   // ---- route coverage in the body of the jobs (UI-WA-39, UI-WA-42, UI-WA-43, UI-WA-44)
   {
     const ROUTES = 'UI_WEB_ROUTES';
@@ -1017,7 +1122,7 @@ async function jobCases() {
       const early = job(docs, 'mr');
       check('UI-WA-43 the early green exit prints its own line only: no coverage line, no file', !early.stdout.includes('route coverage') && !fs.existsSync(path.join(docs, 'ui-web-a11y/route-coverage.txt')), early.stdout);
     }
-    // coverage on, no screen, no element: no early exit, the install, the self-test and the scan
+    // coverage on, no screen, no element: no early exit, the install and the scan, and no self-test as nothing is scanned (UI-WA-106)
     {
       const root = jobProject();
       put(root, 'README.md', 'changed\n');
@@ -1025,16 +1130,18 @@ async function jobCases() {
       const r = job(root, 'mr', { [ROUTES]: 'echo routes >> "$STUB_LOG"; printf "/\\n\\n/hero/:id\\n"' });
       eq('UI-WA-44 on with nothing selected: no early exit, the exit is the scan\'s', 0, r.status);
       check('UI-WA-44 the skipped line is not printed', !r.stdout.includes('ui-web-a11y: skipped'), r.stdout);
-      eq('UI-WA-39 UI-WA-21 the install, then the routes command, no Storybook build, the self-test, the scan with the routes file', [NPM_CI, 'routes', SELF].join('\n'), r.calls.slice(0, 3).join('\n'));
-      check('UI-WA-44 the scan gets --routes with a file', r.calls.length === 4 && r.calls[3].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
+      eq('UI-WA-39 UI-WA-105 the install, then the routes command, no Storybook build and no self-test, the scan with the routes file', [NPM_CI, 'routes'].join('\n'), r.calls.slice(0, 2).join('\n'));
+      check('UI-WA-44 the scan gets --routes with a file', r.calls.length === 3 && r.calls[2].startsWith(`${SCAN} --routes `), r.calls.join('\n'));
       eq('UI-WA-39 the file holds the standard output of the command, as printed', '/\n\n/hero/:id\n', copyOf(root));
       check('UI-WA-42 on: route-coverage.txt is not written, and the off line is not printed', !fs.existsSync(path.join(root, 'ui-web-a11y/route-coverage.txt')) && !r.stdout.includes('route coverage off'));
-      const file = (r.calls[3] || "").slice(`${SCAN} --routes `.length);
+      const file = (r.calls[2] || "").slice(`${SCAN} --routes `.length);
       check('UI-WA-39 the route list lives outside the artifact and is removed when the job ends', !file.startsWith('ui-web-a11y/') && !fs.existsSync(file), file);
       eq('UI-WA-44 the scan status passes through: findings are exit 1', 1, job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SCAN_STATUS: '1' }).status);
-      const st = job(root, 'mr', { [ROUTES]: 'echo /x', STUB_SELFTEST_STATUS: '1' });
+      const changed = jobProject();
+      card(changed);
+      const st = job(changed, 'mr', { [ROUTES]: 'echo /x', STUB_SELFTEST_STATUS: '1' });
       eq('UI-WA-44 UI-WA-13 a failing self-test still turns the job red, with the scan not run', 1, st.status);
-      eq('UI-WA-44 and the scan does not run', 2, st.calls.length);
+      eq('UI-WA-44 and the scan does not run', [NPM_CI, 'built', SELF].join('\n'), st.calls.join('\n').replace('\nroutes', ''));
       eq('UI-WA-44 the full mode does the same', 0, job(root, 'full', { [ROUTES]: 'echo /x' }).status);
     }
     // the command fails, prints nothing or prints a bad line: exit 1, one message, no scan, after the install only
@@ -1044,16 +1151,16 @@ async function jobCases() {
       fx.commitAll(root, 'docs only');
       const failed = job(root, 'mr', { [ROUTES]: 'echo /x; exit 3' });
       eq('UI-WA-42 a failing routes command is exit 1', 1, failed.status);
-      eq('UI-WA-42 with the one message naming its status', 'ui-web-a11y: the routes command exited with status 3\n', failed.stderr);
+      eq('UI-WA-42 with the one message naming its status', 'ui-web-a11y: the routes command exited with status 3\n', failed.stderr.replace(SELECT_LINES, ''));
       eq('UI-WA-42 the install ran, nothing after it', [NPM_CI].join('\n'), failed.calls.join('\n'));
       check('UI-WA-42 no OK line and no route finding', !/OK|ROUTE-NOT-COVERED/.test(failed.stdout), failed.stdout);
       const silent = job(root, 'mr', { [ROUTES]: 'true' });
       eq('UI-WA-42 a command that prints nothing is exit 1', 1, silent.status);
-      eq('UI-WA-42 with its message', 'ui-web-a11y: the routes command printed no route\n', silent.stderr);
+      eq('UI-WA-42 with its message', 'ui-web-a11y: the routes command printed no route\n', silent.stderr.replace(SELECT_LINES, ''));
       eq('UI-WA-42 blank output counts as nothing', 1, job(root, 'mr', { [ROUTES]: 'echo; echo "  "' }).status);
       const bad = job(root, 'mr', { [ROUTES]: 'echo /a; echo hello' });
       eq('UI-WA-42 a malformed line is exit 1', 1, bad.status);
-      eq('UI-WA-42 with its message naming the line', 'ui-web-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr);
+      eq('UI-WA-42 with its message naming the line', 'ui-web-a11y: the routes command printed a line that is not a route: hello\n', bad.stderr.replace(SELECT_LINES, ''));
       eq('UI-WA-42 and no self-test or scan runs', [NPM_CI].join('\n'), bad.calls.join('\n'));
     }
     // the routes command runs after the install and before the Storybook build and the start of the application
@@ -1085,7 +1192,7 @@ async function jobCases() {
     fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
     const r = job(root, 'full');
     eq('UI-WEB-44 the accessibility job refuses a tree without storybook (exit)', 2, r.status);
-    eq('UI-WEB-44 the refusal names storybook and the job', 'ui-web-a11y: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.trim());
+    eq('UI-WEB-44 the refusal names storybook and the job', 'ui-web-a11y: the package storybook is missing from the installed dependencies; add it to the project\'s dependencies (the image carries no Storybook)', r.stderr.replace(SELECT_LINES, '').trim());
     eq('UI-WEB-44 nothing ran after the install: no build, no self-test, no scan', NPM_CI, r.calls.join('\n'));
   }
   // ---- the install step shared with the screenshot jobs (UI-WA-5, UI-WA-14)

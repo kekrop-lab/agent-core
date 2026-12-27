@@ -106,8 +106,12 @@
  *     name: "<unique-tool-name>",           // non-empty string
  *     description: "<what an agent reads>", // non-empty string
  *     inputSchema: { ... },                 // a plain object (JSON Schema)
- *     handler(args) { ... }                 // sync or async function
+ *     handler(args, call) { ... }           // sync or async function
  *   }
+ *
+ * `call` (call-context.cjs) carries the abort signal of this one call, its
+ * start time and `progress(message)`; a tool that neither waits nor needs to
+ * stop ignores it.
  *
  * `handler` receives the "arguments" object from the "tools/call" request
  * (defaulted to {} when omitted) and returns (or resolves to) a
@@ -233,6 +237,7 @@ const readline = require('readline');
 const { assertSchemaSupported, validateToolArgs } = require('./schema-validate.cjs');
 const policy = require('./policy.cjs');
 const ctxLib = require('./context.cjs');
+const { createCall, CallStoppedError } = require('./call-context.cjs');
 const callJournal = require('./call-journal.cjs');
 const { ruleFromReason } = require('./refusal-rule.cjs');
 
@@ -585,7 +590,39 @@ function extractReasonText(normalizedResult) {
   }
 }
 
+// The calls now running, for notifications/cancelled and the end of input (MCP-VAL-11).
+const runningCalls = new Set();
+
+/** An id that is finished, unknown or of another type matches no running call and is ignored. */
+function cancelCalls(params) {
+  if (!params || typeof params !== 'object') return;
+  for (const entry of runningCalls) {
+    if (entry.id === params.requestId) entry.call.abort(typeof params.reason === 'string' ? params.reason : undefined);
+  }
+}
+
 async function handleToolsCall(registry, id, params) {
+  const meta = params && params._meta;
+  const token = meta && meta.progressToken;
+  const call = createCall({
+    progressToken: typeof token === 'string' || typeof token === 'number' ? token : undefined,
+    send: writeFrame,
+  });
+  const entry = { id, call };
+  runningCalls.add(entry);
+  try {
+    await runToolsCall(registry, id, params, call);
+  } finally {
+    call.finish();
+    runningCalls.delete(entry);
+  }
+}
+
+async function runToolsCall(registry, id, params, call) {
+  // A cancelled request gets no response, as MCP says (MCP-VAL-11).
+  const respond = (frame) => {
+    if (!call.signal.aborted) writeFrame(frame);
+  };
   // THE CALL JOURNAL (#498) — one record per "tools/call", written through
   // `call-journal.cjs` at every exit point below, timed from here so the
   // duration covers the permission gate, schema validation and the
@@ -598,6 +635,11 @@ async function handleToolsCall(registry, id, params) {
   const journalStartedAt = Date.now();
   const journalRole = typeof process.env.MCP_GITLAB_ROLE === 'string' ? process.env.MCP_GITLAB_ROLE : null;
   function journal(toolName, outcome, reason, ruleLeg) {
+    const cancelled = call.signal.aborted;
+    if (cancelled) {
+      const why = call.cancelReason ? ` (reason: ${call.cancelReason})` : '';
+      reason = `cancelled by the client${why}${reason ? `: ${reason}` : ''}`;
+    }
     callJournal.record({
       tool: toolName || null,
       role: journalRole,
@@ -610,7 +652,7 @@ async function handleToolsCall(registry, id, params) {
     // refusal is read back out of its text. Only the rule NAME is journaled.
     // Never throws, never changes the response.
     try {
-      if (ruleHitJournal && toolName && (ruleLeg || outcome === 'refusal')) {
+      if (ruleHitJournal && toolName && !cancelled && (ruleLeg || outcome === 'refusal')) {
         ruleHitJournal.record({
           source: toolName,
           rule: `${toolName}:${ruleLeg || ruleFromReason(reason, toolName)}`,
@@ -626,13 +668,13 @@ async function handleToolsCall(registry, id, params) {
 
   if (!params || typeof params !== 'object' || typeof params.name !== 'string') {
     journal(null, 'error', 'tools/call requires a string "name" param');
-    writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, 'tools/call requires a string "name" param'));
+    respond(errorFrame(id, RPC_ERROR.INVALID_PARAMS, 'tools/call requires a string "name" param'));
     return;
   }
   const tool = registry.get(params.name);
   if (!tool) {
     journal(params.name, 'error', `unknown tool "${params.name}"`);
-    writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, `unknown tool "${params.name}"`));
+    respond(errorFrame(id, RPC_ERROR.INVALID_PARAMS, `unknown tool "${params.name}"`));
     return;
   }
 
@@ -649,7 +691,7 @@ async function handleToolsCall(registry, id, params) {
     role = resolveCallerRole();
   } catch (err) {
     journal(tool.name, 'error', err.message);
-    writeFrame(errorFrame(id, RPC_ERROR.INTERNAL_ERROR, err.message));
+    respond(errorFrame(id, RPC_ERROR.INTERNAL_ERROR, err.message));
     return;
   }
 
@@ -680,7 +722,7 @@ async function handleToolsCall(registry, id, params) {
   const permission = policy.checkToolPermission(role, tool.name, args, context);
   if (!permission.ok) {
     journal(tool.name, 'refusal', permission.reason, 'permission-denied');
-    writeFrame(resultFrame(id, permissionRefusedToolResult(permission)));
+    respond(resultFrame(id, permissionRefusedToolResult(permission)));
     return;
   }
 
@@ -700,24 +742,28 @@ async function handleToolsCall(registry, id, params) {
   const validation = validateToolArgs(tool, args);
   if (!validation.ok) {
     journal(tool.name, 'error', validation.message, 'schema-invalid');
-    writeFrame(errorFrame(id, RPC_ERROR.INVALID_PARAMS, validation.message));
+    respond(errorFrame(id, RPC_ERROR.INVALID_PARAMS, validation.message));
     return;
   }
 
   let raw;
   try {
-    raw = await tool.handler(args);
+    raw = await tool.handler(args, call);
   } catch (err) {
+    if (err instanceof CallStoppedError) {
+      journal(tool.name, 'refusal', err.message);
+      return;
+    }
     // An exception escaping a handler is a bug in that handler, not a
     // deliberate refusal — it stays a transport-level JSON-RPC error, never
     // masqueraded as a normal tool result.
     journal(tool.name, 'error', `tool "${params.name}" handler threw: ${err.message}`);
-    writeFrame(errorFrame(id, RPC_ERROR.TOOL_HANDLER_ERROR, `tool "${params.name}" handler threw: ${err.message}`));
+    respond(errorFrame(id, RPC_ERROR.TOOL_HANDLER_ERROR, `tool "${params.name}" handler threw: ${err.message}`));
     return;
   }
   const normalized = normalizeToolResult(raw);
   journal(tool.name, normalized.isError ? 'refusal' : 'ok', normalized.isError ? extractReasonText(normalized) : null);
-  writeFrame(resultFrame(id, normalized));
+  respond(resultFrame(id, normalized));
 }
 
 function handleInitialize(id) {
@@ -764,6 +810,10 @@ function handleMessage(registry, msg) {
         // it are already turned into frames, never left to reject here.
         handleToolsCall(registry, msg.id, msg.params);
       }
+      return;
+    case 'notifications/cancelled':
+      if (hasId) writeFrame(errorFrame(msg.id, RPC_ERROR.METHOD_NOT_FOUND, `unknown method "${method}"`));
+      else cancelCalls(msg.params);
       return;
     default:
       // Any other notification (e.g. "notifications/initialized") is
@@ -837,6 +887,8 @@ function main() {
   // `journalRole` uses, rather than any per-call state (there is none left
   // by the time stdin closes).
   rl.on('close', () => {
+    // The end of input aborts every running call (MCP-VAL-11). The exit below leaves them no journal line.
+    for (const entry of runningCalls) entry.call.abort('the client closed its input');
     const role = typeof process.env.MCP_GITLAB_ROLE === 'string' ? process.env.MCP_GITLAB_ROLE : null;
     callJournal.record({
       tool: null,

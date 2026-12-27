@@ -614,7 +614,7 @@ for (const platform of ['angular', 'rn']) {
     ['a JSON array', '[]', ' must be a JSON object'],
     ['a JSON string', '"x"', ' must be a JSON object'],
     ['null', 'null', ' must be a JSON object'],
-    ['an unknown key', '{"partElement": []}', ': unknown key partElement (known: partElements, domainWords)'],
+    ['an unknown key', '{"partElement": []}', ': unknown key partElement (known: partElements, domainWords, failRepeatedNotes)'],
     ['a value that is no array', '{"partElements": "DS-BUTTON"}', ': partElements must be an array of palette element IDs'],
     ['an entry that is no string', '{"partElements": [1]}', ': partElements entry 1 must match DS-[A-Z0-9]+(-[A-Z0-9]+)*'],
     ['an entry that is no ID', '{"partElements": ["button"]}', ': partElements entry "button" must match DS-[A-Z0-9]+(-[A-Z0-9]+)*'],
@@ -632,6 +632,9 @@ for (const platform of ['angular', 'rn']) {
   eq('UI-SCK-24 every unknown ID is named', 'ui-structure: .claude/ui-structure.json: partElements: unknown palette element DS-BUTON\n.claude/ui-structure.json: partElements: unknown palette element DS-FILD\n',
     refuse('two unknown IDs', '{"partElements": ["DS-BUTON", "DS-FILD"]}'));
 }
+
+// ---- UI-SCK-46 to UI-SCK-48: repeated-note
+require('./ui-structure-note-cases.cjs')();
 
 // ---- UI-SCK-16: the CI job -------------------------------------------------------------------------------------------------------------------------
 {

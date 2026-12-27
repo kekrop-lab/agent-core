@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { check, eq, tmp, put, finish } = require('./ui-assert.cjs');
 const fx = require('./ui-web-fixture.cjs');
+const { prove } = require('./ui-web-embed-tail-proof.cjs');
 
 const embed = require(path.join(fx.repo, 'stack', 'ui-web', 'tooling', 'ui-web-embed.cjs'));
 const { UsageError } = require(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-linkage.cjs'));
@@ -85,7 +86,7 @@ function project(states, files = {}, extras = false) {
 }
 
 const read = (root, rel) => fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
-async function exec(root, command, ...extra) {
+async function execOnly(root, command, ...extra) {
   try {
     const r = await embed.run(embed.parseArgs([command, '--root', root, ...extra]));
     return { code: r.code, lines: r.lines };
@@ -94,7 +95,14 @@ async function exec(root, command, ...extra) {
     throw e;
   }
 }
+async function exec(root, command, ...extra) {
+  const r = await execOnly(root, command, ...extra);
+  if (command === 'check') await prove(root, r.lines, async (copy) => (await execOnly(copy, 'check', ...extra)).lines, check);
+  return r;
+}
 const sum = (r) => `${r.code} ${r.lines.join('|')}`;
+// UI-WEB-666: the tail of a pair that closing the slot of the box would separate.
+const TAIL = '; the samples differ only inside slot "body" of DS-BOX: data-ds-closed-slot="body" on it, directly behind data-ds-slot, in every state sample makes that content part of the state';
 const IND = (second, s1, s2, line = 1) => `EMBED-STATE-INDISTINCT ${SAMPLE('panel', second)}:${line} DS-PANEL ${s1} ${s2}`;
 const CLS = (rel, line, name, reason) => `EMBED-CLOSED-SLOT ${rel}:${line} ${name} ${reason}`;
 const NO_RECORD = 'no slot record of that name on the node';
@@ -108,7 +116,7 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
   // ---- UI-WEB-397, UI-WEB-398, UI-WEB-399, UI-WEB-400, UI-WEB-404: the reproduction ----------------------------------------------------------
   {
     const without = project(PAIR(''));
-    eq('UI-WEB-400 UI-WEB-330 UI-WEB-335 without the attribute the slot passes through as on master: two states that differ only in its content are EMBED-STATE-INDISTINCT', `1 ${IND('loading', 'default', 'loading', 1)}`, sum(await exec(without, 'check')));
+    eq('UI-WEB-400 UI-WEB-330 UI-WEB-335 without the attribute the slot passes through as on master: two states that differ only in its content are EMBED-STATE-INDISTINCT', `1 ${IND('loading', 'default', 'loading', 1)}${TAIL}`, sum(await exec(without, 'check')));
     const root = project(PAIR(CLOSED()));
     eq('UI-WEB-397 UI-WEB-400 with data-ds-closed-slot the same two states are distinct and check is clean (an instance of the box in each sample, both unchanged)', `0 ${OK(2)}`, sum(await exec(root, 'check')));
     const before = `${read(root, SAMPLE('panel', 'default'))}|${read(root, SAMPLE('panel', 'loading'))}`;
@@ -353,7 +361,7 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
     const root = project(states, {}, true);
     eq('UI-WEB-178 UI-WEB-397 UI-WEB-400 a nested instance whose root is the slot: two states that differ only in its closed fill are distinct and check is clean (the pair sample of the project holds two instances too)', `0 ${OK(4)}`, sum(await exec(root, 'check')));
     eq('UI-WEB-399 and refresh changes nothing', '0 ui-web-embed: OK (0 refreshed, 4 unchanged)', sum(await exec(root, 'refresh')));
-    check('UI-WEB-400 without the attribute the same pair is indistinct', (await exec(project({ default: panel(`  ${tray('A')}`), loading: panel(`  ${tray('B')}`) }, {}, true), 'check')).lines.includes(IND('loading', 'default', 'loading')));
+    check('UI-WEB-400 without the attribute the same pair is indistinct', (await exec(project({ default: panel(`  ${tray('A')}`), loading: panel(`  ${tray('B')}`) }, {}, true), 'check')).lines.includes(`${IND('loading', 'default', 'loading')}; the samples differ only inside slot "items" of DS-TRAY: data-ds-closed-slot="items" on it, directly behind data-ds-slot, in every state sample makes that content part of the state`));
     // The record and the attribute of the root come after the state, in that order, whatever order the author wrote them in.
     const askew = project({ default: panel('  <div data-ds="DS-TRAY@1" class="tray" data-ds-closed-slot="items" data-ds-state="default" data-ds-slot="items">A</div>') }, {}, true);
     await exec(askew, 'refresh');
@@ -602,7 +610,7 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
       eq('UI-WEB-432 UI-WEB-155 the screen instance of the state with fewer nodes is clean and refresh changes nothing', `0 ${OK(10)}|${NO_DRIFT(10)}`, `${sum(await exec(grownRoot, 'check'))}|${sum(await exec(grownRoot, 'refresh'))}`);
       // The same states without the closed slot pass the fill through, so the extra node is no difference: they are indistinct, as ever.
       const openGrown = { default: panel(`  ${box('Box', fill2)}`), loading: panel(`  ${box('Box', `${fill2}${extra}`)}`) };
-      eq('UI-WEB-400 without the attribute the same pair is EMBED-STATE-INDISTINCT', `1 ${IND('loading', 'default', 'loading')}`, sum(await exec(project(openGrown), 'check')));
+      eq('UI-WEB-400 without the attribute the same pair is EMBED-STATE-INDISTINCT', `1 ${IND('loading', 'default', 'loading')}${TAIL}`, sum(await exec(project(openGrown), 'check')));
       // Two states that differ only by a text or a slot content at a mark inside the fill are indistinct again (the accepted cost).
       const texts = { default: base, loading: panel(`  ${closedBox('Box', `${box('Uno', 'a')}${box('Dos', 'z')}`)}`) };
       eq('UI-WEB-433 two states that differ only by the text and the slot content at marks inside a closed fill are EMBED-STATE-INDISTINCT', `1 ${IND('loading', 'default', 'loading')}`, sum(await exec(project(texts), 'check')));
@@ -631,7 +639,7 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
       const fills = fresh({ default: nested }, onPage('<div data-ds-slot="body">mine</div>'));
       check('UI-WEB-435 UI-WEB-398 the closed slots at any depth are no mark: an instance that fills their name is EMBED-NO-SLOT', (await exec(fills, 'check')).lines.includes(`EMBED-NO-SLOT ${PAGE}:3 DS-PANEL default body`));
       const states = { default: nested, loading: panel(`  ${closedBox('Box', `${closedBox('In', box('Deep', 'e'))}${ONE}`)}`) };
-      eq('UI-WEB-435 UI-WEB-433 states that differ only by the slot content of a mark below a nested closed slot are indistinct', `1 ${IND('loading', 'default', 'loading')}`, sum(await exec(project(states), 'check')));
+      eq('UI-WEB-435 UI-WEB-433 states that differ only by the slot content of a mark below a nested closed slot are indistinct', `1 ${IND('loading', 'default', 'loading')}${TAIL}`, sum(await exec(project(states), 'check')));
       const states2 = { default: nested, loading: panel(`  ${closedBox('Box', `${closedBox('In', `${deep}<i>x</i>`)}${ONE}`)}`) };
       eq('UI-WEB-435 UI-WEB-400 and a node added below a nested closed slot tells them apart', `0 ${OK(8)}`, sum(await exec(project(states2), 'check')));
     }
@@ -675,7 +683,7 @@ const SUMMARY = (e, c, u, a) => `ui-web-embed: convert ${e} elements marked, ${c
       const plainEl = { default: panel(`  ${closedBox('Box', box('One', '<i>x</i>'))}`), loading: panel(`  ${closedBox('Box', box('One', '<i>y</i>'))}`) };
       eq('UI-WEB-437 UI-WEB-433 a slot that holds a plain element is closed implicitly: two states that differ only in that element are distinct', `0 ${OK(4)}`, sum(await exec(project(plainEl), 'check')));
       const textOnly = { default: panel(`  ${closedBox('Box', box('One', ' x &amp; y '))}`), loading: panel(`  ${closedBox('Box', box('One', 'z'))}`) };
-      eq('UI-WEB-437 UI-WEB-433 a slot of text only, white space and a character reference included, is a mark: the two states are indistinct', `1 ${IND('loading', 'default', 'loading')}`, sum(await exec(project(textOnly), 'check')));
+      eq('UI-WEB-437 UI-WEB-433 a slot of text only, white space and a character reference included, is a mark: the two states are indistinct', `1 ${IND('loading', 'default', 'loading')}${TAIL}`, sum(await exec(project(textOnly), 'check')));
       const plainRoot = await settled({ default: plainEl.default });
       const plainMine = read(plainRoot, PAGE).replace('>One<', '>Mine one<');
       put(plainRoot, PAGE, plainMine.replace('<i>x</i>', '<i>q</i>'));

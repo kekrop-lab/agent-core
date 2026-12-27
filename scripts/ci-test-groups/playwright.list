@@ -3,12 +3,16 @@ sh tests/ui-web-a11y-browser.test.sh
 sh tests/ui-web-a11y-modal-browser.test.sh
 sh tests/ui-web-a11y-shadow-browser.test.sh
 sh tests/ui-web-a11y-frames-browser.test.sh
+sh tests/ui-web-a11y-lazy-frames-browser.test.sh
 sh tests/ui-web-a11y-handover-browser.test.sh
 sh tests/ui-web-a11y-late-look-browser.test.sh
 sh tests/ui-web-a11y-unscanned-browser.test.sh
 sh tests/ui-web-a11y-walk-start-browser.test.sh
 sh tests/ui-web-a11y-stories-browser.test.sh
 sh tests/ui-web-a11y-settle-browser.test.sh
+sh tests/ui-web-a11y-store-browser.test.sh
+sh tests/ui-web-a11y-store-requests-browser.test.sh
+sh tests/ui-a11y-job-stop.test.sh
 sh tests/ui-web-icons-browser.test.sh
 sh tests/ui-rn-a11y-browser.test.sh
 sh tests/ui-rn-a11y-modal-browser.test.sh
@@ -40,4 +44,5 @@ sh tests/ui-rn-story-wait-browser.test.sh
 sh tests/ui-story-wait-phases-browser.test.sh
 sh tests/ui-web-capture-no-fullpage-browser.test.sh
 sh tests/ui-story-play-failure-browser.test.sh
+sh tests/ui-web-shot-loaded-browser.test.sh
 sh tests/ui-app-root-web-tools.test.sh

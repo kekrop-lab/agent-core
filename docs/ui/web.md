@@ -81,10 +81,11 @@ Nobody edits `tokens.css` by hand: a change is made in the sources and rebuilt.
 
 ### UI-WEB-8 — A token is used in CSS as `var(--<token name>)`, and a name no stylesheet of the design defines is rejected
 - **kind:** req
-- **depends:** UI-WEB-6
+- **depends:** UI-WEB-6, UI-WEB-620
 
 The reference form is `var(--color-brand-primary)` for the token `color.brand.primary`. A `var()` naming a custom property that none of `tokens.css`, the style layer files and the `design/*.css` stylesheets of the entities (the input `UI_WEB_ENTITIES_INPUT`) defines is a lint failure, so a mistyped token name cannot pass as a fallback to the browser's initial value.
 A custom property declared in the `design/` stylesheet of any entity is defined for every stylesheet of the project, as one in the style layer is; no registry file is kept, because a block sets the hook of a base element nested in it.
+A frame stylesheet (UI-WEB-620) is the exception: a name that only frame stylesheets declare is defined for frame stylesheets and for no other.
 A fallback in `var(--name, ...)` is allowed only when it is itself a token reference.
 
 ### UI-WEB-9 — A colour literal is a raw value

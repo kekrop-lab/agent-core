@@ -336,7 +336,7 @@ function bashPayload(command, extra) {
   const tools = path.join(repoRoot, 'tooling', 'mcp-gitlab', 'tools');
   const read = (f) => fs.readFileSync(path.join(tools, f), 'utf8');
   const sources = {
-    mr_merge: ['lib/merge-gate.cjs'],
+    mr_merge: ['lib/merge-gate.cjs', 'mr-merge.cjs', '../call-context.cjs'],
     status_transition: ['lib/round-boundary.cjs'],
     handoff_accept: ['lib/round-boundary.cjs'],
     item_close: ['item-close.cjs'],
@@ -351,7 +351,7 @@ function bashPayload(command, extra) {
       // or an item-close refusal text that starts with `leg:`. An ok-result's `rule: 'leg'` does not count.
       // sibling_issue_create names its rule in the refusal payload (`rule: 'leg'`), which the journal reads from the JSON.
       const payloadRule = tool === 'sibling_issue_create' ? '|\\brule: \'' + leg + '\'' : '';
-      const re = new RegExp('\\b(?:fail|refuse)\\(\\s*\'' + leg + '\'|' + String.fromCharCode(96) + leg + ': ' + payloadRule);
+      const re = new RegExp('\\b(?:fail|refuse|refusal|CallStoppedError)\\(\\s*\'' + leg + '\'|' + String.fromCharCode(96) + leg + ': ' + payloadRule);
       check(`tool-leg-${tool}:${leg}-is-produced-by-the-code`, re.test(text));
     }
   }

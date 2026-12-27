@@ -4,6 +4,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const cp = require('child_process');
 const fs = require('fs');
 const path = require('path');

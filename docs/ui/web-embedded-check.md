@@ -7,9 +7,9 @@ What makes the expansion the same as the one of `refresh` is UI-WEB-170. The opt
 
 ### UI-WEB-162 — `check` prints one `EMBED-DRIFT` line per drifted instance, the other findings as `refresh` defines them, and exits 0, 1 or 2 as `refresh` does
 - **kind:** req
-- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-580
+- **depends:** UI-WEB-153, UI-WEB-154, UI-WEB-159, UI-WEB-161, UI-WEB-169, UI-WEB-171, UI-WEB-172, UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224, UI-WEB-580, UI-WEB-660, UI-WEB-668
 
-A drifted instance is `EMBED-DRIFT <file>:<line> <ID> <state>`, the line being that of its start tag as in UI-WEB-153. The findings of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222 and UI-WEB-224 are printed for the same causes and in the same shape, and `EMBED-EXTENSION` (UI-WEB-159) is a non-failing line. All lines are sorted by text in byte order.
+A drifted instance is `EMBED-DRIFT <file>:<line> <ID> <state>`, the line being that of its start tag as in UI-WEB-153. The findings of UI-WEB-181, UI-WEB-182, UI-WEB-187, UI-WEB-218, UI-WEB-222, UI-WEB-224 and UI-WEB-660 are printed for the same causes and in the same shape, and `EMBED-EXTENSION` (UI-WEB-159) is a non-failing line. All lines are sorted by text in byte order. The line may end with the tail of UI-WEB-668, which follows `<state>`.
 An instance skipped for want of a state (UI-WEB-171) prints no line, and `EMBED-UNPARSABLE` follows UI-WEB-172. With no finding the output ends with `ui-web-embed: OK (<K> checked, <S> unmarked)`, K being the number of instances compared and S the number skipped, after the non-failing lines; the copies of UI-WEB-580 are part of S and lengthen the line. Exit 0 is no finding, 1 a finding, 2 a usage error or a bad config, each as UI-WEB-154 decides it; an unknown option, `--adopt-state` and an unreadable `--elements` file are exit 2.
 
 ### UI-WEB-163 — `check --elements <file>` judges, in every sample, the instances of the listed elements and of the elements that embed them, and the default is every instance in every sample
@@ -28,10 +28,10 @@ Every other drift, an instance tagged with the current version or with no versio
 
 ### UI-WEB-165 — The job `ui-web-screenshots` runs `check` first, before the Storybook build and `compare`, in the same job, in its modes `mr`, `push` and `full`
 - **kind:** req
-- **depends:** UI-WEB-32, UI-WEB-33, UI-WEB-34, UI-WEB-67, UI-WEB-163, UI-WEB-164
+- **depends:** UI-WEB-32, UI-WEB-33, UI-WEB-34, UI-WEB-67, UI-WEB-163, UI-WEB-164, UI-WEB-613, UI-WEB-653
 
 `sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh` runs, before the Storybook build of UI-WEB-33, `ui-web-embed.cjs check`: with `--elements ui-web-screenshots/elements.txt` in the merge request mode, with no `--elements` in the push mode and the release mode, and with `--release` in the release mode only (UI-WEB-164). A merge request run does not judge the instances of other elements (UI-WEB-163); the push and release runs do. A run that ends at once for lack of an element (UI-WEB-32) runs no check, and the other jobs of the layer run none.
-The findings are in the job log; the build and `compare` run whatever `check` found, so one run reports both. The job exits 2 at once when `check` exits 2, before the build; otherwise it exits 1 when either step exits 1 and 0 when both exit 0. A drift therefore fails the job in the same pipeline as the mismatch it explains, with a line that names the instance.
+The findings are in the job log; any build and `compare` run whatever `check` found, so one run reports both. A `check` status other than 0 or 1 (2 usage or config error, 3 UI-WEB-613) ends the job at once with it, before install and build; otherwise it exits 1 when either step exits 1 and 0 when both exit 0. A drift therefore fails the job in the same pipeline as the mismatch it explains, with a line that names the instance.
 
 ### UI-WEB-166 — The check adds no job and opens no page: it reads sample files inside the job, in its image
 - **kind:** req

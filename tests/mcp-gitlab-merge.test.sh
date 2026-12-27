@@ -153,6 +153,7 @@
 # started running, before anything else — see tests/lib/mark-ran.sh
 # for what this writes and why.
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export TREE_LISTING="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/tree-listing.cjs"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
@@ -415,8 +416,8 @@ const server = http.createServer((req, res) => {
     // Link rel="next"). The base tree is empty and the head tree holds every path of the MR's list, so the tree
     // comparison yields exactly that list.
     if (pathname === `/api/v4/projects/${PROJECT_ID}/repository/tree` && method === 'GET') {
-      if (urlObj.searchParams.get('pagination') !== 'keyset' || urlObj.searchParams.get('recursive') !== 'true') {
-        return json(500, { message: 'stub: the tree must be walked recursively with keyset pagination' });
+      if (urlObj.searchParams.get('pagination') !== 'keyset') {
+        return json(500, { message: 'stub: the tree must be read with keyset pagination' });
       }
       const ref = urlObj.searchParams.get('ref');
       let rows = [];
@@ -425,6 +426,7 @@ const server = http.createServer((req, res) => {
           rows = (compareDiffsByMr.get(iid) || []).map((d, i) => ({ id: 'blob' + i, name: d.new_path.split('/').pop(), type: 'blob', path: d.new_path, mode: '100644' }));
         }
       }
+      rows = require(process.env.TREE_LISTING).treeListing(rows, urlObj.searchParams.get('path') || '', urlObj.searchParams.get('recursive') === 'true');
       const perPage = Number(urlObj.searchParams.get('per_page') || 20);
       const offset = Number(urlObj.searchParams.get('page_token') || 0);
       const next = offset + perPage;
@@ -521,9 +523,9 @@ async function main() {
   assertTrue('args-names-rule', /\(args\)/.test(argsRes.content[0].text), argsRes.content[0].text);
 
   // =====================================================================
-  // Case 2: mr-state leg — MR already merged.
+  // Case 2: mr-state leg — MR closed (a merged one is a success since MCP-MR-59, mcp-gitlab-merge-run.test.sh).
   // =====================================================================
-  baseMr(2, { state: 'merged' });
+  baseMr(2, { state: 'closed' });
   const stateRes = await mrMerge.handler(Object.assign({}, base, { mrIid: 2, requireQaPassed: false }));
   assertTrue('mr-state-refused', stateRes.isError === true, JSON.stringify(stateRes));
   assertTrue('mr-state-names-rule', /\(mr-state\)/.test(stateRes.content[0].text), stateRes.content[0].text);

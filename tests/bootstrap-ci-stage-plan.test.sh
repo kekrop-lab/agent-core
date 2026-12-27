@@ -22,6 +22,7 @@
 #   VEN-WIRE-4 (own content without stages: the block declares them; own stages: kept and a missing fragment stage refused, except the built-in .pre and .post which are never refused; repeated runs identical)
 #   VEN-WIRE-14 (a top-level include: without stages: - the block writes no stages: key and warns)
 #   TOOL-PHOOK-5 (a seeded project hook never flips the stage plan between runs)
+#   TOOL-TEST-16 (the weakened-tests fragment names no stage and asks for no job the file lacks)
 # Needs bash, git, awk. Usage: bash tests/bootstrap-ci-stage-plan.test.sh
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
 # ---------------------------------------------------------------------------
@@ -254,6 +255,78 @@ T="$(new_target c6c "include:\n  - local: x.yml\n\n$OWN_STAGES")"
 run_fn "$T" wire_gitlab_ci 1
 assert_eq "include next to an own stages:: the key is kept, one stages: key" "1" "$(grep -c '^stages:' "$T/.gitlab-ci.yml" || true)"
 assert_eq "include next to an own stages:: no warning" "0" "$(printf '%s\n' "$OUT" | grep -c 'WARNING' || true)"
+
+# .pre and .post exist in every pipeline: the include: warning asks nobody to declare them
+T="$(new_target c4d "$INC")"
+for st in pre post; do
+  RC=0
+  OUT="$(TARGET="$T" TAG=HEAD SOURCE_REPO="$SRC_SCRATCH" FRAG="stack/x/ci/$st.yml" bash -c '
+      set -eu
+      . "'"$FNS"'"
+      CI_FRAGMENT_PATHS=("$FRAG"); CI_FRAGMENT_LAYERS=(stack/x); CI_PROJECT_HOOKS=()
+      wire_gitlab_ci
+    ' 2>&1)" || RC=$?
+  warned="$(printf '%s\n' "$OUT" | grep 'WARNING' || true)"
+  assert_eq "include without stages, a fragment on .$st: the warning names the stage of the block alone" "declare: test" "${warned##*must }"
+done
+
+# --- Case 7 (TOOL-TEST-16): the fragment of tooling-weakened-tests asks the project for no stage and no job ------------------
+TOOL_FRAGS=(core/ci/container-image-build.yml tooling/ci/weakened-tests.yml)
+WEB_FRAGS=(core/ci/container-image-build.yml tooling/ci/weakened-tests.yml stack/ui-web/ci/ui-web-image.yml stack/ui-web/ci/ui-web-screenshots.yml)
+for p in "${TOOL_FRAGS[@]}" "${WEB_FRAGS[@]}"; do
+  git -C "$REPO_ROOT" cat-file -e "HEAD:$p" 2>/dev/null || { echo "ERROR: fragment $p missing at HEAD" >&2; exit 1; }
+done
+# The top-level keys a file names in `extends:` and `needs:` that it does not define (empty = GitLab finds each).
+unknown_names_of() { awk '
+  { sub(/\r$/, "") }
+  /^[^[:space:]#]/ && /:/ { k=$0; sub(/:.*$/, "", k); defined[k]=1 }
+  /^[[:space:]]+(extends|needs):/ { s=$0; sub(/^[[:space:]]+(extends|needs):[[:space:]]*/, "", s); sub(/[[:space:]]*#.*$/, "", s); gsub(/[][,"\047]/, " ", s); n=split(s, a, " "); for (i=1;i<=n;i++) named[a[i]]=1 }
+  END { for (n in named) if (!(n in defined)) print n }' "$1" | sort | tr '\n' ' '; }
+stage_of() { awk -v job="$2" '{ sub(/\r$/, "") } /^[^[:space:]#]/ { on = ($0 == job ":") } on && /^  stage: / { sub(/^  stage: /, ""); print; exit }' "$1"; }
+weakened_block() { awk '{ sub(/\r$/, "") } /^[^[:space:]#]/ { on = ($0 == "tooling-weakened-tests:") } on && /^  / { print }' "$1"; }
+
+check_weakened() { # <label> <target> <expected stage>
+  local label="$1" f="$2/.gitlab-ci.yml" want="$3"
+  assert_eq "$label: every job extends and needs only jobs of the file" "" "$(unknown_names_of "$f")"
+  assert_eq "$label: every stage used is declared" "" "$(undeclared_of "$f")"
+  assert_eq "$label: the hidden job has the stage of the drift job" "$want $want" "$(stage_of "$f" .agent-core-stage) $(stage_of "$f" instructions-drift)"
+  assert_has "$label: the weakened-tests job takes its stage from it" "  extends: [.agent-core-stage]" "$(weakened_block "$f")"
+  assert_eq "$label: the weakened-tests job names no stage" "" "$(weakened_block "$f" | grep '^  stage:' || true)"
+  assert_eq "$label: the fragment is copied byte for byte" "$(git -C "$REPO_ROOT" show HEAD:tooling/ci/weakened-tests.yml | tr -d '\r')" \
+    "$(awk '/^# --- CI fragment from layer .tooling./ { on=1; next } /^# (---|<<<)/ { on=0 } on' "$f" | tr -d '\r')"
+}
+use_frags() { FRAG_PATHS=("$@"); FRAG_LAYERS=("${FRAG_PATHS[@]%%/ci/*}"); }
+
+use_frags "${TOOL_FRAGS[@]}"; HOOKS=()
+T="$(new_target c7 "$OWN_STAGES_NO_VERIFY")"
+run_fn "$T" preflight_ci_stages 1; assert_eq "core,tooling, own stages without verify: not refused" "0" "$RC"
+run_fn "$T" wire_gitlab_ci; assert_eq "core,tooling, own stages without verify: written" "0" "$RC"
+check_weakened "core,tooling, own stages without verify" "$T" test
+assert_eq "core,tooling, own stages without verify: the list is untouched" "build test" "$(declared_of "$T/.gitlab-ci.yml" | tr '\n' ' ' | sed 's/ $//')"
+T="$(new_target c7b "$OWN_JOB_NO_STAGE")"
+run_fn "$T" wire_gitlab_ci
+check_weakened "core,tooling, default stages" "$T" verify
+T="$(new_target c7c "$INC")"
+run_fn "$T" preflight_ci_stages 1; assert_eq "core,tooling, include without stages: preflight passes" "0" "$RC"
+run_fn "$T" wire_gitlab_ci
+check_weakened_include="$(printf '%s\n' "$OUT" | grep 'WARNING' || true)"
+assert_eq "core,tooling, include without stages: the warning names the stage the jobs use" "declare: test" "${check_weakened_include##*must }"
+assert_eq "core,tooling, include without stages: the jobs run in test" "test test" "$(stage_of "$T/.gitlab-ci.yml" .agent-core-stage) $(stage_of "$T/.gitlab-ci.yml" instructions-drift)"
+assert_eq "core,tooling, include without stages: every job extends and needs only jobs of the file" "" "$(unknown_names_of "$T/.gitlab-ci.yml")"
+
+use_frags "${WEB_FRAGS[@]}"; HOOKS=(.ui-web-image-build-project .ui-web-screenshots-project .ui-web-screenshots-release-project)
+T="$(new_target c7d "$OWN_STAGES")"
+run_fn "$T" preflight_ci_stages 1; assert_eq "web layer: preflight passes" "0" "$RC"
+run_fn "$T" wire_gitlab_ci
+check_weakened "web layer" "$T" verify
+T="$(new_target c7e "$OWN_STAGES_NO_VERIFY")"
+run_fn "$T" preflight_ci_stages 1
+assert_eq "web layer without verify: its own stage is still refused" "1" "$RC"
+assert_has "web layer without verify: names the stage" "'verify'" "$OUT"
+T="$(new_target c7f "$INC")"
+run_fn "$T" wire_gitlab_ci
+warned="$(printf '%s\n' "$OUT" | grep 'WARNING' || true)"
+assert_eq "web layer behind an include: the warning names the stage of the block and those of the fragments" "declare: test verify" "${warned##*must }"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then
   printf '%s\n' "$FAILURES"

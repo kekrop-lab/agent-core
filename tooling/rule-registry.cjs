@@ -102,6 +102,7 @@ const ROUND_REFUSALS = [
 ];
 const TOOL_REFUSALS = {
   mr_merge: [
+    'already-running',
     'approval',
     'barrier',
     'barrier-broken',
@@ -109,6 +110,7 @@ const TOOL_REFUSALS = {
     'barrier-not-started',
     'barrier-running',
     'branch-currency',
+    'call-budget',
     'closing-keyword',
     'mr-state',
     'not-applicable-diff',
@@ -186,6 +188,7 @@ const PROCEDURAL = {
   ],
   'version-check': ['pin-behind-latest'],
   mr_merge: [
+    'already-running',
     'approval',
     'barrier',
     'barrier-broken',
@@ -193,6 +196,7 @@ const PROCEDURAL = {
     'barrier-not-started',
     'barrier-running',
     'branch-currency',
+    'call-budget',
     'closing-keyword',
     'mr-state',
     'not-applicable-diff',

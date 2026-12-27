@@ -248,9 +248,19 @@ const SIDE_EFFECT_RE = /(?<![\w$.])import\s*(['"])([^'"\n]+)\1/g;
 // A call argument may also be a template literal without a substitution: import(`./J`).
 const CALL_RE = /(?<![\w$.])(?:require|import)\s*\(\s*(['"`])((?:(?!\$\{)[^'"`\n])+)\1\s*\)/g;
 
+// The same forms with comments where TypeScript allows them: in the braces of an import, before the specifier, inside the parentheses (a
+// bundler hint). A comment may hold quotes and semicolons, which the forms above stop at. Every alternative is taken whole (a line comment
+// with its line end, a block comment to its first end), so the match cannot backtrack into one. These only add to what the forms above find.
+const LINE = String.raw`\/\/[^\n]*\n`;
+const BLOCK = String.raw`\/\*(?:[^*]|\*(?!\/))*\*\/`;
+const GAP = String.raw`(?:\s|${BLOCK}|${LINE})*`;
+const FROM_COMMENTED_RE = new RegExp(String.raw`\b(?:import|export)\b(?:${BLOCK}|${LINE}|[^;'"\x60/])*?(?<![\w$.])from${GAP}(['"])([^'"\n]+)\1`, 'g');
+const SIDE_EFFECT_COMMENTED_RE = new RegExp(String.raw`(?<![\w$.])import${GAP}(['"])([^'"\n]+)\1`, 'g');
+const CALL_COMMENTED_RE = new RegExp(String.raw`(?<![\w$.])(?:require|import)${GAP}\(${GAP}(['"\x60])((?:(?!\$\{)[^'"\x60\n])+)\1${GAP}[),]`, 'g');
+
 function specifiersOf(text) {
   const out = new Set();
-  for (const re of [FROM_RE, SIDE_EFFECT_RE, CALL_RE]) {
+  for (const re of [FROM_RE, SIDE_EFFECT_RE, CALL_RE, FROM_COMMENTED_RE, SIDE_EFFECT_COMMENTED_RE, CALL_COMMENTED_RE]) {
     re.lastIndex = 0;
     let m;
     while ((m = re.exec(text)) !== null) out.add(m[2]);
@@ -409,11 +419,12 @@ function loadTsconfig(root, cfg) {
 const JS_EXT_RE = /\.(?:js|jsx|mjs|cjs)$/;
 
 // The package manifests of the project (name -> {dir, json}, a directory root-relative, '' for the root) and its TypeScript and JavaScript
-// project configuration files (tsconfig*.json, jsconfig*.json), found in one walk of the working tree. node_modules and every directory whose
+// project configuration files (tsconfig*.json, jsconfig*.json), found with every parsed manifest (named or not) in one walk of the working tree. node_modules and every directory whose
 // name starts with a dot are not walked: a restored dependency store holds package manifests that are no package of the project.
 function scanProject(root) {
   const packages = new Map();
   const configs = [];
+  const manifests = [];
   const visit = (rel) => {
     let entries;
     try { entries = fs.readdirSync(path.join(root, ...(rel === '' ? [] : rel.split('/'))), { withFileTypes: true }); } catch (_) { return; }
@@ -426,6 +437,7 @@ function scanProject(root) {
         if (e.name === 'package.json') {
           try {
             const json = JSON.parse(fs.readFileSync(path.join(root, ...child.split('/')), 'utf8'));
+            if (json !== null && typeof json === 'object') manifests.push(json);
             if (json !== null && typeof json === 'object' && typeof json.name === 'string' && !packages.has(json.name)) packages.set(json.name, { dir: rel, json });
           } catch (_) { /* a manifest that does not parse names no package */ }
         } else if (/^(?:ts|js)config.*\.json$/.test(e.name)) {
@@ -435,7 +447,7 @@ function scanProject(root) {
     }
   };
   visit('');
-  return { packages, configs };
+  return { packages, configs, manifests };
 }
 
 // The configuration files given, and every file a relative `extends` of them reaches, transitively (the board's full-lookup trigger,
@@ -481,10 +493,22 @@ function nonLiteralLoads(text) {
 // many components (UI-LNK-21).
 function makeResolver(root, tsconfig) {
   const fileCache = new Map();
+  // Most candidates name no file. One listing of their folder answers for all of them, where a look-up of each is slow on Windows. The
+  // names are compared without case, so what the file system finds is still asked from it.
+  const listings = new Map();
+  const listed = (rel) => {
+    const folder = path.posix.dirname(rel);
+    let names = listings.get(folder);
+    if (names === undefined) {
+      try { names = new Set(fs.readdirSync(path.join(root, ...folder.split('/'))).map((n) => n.normalize('NFC').toLowerCase())); } catch (_) { names = new Set(); }
+      listings.set(folder, names);
+    }
+    return names.has(path.posix.basename(rel).normalize('NFC').toLowerCase());
+  };
   const exists = (rel) => {
     let v = fileCache.get(rel);
     if (v === undefined) {
-      v = isFile(path.join(root, ...rel.split('/')));
+      v = listed(rel) && isFile(path.join(root, ...rel.split('/')));
       fileCache.set(rel, v);
     }
     return v;
@@ -505,6 +529,8 @@ function makeResolver(root, tsconfig) {
   };
   // the `paths` pattern a non-relative specifier matches: an exact key beats every pattern; among patterns the longest text before the
   // `*` wins (UI-LNK-22)
+  // the same look-up for a reader of the same tree, so it asks the file system once
+  resolve.isFile = exists;
   const bestPattern = (spec) => {
     let best = null;
     for (const e of tsconfig.patterns) {
@@ -538,12 +564,14 @@ function makeResolver(root, tsconfig) {
   // A bare specifier that names a package of the project itself, one whose manifest is in the repository and not under node_modules, is followed
   // into that package's source like a relative import (UI-BRD-64): {kind: 'file', file}, {kind: 'unresolvable'} when the package is the project's
   // and no source file of it can be found, {kind: 'external'} for every other package name.
-  let projectPackages = null;
+  let scan = null;
+  const project = () => (scan === null ? (scan = scanProject(root)) : scan);
+  // every parsed manifest of the project, from the one scan of the tree that the workspace packages come from
+  resolve.manifests = () => project().manifests;
   resolve.workspace = (spec) => {
     const m = /^(@[^/]+\/[^/]+|[^@/][^/]*)(\/.+)?$/.exec(spec);
     if (m === null) return { kind: 'external' };
-    if (projectPackages === null) projectPackages = scanProject(root).packages;
-    const pkg = projectPackages.get(m[1]);
+    const pkg = project().packages.get(m[1]);
     if (pkg === undefined) return { kind: 'external' };
     const at = (rel) => resolveBase(path.posix.normalize(pkg.dir === '' ? rel : `${pkg.dir}/${rel}`));
     const candidates = m[2] ? [m[2].slice(1)] : [...['source', 'module', 'main', 'types', 'typings'].map((k) => pkg.json[k]).filter((v) => typeof v === 'string'), 'src/index', 'index'];
@@ -962,4 +990,5 @@ function readPalette(root) {
 module.exports = {
   readPalette, malformedLines, cmp, UsageError, resolveDraft: entities.resolveDraft,
   buildMap, load, scanProject, tsconfigFamily, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
+  specifiersOf, nonLiteralLoads,
 };

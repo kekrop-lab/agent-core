@@ -118,11 +118,11 @@ The `DEBT-MISSING-STORY` line of UI-WEB-61 comes from the cores shared by the ga
 The states declared for an element are the resolved states of its current spec (UI-PAL-11), those with `noVisual` included (UI-WEB-568); for a screen or a layout they are the resolved `states` of its passport (UI-ENT-3). A story that names a `ds` or a `screen` matching no element, screen or layout of the project has no declared state, so its `state` is undeclared.
 The line is a finding of UI-WEB-30, sorted with the others, and fails the run (exit 1) whenever it is reported, with and without `--release`; it is never a debt line (UI-WEB-62).
 
-### UI-WEB-126 — A run without `--release` judges for `UNDECLARED-STATE` only the stories it already opens, the release run judges every story of the build
+### UI-WEB-126 — A run without `--release` judges for `UNDECLARED-STATE` only the stories it opens or takes from the store, the release run judges every story of the build
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-32, UI-WEB-34, UI-WEB-99, UI-WEB-125, UI-WEB-286, UI-WEB-292
+- **depends:** UI-BRD-24, UI-WEB-32, UI-WEB-34, UI-WEB-99, UI-WEB-125, UI-WEB-286, UI-WEB-292, UI-WEB-642
 
-A run without the flag `--release` judges for UI-WEB-125 only the stories it already opens: the stories of the components of the run's selected elements, and the stories of the screens and layouts that the run selects (UI-WEB-286); it renders no story for this check alone, so the stories of a component of a selected element are judged only when the run rendered them: when every state of the element is skipped (`MISSING-SAMPLE`, UI-WEB-99, or a `NO-ROOT` of its sample) no story of that component is rendered and none is judged. With `--release` (UI-WEB-34) it judges every story entry of the built Storybook, whose parameters are read as UI-WEB-292 says (the entries found as UI-BRD-24 finds them), the same split as for `MISSING-STORY`. A run that ends at once (UI-WEB-32) reads no story.
+A run without the flag `--release` judges for UI-WEB-125 only the stories it already opens or takes from the store (UI-WEB-642): the stories of the components of the run's selected elements, and the stories of the screens and layouts that the run selects (UI-WEB-286); it renders no story for this check alone, so the stories of a component of a selected element are judged only when the run rendered or took them: when every state of the element is skipped (`MISSING-SAMPLE`, UI-WEB-99, or a `NO-ROOT` of its sample) no story of that component is rendered and none is judged. With `--release` (UI-WEB-34) it judges every story entry of the built Storybook, whose parameters are read as UI-WEB-292 says (the entries found as UI-BRD-24 finds them), the same split as for `MISSING-STORY`. A run that ends at once (UI-WEB-32) reads no story.
 
 ### UI-WEB-127 — The `UNDECLARED-STATE` check judges only a story that has a `state` and a `ds` or a `screen`, and is web-only
 - **kind:** req
@@ -148,9 +148,9 @@ When the verdict is `none` and no element file changed and no case of UI-WEB-39 
 
 ### UI-WEB-33 — The job `ui-web-screenshots` runs on merge request pipelines that change one of its inputs, and is blocking
 - **kind:** req
-- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-WEB-67, UI-WEB-573, UI-WEB-574, UI-WEB-575, UI-WEB-577
+- **depends:** UI-WEB-23, UI-WEB-31, UI-WEB-32, UI-WEB-42, UI-WEB-67, UI-WEB-573, UI-WEB-574, UI-WEB-575, UI-WEB-577, UI-WEB-653
 
-`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with `rules:` entries for merge-request-event and default-branch push pipelines (UI-WEB-67), in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
+`.claude/stack/ui-web/ci/ui-web-screenshots.yml` defines `ui-web-screenshots` with `rules:` entries for merge-request-event and default-branch push pipelines (UI-WEB-67), in the `verify` stage and `interruptible`. It runs `select` with the merge request's target branch (UI-WEB-31) and ends there when the set is empty (UI-WEB-32); otherwise, unless UI-WEB-653 applies, it installs the consumer's dependencies (UI-WEB-42), then builds Storybook with the command resolved below and runs `compare`.
 The fragment sets no default for `UI_WEB_STORYBOOK_BUILD`; the job script resolves the command, and every job of the layer that builds Storybook does the same: the non-empty value the consumer set, as written; else the build script that a vendored platform layer supplies (UI-WEB-573, read as UI-WEB-577 says, refusals UI-WEB-574 and UI-WEB-575); else `npx storybook build -o storybook-static`. The output directory is `storybook-static` in every case.
 
 ### UI-WEB-68 — The job `ui-web-screenshots` publishes its `--out` directory as a job artifact whether it passes or fails
@@ -197,12 +197,12 @@ So a token change is always a full run, and a style layer file that no element l
 
 ### UI-WEB-37 — Reset and font files of the style layer are declared as the global base by the consumer
 - **kind:** info
-- **depends:** UI-AFF-12, UI-AFF-28, UI-WEB-36, UI-WEB-73
+- **depends:** UI-AFF-12, UI-AFF-28, UI-WEB-36, UI-WEB-73, UI-AFF-32, UI-AFF-34
 
 Which style layer files every element renders on (a reset, the fonts) is the project's declaration alone (UI-AFF-12), so the script cannot check it. A consumer lists them under `globalBase` of `.claude/ui-affected.json`; a style layer file not listed there and not named by any element is still a full run, through UI-WEB-36.
 A changed story file seeds the components it imports, and yields a full run only when it reaches none (UI-AFF-28).
 The self-hosted fonts and the small base of the global stylesheets (UI-WEB-73) are named under this `globalBase`; the tokens stay under the `tokens` key, and no second list of global stylesheets is introduced.
-The documented setup also lists the Storybook configuration directory `.storybook/` under `globalBase`, because a preview or main configuration restyles every story and lies under no UI root, so nothing else would select anything for it.
+The documented setup also lists the Storybook configuration directory `.storybook/` under `globalBase`, because a preview or main configuration restyles every story and lies under no UI root, so nothing else would select anything for it. A story helper there (UI-AFF-32) selects less (UI-AFF-34).
 
 ### UI-WEB-38 — The Designer fetches the proposed baselines from the job artifact and commits them in its design Task
 - **kind:** info
@@ -220,16 +220,16 @@ A file changed in the `design/` subfolder of an entity, a baseline of UI-WEB-25 
 
 ### UI-WEB-41 — The `--renderer <module>` flag of `compare` replaces the browser for the layer's own tests, and nothing else can
 - **kind:** req
-- **depends:** UI-WEB-30, UI-WEB-33, UI-WEB-34
+- **depends:** UI-WEB-30, UI-WEB-33, UI-WEB-34, UI-WEB-642
 
 `compare --renderer <module>` loads the named module in place of the real browser. It exists for the tests of the layer only and is documented as such; a relative path is resolved from the current directory.
-No environment variable selects a renderer, so a variable of a pipeline or of a project hook cannot turn the blocking check into a stub run. The jobs `ui-web-screenshots` and `ui-web-screenshots-release` never pass `--renderer`: a CI run always renders with the real browser.
+No environment variable selects a renderer, so a variable of a pipeline or of a project hook cannot turn the blocking check into a stub run. The jobs `ui-web-screenshots` and `ui-web-screenshots-release` never pass `--renderer`: every picture of a CI run, rendered or taken from the store (UI-WEB-642), comes from the real browser.
 
 ### UI-WEB-42 — The screenshot jobs install the consumer's dependencies by the lockfile, and refuse two lockfiles or none
 - **kind:** req
-- **depends:** UI-WEB-22, UI-WEB-32, UI-WEB-33, UI-WEB-34
+- **depends:** UI-WEB-22, UI-WEB-32, UI-WEB-33, UI-WEB-34, UI-WEB-653
 
-After `select` found a non-empty set (UI-WEB-32), both screenshot jobs install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the application root (the repository root when `appRoot` is not set), with the frozen flag so the lockfile is never rewritten. This is the only install they run, and the Storybook it provides is the consumer's own, not a pinned one.
+After `select` found a non-empty set (UI-WEB-32), both screenshot jobs, unless the run ends early (UI-WEB-653), install the consumer's dependencies (the Storybook framework builder) from the one lockfile in the application root (the repository root when `appRoot` is not set), with the frozen flag so the lockfile is never rewritten. This is the only install they run, and the Storybook it provides is the consumer's own, not a pinned one.
 - `package-lock.json` runs `npm ci --no-audit --no-fund`;
 - `pnpm-lock.yaml` runs `pnpm install --frozen-lockfile`;
 - `yarn.lock` runs `yarn install --frozen-lockfile`.
@@ -335,9 +335,9 @@ The screenshot, accessibility and embed jobs load the same file and take no mean
 
 ### UI-WEB-132 — `compare` renders the samples and the stories with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
 - **kind:** req
-- **depends:** UI-WEB-41, UI-WEB-126, UI-WEB-133, UI-WEB-292, UI-RN-72, UI-LAY-8, UI-LAY-9
+- **depends:** UI-WEB-41, UI-WEB-126, UI-WEB-133, UI-WEB-292, UI-WEB-671, UI-RN-72, UI-LAY-8, UI-LAY-9, UI-WEB-631
 
-`compare` of the shared engine (`ui-screenshots-core.cjs`, run by `ui-web-screenshots.cjs` and, for React Native, by `ui-rn-screenshots.cjs`, UI-RN-72) renders every sample of the selected states and every story that matches one, and reads the parameters of the stories as UI-WEB-292 says (with `--release`, of every story of the build, UI-WEB-126), with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the renderer starts, each page in a browser context of its own. With the value 1 the run is the serial one.
+`compare` of the shared engine (`ui-screenshots-core.cjs`, run by `ui-web-screenshots.cjs` and, for React Native, by `ui-rn-screenshots.cjs`, UI-RN-72) renders every sample of the selected states and the stories of their elements' components from one list (UI-WEB-671), and reads the parameters of the stories as UI-WEB-292 says (with `--release`, of every story of the build, UI-WEB-126), with up to `UI_RENDER_WORKERS` pages (UI-LAY-8) of the one browser the renderer starts, each page in a browser context of its own. A usable kept result replaces a render (UI-WEB-631). With the value 1 the run is the serial one.
 The renderer module is the seam (UI-WEB-41): the engine never has more than the worker count of calls to it in flight, and a renderer serves concurrent calls each on a page of its own. A story that several states match is still rendered once, and a sample, a story or a parameter lookup that failed is the same finding or the same exit 2 as in the serial run (UI-LAY-9).
 ### UI-WEB-133 — The findings, the files and the exit code of `compare` are the same for every `UI_RENDER_WORKERS`
 - **kind:** req

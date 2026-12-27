@@ -48,6 +48,12 @@ function pageSize() {
   return process.env.FAKE_PW_PAGE ? JSON.parse(fs.readFileSync(process.env.FAKE_PW_PAGE, 'utf8')) : { width: 640, height: 480 };
 }
 
+// The globals of the page. They are one set for all pages and stay while any in-page function is running: the pages of a run are used at
+// once, so a call that ends must not take them from a call that still awaits (two animation frames come after the fonts and images).
+const PAGE_GLOBALS = ['document', 'window', 'requestAnimationFrame'];
+let running = 0;
+let installed = [];
+
 // Async: an in-page function that awaits (fonts, images) keeps the stub until it settles.
 async function withDocument(fn, arg) {
   const images = process.env.FAKE_PW_IMAGES ? JSON.parse(process.env.FAKE_PW_IMAGES) : [];
@@ -63,10 +69,8 @@ async function withDocument(fn, arg) {
     body: { getAttribute: () => null, classList: { contains: () => false } },
     documentElement: { scrollWidth: pageSize().width, scrollHeight: pageSize().height },
   };
-  const hadDocument = 'document' in globalThis;
-  const hadWindow = 'window' in globalThis;
+  if (running++ === 0) installed = PAGE_GLOBALS.filter((name) => !(name in globalThis));
   // settle() also waits two animation frames after the CSS images; the stub has no stylesheet, so a frame is a timer tick.
-  const hadFrame = 'requestAnimationFrame' in globalThis;
   globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
   globalThis.document = stub;
   const scroll = { scrollX: pageSize().scrollX || 0, scrollY: pageSize().scrollY || 0, scrollTo: () => {} };
@@ -74,9 +78,7 @@ async function withDocument(fn, arg) {
   try {
     return await fn(arg);
   } finally {
-    if (!hadDocument) delete globalThis.document;
-    if (!hadWindow) delete globalThis.window;
-    if (!hadFrame) delete globalThis.requestAnimationFrame;
+    if (--running === 0) for (const name of installed) delete globalThis[name];
   }
 }
 

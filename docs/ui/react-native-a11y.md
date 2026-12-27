@@ -7,20 +7,21 @@ The platform rules a machine cannot judge are in the topic file `stack/ui-react-
 
 ### UI-RNA-2 — Every mechanism of the web gate that is not stack-neutral has a React Native counterpart, except the one of UI-RNA-3
 - **kind:** req
-- **depends:** UI-RNA-3, UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-17, UI-RNA-18, UI-RNA-19, UI-RNA-20, UI-RNA-21, UI-RNA-22, UI-WA-2, UI-WA-3, UI-WA-4, UI-WA-6, UI-WA-9, UI-WA-12, UI-WA-14, UI-WA-15, UI-WA-16, UI-WA-17, UI-WA-24, UI-WA-26, UI-RNA-7, UI-RNA-31, UI-RNA-50, UI-WA-21
+- **depends:** UI-RNA-3, UI-RNA-4, UI-RNA-5, UI-RNA-6, UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-17, UI-RNA-18, UI-RNA-19, UI-RNA-20, UI-RNA-21, UI-RNA-22, UI-WA-2, UI-WA-3, UI-WA-4, UI-WA-6, UI-WA-9, UI-WA-12, UI-WA-14, UI-WA-15, UI-WA-16, UI-WA-17, UI-WA-24, UI-WA-26, UI-RNA-7, UI-RNA-31, UI-RNA-50, UI-WA-21, UI-WA-93
 
 The counterpart of each mechanism, by the web fact it follows:
 - the axe scan and the Tab walk per state story (UI-WA-2, UI-WA-6, UI-WA-9): UI-RNA-5, UI-RNA-13, UI-RNA-14;
 - the blocking merge request and release jobs with the empty-run skip (UI-WA-3, UI-WA-4): UI-RNA-6, UI-RNA-7;
-- the listed application screens (UI-WA-17): UI-RNA-15, UI-RNA-17; every screen and route check on every run (UI-WA-21): UI-RNA-50; the network policy and the cut-off record (UI-WA-24, UI-WA-26): UI-RNA-18;
+- the listed application screens (UI-WA-17): UI-RNA-15, UI-RNA-17; every screen and route check on every run (UI-WA-21, without the narrowing of UI-WA-93, see UI-RNA-3): UI-RNA-50; the network policy and the cut-off record (UI-WA-24, UI-WA-26): UI-RNA-18;
 - the self-test with its fixtures (UI-WA-12): UI-RNA-19 and UI-RNA-4; the pinned tools (UI-WA-14): UI-RNA-20;
 - the topic file with the index rows (UI-WA-15) and the statement of what the gate cannot prove (UI-WA-16): UI-RNA-22, UI-RNA-31 and UI-RNA-21.
 
-### UI-RNA-3 — One web mechanism has no React Native counterpart, for a stated reason
+### UI-RNA-3 — Two web mechanisms have no React Native counterpart, each for a stated reason
 - **kind:** info
-- **depends:** UI-RNA-27
+- **depends:** UI-RNA-27, UI-RNA-50, UI-WA-93, UI-WEB-618
 
 - Anything from `stack/angular`: that layer has no accessibility mechanism of its own; the bar reaches it through `stack/ui` only.
+- The narrowing of the listed screens (UI-WA-93): the React Native `select` prints no line for a screen (UI-WEB-618), so every listed screen is scanned (UI-RNA-50).
 The web layer's CSS rule that a focus style is never removed has its React Native form in UI-RNA-27.
 
 ### UI-RNA-4 — The gate's engine is shared with the web layer in `stack/ui/tooling`, and each layer passes a profile
@@ -122,9 +123,9 @@ A screen is opened under `UI_RN_APP_URL` at the `viewport` of the config, and it
 
 ### UI-RNA-50 — Every listed screen is checked on every run of both jobs, and so is the route check when route coverage is on
 - **kind:** req
-- **depends:** UI-RNA-17, UI-RNA-46, UI-WA-21
+- **depends:** UI-RNA-17, UI-RNA-46, UI-WA-93, UI-WEB-618
 
-Every listed screen is checked on every run of both jobs, since the change cannot be tied to a screen (UI-WA-21), together with the elements each run selects. With route coverage on, the route check of UI-RNA-46 also runs on every run of both jobs, for the same reason.
+Every listed screen is checked on every run of both jobs, together with the elements each run selects: the narrowing of UI-WA-93 has no React Native counterpart, since the React Native selection names no screen (UI-WEB-618). With route coverage on, the route check of UI-RNA-46 also runs on every run of both jobs.
 
 ### UI-RNA-18 — The browser reaches only the origin of the application and local pages, and the artifact records the aborted requests and the cut-off walks
 - **kind:** req

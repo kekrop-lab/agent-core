@@ -178,7 +178,7 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   const args = ['--root', root, 'compare', '--elements', path.join(root, 'one.txt'), '--out', path.join(root, 'result')];
   const r = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_DOM: dom, FAKE_PW_PARAMS: params }), cwd: root });
   eq('UI-WEB-27 the default renderer renders samples and stories (no baseline: exit 1)', 1, r.status);
-  eq('UI-WEB-27 no story is missing: the parameters were read from the page', 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover', r.stdout.trim());
+  check('UI-WEB-27 no story is missing: the parameters were read from the page', r.stdout.trim() === 'MISSING-BASELINE DS-BTN default\nMISSING-BASELINE DS-BTN hover', JSON.stringify({ stdout: r.stdout, stderr: r.stderr }));
   const c = calls(root);
   const shots = c.filter((x) => x.call === 'page.screenshot');
   // UI-WEB-27: the box of the first match (20,30 40x20) grown by 8 on every side: the clip of a sample and of a story alike, and no
@@ -205,7 +205,7 @@ const sample = (root) => path.join(root, 'src/ui/base/controls/btn/design/sample
   check('UI-WEB-27 a story that fails to render stops the run (message)', bad.stderr.includes('failed to render'), bad.stderr);
   fs.writeFileSync(dom, '[]');
   const none = run(path.join(root, SHOTS), args, { env: env(root, { FAKE_PW_DOM: dom, FAKE_PW_PARAMS: params }), cwd: root });
-  eq('UI-WEB-27 a page without the tagged element is NO-ROOT', 'NO-ROOT src/ui/base/controls/btn/design/samples/default.html DS-BTN default\nNO-ROOT src/ui/base/controls/btn/design/samples/hover.html DS-BTN hover', none.stdout.trim());
+  check('UI-WEB-27 a page without the tagged element is NO-ROOT', none.stdout.trim() === 'NO-ROOT src/ui/base/controls/btn/design/samples/default.html DS-BTN default\nNO-ROOT src/ui/base/controls/btn/design/samples/hover.html DS-BTN hover', JSON.stringify({ stdout: none.stdout, stderr: none.stderr }));
   // UI-WEB-27: the region stops at the page edge. A box 3 px from the left and at the top of a 100x30 page reaches 8 px past it
   // everywhere but there: x and y clamp to 0, the right and the bottom to the page size (not box plus outset on those sides).
   const edgePage = path.join(root, 'page.json');
@@ -260,5 +260,20 @@ function get(url, p) {
   check('UI-WEB-27 the server never leaves the served directory (sibling prefix)', (await get(server.url, `/%2e%2e/${path.basename(dir)}-secret.txt`))[0] >= 403);
   check('UI-WEB-27 the server listens on the local interface only', server.url.startsWith('http://127.0.0.1:'));
   await server.close();
+  // The stand-in itself: the pages of a run are used at once, and a call that ends must leave the globals of one still in flight.
+  {
+    const browser = await require('./fake-playwright.cjs').chromium.launch({});
+    const context = await browser.newContext({ viewport: { width: 1, height: 1 } });
+    const [first, second] = [await context.newPage(), await context.newPage()];
+    const seen = async (wait) => {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      return [typeof document, typeof window, typeof requestAnimationFrame].join();
+    };
+    const short = first.evaluate(seen, 5);
+    const long = second.evaluate(seen, 40);
+    await short;
+    eq('UI-WEB-27 the stand-in keeps the page globals of a call in flight when another call ends', 'object,object,function', await long);
+    eq('UI-WEB-27 the stand-in removes the page globals after the last call', 'undefined,undefined,undefined', [typeof document, typeof window, typeof requestAnimationFrame].join());
+  }
   finish('the render command refuses an --out inside the design/baselines folder of any entity and a baselines key or an old-layout directory, names the install command when the browser cannot start, renders the full page at the configured viewport with device scale 1, animations off, the caret hidden and the network refused, switches the pseudo-locale on only for --pseudo, and the screenshot check captures the first tagged element of samples and of stories served from a local server');
 })();

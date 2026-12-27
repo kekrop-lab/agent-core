@@ -148,9 +148,9 @@ function resolveContext() {
 }
 
 /** Builds a fresh GitLab client bound to this role's own PAT file, plus this project's numeric id and its configured repo::* label (or null — see file header). */
-function getClient() {
+function getClient({ beforeRequest } = {}) {
   const ctx = resolveContext();
-  const client = gitlab.createClient({ host: ctx.host, role: ctx.role, secretsDir: ctx.secretsDir });
+  const client = gitlab.createClient({ host: ctx.host, role: ctx.role, secretsDir: ctx.secretsDir, beforeRequest });
   return { client, projectId: ctx.projectId, repoLabel: ctx.repoLabel };
 }
 

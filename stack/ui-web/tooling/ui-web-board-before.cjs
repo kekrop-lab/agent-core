@@ -199,4 +199,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { find, unpack, PIPELINE_LIMIT };
+module.exports = { find, unpack, apiBase, PIPELINE_LIMIT };

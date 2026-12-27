@@ -17,7 +17,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const markup = require('./ui-web-markup.cjs');
 const { compose } = require('./ui-web-embed-compose.cjs');
-const { readMarks, sheetReader, hasDs, tagIdOf, oneLine, ownedAttributesOf, listedRefusal } = require('./ui-web-embed.cjs');
+const { readMarks, sampleResolver, sheetReader, hasDs, tagIdOf, oneLine, ownedAttributesOf, listedRefusal } = require('./ui-web-embed.cjs');
 
 const tokens = markup.htmlTokens;
 
@@ -30,6 +30,20 @@ const tokens = markup.htmlTokens;
 function createComposer(root, palette) {
   const readSheets = sheetReader(root, palette);
   const loaded = new Map();
+  // Where a sample of the palette holds `data-ds-text-inline`, a node of a nested instance may hold phrasing markup, by the sample of its own element
+  // (UI-WEB-662). The composition takes that permission from the resolver and every byte from the files (UI-WEB-274).
+  let permit;
+  const permitted = (T, els) => {
+    if (permit === undefined) {
+      const used = [...palette.values()].some((el) => el.states.some((s) => {
+        if (typeof s.sample !== 'string') return false;
+        const f = loadFile(s.sample);
+        return !f.error && f.text.includes(markup.INLINE);
+      }));
+      permit = used ? sampleResolver(root, palette) : (text, list) => ({ T: text, els: list });
+    }
+    return permit(T, els);
+  };
   // A sample file, strictly decoded as ui-web-embed reads it: {text, els}, or {error, missing}.
   const loadFile = (rel) => {
     if (loaded.has(rel)) return loaded.get(rel);
@@ -70,7 +84,8 @@ function createComposer(root, palette) {
     try {
       T = f.text.slice(R.start, R.end);
       els = markup.elements(T);
-      marks = readMarks(T, els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, listed);
+      const shown = permitted(T, els);
+      marks = readMarks(shown.T, shown.els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, listed);
     } catch (e) {
       if (e instanceof markup.ParseError) return bad(`sample unparsable: the expansion of the sample cannot be parsed: ${e.message}`);
       throw e;
@@ -120,7 +135,8 @@ function createComposer(root, palette) {
     }
     let els;
     try { els = markup.elements(composed.text); } catch (e) { if (!(e instanceof markup.ParseError)) throw e; els = []; }
-    const marks = els.length === 0 ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(composed.text, els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, ownedAttributesOf(palette, id));
+    const shown = els.length === 0 ? null : permitted(composed.text, els);
+    const marks = shown === null ? { error: 'sample unparsable: the composed text cannot be parsed' } : readMarks(shown.T, shown.els, readSheets, id, palette.get(id).customProperties || [], undefined, null, null, ownedAttributesOf(palette, id));
     if (marks.error !== undefined) return unparsable(baseSrc.sample, marks.error.replace('mark rule broken: ', 'mark rule broken in the composed text: '));
     if (!els[0].closed) return unparsable(baseSrc.sample, 'sample unparsable: the root of the composed text has no end tag');
     return { html: pageOf(baseSrc, composed.text, baseFor), sample: baseSrc.sample };

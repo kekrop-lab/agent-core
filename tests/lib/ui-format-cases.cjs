@@ -135,6 +135,7 @@ for (const rel of ['src/features/shop/screens/home/design/home.css', 'src/featur
 for (const rel of ['src/features/shop/screens/home/design/home.json', 'src/app/layouts/main/design/baselines/a.png', 'src/features/shop/blocks/promo/design/samples/default.sample.tsx', 'src/features/shop/screens/home/design/home.inline.css']) {
   eq(`UI-FMT-10 the rest of the design subfolder is ignored for every level (${rel})`, true, ignored(rel));
 }
+eq('UI-FMT-10 the frame stylesheet of an entity stays formatted and its inline copy is ignored', 'false true', [ignored(`${ENTITY}/btn.frame.css`), ignored(`${ENTITY}/btn.frame.inline.css`)].join(' '));
 eq('UI-FMT-10 a source file of an entity outside its design subfolder is formatted', false, ignored(`src/ui/base/controls/btn/btn.styles.ts`));
 eq('UI-FMT-10 a file of the repository-root design directory is still ignored but its style layer', 'true true false', [ignored('design/samples/a.html'), ignored('design/screenshots/DS-A/a.png'), ignored('design/style/a.css')].join(' '));
 eq('UI-FMT-10 UI-FMT-2 the generated token constants and inline copies stay ignored in the style layer', 'true true', [ignored('design/style/tokens.ts'), ignored('design/style/a.inline.css')].join(' '));

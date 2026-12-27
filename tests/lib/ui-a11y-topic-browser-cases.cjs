@@ -1,4 +1,4 @@
-// tests/lib/ui-a11y-topic-browser-cases.cjs — runs one case module of the accessibility gate for one layer: `<web|rn> <modal|shadow|frames|handover|late-look|unscanned>`.
+// tests/lib/ui-a11y-topic-browser-cases.cjs — runs one case module of the accessibility gate for one layer: `<web|rn> <modal|shadow|frames|lazy-frames|handover|late-look|unscanned>`.
 // Run by the tests/ui-{web,rn}-a11y-<topic>-browser.test.sh files. The shared helpers are tests/lib/ui-a11y-browser-harness.cjs.
 //
 // CI-only: without Playwright, its browser and @axe-core/playwright it prints a SKIP line and exits 0, unless the variable of
@@ -15,11 +15,10 @@ const TOPICS = {
   modal: [(l) => require('./ui-a11y-modal-browser.cjs').modalCases(l.fx.repo, l.rootAttr), 'the modal stories and the dialog screens give their keyboard findings'],
   // UI-WA-77..80
   shadow: [(l) => require('./ui-a11y-shadow-browser.cjs').shadowCases(l.fx.repo, l.rootAttr), 'the keyboard walk goes through open shadow roots'],
-  // UI-WA-81, UI-WA-82, UI-WA-89
-  frames: [async (l) => {
-    await require('./ui-a11y-frame-browser.cjs').frameCases(l.fx.repo, l.rootAttr);
-    await require('./ui-a11y-lazy-frame-browser.cjs').lazyFrameCases(l.fx.repo, l.rootAttr);
-  }, 'the keyboard walk goes through an iframe and scrolls to one it lands on'],
+  // UI-WA-81, UI-WA-82
+  frames: [(l) => require('./ui-a11y-frame-browser.cjs').frameCases(l.fx.repo, l.rootAttr), 'the keyboard walk goes through an iframe'],
+  // UI-WA-89
+  'lazy-frames': [(l) => require('./ui-a11y-lazy-frame-browser.cjs').lazyFrameCases(l.fx.repo, l.rootAttr), 'a lazy iframe is loaded before the check, and the walk scrolls to one it lands on'],
   // UI-WA-81: a press that moves the focus between two processes of the browser.
   handover: [(l) => require('./ui-a11y-handover-browser.cjs').handoverCases(l.fx.repo, l.rootAttr), 'a press that lands late in another process is waited for'],
   // UI-WA-10, UI-WA-89: a frame that is late to draw its focus look.

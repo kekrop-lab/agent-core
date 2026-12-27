@@ -180,10 +180,10 @@ Until that `refresh`, `check` reports such a copy as drift (UI-WEB-161, UI-WEB-1
 
 ### UI-WEB-213 — A text that contains `<` is never a text mark: inference makes a slot of it, and against an existing text mark such a copy does not match
 - **kind:** req
-- **depends:** UI-WEB-174, UI-WEB-176, UI-WEB-196, UI-WEB-199, UI-WEB-200, UI-WEB-205
+- **depends:** UI-WEB-174, UI-WEB-176, UI-WEB-196, UI-WEB-199, UI-WEB-200, UI-WEB-205, UI-WEB-656, UI-WEB-664
 
-A text that contains `<`, in the sample or in an aligned copy, is no text for a text mark, since a text mark's value is written as it stands (UI-WEB-176). Where such a text differs, inference treats the place as a difference of the child list and marks a slot (UI-WEB-200), not a text (UI-WEB-199).
-Against a text mark that the sample already carries (UI-WEB-174), a copy whose text there contains `<` does not match the state: it is `CONVERT-UNMATCHED <file>:<line> <ID> no state matches; <state> first differs at line <n>: text` (UI-WEB-205, UI-WEB-196), and it is not converted.
+A text that contains `<`, in the sample or in an aligned copy, is no text for a text mark, but at an inline text (UI-WEB-656), since a text mark's value is written as it stands (UI-WEB-176). Where such a text differs, inference treats the place as a difference of the child list and marks a slot (UI-WEB-200), not a text (UI-WEB-199).
+Against a text mark that the sample already carries (UI-WEB-174), a copy whose text there contains `<` does not match the state, but for phrasing content at an inline text (UI-WEB-664): it is `CONVERT-UNMATCHED <file>:<line> <ID> no state matches; <state> first differs at line <n>: text` (UI-WEB-205, UI-WEB-196), and it is not converted.
 
 ### UI-WEB-214 — A sample whose elements nest more than 500 levels is unusable for `convert`: exactly 500 levels are read, 501 are `sample unusable`, and the run does not fail
 - **kind:** req

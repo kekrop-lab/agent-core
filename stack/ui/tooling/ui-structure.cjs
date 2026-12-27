@@ -7,8 +7,9 @@
 // gate), a block that is only a base element plus part elements (`base-pair`), a base element whose ID has a
 // listed domain word as a segment of its ID, of an own variant name or of an own state name (`domain-word`), a component
 // below a `_support/` folder of a group or a domain whose template uses a base element, a block, a screen or a layout
-// (`support-palette`; an unreadable `_support/` template is a `template` finding), and at the release checkpoint a
-// designed entity with no code that an implemented screen reaches fails.
+// (`support-palette`; an unreadable `_support/` template is a `template` finding), a sentence that stands twice in the
+// `note` of one passport (`repeated-note`: a line by default, a finding under `failRepeatedNotes`), and at the release
+// checkpoint a designed entity with no code that an implemented screen reaches fails.
 //
 // Deliberately NOT here: reading a template (ui-composition.cjs is the one reader), finding an entity
 // (ui-entities.cjs), the paint-versus-layout rule of a stylesheet and the folder rules (the platform layers' lints),
@@ -18,7 +19,8 @@
 // Node core only (no third-party dependency), no build step. Run from the repository root or the application root:
 //   node ui-structure.cjs check [--root <dir>] [--release]
 // Output: one stdout line per finding, `<entity path>: [ui-structure/<rule>] <message>` (the path of the component file
-// for `support-palette` and for a `template` finding of a `_support/` component), sorted, then with --release
+// for `support-palette` and for a `template` finding of a `_support/` component), sorted, then the lines
+// `repeated note: <entity path>: <message>` (no findings), sorted, then with --release
 // the lines `designed, not implemented: <entity path>`, then the last line `ui-structure: OK` or
 // `ui-structure: <n> findings`.
 // Exit: 0 no finding; 1 at least one finding; 2 usage error (an unknown command or option, a --root that is not a
@@ -87,13 +89,14 @@ function shapedFolders(root) {
 // ---------------------------------------------------------------------------
 
 const CONFIG_FILE = '.claude/ui-structure.json';
-const CONFIG_KEYS = ['partElements', 'domainWords'];
+const CONFIG_KEYS = ['partElements', 'domainWords', 'failRepeatedNotes'];
 
-// Returns {partElements: [unique IDs], domainWords: [words, unique ignoring case, first spelling kept]}; an absent file is all defaults, anything the file gets wrong is a UsageError
+// Returns {partElements: [unique IDs], domainWords: [words, unique ignoring case, first spelling kept], failRepeatedNotes: boolean};
+// an absent file is all defaults, anything the file gets wrong is a UsageError
 // naming the key, so a typo in the file never switches the rule off silently.
 function readConfig(root) {
   const file = uiRoot.configFile(root, CONFIG_FILE);
-  const config = { partElements: [], domainWords: [] };
+  const config = { partElements: [], domainWords: [], failRepeatedNotes: false };
   if (!isFile(file)) return config;
   let spec;
   try { spec = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (e) {
@@ -121,7 +124,77 @@ function readConfig(root) {
       if (!seen.has(w.toUpperCase())) { seen.add(w.toUpperCase()); config.domainWords.push(w); }
     }
   }
+  if ('failRepeatedNotes' in spec) {
+    if (typeof spec.failRepeatedNotes !== 'boolean') throw new UsageError(`${CONFIG_FILE}: failRepeatedNotes must be true or false`);
+    config.failRepeatedNotes = spec.failRepeatedNotes;
+  }
   return config;
+}
+
+// ---------------------------------------------------------------------------
+// Repeated sentences of a note (UI-SCK-46, UI-SCK-47)
+// ---------------------------------------------------------------------------
+
+const MIN_SENTENCE = 40;
+const SHOWN_SENTENCE = 80;
+const ABBREVIATIONS = new Set(['etc', 'vs', 'cf', 'approx', 'no', 'fig', 'mr', 'mrs', 'dr', 'incl']);
+// opening mark -> closing mark
+const PAIRS = new Map([['(', ')'], ['[', ']'], ['{', '}'], ['"', '"'], ['\u201C', '\u201D'], ['\u00AB', '\u00BB'], ['`', '`'], ["'", "'"], ['\u2018', '\u2019']]);
+// The single quotes double as apostrophes, so they open and close only where an apostrophe does not stand.
+const SINGLE_OPEN = new Set(["'", '\u2018']);
+const SINGLE_CLOSE = new Set(["'", '\u2019']);
+
+// True when the `.`, `?` or `!` at `i`, which stands outside every bracket and quote, ends a sentence. Every doubt
+// answers no: two sentences joined can only miss a repeat, a sentence cut in two could report one that is none.
+function endsSentence(text, i) {
+  if (i + 1 === text.length) return true;
+  if (!/\s/.test(text[i + 1])) return false;
+  let next = i + 1;
+  while (next < text.length && /\s/.test(text[next])) next++;
+  if (next === text.length) return true;
+  if (/^[\p{Ll}\p{Nd}]/u.test(text.slice(next, next + 2))) return false;
+  if (text[i] !== '.') return true;
+  let from = i;
+  while (from > 0 && /[\p{L}\p{N}.]/u.test(text[from - 1])) from--;
+  const word = text.slice(from, i);
+  return !(/^\p{L}$/u.test(word) || word.includes('.') || ABBREVIATIONS.has(word.toLowerCase()));
+}
+
+function sentencesOf(note) {
+  const out = [];
+  const open = []; // the closing marks still awaited, innermost last
+  let start = 0;
+  for (let i = 0; i < note.length; i++) {
+    const c = note[i];
+    if (c === open[open.length - 1] && !(SINGLE_CLOSE.has(c) && /^\p{L}/u.test(note.slice(i + 1, i + 3)))) open.pop();
+    else if (PAIRS.has(c) && (!SINGLE_OPEN.has(c) || i === 0 || /[\s([{]/.test(note[i - 1]))) open.push(PAIRS.get(c));
+    else if (open.length === 0 && (c === '.' || c === '?' || c === '!') && endsSentence(note, i)) {
+      out.push(note.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  out.push(note.slice(start));
+  return out;
+}
+
+// The different sentences of at least 40 characters that stand more than once in `note`, white space collapsed, in the
+// order of their first place.
+function repeatedSentences(note) {
+  const count = new Map();
+  for (const raw of sentencesOf(note)) {
+    const sentence = raw.replace(/\s+/g, ' ').trim();
+    if ([...sentence].length >= MIN_SENTENCE) count.set(sentence, (count.get(sentence) || 0) + 1);
+  }
+  return [...count].filter(([, n]) => n > 1).map(([sentence]) => sentence);
+}
+
+// UI-SCK-48: the one message of a passport.
+function repeatedNoteMessage(repeated) {
+  // a quoted rule marker would make a line that is no finding count as one (UI-SCK-48)
+  const sentence = repeated[0].split('[ui-structure/').join('(ui-structure/');
+  const first = [...sentence];
+  const shown = first.length > SHOWN_SENTENCE ? `${first.slice(0, SHOWN_SENTENCE).join('')}...` : sentence;
+  return `its note repeats sentences (${repeated.length}), the first: "${shown}"`;
 }
 
 // ---------------------------------------------------------------------------
@@ -131,7 +204,7 @@ function readConfig(root) {
 const at = (u) => `at ${u.file}:${u.line}`;
 const ids = (list) => [...list].sort(cmp).join(', ');
 
-// Returns {findings: [{path, rule, message}], designed: [path]}.
+// Returns {findings: [{path, rule, message}], notes: [{path, message}], designed: [path]}; `notes` fail nothing.
 function runChecks(root, options) {
   const config = readConfig(root);
   const { entities: all, problems, support } = composition.compose(root);
@@ -140,6 +213,7 @@ function runChecks(root, options) {
     throw new UsageError(`no layer supplies a composition adapter, so no template can be read; select a platform layer: ${PLATFORM_LAYERS.slice(0, -1).join(', ')} or ${PLATFORM_LAYERS[PLATFORM_LAYERS.length - 1]}`);
   }
   const findings = [];
+  const notes = [];
   const add = (p, rule, message) => findings.push({ path: p, rule, message });
 
   // An entity with a problem is judged by the rule `entity` alone: its template set or passport set is not known.
@@ -156,6 +230,15 @@ function runChecks(root, options) {
   const judged = all.filter((x) => !broken.has(x.entity.path));
   const ents = judged.map((x) => x.entity);
   const coded = new Map(ents.map((e) => [e.path, hasCode(root, e.path)]));
+
+  // UI-SCK-46, UI-SCK-48: the note as this passport writes it, never resolved through `extends`
+  for (const e of ents) {
+    if (typeof e.data.note !== 'string') continue;
+    const repeated = repeatedSentences(e.data.note);
+    if (repeated.length === 0) continue;
+    if (config.failRepeatedNotes) add(e.path, 'repeated-note', repeatedNoteMessage(repeated));
+    else notes.push({ path: e.path, message: repeatedNoteMessage(repeated) });
+  }
 
   for (const { entity: e, composition: c } of judged) {
     for (const u of c.unreadable) add(e.path, 'template', `cannot be read: ${u.reason} ${at(u)}`);
@@ -292,7 +375,8 @@ function runChecks(root, options) {
   }
 
   findings.sort((a, b) => cmp(a.path, b.path) || cmp(a.rule, b.rule) || cmp(a.message, b.message));
-  return { findings, designed };
+  notes.sort((a, b) => cmp(a.path, b.path));
+  return { findings, notes, designed };
 }
 
 // ---------------------------------------------------------------------------
@@ -324,9 +408,9 @@ function parseArgs(argv) {
 function main() {
   try {
     const { root, release } = parseArgs(process.argv.slice(2));
-    const { findings, designed } = runChecks(root, { release });
+    const { findings, notes, designed } = runChecks(root, { release });
     const lines = [...new Set(findings.map((f) => `${f.path}: [ui-structure/${f.rule}] ${f.message}`))];
-    const out = [...lines, ...designed.map((p) => `designed, not implemented: ${p}`)];
+    const out = [...lines, ...notes.map((n) => `repeated note: ${n.path}: ${n.message}`), ...designed.map((p) => `designed, not implemented: ${p}`)];
     out.push(lines.length === 0 ? 'ui-structure: OK' : `ui-structure: ${lines.length} findings`);
     process.stdout.write(`${out.join('\n')}\n`);
     process.exitCode = lines.length === 0 ? 0 : 1;
@@ -342,4 +426,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { runChecks, hasCode, PLATFORM_LAYERS };
+module.exports = { runChecks, hasCode, repeatedSentences, PLATFORM_LAYERS };

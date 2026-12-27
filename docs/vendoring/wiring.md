@@ -19,8 +19,9 @@ A layer with no `ci/` directory contributes nothing; dropping a layer drops its 
 
 ### VEN-WIRE-4 — The managed block's jobs and the spliced fragments use a declared stage (GitLab's built-in `.pre` and `.post` always count as declared), and a run never writes a file where one is undeclared unless an include may declare it
 - **kind:** req
+- **depends:** TOOL-TEST-16
 
-A fragment's own `stage:` line is left as written (every fragment uses `verify`). The consumer's content is what is outside the block minus the seeded project hooks; fragments sit inside the block and never count toward it.
+A fragment's own `stage:` line is left as written; a job without one is in TOOL-TEST-16. The consumer's content is what is outside the block minus the seeded project hooks; fragments sit inside the block and never count toward it.
 With no `stages:` key there, the block uses `verify` and declares `stages:` itself: `verify` alone when that content is only comments, else `build`, `test`, `verify`, `deploy` (GitLab's defaults plus `verify`). Only the consumer's content decides, so repeated runs write the same file.
 With a consumer `stages:` key the block uses `verify` if listed, else `test`, else the first; the key is never edited. A fragment stage missing from it refuses the run before any write, naming the stage and the fix. The built-in `.pre` and `.post` are the exception: they exist in every pipeline and are never listed in `stages:`, so they are treated as always present and never refused; every other undeclared stage is still refused.
 

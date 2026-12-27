@@ -69,10 +69,16 @@
 # UI-WEB-484, UI-DSG-108, UI-DSG-109), is in tests/lib/ui-web-embed-convert-attr-order-cases.cjs.
 # The record of the fill of a node slot or a template slot, `data-ds-fill` (Task #1364, UI-WEB-525 to UI-WEB-534, UI-DSG-124 to UI-DSG-127), is in
 # tests/lib/ui-web-embed-fill-record-cases.cjs.
+# The marks that the lines `EMBED-STATE-INDISTINCT` and `EMBED-DRIFT` name and the `EMBED-NESTED-STATE` line of `refresh` (Task #1462, UI-WEB-665 to
+# UI-WEB-669, UI-DSG-150, UI-DSG-151) are in tests/lib/ui-web-embed-mark-hints-cases.cjs.
 # The states with an unusable sample named in the reason `no state matches` of `convert` (Task #1351, UI-WEB-205, UI-DSG-67) are in
 # tests/lib/ui-web-embed-convert-unusable-reason-cases.cjs.
 # An instance that names a state its element drops with `dropStates` (Task #1325, UI-WEB-441, UI-PAL-22, UI-PAL-24, UI-PAL-27) is in
 # tests/lib/ui-web-embed-drop-cases.cjs; the key is read and judged in tests/lib/ui-entities-cases.cjs.
+#
+# Places nested inside a place the neutral form empties, and the exit status 3 of an unexpected exception (Task #1447, UI-WEB-612, UI-WEB-613), are in
+# tests/lib/ui-web-embed-nested-places-cases.cjs. The sample that the line of such an exception names in each phase of the three commands is in
+# tests/lib/ui-web-embed-phase-exception-cases.cjs.
 #
 # Lives at the repository ROOT, outside every vendored layer; picked up by the grouped CI test jobs (scripts/ci-test-groups/core.list).
 # Needs sh and node on PATH; no network, no browser.
@@ -124,6 +130,7 @@ node "$SCRIPT_DIR/lib/ui-web-embed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-closed-tags-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-node-slot-own-fill-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-mark-hints-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-fill-record-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-own-in-fill-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-cases.cjs"
@@ -131,4 +138,6 @@ node "$SCRIPT_DIR/lib/ui-web-embed-cost-ratio-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-convert-scale-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-embed-lineof-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-lone-cr-html-lines-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-nested-places-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-embed-phase-exception-cases.cjs"
 exec node "$SCRIPT_DIR/lib/ui-web-embed-html-whitespace-cases.cjs"

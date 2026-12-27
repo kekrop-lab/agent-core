@@ -2938,8 +2938,8 @@ function treeMap(rows) {
 }
 
 /**
- * Pure: the proof that the recursive repository tree walk (Task #1167) that tools/lib/mr-support.cjs's
- * `readMrChangedDiffs` overflow path stands on is complete AND carries the values the reader compares. `evidence` is
+ * Pure: the proof that the recursive repository tree walk (Task #1167) of tools/lib/repo-tree.cjs is complete AND
+ * carries the values its readers use. `evidence` is
  * `{sha, apiFiles, localFiles}`: two Maps path -> {id, mode}, `apiFiles` from the SAME walk the reader uses
  * (walkRecursiveTreeFiles, directories dropped), `localFiles` parsed from `git ls-tree -r --full-tree -z <sha>` of the
  * job's own checkout. This repository's tree spans many pages, so equal counts prove the paginated walk is not capped or
@@ -2980,6 +2980,94 @@ function violationsForRestRepositoryTree(evidence) {
       `rest-repository-tree: ${mismatches.length} path(s) differ between the API tree and git ls-tree in id/mode/presence — the reader ` +
         `compares exactly these fields, so a changed file could go unseen; first: ${mismatches.slice(0, 5).join('; ')}`,
     );
+  }
+  return out;
+}
+
+/** Self-test helper: rows `[name, id, mode, type]` -> Map name -> {id, mode, type}. */
+function listingMap(rows) {
+  return new Map(rows.map(([name, id, mode, type]) => [name, { id, mode, type }]));
+}
+
+/** `git ls-tree -z` of the job's own checkout as Map name -> {id, mode, type}; `args` are the flags and the tree. */
+function gitListing(args) {
+  const out = new Map();
+  for (const rec of execFileSync('git', ['ls-tree', '-z', ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).split('\0')) {
+    if (rec === '') continue;
+    const m = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]*)$/.exec(rec);
+    if (!m) throw new Error(`rest-repository-tree-directory: cannot parse a git ls-tree record: ${JSON.stringify(rec)}`);
+    out.set(m[4], { id: m[3], mode: m[1], type: m[2] });
+  }
+  return out;
+}
+
+/**
+ * Read-only: what the one-directory listing of tools/lib/repo-tree.cjs returns for commit `sha`, next to git's own
+ * listing of the same commit, plus the changed paths of `sha` against its first parent read level by level and from two
+ * recursive walks. The listed directory is the one with the most direct children, so it spans more than one page.
+ */
+async function collectTreeDirectoryEvidence(client, projectId, sha) {
+  const tree = require(path.join(__dirname, '..', 'tooling', 'mcp-gitlab', 'tools', 'lib', 'repo-tree.cjs'));
+  const rootGit = gitListing(['--full-tree', sha]);
+  const perDir = new Map();
+  for (const p of gitListing(['-r', '-t', '--full-tree', sha]).keys()) {
+    const cut = p.lastIndexOf('/');
+    if (cut > 0) perDir.set(p.slice(0, cut), (perDir.get(p.slice(0, cut)) || 0) + 1);
+  }
+  const [dir] = [...perDir].sort((a, b) => b[1] - a[1])[0] || [''];
+  if (dir === '') throw new Error(`rest-repository-tree-directory: the tree of ${sha} has no directory to list`);
+  const treeId = gitListing(['--full-tree', sha, '--', dir]).get(dir).id;
+  let pages = 0;
+  const counting = {
+    rest(req) {
+      if (req.query && req.query.path === dir) pages += 1;
+      return client.rest(req);
+    },
+  };
+  const rootApi = await tree.listDirectory(counting, projectId, sha, '', null, false);
+  const dirApi = await tree.listDirectory(counting, projectId, sha, dir, treeId, false);
+  const dirRequests = pages; // read before the level walk, which may list `dir` again
+  const commit = await client.rest({ method: 'GET', path: `/projects/${projectId}/repository/commits/${sha}` });
+  const parent = commit.json && commit.json.parent_ids && commit.json.parent_ids[0];
+  if (!parent) throw new Error(`rest-repository-tree-directory: ${sha} has no first parent to compare with`);
+  const changed = (diffs) => diffs.map((d) => `${d.new_path}${d.new_file ? ' (added)' : d.deleted_file ? ' (deleted)' : ''}`);
+  const levels = changed(await tree.diffCommitTrees(counting, projectId, parent, sha));
+  const walks = changed(tree.diffTreeFiles(await tree.walkRecursiveTreeFiles(client, projectId, parent), await tree.walkRecursiveTreeFiles(client, projectId, sha)));
+  return { sha, parent, dir, treeId, rootApi, rootGit, dirApi, dirGit: gitListing([`${sha}:${dir}`]), pages: dirRequests, perPage: tree.TREE_PER_PAGE, levels, walks };
+}
+
+/**
+ * Pure: the proof for the one-directory tree listing the doc-first gate and the overflowed-MR reader depend on. Evidence
+ * of collectTreeDirectoryEvidence: the listings must carry git's own names, ids (a subtree's id included: listings are
+ * kept by it), modes and types; a directory longer than one page must come back whole; and walking the levels must give
+ * the changed paths the two recursive walks give.
+ */
+function violationsForRestRepositoryTreeDirectory(evidence) {
+  const at = 'rest-repository-tree-directory';
+  const { sha, rootApi, rootGit, dirApi, dirGit, pages, perPage, levels, walks } = evidence || {};
+  const out = [];
+  if (!isNonEmptyString(sha)) out.push(`${at}: no commit sha to list the tree of`);
+  for (const [what, api, git] of [['root', rootApi, rootGit], ['directory', dirApi, dirGit]]) {
+    if (!(api instanceof Map) || !(git instanceof Map) || git.size === 0) {
+      out.push(`${at}: the ${what} listing is missing or git's own is empty, which proves nothing`);
+      continue;
+    }
+    const wrong = [];
+    for (const [name, g] of git) {
+      const a = api.get(name);
+      if (a === undefined) wrong.push(`${name} (only in git ls-tree)`);
+      else for (const key of ['id', 'mode', 'type']) if (a[key] !== g[key]) wrong.push(`${name} (${key} API ${a[key]} vs git ${g[key]})`);
+    }
+    for (const name of api.keys()) if (!git.has(name)) wrong.push(`${name} (only in the API listing)`);
+    if (wrong.length > 0) out.push(`${at}: the ${what} listing differs from git ls-tree; first: ${wrong.slice(0, 5).join('; ')}`);
+  }
+  if (rootGit instanceof Map && ![...rootGit.values()].some((e) => e.type === 'tree')) out.push(`${at}: the root holds no subtree, so no subtree id was checked`);
+  if (!(dirGit instanceof Map) || !(dirGit.size > perPage)) out.push(`${at}: the listed directory fits one page, so keyset paging was not exercised`);
+  else if (!(pages > 1)) out.push(`${at}: a directory of ${dirGit.size} entries was read with ${pages} request(s), so keyset paging was not exercised`);
+  if (!Array.isArray(levels) || !Array.isArray(walks) || walks.length === 0) {
+    out.push(`${at}: the commit pair has no changed path, which proves nothing`);
+  } else if (JSON.stringify([...levels].sort()) !== JSON.stringify([...walks].sort())) {
+    out.push(`${at}: walking the levels gives ${levels.length} changed path(s), the recursive walks ${walks.length}: the two file sets differ`);
   }
   return out;
 }
@@ -4836,6 +4924,31 @@ const SELF_TEST_CASES = [
     expectClean: false,
     mustMention: 'no commit sha',
   },
+  // Task #1448: the one-directory listing.
+  ...(() => {
+    const root = [['a.md', '1', '100644', 'blob'], ['docs', '2', '040000', 'tree']];
+    const long = [['x', '3', '100644', 'blob'], ['y', '4', '100755', 'blob'], ['z', '5', '040000', 'tree']];
+    const good = () => ({
+      sha: 'a'.repeat(40), rootApi: listingMap(root), rootGit: listingMap(root), dirApi: listingMap(long), dirGit: listingMap(long),
+      pages: 2, perPage: 2, levels: ['docs/a.md', 'n (added)'], walks: ['n (added)', 'docs/a.md'],
+    });
+    const bad = (name, over, mustMention) => ({
+      name: `restRepositoryTreeDirectory-bad-${name}`, fn: violationsForRestRepositoryTreeDirectory,
+      input: Object.assign(good(), over), expectClean: false, mustMention,
+    });
+    return [
+      { name: 'restRepositoryTreeDirectory-good', fn: violationsForRestRepositoryTreeDirectory, input: good(), expectClean: true },
+      bad('subtree-id', { rootApi: listingMap([root[0], ['docs', '9', '040000', 'tree']]) }, 'docs (id API 9 vs git 2)'),
+      bad('entry-type', { rootApi: listingMap([root[0], ['docs', '2', '040000', 'blob']]) }, 'type API blob vs git tree'),
+      bad('lost-page', { dirApi: listingMap(long.slice(0, 2)) }, 'z (only in git ls-tree)'),
+      bad('one-request', { pages: 1 }, 'keyset paging was not exercised'),
+      bad('short-directory', { perPage: 100 }, 'fits one page'),
+      bad('no-subtree', { rootApi: listingMap([root[0]]), rootGit: listingMap([root[0]]) }, 'no subtree id was checked'),
+      bad('levels-differ', { levels: ['docs/a.md'] }, 'the two file sets differ'),
+      bad('empty-pair', { levels: [], walks: [] }, 'proves nothing'),
+      bad('no-sha', { sha: '' }, 'no commit sha'),
+    ];
+  })(),
   // subagent-usage (Task #539) — a real, well-shaped assistant-message
   // usage object (mirroring tests/fixtures/mine-dispatch-tokens' own
   // fixture shape) vs. the #539 harness-update regression: a field renamed
@@ -5718,8 +5831,8 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
       },
     },
     {
-      // Task #1167 — the recursive repository tree walk behind readMrChangedDiffs's overflow path (an MR over the
-      // instance diff limits, whose /diffs list is truncated). Runs the SAME walkRecursiveTreeFiles the reader runs, over
+      // Task #1167 — the recursive repository tree walk (the page loop of the requirements-package listing, the stale
+      // guard and a one-sided directory of the level-by-level comparison). Runs the SAME walkRecursiveTreeFiles, over
       // a client adapter onto this script's own HTTP plumbing, never a reimplementation of the walk, and compares the
       // entry count with `git ls-tree -r --full-tree <sha>` of the job's own checkout (blobs and submodule entries, the
       // basis the walk keeps; directories are dropped on both sides). This repository's tree spans many pages, so equality
@@ -5755,6 +5868,33 @@ function buildContractPoints(workItemsSource, mergeabilityChecksSource, timeTrac
         process.stdout.write(`  rest-repository-tree: API walk returned ${files.size} file entries, git ls-tree -r --full-tree ${sha} lists ${localFiles.size}\n`);
         const evidence = { sha, apiFiles: files, localFiles };
         return { evidence, violations: violationsForRestRepositoryTree(evidence) };
+      },
+    },
+    {
+      // Task #1448: the one-directory (non-recursive) listing the level-by-level tree comparison reads, over the SAME
+      // functions the gate runs. Never SKIPs.
+      name: 'rest-repository-tree-directory',
+      standsFor:
+        'the one-directory GET .../repository/tree?pagination=keyset&path= listings tests/lib/tree-listing.cjs serves to ' +
+        'the fakes of tests/mcp-gitlab-mr-changed-trees.test.sh, tests/mcp-gitlab-doc-first-gate.test.sh, ' +
+        'tests/mcp-gitlab-merge.test.sh and tests/mcp-gitlab-report-mining-overflow.test.sh (and the own fake of ' +
+        'tests/mcp-gitlab-commit-paths.test.sh): entries, subtree ids and the paging of one directory against git ls-tree ' +
+        'of this pipeline\'s own commit, and the level walk against two recursive walks of it and its first parent.',
+      run: async (host, token, project) => {
+        const sha = (process.env.CI_COMMIT_SHA || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })).trim();
+        const client = {
+          async rest(req) {
+            const qs = new URLSearchParams(Object.entries(req.query || {}).map(([k, v]) => [k, String(v)])).toString();
+            const page = await restGetPage(host, token, `${req.path}${qs ? '?' + qs : ''}`);
+            return { json: page.body, headers: page.headers };
+          },
+        };
+        const evidence = await collectTreeDirectoryEvidence(client, encodeURIComponent(project), sha);
+        process.stdout.write(
+          `  rest-repository-tree-directory: ${evidence.dir} has ${evidence.dirApi.size} entries, read in pages of ${evidence.perPage}; ` +
+            `${evidence.levels.length} changed path(s) against the first parent\n`,
+        );
+        return { evidence, violations: violationsForRestRepositoryTreeDirectory(evidence) };
       },
     },
     {
@@ -5882,9 +6022,9 @@ const NOT_COVERED = [
       'changed paths through tools/lib/mr-support.cjs\'s readMrChangedDiffs from GET .../merge_requests/:iid/diffs, ' +
       'whose shape and X-Next-Page header are live-checked by the rest-mr-diffs contract point; that endpoint alone is ' +
       'NOT the complete source for an MR over the instance diff limits (Task #1167: it serves a truncated list, ' +
-      'changes_count "N+"), so the reader then compares the recursive repository trees of diff_refs.base_sha and ' +
-      'head_sha, whose paginated walk is live-checked, count against git ls-tree, by the rest-repository-tree ' +
-      'contract point; the truncation ' +
+      'changes_count "N+"), so the reader then compares the repository trees of diff_refs.base_sha and head_sha level ' +
+      'by level, whose listings are live-checked by the rest-repository-tree-directory contract point (the recursive ' +
+      'walk by rest-repository-tree); the truncation ' +
       'cross-check against mr.changes_count is live-checked as a field on the rest-merge-request contract point. ' +
       'TASK #477 ALSO makes this endpoint\'s 404 STATUS CODE — for a deleted/nonexistent branch — load-bearing ' +
       'for the first time (report-mining.cjs\'s own header: a 404 there now mines code as a real zero rather ' +
@@ -6317,6 +6457,8 @@ module.exports = {
   violationsForRestNote,
   violationsForRestPaginationPage,
   violationsForRestRepositoryTree,
+  violationsForRestRepositoryTreeDirectory,
+  collectTreeDirectoryEvidence,
   violationsForSubagentUsage,
   findLocalSubagentUsageSample,
   extractBacktickConst,

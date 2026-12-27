@@ -47,4 +47,65 @@ async function runPool(count, workers, fn) {
   return results;
 }
 
-module.exports = { VARIABLE, DEFAULT_WORKERS, MAX_WORKERS, readWorkerCount, runPool };
+// UI-WEB-671, UI-WEB-672: a list of jobs that grows while it runs. `add(pos, run)` adds a job at its place in the serial order (a smaller
+// `pos` is earlier) and returns it; `lower(job, pos)` moves it to an earlier place; `drain(workers)` runs the list with at most `workers`
+// jobs in flight, each free worker taking the earliest job left, so one worker runs them in the serial order. After a failure (a job that
+// threw, or `fail(pos, error)`) only the jobs before the failed place still start: the serial run would have run them before it got there,
+// so one of them may hold the failure it names. Nothing after that place starts, and drain throws the earliest failure.
+function createQueue() {
+  const pending = new Set();
+  const failures = [];
+  let running = 0;
+  let idle = [];
+  const wake = () => {
+    const waiting = idle;
+    idle = [];
+    for (const resume of waiting) resume();
+  };
+  const take = () => {
+    const end = failures.reduce((min, f) => Math.min(min, f.at.pos), Infinity);
+    let best = null;
+    for (const job of pending) if (job.pos < end && (best === null || job.pos < best.pos)) best = job;
+    return best;
+  };
+  const loop = async () => {
+    for (;;) {
+      const job = take();
+      if (job === null) {
+        // A job in flight can still add work, or an earlier place to the list.
+        if (running === 0) return;
+        await new Promise((resume) => idle.push(resume));
+        continue;
+      }
+      pending.delete(job);
+      running++;
+      try {
+        await job.run();
+      } catch (e) {
+        failures.push({ at: job, error: e });
+      }
+      running--;
+      wake();
+    }
+  };
+  return {
+    add(pos, run) {
+      const job = { pos, run };
+      pending.add(job);
+      wake();
+      return job;
+    },
+    lower(job, pos) {
+      if (pos < job.pos) job.pos = pos;
+    },
+    fail(pos, error) {
+      failures.push({ at: { pos }, error });
+    },
+    async drain(workers) {
+      await Promise.all(Array.from({ length: workers }, loop));
+      if (failures.length > 0) throw failures.reduce((a, b) => (b.at.pos < a.at.pos ? b : a)).error;
+    },
+  };
+}
+
+module.exports = { VARIABLE, DEFAULT_WORKERS, MAX_WORKERS, readWorkerCount, runPool, createQueue };

@@ -1,9 +1,9 @@
 ### UI-WEB-275 — `compare` judges the DOM of every state story it renders by the geometry rules, with no baseline
 - **kind:** req
-- **depends:** UI-WEB-29, UI-WEB-33, UI-WEB-34, UI-WEB-127, UI-WEB-267, UI-WEB-276, UI-BRD-29
+- **depends:** UI-WEB-29, UI-WEB-33, UI-WEB-34, UI-WEB-127, UI-WEB-267, UI-WEB-276, UI-BRD-29, UI-WEB-642
 
 `compare` evaluates the geometry rules (UI-WEB-276) on the DOM of every state story page it renders, in `ui-web-screenshots` and in `ui-web-screenshots-release` alike (UI-WEB-33, UI-WEB-34): a story with `ds` and `state`, a combination story included (UI-WEB-267), and a story with `screen`, no `ds` and a string `state` (UI-BRD-29). A story that UI-WEB-127 does not judge, and a `NO-ROOT` story, is not judged.
-Every render of a story that the run makes is judged, so a story rendered at several widths is judged at each. A rule reads the page of that render: it adds no render pass of its own over a story the run renders anyway, and no job.
+Every story render, made or kept (UI-WEB-642), is judged, so a story rendered at several widths is judged at each. A rule reads the page of that render: it adds no render pass of its own over a story the run renders anyway, and no job.
 A rule needs no baseline. A state whose baseline is absent compares no story (UI-WEB-29), but its story is rendered once so that the rules can judge it, so a state with a crooked first rendering is a finding before any baseline holds it.
 The rules belong to the web layer: the react-native screenshot job does not run them.
 

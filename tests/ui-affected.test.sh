@@ -235,6 +235,15 @@ put "$R" "$(edir DS-CHIP)/design/ds-chip.inline.css" "changed"
 commit_all
 check "UI-AFF-23 UI-AFF-14 a copy of a style no component declares selects nothing, like its source" "none"
 
+# The frame stylesheet of an entity (`design/<name>.frame.css`) is a file of its design/ subfolder like any other: it selects the entity and its hosts.
+for _f in ds-button.frame.css ds-button.frame.inline.css; do
+  reset_base
+  put "$R" "$(edir DS-BUTTON)/design/$_f" ".stage { margin: 0; }"
+  commit_all
+  check "UI-WEB-620 UI-AFF-14 a changed $_f selects the element and its hosts and nothing else" \
+    "$(nl components src/button/index.tsx src/form/login.tsx src/page/page.tsx)"
+done
+
 reset_base
 put "$R" design/tokens/t.css "changed"
 commit_all
@@ -284,7 +293,7 @@ reset_base
 put "$R" src/helper.ts "export const h = 2;"
 commit_all
 check "UI-AFF-15 UI-AFF-26 a helper without a declaration under a component directory forces a full run, with the reason" \
-  "$(nl 'full run' 'reason: src/helper.ts: no component imports it (src)')"
+  "$(nl 'full run' 'reason: src/helper.ts: unknown entry (src/helper.ts)')"
 
 reset_base
 put "$R" src/helper.ts "export const h = 2;"
@@ -292,7 +301,7 @@ put "$R" src/button/index.tsx "// implements DS-BUTTON@1
 export const B = 4;"
 commit_all
 check "UI-AFF-4 a full run wins over a list" \
-  "$(nl 'full run' 'reason: src/helper.ts: no component imports it (src)')"
+  "$(nl 'full run' 'reason: src/helper.ts: unknown entry (src/helper.ts)')"
 
 reset_base
 G "$R" rm -q src/card/card.tsx
@@ -310,13 +319,13 @@ reset_base
 G "$R" mv src/helper.ts "src/sp ace/helper moved.ts"
 G "$R" commit -q -m rename2
 check "UI-AFF-2 UI-AFF-15 both sides of a rename are reported, a space in the path kept whole (sorted)" \
-  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)' 'reason: src/sp ace/helper moved.ts: no component imports it (src)')"
+  "$(nl 'full run' 'reason: src/helper.ts: unclassified under UI root (src)' 'reason: src/sp ace/helper moved.ts: unknown entry (src/sp ace/helper moved.ts)')"
 
 reset_base
 put "$R" lib/ui/x.ts "x"
 commit_all
 check "UI-AFF-15 UI-AFF-8 a file under an extra root forces a full run" \
-  "$(nl 'full run' 'reason: lib/ui/x.ts: no component imports it (lib/ui)')"
+  "$(nl 'full run' 'reason: lib/ui/x.ts: unknown entry (lib/ui/x.ts)')"
 
 reset_base
 put "$R" lib/ui/x.ts "x"
@@ -456,7 +465,7 @@ put "$M" web/lib/new.ts "y"
 G "$M" add -A
 G "$M" commit -q -m new
 aff --target base --map "$WORK_DIR/map.json"
-assert_eq "UI-AFF-15 --map: a file the map does not know under the configured component directory is a full run" "$(nl 'full run' 'reason: web/lib/new.ts: no component imports it (web/lib)')" "$OUT"
+assert_eq "UI-AFF-15 --map: a file the map does not know under the configured component directory is a full run" "$(nl 'full run' 'reason: web/lib/new.ts: unknown entry (web/lib/new.ts)')" "$OUT"
 G "$M" reset -q --hard base
 put "$M" "$(edir DS-D)/design/samples/default.html" "y"
 G "$M" add -A
@@ -745,6 +754,13 @@ put "$R" "$SD/design/home.json" "$(cat "$R/$SD/design/home.json")
 commit_all
 check "UI-AFF-27 its stylesheet, passport, samples and baselines are all classified: never a full run" "none"
 
+for _f in home.frame.css home.frame.inline.css; do
+  reset_base
+  put "$R" "$SD/design/$_f" ".stage { margin: 0; }"
+  commit_all
+  check "UI-WEB-620 UI-AFF-27 a changed $_f of a screen is its own: no component and no full run" "none"
+done
+
 reset_base
 put "$R" "$LD/design/main.css" "changed"
 commit_all
@@ -755,8 +771,9 @@ put "$R" "$SD/design/home.css" "changed"
 put "$R" src/button/index.tsx "// implements DS-BUTTON@1
 export const B = 2;"
 commit_all
-check "UI-AFF-27 UI-AFF-25 a screen design file together with a component change selects that component only" \
-  "$(nl components src/button/index.tsx)"
+# the button has no importer at all, so it is an unknown entry that a component reaches: every screen and layout (UI-AFF-43, UI-AFF-46)
+check "UI-AFF-27 UI-AFF-25 UI-AFF-43 UI-AFF-46 a screen design file adds no element to a component change, and an imported-by-nobody component names every screen" \
+  "$(nl components src/button/index.tsx 'layout src/app/layouts/main' 'screen src/features/home/screens/home')"
 
 reset_base
 put "$R" "$SD/home.html" "changed"
@@ -898,8 +915,8 @@ check "UI-AFF-29 a changed barrel is just a module: it seeds the components that
 reset_base
 put "$R" src/a/_support/unused.ts "export const unused = 2;"
 commit_all
-check "UI-AFF-29 UI-AFF-16 a module no component imports is a full run, the reason names it" \
-  "$(nl 'full run' 'reason: src/a/_support/unused.ts: no component imports it (src)')"
+check "UI-AFF-29 UI-AFF-16 UI-AFF-43 a module nothing imports outside features and ui is an unknown entry, a full run that names it" \
+  "$(nl 'full run' 'reason: src/a/_support/unused.ts: unknown entry (src/a/_support/unused.ts)')"
 
 reset_base
 put "$R" src/b/Bare.stories.ts "export default { changed: 1 };"
@@ -918,7 +935,7 @@ put "$R" src/a/_support/fit.ts "export const fit = 2;"
 put "$R" src/a/_support/unused.ts "export const unused = 2;"
 commit_all
 check "UI-AFF-4 UI-AFF-29 a full run for one module wins over the components another one selected" \
-  "$(nl 'full run' 'reason: src/a/_support/unused.ts: no component imports it (src)')"
+  "$(nl 'full run' 'reason: src/a/_support/unused.ts: unknown entry (src/a/_support/unused.ts)')"
 
 reset_base
 put "$R" src/a/_support/fit.ts "export const fit = 3;"
@@ -953,8 +970,8 @@ check "UI-AFF-29 a module reached by a component is not widened by an import it 
 
 # ---- J: shape of the script itself (UI-AFF-1, UI-LAY-3) -----------------------------------------------------
 REQUIRES="$(grep -o "require('[^']*')" "$AFF" | sort -u | tr '\n' ' ')"
-assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the siblings ui-linkage.cjs, ui-entities.cjs and ui-root.cjs (no second map parser, no second entity finder, no second reader of the layout file)" \
-  "require('./ui-entities.cjs') require('./ui-linkage.cjs') require('./ui-root.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
+assert_eq "UI-AFF-1 UI-LAY-3 the script requires only Node built-ins and the siblings ui-linkage.cjs, ui-entities.cjs, ui-root.cjs, ui-story-helpers.cjs and ui-screen-walk.cjs (no second map parser, no second entity finder, no second reader of the layout file)" \
+  "require('./ui-entities.cjs') require('./ui-linkage.cjs') require('./ui-root.cjs') require('./ui-screen-walk.cjs') require('./ui-story-helpers.cjs') require('child_process') require('fs') require('path') " "$REQUIRES"
 assert_eq "UI-AFF-1 the script ships beside ui-linkage.cjs" "yes" "$([ -f "$REPO_ROOT/stack/ui/tooling/ui-linkage.cjs" ] && echo yes || echo no)"
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

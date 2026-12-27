@@ -54,6 +54,7 @@
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export TREE_LISTING="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/tree-listing.cjs"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
@@ -74,6 +75,7 @@ RUNNER="$WORK_DIR/run.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 const caseGuard = require(process.env.CASE_GUARD);
+const { treeListing } = require(process.env.TREE_LISTING);
 
 const http = require('http');
 const fs = require('fs');
@@ -228,7 +230,7 @@ const server = http.createServer((req, res) => {
       const rows = url.searchParams.get('ref') === 'stub-head-sha'
         ? ((lastCompareAnswer && lastCompareAnswer.diffs) || []).map((d) => ({ id: 'h-' + d.new_path, name: d.new_path, type: 'blob', path: d.new_path, mode: '100644' }))
         : [];
-      send(200, rows);
+      send(200, treeListing(rows, url.searchParams.get("path") || "", url.searchParams.get("recursive") === "true"));
       return;
     }
     if (pathname === base + '/repository/compare' && req.method === 'GET') {

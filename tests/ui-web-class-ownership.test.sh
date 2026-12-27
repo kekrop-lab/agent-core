@@ -11,6 +11,7 @@
 # tests/lib/ui-web-css-escape-atrule-cases.cjs.
 # The clipping rule (a rule that cuts text is a finding unless the passport declares it in `clipped`, facts UI-WEB-558 to UI-WEB-563) is in
 # tests/lib/ui-web-clipping-cases.cjs; the key itself is in tests/lib/ui-entities-cases.cjs and the readers that ignore it in tests/lib/ui-clipped-ignored-cases.cjs.
+# The frame stylesheet of a sample (facts UI-WEB-620 to UI-WEB-626, UI-DSG-147) is in tests/lib/ui-web-frame-cases.cjs.
 # The white space of HTML in the tag, attribute, end-tag and class scans is in tests/lib/ui-web-html-whitespace-cases.cjs.
 # The lines that a finding names for a stylesheet with LF, CRLF, lone CR and FF line ends are in tests/lib/ui-web-lone-cr-lines-cases.cjs.
 #
@@ -34,5 +35,6 @@ node "$SCRIPT_DIR/lib/ui-web-css-escape-ownership-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-css-escape-atrule-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-lone-cr-lines-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-web-clipping-cases.cjs"
+node "$SCRIPT_DIR/lib/ui-web-frame-cases.cjs"
 node "$SCRIPT_DIR/lib/ui-clipped-ignored-cases.cjs"
 exec node "$SCRIPT_DIR/lib/ui-web-html-whitespace-cases.cjs"

@@ -6,6 +6,9 @@
 
 'use strict';
 
+// No case reaches the host of the pipeline it runs in.
+require('./closed-env.cjs');
+
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -22,11 +25,12 @@ const SCRIPT = path.join(LAYER, 'tooling', 'ui-web-screenshots.cjs');
 const FAKE = path.join(__dirname, 'fake-renderer.cjs');
 const fragmentOf = (rel) => yaml.parse(readText(path.join(REPO, ...rel.split('/'))));
 
-// Every fragment file under a ci/ directory of core or of a layer.
+// Every fragment file under a ci/ directory of core, of tooling or of a layer.
 function fragmentFiles() {
   const out = [];
-  const coreCi = path.join(REPO, 'core', 'ci');
-  for (const f of fs.readdirSync(coreCi)) if (f.endsWith('.yml')) out.push(`core/ci/${f}`);
+  for (const top of ['core', 'tooling']) {
+    for (const f of fs.readdirSync(path.join(REPO, top, 'ci'))) if (f.endsWith('.yml')) out.push(`${top}/ci/${f}`);
+  }
   for (const layer of fs.readdirSync(path.join(REPO, 'stack'))) {
     const dir = path.join(REPO, 'stack', layer, 'ci');
     if (!fs.existsSync(dir)) continue;

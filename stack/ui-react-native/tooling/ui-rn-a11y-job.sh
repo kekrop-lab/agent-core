@@ -66,7 +66,8 @@ cleanup() {
 # Signals the application: its whole process group when setsid made one, else the process.
 signal_app() {
   if [ "$APP_GROUPED" = yes ]; then
-    kill "-$1" -- "-$2" 2>/dev/null || true
+    # The signal by name after -s: the builtin of dash (sh of the job image) refuses `-TERM -- -<pid>`.
+    kill -s "$1" -- "-$2" 2>/dev/null || true
   else
     kill "-$1" "$2" 2>/dev/null || true
   fi

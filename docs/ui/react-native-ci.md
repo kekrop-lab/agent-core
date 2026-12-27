@@ -241,7 +241,14 @@ The layer's own tests replace the browser with `--renderer` (UI-RN-34) and prove
 
 ### UI-RNA-55 — `ui-rn-a11y.cjs scan` is the shared run of UI-WA-53, so `UI_RENDER_WORKERS` applies to its stories and to each state of its screens
 - **kind:** req
-- **depends:** UI-RNA-32, UI-RNA-35, UI-WA-27, UI-WA-53, UI-LAY-8, UI-LAY-9
+- **depends:** UI-RNA-32, UI-RNA-35, UI-WA-27, UI-WA-53, UI-LAY-8, UI-LAY-9, UI-WA-102
 
-`scan` of `ui-rn-a11y.cjs` runs the core of UI-WA-53, so up to `UI_RENDER_WORKERS` pages of one browser (UI-LAY-8) check the stories of the selected elements and the states of the listed screens, with the findings, the files and the exit code of the serial run, and with the value 1 the serial run. A bad value is exit 2 naming the variable (UI-LAY-8).
+`scan` of `ui-rn-a11y.cjs` runs the core of UI-WA-53, so up to `UI_RENDER_WORKERS` pages of one browser (UI-LAY-8) check the stories of the selected elements and the states of the listed screens, with the findings, the files and the exit code of the serial run, and with the value 1 the serial run. After a context that did not close (UI-WA-102) the next screen gets a new browser, as UI-WA-53 says. A bad value is exit 2 naming the variable (UI-LAY-8).
 Each state of a screen is opened under `UI_RN_APP_URL` in a fresh browser context of its own, closed after the state is scanned (UI-RNA-32, UI-WA-27), whatever the count, and a finding of a named state carries `<screen-id>/<state-name>` (UI-RNA-35). The variable is set in the project hook of each accessibility job beside `UI_RN_APP_START`, `UI_RN_APP_URL` and `UI_RN_APP_TIMEOUT`, and it is the same variable the web layer reads (UI-LAY-8).
+
+### UI-WEB-618 — A layer with no screen pictures takes nothing from the screens of the verdict
+- **kind:** req
+- **depends:** UI-AFF-34, UI-AFF-36, UI-AFF-37, UI-RN-21, UI-RN-22
+
+The React Native `select` adds no element and prints no line for the `screens` of the verdict (UI-AFF-37): its gate renders the stories of elements and the listed application screens, and no story of a screen. A verdict with screens alone is, for UI-RN-21, one with no component, and UI-RN-22 applies.
+Nothing the layer renders is lost: a stories file that stands for an element seeds that element's components. Where an element it names has no component of its own, and where its parameters cannot be read and it gives no component, the helper is a full run (UI-AFF-34, UI-AFF-36).

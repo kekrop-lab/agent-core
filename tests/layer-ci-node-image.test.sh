@@ -1,9 +1,9 @@
 #!/bin/sh
 # ---------------------------------------------------------------------------
-# Oracle for the base image of the eight node-only layer CI jobs (fact VEN-SYNC-6):
+# Oracle for the base image of the nine node-only layer CI jobs (fact VEN-SYNC-6):
 # docs-facts-check, docs-linked-fetch, docs-linked-compare, docs-linked-compare-release,
-# ui-linkage-check, ui-locale-check, ui-structure-check and requirements-change-gate. Each must run on
-# `image: $AGENT_CORE_BASE_IMAGE`, all eight with the SAME default value of that variable in the job's own
+# ui-linkage-check, ui-locale-check, ui-structure-check, requirements-change-gate and tooling-weakened-tests. Each must run on
+# `image: $AGENT_CORE_BASE_IMAGE`, all nine with the SAME default value of that variable in the job's own
 # `variables:`, and none may run an `apk add`. A fragment that names another image than the others, drops a
 # job or reintroduces an `apk add` turns this red.
 #
@@ -42,7 +42,8 @@ stack/docs/ci/docs-linked.yml:docs-linked-compare-release
 stack/ui/ci/ui-linkage.yml:ui-linkage-check
 stack/ui/ci/ui-locale.yml:ui-locale-check
 stack/ui/ci/ui-structure.yml:ui-structure-check
-stack/requirements/ci/requirements-change-gate.yml:requirements-change-gate"
+stack/requirements/ci/requirements-change-gate.yml:requirements-change-gate
+tooling/ci/weakened-tests.yml:tooling-weakened-tests"
 
 # job_block <file> <job>: the lines of the top-level job, comment lines dropped
 job_block() {
@@ -76,4 +77,4 @@ if [ "$FAIL_COUNT" -ne 0 ]; then
   echo "FAILED: $FAIL_COUNT failed of $CASES jobs" >&2
   exit 1
 fi
-echo "OK: layer-ci-node-image - $CASES jobs, the eight node-only layer jobs run on the base image [$REF] and run no apk add"
+echo "OK: layer-ci-node-image - $CASES jobs, the nine node-only layer jobs run on the base image [$REF] and run no apk add"

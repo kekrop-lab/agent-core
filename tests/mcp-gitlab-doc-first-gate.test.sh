@@ -91,6 +91,7 @@
 # case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export TREE_LISTING="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/tree-listing.cjs"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
@@ -113,6 +114,7 @@ RUNNER="$WORK_DIR/run.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 const caseGuard = require(process.env.CASE_GUARD);
+const { treeListing } = require(process.env.TREE_LISTING);
 
 const http = require('http');
 const fs = require('fs');
@@ -177,6 +179,9 @@ function projectCfgText(email) {
 
 // commits: oldest first, {sha, email, paths, merge?}
 function scenario(over) {
+  // Each scenario is another repository under the same shas, so nothing the server keeps by sha may cross into it.
+  require(path.join(toolsDir, 'lib', 'commit-paths.cjs')).clearCache();
+  require(path.join(toolsDir, 'lib', 'repo-tree.cjs')).clearListings();
   const s = Object.assign(
     {
       branch: 'task/749-doc-first',
@@ -321,11 +326,14 @@ const server = http.createServer((req, res) => {
     // Task #1167: the recursive trees an over-the-limit MR is read from (keyset pagination, Link rel="next"). The base
     // tree is empty and the head tree holds every path of the scenario, so the tree comparison yields sc.diffPaths.
     if (p === root + '/repository/tree' && method === 'GET') {
-      if (urlObj.searchParams.get('pagination') !== 'keyset' || urlObj.searchParams.get('recursive') !== 'true') {
-        return json(500, { message: 'stub: the tree must be walked recursively with keyset pagination' });
+      if (urlObj.searchParams.get('pagination') !== 'keyset') {
+        return json(500, { message: 'stub: the tree must be read with keyset pagination' });
       }
       const ref = urlObj.searchParams.get('ref');
-      (sc.treeRefs = sc.treeRefs || []).push(ref);
+      const dir = urlObj.searchParams.get('path') || '';
+      // treeRefs: the commits whose root was listed; treeListings: every listing, by commit and directory.
+      if (dir === '') (sc.treeRefs = sc.treeRefs || []).push(ref);
+      (sc.treeListings = sc.treeListings || []).push(ref + ':' + dir);
       let files = [];
       if (ref === HEAD) {
         files = sc.diffPaths.map((x, i) => [x, 'blob' + i]);
@@ -344,7 +352,7 @@ const server = http.createServer((req, res) => {
         }
         files = [...tree.entries()];
       }
-      const rows = files.map(([x, id]) => ({ id, name: x.split('/').pop(), type: 'blob', path: x, mode: '100644' }));
+      const rows = treeListing(files.map(([x, id]) => ({ id, name: x.split('/').pop(), type: 'blob', path: x, mode: '100644' })), dir, urlObj.searchParams.get('recursive') === 'true');
       const perPage = Number(urlObj.searchParams.get('per_page') || 20);
       const offset = Number(urlObj.searchParams.get('page_token') || 0);
       const next = offset + perPage;
@@ -1594,7 +1602,7 @@ async function main() {
       ],
     });
     const refs = (sc.treeRefs || []).slice().sort();
-    check('M3-each-tree-walked-once', JSON.stringify(refs) === JSON.stringify([BASE, 'c1', 'c2', 'c3'].sort()), JSON.stringify(sc.treeRefs));
+    check('M3-each-tree-walked-once', JSON.stringify(refs) === JSON.stringify([BASE, 'c1', 'c2', 'c3'].sort()) && sc.treeListings.length === new Set(sc.treeListings).size, JSON.stringify(sc.treeListings));
     check('M3-fallback-paths-reach-check-3', authorOf(r).ok === false && /c3/.test(authorOf(r).reason), JSON.stringify(authorOf(r)));
 
     // M4: still inconsistent after the fallback (an MR path no commit touches) is refused under doc-first-inputs naming it.

@@ -83,7 +83,8 @@ function decode(buf) {
   const stride = Math.ceil((header.width * bitsPerPixel) / 8);
   const bpp = Math.max(1, bitsPerPixel >> 3);
   let raw;
-  try { raw = zlib.inflateSync(Buffer.concat(idat)); } catch (e) { throw new PngError(`bad image data: ${e.message}`); }
+  // Never more than the header announces, so a small file cannot unpack without end.
+  try { raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: (stride + 1) * header.height + 1 }); } catch (e) { throw new PngError(`bad image data: ${e.message}`); }
   if (raw.length !== (stride + 1) * header.height) throw new PngError('image data has the wrong length');
   const rows = [];
   let prev = Buffer.alloc(stride);

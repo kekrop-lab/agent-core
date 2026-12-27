@@ -1,0 +1,32 @@
+# tooling-weakened-tests — names each test the merge request removed or weakened and fails until the merge request
+# description gives a reason for it (tooling/weakened-tests.cjs, whose header states how to run it by hand).
+#
+# Opt-in: the job exists only in a merge request pipeline of a repository that has .claude/weakened-tests.json;
+# without that file a project gets no such job.
+#
+# Nothing is fetched and no token is used: the description is read from the predefined variable
+# CI_MERGE_REQUEST_DESCRIPTION and the merge base from CI_MERGE_REQUEST_DIFF_BASE_SHA, which has to be in the
+# clone, hence the full history.
+#
+# Needs Node and the version-control client: the base image of the variable AGENT_CORE_BASE_IMAGE (default:
+# agent-core-base of the project's own registry), which holds both, so nothing is installed on every run.
+#
+# It names no stage: `.agent-core-stage`, which the managed block defines, gives it the stage of the instructions-drift job, whatever the
+# project calls its stages.
+tooling-weakened-tests:
+  extends: [.agent-core-stage]
+  needs: [agent-core-base-image-build]
+  interruptible: true
+  image: $AGENT_CORE_BASE_IMAGE
+  variables:
+    AGENT_CORE_BASE_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-base:2"
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "api" && $ONDEMAND_JOB'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      exists:
+        - .claude/weakened-tests.json
+  script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - node .claude/tooling/weakened-tests.cjs

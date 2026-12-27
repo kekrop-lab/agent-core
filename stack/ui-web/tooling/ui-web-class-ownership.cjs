@@ -59,6 +59,7 @@
 //   CLIPPED <spec> <ID>: selector "<selector>" names no clipping rule in a stylesheet of <ID>; remove the entry   (UI-WEB-560)
 //   UNPARSEABLE <file>: <reason>        a stylesheet or sample the parser rejects (UI-WEB-80)
 //   MALFORMED <spec>: <reason>          a spec the palette reader rejects, a pointer to a missing file included
+//   FRAME <file>: <what is wrong>       the frame stylesheet rules (UI-WEB-621 to UI-WEB-625, the section "The frame stylesheet" below)
 // Exit: 0 clean; 1 findings; 2 usage error or bad config. The parsers are dependency-free on purpose: the
 // check needs no npm install, and the shipped stylelint only judges values (UI-WEB-13).
 
@@ -70,6 +71,8 @@ const { readPalette, malformedLines, cmp, UsageError } = require('../../ui/tooli
 const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { normaliseSelector } = require('../../ui/tooling/ui-entities.cjs');
 const { loadConfig: loadAffectedConfig, matchEntry } = require('../../ui/tooling/ui-affected.cjs');
+const { loadConfig: loadLinkageConfig } = require('../../ui/tooling/ui-linkage.cjs');
+const { scanJsx, ScanError } = require('../../ui/tooling/ui-composition.cjs');
 const { ConfigError, loadConfig } = require('./ui-web-config.cjs');
 
 class ParseError extends Error {}
@@ -673,8 +676,9 @@ const KEYFRAMES_RE = /^(?:-[a-z]+-)?keyframes$/;
 // of a style rule) or a Map whose keys are the palette tags (UI-WEB-553: a palette tag in a compound that a descendant or a child combinator follows). In the second
 // form a rule nested in a rule (CSS nesting, an at-rule between them allowed) is judged as the selector it makes with its parent: the
 // parent is joined by a descendant combinator unless the nested selector starts with another combinator or holds a `&`; a `&` only inside :not() or :has() takes nothing from the parent and passes nothing on. Nothing is read in a @keyframes block
-// or in the prelude of an at-rule (the root and the limit of @scope are the scope rule's, UI-WEB-86).
-function scanCss(source, tagMode = null) {
+// or in the prelude of an at-rule (the root and the limit of @scope are the scope rule's, UI-WEB-86). `events`, when given, receives the structure of
+// the stylesheet in the order of the text: {open: prelude, at}, {statement: prelude} (a declaration or an at-rule with no block) and {close: true}.
+function scanCss(source, tagMode = null, events = null) {
   const { text: css, nl } = preprocess(source);
   const found = [];
   const blocks = [];
@@ -709,6 +713,10 @@ function scanCss(source, tagMode = null) {
     const at = prelude.startsWith('@') ? atKeyword(prelude) : null;
     if (opensBlock) clipFrame(frames, prelude, at);
     else clipDeclaration(frames, prelude, clips);
+    if (events !== null) {
+      if (opensBlock) events.push({ open: prelude, at: at === null ? null : at.name });
+      else if (prelude !== '') events.push({ statement: prelude });
+    }
     if ((opensBlock || statement) && prelude !== '') {
       let line = 1;
       if (nl !== null) line += from < 0 ? 0 : nl[from];
@@ -804,6 +812,7 @@ function scanCss(source, tagMode = null) {
     } else if (c === '}') {
       if (--depthBlocks < 0) throw new ParseError('an unmatched "}"');
       flush(false);
+      if (events !== null) events.push({ close: true });
       frames.pop();
       open.pop();
       i++;
@@ -1098,6 +1107,386 @@ function scopeProblems(blocks, id, ctx = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// The frame stylesheet (UI-WEB-620 to UI-WEB-625)
+// ---------------------------------------------------------------------------
+
+// The frame stylesheets that exist: `design/<name>.frame.css` of every entity, `<name>` the name of the entity folder (UI-WEB-620).
+function frameSheets(root, entries) {
+  const out = new Set();
+  for (const e of entries) {
+    const rel = `${e.path}/design/${path.posix.basename(e.path)}.frame.css`;
+    if (fs.existsSync(path.join(root, ...rel.split('/')))) out.add(rel);
+  }
+  return out;
+}
+
+const sourceOfCopy = (rel) => (rel.endsWith('.inline.css') ? `${rel.slice(0, -'.inline.css'.length)}.css` : rel);
+const FRAME_NAMED = /(?:^|\/)([^/]+)\/design\/\1\.frame(?:\.inline)?\.css$/;
+
+// What the reference `ref`, written in the file `from`, names: the frame stylesheet it resolves to; else, only when it resolves to no file, the
+// reference itself when it ends as `<name>/design/<name>.frame.css` or its copy does; else null (UI-WEB-623). A `?` or `#` suffix is ignored. `bare` says that a path with no leading `./` is relative too, as
+// in CSS; in a script it names a package.
+function frameNamed(root, ref, from, frames, bare) {
+  const clean = ref.replace(/[?#].*$/s, '');
+  if (bare ? !/^(?:\/|[A-Za-z][A-Za-z0-9+.-]*:)/.test(clean) : /^\.\.?\//.test(clean)) {
+    const resolved = path.posix.join(path.posix.dirname(from), clean);
+    const target = sourceOfCopy(resolved);
+    if (frames.has(target)) return target;
+    if (fs.existsSync(path.join(root, ...resolved.split('/')))) return null;
+  }
+  return FRAME_NAMED.test(clean) ? clean : null;
+}
+
+// The properties a rule for a palette root may set (UI-WEB-622).
+const FRAME_PROPERTIES = /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|align-self|justify-self|place-self|order|flex(?:-grow|-shrink|-basis)?|grid-area|grid-(?:row|column)(?:-start|-end)?|inset(?:-.+)?|top|right|bottom|left)$/;
+const FRAME_POSITIONS = new Set(['static', 'relative', 'absolute', 'sticky']);
+const FRAME_AT_RULES = new Set(['media', 'container', 'supports']);
+const LEGACY_PSEUDO_ELEMENTS = new Set(['before', 'after', 'first-line', 'first-letter']);
+// Deeper nesting of selector functions than this is judged a palette compound (a finding), never recursed into.
+const MAX_SELECTOR_DEPTH = 32;
+
+const emptyCompound = () => ({ comb: null, body: false, root: false, cls: false, palette: false, pseudo: false, amp: false, ampArg: false, seen: false });
+
+// The compounds of one complex selector, each with the combinator before it (null for a first compound with none), and what each holds. `palette`
+// is {classes, tags} of the palette elements. A class in an argument of :is() or :where() makes a wrapper only when every branch ends in one; a
+// palette class, tag or `data-ds` in any argument makes a palette compound (UI-WEB-621). So does a `class` attribute selector with any operator,
+// which selects by class name, a palette one included, where the name cannot be told.
+function compoundsOf(sel, palette, depth = 0) {
+  const out = [];
+  let cur = emptyCompound();
+  let comb = null;
+  const close = () => {
+    if (!cur.seen) return;
+    out.push(cur);
+    cur = emptyCompound();
+    comb = null;
+  };
+  const touch = () => {
+    if (!cur.seen) { cur.comb = comb; cur.seen = true; }
+  };
+  const n = sel.length;
+  let i = 0;
+  while (i < n) {
+    const c = sel[i];
+    if (isCssSpace(c)) {
+      close();
+      if (comb === null && out.length > 0) comb = ' ';
+      i++;
+    } else if (c === '>' || c === '+' || c === '~' || (c === '|' && sel[i + 1] === '|')) {
+      close();
+      comb = c === '|' ? '||' : c;
+      i += c === '|' ? 2 : 1;
+    } else if (c === '&') {
+      touch();
+      cur.amp = true;
+      i++;
+    } else if (c === '.' || c === '#') {
+      touch();
+      const id = identAt(sel, i + 1);
+      if (id !== null && c === '.') {
+        cur.cls = true;
+        if (palette.classes.has(decodeIdent(id.text))) cur.palette = true;
+      }
+      i = id === null ? i + 1 : id.end;
+    } else if (c === '[') {
+      touch();
+      let j = i + 1;
+      let q = null;
+      while (j < n && (q !== null || sel[j] !== ']')) {
+        if (q !== null) { if (sel[j] === q) q = null; } else if (sel[j] === '"' || sel[j] === "'") q = sel[j];
+        j += sel[j] === '\\' ? 2 : 1;
+      }
+      // The attribute name, without its namespace prefix.
+      let at = i + 1;
+      while (at < j && isCssSpace(sel[at])) at++;
+      if (sel[at] === '*') at++;
+      let name = identAt(sel, at);
+      if (name !== null) at = name.end;
+      if (sel[at] === '|' && sel[at + 1] !== '=') name = identAt(sel, at + 1);
+      const attribute = name === null ? '' : asciiLower(decodeIdent(name.text));
+      if (attribute === 'data-ds' || attribute === 'class') cur.palette = true;
+      i = j + 1;
+    } else if (c === ':') {
+      touch();
+      const double = sel[i + 1] === ':';
+      const at = i + (double ? 2 : 1);
+      const id = identAt(sel, at);
+      if (id === null) { i = at; continue; }
+      const name = asciiLower(decodeIdent(id.text));
+      if (double || LEGACY_PSEUDO_ELEMENTS.has(name)) cur.pseudo = true;
+      if (!double && name === 'root') cur.root = true;
+      if (sel[id.end] !== '(') { i = id.end; continue; }
+      const end = skipGroup(sel, id.end);
+      const kind = SELECTOR_FUNCTION.get(name);
+      if (kind !== undefined) {
+        let inner = sel.slice(id.end + 1, sel[end - 1] === ')' ? end - 1 : end);
+        if (kind === 'of') {
+          const of = /(?:^|[ \t\n])of(?![A-Za-z0-9_-])/i.exec(inner);
+          inner = of === null ? '' : inner.slice(of.index + of[0].length);
+        }
+        if (depth >= MAX_SELECTOR_DEPTH) {
+          cur.palette = true;
+        } else {
+          const branches = splitSelectors(inner).map((b) => compoundsOf(b, palette, depth + 1)).filter((b) => b.length > 0);
+          for (const b of branches) {
+            for (const x of b) {
+              if (x.palette) cur.palette = true;
+              if (x.amp || x.ampArg) cur.ampArg = true;
+            }
+          }
+          if (kind === 'is' && branches.length > 0) {
+            const last = branches.map((b) => b[b.length - 1]);
+            if (last.every((x) => x.cls)) cur.cls = true;
+            if (last.every((x) => x.body)) cur.body = true;
+            if (last.some((x) => x.root)) cur.root = true;
+          }
+        }
+      }
+      i = end;
+    } else if (c === '(') {
+      touch();
+      i = skipGroup(sel, i);
+    } else if (c === '*' || c === '|' || TYPE_START.test(c)) {
+      touch();
+      // A type selector with its optional namespace prefix: the name is the part after the `|`.
+      let j = i;
+      let name = null;
+      if (c === '*') j++;
+      else if (c !== '|') { const id = identAt(sel, j); name = id === null ? null : id.text; j = id === null ? j + 1 : id.end; }
+      if (sel[j] === '|' && sel[j + 1] !== '|') {
+        j++;
+        const id = sel[j] === '*' ? null : identAt(sel, j);
+        name = id === null ? null : id.text;
+        j = id === null ? j + 1 : id.end;
+      }
+      if (name !== null) {
+        const tag = asciiLower(decodeIdent(name));
+        if (tag === 'body') cur.body = true;
+        if (palette.tags.has(tag)) cur.palette = true;
+      }
+      i = Math.max(j, i + 1);
+    } else {
+      touch();
+      i += c === '\\' ? 2 : 1;
+    }
+  }
+  close();
+  return out;
+}
+
+// What the verdict needs of a complex selector: `bad` (a compound before the last is not allowed there), the last compound, whether the one before
+// it is a wrapper, `single` (one compound only) and whether any compound is a palette one. Selectors with the same state are judged alike, so a
+// deep nesting of selector lists stays bounded.
+const isWrapper = (x) => x.cls && !x.palette;
+const allowedCompound = (x) => x.body || x.root || x.cls || x.palette;
+const badBefore = (state) => state !== null && (state.bad || !allowedCompound(state.last) || state.last.palette);
+function pushCompound(state, x, comb) {
+  const last = { body: x.body, root: x.root, cls: x.cls, palette: x.palette, pseudo: x.pseudo, comb };
+  return {
+    bad: badBefore(state), prevWrapper: state !== null && isWrapper(state.last), single: state === null,
+    palette: x.palette || (state !== null && state.palette), last,
+  };
+}
+// The compound `x` that holds `&`, merged with the last compound of the parent selector `p`, after the compounds of `state` when there are any.
+function attachParent(state, p, x) {
+  const last = {
+    body: p.last.body || x.body, root: p.last.root || x.root, cls: p.last.cls || x.cls, palette: p.last.palette || x.palette,
+    pseudo: p.last.pseudo || x.pseudo, comb: p.single && state !== null ? (x.comb || ' ') : p.last.comb,
+  };
+  return {
+    bad: p.bad || badBefore(state),
+    prevWrapper: p.single ? (state !== null && isWrapper(state.last)) : p.prevWrapper,
+    single: p.single && state === null, palette: p.palette || x.palette || (state !== null && state.palette), last,
+  };
+}
+
+// The states of `selector` under the states of the parent rule (null at the top): a nested rule is judged joined with its parent (UI-WEB-621).
+function selectorStates(selector, parents, palette) {
+  const compounds = compoundsOf(selector, palette);
+  if (compounds.length === 0) return [];
+  const relative = !compounds.some((x) => x.amp || x.ampArg);
+  const out = new Map();
+  for (const p of parents === null ? [null] : parents) {
+    let state = relative ? p : null;
+    for (const x of compounds) {
+      const y = p !== null && x.ampArg ? { ...x, palette: x.palette || p.palette } : x;
+      if (p !== null && y.amp) state = attachParent(state, p, y);
+      else state = pushCompound(state, y, y.comb || (state === null ? null : ' '));
+    }
+    out.set(JSON.stringify(state), state);
+  }
+  return [...out.values()];
+}
+
+const allowedState = (s) => !s.bad && allowedCompound(s.last) && (!s.last.palette || (s.last.comb === '>' && s.prevWrapper && !s.last.pseudo));
+
+// The declaration in `text` as {property, value}, or null. The name is decoded; a custom property keeps its case.
+function declarationOf(text) {
+  let colon = -1;
+  for (let i = 0; i < text.length && colon < 0; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === ':') colon = i;
+  }
+  if (colon < 0) return null;
+  const name = decodeIdent(trimCss(text.slice(0, colon)));
+  let value = trimCss(text.slice(colon + 1));
+  const bang = value.lastIndexOf('!');
+  if (bang >= 0 && asciiLower(trimCss(value.slice(bang + 1))) === 'important') value = trimCss(value.slice(0, bang));
+  return { property: name.startsWith('--') ? name : asciiLower(name), value };
+}
+
+// The lines of one frame stylesheet (UI-WEB-623): `reported` holds the selectors that the tag rule of the screen and layout stylesheets reports,
+// which get that line alone.
+function frameFindings(rel, events, palette, reported) {
+  const bad = new Set(); // selectors that are not allowed
+  const sets = new Map(); // selector on a palette element -> Set of the properties it may not set
+  const atRules = new Set();
+  const stack = []; // per open block: {rules: [{selector, states}] | null, skip}
+  const top = () => (stack.length === 0 ? { rules: null, skip: false } : stack[stack.length - 1]);
+  const declaration = (rules, text) => {
+    const d = declarationOf(text);
+    if (d === null || rules === null) return;
+    const custom = d.property.startsWith('--');
+    for (const { selector, states } of rules) {
+      if (states.some((s) => !allowedState(s))) continue;
+      if (states.some((s) => s.last.palette)) {
+        const ok = d.property === 'position' ? FRAME_POSITIONS.has(asciiLower(decodeIdent(d.value))) : FRAME_PROPERTIES.test(d.property);
+        if (ok) continue;
+        if (!sets.has(selector)) sets.set(selector, new Set());
+        sets.get(selector).add(d.property);
+      } else if (!custom && states.some((s) => s.last.root)) {
+        bad.add(selector);
+      }
+    }
+  };
+  for (const ev of events) {
+    if (ev.close) { stack.pop(); continue; }
+    const up = top();
+    const text = ev.open !== undefined ? ev.open : ev.statement;
+    if (up.skip) { if (ev.open !== undefined) stack.push({ rules: null, skip: true }); continue; }
+    if (ev.open === undefined) {
+      if (text.startsWith('@')) {
+        const at = atKeyword(text);
+        atRules.add(at === null ? '' : at.name);
+      } else declaration(up.rules, text);
+      continue;
+    }
+    const custom = CUSTOM_DECL.exec(text);
+    if (custom !== null && decodeIdent(custom[1]).startsWith('--')) {
+      // `--x: { ... }` is the value of a custom property, one declaration.
+      declaration(up.rules, text);
+      stack.push({ rules: null, skip: true });
+    } else if (text.startsWith('@')) {
+      const allowed = FRAME_AT_RULES.has(ev.at);
+      if (!allowed) atRules.add(ev.at === null ? '' : ev.at);
+      stack.push({ rules: up.rules, skip: !allowed });
+    } else {
+      const parents = up.rules === null ? null : [...new Map(up.rules.flatMap((r) => r.states).map((s) => [JSON.stringify(s), s])).values()];
+      const rules = [];
+      for (const selector of splitSelectors(text)) {
+        const states = selectorStates(selector, parents, palette);
+        if (states.some((s) => !allowedState(s))) bad.add(selector);
+        rules.push({ selector, states });
+      }
+      stack.push({ rules, skip: false });
+    }
+  }
+  const out = [];
+  for (const selector of bad) if (!reported.has(selector)) out.push(`FRAME ${rel}: selector "${selector}" is not allowed in a frame stylesheet`);
+  for (const [selector, props] of sets) {
+    if (!bad.has(selector) && !reported.has(selector)) out.push(`FRAME ${rel}: selector "${selector}" sets ${[...props].sort(cmp).join(', ')} on a palette element`);
+  }
+  for (const name of atRules) out.push(`FRAME ${rel}: at-rule "@${name}" is not allowed`);
+  return out;
+}
+
+// The target of an `@import` statement, or null.
+function importTarget(statement) {
+  const at = atKeyword(statement);
+  if (at === null || at.name !== 'import') return null;
+  const rest = trimCss(statement.slice(at.end));
+  const m = /^(?:"((?:[^"\\]|\\[^])*)"|'((?:[^'\\]|\\[^])*)')/.exec(rest);
+  if (m !== null) return decodeIdent(m[1] === undefined ? m[2] : m[1]);
+  const open = rest.indexOf('(');
+  if (open < 0 || !endsWithName(rest, open, 'url')) return null;
+  const u = /^[ \t\n]*(?:"((?:[^"\\]|\\[^])*)"|'((?:[^'\\]|\\[^])*)'|((?:[^)\\"' \t\n]|\\[^])+))/.exec(rest.slice(open + 1));
+  return u === null ? null : decodeIdent(u[1] !== undefined ? u[1] : (u[2] !== undefined ? u[2] : u[3]));
+}
+
+// The files below `dir` (repository-relative, `.` for the root) whose name `accept` takes, sorted; `skip` are the folder names left out. A
+// symbolic link is not followed.
+function filesUnder(root, dir, accept, skip) {
+  const out = [];
+  const visit = (rel) => {
+    let list;
+    try { list = fs.readdirSync(path.join(root, ...rel.split('/')), { withFileTypes: true }); } catch (_) { return; }
+    for (const e of list) {
+      const child = rel === '.' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) { if (!skip.has(e.name)) visit(child); } else if (e.isFile() && accept(e.name)) out.push(child);
+    }
+  };
+  visit(dir);
+  return out.sort(cmp);
+}
+
+// The stylesheets of UI-WEB-13 that import a frame stylesheet or its copy (UI-WEB-623). A frame stylesheet itself answers by its at-rule line; a
+// stylesheet that does not parse is stylelint's to report.
+function frameImports(root, web, entries, frames) {
+  const dirs = [web.style, ...loadLinkageConfig(root).components, ...entries.map((e) => `${e.path}/design`)];
+  const skip = new Set(['node_modules', '.git']);
+  const files = new Set(dirs.flatMap((d) => filesUnder(root, d, (n) => n.endsWith('.css') && !n.endsWith('.inline.css'), skip)));
+  const out = new Set();
+  for (const rel of files) {
+    if (frames.has(rel)) continue;
+    const events = [];
+    try { scanCss(readText(root, rel), null, events); } catch (e) { if (!(e instanceof ParseError)) throw e; continue; }
+    for (const ev of events) {
+      const ref = ev.statement === undefined ? null : importTarget(ev.statement);
+      const named = ref === null ? null : frameNamed(root, ref, rel, frames, true);
+      if (named !== null) out.add(`FRAME ${rel}: imports the frame stylesheet ${named}`);
+    }
+  }
+  return [...out];
+}
+
+const STORIES_FILE = /\.stories\.(?:ts|tsx|js|jsx|mjs|cjs|mts|cts)$/;
+// A literal that names a `.frame.css` or a `.frame.inline.css`, with an optional `?` suffix.
+const FRAME_LITERAL = /(["'`])([^"'`\r\n]*\.frame(?:\.inline)?\.css(?:\?[^"'`\r\n]*)?)\1/g;
+
+// The text with every comment blanked. A file the scan cannot end is read as written: doubt widens.
+function withoutComments(rel, text) {
+  const comments = new Map();
+  try {
+    scanJsx(text, { comments, plain: /\.[cm]?ts$/.test(rel), offsets: [] });
+  } catch (e) {
+    if (!(e instanceof ScanError)) throw e;
+    return text;
+  }
+  let out = '';
+  let from = 0;
+  for (const c of [...comments.values()].sort((a, b) => a.start - b.start)) {
+    if (c.start < from) continue;
+    out += `${text.slice(from, c.start)} `;
+    from = c.end;
+  }
+  return out + text.slice(from);
+}
+
+// The stories files that link or import a frame stylesheet (UI-WEB-625).
+function frameStories(root, frames) {
+  const out = new Set();
+  for (const rel of filesUnder(root, '.', (n) => STORIES_FILE.test(n), new Set(['node_modules', 'dist', '.git']))) {
+    const text = readText(root, rel);
+    if (!text.includes('.frame.')) continue;
+    for (const m of withoutComments(rel, text).matchAll(FRAME_LITERAL)) {
+      const named = frameNamed(root, m[2], rel, frames, false);
+      if (named !== null) out.add(`FRAME ${rel}: imports the frame stylesheet ${named}`);
+    }
+  }
+  return [...out];
+}
+
+// ---------------------------------------------------------------------------
 // The check
 // ---------------------------------------------------------------------------
 
@@ -1207,6 +1596,8 @@ function check(root) {
     return new Set([...list[0].classes].filter((c) => list.every((r) => r.classes.has(c))));
   };
 
+  const frames = frameSheets(root, palette.entries);
+
   // The stylesheets an element answers for, scanned once. `styles` is the resolved list, so it also holds the
   // stylesheets of the base chain; those are the bases' own and are checked under their own element (a base sheet
   // judged as the derived element's would fail its scope root).
@@ -1219,6 +1610,11 @@ function check(root) {
     const list = [];
     for (const rel of palette.elements.get(id).styles) {
       if (inherited.has(rel)) continue;
+      // A `styles` pointer that names a frame stylesheet is its own finding, and the file is judged as no element stylesheet (UI-WEB-623).
+      if (frames.has(sourceOfCopy(rel))) {
+        findings.push(`FRAME ${palette.elements.get(id).path}: styles names the frame stylesheet ${sourceOfCopy(rel)}`);
+        continue;
+      }
       if (!rel.endsWith('.css') || rel.endsWith('.inline.css') || isGlobal(rel)) continue;
       list.push(rel);
       if (scans.has(rel)) continue;
@@ -1266,6 +1662,7 @@ function check(root) {
     }
   }
 
+  const reported = new Map(); // frame stylesheet -> the selectors the tag rule below reports
   // The stylesheets of the screens and the layouts (UI-WEB-553): the `.css` files below the `design/` folder of each, but the copies and the
   // global stylesheets. They have no owner, so only the tag rule reads them (UI-WEB-121).
   for (const e of palette.entries) {
@@ -1286,8 +1683,25 @@ function check(root) {
         lines.add(`TAGSEL ${rel} ${e.path}: selector "${selector}" goes inside palette element "${tag}" owned by ${owners}`);
       }
       findings.push(...lines);
+      if (frames.has(rel)) reported.set(rel, new Set(scan.tagHits.map((h) => h.selector)));
     }
   }
+
+  const paletteNames = { classes: new Set([...owned.values()].flatMap((set) => [...set])), tags: paletteTags };
+  for (const rel of [...frames].sort(cmp)) {
+    const events = [];
+    try {
+      scanCss(readText(root, rel), null, events);
+    } catch (e) {
+      if (!(e instanceof ParseError)) throw e;
+      const line = `UNPARSEABLE ${rel}: ${e.message}`;
+      if (!findings.includes(line)) findings.push(line);
+      continue;
+    }
+    findings.push(...frameFindings(rel, events, paletteNames, reported.get(rel) || new Set()));
+  }
+  if (frames.size > 0) findings.push(...frameImports(root, web, palette.entries, frames));
+  findings.push(...frameStories(root, frames));
 
   let sheets = 0;
   for (const id of [...palette.elements.keys()].sort(cmp)) {
@@ -1362,4 +1776,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, preprocess, trimCss, endsWithName, decodeIdent, asciiLower, canonicalCss, CSS_ESCAPE, CSS_IDENT, ParseError, readTag, htmlTrim, htmlTokens, HTML_SPACE, VOID, RAW_TEXT };
+module.exports = { frameSheets, check, run, ownedClasses, scanSample, rulePreludes, scanCss, scopeProblems, classesOf, preprocess, trimCss, endsWithName, decodeIdent, asciiLower, canonicalCss, CSS_ESCAPE, CSS_IDENT, ParseError, readTag, htmlTrim, htmlTokens, HTML_SPACE, VOID, RAW_TEXT };

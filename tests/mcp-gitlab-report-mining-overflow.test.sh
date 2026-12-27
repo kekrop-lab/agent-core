@@ -9,7 +9,7 @@
 # limits. Measured on back/core!900: 1702 changed paths, changes_count "239+", 232 entries served by GET
 # /merge_requests/:iid/diffs; GET /repository/compare is capped at 1000 entries with no truncation flag. The code of
 # tooling/mcp-gitlab/tools/lib/report-mining.cjs, tools/branch-compare.cjs and tools/report-finalize.cjs is driven
-# against one HTTP stub of the real GitLab shapes (the recursive tree honours keyset pagination only).
+# against one HTTP stub of the real GitLab shapes (the tree endpoint honours keyset pagination only).
 #
 # Cases:
 #   1. mineReportFields on the overflowed MR: files_changed 1702 and modules from the complete path set; loc counts only
@@ -29,6 +29,7 @@
 # Exit: 0 and a single OK line on a clean run; a failure lists every failed case and exits non-zero.
 # ---------------------------------------------------------------------------
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
+export TREE_LISTING="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/tree-listing.cjs"
 export CASE_GUARD="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/case-guard.cjs"
 
 set -eu
@@ -48,6 +49,7 @@ RUNNER="$WORK_DIR/run.cjs"
 cat > "$RUNNER" <<'NODE_EOF'
 'use strict';
 const caseGuard = require(process.env.CASE_GUARD);
+const { treeListing } = require(process.env.TREE_LISTING);
 
 const http = require('http');
 const fs = require('fs');
@@ -126,7 +128,15 @@ const trees1000 = treeRows(head1000);
 const headSmall = Object.assign({}, baseFiles);
 for (let i = 0; i < 3; i += 1) headSmall['src/f' + i + '.md'] = blob('h' + i);
 const treesSmall = treeRows(headSmall);
-const trees = { [BASE]: treeRows(baseFiles), [HEAD]: treesFull };
+// The server keeps a listing by sha or tree id for its whole life; a sha that now names another tree drops them.
+const { clearListings } = require(path.join(toolsDir, 'lib', 'repo-tree.cjs'));
+const trees = new Proxy({ [BASE]: treeRows(baseFiles), [HEAD]: treesFull }, {
+  set(target, sha, rows) {
+    clearListings();
+    target[sha] = rows;
+    return true;
+  },
+});
 const BODY = '@@ -1 +1 @@\n-old\n+new\n';
 const served = (n) => Array.from({ length: n }, (_, i) => ({ old_path: 'src/f' + i + '.md', new_path: 'src/f' + i + '.md', diff: BODY, collapsed: false, too_large: false }));
 
@@ -161,12 +171,13 @@ const server = http.createServer((req, res) => {
       const ref = url.searchParams.get('ref');
       const all = trees[ref];
       if (!all) { send(404, { message: 'no tree ' + ref }); return; }
+      const rowsAt = treeListing(all, url.searchParams.get("path") || "", url.searchParams.get("recursive") === "true");
       const perPage = Number(url.searchParams.get('per_page'));
       // anything but keyset pagination gets the truncated first page the real endpoint would give
-      if (url.searchParams.get('pagination') !== 'keyset') { send(200, all.slice(0, 20)); return; }
+      if (url.searchParams.get('pagination') !== 'keyset') { send(200, rowsAt.slice(0, 20)); return; }
       const offset = url.searchParams.get('page_token') ? Number(url.searchParams.get('page_token')) : 0;
-      const rows = all.slice(offset, offset + perPage);
-      const hasNext = offset + perPage < all.length;
+      const rows = rowsAt.slice(offset, offset + perPage);
+      const hasNext = offset + perPage < rowsAt.length;
       send(200, rows, hasNext ? { Link: '<http://stub/x?page_token=' + (offset + perPage) + '&pagination=keyset>; rel="next"' } : {});
       return;
     }
@@ -288,7 +299,9 @@ async function main() {
   }
 
   // ===== 2. mr-less compare: the changed paths ALWAYS come from the tree diff (no truncation heuristic on compare)
-  const mineNoMr = () => mineReportFields(client, restPaginated, PROJECT_ID, { taskIid: 1, branch: 'task/1-x', mr: null, dispatches: [] });
+  // A new client per call, as per tool call: the stub serves different trees under one sha, which real shas never do.
+  const freshClient = () => Object.assign({}, client);
+  const mineNoMr = () => mineReportFields(freshClient(), restPaginated, PROJECT_ID, { taskIid: 1, branch: 'task/1-x', mr: null, dispatches: [] });
   {
     compareDiffs = served(1000);
     const code = (await mineNoMr()).code;
@@ -319,7 +332,7 @@ async function main() {
       { old_path: 'src/f0.md', new_path: 'moved/f0.md', renamed_file: true, diff: '', collapsed: false, too_large: false },
       { old_path: 'src/f1.md', new_path: 'src/f1.md', diff: BODY, collapsed: false, too_large: false },
     ];
-    const renamed = await mineReportFields(client, restPaginated, PROJECT_ID, {
+    const renamed = await mineReportFields(freshClient(), restPaginated, PROJECT_ID, {
       taskIid: 1,
       branch: 'task/1-x',
       mr: null,
@@ -398,6 +411,34 @@ async function main() {
     compareDiffs = served(1000);
     const g = jsonOf(await branchCompare.handler({ from: 'master', to: 'task/1-x' }));
     assertEq('4-genuine-1000-files-changed', g.filesChanged, 1000);
+    trees[HEAD] = treesFull;
+  }
+
+  // ===== 4b. the compare reader reads only the directories that differ: same shape, same refusals
+  {
+    const { readCompareChangedPaths, ChangedPathsError } = require(path.join(toolsDir, 'lib', 'repo-tree.cjs'));
+    const keep = { 'keep/same.md': blob('k'), 'src/a.md': blob('1'), 'src/gone.md': blob('2') };
+    trees[BASE] = treeRows(keep);
+    trees[HEAD] = treeRows({ 'keep/same.md': blob('k'), 'src/a.md': blob('9'), 'added/n.md': blob('3') });
+    const queries = [];
+    const recording = () => ({ rest: (req) => { if (/repository\/tree$/.test(req.path)) queries.push(req.query); return client.rest(req); } });
+    const got = await readCompareChangedPaths(recording(), PROJECT_ID, 'master', 'task/1-x');
+    const entry = (p, newFile, deletedFile) => ({ old_path: p, new_path: p, new_file: newFile, deleted_file: deletedFile, renamed_file: false });
+    assertEq('4b-result-shape', got, { diffs: [entry('added/n.md', true, false), entry('src/a.md', false, false), entry('src/gone.md', false, true)], baseSha: BASE, headSha: HEAD });
+    assertTrue('4b-unchanged-directory-not-listed', !queries.some((q) => q.path === 'keep'), JSON.stringify(queries));
+    assertTrue('4b-no-whole-tree-walk', queries.every((q) => q.path !== undefined || q.recursive === undefined), JSON.stringify(queries));
+    clearListings();
+    const unreadable = { rest: async (req) => { if (req.query && req.query.path === 'src') throw new Error('boom'); return client.rest(req); } };
+    let caught = null;
+    try { await readCompareChangedPaths(unreadable, PROJECT_ID, 'master', 'task/1-x'); } catch (e) { caught = e; }
+    assertTrue('4b-unreadable-directory-refused', caught instanceof ChangedPathsError && /between "master" and "task\/1-x" cannot be read completely: boom/.test(caught.message), String(caught && caught.message));
+    const tokenErr = new GitlabTokenError('token rejected');
+    clearListings();
+    const rejected = { rest: async (req) => { if (/repository\/tree$/.test(req.path)) throw tokenErr; return client.rest(req); } };
+    caught = null;
+    try { await readCompareChangedPaths(rejected, PROJECT_ID, 'master', 'task/1-x'); } catch (e) { caught = e; }
+    assertTrue('4b-token-error-unchanged', caught === tokenErr, String(caught && caught.message));
+    trees[BASE] = treeRows(baseFiles);
     trees[HEAD] = treesFull;
   }
 
