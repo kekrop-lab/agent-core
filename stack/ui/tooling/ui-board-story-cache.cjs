@@ -14,6 +14,7 @@
 //                                     {reason} (one line naming what and which file or story) when the build must look up every story
 //                                     (UI-BRD-53); `entity` is [kind, owner, state]
 //   fingerprint()                  -> the hash over the tooling that reads a story (UI-BRD-58)
+//   FINGERPRINTED, NOT_HASHED      the files that hash covers, and the other scripts the board loads with the reason each is left out
 //   save(file, commit, states)     -> writes the cache; `states` is Map(story id -> entity | null) of every story of the build
 //   importFile(importPath)         -> the path an `importPath` of the build's index names, as git prints it
 
@@ -45,21 +46,61 @@ function dependedOnByEveryStory(file) {
 // The directories the CI job restores a dependency download store into (UI-WEB-93): untracked files there are no change of the project.
 const DEPENDENCY_CACHE_DIR = '.ui-deps-cache/';
 
-// UI-BRD-58: the hash over the bytes of the files that decide what a story names, as they are laid out next to this file in every project
-// (.claude/stack/ui/tooling/ and .claude/stack/ui-web/), so a re-vendor that changes how a story is read never leaves an old state in the map.
-// A file that is not there (a layer not vendored) is part of the hash as absent. No host path and no time enters it.
+// UI-BRD-58: what the fingerprint hashes, named below stack/ (tooling/ lies beside stack/): every file that can change which stories
+// are looked up again or what a story names, as laid out next to this file in every project (.claude/stack/ and .claude/tooling/).
+const FINGERPRINTED = [
+  'ui/tooling/ui-board.cjs',
+  'ui/tooling/ui-board-story-cache.cjs',
+  'ui/tooling/ui-board-delta.cjs',
+  'ui/tooling/ui-linkage.cjs',
+  'ui/tooling/ui-entities.cjs',
+  'ui/tooling/ui-root.cjs',
+  'ui/tooling/ui-browser.cjs',
+  'ui/tooling/ui-workers.cjs',
+  'ui/tooling/ui-screenshots-core.cjs',
+  'ui-web/tooling/ui-web-renderer.cjs',
+  'ui-web/templates/storybook-preview.ts',
+  'tooling/project-layout.cjs',
+];
+
+// UI-BRD-58: the other scripts the board loads, directly or not, each with the reason it can change neither. A test walks every load of
+// ui-board.cjs and fails on a script that is in neither list, and on an entry here that is no longer loaded.
+const AFTER_LOOKUP = 'loaded through ui-web-combination.cjs, which composes samples after the lookup';
+const AFFECTED_ONLY = 'used by ui-affected.cjs alone, whose verdict takes no part in the selection';
+const NOT_HASHED = {
+  'ui/tooling/ui-composition.cjs': 'the composition lists of the pages; the screenshot engine loads it only for its own run',
+  'ui/tooling/ui-files.cjs': 'path refusals and file listing; reads no story',
+  'ui/tooling/ui-open.cjs': 'the time limits and second attempt of an opening; the renderer applies them only under openInTime, which the board does not set',
+  'ui/tooling/ui-run-record.cjs': 'the record of a scan or a compare that is ended early; the board writes none',
+  'ui/tooling/ui-source-maps.cjs': 'the check of the storybookSourceMaps key and the removal of source maps from a build; reads no story',
+  'ui/tooling/ui-board-changes.cjs': 'the selection and the text of the changes page; hands nothing to the lookup',
+  'ui/tooling/ui-affected.cjs': 'its verdict takes no part in the selection: the cache walks the import graph of ui-linkage.cjs itself',
+  'ui/tooling/ui-story-helpers.cjs': AFFECTED_ONLY,
+  'ui/tooling/ui-screen-walk.cjs': AFFECTED_ONLY,
+  'ui/tooling/ui-story-parameters.cjs': AFFECTED_ONLY,
+  'ui/tooling/ui-png.cjs': 'reads and compares images; no parameter of a story passes through it',
+  'ui/tooling/ui-screens.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-geometry.cjs': 'measures a settled page for the geometry rules; the lookup of the board asks for no geometry',
+  'ui-web/tooling/ui-web-geometry-row-end-slot.cjs': 'a part of ui-web-geometry.cjs, which the lookup of the board does not run',
+  'ui-web/tooling/ui-web-combination.cjs': 'composes the sample of a combination after the lookup has named the stories',
+  'ui-web/tooling/ui-web-config.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-markup.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-class-ownership.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-embed.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-embed-attrs.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-embed-compose.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-embed-convert.cjs': AFTER_LOOKUP,
+  'ui-web/tooling/ui-web-embed-hints.cjs': AFTER_LOOKUP,
+  'ui-react-native/tooling/ui-rn-renderer.cjs': 'the lookup of React Native stories; the cache holds web states only',
+};
+
+// The hash over the bytes of the files of FINGERPRINTED, so a re-vendor that changes how a story is read never leaves an old state in the
+// map. A file that is not there (a layer not vendored) is part of the hash as absent. No host path and no time enters it.
 function fingerprint() {
-  const here = __dirname;
-  const web = path.join(here, '..', '..', 'ui-web');
-  const files = [
-    ['ui/tooling/ui-board.cjs', path.join(here, 'ui-board.cjs')],
-    ['ui/tooling/ui-board-story-cache.cjs', path.join(here, 'ui-board-story-cache.cjs')],
-    ['ui/tooling/ui-browser.cjs', path.join(here, 'ui-browser.cjs')],
-    ['ui-web/tooling/ui-web-renderer.cjs', path.join(web, 'tooling', 'ui-web-renderer.cjs')],
-    ['ui-web/templates/storybook-preview.ts', path.join(web, 'templates', 'storybook-preview.ts')],
-  ];
+  const stack = path.join(__dirname, '..', '..');
   const h = crypto.createHash('sha256');
-  for (const [name, file] of files) {
+  for (const name of FINGERPRINTED) {
+    const file = path.join(name.startsWith('tooling/') ? path.dirname(stack) : stack, ...name.split('/'));
     h.update(name);
     h.update('\0');
     h.update(fs.existsSync(file) ? fs.readFileSync(file) : 'absent');
@@ -164,4 +205,4 @@ function save(file, commit, states) {
   fs.writeFileSync(file, `${JSON.stringify({ format: FORMAT, commit, fingerprint: fingerprint(), stories })}\n`);
 }
 
-module.exports = { FORMAT, headCommit, load, save, importFile, fingerprint };
+module.exports = { FORMAT, FINGERPRINTED, NOT_HASHED, headCommit, load, save, importFile, fingerprint };

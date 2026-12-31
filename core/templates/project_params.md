@@ -171,8 +171,7 @@ session authenticates as `<user>` / `<email>`, PAT `.claude/secrets/gitlab/archi
 <!-- id: project-hooks -->
 ## 8. Project-specific hooks (`workflow.md#hooks-and-session-hygiene`)
 
-**None** beyond the four `bootstrap.sh` wires (`session-hygiene.cjs`, `glab-identity.cjs`,
-`bash-host-guard.cjs`, `version-check.cjs`). For each one you add, record what
+**None** beyond the hooks `bootstrap.sh` wires. For each one you add, record what
 it blocks and where it lives.
 
 <!-- id: release-and-versioning -->

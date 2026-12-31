@@ -39,6 +39,9 @@
 # POSIX sh only (BusyBox-safe). The Playwright version is the one of the table in ../README.md.
 set -eu
 
+# Sourced first: ui-app-root.sh changes the directory, and $0 may be relative to the one the job started in.
+# shellcheck disable=SC1091
+. "$(dirname "$0")/../../ui/tooling/ui-run-ended.sh"
 # shellcheck disable=SC1091  # sourced from the layer folder next to this one
 . "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
@@ -183,4 +186,7 @@ node "$SAMPLES"
 ui_app_root_in_eval "$BUILD"
 ui_app_root_publish
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release
-node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args
+ui_run_watch ui-rn-screenshots node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT" $compare_args
+# UI-RN-80: the line only; the job keeps nothing.
+ui_run_ended
+ui_run_return

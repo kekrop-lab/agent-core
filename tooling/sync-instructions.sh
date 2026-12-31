@@ -13,35 +13,55 @@
 # entry point owns: credentials, the push, and the review flow.
 #
 # What it does, in order:
-#   1. Resolves the agent-core tag to sync to: the `AGENT_CORE_TAG` pipeline
+#   1. Reads the default branch of the consumer's remote (not in a dry run).
+#      Its .claude/instructions.yml `# source:` line is the agent-core URL — the
+#      single pin; no second hardcoded URL anywhere in this script — and its
+#      `# tag:` line the previous pin of the report below.
+#   2. Resolves the agent-core tag to sync to: the `AGENT_CORE_TAG` pipeline
 #      variable if set, else the latest tag of agent-core (`git ls-remote
 #      --tags` + version sort).
-#   2. Reads the agent-core URL from THIS consumer's own
-#      .claude/instructions.yml `# source:` line — the single pin; no second
-#      hardcoded URL anywhere in this script.
-#   3. Clones agent-core at that tag (`git clone --depth 1 --branch <tag>`)
-#      and runs THAT clone's tooling/apply.sh --target "$PWD" --tag <tag> —
-#      the vendoring/copy/hash logic always comes from the tag being applied,
-#      never from this script's own (possibly older) copy of apply.sh.
-#   4. If apply.sh made no commit (already at that tag), exits 0 with an
-#      explicit "already up to date" message — never fails on an empty diff.
-#   5. Otherwise pushes the result branch (chore/agent-core-<tag>) back to
-#      this consumer and opens a bump-MR via the REST API, skipping MR
-#      creation gracefully if one is already open for that branch (idempotent
-#      re-press — see the branch-continuation step below).
+#   3. Picks where the bump branch (chore/agent-core-<tag>) starts. A new one,
+#      or a finished one (its tip is already in the history of the default
+#      branch), starts at the tip of the default branch, whatever is checked
+#      out; an unfinished local or remote one is continued. The layer set is
+#      read from the manifest there. A dirty tree is refused, a switch never
+#      overwrites an ignored file, and no other local branch is moved. A dry run
+#      reads no remote: no branch counts as finished, a new one starts at HEAD.
+#   4. Clones agent-core at that tag (`git clone --depth 1 --branch <tag>`),
+#      switches to the bump branch and runs THAT clone's tooling/apply.sh
+#      --target "$PWD" --tag <tag> — the vendoring/copy/hash logic always comes
+#      from the tag being applied, never from this script's own (possibly older)
+#      copy of apply.sh.
+#   5. When the default branch recorded the tag before and records another one
+#      now, names the commit that took it away, between the LEFT_TAG markers,
+#      here and in the merge request description. Nothing is refused for that.
+#   6. Exits non-zero, pushing and opening nothing, when a continued bump branch
+#      would merge cleanly and leave another tag recorded.
+#   7. Exits 0 with "already up to date" only when merging the bump branch into
+#      the default branch of the consumer's remote would change no file and that
+#      branch records the tag. A missing commit from apply.sh alone never means
+#      that: an earlier run may have committed or pushed and then failed.
+#   8. Otherwise pushes the branch when it holds commits the remote one lacks,
+#      waits until the REST API shows it at that commit (GitLab may answer 400
+#      "source_branch does not exist" right after a push), and opens a bump-MR,
+#      skipping creation when one is already open. So a second run of the same
+#      sync repairs a missing merge request. The adoption notes, new layers and
+#      restart notice cover the step from the default branch's pin, on every run
+#      (apply.sh computes them, told the pin via AGENT_CORE_REPORT_FROM).
+#      The wait is bounded: AGENT_CORE_SYNC_BRANCH_WAIT_SECONDS, default 60.
 #
 # New-layer surfacing (Task #139). `--layers` only ever ADDS a layer, and only
 # when a human types it — nothing in this script (or bootstrap.sh) ever
 # vendors a layer a consumer did not already select. That means a layer that
 # starts existing after a consumer's last sync (e.g. a new `stack/<name>`)
 # never reaches that consumer at all unless someone happens to already know it
-# exists and hand-writes the invocation. So, right after cloning the target
-# tag (step 3 above) and BEFORE running apply.sh, this script also clones the
-# consumer's OWN previous pin (read from the manifest's `# tag:` line, before
-# apply.sh/bootstrap.sh gets to rewrite it) and diffs the two clones' top-level
+# exists and hand-writes the invocation. So, once apply.sh has run, this script
+# also clones the consumer's earlier pin (the `# tag:` line of the manifest on
+# the default branch of the remote; the working copy's own in a dry run) and
+# diffs the two clones' top-level
 # layer shape (see discover_layers()/discover_new_layers() below): a layer
 # reported here exists at the target tag, is NOT already part of this
-# consumer's own `# layers:` set, and — the load-bearing bound, the whole
+# bump branch's `# layers:` set, and — the load-bearing bound, the whole
 # point of comparing against the previous pin rather than just "am I missing
 # it" — did NOT already exist at the consumer's previous pin either. A layer
 # that was already there and simply never taken is a settled decision and is
@@ -83,7 +103,7 @@
 # bootstrap.sh chain a consumer actually takes, without ever pushing a
 # branch or opening a merge request — the one thing a rehearsal must never
 # do. See the `main()` body for the exact stop points (no AGENT_CORE_SYNC_TOKEN
-# required; no push-URL branch probe; exits right after apply.sh's own
+# required; no remote branch is read; exits after apply.sh's own
 # output is captured, before `git push`/the MR REST call). A `file://` value
 # on the manifest's `# source:` line is a related, narrow carve-out (see
 # host_of()'s own header) that lets the rehearsal point SOURCE_URL at a
@@ -114,8 +134,17 @@
 # command, which that hook denies outright. Still fails fast with a clear
 # message when neither source yields a token.
 #
-# The THIRD potential use — splicing the token into the agent-core clone/
-# ls-remote URL — is conditional, not automatic. AGENT_CORE_SYNC_TOKEN is
+# How the token travels: never in a URL, an argument or a git config. Each
+# authenticated git call carries an inline credential helper that reads it from
+# a file in the temporary directory (the environment holds the path, so a hook
+# never sees the value) and answers only for the protocol, host and port the
+# token belongs to; the machine's own helpers are switched off for that call,
+# and prompts too, so a refused token ends the run. Hooks of the repository are
+# off for these calls, a push excepted (git LFS uploads from one). curl reads its header from
+# stdin or from a file in the temporary directory, removed on exit.
+#
+# The THIRD potential use — handing the token to the agent-core clone/
+# ls-remote calls — is conditional, not automatic. AGENT_CORE_SYNC_TOKEN is
 # minted for and scoped to this consumer's own GitLab instance; agent-core
 # itself can live on a different host entirely (its public, credential-free
 # instructions repository is the common case once a consumer stops
@@ -131,8 +160,9 @@
 # consumer's own CI host to its in-network alias and would make the two sides
 # equal by construction if compared after, turning the check into a
 # tautology that credentials (and rewrites onto the local instance) every
-# foreign source too; every other host is cloned anonymously, unrewritten.
-# See `host_of()` / the SAME_HOST / AUTH_SOURCE_URL computation below.
+# foreign source too; every other host is cloned with no token from this script
+# (the machine's own credential helpers work there as usual), unrewritten.
+# See `host_of()` / the SAME_HOST computation and git_source() below.
 #
 # In-network URL override: AGENT_CORE_CI_SERVER_URL (optional, a bare
 # scheme+host+port base, no path). It is needed only on a deployment whose
@@ -259,7 +289,7 @@
 # being run FROM the chore/agent-core-<tag> branch itself (a local re-press,
 # left checked out by the prior run) — it must never `git fetch` into the
 # currently checked-out branch of this working copy (git refuses that fetch
-# outright), see the branch-continuation step below.
+# outright), see fetch_remote_ref() and the existing-branch step below.
 #
 # Classified hybrid (ci + agent), Task #445 — the CI `sync-instructions`
 # button and the documented `/sync-instructions` local command are the SAME
@@ -268,6 +298,12 @@
 # ---------------------------------------------------------------------------
 main() {
 set -euo pipefail
+
+# A trace (bash -x, or an exported SHELLOPTS) would print every expansion of the
+# token, so it is switched off before the token is read.
+case $- in
+  *x*) set +x; echo "Shell tracing switched off: this script handles a token." >&2 ;;
+esac
 
 # AGENT_CORE_SYNC_DRY_RUN (Task #405) — rehearsal/bounding mode, never set by
 # either real entry point (the CI sync-button job or the local slash
@@ -282,7 +318,7 @@ set -euo pipefail
 # still runs apply.sh (including its own bootstrap.sh/drift-guard/commit
 # steps) exactly as a real sync would, so every one of that chain's defects
 # remains fully exercised; and (d) stops right after apply.sh's own output
-# is captured — before BEFORE_SHA/AFTER_SHA is even used to decide anything,
+# is captured and the new layers are printed,
 # and long before `git push`/the MR REST call are reached — printing what
 # would have been pushed and exiting 0. See the two DRY_RUN branches further
 # down for the exact stop points; every other line in this script runs
@@ -321,6 +357,9 @@ if [ "$DRY_RUN" != 1 ]; then
   }
 fi
 
+# Not for child processes: hooks, apply.sh and everything they start do without it.
+export -n AGENT_CORE_SYNC_TOKEN
+
 # The PAT is handed to curl through a config read from STDIN, never as an
 # argument (field-notes.md §7: the no-token-on-argv ban is general, not
 # git-specific — argv is world-readable on the host regardless of which
@@ -351,28 +390,63 @@ curl_auth() {
   printf 'header = "PRIVATE-TOKEN: %s"\n' "$AGENT_CORE_SYNC_TOKEN" | curl -K - "$@"
 }
 
-MANIFEST=".claude/instructions.yml"
-[ -f "$MANIFEST" ] || {
-  echo "ERROR: $MANIFEST not found — this repository has not been bootstrapped from" >&2
-  echo "       agent-core yet (no prior 'core' sync to read the source URL and layer" >&2
-  echo "       set from)." >&2
-  exit 1
+# Removes the token from everything that can echo it back: git's messages, a
+# URL, an answer of GitLab. A literal (quoted) pattern, so no character of the
+# token is read as a glob.
+redact() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -z "$AGENT_CORE_SYNC_TOKEN" ] || line="${line//"$AGENT_CORE_SYNC_TOKEN"/***}"
+    printf '%s\n' "$line"
+  done
+}
+# Runs a command whose whole output (stdout and stderr) is redacted onto stderr;
+# keeps the command's exit status.
+run_redacted() {
+  local out rc=0
+  out="$("$@" 2>&1)" || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out" | redact >&2
+  return "$rc"
 }
 
-SOURCE_URL="$(awk '/^#[[:space:]]*source:/ { sub(/^#[[:space:]]*source:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
-[ -n "$SOURCE_URL" ] || { echo "ERROR: no '# source:' line found in $MANIFEST" >&2; exit 1; }
+# The credential helper of an authenticated git call. git runs it as a shell
+# command with the operation appended and the request on stdin, also after a
+# redirect (with the new host then). It holds names of variables, never a value.
+GIT_HELPER='!f() { [ "$1" = get ] || return 0; p=; h=; while IFS== read -r k v && [ -n "$k" ]; do case "$k" in protocol) p=$v ;; host) h=$v ;; esac; done; [ "$p://$h" = "$AGENT_CORE_GIT_ORIGIN" ] || return 0; printf "username=oauth2\npassword=%s\n" "$(cat "$AGENT_CORE_GIT_TOKEN_FILE")"; }; f'
+# $1 = the scheme://host[:port] the token belongs to, the rest are git arguments.
+# The empty credential.helper drops every helper configured on the machine, so
+# none answers instead or stores the token. A hook of the repository inherits
+# the environment, so that holds a path, never the token; hooks are switched off
+# too, except on a push, where git LFS uploads from one.
+git_token() {
+  local origin="$1" hooks=(-c core.hooksPath=/dev/null); shift
+  [ "$1" != push ] || hooks=()
+  AGENT_CORE_GIT_ORIGIN="$origin" AGENT_CORE_GIT_TOKEN_FILE="$TMP_DIR/git-token" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="" \
+    git -c credential.helper= -c "credential.helper=$GIT_HELPER" ${hooks[@]+"${hooks[@]}"} "$@"
+}
+git_consumer() { git_token "$CONSUMER_ORIGIN" "$@"; }
+# A call to the agent-core source: with the token only on the consumer's own host.
+git_source() {
+  if [ "$SAME_HOST" = 1 ] && [ -n "$AGENT_CORE_SYNC_TOKEN" ]; then
+    git_token "$SOURCE_ORIGIN" "$@"
+  else
+    git "$@"
+  fi
+}
 
-# This consumer's OWN layer set and OWN previous pin, read from the manifest
-# BEFORE apply.sh/bootstrap.sh gets anywhere near it (both rewrite the
-# manifest as part of vendoring). Used only by the new-layer check (Task
-# #139, discover_new_layers() further down) — never fed to apply.sh itself,
-# which reads its own copy of the `# layers:` line from the (still
-# pre-sync-here, but possibly stale-by-the-time-it-runs) manifest on its own.
-# Either line can legitimately be empty (a manifest predating one of these
-# lines) — that is not an error here, it just leaves the new-layer check with
-# no usable baseline, so it stays silent (see discover_new_layers()).
-LAYERS_LINE="$(awk '/^#[[:space:]]*layers:/ { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
-PREVIOUS_TAG_LINE="$(awk '/^#[[:space:]]*tag:/ { sub(/^#[[:space:]]*tag:[[:space:]]*/, ""); print; exit }' "$MANIFEST" | tr -d '\r')"
+BRANCH_WAIT="${AGENT_CORE_SYNC_BRANCH_WAIT_SECONDS:-60}"
+BRANCH_WAIT_OK=0
+case "$BRANCH_WAIT" in
+  *[!0-9]*) ;;
+  *[1-9]*) BRANCH_WAIT_OK=1 ;;
+esac
+[ "$BRANCH_WAIT_OK" = 1 ] || {
+  echo "ERROR: AGENT_CORE_SYNC_BRANCH_WAIT_SECONDS must be a positive whole number of seconds, got '$BRANCH_WAIT'. Nothing was changed." >&2
+  exit 1
+}
+BRANCH_WAIT=$((10#$BRANCH_WAIT))
+
+MANIFEST=".claude/instructions.yml"
 
 # Explicit layer set (--layers <set> flag, else the AGENT_CORE_LAYERS variable —
 # the CI button's only way in, a pipeline variable reaches this script as a
@@ -396,7 +470,6 @@ done
 # Whitespace carries no meaning in a set; dropping it also makes the
 # membership tests below exact-match on whole layer names.
 EXPLICIT_LAYERS="$(printf '%s' "$EXPLICIT_LAYERS" | tr -d '[:space:]')"
-LAYERS_LINE_NORM="$(printf '%s' "$LAYERS_LINE" | tr -d '[:space:]')"
 if [ -n "$EXPLICIT_LAYERS" ]; then
   case "$EXPLICIT_LAYERS" in
     *[!A-Za-z0-9_/.,-]*|,*|*,|*,,*)
@@ -404,22 +477,198 @@ if [ -n "$EXPLICIT_LAYERS" ]; then
         "such as core,tooling,stack/java (no empty entries)" >&2
       exit 1 ;;
   esac
-  DROPPED_LAYERS=""
-  for existing_layer in $(printf '%s' "$LAYERS_LINE_NORM" | tr ',' ' '); do
-    case ",$EXPLICIT_LAYERS," in
-      *",$existing_layer,"*) ;;
-      *) DROPPED_LAYERS="${DROPPED_LAYERS:+$DROPPED_LAYERS,}$existing_layer" ;;
-    esac
-  done
-  if [ -n "$DROPPED_LAYERS" ]; then
-    echo "ERROR: the requested layer set '$EXPLICIT_LAYERS' drops layer(s) this repository already" \
-      "vendors: $DROPPED_LAYERS. --layers / AGENT_CORE_LAYERS is the FULL set; it may add layers," \
-      "never remove them. Current set: $LAYERS_LINE_NORM. Nothing was changed." >&2
-    exit 1
-  fi
-  echo "Layer set: $EXPLICIT_LAYERS (explicit; the manifest's current set is ${LAYERS_LINE_NORM:-unrecorded})"
 fi
-EFFECTIVE_LAYERS="${EXPLICIT_LAYERS:-$LAYERS_LINE_NORM}"
+
+# >>> switch guards: the same text in apply.sh and sync-instructions.sh (a test compares the two copies)
+# They work on the repository of the current directory (its top level) and only read, switch_back excepted.
+
+# Every path the vendoring (bootstrap.sh) writes. The sync looks at nothing else when it stages, restores or
+# removes, so a path missing here would silently not be committed (tests hold bootstrap.sh to this list).
+SYNC_PATHS=(.claude .gitignore .gitattributes .gitlab-ci.yml .mcp.json CLAUDE.md .worktreeinclude)
+# Under them, what the Claude Code session and the person write: never the sync's.
+SESSION_PATHS=(.claude/settings.local.json .claude/agent_config.md .claude/secrets .claude/worktrees
+  .claude/agent-memory .claude/agent-memory-local .claude/version-check-cache.json
+  '.claude/.version-check-cache.json.*.tmp')
+SYNC_PATHSPEC=("${SYNC_PATHS[@]}" "${SESSION_PATHS[@]/#/:(exclude)}")
+
+# A switch drops the state of an unfinished merge, and the sync commit would conclude it.
+guard_no_operation() {
+  local state
+  for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    [ -e "$(git rev-parse --git-path "$state")" ] || continue
+    echo "ERROR: a merge, rebase, cherry-pick or revert is in progress ($state) — finish or abort it, then" >&2
+    echo "       re-run. Nothing was changed." >&2
+    return 1
+  done
+}
+# A sparse checkout, skip-worktree or assume-unchanged on a path the sync writes: git would hide the change
+# from the commit, or hide a change of the user's that the sync then writes over.
+guard_hidden_paths() {
+  local flagged
+  # 'return': the caller's '||' switches errexit off in here, and a failed ls-files must not pass the guard.
+  flagged="$(git ls-files -v -- "${SYNC_PATHS[@]}" | { grep -E '^([a-z]|S) ' || true; } | cut -c3-)" || return 1
+  [ -n "$flagged" ] || return 0
+  echo "ERROR: git is told not to look at paths the sync writes (sparse checkout, skip-worktree or" >&2
+  echo "       assume-unchanged):" >&2
+  printf '%s\n' "$flagged" | sed -n '1,20s/^/         /p' >&2
+  echo "       Clear the flag (git sparse-checkout disable; git update-index --no-skip-worktree or" >&2
+  echo "       --no-assume-unchanged), then re-run." >&2
+  return 1
+}
+# git before 2.44 lets 'checkout -B' move a branch from under another worktree, so it is asked first.
+guard_branch_free() { # $1 = branch
+  local here line path="" other="" held=0
+  here="$(git rev-parse --show-toplevel)"
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) path="${line#worktree }" ;;
+      "branch refs/heads/$1")
+        held=$((held + 1))
+        [ "$path" = "$here" ] || other="$path" ;;
+    esac
+  done <<<"$(git worktree list --porcelain)"
+  [ -n "$other" ] || return 0
+  # In a submodule git names the main checkout by its git directory: the one holder of our own branch is us.
+  [ "$held" != 1 ] || [ "$(git symbolic-ref --quiet HEAD || true)" != "refs/heads/$1" ] || return 0
+  echo "ERROR: $1 is checked out in another worktree: $other" >&2
+  echo "       Switch that one to another branch, or remove it (git worktree prune if it is gone)," >&2
+  echo "       then re-run. Nothing was changed." >&2
+  return 1
+}
+# stdin: paths; prints those the ignore rules of the tree at $1 (with this repository's own excludes) miss.
+not_ignored_in() {
+  local probe="$1" git_dir list entry ignored
+  git_dir="$(git rev-parse --absolute-git-dir)"
+  list="$(cat)"
+  [ -n "$list" ] || return 0
+  # A rule that names a directory matches only a path that is one.
+  while IFS= read -r entry; do
+    case "$entry" in */) mkdir -p "$probe/$entry" ;; esac
+  done <<<"$list"
+  ignored="$(printf '%s\n' "$list" | tr '\n' '\0' \
+    | (cd "$probe" && git --git-dir="$git_dir" --work-tree="$probe" check-ignore --no-index -z --stdin) \
+    | tr '\0' '\n' || true)"
+  grep -vxF -f <(printf '%s\n' "$ignored") <<<"$list" || true
+}
+# Prints the files ignored here that would not be ignored after a switch to commit $1, those it tracks aside
+# (the switch itself refuses to overwrite them). Found before the switch, so that nothing moves.
+exposed_by_switch() {
+  local entries probe file entry
+  entries="$(git ls-files -z --others --ignored --exclude-standard --directory | tr '\0' '\n')"
+  [ -n "$entries" ] || return 0
+  probe="$(mktemp -d)"
+  mkdir "$probe/tree"
+  git ls-tree -r -z --name-only --full-tree "$1" | tr '\0' '\n' >"$probe/tracked"
+  # The ignore files in force after the switch: the untracked ones stay, the target's own come with it.
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    mkdir -p "$probe/tree/$(dirname "$file")"
+    cp "$file" "$probe/tree/$file"
+  done <<<"$(git ls-files -z --others -- ':(glob)**/.gitignore' | tr '\0' '\n')"
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    mkdir -p "$probe/tree/$(dirname "$file")"
+    git show "$1:$file" >"$probe/tree/$file"
+  done <<<"$(grep -E '(^|/)\.gitignore$' "$probe/tracked" || true)"
+  # A directory the target does not ignore as a whole may still hold only ignored files.
+  while IFS= read -r entry; do
+    case "$entry" in
+      '') ;;
+      */) git ls-files -z --others --ignored --exclude-standard -- ":(literal)$entry" | tr '\0' '\n' \
+            | not_ignored_in "$probe/tree" ;;
+      *) printf '%s\n' "$entry" ;;
+    esac
+  done <<<"$(not_ignored_in "$probe/tree" <<<"$entries")" | grep -vxF -f "$probe/tracked" | LC_ALL=C sort -u || true
+  rm -rf "$probe"
+}
+refuse_exposed() { # $1 = branch, $2 = the paths
+  echo "ERROR: the switch to $1 would turn these ignored files into untracked ones, because the commit it" >&2
+  echo "       starts from does not ignore them; they could then be committed:" >&2
+  printf '%s\n' "$2" | sed -n '1,20s/^/         /p' >&2
+  echo "       Move them away, or ignore them in .git/info/exclude, then re-run. Nothing was changed." >&2
+}
+# An untracked repository at $1 that is a submodule's checkout, or that a branch (or commit $2) records as one.
+left_over_submodule() {
+  local ref git_dir
+  [ -e "$1/.git" ] || return 1
+  if [ -f "$1/.git" ]; then
+    git_dir="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null || true)"
+    case "$git_dir" in "$(git rev-parse --absolute-git-dir)"/modules/*) return 0 ;; esac
+  fi
+  for ref in ${2:-} $(git for-each-ref --format='%(objectname)' refs/heads refs/remotes); do
+    [ "$(git ls-tree "$ref" -- "$1" 2>/dev/null | cut -c1-6)" != 160000 ] || return 0
+  done
+  return 1
+}
+# Prints what is dirty, a switch from commit $1 (optional) in mind: a submodule that only lags behind, and one
+# left in place because this branch has none, do not count, as neither is ever staged.
+tree_dirt() {
+  local line path
+  git diff --cached --name-only --ignore-submodules=none
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    path="${line:3}"
+    path="${path#\"}"
+    path="${path%\"}"
+    case "$line" in
+      '?? '*) case "$path" in */) ! left_over_submodule "${path%/}" "${1:-}" || continue ;; esac ;;
+    esac
+    printf '%s\n' "$path"
+  done <<<"$(git -c core.quotePath=false status --porcelain --untracked-files=all --ignore-submodules=all)"
+}
+# The dirt that refuses a run. On a bump branch an earlier run's switch is in mind.
+start_dirt() {
+  case "$(git symbolic-ref --quiet --short HEAD || true)" in
+    chore/agent-core-*) tree_dirt ;;
+    *) git status --porcelain --untracked-files=normal
+       git diff --cached --name-only --ignore-submodules=none ;;
+  esac
+}
+refuse_dirt() { # $1 = branch, $2 = the paths
+  echo "ERROR: the switch to $1 left the working tree not clean, so the sync commit would hold more than" >&2
+  echo "       the sync:" >&2
+  printf '%s\n' "$2" | sed -n '1,20s/^/         /p' >&2
+}
+# What a refusal of a dirty tree offers. Never a discard: the sync cannot know whose changes these are.
+offer_keeping() {
+  # 'git stash' ends with a hard reset, which overwrites an edit hidden by assume-unchanged without saving it.
+  if grep -q '^[a-z] ' <<<"$(git ls-files -v)"; then
+    echo "       Commit them on another branch, then re-run. (Do not stash: this repository has files marked" >&2
+    echo "       assume-unchanged, and git would overwrite their edits without saving them.)" >&2
+  else
+    echo "       Keep them, with 'git stash push -u' or a commit on another branch, then re-run." >&2
+  fi
+}
+# True when HEAD is branch $1 (empty: detached) at commit $2: a checkout that a hook failed still happened.
+stands_on() {
+  [ "$(git symbolic-ref --quiet --short HEAD || true)" = "$1" ] && [ "$(git rev-parse HEAD)" = "$2" ]
+}
+# $1 = the branch stood on (empty: detached), $2 = the commit, $3 = the bump branch, $4 = the commit the bump
+# branch was at before (empty: it did not exist).
+switch_back() {
+  if [ "$1" = "$3" ]; then
+    git checkout --quiet --no-overwrite-ignore --no-recurse-submodules -B "$3" "$4" || stands_on "$3" "$4"
+    return
+  fi
+  git checkout --quiet --no-overwrite-ignore --no-recurse-submodules "${1:-$2}" || stands_on "$1" "$2" || return 1
+  if [ -n "$4" ]; then git branch --quiet -f "$3" "$4"; else git branch --quiet -D "$3"; fi
+}
+# <<< switch guards
+
+# The switch to the bump branch below must lose nothing: untracked files count,
+# also with status.showUntrackedFiles=no.
+DIRT="$(start_dirt)"
+if [ -n "$DIRT" ]; then
+  echo "ERROR: the working tree is not clean:" >&2
+  printf '%s\n' "$DIRT" | sed -n '1,20s/^/         /p' >&2
+  case "$(git symbolic-ref --quiet --short HEAD || true)" in
+    chore/agent-core-*) echo "       This is a bump branch. Do not commit here files that your own branch ignores." >&2 ;;
+  esac
+  offer_keeping
+  exit 1
+fi
+guard_no_operation || exit 1
+guard_hidden_paths || exit 1
 
 # Fails loudly if $2 (the value of $1, named for the error message rather than
 # re-dereferencing a variable) is not pure printable ASCII: byte range
@@ -451,22 +700,20 @@ assert_pure_ascii() {
   fi
 }
 
-# Inserts oauth2:<token>@ as basic-auth userinfo right after the scheme. The
-# manifest's own `# source:` line never carries credentials (bootstrap.sh
-# strips userinfo before writing it — see its own header), so this is the
-# only place a credential is ever added to a URL in this script. Built with
-# plain parameter expansion, not sed: AGENT_CORE_SYNC_TOKEN comes from a CI
-# variable this script does not control, and splicing it into a sed
-# replacement (the `s#...#...#` right-hand side) would let a `#`, `&`, or `\`
-# in the token either break the command or silently build the wrong URL.
-# Callers must gate this on host_of() matching first (see AUTH_SOURCE_URL
-# below) — this function itself has no opinion on whether injecting the
-# credential is appropriate for the URL it's given.
-auth_url() {
+# Names the user a token is for in $1: scheme://oauth2@host[:port]/path, any
+# userinfo already there replaced. The token itself is never part of a URL (the
+# helper above hands it over). The user name also keeps a CI runner's
+# `url.<base>.insteadOf` rewrite, which matches a bare scheme://host, off this URL.
+user_url() {
+  local rest authority path=""
   case "$1" in
-    http://*|https://*) printf '%s://oauth2:%s@%s' "${1%%://*}" "$AGENT_CORE_SYNC_TOKEN" "${1#*://}" ;;
+    http://*|https://*) : ;;
     *) echo "ERROR: unsupported URL scheme in '$1' (http/https only)" >&2; exit 1 ;;
   esac
+  rest="${1#*://}"
+  authority="${rest%%/*}"
+  [ "$rest" = "$authority" ] || path="/${rest#*/}"
+  printf '%s://oauth2@%s%s' "${1%%://*}" "${authority##*@}" "$path"
 }
 
 # Extracts the scheme+host[:port] identity of $1 (userinfo and path
@@ -478,13 +725,13 @@ auth_url() {
 # from the authority before the host is read off it, so a URL that already
 # carries `user:pass@` is compared on its host alone rather than silently
 # read as a different (and thus anonymous) one. Same explicit precondition
-# check as auth_url()/rewrite_host(): an unsupported scheme is a real
+# check as user_url()/rewrite_host(): an unsupported scheme is a real
 # configuration error here, not a case to paper over.
 #
 # `file://*` (Task #405) is a second, deliberately narrow exception: a local
 # filesystem mirror is never "the same host" as any http(s) CI endpoint (so
 # SAME_HOST always computes 0 for it — see the SAME_HOST assignment below),
-# and auth_url() is therefore never actually called on it (that call is
+# and user_url() is therefore never actually called on it (that call is
 # itself gated on SAME_HOST=1). Returning the whole file:// URL verbatim as
 # its own "identity" is enough: it only ever needs to compare unequal to a
 # real ci_host, never to be parsed further. This exists solely to let
@@ -510,10 +757,9 @@ host_of() {
 # Rewrites the scheme+host+port of $1 to the $2 base (a bare scheme://host[:port],
 # no trailing slash, no path), keeping $1's own path part verbatim. Built with
 # plain parameter expansion and a literal-glob `case`, not sed: same reasoning
-# as auth_url() above — no untrusted content is ever spliced into a sed
-# replacement here either. Must run BEFORE auth_url() is applied to any of
-# these three endpoints, so the injected oauth2 credential always lands on the
-# final (possibly rewritten) host, never on the pre-rewrite one.
+# as user_url() above — no untrusted content is ever spliced into a sed
+# replacement here either. Must run BEFORE the token's origin is taken from any
+# of these three endpoints, so it is always the final (possibly rewritten) host.
 rewrite_host() {
   case "$1" in
     http://*|https://*) : ;;
@@ -527,7 +773,132 @@ rewrite_host() {
   printf '%s%s' "$2" "$path"
 }
 
-# Same-host decision for crediting the agent-core clone/ls-remote URL: TRUE
+# NETWORK_* variables are the ones actually dialed by this job (clone/ls-remote,
+# push, REST API); they default to the plain values and are rewritten below
+# when AGENT_CORE_CI_SERVER_URL is set.
+ci_host="$(host_of "$CI_SERVER_URL")"
+NETWORK_CI_SERVER_URL="$CI_SERVER_URL"
+NETWORK_CI_API_V4_URL="$CI_API_V4_URL"
+if [ -n "${AGENT_CORE_CI_SERVER_URL:-}" ]; then
+  case "$AGENT_CORE_CI_SERVER_URL" in
+    http://*|https://*) : ;;
+    *) echo "ERROR: AGENT_CORE_CI_SERVER_URL must be a bare scheme://host[:port] base (http/https only), got '$AGENT_CORE_CI_SERVER_URL'" >&2; exit 1 ;;
+  esac
+  echo "AGENT_CORE_CI_SERVER_URL is set — rewriting network endpoints to $AGENT_CORE_CI_SERVER_URL"
+  NETWORK_CI_SERVER_URL="$(rewrite_host "$CI_SERVER_URL" "$AGENT_CORE_CI_SERVER_URL")"
+  NETWORK_CI_API_V4_URL="$(rewrite_host "$CI_API_V4_URL" "$AGENT_CORE_CI_SERVER_URL")"
+fi
+
+# Everything temporary lives in one directory: the clones, the auth config and
+# the API answers.
+TMP_DIR="$(mktemp -d)"
+SWITCHED=0
+APPLY_STARTED=0
+SWITCHING=0
+VENDOR_MARK="$TMP_DIR/vendoring"
+# A failure after the switch leads back while nothing was vendored; later the
+# user is told the way.
+# What differs under the sync paths; a person's other files are not the unfinished sync.
+sync_dirt() {
+  git -c core.quotePath=false status --porcelain --untracked-files=all --ignore-submodules=all \
+    -- "${SYNC_PATHSPEC[@]}" | cut -c4-
+}
+leave_or_return() {
+  local from="${CURRENT_BRANCH:-$HEAD_SHA}" dirt="" now=""
+  # Someone who checked out another branch while the sync ran is left on it.
+  if [ "$APPLY_STARTED" = 1 ] && [ "$(git symbolic-ref --quiet HEAD || true)" != "refs/heads/$BRANCH" ]; then
+    now="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD || true)"
+  fi
+  if [ -z "$now" ] && [ "$SWITCHED" = 1 ] \
+    && { [ "$APPLY_STARTED" = 0 ] \
+      || [ "$(cat "$VENDOR_MARK" 2>/dev/null)" = clean ] \
+      || { [ ! -e "$VENDOR_MARK" ] && [ "$(git rev-parse HEAD)" = "$BASE_SHA" ] && [ -z "$(sync_dirt)" ]; }; } \
+    && switch_back "$CURRENT_BRANCH" "$HEAD_SHA" "$BRANCH" "$LOCAL_SHA"; then
+    echo "You are back on $from; nothing was committed." >&2
+    return
+  fi
+  # apply.sh removes what its failed vendoring wrote and names what it cannot (the mark stays then). The
+  # apply.sh of an older tag does neither and makes no mark, so what it left is named here.
+  [ "$APPLY_STARTED" = 0 ] || dirt="$(sync_dirt)"
+  if [ -n "$dirt" ] && [ ! -e "$VENDOR_MARK" ]; then
+    echo "The unfinished sync left these paths on ${now:-$BRANCH}:" >&2
+    printf '%s\n' "$dirt" | sed 's/^/         /' >&2
+  fi
+  if [ -n "$now" ]; then
+    echo "The branch was switched while the sync ran: you are on $now and are left there." >&2
+  elif [ "$SWITCHED" = 1 ] && [ -z "$dirt" ]; then
+    echo "You are on $BRANCH; before this run you were on $from. To go back: git checkout $from" >&2
+  elif [ "$SWITCHED" = 1 ]; then
+    echo "You are on $BRANCH; before this run you were on $from." >&2
+  fi
+}
+on_exit() {
+  local rc=$?
+  trap '' INT TERM # a second signal must not cut the way back short
+  # A signal right after the checkout ends the script before it noted the switch.
+  if [ "$SWITCHING" = 1 ] && [ "$(git symbolic-ref --quiet HEAD || true)" = "refs/heads/$BRANCH" ] \
+    && ! stands_on "$CURRENT_BRANCH" "$HEAD_SHA"; then
+    SWITCHED=1
+  fi
+  [ "$rc" = 0 ] || { [ "$SWITCHED" = 0 ] && [ "$APPLY_STARTED" = 0 ]; } || leave_or_return || true
+  rm -rf "$TMP_DIR"
+  return "$rc"
+}
+trap on_exit EXIT
+# Ctrl-C and a timeout's TERM are failures like any other: without these the EXIT trap may see status 0.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+(umask 077; printf '%s' "$AGENT_CORE_SYNC_TOKEN" >"$TMP_DIR/git-token")
+
+# Fetches ref $1 of the consumer's remote; sets FETCHED_SHA. Only FETCH_HEAD is
+# written, so the checked-out branch is never a fetch target. A shallow CI clone
+# is deepened, or merge-base and merge-tree below would find no common commit.
+fetch_remote_ref() {
+  local depth=""
+  [ "$(git rev-parse --is-shallow-repository)" != true ] || depth="--unshallow"
+  run_redacted git_consumer fetch --quiet $depth "$CONSUMER_PUSH_URL" "$1"
+  FETCHED_SHA="$(git rev-parse --verify "FETCH_HEAD^{commit}")"
+}
+
+# $1 = a manifest header key, the manifest on stdin; prints the key's value.
+manifest_value() {
+  awk -v k="$1" '$0 ~ "^#[[:space:]]*" k ":" && !seen { sub(/^#[[:space:]]*[a-z]+:[[:space:]]*/, ""); print; seen = 1 }' | tr -d '\r'
+}
+# The tag the manifest of commit (or tree) $1 records; empty when there is none.
+tag_at() { git show "$1:$MANIFEST" 2>/dev/null | manifest_value tag || true; }
+
+DEFAULT_SHA=""
+REMOTE_SHA=""
+if [ "$DRY_RUN" = 1 ]; then
+  echo "AGENT_CORE_SYNC_DRY_RUN is set — reading no remote branch (that needs a" \
+    "credentialed network call to $CI_PROJECT_PATH; rehearsal mode makes none)."
+  # Rehearsal: the working copy's own manifest is the only one at hand.
+  [ -f "$MANIFEST" ] || {
+    echo "ERROR: $MANIFEST not found — this repository has not been bootstrapped from agent-core yet." >&2
+    exit 1
+  }
+  SOURCE_MANIFEST="$(cat "$MANIFEST")"
+else
+  CONSUMER_PUSH_URL="$(user_url "$NETWORK_CI_SERVER_URL")/${CI_PROJECT_PATH}.git"
+  CONSUMER_ORIGIN="$(host_of "$NETWORK_CI_SERVER_URL")"
+  # Reaches git and node below; see assert_pure_ascii().
+  assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
+  # The default branch as the remote has it now (a local ref may be stale): the
+  # bump branch starts from it, its pin starts the report range, and "up to
+  # date" is judged against it.
+  fetch_remote_ref "refs/heads/$CI_DEFAULT_BRANCH"
+  DEFAULT_SHA="$FETCHED_SHA"
+  SOURCE_MANIFEST="$(git show "$DEFAULT_SHA:$MANIFEST" 2>/dev/null)" || {
+    echo "ERROR: $MANIFEST not found on $CI_DEFAULT_BRANCH of $CI_PROJECT_PATH — this repository has" >&2
+    echo "       not been bootstrapped from agent-core there yet (no source URL and layer set)." >&2
+    exit 1
+  }
+fi
+
+SOURCE_URL="$(manifest_value source <<<"$SOURCE_MANIFEST")"
+[ -n "$SOURCE_URL" ] || { echo "ERROR: no '# source:' line found in $MANIFEST" >&2; exit 1; }
+
+# Same-host decision for handing the token to the agent-core clone/ls-remote: TRUE
 # only when agent-core's source endpoint and this consumer's own CI endpoint
 # are the exact same GitLab instance (scheme+host[:port], via host_of() —
 # see its own header for why scheme is part of the identity and userinfo is
@@ -541,53 +912,27 @@ rewrite_host() {
 # script on a host_of() failure (e.g. an unsupported scheme) instead of `[`
 # silently comparing two empty strings as equal.
 src_host="$(host_of "$SOURCE_URL")"
-ci_host="$(host_of "$CI_SERVER_URL")"
 if [ -n "$src_host" ] && [ "$src_host" = "$ci_host" ]; then
   SAME_HOST=1
 else
   SAME_HOST=0
 fi
 
-# NETWORK_* variables are the ones actually dialed by this job (clone/ls-remote,
-# push, REST API); they default to the plain values and are rewritten below
-# when AGENT_CORE_CI_SERVER_URL is set. $SOURCE_URL itself is deliberately left
-# untouched — it is passed through to apply.sh's --source-url (line ~204) and
-# ends up recorded verbatim on the consumer's instructions.yml `# source:`
-# line, which must stay the real-world clone URL, not a CI-container-only
-# in-network alias unreachable from outside this job.
+# $SOURCE_URL itself is deliberately left untouched — it is passed through to
+# apply.sh's --source-url and recorded verbatim on the consumer's
+# instructions.yml `# source:` line, which must stay the real-world clone URL.
+# The source endpoint is rewritten ONLY when SAME_HOST held (computed pre-
+# rewrite): the in-network alias always names THIS consumer's own instance, so
+# rewriting a foreign source onto it would clone the wrong repository. Any other
+# host (the common case: a public agent-core repository) gets no token.
 NETWORK_SOURCE_URL="$SOURCE_URL"
-NETWORK_CI_SERVER_URL="$CI_SERVER_URL"
-NETWORK_CI_API_V4_URL="$CI_API_V4_URL"
-if [ -n "${AGENT_CORE_CI_SERVER_URL:-}" ]; then
-  case "$AGENT_CORE_CI_SERVER_URL" in
-    http://*|https://*) : ;;
-    *) echo "ERROR: AGENT_CORE_CI_SERVER_URL must be a bare scheme://host[:port] base (http/https only), got '$AGENT_CORE_CI_SERVER_URL'" >&2; exit 1 ;;
-  esac
-  echo "AGENT_CORE_CI_SERVER_URL is set — rewriting network endpoints to $AGENT_CORE_CI_SERVER_URL"
-  # The source endpoint is rewritten too, but ONLY when SAME_HOST already
-  # held (computed above, pre-rewrite): the in-network alias always names
-  # THIS consumer's own instance, so rewriting a genuinely foreign source
-  # onto it would clone the wrong repository entirely, on top of downgrading
-  # https to http.
-  if [ "$SAME_HOST" = 1 ]; then
+SOURCE_ORIGIN=""
+if [ "$SAME_HOST" = 1 ]; then
+  if [ -n "${AGENT_CORE_CI_SERVER_URL:-}" ]; then
     NETWORK_SOURCE_URL="$(rewrite_host "$SOURCE_URL" "$AGENT_CORE_CI_SERVER_URL")"
   fi
-  NETWORK_CI_SERVER_URL="$(rewrite_host "$CI_SERVER_URL" "$AGENT_CORE_CI_SERVER_URL")"
-  NETWORK_CI_API_V4_URL="$(rewrite_host "$CI_API_V4_URL" "$AGENT_CORE_CI_SERVER_URL")"
-fi
-
-# Credential the agent-core clone/ls-remote URL ONLY when SAME_HOST (computed
-# above, pre-rewrite) held — i.e. agent-core is self-hosted on the same
-# GitLab instance the consumer runs on, and needs the same auth a private
-# project would. Any other host (the common case: a public, credential-free
-# agent-core instructions repository on a different host entirely) is cloned
-# anonymously — sending AGENT_CORE_SYNC_TOKEN there would leak a
-# this-instance-only credential to a host it was never scoped for, and that
-# host answers 401 to it instead of the 200 an anonymous clone would get.
-if [ "$SAME_HOST" = 1 ]; then
-  AUTH_SOURCE_URL="$(auth_url "$NETWORK_SOURCE_URL")"
-else
-  AUTH_SOURCE_URL="$NETWORK_SOURCE_URL"
+  SOURCE_ORIGIN="$(host_of "$NETWORK_SOURCE_URL")"
+  [ -z "$AGENT_CORE_SYNC_TOKEN" ] || NETWORK_SOURCE_URL="$(user_url "$NETWORK_SOURCE_URL")"
 fi
 
 if [ -n "${AGENT_CORE_TAG:-}" ]; then
@@ -597,12 +942,13 @@ else
   # The trailing `|| true` keeps a no-matching-tags result an empty $TAG
   # (handled explicitly below) rather than tripping `set -e`/`pipefail` on
   # grep's exit 1 when no release tag exists yet.
-  TAG="$( (git ls-remote --tags "$AUTH_SOURCE_URL" \
+  TAG="$( (git_source ls-remote --tags "$NETWORK_SOURCE_URL" 2>"$TMP_DIR/ls-remote.err" \
     | awk '{ print $2 }' \
     | sed -n 's#^refs/tags/##p' \
     | sed 's/\^{}$//' \
     | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
     | sort -u | sort -V | tail -n1) || true)"
+  redact < "$TMP_DIR/ls-remote.err" >&2
   [ -n "$TAG" ] || { echo "ERROR: could not resolve a latest RELEASE tag (vX.Y.Z) from $SOURCE_URL (no matching tags found)" >&2; exit 1; }
   echo "Tag: $TAG (latest tag of $SOURCE_URL)"
 fi
@@ -616,57 +962,100 @@ assert_pure_ascii "TAG" "$TAG"
 
 BRANCH="chore/agent-core-$TAG"
 
-if [ "$DRY_RUN" = 1 ]; then
-  echo "AGENT_CORE_SYNC_DRY_RUN is set — skipping the existing-branch push probe (needs a" \
-    "credentialed network call to $CI_PROJECT_PATH; rehearsal mode makes none)."
-else
-CONSUMER_PUSH_URL="$(auth_url "$NETWORK_CI_SERVER_URL")/${CI_PROJECT_PATH}.git"
+# --- Where the bump branch starts -----------------------------------------
+# A tip the default branch's history already holds is finished: not continued.
+finished() { [ -n "$DEFAULT_SHA" ] && git merge-base --is-ancestor "$1" "$DEFAULT_SHA"; }
 
-# Idempotent re-press: if an earlier press already pushed this exact branch
-# (same tag, MR not yet merged), fetch it here so apply.sh's own branch logic
-# (see its header) finds and checks out the EXISTING local branch instead of
-# branching fresh off the current HEAD. A second press for the same tag then
-# finds no drift (the branch already carries the sync) and commits nothing —
-# rather than creating a second, divergent commit on top of the same parent
-# that a plain push to the existing remote branch would reject as
-# non-fast-forward.
-ls_remote_exit=0
-git ls-remote --exit-code --heads "$CONSUMER_PUSH_URL" "$BRANCH" >/dev/null 2>&1 || ls_remote_exit=$?
-case "$ls_remote_exit" in
-  0)
-    # A local re-press (the command's counterpart, run again from the working
-    # copy the previous press left checked out on $BRANCH) must NOT fetch into
-    # that ref: git refuses to update the ref of the currently checked-out
-    # branch of a non-bare working copy ("refusing to fetch into branch ...
-    # checked out"). In that state the local branch already IS the previous
-    # push (nothing to refresh) — skip the fetch and let apply.sh's own branch
-    # logic find and reuse the checked-out branch. CI never hits this (fresh
-    # checkout / detached HEAD per job); only a local re-press does.
-    CURRENT_BRANCH="$(git symbolic-ref --quiet --short HEAD || true)"
-    if [ "$CURRENT_BRANCH" = "$BRANCH" ]; then
-      echo "Already on $BRANCH (previous local press) — continuing from it."
-    else
-      git fetch "$CONSUMER_PUSH_URL" "refs/heads/$BRANCH:refs/heads/$BRANCH"
-      echo "Continuing from the existing $BRANCH (previous press)."
-    fi
-    ;;
-  2)
-    echo "No existing $BRANCH yet — will branch off the current commit."
-    ;;
-  *)
-    echo "ERROR: could not check for an existing $BRANCH on $CI_PROJECT_PATH (ls-remote exit $ls_remote_exit) —" >&2
-    echo "       this is a real fetch failure (bad/expired AGENT_CORE_SYNC_TOKEN, unreachable" >&2
-    echo "       CI_SERVER_URL / AGENT_CORE_CI_SERVER_URL, network error), not evidence the branch is absent." >&2
-    exit 1
-    ;;
-esac
+if [ "$DRY_RUN" != 1 ]; then
+  # An earlier run may have pushed this branch already (same tag).
+  ls_remote_exit=0
+  git_consumer ls-remote --exit-code --heads "$CONSUMER_PUSH_URL" "refs/heads/$BRANCH" >/dev/null 2>"$TMP_DIR/ls-remote.err" || ls_remote_exit=$?
+  case "$ls_remote_exit" in
+    0)
+      fetch_remote_ref "refs/heads/$BRANCH"
+      REMOTE_SHA="$FETCHED_SHA"
+      ;;
+    2)
+      echo "No existing $BRANCH on the remote yet."
+      ;;
+    *)
+      redact < "$TMP_DIR/ls-remote.err" >&2
+      echo "ERROR: could not check for an existing $BRANCH on $CI_PROJECT_PATH (ls-remote exit $ls_remote_exit) —" >&2
+      echo "       this is a real fetch failure (bad/expired AGENT_CORE_SYNC_TOKEN, unreachable" >&2
+      echo "       CI_SERVER_URL / AGENT_CORE_CI_SERVER_URL, network error), not evidence the branch is absent." >&2
+      exit 1
+      ;;
+  esac
 fi
 
-CLONE_DIR="$(mktemp -d)"
-trap 'rm -rf "$CLONE_DIR"' EXIT
+CURRENT_BRANCH="$(git symbolic-ref --quiet --short HEAD || true)"
+LOCAL_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH^{commit}" || true)"
+LOCAL_OPEN=0
+REMOTE_OPEN=0
+if [ -n "$LOCAL_SHA" ] && ! finished "$LOCAL_SHA"; then LOCAL_OPEN=1; fi
+if [ -n "$REMOTE_SHA" ] && ! finished "$REMOTE_SHA"; then REMOTE_OPEN=1; fi
+CONTINUED=1
+if [ "$LOCAL_OPEN" = 1 ]; then
+  BASE_SHA="$LOCAL_SHA"
+  if [ -n "$REMOTE_SHA" ] && ! git merge-base --is-ancestor "$REMOTE_SHA" "$LOCAL_SHA"; then
+    if git merge-base --is-ancestor "$LOCAL_SHA" "$REMOTE_SHA"; then
+      BASE_SHA="$REMOTE_SHA"
+    else
+      echo "ERROR: the local $BRANCH and the one on $CI_PROJECT_PATH have diverged — nothing was pushed." >&2
+      echo "       Commits only on your local branch:" >&2
+      git log --oneline "$REMOTE_SHA..$LOCAL_SHA" | sed 's/^/         /' >&2
+      echo "       Rename the local branch, which keeps them, then run the sync again:" >&2
+      # A run leaves the bump branch checked out: leave it first.
+      [ "$CURRENT_BRANCH" != "$BRANCH" ] || echo "         git switch $CI_DEFAULT_BRANCH" >&2
+      echo "         git branch -m $BRANCH $BRANCH-saved" >&2
+      exit 1
+    fi
+  fi
+elif [ "$REMOTE_OPEN" = 1 ]; then
+  BASE_SHA="$REMOTE_SHA"
+else
+  CONTINUED=0
+  BASE_SHA="${DEFAULT_SHA:-$(git rev-parse --verify HEAD)}"
+  if [ -n "$DEFAULT_SHA" ] && [ -n "$LOCAL_SHA$REMOTE_SHA" ]; then
+    echo "$BRANCH is finished (the history of $CI_DEFAULT_BRANCH holds it) — starting it anew from $CI_DEFAULT_BRANCH."
+  fi
+fi
+[ "$CONTINUED" = 0 ] || [ "$DRY_RUN" = 1 ] || echo "Continuing from the existing $BRANCH (previous run)."
+
+# This consumer's OWN layer set, from the manifest where the bump branch starts,
+# read BEFORE apply.sh/bootstrap.sh rewrite it. Either line can legitimately be
+# empty (a manifest predating one of these lines): the new-layer check then has
+# no usable baseline and stays silent (see discover_new_layers()).
+BASE_MANIFEST="$(git show "$BASE_SHA:$MANIFEST" 2>/dev/null || true)"
+LAYERS_LINE_NORM="$(manifest_value layers <<<"$BASE_MANIFEST" | tr -d '[:space:]')"
+# The default branch's pin starts the report range; a dry run has only the base.
+if [ -n "$DEFAULT_SHA" ]; then
+  RANGE_PIN="$(manifest_value tag <<<"$SOURCE_MANIFEST")"
+else
+  RANGE_PIN="$(manifest_value tag <<<"$BASE_MANIFEST")"
+fi
+if [ -n "$EXPLICIT_LAYERS" ]; then
+  DROPPED_LAYERS=""
+  for existing_layer in $(printf '%s' "$LAYERS_LINE_NORM" | tr ',' ' '); do
+    case ",$EXPLICIT_LAYERS," in
+      *",$existing_layer,"*) ;;
+      *) DROPPED_LAYERS="${DROPPED_LAYERS:+$DROPPED_LAYERS,}$existing_layer" ;;
+    esac
+  done
+  if [ -n "$DROPPED_LAYERS" ]; then
+    echo "ERROR: the requested layer set '$EXPLICIT_LAYERS' drops layer(s) this repository already" \
+      "vendors: $DROPPED_LAYERS. --layers / AGENT_CORE_LAYERS is the FULL set; it may add layers," \
+      "never remove them. Current set: $LAYERS_LINE_NORM. Nothing was changed." >&2
+    exit 1
+  fi
+  echo "Layer set: $EXPLICIT_LAYERS (explicit; the manifest's current set is ${LAYERS_LINE_NORM:-unrecorded})"
+fi
+EFFECTIVE_LAYERS="${EXPLICIT_LAYERS:-$LAYERS_LINE_NORM}"
+
+CLONE_DIR="$TMP_DIR/clone"
 
 echo "== cloning agent-core@$TAG =="
-git clone --depth 1 --branch "$TAG" "$AUTH_SOURCE_URL" "$CLONE_DIR"
+run_redacted git_source clone --depth 1 --branch "$TAG" "$NETWORK_SOURCE_URL" "$CLONE_DIR"
 
 # --- New-layer surfacing (Task #139) --------------------------------------
 # See this script's own header for the full contract. Delimiters are a
@@ -737,10 +1126,9 @@ discover_layers() {
 # Prints the NEW_LAYERS_BEGIN_MARKER/END_MARKER block — or nothing at all,
 # not even the markers, same "silent on a degenerate range" contract as
 # apply.sh's own collect_adoption_notes() — describing every layer that (a)
-# exists at $TAG (in the just-cloned $1), (b) is NOT already part of this
-# consumer's own effective layer set ($LAYERS_LINE, read from the manifest
-# before this sync touched it), and (c) did NOT already exist at
-# $PREVIOUS_TAG_LINE either. (c) is the whole point, not a refinement: a
+# exists at $TAG (in the just-cloned $1), (b) is NOT already part of the bump
+# branch's layer set ($EFFECTIVE_LAYERS), and (c) did NOT already exist at
+# $RANGE_PIN (the default branch's pin) either. (c) is the whole point, not a refinement: a
 # layer that was already there and simply not taken is a settled decision,
 # never reported again. Silent — no markers at all — in TWO cases, and the
 # second is load-bearing, not a refinement of the first (MR !152, blocker):
@@ -771,13 +1159,13 @@ discover_layers() {
 discover_new_layers() {
   local new_tag_dir="$1" old_dir new_layers old_layers layer body
 
-  [ -n "$PREVIOUS_TAG_LINE" ] || return 0
-  [ "$PREVIOUS_TAG_LINE" != "$TAG" ] || return 0
-  [ -n "$LAYERS_LINE" ] || return 0
+  [ -n "$RANGE_PIN" ] || return 0
+  [ "$RANGE_PIN" != "$TAG" ] || return 0
+  [ -n "$EFFECTIVE_LAYERS" ] || return 0
 
-  old_dir="$(mktemp -d)"
-  if ! git clone --quiet --depth 1 --branch "$PREVIOUS_TAG_LINE" "$AUTH_SOURCE_URL" "$old_dir" >/dev/null 2>&1; then
-    echo "WARNING: could not clone agent-core@$PREVIOUS_TAG_LINE to check for layers new in this" >&2
+  old_dir="$TMP_DIR/previous"
+  if ! git_source clone --quiet --depth 1 --branch "$RANGE_PIN" "$NETWORK_SOURCE_URL" "$old_dir" >/dev/null 2>&1; then
+    echo "WARNING: could not clone agent-core@$RANGE_PIN to check for layers new in this" >&2
     echo "         sync range — skipping the new-layer check (Task #139); the sync itself is" >&2
     echo "         unaffected." >&2
     rm -rf "$old_dir"
@@ -802,7 +1190,7 @@ discover_new_layers() {
       echo "---"
       echo
       echo "**New layer -- $layer** (first available in agent-core@$TAG; not present at your" \
-        "previous pin, $PREVIOUS_TAG_LINE)."
+        "previous pin, $RANGE_PIN)."
       echo
       echo "Nothing vendors this on its own — \`--layers\` is a SET, not an addition, so adopting it" \
         "means re-running the sync with your full current layer set PLUS this one. Locally:" \
@@ -815,7 +1203,7 @@ discover_new_layers() {
   if [ -z "$body" ]; then
     # Deliberately OUTSIDE the marker pair — see this function's own header.
     # Never scraped into NEW_LAYERS_BLOCK or the bump-MR description.
-    echo "No new layers in ($PREVIOUS_TAG_LINE, $TAG]."
+    echo "No new layers in ($RANGE_PIN, $TAG]."
     return 0
   fi
 
@@ -842,16 +1230,6 @@ if [ -n "$EXPLICIT_LAYERS" ]; then
   done
 fi
 
-echo "== checking for layers new in this sync range (Task #139) =="
-NEW_LAYERS_OUTPUT="$(discover_new_layers "$CLONE_DIR")"
-printf '%s\n' "$NEW_LAYERS_OUTPUT"
-
-NEW_LAYERS_BLOCK="$(printf '%s\n' "$NEW_LAYERS_OUTPUT" | awk -v b="$NEW_LAYERS_BEGIN_MARKER" -v e="$NEW_LAYERS_END_MARKER" '
-  $0 == e { flag = 0 }
-  flag { print }
-  $0 == b { flag = 1 }
-')"
-
 # The GitLab Runner configures credential.helper / http.extraheader for the
 # push, but never a git identity — a bare CI image (e.g. alpine:3.20) has no
 # user.name/user.email and apply.sh's own commit (its step 5) fails with
@@ -871,7 +1249,73 @@ NEW_LAYERS_BLOCK="$(printf '%s\n' "$NEW_LAYERS_OUTPUT" | awk -v b="$NEW_LAYERS_B
 GIT_SYNC_AUTHOR_NAME="${GITLAB_USER_NAME:-agent-core sync}"
 GIT_SYNC_AUTHOR_EMAIL="${GITLAB_USER_EMAIL:-agent-core-sync@noreply.invalid}"
 
-BEFORE_SHA="$(git rev-parse --verify --quiet "refs/heads/$BRANCH" || git rev-parse HEAD)"
+# To the bump branch, at its base. Done here and not left to apply.sh: the
+# apply.sh of an older tag would start a new branch at whatever is checked out.
+# --no-overwrite-ignore: a switch must not replace a file the user keeps ignored.
+# -B moves this branch only (to the remote's commits, or anew from the default).
+# Not --quiet: git names the commits a detached HEAD leaves behind.
+HEAD_SHA="$(git rev-parse --verify HEAD)"
+if [ "$CURRENT_BRANCH" != "$BRANCH" ] || [ "$BASE_SHA" != "$HEAD_SHA" ]; then
+  guard_branch_free "$BRANCH" || exit 1
+  if [ "$BASE_SHA" != "$HEAD_SHA" ]; then
+    EXPOSED="$(exposed_by_switch "$BASE_SHA")"
+    [ -z "$EXPOSED" ] || { refuse_exposed "$BRANCH" "$EXPOSED"; exit 1; }
+  fi
+  CHECKOUT_RC=0
+  SWITCHING=1
+  if [ "$LOCAL_SHA" = "$BASE_SHA" ]; then
+    git checkout --no-overwrite-ignore --no-recurse-submodules "$BRANCH" || CHECKOUT_RC=$?
+  else
+    git checkout --no-overwrite-ignore --no-recurse-submodules -B "$BRANCH" "$BASE_SHA" || CHECKOUT_RC=$?
+  fi
+  # A failing post-checkout hook fails the command after the switch.
+  if [ "$(git symbolic-ref --quiet HEAD || true)" = "refs/heads/$BRANCH" ] \
+    && ! stands_on "$CURRENT_BRANCH" "$HEAD_SHA"; then
+    SWITCHED=1
+  fi
+  if [ "$CHECKOUT_RC" != 0 ]; then
+    echo "ERROR: the checkout of $BRANCH failed (git exit $CHECKOUT_RC; a post-checkout hook?)." >&2
+    exit 1
+  fi
+  # The second wall: the apply.sh of an older tag stages everything.
+  DIRT="$(tree_dirt "$HEAD_SHA")"
+  [ -z "$DIRT" ] || { refuse_dirt "$BRANCH" "$DIRT"; exit 1; }
+  guard_hidden_paths || exit 1
+fi
+BEFORE_SHA="$BASE_SHA"
+
+# The default branch recorded $TAG once and left it: the block names the commit
+# that did. The same text as apply.sh's print_left_tag(), kept in lockstep by
+# hand (an older tag's apply.sh has none, an older copy of this script needs its).
+LEFT_TAG_BEGIN_MARKER="=== agent-core left tag ==="
+LEFT_TAG_END_MARKER="=== end agent-core left tag ==="
+left_tag_block() {
+  local now commit left=""
+  [ -n "$DEFAULT_SHA" ] || return 0
+  now="$(tag_at "$DEFAULT_SHA")"
+  [ -n "$now" ] && [ "$now" != "$TAG" ] || return 0
+  # Newest first along the default branch itself; -m lets a merge commit show its diff.
+  while IFS= read -r commit; do
+    [ -n "$commit" ] || continue
+    if [ "$(tag_at "$commit")" != "$TAG" ] && [ "$(tag_at "$commit^1")" = "$TAG" ]; then
+      left="$commit"
+      break
+    fi
+  done <<<"$(git log --first-parent -m --format=%H -G'^#[[:space:]]*tag:' "$DEFAULT_SHA" -- "$MANIFEST")"
+  [ -n "$left" ] || return 0
+  echo "The default branch left agent-core@$TAG: it records $now now, and commit $left took $TAG away."
+  if [ "$CONTINUED" = 1 ]; then
+    echo "This run continues the existing $BRANCH. If its merge request conflicts, delete or rename that" \
+      "branch, locally and on the remote, and sync again."
+  fi
+}
+LEFT_BLOCK="$(left_tag_block)"
+
+# The report range is apply.sh's to compute (one implementation); it is told the
+# default branch's pin and commit through the environment, which the apply.sh of
+# an older tag ignores.
+REPORT_SUPPORTED=1
+grep -q AGENT_CORE_REPORT_FROM "$CLONE_DIR/tooling/apply.sh" || REPORT_SUPPORTED=0
 
 # Captured (not just streamed) so the adoption-notes block apply.sh prints
 # between its own stable delimiters (see apply.sh's header, step 6) can be
@@ -922,7 +1366,7 @@ extract_adoption_versions() {
 # section from $1 = ADOPTION_BLOCK (apply.sh's scraped stdout, which still
 # carries the full note TEXT for this job's own log — see the comment above
 # APPLY_OUTPUT) and $2 = the manifest's own source URL (SOURCE_URL, never the
-# credentialed AUTH_SOURCE_URL — this text lands in a bump-MR description
+# NETWORK_SOURCE_URL the job dials — this text lands in a bump-MR description
 # anyone with project access can read).
 #
 # Never splices a note's own text into the bump-MR description (Task #641,
@@ -965,11 +1409,16 @@ build_adoption_section() {
 }
 
 echo "== running agent-core@$TAG's own tooling/apply.sh =="
-APPLY_OUTPUT="$(GIT_AUTHOR_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_AUTHOR_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
+APPLY_STARTED=1
+SWITCHED_FROM=""
+[ "$SWITCHED" = 0 ] || SWITCHED_FROM="$HEAD_SHA"
+APPLY_OUTPUT="$(AGENT_CORE_SWITCHED_FROM="$SWITCHED_FROM" AGENT_CORE_VENDOR_MARK="$VENDOR_MARK" AGENT_CORE_REPORT_FROM="$RANGE_PIN" AGENT_CORE_REPORT_BASE="$DEFAULT_SHA" AGENT_CORE_LEFT_TAG_REPORTED=1 \
+  GIT_AUTHOR_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_AUTHOR_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
   GIT_COMMITTER_NAME="$GIT_SYNC_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_SYNC_AUTHOR_EMAIL" \
   bash "$CLONE_DIR/tooling/apply.sh" --target "$PWD" --tag "$TAG" --source-url "$SOURCE_URL" \
     ${EXPLICIT_LAYERS:+--layers "$EXPLICIT_LAYERS"})"
-printf '%s\n' "$APPLY_OUTPUT"
+printf '%s\n' "$APPLY_OUTPUT" | redact
+[ -z "$LEFT_BLOCK" ] || printf '%s\n%s\n%s\n' "$LEFT_TAG_BEGIN_MARKER" "$LEFT_BLOCK" "$LEFT_TAG_END_MARKER"
 
 ADOPTION_BLOCK="$(printf '%s\n' "$APPLY_OUTPUT" | awk -v b="$ADOPTION_NOTES_BEGIN_MARKER" -v e="$ADOPTION_NOTES_END_MARKER" '
   $0 == e { flag = 0 }
@@ -1007,6 +1456,75 @@ RESTART_BLOCK="$(scrape_restart_block "$APPLY_OUTPUT")"
 
 AFTER_SHA="$(git rev-parse --verify "refs/heads/$BRANCH")"
 
+# True when merging commit $2 into commit $1 would change no file. git < 2.38
+# has no 'merge-tree --write-tree'; its three-argument form prints nothing for a
+# merge that keeps $1 as it is.
+merge_changes_nothing() {
+  local out base rc=0
+  out="$(git merge-tree --write-tree "$1" "$2" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) [ "${out%%$'\n'*}" = "$(git rev-parse "$1^{tree}")" ]; return ;;
+    1) return 1 ;;
+  esac
+  base="$(git merge-base "$1" "$2")" || return 1
+  [ -z "$(git merge-tree "$base" "$1" "$2")" ]
+}
+
+# The tag the default branch would record after a clean merge of $2 into $1;
+# empty when the merge conflicts (or there is no tag to read).
+merged_tag() {
+  local out rc=0 base theirs
+  out="$(git merge-tree --write-tree "$1" "$2" 2>/dev/null)" || rc=$?
+  case "$rc" in
+    0) tag_at "${out%%$'\n'*}"; return 0 ;;
+    1) return 0 ;;
+  esac
+  # git < 2.38: the three-argument form marks a conflict in its output, and the
+  # one manifest line merges by the ordinary three-way rule.
+  base="$(git merge-base "$1" "$2")" || return 0
+  out="$(git merge-tree "$base" "$1" "$2")"
+  case "$out" in *"+<<<<<<< "*) return 0 ;; esac
+  theirs="$(tag_at "$2")"
+  if [ "$theirs" = "$(tag_at "$base")" ]; then tag_at "$1"; else printf '%s\n' "$theirs"; fi
+}
+
+if [ "$DRY_RUN" != 1 ]; then
+  LEFT_RECORDED="$(merged_tag "$DEFAULT_SHA" "$AFTER_SHA")"
+  if [ -n "$LEFT_RECORDED" ] && [ "$LEFT_RECORDED" != "$TAG" ]; then
+    echo "ERROR: merging $BRANCH would leave agent-core@$LEFT_RECORDED recorded on $CI_DEFAULT_BRANCH, not $TAG." >&2
+    echo "       Nothing was pushed or opened. Save any commits of yours you want to keep, leave the branch" >&2
+    [ "$CURRENT_BRANCH" != "$BRANCH" ] && echo "       (git checkout ${CURRENT_BRANCH:-$HEAD_SHA}), delete or rename" >&2 \
+      || echo "       (git checkout $CI_DEFAULT_BRANCH), delete or rename" >&2
+    echo "       $BRANCH, locally and on the remote, and run the sync again." >&2
+    exit 1
+  fi
+fi
+
+if [ "$DRY_RUN" != 1 ] && [ "$(tag_at "$DEFAULT_SHA")" = "$TAG" ] && merge_changes_nothing "$DEFAULT_SHA" "$AFTER_SHA"; then
+  echo "Already up to date with agent-core@$TAG — nothing to push, nothing to open."
+  exit 0
+fi
+
+if [ "$REPORT_SUPPORTED" = 0 ]; then
+  echo "NOTE: agent-core@$TAG is older than the re-run report: the adoption notes and restart notice" \
+    "above cover only what this run committed. Read adoption/ in agent-core for the versions after" \
+    "${RANGE_PIN:-your previous pin} up to $TAG before merging."
+fi
+
+# The bump branch's own manifest is what a merge would leave in place.
+BUMP_LAYERS="$(awk '/^#[[:space:]]*layers:/ && !seen { sub(/^#[[:space:]]*layers:[[:space:]]*/, ""); print; seen = 1 }' "$MANIFEST" | tr -d '[:space:]')"
+EFFECTIVE_LAYERS="${BUMP_LAYERS:-$EFFECTIVE_LAYERS}"
+
+echo "== checking for layers new in this sync range (Task #139) =="
+NEW_LAYERS_OUTPUT="$(discover_new_layers "$CLONE_DIR")"
+printf '%s\n' "$NEW_LAYERS_OUTPUT"
+
+NEW_LAYERS_BLOCK="$(printf '%s\n' "$NEW_LAYERS_OUTPUT" | awk -v b="$NEW_LAYERS_BEGIN_MARKER" -v e="$NEW_LAYERS_END_MARKER" '
+  $0 == e { flag = 0 }
+  flag { print }
+  $0 == b { flag = 1 }
+')"
+
 if [ "$DRY_RUN" = 1 ]; then
   if [ "$BEFORE_SHA" = "$AFTER_SHA" ]; then
     echo "AGENT_CORE_SYNC_DRY_RUN: already in sync with agent-core@$TAG on $BRANCH — nothing would be pushed."
@@ -1017,22 +1535,69 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-if [ "$BEFORE_SHA" = "$AFTER_SHA" ]; then
-  echo "Already up to date with agent-core@$TAG — nothing to push, nothing to open."
-  exit 0
+if [ "$REMOTE_SHA" = "$AFTER_SHA" ]; then
+  echo "$BRANCH is already on the remote at this commit — nothing to push."
+else
+  echo "== pushing $BRANCH =="
+  # By name, not HEAD: a branch someone checked out meanwhile must not reach the bump branch.
+  run_redacted git_consumer push "$CONSUMER_PUSH_URL" "refs/heads/$BRANCH:refs/heads/$BRANCH"
 fi
 
-echo "== pushing $BRANCH =="
-git push "$CONSUMER_PUSH_URL" "HEAD:refs/heads/$BRANCH"
+# One REST call. $1 = GET or POST, the rest are curl arguments; a POST sends
+# $MR_BODY_JSON, piped into curl's stdin. Sets API_CODE and API_BODY ("000" and empty when curl
+# itself failed, its message in $TMP_DIR/api.err).
+api_call() {
+  local method="$1"; shift
+  local left=$((DEADLINE - SECONDS))
+  [ "$left" -ge 10 ] || left=10
+  : > "$TMP_DIR/api.body"
+  if [ "$method" = POST ]; then
+    API_CODE="$(printf '%s' "$MR_BODY_JSON" | curl -K "$TMP_DIR/post-auth.cfg" -sS --max-time "$left" -o "$TMP_DIR/api.body" -w '%{http_code}' \
+      -X POST --data-binary @- "$@" 2>"$TMP_DIR/api.err")" || API_CODE=000
+  else
+    API_CODE="$(curl_auth -sS --max-time "$left" -o "$TMP_DIR/api.body" -w '%{http_code}' "$@" 2>"$TMP_DIR/api.err")" || API_CODE=000
+  fi
+  API_BODY="$(cat "$TMP_DIR/api.body")"
+}
+print_answer() {
+  { echo "GitLab answered the $1 with HTTP $API_CODE:"; printf '%s\n' "$API_BODY"; cat "$TMP_DIR/api.err"; } | redact >&2
+}
+# Sleeps before the next try; false once the bound has run out.
+next_try() {
+  [ "$SECONDS" -lt "$DEADLINE" ] || return 1
+  sleep 2
+}
+bound_exhausted() {
+  print_answer "$1"
+  echo "ERROR: waited $BRANCH_WAIT s for GitLab to accept $BRANCH. The branch is pushed, but no merge" >&2
+  echo "       request was opened. Run the same sync again: the second run opens it." >&2
+  exit 1
+}
 
-EXISTING="$(curl_auth --fail -sS \
-  --get --data-urlencode "source_branch=$BRANCH" --data-urlencode "state=opened" \
-  "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests")"
+API_PROJECT="$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID"
+DEADLINE=$((SECONDS + BRANCH_WAIT))
 
-if [ "$EXISTING" != "[]" ]; then
-  echo "An open MR for $BRANCH already exists — skipping MR creation (idempotent re-press)."
-  exit 0
-fi
+# GitLab can lag behind a push: wait until the API returns the branch at it.
+while :; do
+  api_call GET "$API_PROJECT/repository/branches/${BRANCH//\//%2F}"
+  if [ "$API_CODE" = 200 ]; then
+    case "$API_BODY" in *"\"id\":\"$AFTER_SHA\""*) break ;; esac
+  fi
+  next_try || bound_exhausted "lookup of the branch"
+done
+
+api_call GET --get --data-urlencode "source_branch=$BRANCH" --data-urlencode "state=opened" \
+  "$API_PROJECT/merge_requests"
+case "$API_CODE:$API_BODY" in
+  "200:[]") ;;
+  "200:["*)
+    echo "An open MR for $BRANCH already exists — skipping MR creation (idempotent re-press)."
+    exit 0 ;;
+  *)
+    print_answer "lookup of the merge request"
+    echo "ERROR: could not look up the merge request of $BRANCH." >&2
+    exit 1 ;;
+esac
 
 MR_DESC="$(printf '%s\n' \
   "Automated sync from agent-core, opened by the sync-instructions CI job." \
@@ -1041,8 +1606,8 @@ MR_DESC="$(printf '%s\n' \
   "instructions are never hand-edited in the consumer, see .claude/instructions.yml.")"
 
 # ADOPTION_BLOCK is empty when apply.sh printed no markers at all (a first
-# vendor with no previous pin, or an idempotent re-press already caught by
-# the BEFORE_SHA/AFTER_SHA check above) — those stay silent here too, exactly
+# vendor with no previous pin, or a range that is empty because the default
+# branch already carries this tag) — those stay silent here too, exactly
 # as apply.sh itself stays silent for them (see its header, step 6). When
 # non-empty, build_adoption_section() (defined above, right after the
 # ADOPTION_NOTES_*_MARKER assignments) turns it into per-version links rather
@@ -1050,6 +1615,11 @@ MR_DESC="$(printf '%s\n' \
 # (Task #641): the note TEXT itself never lands in this description.
 if [ -n "$ADOPTION_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## Adoption notes for this sync\n%s\n' "$MR_DESC" "$(build_adoption_section "$ADOPTION_BLOCK" "$SOURCE_URL")")"
+fi
+
+# The commit by id only: a subject could hold a closing keyword.
+if [ -n "$LEFT_BLOCK" ]; then
+  MR_DESC="$(printf '%s\n\n## This tag was left before\n%s\n' "$MR_DESC" "$LEFT_BLOCK")"
 fi
 
 # RESTART_BLOCK is empty unless the sync changed server/hook/settings files
@@ -1064,12 +1634,6 @@ MR_DESC="$(append_restart_section "$MR_DESC" "$RESTART_BLOCK")"
 if [ -n "$NEW_LAYERS_BLOCK" ]; then
   MR_DESC="$(printf '%s\n\n## New layers available in this sync\n%s\n' "$MR_DESC" "$NEW_LAYERS_BLOCK")"
 fi
-
-# Validated here, at the point the script first depends on its value (this
-# is also its first reference anywhere in the script — see the echo right
-# below) — well before the node/curl call further down that would otherwise
-# embed a corrupted value in the MR request body (Task #150).
-assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 
 # $MR_DESC is fed to `node` on STDIN ONLY — never argv, never an env var —
 # because it can still carry non-ASCII text (this project's own English
@@ -1094,9 +1658,8 @@ assert_pure_ascii "CI_DEFAULT_BRANCH" "$CI_DEFAULT_BRANCH"
 # ENFORCED via assert_pure_ascii() (Task #150) rather than merely assumed:
 # MR_SOURCE_BRANCH ($BRANCH) and MR_TITLE (built from $TAG just below) are
 # both covered by the $TAG check run right after $TAG is resolved, further
-# up this file; MR_TARGET_BRANCH ($CI_DEFAULT_BRANCH) is checked immediately
-# above this comment block, at the point the script first depends on its
-# value — before the env handoff to node crosses that exact transcoding
+# up this file; MR_TARGET_BRANCH ($CI_DEFAULT_BRANCH) is checked where the script
+# first depends on it, before the default branch is fetched — before the env handoff to node crosses that exact transcoding
 # boundary the header names, which is precisely why the check runs there and
 # not after. remove_source_branch never
 # crosses that boundary at all — it is a hardcoded JS `true` literal, never
@@ -1135,20 +1698,28 @@ MR_BODY_JSON="$(printf '%s' "$MR_DESC" \
         }));
       });
     ')"
-# The PAT still never touches argv here (field-notes.md §7) — but this call's
-# own JSON body already occupies stdin (`--data-binary @-`, the mechanism
-# above's own comment traces back to Task #131/#146/#147), so `curl_auth()`'s
-# stdin-borne config cannot also be used for this one call. The header goes
-# into its own small file instead, inside $CLONE_DIR (already `mktemp -d`,
-# already cleaned up by this script's own EXIT trap) — verified empirically
-# on this platform (see curl_auth()'s own comment above) that curl opens a
-# `mktemp`-produced path here without incident; the request BODY stays on
-# stdin, untouched.
-MR_POST_AUTH_CFG="$CLONE_DIR/mr-post-auth.cfg"
-printf 'header = "PRIVATE-TOKEN: %s"\nheader = "Content-Type: application/json"\n' "$AGENT_CORE_SYNC_TOKEN" > "$MR_POST_AUTH_CFG"
-printf '%s' "$MR_BODY_JSON" | curl -K "$MR_POST_AUTH_CFG" --fail -sS -X POST \
-  --data-binary @- \
-  "$NETWORK_CI_API_V4_URL/projects/$CI_PROJECT_ID/merge_requests" >/dev/null
+# The PAT still never touches argv here (field-notes.md §7), but the JSON body
+# occupies stdin ('--data-binary @-'), so the header goes into its own small
+# file, removed with $TMP_DIR by the EXIT trap; curl opens a 'mktemp' path here
+# without incident (see curl_auth() above).
+printf 'header = "PRIVATE-TOKEN: %s"\nheader = "Content-Type: application/json"\n' "$AGENT_CORE_SYNC_TOKEN" > "$TMP_DIR/post-auth.cfg"
+while :; do
+  api_call POST "$API_PROJECT/merge_requests"
+  case "$API_CODE" in
+    2??) break ;;
+    400)
+      # The one refusal worth another try: the branches API shows the branch
+      # but the merge request one does not yet.
+      case "$API_BODY" in
+        *source_branch*"not exist"*)
+          next_try || bound_exhausted "creation of the merge request"
+          continue ;;
+      esac ;;
+  esac
+  print_answer "creation of the merge request"
+  echo "ERROR: the merge request was not opened (the branch $BRANCH is pushed)." >&2
+  exit 1
+done
 
 echo "Opened bump-MR: $BRANCH -> $CI_DEFAULT_BRANCH"
 }

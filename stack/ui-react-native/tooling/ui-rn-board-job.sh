@@ -8,7 +8,7 @@
 #      screens inside their layouts;
 #   4. the Storybook build, $UI_RN_STORYBOOK_BUILD (default below), into storybook-static;
 #   5. `ui-board.cjs build --storybook storybook-static --build-time $CI_PIPELINE_CREATED_AT`, which writes the board into ui-board/ (the
-#      job's artifact); a pipeline of CI always sets the variable (UI-BRD-74), and a run by hand without it takes the clock.
+#      job's artifact); ui-source-maps.cjs then takes the source maps out of ui-board/storybook/ when the config says so; a pipeline of CI always sets the variable (UI-BRD-74), and a run by hand without it takes the clock.
 # Exit: the first step that fails decides; 0 the board is written, 2 a refusal of the install, of the check or of the board.
 #
 # POSIX sh only (BusyBox-safe). The install and the check are the shared steps of the screenshot script, so they cannot drift
@@ -33,3 +33,5 @@ ui_app_root_publish
 # The creation time of the pipeline, so every board of one pipeline shows one time and a rerun shows the time of the pipeline (UI-BRD-74). The
 # option is left out only when the variable is unset, which a CI pipeline never is: a run by hand is the one that reaches that case.
 node "$BOARD" build --storybook storybook-static ${CI_PIPELINE_CREATED_AT:+--build-time "$CI_PIPELINE_CREATED_AT"}
+# The stored copy of the build loses its source maps when .claude/ui-react-native.json says so (UI-RN-79).
+node .claude/stack/ui/tooling/ui-source-maps.cjs --config .claude/ui-react-native.json --label "${CI_JOB_NAME:-ui-react-native-board}" ui-board/storybook

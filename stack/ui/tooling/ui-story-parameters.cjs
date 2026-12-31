@@ -68,7 +68,24 @@ function tokenize(text, comments = [], literals = null) {
     literal.to = j + 1;
     i = j + 1;
   };
+  // The `/` that closes a regular expression that starts at `i`, or -1. A scan that finds none reads to the end of its line, and a line of
+  // many `/` would be read once for each: after the first such scan the answers for every position are computed once, from the back.
+  let ends = null;
+  const endsOfRegex = () => {
+    // For a position, outside and inside a class.
+    const outside = new Int32Array(n + 2).fill(-1);
+    const inside = new Int32Array(n + 2).fill(-1);
+    for (let j = n - 1; j >= 0; j--) {
+      const c = text[j];
+      if (c === '\n') continue;
+      const next = c === '\\' ? j + 2 : j + 1;
+      outside[j] = c === '/' ? j : (c === '[' ? inside : outside)[next];
+      inside[j] = (c === ']' ? outside : inside)[next];
+    }
+    return outside;
+  };
   const regexEnd = () => {
+    if (ends !== null) return ends[i + 1];
     let inClass = false;
     for (let j = i + 1; j < n && text[j] !== '\n'; j++) {
       if (text[j] === '\\') j++;
@@ -76,6 +93,7 @@ function tokenize(text, comments = [], literals = null) {
       else if (text[j] === ']') inClass = false;
       else if (text[j] === '/' && !inClass) return j;
     }
+    ends = endsOfRegex();
     return -1;
   };
   // Reads code up to the end, or up to the `}` that closes a template substitution.
@@ -389,7 +407,8 @@ function analyzer(tokens) {
   tokens.forEach((tk, i) => {
     if (tk.t !== 'id' || isP(i - 1, '.')) return;
     if (tk.v === 'import' && !isP(i + 1, '(') && !isP(i + 1, '.')) {
-      for (let j = i + 1; j < tokens.length && !isId(j, 'from') && tokens[j].t !== 'str' && !isP(j, ';'); j++) {
+      // the clause ends at the specifier; a string before `as` is the name of an import (ES2022)
+      for (let j = i + 1; j < tokens.length && !isId(j, 'from') && (tokens[j].t !== 'str' || isId(j + 1, 'as')) && !isP(j, ';'); j++) {
         if (isId(j) && v(j) !== 'type' && v(j) !== 'as') imported.add(v(j));
       }
     }

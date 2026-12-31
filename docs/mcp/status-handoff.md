@@ -94,6 +94,26 @@ Only `kind::change` and `kind::feature` Tasks are checked. A `kind::bug` or `kin
 
 The description the tool publishes says the result may carry `warnings` from the doc-first check and that they never block the accept.
 
+### MCP-STAT-20 — A successful `handoff_accept` result names the history of the agent whose round it ends
+- **kind:** req
+- **depends:** MCP-STAT-5, PROC-PLATFORM-6, REP-TOKEN-22
+
+The result carries `agentHistory`, one history record (REP-TOKEN-22) for the round being accepted: the report's `dispatches[]` entry with the highest `seq` as the report stood before the call. It is present whatever the target status and whether or not the call opens a round. Its `nextRound` says where a later round of that agent goes (PROC-PLATFORM-6); a merge-only round goes to a fresh sub-session whatever it says.
+Measuring never refuses and never changes the accept: the labels, the status, the round gate and every other result field are as without it, also when the report or the transcript cannot be read.
+
+### MCP-STAT-21 — `status_transition`, `report_append_dispatch` and `report_patch_dispatch` name the history of each entry they close
+- **kind:** req
+- **depends:** MCP-REP-3, MCP-REP-4, MCP-STAT-3, REP-TOKEN-22
+
+A successful result of each carries `closedHistories`, an array with one history record (REP-TOKEN-22) for each entry the call closed, in `seq` order: for `status_transition` the entries left open that its move into a dispatchable status closes (MCP-STAT-3), for `report_append_dispatch` the entries of `closedSeqs`, for `report_patch_dispatch` with `close: true` the patched entry. It is `[]` when the call closed none. Measuring never refuses the call and never changes what it writes.
+This is how the size reaches the Architect where `handoff_accept` is not called: a next role inside the same status, or a review that sends the Task back by `status_transition`.
+
+### MCP-STAT-22 — Every `handoff_signal` result asks the role for its notes of the round
+- **kind:** req
+- **depends:** MCP-STAT-4
+
+A successful result, for `done` and for `question`, also when the label was already there, carries `notesRequest`: a non-empty text asking the role to end its final message with what it decided and why, and what it tried and dropped, in a few lines, and with no notes when there is nothing; it says the notes are allowed after a status line the role's contract fixes. The request lives in the result alone, not in a role text or a tool description, and changes nothing about the signal.
+
 ### MCP-STAT-19 — `status_transition` of an Issue into `issue::planned` is refused while the Issue has no open child Task
 - **kind:** req
 - **depends:** MCP-POL-3

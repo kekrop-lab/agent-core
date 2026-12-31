@@ -53,6 +53,10 @@
 // of the run are one list of render jobs that many workers take from (UI-WEB-671), the pictures wait on disk until they are judged
 // (UI-WEB-673), and the findings, the files and the exit code are those of the serial run (UI-WEB-133, UI-WEB-672, UI-LAY-9). A bad value
 // is exit 2 naming the variable (UI-LAY-11).
+// A story that does not open in time (the renderer throws ui-open.cjs's NotOpenedError) is opened once more, then is the finding
+// `STORY-FAILED <component> <story-id> open`, and after 5 of them the run stops (UI-WEB-685..689, UI-RN-77). One whose page froze (FrozenError,
+// UI-LAY-18) goes the same way, its word `frozen`; a sample of the web that no story renders is then `SAMPLE-FAILED` (UI-WEB-690, 691). Each renderer call gets
+// `ids`, an array in its options, and a stopped run calls the renderer's `forget(ids)` (optional) with those of the calls after the stop.
 // Exit: 0 success; 1 findings, or the run could not be carried out (printed); 2 usage error or bad config.
 //
 // --storybook is the directory of the built Storybook (default storybook-static). --renderer names a
@@ -79,6 +83,7 @@ const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
 const os = require('os');
+const util = require('util');
 const linkage = require('./ui-linkage.cjs');
 const affected = require('./ui-affected.cjs');
 const png = require('./ui-png.cjs');
@@ -87,6 +92,9 @@ const { discover } = require('./ui-entities.cjs');
 const uiRoot = require('./ui-root.cjs');
 const { ZERO_SIZE_ROOT } = require('./ui-browser.cjs');
 const { readWorkerCount, runPool, createQueue } = require('./ui-workers.cjs');
+const opening = require('./ui-open.cjs');
+const records = require('./ui-run-record.cjs');
+const browserLib = require('./ui-browser.cjs');
 
 const { UsageError, cmp } = linkage;
 const AFFECTED_SCRIPT = path.join(__dirname, 'ui-affected.cjs');
@@ -395,38 +403,171 @@ function createScratch() {
   };
 }
 
+// UI-WEB-689: the places of the renderer calls in their serial order. A call of a later phase comes after every call of an earlier
+// one; the states of the first phase are counted in steps of 2^24, and the combinations come after all of them.
+const PHASE = 2 ** 48;
+const COMBINATION_PHASE = PHASE / 2;
+const LOOKUP_PHASE = PHASE;
+const SCREEN_PHASE = 2 * PHASE;
+// UI-WEB-691: a sample of a state or combination, or the sample side of a drift pair, is {path, id, state}: the sample file as
+// `NO-ROOT` names it, the element or screen, and the state or the token of a combination.
+const sampleName = (sample) => `${sample.path} ${sample.id} ${sample.state}`;
+// The sample that did not open: no picture and no finding of its own.
+const NOT_OPENED = Symbol('not opened');
+
+// UI-WEB-685..689: the two attempts of each render, the stories that did not open and the stop (ui-open.cjs). The place of a story may
+// still move to an earlier one (a state whose sample ends late needs it first), so every answer is computed from the places of now.
+// `run` is the run record: a render is begun and ended in it, with what its renderer call kept (UI-WEB-700, UI-WEB-701).
+function createOpenings(run) {
+  let begun = 0;
+  // The earliest place a state needs a story at, by story id.
+  const places = new Map();
+  // By story id, or by sample for one that no story renders: {storyId, sample, at(), renders}; `storyId` is null for the latter,
+  // `sample` is what `sampleName` reads or null, and `renders` are its failed renders, each {at(), word}.
+  const failed = new Map();
+  const notes = [];
+  const calls = [];
+  // The place of the failure that ends the run (UI-LAY-10): the serial run made no render after it.
+  let failedAt = Infinity;
+  const stopOfNow = () => {
+    const stop = opening.createStop();
+    const byPlace = new Map([...failed.values()].map((f) => [f.at(), f]));
+    for (const at of byPlace.keys()) stop.add(at);
+    return { stop, byPlace };
+  };
+  const bound = () => (failed.size < opening.STOP_AFTER ? Infinity : stopOfNow().stop.last());
+  return {
+    bound,
+    stopped: () => failed.size >= opening.STOP_AFTER,
+    within: (at) => at <= bound(),
+    need(storyId, at) {
+      if (!places.has(storyId) || at < places.get(storyId)) places.set(storyId, at);
+    },
+    placeOf: (storyId) => places.get(storyId),
+    failedStory: (storyId) => failed.has(`story ${storyId}`),
+    failedSample: (sample) => [...failed.values()].some((f) => f.sample !== null && sampleName(f.sample) === sampleName(sample)),
+    cut(at) { failedAt = Math.min(failedAt, at); },
+    // The `ids` of a renderer call that opens no story, at the place `at()`.
+    record(at) {
+      const ids = [];
+      calls.push({ at, ids });
+      return ids;
+    },
+    // `call(options)` is the renderer call, `at()` its place, `storyId` null when the renderer alone knows it (a sample) and `sample`
+    // the sample it renders or null. Returns {value}, or null when the story did not open or its page froze twice.
+    // `label` is the story a sample is, where the renderer knows one (UI-RN-77).
+    async open(at, storyId, sample, call, label = null) {
+      // UI-WA-118: a run whose browser is lost starts no further render.
+      await browserLib.stopIfLost();
+      const ids = this.record(at);
+      let hung = storyId;
+      const key = ++begun;
+      const story = storyId !== null ? storyId : label;
+      run.begin(key, story !== null ? `story ${story}` : `sample ${sampleName(sample)}`);
+      const { value: opened, kept } = await run.collect(() => opening.openTwice(async () => {
+        let value;
+        try {
+          value = await call({ ids });
+        } catch (e) {
+          // A render open when the browser was lost is not tried again.
+          await browserLib.stopIfLost(true);
+          if (e instanceof opening.NotOpenedError && hung === null && e.storyId !== undefined) hung = e.storyId;
+          throw e;
+        }
+        // An answer with no picture is an ordinary one, so no wait for the event of a loss here: a call on a page that is gone fails.
+        await browserLib.stopIfLost();
+        return value;
+      }));
+      // UI-LAY-17: after the stop, what is not of the store any more goes with the end of the render.
+      const ended = () => run.end(key, this.stopped() ? { kept, forget: this.forgotten() } : { kept });
+      // A sample that no story renders has its own entry and name.
+      const name = hung === null ? `sample ${sampleName(sample)}` : `story ${hung}`;
+      if (opened.failed) {
+        const before = failed.get(name);
+        const renders = [...(before === undefined ? [] : before.renders), { at, word: opened.word }];
+        // UI-WEB-690: one line and one place in the count, however many renders failed; the word is that of the first of them.
+        const first = () => renders.reduce((a, b) => (b.at() < a.at() ? b : a));
+        failed.set(name, { name, storyId: hung, sample, renders, at: () => first().at(), word: () => first().word });
+        ended();
+        return null;
+      }
+      if (opened.second) notes.push({ at, name, word: opened.second });
+      ended();
+      return { value: opened.value };
+    },
+    // The renderer calls after the stop, those that a call before it also made left out.
+    forgotten() {
+      const before = new Set(calls.filter((c) => c.at() <= bound()).flatMap((c) => c.ids));
+      return [...new Set(calls.filter((c) => c.at() > bound()).flatMap((c) => c.ids))].filter((id) => !before.has(id));
+    },
+    // The failed stories up to the stop.
+    failures: () => [...failed.values()].filter((f) => f.at() <= bound()),
+    // The lines of standard error, in the serial order (UI-WEB-688).
+    secondAttempts: () => notes.filter((n) => n.at() <= Math.min(bound(), failedAt)).sort((a, b) => a.at() - b.at()).map((n) => opening.secondAttemptText(n.name, n.word)),
+    stopText(notChecked) {
+      const { stop, byPlace } = stopOfNow();
+      const stoppers = stop.indexes().map((at) => byPlace.get(at));
+      return opening.stoppedText(stoppers.map((f) => f.name), notChecked, stoppers.some((f) => f.word() === 'frozen'));
+    },
+  };
+}
+
+// UI-WEB-686: the component of the linkage map whose stories file holds the story, the first in byte order; else the story file. A
+// sample story is named by the sample file. UI-WEB-691: a sample that no story renders has a line of its own kind.
+function failedLine(failure, storyIndex, map) {
+  if (failure.storyId === null) return `SAMPLE-FAILED ${sampleName(failure.sample)} ${failure.word()}`;
+  let name = failure.sample === null ? null : failure.sample.path;
+  if (name === null) {
+    const story = storyIndex.find((s) => s.id === failure.storyId);
+    name = Object.keys(map.components).sort(cmp).find((c) => storyFilesOf(c, [story]).length > 0) || story.importPath;
+  }
+  return `STORY-FAILED ${name} ${failure.storyId} ${failure.word()}`;
+}
+
 // UI-WEB-672: the judgements of one phase, numbered in the serial order. `judge(i, fn)` runs one as soon as the caller has its pictures:
-// `fn(emit)` returns {found, compared} and writes its files with `emit(rel, data)`. Files, findings and the image count reach --out and
+// `fn(part)` judges in parts: `part(at)` gives {found, compared, emit(rel, data)} to fill, `at()` being the place of the render the part
+// is made from. A part after the stop of the run (`within`, UI-LAY-17) is dropped. Files, findings and the image count reach --out and
 // `totals` only once every earlier judgement has, so a failed run leaves what the serial run had left when it stopped. A write to --out
 // that fails is the failure of the judgement being published, whichever call published it, and every earlier one has succeeded: `failure()`
-// gives its error, the one the serial run stopped at.
-function createLedger(scratch, outDir, totals) {
+// gives its error, the one the serial run stopped at, and `failedAt()` the `place` that its judgement was given.
+function createLedger(scratch, outDir, totals, within) {
   const judged = new Map();
   let turn = 0;
   let failed = null;
+  let failedPlace = Infinity;
   return {
     failure: () => failed,
-    judge(i, fn) {
+    failedAt: () => failedPlace,
+    judge(i, fn, place) {
       let dir = null;
-      const files = new Set();
-      const result = fn((rel, data) => {
-        if (dir === null) dir = scratch.next();
-        write(path.join(dir, rel), data);
-        files.add(rel);
+      const parts = [];
+      fn((at) => {
+        const part = { at, found: [], compared: 0, files: new Set() };
+        part.emit = (rel, data) => {
+          if (dir === null) dir = scratch.next();
+          write(path.join(dir, rel), data);
+          part.files.add(rel);
+        };
+        parts.push(part);
+        return part;
       });
-      judged.set(i, { ...result, dir, files });
+      judged.set(i, { parts, dir, place });
       for (; judged.has(turn); turn++) {
         const unit = judged.get(turn);
         judged.delete(turn);
-        try {
-          // Written as the serial run wrote it, so a write that fails, fails with the same error.
-          for (const rel of unit.files) write(path.join(outDir, rel), fs.readFileSync(path.join(unit.dir, rel)));
-        } catch (e) {
-          failed = e;
-          throw e;
+        for (const part of unit.parts) {
+          if (!within(part.at())) continue;
+          try {
+            // Written as the serial run wrote it, so a write that fails, fails with the same error.
+            for (const rel of part.files) write(path.join(outDir, rel), fs.readFileSync(path.join(unit.dir, rel)));
+          } catch (e) {
+            failed = e;
+            failedPlace = unit.place;
+            throw e;
+          }
+          totals.findings.push(...part.found);
+          totals.images += part.compared;
         }
-        totals.findings.push(...unit.found);
-        totals.images += unit.compared;
       }
     },
   };
@@ -585,6 +726,23 @@ function geometryLines(geometry, palette, withCombinations, file, info) {
 }
 
 async function cmdCompare(profile, o) {
+  browserLib.resetLost();
+  const run = records.createRun(profile.name);
+  let failure = null;
+  let status = 1;
+  try { status = await browserLib.unlessLost(compareRun(profile, o, run)); } catch (e) { failure = { e }; }
+  // UI-WEB-700: whatever the run ran into after its browser was lost, it is that loss: one line, and no findings.
+  if (browserLib.browserLost()) {
+    // UI-WEB-701: a run given up never reaches the close of its renderer.
+    if (browserLib.abandonedRun()) run.publish();
+    process.stderr.write(`${run.line(records.LOST)}\n`);
+    return 1;
+  }
+  if (failure !== null) throw failure.e;
+  return status;
+}
+
+async function compareRun(profile, o, run) {
   // UI-LAY-11: a bad count is exit 2 before any other work, so before a browser starts and with nothing written.
   const workers = readWorkerCount(process.env, UsageError);
   const layerCfg = profile.loadConfig(o.root);
@@ -620,25 +778,40 @@ async function cmdCompare(profile, o) {
   // UI-WEB-41 / UI-RN-34: --renderer is the only seam, for the tests of the layer; a relative path is resolved from the
   // current directory. No environment variable selects a renderer, and the CI jobs never pass the flag.
   const rendererModule = o.renderer === null ? profile.defaultRenderer() : require(path.resolve(process.cwd(), o.renderer));
-  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: uiRoot.dirPath(o.root, o.storybook, o.root), root: o.root, workers,
+  const renderer = await rendererModule.create({ viewport: layerCfg.viewport, storybookDir: uiRoot.dirPath(o.root, o.storybook, o.root), root: o.root, workers, openInTime: true, run,
     // UI-WEB-296: the manual outset of a story, asked for once the renderer has read the `ds` and the `state` of the story it shows.
     shotOutsetOf: (ds, state) => shotOutsetFor(ds, stateNames(state)) });
   const scratch = createScratch();
+  const openings = createOpenings(run);
+  if (typeof renderer.publish === 'function') {
+    run.onAbandon(() => {
+      if (openings.stopped() && typeof renderer.forget === 'function') renderer.forget(openings.forgotten());
+      renderer.publish();
+    });
+  }
+  let stopLine = null;
   try {
     const wantedSet = new Set(wanted);
     const baselineOf = (el, name) => {
       const file = path.join(o.root, ...baselineRel(el, name).split('/'));
       return fs.existsSync(file) ? fs.readFileSync(file) : null;
     };
-    const isPicture = (image) => image !== null && image !== ZERO_SIZE_ROOT;
+    const isPicture = (image) => image !== null && image !== ZERO_SIZE_ROOT && image !== NOT_OPENED;
 
     // ---- render one job: a sample or a story, its picture put away on disk ------------------------------------------------
-    const renderSample = async (file, id, names) => {
-      const sample = await renderer.sample(file, id, { shotOutset: shotOutsetFor(id, names) });
+    // `name` is {path, id, state} of the sample: its file, the name of its story where the sample is one (UI-RN-77), and what it stands for.
+    const renderSample = async (file, id, names, at, name) => {
+      if (openings.failedSample(name)) return NOT_OPENED;
+      const label = typeof renderer.sampleStory === 'function' ? renderer.sampleStory(file) : null;
+      const opened = await openings.open(at, null, name, ({ ids }) => renderer.sample(file, id, { shotOutset: shotOutsetFor(id, names), ids }), label);
+      if (opened === null) return NOT_OPENED;
+      const sample = opened.value;
       return isPicture(sample) ? scratch.keep(sample) : sample;
     };
     const renderStory = async (storyId) => {
-      const info = await renderer.story(storyId);
+      const opened = await openings.open(() => openings.placeOf(storyId), storyId, null, (options) => renderer.story(storyId, options));
+      if (opened === null) return;
+      const info = opened.value;
       // UI-WEB-673: only a story of an element of the run is compared; any other keeps its parameters and no picture.
       const held = !isPicture(info.png) ? info.png : wantedSet.has(info.ds) ? scratch.keep(info.png) : true;
       storyCache.set(storyId, { ...info, png: held });
@@ -681,31 +854,45 @@ async function cmdCompare(profile, o) {
     // The sample of one state, `outcome` being its render: the scratch file, null or ZERO_SIZE_ROOT; undefined for a state with no sample of
     // its own. A derived element is enumerated through its resolved states; the sample of each is its own, never a base's (UI-PAL-12), so
     // an inherited state it does not redefine has nothing to render.
-    const judgeStateSample = ({ id, el, state }, outcome, emit) => {
-      const found = [];
-      let compared = 0;
+    const judgeStateSample = ({ id, el, state }, outcome, part) => {
+      const { found, emit } = part;
+      if (outcome === NOT_OPENED) return;
       if (outcome === undefined) found.push(`MISSING-SAMPLE ${id} ${state.name}`);
       else if (outcome === null) found.push(`NO-ROOT ${state.sample} ${id} ${state.name}`);
       else if (outcome === ZERO_SIZE_ROOT) found.push(`ZERO-SIZE-ROOT ${state.sample} ${id} ${state.name}`);
-      else compared = judgeSample(id, state.name, outcome, baselineOf(el, state.name), found, emit);
-      return { found, compared };
+      else part.compared += judgeSample(id, state.name, outcome, baselineOf(el, state.name), found, emit);
     };
     // The stories of one component that declares the element of the state.
-    const judgeStateStories = ({ id, el, state }, component, stories, emit) => {
-      const found = [];
-      let compared = 0;
+    const judgeStateStories = ({ id, el, state }, component, stories, part, samplePlace) => {
+      // A state after the stop gives nothing, whenever its stories were rendered: a part is at the later of its sample and its story.
+      const at = (ids) => () => Math.max(samplePlace, ...ids.map((s) => openings.placeOf(s)));
       const matches = [];
+      // A story that did not open, or was not opened because the run stopped, has no parameters.
+      let unsure = false;
       for (const story of stories) {
         const info = storyCache.get(story.id);
+        // One rendered after the stop, which a serial run never starts, is not judged either: a failure of that judgement is none of its.
+        if (info === undefined || openings.failedStory(story.id) || !openings.within(openings.placeOf(story.id))) { unsure = true; continue; }
         // UI-WEB-267: with combinations, a story of one distinct name stands for that state however it wrote its `state`.
         if (info.ds === id && (combinations ? isSingle(info.state, state.name) : info.state === state.name)) matches.push({ story, info });
       }
-      if (matches.length === 0) found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
+      // UI-WEB-687: a story that did not open may be the one that looks missing; so may one after the stop, hence the last place.
+      if (matches.length === 0 && !unsure) {
+        part(at(stories.map((s) => s.id))).found.push(debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
+      }
       const baseline = baselineOf(el, state.name);
-      for (const { story, info } of matches) compared += judgeStory(component, story, info, id, state.name, baseline, found, emit);
-      return { found, compared };
+      for (const { story, info } of matches) {
+        const one = part(at([story.id]));
+        one.compared += judgeStory(component, story, info, id, state.name, baseline, one.found, one.emit);
+      }
     };
-    const nothing = () => ({ found: [], compared: 0 });
+    const nothing = () => {};
+
+    // UI-WEB-700: the states of UI-WEB-689, and how many of them have every render they need.
+    const declaredScreens = screenPaths.size > 0 ? declaredStates(o.root, palette).entities : new Map();
+    const screenStates = [...screenPaths].reduce((sum, p) => sum + (declaredScreens.has(p) ? declaredScreens.get(p).size : 0) * screenWidths.length, 0);
+    let statesDone = 0;
+    const statesEnded = (n = 1) => { statesDone += n; run.states(statesDone); };
 
     // ---- which jobs are needed --------------------------------------------------------------------------------------------
     // The serial order: the states, each its sample and then the stories of the components that declare its element. A job's place is that
@@ -721,19 +908,23 @@ async function cmdCompare(profile, o) {
     }
     // More than any build has stories.
     const place = (s, k) => s * 2 ** 24 + k;
-    const queue = createQueue();
-    const ledger = createLedger(scratch, outDir, totals);
+    const queue = createQueue(openings.bound);
+    const ledger = createLedger(scratch, outDir, totals, openings.within);
+    // The judgements of the stories that wait for a render; the stop of the run judges them with what there is.
+    const waiting = new Set();
+    const sampleOk = new Set();
     // A judgement that fails stops the run at its place, like a render (UI-LAY-10). A failed write is the earliest failure there is
     // (createLedger), so nothing more starts.
     const judgeAt = (pos, unit, fn) => {
-      try { ledger.judge(unit, fn); } catch (e) { queue.fail(ledger.failure() === null ? pos : -1, e); }
+      try { ledger.judge(unit, fn, pos); } catch (e) { queue.fail(ledger.failure() === null ? pos : -1, e); }
     };
     const storyJobs = new Map();
     // A state whose sample gave a root: the stories of its components enter the list, each once (UI-WEB-126, UI-WEB-671).
     const needStories = (s) => {
       const { id, unit } = states[s];
       const components = map.elements[id].components;
-      if (components.length === 0) return;
+      if (components.length === 0) { statesEnded(); return; }
+      let componentsLeft = components.length;
       try {
         if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
       } catch (e) {
@@ -741,15 +932,26 @@ async function cmdCompare(profile, o) {
         return;
       }
       let k = 0;
+      sampleOk.add(s);
       components.forEach((component, j) => {
         const stories = storyFilesOf(component, storyIndex);
         // The place of this judgement: after the last story of its component and of those before it, and before the next one. It is set once
         // these stories are counted, because a render calls `run` when the count of the whole state is reached.
         let at;
-        const judgement = { left: 0, run: () => judgeAt(at, unit + 1 + j, (emit) => judgeStateStories(states[s], component, stories, emit)) };
+        const judgement = {
+          left: 0,
+          at: () => at,
+          run(judge = judgeAt) {
+            waiting.delete(judgement);
+            if (--componentsLeft === 0) statesEnded();
+            judge(at, unit + 1 + j, (part) => judgeStateStories(states[s], component, stories, part, place(s, 0)));
+          },
+        };
+        waiting.add(judgement);
         for (const story of stories) {
           k++;
-          if (storyCache.has(story.id)) continue;
+          openings.need(story.id, place(s, k));
+          if (storyCache.has(story.id) || openings.failedStory(story.id)) continue;
           let entry = storyJobs.get(story.id);
           if (entry === undefined) {
             entry = { waiting: [] };
@@ -769,44 +971,73 @@ async function cmdCompare(profile, o) {
     };
     const sampleDone = (s, outcome) => {
       const { id, unit } = states[s];
-      judgeAt(place(s, 0), unit, (emit) => judgeStateSample(states[s], outcome, emit));
+      judgeAt(place(s, 0), unit, (part) => judgeStateSample(states[s], outcome, part(() => place(s, 0))));
       if (outcome !== undefined && isPicture(outcome)) needStories(s);
-      else map.elements[id].components.forEach((_, j) => judgeAt(place(s, 0), unit + 1 + j, nothing));
+      else {
+        statesEnded();
+        map.elements[id].components.forEach((_, j) => judgeAt(place(s, 0), unit + 1 + j, nothing));
+      }
     };
+    run.total(states.length + screenStates);
     states.forEach(({ id, el, state }, s) => {
       if (!el.ownStates.some((own) => own.name === state.name)) sampleDone(s, undefined);
-      else queue.add(place(s, 0), async () => sampleDone(s, await renderSample(path.join(o.root, ...state.sample.split('/')), id, [state.name])));
+      else queue.add(place(s, 0), async () => sampleDone(s, await renderSample(path.join(o.root, ...state.sample.split('/')), id, [state.name], () => place(s, 0), { path: state.sample, id, state: state.name })));
     });
-    await queue.drain(workers);
+    try {
+      await queue.drain(workers);
+    } catch (e) {
+      openings.cut(ledger.failure() === null ? queue.failedAt() : ledger.failedAt());
+      throw e;
+    }
+    // What the stop left waiting, in the serial order; nothing reads the queue any more, so a failure here is thrown.
+    for (const judgement of [...waiting].sort((a, b) => a.at() - b.at())) {
+      judgement.run((pos, unit, fn) => {
+        try { ledger.judge(unit, fn, pos); } catch (e) { openings.cut(ledger.failure() === null ? pos : ledger.failedAt()); throw e; }
+      });
+    }
 
-    // One combination: composed, rendered and compared with its baseline, and each story that names it with the same baseline.
-    const runCombination = async (c, judge) => {
+    // One combination: composed, rendered and compared with its baseline, and each story that names it with the same baseline. `at()`
+    // is its place in the serial order.
+    const runCombination = async (c, at, judge) => {
       const el = palette.get(c.id);
       const composed = combinations.compose(c.id, c.names);
       // UI-WEB-270: a refusal of the composer is one failing finding; the stories and the baseline are compared with nothing.
-      if (composed.refused !== undefined) { judge(() => ({ found: [`UNCOMPOSABLE-COMBINATION ${c.id} ${c.token} ${composed.refused}`], compared: 0 })); return; }
+      if (composed.refused !== undefined) { judge((part) => part(at).found.push(`UNCOMPOSABLE-COMBINATION ${c.id} ${c.token} ${composed.refused}`)); return; }
       // The page is written outside --out and the repository, once, and removed at once: the renderer reads it from a file.
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-combination-'));
       let sample;
       try {
         const page = path.join(dir, 'sample.html');
         fs.writeFileSync(page, composed.html);
-        sample = await renderSample(page, c.id, c.names);
+        sample = await renderSample(page, c.id, c.names, at, { path: composed.sample, id: c.id, state: c.token });
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
-      judge((emit) => {
-        const found = [];
-        let compared = 0;
-        if (sample === null) { found.push(`NO-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
-        if (sample === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${composed.sample} ${c.id} ${c.token}`); return { found, compared }; }
+      judge((part) => {
+        const one = part(at);
+        const { found, emit } = one;
+        if (sample === NOT_OPENED) return;
+        if (sample === null) { found.push(`NO-ROOT ${composed.sample} ${c.id} ${c.token}`); return; }
+        if (sample === ZERO_SIZE_ROOT) { found.push(`ZERO-SIZE-ROOT ${composed.sample} ${c.id} ${c.token}`); return; }
         const baseline = baselineOf(el, c.token);
-        compared += judgeSample(c.id, c.token, sample, baseline, found, emit);
-        for (const { component, story, info } of c.stories) compared += judgeStory(component, story, info, c.id, c.token, baseline, found, emit);
-        return { found, compared };
+        one.compared += judgeSample(c.id, c.token, sample, baseline, found, emit);
+        for (const { component, story, info } of c.stories) one.compared += judgeStory(component, story, info, c.id, c.token, baseline, found, emit);
       });
     };
-    if (combinations !== null) {
+    // The items of a later phase in the serial order: no item starts once the run is stopped or has failed, and a failure after the
+    // stop is none of the serial run.
+    const inOrder = async (count, placeOfItem, fn) => {
+      let failure = null;
+      await runPool(count, workers, async (i) => {
+        try { await fn(i); } catch (e) { if (failure === null || i < failure.i) failure = { i, e }; }
+      }, () => failure !== null || openings.stopped());
+      if (failure !== null && openings.within(placeOfItem(failure.i))) {
+        openings.cut(placeOfItem(failure.i));
+        throw failure.e;
+      }
+    };
+    // A later phase of a stopped run does not start (UI-WEB-689).
+    if (combinations !== null && !openings.stopped()) {
       // UI-WEB-269: the combinations that a story names, for the elements of the run: the stories of the components that declare an element
       // which the list above rendered (the cache, as for UI-WEB-126). A combination is named by its token, so the stories of one set meet.
       if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
@@ -829,8 +1060,9 @@ async function cmdCompare(profile, o) {
         }
       }
       const list = [...named.values()].sort((a, b) => cmp(`${a.id} ${a.token}`, `${b.id} ${b.token}`));
-      const combinationLedger = createLedger(scratch, outDir, totals);
-      await runPool(list.length, workers, (i) => runCombination(list[i], (fn) => combinationLedger.judge(i, fn)))
+      const combinationLedger = createLedger(scratch, outDir, totals, openings.within);
+      const combinationPlace = (i) => COMBINATION_PHASE + i;
+      await inOrder(list.length, combinationPlace, (i) => runCombination(list[i], () => combinationPlace(i), (fn) => combinationLedger.judge(i, fn)))
         .catch((e) => { throw combinationLedger.failure() || e; });
     }
     if (profile.undeclaredState || profile.geometry) {
@@ -851,6 +1083,7 @@ async function cmdCompare(profile, o) {
           if (hole === undefined) { allParams = all; return allParams; }
           reason = `the call gave no usable parameters for the story ${hole.id}`;
         } catch (e) {
+          await browserLib.stopIfLost(true);
           reason = String(e && e.message !== undefined ? e.message : e).split('\n')[0];
         }
       }
@@ -861,31 +1094,38 @@ async function cmdCompare(profile, o) {
     // The parameters of story `i` for a lookup of the stories no render has read: from the cache, else from the one call, else by opening it.
     const lookupParams = async (all, i, options) => {
       const id = storyIndex[i].id;
+      // UI-WEB-685: a story that did not open is not opened again, and nothing is judged from it.
+      if (openings.failedStory(id)) return null;
       if (storyCache.has(id)) return storyCache.get(id);
-      if (all === null) return renderer.storyParams(id, options);
       // A story that is a state story still needs its page for the geometry rules (UI-WEB-275), which is a render, not a lookup.
-      if (options && options.geometry && all[id].state) return renderer.storyParams(id, options);
-      return options && options.geometry ? { ...all[id], geometry: null } : all[id];
+      if (all !== null && !(options && options.geometry && all[id].state)) return options && options.geometry ? { ...all[id], geometry: null } : all[id];
+      const opened = await openings.open(() => LOOKUP_PHASE + i, id, null, (more) => renderer.storyParams(id, { ...options, ...more }));
+      return opened === null ? null : opened.value;
+    };
+    const lookupAll = async (all, options) => {
+      const infos = [];
+      await inOrder(storyIndex.length, (i) => LOOKUP_PHASE + i, async (i) => { infos[i] = await lookupParams(all, i, options); });
+      return infos;
     };
     // The release run reads every story of the build once: the stories the loop above rendered come from its result (the cache); the
     // others come from the one call, and only a state story is opened, with the geometry of its settled page when the layer judges one
     // (UI-WEB-275: one navigation per story).
     let releaseInfos = null;
-    if (o.release && (profile.undeclaredState || profile.geometry)) {
+    if (o.release && (profile.undeclaredState || profile.geometry) && !openings.stopped()) {
       const options = profile.geometry ? { geometry: true } : undefined;
-      const all = await readAllParams();
-      releaseInfos = await runPool(storyIndex.length, workers, (i) => lookupParams(all, i, options));
+      releaseInfos = await lookupAll(await readAllParams(), options);
     }
     // UI-WEB-282..286: the state stories of the selected screens and layouts, each rendered at every configured width. The stories are
     // found by their parameters: the release run read them above; a merge request run reads them here, with the one call for the stories
     // no render of the loops above has read (UI-WEB-292), and no geometry is taken for any story but the ones of these screens.
     let screenInfos = null;
-    if (screenPaths.size > 0) {
+    // UI-WEB-689: what the stop of the run left unchecked among the states that the passports of the screens declare, each once per width.
+    let screensUnchecked = null;
+    if (screenPaths.size > 0 && !openings.stopped()) {
       if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
       if (releaseInfos !== null) screenInfos = releaseInfos;
       else {
-        const all = await readAllParams();
-        screenInfos = await runPool(storyIndex.length, workers, (i) => lookupParams(all, i));
+        screenInfos = await lookupAll(await readAllParams());
       }
       const declared = declaredStates(o.root, palette);
       const entities = discover(o.root).entries;
@@ -900,7 +1140,7 @@ async function cmdCompare(profile, o) {
         if (own === undefined || typeof own.sample !== 'string') return null;
         const layout = entities.find((x) => x.level === 'layout' && x.name === e.layout);
         const removed = layout !== undefined && Array.isArray(layout.slots) ? layout.slots.flatMap((slot) => slot.blocks) : [];
-        return { sampleFile: path.join(o.root, ...own.sample.split('/')), removed };
+        return { sampleFile: path.join(o.root, ...own.sample.split('/')), removed, name: { path: own.sample, id: entity, state } };
       };
       const jobs = [];
       storyIndex.forEach((story, i) => {
@@ -919,7 +1159,7 @@ async function cmdCompare(profile, o) {
         const text = e !== null && e !== undefined && typeof e.message === 'string' ? e.message : '';
         return text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).find((l) => l.trim() !== '') || '';
       };
-      const driftLines = async (entity, name, width, pair, shot, storyFailure, storyError = null) => {
+      const driftLines = async (entity, name, width, pair, at, shot, storyFailure, storyError = null) => {
         const drift = profile.sampleDrift;
         const snapshot = shot === null ? null : shot.geometry;
         let storyWhy = storyFailure;
@@ -935,10 +1175,17 @@ async function cmdCompare(profile, o) {
             // A renderer that cannot give a snapshot, or gives none, has no error behind the failure: only an error of reading or rendering is a message (UI-WEB-316).
             if (typeof renderer.sampleSnapshot !== 'function') sampleWhy = 'error';
             else {
-              sample = await renderer.sampleSnapshot(pair.sampleFile, storyWhy === null ? drift.windowWidth(snapshot, new Set(pair.removed), width) : width);
+              const window = storyWhy === null ? drift.windowWidth(snapshot, new Set(pair.removed), width) : width;
+              const opened = await openings.open(at, null, pair.name, (more) => renderer.sampleSnapshot(pair.sampleFile, window, more));
+              // UI-WEB-691: a pair whose sample froze has no SAMPLE-DRIFT line at this width.
+              if (opened === null) return [];
+              sample = opened.value;
               if (!sample || !sample.drift) sampleWhy = 'error';
             }
-          } catch (e) { sampleWhy = e && e.reason === 'unreadable' ? 'unreadable' : 'error'; sampleError = e; }
+          } catch (e) {
+            if (e instanceof browserLib.LostError) throw e;
+            sampleWhy = e && e.reason === 'unreadable' ? 'unreadable' : 'error'; sampleError = e;
+          }
         }
         const label = `SAMPLE-DRIFT ${entity} ${name}`;
         if (storyWhy !== null || sampleWhy !== null) {
@@ -949,25 +1196,41 @@ async function cmdCompare(profile, o) {
         return drift.judge({ sample, story: snapshot, removed: new Set(pair.removed), width, narrowest: width === narrowest })
           .map((d) => `${label} ${d.fact} sample=${d.sample} story=${d.story}`);
       };
-      const screenLedger = createLedger(scratch, outDir, totals);
-      await runPool(jobs.length, workers, async (i) => {
+      const screenLedger = createLedger(scratch, outDir, totals, openings.within);
+      const screenPlace = (i) => SCREEN_PHASE + i;
+      // A stop in the lookup above leaves the whole screen phase unstarted.
+      const comparing = !openings.stopped();
+      // A state at a width is done when each of its stories is; one that no story shows needs no render.
+      const stateOf = ({ entity, state, width }) => `${entity} ${state} ${width}`;
+      const rendersLeft = new Map();
+      for (const job of jobs) rendersLeft.set(stateOf(job), (rendersLeft.get(stateOf(job)) || 0) + 1);
+      if (comparing) statesEnded(Math.max(0, screenStates - rendersLeft.size));
+      const screenJob = async (i) => {
         const { story, entity, state, width, pair } = jobs[i];
         const found = [];
-        const judged = (compared, emit = () => {}) => screenLedger.judge(i, (write) => { emit(write); return { found, compared }; });
+        const judged = (compared, emit = () => {}) => screenLedger.judge(i, (part) => {
+          const one = part(() => screenPlace(i));
+          emit(one.emit);
+          one.found.push(...found);
+          one.compared = compared;
+        }, screenPlace(i));
         const name = `${state}@${width}`;
         const baselineFile = path.join(o.root, ...screenBaselineRel(entity, state, width).split('/'));
         const baseline = fs.existsSync(baselineFile) ? fs.readFileSync(baselineFile) : null;
         let shot;
         try {
-          shot = await renderer.screenStory(story.id, width);
+          const opened = await openings.open(() => screenPlace(i), story.id, null, (more) => renderer.screenStory(story.id, width, more));
+          // UI-WEB-687: no line of this render, the `render` line of a drift pair included.
+          if (opened === null) { judged(0); return; }
+          shot = opened.value;
         } catch (e) {
           // UI-WEB-316: a story that does not render is the finding of its pair, never the end of the run; a state with no pair keeps the failure.
-          if (pair === null) throw e;
-          found.push(...await driftLines(entity, name, width, pair, null, 'error', e));
+          if (pair === null || e instanceof browserLib.LostError) throw e;
+          found.push(...await driftLines(entity, name, width, pair, () => screenPlace(i), null, 'error', e));
           judged(0);
           return;
         }
-        if (pair !== null) found.push(...await driftLines(entity, name, width, pair, shot, null));
+        if (pair !== null) found.push(...await driftLines(entity, name, width, pair, () => screenPlace(i), shot, null));
         // A story that gives no page at this width (its parameters changed between the two reads) is no screen state story: nothing to compare.
         if (shot.png === null) { found.push(`NO-ROOT ${story.importPath} ${entity} ${name}`); judged(0); return; }
         const rel = path.join(...entity.split('/'), `${name}.png`);
@@ -982,12 +1245,31 @@ async function cmdCompare(profile, o) {
             if (d !== null) emit(path.join('diff', rel), d);
           }
         });
-      }).catch((e) => { throw screenLedger.failure() || e; });
+      };
+      if (comparing) await inOrder(jobs.length, screenPlace, async (i) => {
+        await screenJob(i);
+        const left = rendersLeft.get(stateOf(jobs[i])) - 1;
+        rendersLeft.set(stateOf(jobs[i]), left);
+        if (left === 0) statesEnded();
+      }).catch((e) => {
+        if (screenLedger.failure() === null) throw e;
+        openings.cut(screenLedger.failedAt());
+        throw screenLedger.failure();
+      });
+      if (comparing && openings.stopped()) screensUnchecked = jobs.filter((_, i) => !openings.within(screenPlace(i))).length;
     }
+    // Story `i` as the loops below may judge it: what a lookup or a render read of it, up to the stop (UI-LAY-17). A render that did
+    // not open left nothing here; what another render of the same story read is judged (UI-WEB-687).
+    const infoAt = (i) => {
+      const { id } = storyIndex[i];
+      if (storyCache.has(id)) return cached(id);
+      return releaseInfos !== null && openings.within(LOOKUP_PHASE + i) ? releaseInfos[i] : undefined;
+    };
+    const cached = (id) => (storyCache.has(id) && openings.within(openings.placeOf(id)) ? storyCache.get(id) : undefined);
     if (profile.geometry) {
       // UI-WEB-275: every story the run rendered is judged by the geometry rules: the cache for a run without --release, the whole build with it.
       storyIndex.forEach((story, i) => {
-        const info = releaseInfos !== null ? releaseInfos[i] : storyCache.get(story.id);
+        const info = infoAt(i);
         // UI-WEB-568: a story that names a state with no visual has that one finding in place of its GEOMETRY lines.
         if (noVisualStoryLines(palette, story.importPath, info, combinations !== null).length > 0) return;
         findings.push(...geometryLines(profile.geometry, palette, combinations !== null, story.importPath, info));
@@ -996,12 +1278,12 @@ async function cmdCompare(profile, o) {
     // UI-WEB-568: the stories that name a state with no visual, among those UI-WEB-126 says: every story of the build for a release run of
     // the web layer, else the ones of the run's components that the loops above rendered.
     if (releaseInfos !== null && profile.undeclaredState) {
-      storyIndex.forEach((story, i) => findings.push(...noVisualStoryLines(palette, story.importPath, releaseInfos[i], combinations !== null)));
+      storyIndex.forEach((story, i) => findings.push(...noVisualStoryLines(palette, story.importPath, infoAt(i), combinations !== null)));
     } else if (storyIndex !== null) {
       for (const id of wanted) {
         for (const component of map.elements[id].components) {
           for (const story of storyFilesOf(component, storyIndex)) {
-            findings.push(...noVisualStoryLines(palette, story.importPath, storyCache.get(story.id), combinations !== null));
+            findings.push(...noVisualStoryLines(palette, story.importPath, cached(story.id), combinations !== null));
           }
         }
       }
@@ -1012,7 +1294,7 @@ async function cmdCompare(profile, o) {
         // UI-WEB-126: the release run judges every story of the build.
         // A story the loop above rendered already carries its parameters (the cache); only the others are opened here.
         storyIndex.forEach((story, i) => {
-          const line = undeclaredLine(declared, story.importPath, releaseInfos[i], combinations !== null);
+          const line = undeclaredLine(declared, story.importPath, infoAt(i), combinations !== null);
           if (line !== null) findings.push(line);
         });
       } else {
@@ -1023,9 +1305,9 @@ async function cmdCompare(profile, o) {
         for (const id of wanted) {
           for (const component of map.elements[id].components) {
             for (const story of storyFilesOf(component, storyIndex)) {
-              if (seen.has(story.id) || !storyCache.has(story.id)) continue;
+              if (seen.has(story.id) || cached(story.id) === undefined) continue;
               seen.add(story.id);
-              const line = undeclaredLine(declared, story.importPath, storyCache.get(story.id), combinations !== null);
+              const line = undeclaredLine(declared, story.importPath, cached(story.id), combinations !== null);
               if (line !== null) findings.push(line);
             }
           }
@@ -1033,7 +1315,8 @@ async function cmdCompare(profile, o) {
         // The stories of the selected screens and layouts (UI-WEB-126), read for the comparison above.
         if (screenInfos !== null) {
           storyIndex.forEach((story, i) => {
-            const info = screenInfos[i];
+            // A lookup after the stop may be done when other workers ran beside it, and not with one (UI-LAY-9).
+            const info = openings.within(LOOKUP_PHASE + i) ? screenInfos[i] : undefined;
             if (!info || info.ds || !screenPaths.has(info.screen)) return;
             const line = undeclaredLine(declared, story.importPath, info, combinations !== null);
             if (line !== null) findings.push(line);
@@ -1041,10 +1324,30 @@ async function cmdCompare(profile, o) {
         }
       }
     }
+    // ---- the stories that did not open (UI-WEB-686..689) --------------------------------------------------------------------
+    const failures = openings.failures();
+    if (failures.length > 0) {
+      if (storyIndex === null) storyIndex = readStoryIndex(uiRoot.dirPath(o.root, o.storybook, o.root));
+      findings.push(...failures.map((f) => failedLine(f, storyIndex, map)));
+    }
+    if (openings.stopped()) {
+      // A state of an element is unchecked when its sample, or a story it needs, comes after the stop.
+      const elements = states.filter((st, s) => st.el.ownStates.some((own) => own.name === st.state.name) && (!openings.within(place(s, 0))
+        || (sampleOk.has(s) && map.elements[st.id].components.some((c) => storyFilesOf(c, storyIndex).some((x) => !openings.within(openings.placeOf(x.id))))))).length;
+      if (screensUnchecked === null) {
+        const declared = declaredStates(o.root, palette).entities;
+        screensUnchecked = [...screenPaths].reduce((sum, p) => sum + (declared.has(p) ? declared.get(p).size : 0) * screenWidths.length, 0);
+      }
+      stopLine = openings.stopText(elements + screensUnchecked);
+    }
   } finally {
+    // In a run that fails part way too: the lines of the second attempts, and nothing kept of a render after the stop (UI-WEB-647).
+    for (const text of openings.secondAttempts()) process.stderr.write(`${profile.name}: ${text}\n`);
+    if (openings.stopped() && typeof renderer.forget === 'function') renderer.forget(openings.forgotten());
     scratch.remove();
     await renderer.close();
   }
+  if (stopLine !== null) process.stderr.write(`${profile.name}: ${stopLine}\n`);
   const unique = [...new Set(findings)].sort(cmp);
   if (unique.length > 0) process.stdout.write(unique.join('\n') + '\n');
   // A DEBT-MISMATCH or DEBT-MISSING-STORY is printed with the findings but is not a failure; a run with only such lines is clean.
@@ -1111,9 +1414,18 @@ async function main(profile) {
     } else if (e instanceof FailError || e instanceof affected.FailError || e instanceof profile.RunError) {
       process.stderr.write(e.message.split('\n').map((l) => `${profile.name}: ${l}\n`).join(''));
       process.exitCode = 1;
+    } else if (opening.gaveUpABrowser()) {
+      // Rethrown, Node would report it only after the exit below had ended the process with 0.
+      process.stderr.write(`${util.inspect(e, { maxStringLength: Infinity })}\n`);
+      process.exitCode = 1;
     } else {
       throw e;
     }
+  } finally {
+    // UI-LAY-19: here, with the work and the exit code of the command done, never inside the close of the renderer.
+    opening.endIfGivenUp();
+    // UI-WEB-700: what a lost browser left unsettled may hold the process open.
+    if (browserLib.abandonedRun()) setImmediate(() => process.stdout.write('', () => process.stderr.write('', () => process.exit())));
   }
 }
 

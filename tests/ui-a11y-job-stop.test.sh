@@ -92,6 +92,8 @@ for sh_name in $shells; do
   for job in "$WEB_A11Y" "$WEB_SHOTS"; do
     {
       echo 'set -eu'
+      # what cleanup calls, the real function: only the screenshot job has it
+      sed -n '/^strip_source_maps() {$/,/^}$/p' "$job"
       sed -n '/^cleanup() {$/,/^}$/p' "$job"
       sed -n '/^signal_app() {$/,/^# UI-WA-18/p' "$job"
       echo 'trap cleanup EXIT'

@@ -19,9 +19,17 @@ or fix that script grows reaches both entry points for free (the trampoline cont
   `.claude/tooling/sync-instructions.sh` exists — it was put there by an earlier `bootstrap.sh`/sync
   with `tooling` in `--layers`). If it is missing, bootstrap first; this command does not do a first
   vendor.
-* The working tree is **clean**. `tooling/apply.sh` (called by `sync-instructions.sh`) refuses a
-  dirty tree and **switches branches** (to `chore/agent-core-<tag>`, created off current HEAD) —
-  commit or stash first, and expect to end up on that branch when this finishes.
+* The working tree is **clean**, untracked files included. `sync-instructions.sh` refuses a dirty tree and
+  **switches branches** (to `chore/agent-core-<tag>`) — commit first or `git stash push -u`, and expect to end up on
+  that branch when this finishes. Whatever you have checked out, a new bump branch starts at the tip of
+  the default branch of `origin`; an unfinished one of the same tag is continued, and a finished one (the
+  default branch's history already holds it) starts anew. No other local branch is moved, and a switch
+  that would overwrite an ignored file is refused. So is one that would turn an ignored file into an
+  untracked one, a bump branch that another worktree holds, an unfinished merge, rebase, cherry-pick or
+  revert, and a sync path hidden from git (sparse checkout, `skip-worktree`, `assume-unchanged`). The bump
+  commit holds only what the vendoring wrote; a submodule that only lags behind is left alone. A failure
+  before the commit removes what the vendoring wrote and returns to where you stood (a path it cannot put
+  back is named), a later one names the way back. Never discard the whole tree to get there.
 * A GitLab token for this project's host, with `api` + `write_repository` scopes, is available to
   `.claude/tooling/sync-instructions.sh` **itself** — the script resolves it, this command never
   does. It tries, in order: the `AGENT_CORE_SYNC_TOKEN` environment variable (already exported in
@@ -55,13 +63,6 @@ cd "$(git rev-parse --show-toplevel)"
   echo "       bootstrap.sh (or an existing sync) with --layers including 'tooling' first." >&2
   exit 1
 }
-
-if [ -n "$(git status --porcelain)" ]; then
-  echo "ERROR: working tree is not clean." >&2
-  echo "       tooling/apply.sh (called by sync-instructions.sh) refuses a dirty tree — it" >&2
-  echo "       also switches branches (to chore/agent-core-<tag>). Commit or stash first." >&2
-  exit 1
-fi
 
 # --- 1. CI-shaped environment, derived from THIS working copy's own `origin`
 #        remote via `git` — the one binary a gitlab-fence hook, where
@@ -299,6 +300,15 @@ is the whole point — read what the layer is for (the layer's own `README.md`, 
 You must review any reported new layer **before merging the bump-MR**, same as an adoption note — once it
 merges, the decision has already been skipped past rather than made.
 
+### A tag the default branch has left — if present
+
+When the default branch recorded the tag being synced before and records another one now (a reverted
+bump, or a sync back to an older tag), the output carries a block between `=== agent-core left tag ===`
+and `=== end agent-core left tag ===`: the tag it records now and the commit that took this one away. The
+description of a merge request the run opens carries the same. Nothing is refused, but somebody left
+that version on purpose: **look at that commit before merging**. A last line of the block, when present,
+says the run continued an existing bump branch and how to repair a conflicting merge request.
+
 ### Results
 
 **If the script's output carries a "RESTART THE CLAUDE CODE SESSION" notice** (printed when the sync
@@ -306,10 +316,19 @@ changed the MCP server, the hooks, `settings.json` or `.mcp.json`), exit this se
 on the new behaviour — the running session keeps the old code until then. This applies whether adoption
 notes are present or not.
 
-* **Already up to date** — the script exits 0 having pushed and opened nothing; your working copy is
-  left on `chore/agent-core-<tag>` (a re-press for the same tag is idempotent, same as the CI button —
-  see `tooling/sync-instructions.sh`'s own header). No adoption notes and no new-layer report to review
-  (already at that tag).
+* **Already up to date** — the default branch already has the sync and records the tag: the script exits
+  0 having pushed and opened nothing; your working copy is left on `chore/agent-core-<tag>`. Nothing to
+  review.
+* **Non-zero exit because the bump branch cannot bring the tag** — an unfinished `chore/agent-core-<tag>`
+  would merge cleanly and leave another tag recorded. Nothing is pushed or opened. Save any commits of
+  yours you want to keep, delete or rename the branch, locally and on the remote, and run the command
+  again.
+* **Non-zero exit** — no merge request was opened by this run; the output says why, with the HTTP status
+  and body of a refusal by GitLab. If the branch is already pushed (including the case where GitLab did
+  not show it within `AGENT_CORE_SYNC_BRANCH_WAIT_SECONDS`, default 60), run the same command again: the
+  second run opens the missing merge request, with the same notes, restart notice and new layers.
+* **A merge request is already open** — no second one is made; its description is left as it is. The
+  notes, restart notice and new layers are printed again above, and the two cases below apply to it.
 * **New sync with no adoption notes and no new layers** — a bump-MR was opened, `chore/agent-core-<tag>`
   → the default branch. **Review its diff under `.claude/` before merging** — instructions are never
   hand-edited in a consumer, only synced (see `.claude/instructions.yml`). This command never merges the

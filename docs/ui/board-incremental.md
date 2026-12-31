@@ -80,10 +80,12 @@ Such a file counts when it is tracked, or untracked and outside the directories 
 
 ### UI-BRD-58 — The story-map cache records a fingerprint of the board tooling, and a cache written under another fingerprint is not used
 - **kind:** req
-- **depends:** UI-BRD-24, UI-BRD-51, UI-BRD-53
+- **depends:** UI-BRD-24, UI-BRD-51, UI-BRD-52, UI-BRD-53
 
-The cache file also holds the fingerprint of the tooling that computed its states: a hash over the bytes of `ui-board.cjs`, `ui-board-story-cache.cjs`, `ui-web-renderer.cjs` and `ui-browser.cjs` under `.claude/stack/ui/tooling/`, and of the Storybook preview template of the layer (`.claude/stack/ui-web/templates/storybook-preview.ts`). The build computes the same fingerprint from the files it runs; the two differing is a full lookup (UI-BRD-53), so a re-vendor that changes how a story is read never leaves a state computed by the old logic in the map.
-The fingerprint names no host path and no time, so the bytes of the cache stay those of UI-BRD-51.
+The cache file also holds the fingerprint of the tooling that computed its states: a hash over the bytes of every vendored file that can change which stories are looked up again (UI-BRD-52) or what a story names (UI-BRD-24): each script the board script loads, directly or not, whose code takes part in either, and the preview template. A script that can change neither is not hashed.
+Under `.claude/` they are `tooling/project-layout.cjs`; in `stack/ui-web/`, `tooling/ui-web-renderer.cjs` and `templates/storybook-preview.ts`; in `stack/ui/tooling/`, `ui-board.cjs`, `ui-board-story-cache.cjs`, `ui-board-delta.cjs`, `ui-linkage.cjs`, `ui-entities.cjs`, `ui-root.cjs`, `ui-browser.cjs`, `ui-workers.cjs` and `ui-screenshots-core.cjs`.
+A build whose own files give another fingerprint does a full lookup (UI-BRD-53), so no re-vendor leaves a state of the old logic in the map.
+The fingerprint names no host path and no time: the cache bytes stay those of UI-BRD-51.
 
 ### UI-BRD-54 — An incremental build gives the same output as a full build of the same input
 - **kind:** req

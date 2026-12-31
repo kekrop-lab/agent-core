@@ -1,0 +1,1 @@
+sh tests/reader-parity.test.sh

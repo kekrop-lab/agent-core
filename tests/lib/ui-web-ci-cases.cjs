@@ -425,6 +425,32 @@ for (const name of ['ui-web-screenshots', 'ui-web-a11y', 'ui-web-board']) {
   const pf = job(pushFail.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
   check('UI-WEB-128 a push run whose comparison fails still leaves the build: the board job takes it either way', pf.status !== 0 && has(pushFail.root), String(pf.status));
 }
+// ---- UI-WEB-697: with the switch off, the build of the push to the default branch is stored without its source maps
+{
+  const MAP = '{"version":3,"sources":["a.ts"],"mappings":"AAAA"}';
+  const withMaps = (conf) => {
+    const p = jobProject();
+    put(p.root, '.sb-template/assets/a.js', 'a();\n//# sourceMappingURL=a.js.map\n');
+    put(p.root, '.sb-template/assets/a.js.map', MAP);
+    put(p.root, '.claude/ui-web.json', conf);
+    fx.commitAll(p.root, 'maps');
+    return p;
+  };
+  const state = (root) => `${fs.existsSync(path.join(root, 'storybook-static', 'assets', 'a.js'))} ${fs.existsSync(path.join(root, 'storybook-static', 'assets', 'a.js.map'))}`;
+  const lines = (r) => r.raw.split('\n').filter((l) => l.includes('source maps left out'));
+  const LINE = 'ui-web-screenshots: source maps left out of the Storybook build: 1 files, 0.0 MB';
+  const off = withMaps({ viewport: '640x480', storybookSourceMaps: false });
+  const r = job(off.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-WEB-697 UI-WEB-128 the push run stores the build without the map and prints the line once', JSON.stringify(['true false', [LINE]]), JSON.stringify([state(off.root), lines(r)]));
+  check('UI-WEB-697 UI-WEB-681 the strip runs before compare, so the artifact limit counts the build without the maps', r.raw.indexOf(LINE) >= 0 && r.raw.indexOf(LINE) < r.raw.indexOf('MISSING-BASELINE'), r.raw);
+  const kept = withMaps({ viewport: '640x480' });
+  const k = job(kept.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '' });
+  eq('UI-WEB-697 without the key the push run changes nothing and prints no line', JSON.stringify(['true true', []]), JSON.stringify([state(kept.root), lines(k)]));
+  const broken = withMaps({ viewport: '640x480', storybookSourceMaps: false });
+  put(broken.root, 'tools/broken.sh', '#!/bin/sh\nmkdir -p storybook-static\ncp -r .sb-template/. storybook-static/\nexit 7\n');
+  const f = job(broken.root, 'push', { CI_MERGE_REQUEST_TARGET_BRANCH_NAME: '', UI_WEB_STORYBOOK_BUILD: 'sh tools/broken.sh' });
+  eq('UI-WEB-697 what a failed build left over is stored without the map, and the status stays that of the build', JSON.stringify([7, 'true false', [LINE]]), JSON.stringify([f.status, state(broken.root), lines(f)]));
+}
 // ---- UI-WEB-129: the marker of a default-branch run that builds no Storybook because nothing needs comparing
 {
   const { root } = jobProject();

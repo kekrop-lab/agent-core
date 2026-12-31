@@ -35,14 +35,15 @@ The selection sees a use of an element only from a screen or a layout: a change 
 
 ### UI-WA-94 — Every listed screen is selected when a merge request changes a file the selection does not account for
 - **kind:** req
-- **depends:** UI-AFF-3, UI-AFF-8, UI-AFF-10, UI-AFF-12, UI-AFF-13, UI-AFF-17, UI-STR-9, UI-WA-93, UI-WEB-36
+- **depends:** UI-AFF-3, UI-AFF-8, UI-AFF-10, UI-AFF-12, UI-AFF-13, UI-AFF-17, UI-STR-9, UI-WA-93, UI-WEB-36, UI-WEB-699
 
 The selection says nothing about a file outside every UI root, which may still change the application: the lockfile, a `package.json`, the CI config with the start settings, the web config, a server or build file, a public asset, a `setup` script. So a merge request run selects every listed screen as soon as one changed path (UI-AFF-3) is none of these:
 * a path under a UI root (UI-AFF-10);
 * a `*.spec.*` or `*.test.*` file, or a path under an `ignore` entry (UI-AFF-17);
 * a Markdown file (`.md`), or the fact lock of the docs layer;
 * a file of a `.storybook` or `.rnstorybook` directory;
-* a file of the design directory (UI-STR-9), whose style layer, tokens and global base give a full run (UI-AFF-12, UI-AFF-13, UI-WEB-36).
+* a file of the design directory (UI-STR-9), whose style layer, tokens and global base give a full run (UI-AFF-12, UI-AFF-13, UI-WEB-36);
+* a layer config file whose change is that of UI-WEB-699.
 
 A project whose other files cannot change the application lists them under `ignore`; application code outside the UI roots is accounted for once its folder is under `roots` (UI-AFF-8).
 

@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/mr-support.cjs — shared, non-tool-module helpers behind the
  * `mr_*` tool family (#255, child of the mcp-gitlab server Issue #248):
@@ -39,7 +39,7 @@ const policy = require('../../policy.cjs');
 const { restPaginated } = require('../../gitlab.cjs');
 const { buildHitRegex } = require('./closing-keywords.cjs');
 const { findNonLatinLetter } = require('./non-latin-script.cjs');
-const { walkRecursiveTreeFiles, diffTreeFiles, ChangedPathsError, asChangedPathsError } = require('./repo-tree.cjs');
+const { diffCommitTrees, ChangedPathsError, asChangedPathsError } = require('./repo-tree.cjs');
 
 function ok(rule, extra) {
   return Object.assign({ ok: true, rule }, extra || {});
@@ -295,14 +295,15 @@ function checkClosingKeywordsInCommits(commits, opts) {
  * the same way). So:
  *   - fast path: `changes_count` is a plain number equal to the entries the paginated `/diffs` walk returned — that list;
  *   - overflow path (changes_count "N+", or a plain count that disagrees): the changed paths come from comparing the
- *     recursive trees of `diff_refs.base_sha` and `diff_refs.head_sha` (walkRecursiveTreeFiles, not subject to the diff
- *     limits). Still tied to the judged head: `diff_refs.head_sha` must equal the MR `sha`, and completeness is checked —
+ *     trees of `diff_refs.base_sha` and `diff_refs.head_sha`, compared level by level (diffCommitTrees, not subject to
+ *     the diff limits). Still tied to the judged head: `diff_refs.head_sha` must equal the MR `sha`, and completeness is checked —
  *     the tree-derived set must be larger than N for "N+" (at least the plain count otherwise) and must contain every path
  *     the `/diffs` walk did return.
  * In both paths the MR is re-read AFTER the reads and its head sha must still equal the head the caller judges; every
  * walk exhausting its page bound throws naming the bound. Throws a ChangedPathsError (the caller turns it into its own
- * refusal; token, verification and context errors propagate as they are); returns `{diffs, served, fromTrees, treeFiles}` — served is the raw /diffs walk (the only entries that carry diff bodies; a truncated subset on overflow), fromTrees is true when the list came from the tree comparison (the MR
- * overflowed), and treeFiles then holds the two walked trees (Map sha -> files) so a caller in the same call can reuse them.
+ * refusal; token, verification and context errors propagate as they are); returns `{diffs, served, fromTrees}`: served
+ * is the raw /diffs walk (the only entries that carry diff bodies; a truncated subset on overflow), fromTrees is true
+ * when the list came from the tree comparison (the MR overflowed).
  */
 async function readMrChangedDiffsDetailed({ client, projectId, mr, mrIid }) {
   const refs = (mr && mr.diff_refs) || {};
@@ -338,7 +339,7 @@ async function readMrChangedDiffsDetailed({ client, projectId, mr, mrIid }) {
   const diffs = await restPaginated(client, `${mrPath}/diffs`, {}, { maxPages: 100 });
   if (plain && Number(trimmed) === diffs.length) {
     await confirmHeadUnmoved();
-    return { diffs, served: diffs, fromTrees: false, treeFiles: null };
+    return { diffs, served: diffs, fromTrees: false };
   }
 
   // Overflow path: the /diffs list is a truncated subset at best; the trees are the source.
@@ -354,16 +355,13 @@ async function readMrChangedDiffsDetailed({ client, projectId, mr, mrIid }) {
         'not be of the head the gate judges, refusing',
     );
   }
-  const readTree = async (label, sha) => {
-    try {
-      return await walkRecursiveTreeFiles(client, projectId, sha);
-    } catch (err) {
-      throw asChangedPathsError(err, `MR !${mrIid}: the ${label} tree (${sha}) cannot be read completely`);
-    }
-  };
-  const baseFiles = await readTree('base', refs.base_sha);
-  const headFiles = await readTree('head', refs.head_sha);
-  const changed = diffTreeFiles(baseFiles, headFiles);
+  let changed;
+  try {
+    changed = await diffCommitTrees(client, projectId, refs.base_sha, refs.head_sha);
+  } catch (err) {
+    const label = err && err.treeSha === refs.base_sha ? 'base' : 'head';
+    throw asChangedPathsError(err, `MR !${mrIid}: the ${label} tree (${err && err.treeSha}) cannot be read completely`);
+  }
   const need = overflow ? Number(overflow[1]) + 1 : Number(trimmed);
   if (changed.length < need) {
     throw new ChangedPathsError(
@@ -383,7 +381,7 @@ async function readMrChangedDiffsDetailed({ client, projectId, mr, mrIid }) {
     }
   }
   await confirmHeadUnmoved();
-  return { diffs: changed, served: diffs, fromTrees: true, treeFiles: new Map([[refs.base_sha, baseFiles], [refs.head_sha, headFiles]]) };
+  return { diffs: changed, served: diffs, fromTrees: true };
 }
 
 /** readMrChangedDiffsDetailed's list alone, for the callers that do not care which source it came from. */

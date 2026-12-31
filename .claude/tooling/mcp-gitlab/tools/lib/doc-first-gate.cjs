@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/doc-first-gate.cjs — the doc-first merge-gate legs (agent-core
  * Task #749, child of Issue #746): the mechanical half of the stack/docs
@@ -74,11 +74,11 @@
  * malformed one fails the leg set closed as always.
  *
  * MERGE COMMITS are excluded from checks 2/3 (§15.5 definitions): a commit
- * with more than one parent is never fetched or counted, which is also the
- * honest limit §15.6 records for a fact change hidden in a conflict
- * resolution.
+ * with more than one parent is never counted, which is also the honest limit
+ * §15.6 records for a fact change hidden in a conflict resolution. Its paths
+ * are read only to account for the MR's paths (confirmCommitPaths).
  *
- * Every function here is read-only (GETs only).
+ * Every function here is read-only (GETs, and local git reads).
  */
 
 'use strict';
@@ -91,7 +91,8 @@ const { restPaginated } = require('../../gitlab.cjs');
 const policy = require('../../policy.cjs');
 // Pure (no require of its own): the one parser of the Task's Facts field, shared with the admission check.
 const { readMrChangedDiffsDetailed } = require('./mr-support.cjs');
-const { walkRecursiveTreeEntries, walkRecursiveTreeFiles, diffTreeFiles } = require('./repo-tree.cjs');
+const { walkRecursiveTreeEntries, diffCommitTrees } = require('./repo-tree.cjs');
+const commitPaths = require('./commit-paths.cjs');
 const { parseFacts } = require('./facts-field.cjs');
 
 const DOCS_FACTS_CONFIG_PATH = '.claude/docs-facts.json';
@@ -336,8 +337,8 @@ function pathsOfDiff(diffs) {
 /**
  * Reads the MR diff's changed paths (base..head) from the complete MR diff read, refusing a list that cannot be
  * confirmed complete (Task #1162: no longer capped at repository/compare's 1000 entries; the not-applicable-diff leg
- * uses the same read). Returns `{paths, fromTrees, treeFiles}`: `fromTrees` is true when the MR overflowed and its list
- * came from the base/head tree comparison, `treeFiles` then the two walked trees (reused by confirmCommitPaths).
+ * uses the same read). Returns `{paths, fromTrees}`: `fromTrees` is true when the MR overflowed and its list came from
+ * the base/head tree comparison.
  */
 async function readMrDiffPaths({ client, projectId, mr, mrIid }) {
   let read;
@@ -346,13 +347,12 @@ async function readMrDiffPaths({ client, projectId, mr, mrIid }) {
   } catch (err) {
     throw new Error(`MR !${mrIid}: ${err.message} — so the doc-first checks refuse rather than trust it`);
   }
-  return { paths: pathsOfDiff(read.diffs), fromTrees: read.fromTrees, treeFiles: read.treeFiles };
+  return { paths: pathsOfDiff(read.diffs), fromTrees: read.fromTrees };
 }
 
 /**
- * MR commits, oldest first. `commits` are the non-merge ones, each with its touched paths (checks 2 and 3 judge these);
- * `merges` are the merge commits, kept apart and never judged (§15.5) but needed by confirmCommitPaths. `idx` is the
- * position in the oldest-first order, so the two lists can be walked in the real order.
+ * MR commits, oldest first. `commits` are the non-merge ones (checks 2 and 3 judge these, on the paths
+ * confirmCommitPaths adds); `merges` are the merge commits, kept apart and never judged (§15.5) but needed by it.
  */
 async function readMrCommits({ client, projectId, mrIid }) {
   const all = await restPaginated(client, ctxLib.projectPath(projectId, `/merge_requests/${mrIid}/commits`));
@@ -360,12 +360,9 @@ async function readMrCommits({ client, projectId, mrIid }) {
   const oldestFirst = all.slice().reverse();
   const commits = [];
   const merges = [];
-  let idx = -1;
   for (const c of oldestFirst) {
     if (!c || typeof c.id !== 'string') continue;
-    idx += 1;
     const base = {
-      idx,
       sha: c.id,
       short: c.short_id || c.id.slice(0, 8),
       firstParent: Array.isArray(c.parent_ids) && typeof c.parent_ids[0] === 'string' ? c.parent_ids[0] : null,
@@ -374,85 +371,119 @@ async function readMrCommits({ client, projectId, mrIid }) {
       merges.push(base);
       continue;
     }
-    // eslint-disable-next-line no-await-in-loop -- one commit at a time keeps the request count predictable
-    const diffs = await restPaginated(client, ctxLib.projectPath(projectId, `/repository/commits/${c.id}/diff`));
     commits.push(Object.assign(base, {
       title: c.title || '',
       authorEmail: typeof c.author_email === 'string' ? c.author_email : '',
-      paths: pathsOfDiff(diffs),
     }));
   }
   return { commits, merges };
 }
 
 /**
- * Makes the per-commit paths trustworthy (Task #1167). GET /repository/commits/:sha/diff is truncated for a commit over
- * the instance diff limits and carries no completeness signal, yet checks 2 (facts first) and 3 (fact-file commit
- * author) judge each commit by those paths: a giant commit could hide a fact file from check 3.
+ * A commit's paths as a whole list that needs no confirmation: kept from an earlier call, or read from the local
+ * repository (MCP-MR-50, MCP-MR-53). null when neither has it (MCP-MR-51).
+ */
+async function wholePathsOf(projectId, commit) {
+  const kept = commitPaths.cacheGet(projectId, commit.sha);
+  if (kept !== undefined && kept.complete) return kept.paths;
+  if (commit.firstParent === null) return null;
+  const local = await commitPaths.shareRead(
+    `local ${projectId} ${commit.firstParent} ${commit.sha}`,
+    () => commitPaths.readLocalCommitPaths(commit.firstParent, commit.sha),
+  );
+  return local === null ? null : [...new Set(local.map(normFile))];
+}
+
+/**
+ * Gives every non-merge commit its `paths`, trustworthy (Task #1167, MCP-MR-50..54). Checks 2 (facts first) and 3
+ * (fact-file commit author) judge each commit by them, so a list that hides a fact file lets it through.
+ *   Source, per commit: a whole list from the cache or the local repository; else GET /repository/commits/:sha/diff,
+ *   which is truncated for a commit over the instance diff limits and carries no completeness signal; else the trees.
+ *   The commit diff is not read at all when the MR itself overflowed (`mrRead.fromTrees`): it is not trusted there.
  *   Detection: the union of every non-merge commit's paths must contain every path of the MR's complete changed-path
- *   set (`mrRead.paths`, from readMrChangedDiffs); and when the MR itself overflowed (`mrRead.fromTrees`) the per-commit
- *   diffs are not trusted at all.
- *   Fallback: every non-merge commit's paths are then derived from its tree against its FIRST parent's tree (the same
- *   walkRecursiveTreeFiles the MR read uses). Commits are oldest first, so a commit's first parent is normally the
- *   previous commit: that tree is kept and reused, and each tree is walked once. Within this one call the base and head
- *   trees the MR read already walked (`mrRead.treeFiles`) are reused too; nothing is cached across calls.
+ *   set (`mrRead.paths`, from readMrChangedDiffs).
+ *   Fallback: every commit without a whole list gets its paths from its tree against its FIRST parent's tree, compared
+ *   level by level (diffCommitTrees; a tree listing is read once per call).
  *   Merge commits: a merge can legitimately carry a path no non-merge commit touches (the default branch renamed R to R2
- *   while the branch edited R; a conflict resolution equal to neither side). Each merge's tree against its first
- *   parent's therefore adds its paths to the set that ACCOUNTS for the MR's paths, and to nothing else: they are never
- *   attributed to a commit's own `paths`, so checks 2 and 3 keep excluding merge commits.
+ *   while the branch edited R; a conflict resolution equal to neither side). Each merge's difference to its first
+ *   parent (local repository, else trees) therefore adds its paths to the set that ACCOUNTS for the MR's paths, and to
+ *   nothing else: they are never attributed to a commit, so checks 2 and 3 keep excluding merge commits.
  *   Still inconsistent afterwards (the accounted set still misses an MR path), or a tree that cannot be read: throws
  *   naming it (the caller refuses under doc-first-inputs).
- * Known residual, accepted: in an MR that did NOT overflow, a truncated commit whose hidden paths all also appear in
- * another commit is not detected — the commit diff endpoint has no completeness signal, and walking trees for every
- * commit on every gate call is too costly.
- * Returns the commits with their `paths` replaced when the fallback ran, else the input list.
+ * Known residual, accepted (MCP-MR-52): in an MR that did NOT overflow, a truncated commit diff read from the API whose
+ * hidden paths all also appear in another commit is not detected. It closes when the local repository holds all the
+ * commits, because those lists are whole; walking trees for every other commit on every gate call is too costly.
+ * Only the lists of a call that passes this function are kept, a commit diff marked as not whole.
  */
-async function confirmCommitPaths({ client, projectId, mrIid, commits, merges, mrRead }) {
-  const union = new Set();
-  for (const c of commits) for (const p of c.paths) union.add(p);
-  const missingFrom = (set) => mrRead.paths.filter((p) => !set.has(p));
-  if (!mrRead.fromTrees && missingFrom(union).length === 0) return commits;
-
-  // Trees the MR read already walked in this call, then a one-slot cache: the previous commit's tree is the next
-  // commit's parent tree in the usual chain.
-  const known = mrRead.treeFiles || new Map();
-  let cachedSha = null;
-  let cachedFiles = null;
-  const treeOf = async (sha, what) => {
-    if (known.has(sha)) return known.get(sha);
-    if (cachedSha === sha) return cachedFiles;
-    try {
-      const files = await walkRecursiveTreeFiles(client, projectId, sha);
-      cachedSha = sha;
-      cachedFiles = files;
-      return files;
-    } catch (err) {
-      throw new Error(`MR !${mrIid}: the ${what} tree (${sha}) cannot be read, so the commit paths cannot be confirmed: ${err.message}`);
-    }
+async function confirmCommitPaths({ client, projectId, mrIid, commits, merges, mrRead, call }) {
+  // One report per commit whose paths are in (MCP-MR-56); the second count is the pass that reads trees.
+  const counter = (what, total) => {
+    let done = 0;
+    return () => {
+      done += 1;
+      if (call) call.progress(`doc-first: ${what} of commit ${done} of ${total}`);
+    };
   };
-  const derived = [];
-  const accounted = new Set();
-  const inOrder = commits.map((c) => ({ c, merge: false })).concat(merges.map((c) => ({ c, merge: true }))).sort((a, b) => a.c.idx - b.c.idx);
-  for (const { c, merge } of inOrder) {
+  const pathsRead = counter('paths', commits.length);
+  const whole = await commitPaths.mapBounded(commits, async (c) => {
+    const paths = await wholePathsOf(projectId, c);
+    if (paths !== null) pathsRead();
+    return paths;
+  });
+  const paths = whole.slice();
+  const unread = commits.map((_c, i) => i).filter((i) => whole[i] === null);
+  const missingFrom = (lists) => {
+    const set = new Set();
+    for (const list of lists) if (list !== null) for (const p of list) set.add(p);
+    return mrRead.paths.filter((p) => !set.has(p));
+  };
+  const accept = (mergePaths) => {
+    commits.forEach((c, i) => commitPaths.cachePut(projectId, c.sha, paths[i], whole[i] !== null));
+    mergePaths.forEach((list, i) => commitPaths.cachePut(projectId, merges[i].sha, list, true));
+    return commits.map((c, i) => Object.assign({}, c, { paths: paths[i] }));
+  };
+
+  if (!mrRead.fromTrees) {
+    await commitPaths.mapBounded(unread, async (i) => {
+      const c = commits[i];
+      const kept = commitPaths.cacheGet(projectId, c.sha);
+      paths[i] = kept !== undefined
+        ? kept.paths
+        : await commitPaths.shareRead(
+          `diff ${projectId} ${c.sha}`,
+          async () => pathsOfDiff(await restPaginated(client, ctxLib.projectPath(projectId, `/repository/commits/${c.sha}/diff`))),
+        );
+      pathsRead();
+    });
+  }
+  if ((!mrRead.fromTrees || unread.length === 0) && missingFrom(paths).length === 0) return accept([]);
+
+  const fromTrees = async (c, merge) => {
     if (c.firstParent === null) {
       throw new Error(`MR !${mrIid}: commit ${c.short} carries no parent id, so its paths cannot be derived from the trees`);
     }
-    // eslint-disable-next-line no-await-in-loop -- sequential on purpose: the one-slot cache relies on the order
-    const parentFiles = await treeOf(c.firstParent, `first-parent of ${merge ? 'merge ' : ''}commit ${c.short}`);
-    // eslint-disable-next-line no-await-in-loop -- see above
-    const commitFiles = await treeOf(c.sha, `${merge ? 'merge ' : ''}commit ${c.short}`);
-    const paths = pathsOfDiff(diffTreeFiles(parentFiles, commitFiles));
-    for (const p of paths) accounted.add(p);
-    if (!merge) derived.push(Object.assign({}, c, { paths }));
-  }
-  const stillMissing = missingFrom(accounted);
+    try {
+      return pathsOfDiff(await diffCommitTrees(client, projectId, c.firstParent, c.sha));
+    } catch (err) {
+      const what = `${err && err.treeSha === c.firstParent ? 'first-parent of ' : ''}${merge ? 'merge ' : ''}commit ${c.short}`;
+      throw new Error(`MR !${mrIid}: the ${what} tree (${err && err.treeSha}) cannot be read, so the commit paths cannot be confirmed: ${err.message}`);
+    }
+  };
+  const treesRead = counter('trees', unread.length);
+  await commitPaths.mapBounded(unread, async (i) => {
+    paths[i] = await fromTrees(commits[i], false);
+    whole[i] = paths[i];
+    treesRead();
+  });
+  const mergePaths = await commitPaths.mapBounded(merges, async (m) => (await wholePathsOf(projectId, m)) || fromTrees(m, true));
+  const stillMissing = missingFrom(paths.concat(mergePaths));
   if (stillMissing.length > 0) {
     throw new Error(
       `MR !${mrIid}: the commits' paths (read from their trees) still miss ${stillMissing.length} path(s) of the MR's changed files, ` +
         `first: ${stillMissing.slice(0, 5).join(', ')} — the per-commit paths cannot be confirmed complete`,
     );
   }
-  return derived;
+  return accept(mergePaths);
 }
 
 /** Resolves the Task kind for a `task/<iid>-...` branch from its `kind::` label. Returns `{kind}` or `{reason}`. */
@@ -652,7 +683,7 @@ async function readPackageStatuses({ client, projectId, reqPath, baseRef, headRe
  * "doc-first-inputs" entry instead. `naming` is the project config's
  * `naming` object; the Tech-Writer email is resolved here (see TECH-WRITER IDENTITY).
  */
-async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
+async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming, call }) {
   const refs = mr.diff_refs || {};
   const headRef = typeof refs.head_sha === 'string' && refs.head_sha !== '' ? refs.head_sha : mr.sha;
   const baseRef = refs.base_sha;
@@ -768,7 +799,7 @@ async function evaluateDocFirstLegs({ client, projectId, mr, mrIid, naming }) {
     // and 3 applies in every mode) are confirmed against (Task #1167).
     const mrRead = await readMrDiffPaths({ client, projectId, mr, mrIid });
     diffPaths = mrRead.paths;
-    commits = await confirmCommitPaths({ client, projectId, mrIid, commits, merges: read.merges, mrRead });
+    commits = await confirmCommitPaths({ client, projectId, mrIid, commits, merges: read.merges, mrRead, call });
     // Read in every mode: the asset paths in either lock decide what is a fact file (checks 1-3). Only
     // checks 4/5 need the head lock to exist.
     const lockRequired = active.has(RULE.reqCoverage) || active.has(RULE.bugEvidence);

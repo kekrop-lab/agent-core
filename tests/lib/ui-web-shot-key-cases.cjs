@@ -123,6 +123,25 @@ function keys(root, env = {}, versions = VERSIONS) {
 
 const changedKeys = (a, b) => ['story', 'other', 'sample'].filter((n) => a[n] !== b[n]);
 
+// UI-WEB-699: storybookSourceMaps of either file is in no key, and a file with nothing else counts as an absent one. A computed
+// require asks for the whole tree (UI-WEB-638), so the file list counts too.
+for (const whole of [false, true]) {
+  const files = Object.assign({}, BASE, whole ? { 'src/ui/base/g/button/button.tsx': "export const f = require.context('./', false);\n" } : {});
+  for (const rel of ['.claude/ui-web.json', '.claude/ui-react-native.json']) {
+    check(`UI-WEB-699 ${rel}${whole ? ', whole tree' : ''}: switched, created and removed, the keys are the same`, () => {
+      delete files[rel];
+      const absent = keys(project(files));
+      const alone = keys(project(Object.assign({}, files, { [rel]: json({ storybookSourceMaps: false }) })));
+      assert.deepStrictEqual(changedKeys(absent, alone), []);
+      const plain = keys(project(Object.assign({}, files, { [rel]: json({ viewport: '800x600' }) })));
+      for (const value of [true, false]) {
+        const switched = keys(project(Object.assign({}, files, { [rel]: json({ viewport: '800x600', storybookSourceMaps: value }) })));
+        assert.deepStrictEqual(changedKeys(plain, switched), []);
+      }
+    });
+  }
+}
+
 // One project, one change per row: the keys that must differ, and no others.
 const root = project(BASE);
 const before = keys(root);
@@ -362,7 +381,7 @@ check('UI-WEB-637 a file a configuration names by a literal string is in every k
   assert.deepStrictEqual(changedKeys(a, keys(r)), ALL);
 });
 
-for (const [name, body] of [['a script', '<script>1</script>'], ['a handler', '<b onclick="x()">'], ['a frame of its own', '<iframe srcdoc="x"></iframe>'], ['a base', '<base href="../">'], ['a link that leaves the tree', '<img src="../../../../../../../../gone.png">'], ['a root path', '<img src="/x.png">']]) {
+for (const [name, body] of [['a script that loads', '<script>fetch("x")</script>'], ['a handler', '<b onclick="x()">'], ['a frame of its own', '<iframe srcdoc="x"></iframe>'], ['a base', '<base href="../">'], ['a link that leaves the tree', '<img src="../../../../../../../../gone.png">'], ['a root path', '<img src="/x.png">']]) {
   check(`UI-WEB-633 a sample with ${name} has the whole tree in its key`, () => {
     const r = project({ ...BASE, [SAMPLE]: body });
     assert.notStrictEqual(keys(r).wholeOfSample, null);
@@ -379,7 +398,7 @@ check('UI-WEB-633 a sample that frames a page reads what that page loads', () =>
 });
 
 check('UI-WEB-640 a tolerance moves no key that holds the whole tree either', () => {
-  const r = project({ ...BASE, [SAMPLE]: '<script>1</script>' });
+  const r = project({ ...BASE, [SAMPLE]: '<script>fetch("x")</script>' });
   const a = keys(r);
   assert.notStrictEqual(a.wholeOfSample, null);
   write(r, '.claude/ui-web.json', json({ viewport: '800x600', pixelTolerance: 0.5 }));

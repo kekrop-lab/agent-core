@@ -554,6 +554,7 @@ const append = (root, f) => fs.appendFileSync(path.join(root, ...f.split('/')), 
 {
   const layers = tmp('ui-board-layers');
   for (const l of ['ui', 'ui-web']) fs.cpSync(path.join(REPO, 'stack', l), path.join(layers, 'stack', l), { recursive: true });
+  put(layers, 'tooling/project-layout.cjs', fs.readFileSync(path.join(REPO, 'tooling', 'project-layout.cjs')));
   const root = project();
   const first = board(root, BASE, CACHE, { layers });
   eq('UI-BRD-58 the board of a copy of the layers writes its cache and looks up every story', JSON.stringify([0, IDS]), JSON.stringify([first.status, first.opened]));
@@ -565,7 +566,9 @@ const append = (root, f) => fs.appendFileSync(path.join(root, ...f.split('/')), 
   const same = board(root, BASE, CACHE, { layers, launchFail: true });
   eq('UI-BRD-58 a change to a file the lookup does not run leaves the cache in use: nothing is opened', JSON.stringify([0, []]), JSON.stringify([same.status, same.opened]));
   eq('UI-BRD-58 and the fingerprint is the same', f0, JSON.parse(readCache(root)).fingerprint);
-  for (const rel of ['ui/tooling/ui-board.cjs', 'ui/tooling/ui-board-story-cache.cjs', 'ui/tooling/ui-browser.cjs', 'ui-web/tooling/ui-web-renderer.cjs', 'ui-web/templates/storybook-preview.ts']) {
+  for (const rel of ['ui/tooling/ui-board.cjs', 'ui/tooling/ui-board-story-cache.cjs', 'ui/tooling/ui-board-delta.cjs', 'ui/tooling/ui-linkage.cjs',
+    'ui/tooling/ui-entities.cjs', 'ui/tooling/ui-root.cjs', 'ui/tooling/ui-browser.cjs', 'ui/tooling/ui-workers.cjs', 'ui/tooling/ui-screenshots-core.cjs',
+    'ui-web/tooling/ui-web-renderer.cjs', 'ui-web/templates/storybook-preview.ts', '../tooling/project-layout.cjs']) {
     const before = JSON.parse(readCache(root)).fingerprint;
     fs.appendFileSync(path.join(layers, 'stack', ...rel.split('/')), '\n// changed\n');
     const run = board(root, BASE, CACHE, { layers });

@@ -41,8 +41,10 @@ function create(options) {
   };
   return {
     sample: (file, id) => call(`sample ${id} ${path.basename(file)}`, () => inner.sample(file, id)),
-    story: (storyId) => call(`story ${storyId}`, () => inner.story(storyId)),
-    storyParams: (storyId) => call(`params ${storyId}`, () => inner.storyParams(storyId)),
+    story: (storyId, more) => call(`story ${storyId}`, () => inner.story(storyId, more)),
+    screenStory: (storyId, width) => call(`screenStory ${storyId} ${width}`, () => inner.screenStory(storyId, width)),
+    forget: (ids) => inner.forget(ids),
+    storyParams: (storyId, options) => call(`params ${storyId}`, () => inner.storyParams(storyId, options)),
     async close() {
       if (process.env.UI_FAKE_CONCURRENT_LOG) fs.appendFileSync(process.env.UI_FAKE_CONCURRENT_LOG, `max ${max} calls ${calls} workers ${options.workers}\n`);
       inner.close();

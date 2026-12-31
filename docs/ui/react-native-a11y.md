@@ -82,9 +82,9 @@ All lines are sorted by line text in byte order. With none, or with only `DEBT-M
 
 ### UI-RNA-12 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
 - **kind:** req
-- **depends:** UI-RNA-11, UI-WA-8, UI-RN-3, UI-RN-67
+- **depends:** UI-RNA-11, UI-WA-8, UI-RN-3, UI-RN-67, UI-RNA-58
 
-`scan` and `self-test` exit 0 when clean and 1 when there is a finding, when the browser cannot start, when a story fails to render or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. They exit 2 on a usage error or a bad config (UI-RN-3), including an `--out` inside the `design/baselines` folder of an entity (UI-RN-67), as UI-WA-8 says for the web.
+`scan` and `self-test` exit 0 when clean and 1 when there is a finding, when the browser cannot start, when a story fails to render or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. A story or screen state that did not open twice is a finding and the run goes on, and the stop after 5 of them exits 1 too (UI-RNA-58). They exit 2 on a usage error or a bad config (UI-RN-3), including an `--out` inside the `design/baselines` folder of an entity (UI-RN-67), as UI-WA-8 says for the web.
 The job passes the exit status through, so a status other than 0 turns it red.
 
 ### UI-RNA-13 — The axe scan covers the root element of the story with the rules tagged WCAG 2.2 A and AA, and every violation node is a finding
@@ -117,9 +117,9 @@ The route command `UI_RN_ROUTES` (UI-RNA-44) is set in the same hook by the same
 
 ### UI-RNA-17 — A screen is opened, its steps are run, and the whole page is scanned and walked, with the finding lines of the web gate
 - **kind:** req
-- **depends:** UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-16, UI-RNA-35, UI-RNA-38, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-RNA-46, UI-WA-19, UI-WA-20, UI-WA-21
+- **depends:** UI-RNA-13, UI-RNA-14, UI-RNA-15, UI-RNA-16, UI-RNA-35, UI-RNA-38, UI-RNA-40, UI-RNA-41, UI-RNA-42, UI-RNA-46, UI-WA-19, UI-WA-20, UI-WA-21, UI-RNA-58
 
-A screen is opened under `UI_RN_APP_URL` at the `viewport` of the config, and its settle wait, setup, steps, the axe scan and the walk are those of UI-WA-19 with the whole document as the root, or the dialog element for a state with a `dialog` (UI-RNA-38), run for each of its states. Its findings are the lines of UI-WA-20 (`AXE - screen <id> <rule-id> <target>`, the three keyboard lines, `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle`, `SCREEN-FAILED - screen <id> step <i>`, `SCREEN-FAILED - screen <id> setup` and `SCREEN-FAILED - screen <id> dialog`) and the four lines of UI-RNA-38, UI-RNA-40, UI-RNA-41 and UI-RNA-42 (`DIALOG-MISSING`, `DIALOG-FOCUS-ESCAPED`, `DIALOG-ESCAPE-NOT-CLOSED`, `KEYBOARD-EMPTY`, each with the fields of UI-WA-20), with the state written as UI-RNA-35 says. With route coverage on, `SCREEN-NO-ROUTE - screen <id>[/<state-name>] <path>` is a finding of the same shape (UI-RNA-46); it is no result of opening the screen.
+A screen is opened under `UI_RN_APP_URL` at the `viewport` of the config, and its settle wait, setup, steps, the axe scan and the walk are those of UI-WA-19 with the whole document as the root, or the dialog element for a state with a `dialog` (UI-RNA-38), run for each of its states. Its findings are the lines of UI-WA-20 (`AXE - screen <id> <rule-id> <target>`, the three keyboard lines, `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle`, `SCREEN-FAILED - screen <id> step <i>`, `SCREEN-FAILED - screen <id> setup`, `SCREEN-FAILED - screen <id> dialog` and `SCREEN-FAILED - screen <id> open` of UI-RNA-58) and the four lines of UI-RNA-38, UI-RNA-40, UI-RNA-41 and UI-RNA-42 (`DIALOG-MISSING`, `DIALOG-FOCUS-ESCAPED`, `DIALOG-ESCAPE-NOT-CLOSED`, `KEYBOARD-EMPTY`, each with the fields of UI-WA-20), with the state written as UI-RNA-35 says.
 
 ### UI-RNA-50 — Every listed screen is checked on every run of both jobs, and so is the route check when route coverage is on
 - **kind:** req

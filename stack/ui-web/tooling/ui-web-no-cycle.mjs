@@ -56,18 +56,32 @@ function maskedCode(text) {
   return { code, literals };
 }
 
-const FROM_RE = /\b(?:import|export)\b[^;"]*?(?<![\w$.])from\s*"§(\d+)"/g;
+// The keyword and the `from` with no quote or semicolon between them, read in one pass, so that a text of many keywords is read once.
+const FROM_SCAN_RE = /\b(?:import|export)\b|[;"]|(?<![\w$.])from\s*"§(\d+)"/g;
 const SIDE_EFFECT_RE = /(?<![\w$.])import\s*"§(\d+)"/g;
 const CALL_RE = /(?<![\w$.])(?:require|import)\s*\(\s*"§(\d+)"\s*\)/g;
+// The name of an import or export may be a string (ES2022), in the braces and after `* as`. The scan above stops at its quote, so these two
+// read the statement by its grammar. A default binding is read only behind white space, so that no run of text is read from two keywords.
+const BRACES_FROM_RE = /\b(?:import|export)\b\s*(?:type\b\s*)?(?:(?<=\s)[^\s{},;"*=()]+\s*,\s*)?\{(?:"§\d+"|[^{};"])*\}\s*from\s*"§(\d+)"/g;
+const STAR_FROM_RE = /\b(?:import|export)\b\s*(?:type\b\s*)?\*\s*as\s*"§\d+"\s*from\s*"§(\d+)"/g;
 
 export function specifiersOf(text) {
   const { code, literals } = maskedCode(text);
   const out = new Set();
-  for (const re of [FROM_RE, SIDE_EFFECT_RE, CALL_RE]) {
-    for (const m of code.matchAll(re)) {
-      const spec = literals[Number(m[1])];
-      if (spec !== null && spec !== undefined) out.add(spec);
+  const add = (number) => {
+    const spec = literals[Number(number)];
+    if (spec !== null && spec !== undefined) out.add(spec);
+  };
+  let open = false;
+  for (const m of code.matchAll(FROM_SCAN_RE)) {
+    if (m[1] === undefined) open = m[0].length > 1;
+    else {
+      if (open) add(m[1]);
+      open = false;
     }
+  }
+  for (const re of [SIDE_EFFECT_RE, CALL_RE, BRACES_FROM_RE, STAR_FROM_RE]) {
+    for (const m of code.matchAll(re)) add(m[1]);
   }
   return [...out];
 }

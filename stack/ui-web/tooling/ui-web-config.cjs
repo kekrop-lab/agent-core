@@ -17,6 +17,8 @@
 //              of distinct positive integers, no default (without it a screen is compared at the width of `viewport`). Read and validated
 //              by the screenshot job only, through loadConfig(root, {screenWidths: true}); every other reader accepts the key and
 //              ignores its value (UI-WEB-217)
+//   storybookSourceMaps  boolean: false leaves the source maps out of every stored Storybook build (UI-WEB-697); default true. Every
+//              reader checks the type and takes no other meaning from it (ui-source-maps.cjs)
 // No key says where the baselines lie: they are `design/baselines/<state>.png` in the folder of each entity (UI-SCB-1), and the
 // key `baselines` of the old layout is refused with a message that names the migration section (UI-WEB-122).
 // Paths are relative to the application root, with "/" separators. Any other key, an unreadable file or a value of
@@ -33,6 +35,7 @@ const { MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 const { isInside, listFiles } = require('../../ui/tooling/ui-files.cjs');
 const { parseScreens: parseScreensShared } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
+const { SWITCH_KEY, switchError } = require('../../ui/tooling/ui-source-maps.cjs');
 
 const CONFIG_REL = '.claude/ui-web.json';
 const PATH_KEYS = ['style', 'tokens'];
@@ -96,12 +99,15 @@ function loadConfig(root, options) {
       cfg.screens = parseScreens(raw.screens, root);
     } else if (BOARD_KEYS.includes(key)) {
       // Read and validated by ui-board.cjs only (UI-BRD-77): every other reader accepts the key and ignores its value.
+    } else if (key === SWITCH_KEY) {
+      const complaint = switchError(CONFIG_REL, raw[key]);
+      if (complaint !== null) throw new ConfigError(complaint);
     } else if (key === SCREEN_WIDTH_KEY) {
       if (readScreenWidths) cfg.screenWidths = parseScreenWidths(raw[key]);
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {
-      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS, SCREEN_WIDTH_KEY].join(', ')})`);
+      throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL} (known: ${[...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS, SCREEN_WIDTH_KEY, SWITCH_KEY].join(', ')})`);
     }
   }
   return cfg;

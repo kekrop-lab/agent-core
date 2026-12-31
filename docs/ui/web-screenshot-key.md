@@ -17,9 +17,9 @@ Resolving a reference takes every file that can win: each extension, an `index` 
 
 ### UI-WEB-633 — The key of a sample holds the sample file and every file it links, transitively
 - **kind:** req
-- **depends:** UI-WEB-267, UI-WEB-274, UI-WEB-305, UI-WEB-631, UI-WEB-635, UI-WEB-638, UI-WEB-675, UI-WEB-679
+- **depends:** UI-WEB-267, UI-WEB-274, UI-WEB-305, UI-WEB-631, UI-WEB-635, UI-WEB-638, UI-WEB-675, UI-WEB-679, UI-WEB-693
 
-The key of a sample render holds the sample file and, transitively, every file the page can load from it: stylesheets and what they import or name by `url()`, images and `srcset` entries, fonts, referenced `svg` files, scripts and framed documents, the generated style and icon copies it links included. A sample that runs a script, or links what the key cannot follow, has the whole source tree in its key (UI-WEB-638).
+The key of a sample render holds the sample file and, transitively, every file the page can load from it: stylesheets and what they import or name by `url()`, images and `srcset` entries, fonts, referenced `svg` files, scripts and framed documents, the generated style and icon copies it links included. A sample whose script fails UI-WEB-693, or links what the key cannot follow, has the whole source tree in its key (UI-WEB-638).
 A plain path inside the source tree, not one git ignores, that the sample links and no file is at puts that path, as missing, into its key, not the whole tree; the file appearing is a new key. A path that leaves the source tree or cannot be read as a path widens.
 The sample of a combination (UI-WEB-267) is keyed by the composed page (UI-WEB-274) and everything that page links, so an edited source sample is a new key only when the composed page or what it links changes. The key of a drift snapshot (UI-WEB-305) holds the sample and the window width it is read at.
 
@@ -72,17 +72,17 @@ It holds the name and value of every variable that can enter the build: `NODE_EN
 
 ### UI-WEB-640 — Every key holds the layer's files and the settings that change a picture, and no setting that only judges one
 - **kind:** req
-- **depends:** UI-WEB-3, UI-WEB-27, UI-WEB-28, UI-WEB-281, UI-WEB-296, UI-WEB-631, UI-WEB-635
+- **depends:** UI-WEB-3, UI-WEB-27, UI-WEB-28, UI-WEB-281, UI-WEB-296, UI-WEB-631, UI-WEB-635, UI-WEB-699
 
 Every key holds the content of the vendored layers under `.claude/stack/`, so an upgrade that changes the renderer, the settle rules or a geometry rule renders again.
-Of `.claude/ui-web.json` it holds values, not the file as text: those of every key except `channelTolerance`, `pixelTolerance` and `screenWidths`. `channelTolerance` and `pixelTolerance` (UI-WEB-28) only judge, so a changed tolerance renders nothing and judges the kept pictures by the new value. The width of a screen render (UI-WEB-281) and the outset of a sample or story (UI-WEB-27, UI-WEB-296) are part of the key of that render, not of every key.
+Of `.claude/ui-web.json` it holds values, not the file as text: those of every key except `channelTolerance`, `pixelTolerance`, `screenWidths` and `storybookSourceMaps` (UI-WEB-699). `channelTolerance` and `pixelTolerance` (UI-WEB-28) only judge, so a changed tolerance renders nothing and judges the kept pictures by the new value. The width of a screen render (UI-WEB-281) and the outset of a sample or story (UI-WEB-27, UI-WEB-296) are part of the key of that render, not of every key.
 
 ### UI-WEB-641 — The key does not see the time, random data, or what an image or an install fetches under an unchanged name
 - **kind:** info
 - **depends:** UI-WEB-631, UI-WEB-639, UI-WEB-642, UI-WEB-674
 
 These are accepted limits of the kept pictures; the runs that read no store render them afresh.
-A story that shows the current date or time, random data or another value of the run keeps the picture it had when it was rendered.
+A story or a sample that shows the current date or time, random data or another value of the run keeps the picture it had when it was rendered.
 An image pushed again under the same reference with the same versions is taken for the same image, fonts and system libraries included.
 What an install script, a CI hook or a remote CI include downloads or writes into an ignored file, without a change of a file of the source tree, is not seen unless the build reads it by an import or it is an `.env*` file.
 A third-party stylesheet function or mixin that loads a file of the project by a path put together from parts at build time is not seen (UI-WEB-674).
@@ -104,10 +104,11 @@ In a stylesheet (UI-WEB-632), an HTML file (UI-WEB-633) and a configuration (UI-
 
 ### UI-WEB-676 — A script is read only for the forms of loading the layer knows, and any other use of a loading name widens the key
 - **kind:** req
-- **depends:** UI-WEB-632, UI-WEB-638, UI-WEB-637
+- **depends:** UI-WEB-632, UI-WEB-638, UI-WEB-637, UI-WEB-693
 
 The read forms are `import('x')`, `require('x')`, `require.resolve('x')`, `new URL('x', import.meta.url)`, `import.meta.env`, `module.exports` and `module.id`. `typeof require` and `require &&` load nothing, and so for `module` and `System`; `typeof` of a call or of a member is judged as that call or member. A property, a key or a local declaration of one of these names loads nothing. A name declared with `declare` is the global one, not a local one, and a parameter is local in its own function only. In a configuration script of the project `import.meta.url`, `.dirname` and `.filename` load nothing; UI-WEB-637 judges what the configuration does with them.
 Any other use of `import.meta`, `require`, `module` or `System`, one reached through the global object included, and a dynamic `import` of no literal widen the key to the whole source tree (UI-WEB-638).
+The scripts of a sample page are judged by UI-WEB-693 instead.
 
 ### UI-WEB-677 — A stylesheet or a template written inside a script is read like a file of its kind
 - **kind:** req
@@ -134,6 +135,59 @@ Every file that any spelling names is in the key.
 
 ### UI-WEB-680 — A script that cannot be parsed is checked by its text, which widens more readily
 - **kind:** req
-- **depends:** UI-WEB-632, UI-WEB-638, UI-WEB-676, UI-WEB-677
+- **depends:** UI-WEB-632, UI-WEB-638, UI-WEB-676, UI-WEB-677, UI-WEB-693
 
 In a script the layer cannot parse, a use of a loading name is looked for in the text: what is left of those names once the read forms of UI-WEB-676 are taken out widens the key to the whole source tree (UI-WEB-638), a local declaration of one included. A component in such a file widens too. Every quoted string of it that names a file is a reference, and one that holds what only a stylesheet holds is read as UI-WEB-677 says.
+The scripts of a sample page are judged by UI-WEB-693 instead.
+
+### UI-WEB-693 — A script of a sample page that is read as loading nothing leaves the key narrow
+- **kind:** req
+- **depends:** UI-WEB-633, UI-WEB-638, UI-WEB-676, UI-WEB-677, UI-WEB-679, UI-WEB-680, UI-WEB-694, UI-WEB-695, UI-WEB-696, UI-WEB-702, UI-WA-97
+
+In a sample render (UI-WEB-633), framed pages included, a classic or `type="module"` script, inline or a tree file, loads nothing only when UI-WEB-694 to UI-WEB-696 and UI-WEB-702 accept it whole; UI-WEB-676, UI-WEB-677 and UI-WEB-680 do not judge it.
+The whole source tree enters the key (UI-WEB-638) for any other script or `type`, a `src` naming no file of the tree, a script attribute but `src`, `type`, `defer`, `async`, `id`, `nonce`, `nomodule`, `crossorigin` and `data-*`, an `on...` attribute, `srcdoc` and a script in an SVG file.
+So does, in a page with a script, uncertain markup: an unmatched or unclosed tag, a quote in an unquoted value, `<noscript>`, `<plaintext>`, a script in `<template>`, `<svg>` or `<math>`, text directly in a `<template>`, or `&` or `<` in a script behind `<svg>` or `<math>`.
+A string of a read script naming a tree file, seen from the page's or script's folder, puts it in the key (UI-WEB-679).
+The accessibility job keeps no result of a sample (UI-WA-97).
+
+### UI-WEB-694 — A sample script finds, walks and changes elements by the names listed here
+- **kind:** req
+- **depends:** UI-WEB-693, UI-WEB-695, UI-WEB-696, UI-WEB-702
+
+Every name a script of UI-WEB-693 uses is one listed here, in UI-WEB-695 or in UI-WEB-702, or, used by itself, one it declares where the use stands (UI-WEB-695); any other widens the key, as `fetch`, `this`, `innerHTML`, `style` or `src`. Listed, in the forms of UI-WEB-696:
+`document`, `window`, `Array`, `from`, `querySelector`, `querySelectorAll`, `getElementById`, `getElementsByClassName`, `getElementsByTagName`, `closest`, `matches`, `documentElement`, `body`, `shadowRoot`, `activeElement`, `parentElement`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `forEach`, `map`, `filter`, `find`, `some`, `every`, `includes`, `indexOf`, `slice`, `item`, `length`, `textContent`, `show`, `showModal`, `showPopover`, `hidePopover`, `togglePopover`, `close`, `classList`, `add`, `remove`, `toggle`, `replace`, `contains`, `getAttribute`, `hasAttribute`.
+
+### UI-WEB-695 — A sample script may listen, focus, scroll and compute plain values by the names listed here
+- **kind:** req
+- **depends:** UI-WEB-641, UI-WEB-693, UI-WEB-694, UI-WEB-696
+
+Beside the names of UI-WEB-694 these are listed for a script of UI-WEB-693:
+`addEventListener`, `target`, `currentTarget`, `key`, `preventDefault`, `stopPropagation`, `focus`, `blur`, `scrollIntoView`, `scrollTo`, `scrollBy`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `innerWidth`, `innerHeight`;
+`String`, `Number`, `Boolean`, `toString`, `toFixed`, `padStart`, `Math`, `random`, `floor`, `ceil`, `round`, `min`, `max`, `Date`, `now`, `getTime`, `getFullYear`, `getMonth`, `getDate`, `getHours`, `getMinutes`, `toLocaleDateString`, `toLocaleTimeString`, `toISOString`.
+Reading the time, a random number or the window size does not widen the key; what a kept picture then shows is the limit of UI-WEB-641.
+Declaring a name by which the browser's global object can load, as `fetch`, `open`, `parent`, `top` or `location`, widens.
+`addEventListener` is only called, its listener a function written there or one the script declares.
+
+### UI-WEB-696 — A sample script keeps the key narrow only in the forms stated here
+- **kind:** req
+- **depends:** UI-WEB-693, UI-WEB-694
+
+A script of UI-WEB-693 passes only in forms read with certainty; any other widens the key, as an object literal (`{}` too), destructuring, a default or rest parameter, a class, a regular expression, a tagged template, `var` outside a function, `import`, `export`, `with`, `new` but `new Date`, brackets on a value without a number in them, `<!--` or `-->`, nesting deeper than 100, or a line starting with `(`, `[`, a template, `+`, `-`, `/` or `*` that could go on with the one above.
+The only properties assigned are `hidden`, `open`, `checked`, `selected`, `disabled`, `indeterminate`, `inert`, `value`, `className`, `tabIndex`, `scrollTop` and `scrollLeft`; each may be read but `open`.
+`setAttribute`, `removeAttribute` and `toggleAttribute` are only called, with a literal first argument among `hidden`, `open`, `checked`, `selected`, `disabled`, `inert`, `readonly`, `required`, `tabindex`, `role`, `popover`, `aria-*` and `data-*`.
+
+### UI-WEB-702 — A sample script may move nodes of its page and ask whether a media query holds
+- **kind:** req
+- **depends:** UI-WEB-693, UI-WEB-694, UI-WEB-696
+
+A script of UI-WEB-693 may read `parentNode` and `content`, and may only call `append`, `prepend`, `before`, `after`, `replaceWith`, `replaceChildren`, `appendChild` and `insertBefore`, every argument surely a node; any other, a string or number included, widens.
+A node is what `querySelector`, `getElementById` or `closest` returns; a name, never assigned, declared once as that or as the first parameter of a function written in `forEach`, `map`, `filter`, `find`, `some` or `every` of a `querySelectorAll` or `getElementsBy...` result; or `parentNode`, `parentElement`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `body`, `documentElement`, `activeElement` or `content` of a node, `content` only where its selector is `template` plus attributes, classes or an id. Files a `<template>` names are in the key.
+`matchMedia` is only called, with one literal string, and only its `matches` is read; like the window size it does not widen.
+
+### UI-WEB-699 — `storybookSourceMaps` is in no screenshot or accessibility key, and a change of it alone selects nothing
+- **kind:** req
+- **depends:** UI-RN-21, UI-RN-79, UI-WA-94, UI-WEB-39, UI-WEB-286, UI-WEB-640, UI-WEB-697
+
+No key holds `storybookSourceMaps` of `.claude/ui-web.json` or of `.claude/ui-react-native.json`: a key that holds either file holds its values without this one, and a file with no other key counts as an absent one.
+A change of either file that differs from the target in this key alone is no change to a selection: it selects no element, screen or layout (UI-WEB-39, UI-WEB-286, UI-RN-21) and no accessibility screen (UI-WA-94). A file that is no JSON object on either side, and any other difference, select as before.
+So the switch adds no render and no scan, also in the React Native jobs, which keep no picture.

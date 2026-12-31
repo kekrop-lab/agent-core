@@ -26,7 +26,7 @@ trap 'rm -rf "$W"' EXIT
 FAILS=0
 fail() { FAILS=$((FAILS + 1)); echo "FAIL [$1]: $2"; }
 
-ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven tests-maven-jdk25 agent-layers-sync-test tests-playwright tests-eslint"
+ALL="tests-core tests-core-coreutils tests-core-curl tests-alpine tests-maven tests-maven-jdk25 agent-layers-sync-test tests-playwright tests-eslint tests-readers"
 CU="tests-core tests-core-coreutils"   # the two groups that always run
 
 # sel <paths-with-newlines-or-empty> [extra selector args...] - sets RC and OUT
@@ -142,7 +142,7 @@ sel "stack/ui/tooling/ui-board.cjs
 sel "stack/ui/tooling/ui-board-reporter.js
 "; runs "A18 the board reporter runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui/tooling/ui-png.cjs
-"; runs "A18 ui-png.cjs runs tests-playwright and tests-eslint (the RN config reads it)" "$CU tests-playwright tests-eslint"
+"; runs "A18 ui-png.cjs runs tests-playwright, tests-eslint (the RN config reads it) and tests-readers" "$CU tests-playwright tests-eslint tests-readers"
 sel "stack/ui/tooling/ui-a11y-core.cjs
 "; runs "A18 the shared a11y engine runs tests-playwright" "$CU tests-playwright"
 sel "stack/ui-react-native/tooling/ui-rn-a11y.cjs
@@ -175,6 +175,18 @@ sel "tests/ui-rn-screen.test.sh
 sel "stack/angular/structure.md
 stack/angular/invariants.md
 "; runs "A19 a layer doc of stack/angular does not run tests-eslint" "$CU"
+sel "stack/ui-web/tooling/ui-web-shot-key.cjs
+"; runs "A20 the picture key runs tests-readers" "$CU tests-playwright tests-readers"
+sel "stack/ui/tooling/ui-story-parameters.cjs
+"; runs "A20 the tokenizer runs tests-readers" "$CU tests-playwright tests-readers"
+sel "tests/reader-parity-known.json
+"; runs "A20 the list of known differences runs tests-readers" "$CU tests-readers"
+sel "tests/reader-parity.test.sh
+"; runs "A20 its own test file" "$CU tests-readers"
+sel "scripts/docker/agent-core-own-parsers/fetch.sh
+"; runs "A20 its image runs tests-readers" "$CU tests-readers"
+sel "stack/ui-web/tooling/ui-web-a11y.cjs
+"; runs "A20 a tool that is no reader does not run tests-readers" "$CU tests-playwright"
 sel "docs/x.md
 stack/java/y
 "; runs "A14 union of two changes" "$CU tests-maven"

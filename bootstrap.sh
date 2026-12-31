@@ -587,6 +587,36 @@ git -C "$TARGET" rev-parse --is-inside-work-tree >/dev/null 2>&1 && TARGET_IS_GI
 MANIFEST_REL=".claude/instructions.yml"
 MANIFEST_ABS="$TARGET/$MANIFEST_REL"
 
+# tooling/apply.sh names a file in AGENT_CORE_WRITTEN_FILE to learn what this run wrote, so that it never takes
+# a person's concurrent change for its own. A line is "<state><TAB><path>": a sha256, "gone", "pending" (about to
+# be written), "kept" (not written after all) or "theirs" (someone had changed it before this run rewrote it).
+# Every new write of a target file goes through here, and under a path of apply.sh's SYNC_PATHS.
+journal() { [ -z "${AGENT_CORE_WRITTEN_FILE:-}" ] || printf '%s\t%s\n' "$1" "$2" >> "$AGENT_CORE_WRITTEN_FILE"; }
+content_id() {
+  local sum
+  [ -f "$TARGET/$1" ] || { echo gone; return 0; }
+  sum="$(sha256sum < "$TARGET/$1")"
+  echo "${sum%% *}"
+}
+journaled() { # <path relative to the target> <command that may write it> [args...]
+  local rel="$1" before after dirty=0
+  shift
+  [ -n "${AGENT_CORE_WRITTEN_FILE:-}" ] || { "$@"; return; }
+  before="$(content_id "$rel")"
+  if [ "$TARGET_IS_GIT" -eq 1 ] && git -C "$TARGET" rev-parse --verify --quiet HEAD >/dev/null; then
+    git -C "$TARGET" diff --quiet HEAD -- "$rel" || dirty=1
+  fi
+  journal pending "$rel"
+  "$@"
+  after="$(content_id "$rel")"
+  if [ "$after" = "$before" ]; then
+    journal kept "$rel"
+  else
+    [ "$dirty" = 0 ] || journal theirs "$rel"
+    journal "$after" "$rel"
+  fi
+}
+
 # --layers is optional everywhere, including on a first run: the manifest
 # already records which layers this consumer selected, and re-deriving it from
 # there is what lets a trampoline call this with nothing but --target and
@@ -1779,6 +1809,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
   [ "${#LAYER_SRC[@]}" -gt 0 ] || continue
 
   mkdir -p "${LAYER_DIRS[@]}"
+  for DEST_REL in "${LAYER_DEST[@]}"; do journal pending "$DEST_REL"; done
   # Read from the tag's git objects, never a checkout: safe from any branch, even a dirty one.
   git -C "$SOURCE_REPO" cat-file --batch < "$TMP_FILES.shas" | node "$SPLIT_JS" "$RAW_DIR" "${#LAYER_SRC[@]}"
 
@@ -1976,6 +2007,7 @@ for LAYER in "${LAYER_ARR[@]}"; do
       exit 1
     fi
     printf '%s  %s\n' "$HASH" "${LAYER_DEST[IDX]}" >> "$TMP_FILES.hashes"
+    journal "$HASH" "${LAYER_DEST[IDX]}"
     IDX=$((IDX + 1))
   done < "$TMP_FILES.sums"
   if [ "$IDX" -ne "${#LAYER_DEST[@]}" ]; then
@@ -2002,6 +2034,7 @@ while IFS= read -r STALE_REL; do
   esac
   if [ -f "$TARGET/$STALE_REL" ]; then
     rm -f "$TARGET/$STALE_REL"
+    journal gone "$STALE_REL"
     echo "Removed stale vendored file (no longer part of [$LAYERS] at $TAG): $STALE_REL"
     # Drop the directory too if the removal emptied it (e.g. a dropped
     # stack/<name> layer); rmdir refuses on a non-empty directory, so this can
@@ -2049,6 +2082,7 @@ done < "$TMP_FILES.stale"
   echo "# Do not hand-edit this file — re-run bootstrap.sh to regenerate it."
   sort -k2 "$TMP_FILES.hashes"
 } > "$MANIFEST_ABS"
+journal "$(content_id "$MANIFEST_REL")" "$MANIFEST_REL"
 rm -f "$TMP_FILES.hashes"
 
 echo "Vendored layers [$LAYERS] from $SOURCE_URL@$TAG into $TARGET/.claude/"
@@ -2637,6 +2671,12 @@ const PARKED_TASKS = {
   shell: 'bash',
   command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/parked-tasks.cjs"',
   statusMessage: 'Parked Tasks check',
+};
+const SESSION_NAME = {
+  type: 'command',
+  shell: 'bash',
+  command: 'node "$CLAUDE_PROJECT_DIR/.claude/tooling/hooks/session-name.cjs"',
+  statusMessage: 'session-name (name the session <project> · <topic>)',
 };
 const GLAB_IDENTITY = {
   type: 'command',
@@ -3241,6 +3281,7 @@ for (const prevPath of readLines(prevRoleHooksFile)) {
 }
 upsert(group(data.hooks, 'SessionStart'), 'version-check.cjs', VERSION_CHECK, 'startup');
 upsert(group(data.hooks, 'SessionStart'), 'parked-tasks.cjs', PARKED_TASKS, 'startup|clear');
+upsert(group(data.hooks, 'UserPromptSubmit'), 'session-name.cjs', SESSION_NAME);
 const hooksChanged = JSON.stringify(data.hooks) !== hooksBefore;
 
 // subagentStatusLine is retired, never added or set (VEN-ROW-10). The key is removed only when its command is
@@ -3580,10 +3621,10 @@ NODE_EOF
   rm -f "$merge_js"
 }
 
-wire_gitlab_ci
-wire_gitattributes
-wire_gitignore
-wire_settings_json
+journaled .gitlab-ci.yml wire_gitlab_ci
+journaled .gitattributes wire_gitattributes
+journaled .gitignore wire_gitignore
+journaled .claude/settings.json wire_settings_json
 
 # ---------------------------------------------------------------------------
 # Step 5 — seed the project-owned halves of the vendored seams.
@@ -3655,21 +3696,21 @@ seed_project_file() {
   echo "project file: $dest_rel seeded from $template_rel — $advice"
 }
 
-seed_project_file ".claude/templates/workflow_overrides.md" ".claude/workflow_overrides.md" \
+journaled ".claude/workflow_overrides.md" seed_project_file ".claude/templates/workflow_overrides.md" ".claude/workflow_overrides.md" \
   'ships filled with "no deviations" — edit it only where this project genuinely differs'
-seed_project_file ".claude/templates/project_params.md" ".claude/project_params.md" \
+journaled ".claude/project_params.md" seed_project_file ".claude/templates/project_params.md" ".claude/project_params.md" \
   'OPEN IT AND FILL IT IN (a role HALTs on a value still in <...> form)'
 # The module-lifecycle override file ships inside the opt-in `stack/modules`
 # layer, so it is seeded only when that layer is selected: without the layer
 # the template is not on disk and seed_project_file() returns without a word.
-seed_project_file ".claude/stack/modules/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
+journaled ".claude/module-lifecycle_overrides.md" seed_project_file ".claude/stack/modules/templates/module-lifecycle_overrides.md" ".claude/module-lifecycle_overrides.md" \
   'ships filled with "no deviations" — edit it only where this project genuinely differs from the modules layer'
 # The docs layer's project config ships inside the opt-in `stack/docs` layer, so it is seeded only
 # when that layer is selected (no template on disk otherwise). It carries the contract's own
 # defaults and is project-owned from the first run: never overwritten, never listed in the drift
 # manifest. The layer's CI job is blocking from the first pipeline, so set `testPaths` and
 # migrate `docs/` in the same merge request.
-seed_project_file ".claude/stack/docs/templates/docs-facts.json" ".claude/docs-facts.json" \
+journaled ".claude/docs-facts.json" seed_project_file ".claude/stack/docs/templates/docs-facts.json" ".claude/docs-facts.json" \
   'seeded with the contract defaults — set testPaths for this project, and migrate docs/ (docs-facts.cjs init) in the same merge request: the docs-facts-check CI job is blocking from the first pipeline. Also set roles["tech-writer"].email in .claude/mcp-gitlab-config.json (the Tech-Writer commit email from project_params.md): the merge gate refuses a fact-file commit without it'
 # .claude/mcp-gitlab-config.json (Task #565, mandatory since Task #578) —
 # policy.cjs's own PROJECT_CONFIG_SCHEMA/loadProjectConfig, wired at server
@@ -3694,7 +3735,7 @@ seed_project_file ".claude/stack/docs/templates/docs-facts.json" ".claude/docs-f
 # startup fails loudly at the first `<...>` placeholder it reads
 # (policy.cjs's validateProjectConfig, a type/shape mismatch), naming the
 # offending field. Fill it in BEFORE that next startup, never after.
-seed_project_file ".claude/templates/mcp-gitlab-config.json" ".claude/mcp-gitlab-config.json" \
+journaled ".claude/mcp-gitlab-config.json" seed_project_file ".claude/templates/mcp-gitlab-config.json" ".claude/mcp-gitlab-config.json" \
   'ships blank (every value in <...> placeholder form) — FILL IT IN NOW: bootstrap.sh wires MCP_GITLAB_PROJECT_CONFIG onto every .mcp.json entry unconditionally (agent-core Task #578), so a server started against this still-blank file refuses to start until every placeholder is replaced'
 # .worktreeinclude (root, not under .claude/ — Task #400): a worktree gets no
 # git-ignored files from `git worktree add` (tracked content only), so a role
@@ -3704,7 +3745,7 @@ seed_project_file ".claude/templates/mcp-gitlab-config.json" ".claude/mcp-gitlab
 # is project-owned data it edits over time, not vendored-tree metadata this
 # script needs to keep resynced — unlike wire_gitattributes()'s continuously
 # regenerated block, which this is deliberately NOT.
-seed_project_file ".claude/templates/.worktreeinclude" ".worktreeinclude" \
+journaled ".worktreeinclude" seed_project_file ".claude/templates/.worktreeinclude" ".worktreeinclude" \
   'ships listing .claude/agent_config.md -- add any other git-ignored project file this consumer keeps; never .claude/secrets/ -- see the seeded file own header comment for why'
 
 # <target>/.claude/AGENTS.md is seeded from its own template, same
@@ -3770,7 +3811,7 @@ seed_agents_md() {
   rm -f "$lr_js"
   echo "project file: $dest_rel seeded from $template_rel — answer Part 2 §1 (domain, stack); nothing else can write that for you"
 }
-seed_agents_md
+journaled .claude/AGENTS.md seed_agents_md
 
 # <target>/CLAUDE.md is the root file Claude Code actually reads at session
 # start; nothing else loads .claude/AGENTS.md on its own. There is no template
@@ -3803,7 +3844,7 @@ seed_claude_md() {
   } > "$dest_abs"
   echo "project file: CLAUDE.md seeded — the two-line import that loads .claude/AGENTS.md into every session"
 }
-seed_claude_md
+journaled CLAUDE.md seed_claude_md
 
 # Each role's project_patterns.md is the last project-owned surface seeded
 # here, alongside the three seam files and the AGENTS.md/CLAUDE.md pair above
@@ -3887,7 +3928,7 @@ seed_role_project_patterns() {
 # (`[ -f "$template_abs" ] || return 0`) is what makes that harmless here.
 for skill_md in "$TARGET"/.claude/skills/*/SKILL.md; do
   ROLE="$(basename "$(dirname "$skill_md")")"
-  seed_role_project_patterns "$ROLE"
+  journaled ".claude/skills/$ROLE/project_patterns.md" seed_role_project_patterns "$ROLE"
 done
 
 # ---------------------------------------------------------------------------
@@ -4166,7 +4207,7 @@ MCP_NODE_EOF
   rm -f "$mcp_merge_js"
 }
 
-wire_mcp_json
+journaled .mcp.json wire_mcp_json
 
 # The one warning a consumer must not miss: printed after every wiring line, in the end-of-run block (before
 # the module-layer notice below, which stays the script's last statement). Written by wire_settings_json's merge step only when the consumer's own "outputStyle" is

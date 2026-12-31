@@ -549,6 +549,25 @@ async function wrapperCases() {
     behave = () => {};
     assert.deepStrictEqual(entries(a.out), ['sample']);
   });
+  await check('UI-WEB-647 the renders after the stop of a run are taken out of the store, taken ones included, and no story list is published', async () => {
+    const ask = async (r) => {
+      const before = [];
+      const after = [];
+      await r.sample(sample, 'DS-BTN', { ids: before });
+      await r.story('btn--default', { ids: after });
+      r.forget(after);
+      return { before, after };
+    };
+    const a = await through(null, ask);
+    assert.strictEqual(a.results.after.length, 1);
+    assert.deepStrictEqual(entries(a.out), ['sample']);
+    assert.strictEqual(fs.readdirSync(path.join(a.out, 'store')).filter((f) => f.endsWith('.png')).length, 1, 'the picture of the story is gone');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(a.out, 'store/store.json'), 'utf8')).stories, null);
+    const whole = await through(null, both);
+    const taken = await through(whole.archive, ask);
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(entries(taken.out), ['sample']);
+  });
   await check('UI-WEB-644 a failed render is not kept', async () => {
     const a = await through(null, (r) => assert.rejects(r.screenStory('home--default', 640)));
     assert.deepStrictEqual(entries(a.out), []);

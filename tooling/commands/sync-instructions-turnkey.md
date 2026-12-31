@@ -15,14 +15,18 @@ tag-pinned vendor diff of a tag you already chose to sync to; it is not a substi
 project where a `.claude/` sync can genuinely change agent behaviour in a way worth a human look. If
 that is your project, use `/sync-instructions` and merge by hand instead.
 
+**Mandatory pause when the output carries an `=== agent-core left tag ===` block** (the default branch
+recorded this tag before and left it): the command stops at Step B, and Step C merges only after the
+user's explicit word.
+
 **Mandatory pause when adoption notes are present, or a layer newly available in the sync range is not
 yet vendored here and not named by your own `--layers`.** If the sync range includes adoption notes and/or such a new-layer
 report, the command stops at Step B to let you review them before proceeding to merge — a newly
 available layer is a decision exactly like an adoption note, and this command never adopts one on its
 own judgment. A layer you named yourself in `--layers` on this run is already decided: it is vendored in
 the sync commit and does not trigger the pause. A documented pause on a decision is correct; if you do not want to accept a note's changes,
-or do not want the new layer, you can abort here and investigate further. Only when both are absent does
-the command run completely unpaused end to end.
+or do not want the new layer, you can abort here and investigate further. Only when the left-tag block,
+the notes and the new-layer report are all absent does the command run completely unpaused end to end.
 
 ## Preconditions
 
@@ -46,13 +50,20 @@ points at the Architect core instead of repeating it.
 Note the tag Step A actually synced to (`TAG` below): either the tag you passed in `$ARGUMENTS`, if you
 passed one, or the value from the "`Tag: <tag> (...)`" line Step A's own output printed.
 
-* If Step A's script exits non-zero, **stop here** and report its error — do not proceed to Step B.
-* If it reports "Already up to date ... — nothing to push, nothing to open" and exits, **still proceed
-  to Step B**: that path exits *before* any MR lookup, yet an MR opened by an earlier press (of this
-  command or of plain `/sync-instructions`) may still be open and unmerged. Only "no open MR for this
-  branch" (checked in Step C itself) means there is genuinely nothing left to do.
+* If Step A's script exits non-zero, **stop here** and report its error — do not proceed to Step B and
+  do not merge, even if a merge request of the branch is open.
+* If it reports "Already up to date ... — nothing to push, nothing to open", the default branch has the
+  sync and there is nothing to merge: **skip Steps B and C**, go to Step D.
+* A new or an already open merge request goes on to Step B; the script prints the notes and new layers
+  for either.
 
-### Step B — review and confirm adoption notes and new layers
+### Step B — review and confirm a left tag, adoption notes and new layers
+
+If Step A printed a block between `=== agent-core left tag ===` and `=== end agent-core left tag ===`,
+**stop.** Show the user the block, with the commit it names, and ask whether to merge: the default branch
+had this version and somebody took it away, a revert for instance. Do not proceed to Step C until the
+user says to merge; nothing else, a green pipeline included, stands in for that word. If the user says no,
+stop here: the default branch is untouched, and the merge request stays open.
 
 If Step A printed adoption notes between `=== agent-core adoption notes ===` and `=== end agent-core
 adoption notes ===` markers, **you must review them before proceeding to merge.** Each note describes a
@@ -96,8 +107,8 @@ presenting it and letting you decide is the whole point, same as for an adoption
   `/sync-instructions --layers ...`) in a separate step — the layer lands in a sync commit of its own
   choosing, never one this run decided for you.
 
-**No adoption notes and no new-layer report means nothing in this range requires a decision** — proceed
-to Step C.
+**No left-tag block, no adoption notes and no new-layer report means nothing in this range requires a
+decision** — proceed to Step C.
 
 ### Step C — merge the bump-MR
 
@@ -105,10 +116,8 @@ With `TAG` set to the value noted in Step A, the branch to look up is `chore/age
 step calls MCP tools directly — no `glab`/`curl`, no Bash tool:
 
 1. Call the `mr_list` MCP tool with `sourceBranch: "chore/agent-core-${TAG}"` (state defaults to
-   `"opened"`) — the sync script prints no MR iid, so this is the only reliable handle. It covers all
-   three of Step A's exit paths: a freshly opened MR, an already-open MR from an idempotent re-press,
-   and (via this same lookup) a still-open MR left over from an "already up to date" press that
-   skipped MR creation entirely.
+   `"opened"`) — the sync script prints no MR iid, so this is the only reliable handle. It covers both
+   ways Step A reaches here: a freshly opened MR and an already-open MR from an earlier run.
 2. **Empty result:** report "No open MR for chore/agent-core-`<TAG>` — nothing to merge (already
    merged earlier, or this sync produced no bump-MR)." and stop here.
 3. **One result:** call the `mr_merge` MCP tool with that MR's `mrIid` and `requireQaPassed: false`.
@@ -132,8 +141,9 @@ step calls MCP tools directly — no `glab`/`curl`, no Bash tool:
 
 The bump-MR is opened with `remove_source_branch=true`, so GitLab deletes the remote
 `chore/agent-core-<tag>` branch on merge — but this working copy still sits on that local branch (Step
-A leaves it there, same as plain `/sync-instructions`). Left there, the **next** sync would branch off
-that stale tip instead of the default branch. Run via the Bash tool, with `TAG` still set from Step A:
+A leaves it there, same as plain `/sync-instructions`). A later sync of the tag treats such a merged
+branch as finished and starts it anew from the default branch; return the working copy all the same, and
+delete the leftover. Run via the Bash tool, with `TAG` still set from Step A:
 
 ```bash
 set -euo pipefail
@@ -161,6 +171,10 @@ git branch -d "chore/agent-core-${TAG}" 2>/dev/null || true
 ```
 
 ## After it runs
+
+### When a left-tag block is present
+
+The merge waits for the user's word (Step B). Without it, stop before Step C.
 
 ### When adoption notes and/or a new-layer report are present
 

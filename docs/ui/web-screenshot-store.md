@@ -7,9 +7,9 @@ It keeps no finding line, no comparison result and no baseline. Which states a r
 
 ### UI-WEB-643 — Every selected state is judged in every run, and a run with the store gives the findings, files and exit code of a run without it
 - **kind:** req
-- **depends:** UI-WEB-30, UI-WEB-68, UI-WEB-133, UI-WEB-642, UI-WEB-655, UI-WEB-671, UI-WEB-672, UI-WEB-684
+- **depends:** UI-WEB-30, UI-WEB-68, UI-WEB-133, UI-WEB-642, UI-WEB-655, UI-WEB-671, UI-WEB-672, UI-WEB-684, UI-WEB-687, UI-WEB-690, UI-WEB-691, UI-LAY-17
 
-Each selected state is compared with its baseline on every run, from the kept picture or a fresh one. The finding lines and their order, the proposed baselines, story images, difference images and the other files of the output directory, byte for byte, and the exit code are those of a run with no store whose renders give the same pictures; only the store's own files and the log lines of UI-WEB-655 and UI-WEB-684 are added.
+Each selected state is compared with its baseline on every run, from the kept picture or a fresh one, but for what a story that did not open (UI-WEB-687), a frozen render (UI-WEB-690, UI-WEB-691) or the stop of UI-LAY-17 leaves unchecked. The finding lines and their order, the proposed baselines, story images, difference images and the other files of the output directory, byte for byte, and the exit code are those of a run with no store whose renders give the same pictures; only the store's own files and the log lines of UI-WEB-655 and UI-WEB-684 are added.
 So after a commit of baselines a run renders nothing and is still a full judgement: a kept picture that differs from its new baseline is a `MISMATCH` or `STALE-BASELINE` as a fresh one would be.
 
 ### UI-WEB-644 — A render that failed, timed out, had no root, did not settle or reached outside its sources is never kept
@@ -38,9 +38,9 @@ A cancelled or timed-out job may publish no store, and an artifact expires with 
 
 ### UI-WEB-647 — A red or failing run keeps every render that succeeded, and a run that renders nothing publishes the store again
 - **kind:** req
-- **depends:** UI-WEB-642, UI-WEB-644, UI-WEB-645, UI-WEB-681
+- **depends:** UI-WEB-642, UI-WEB-644, UI-WEB-645, UI-WEB-681, UI-LAY-17
 
-A run that ends with findings publishes the store with every result it rendered or took, the pictures that do not match their baselines included, but for what the limit on the artifact leaves out (UI-WEB-681). So does a run that `compare` fails part way, with what it had rendered.
+A run that ends with findings publishes the store with every result it rendered or took, the pictures that do not match their baselines included, but for what the limit on the artifact leaves out (UI-WEB-681) and what follows the stop of UI-LAY-17. So does a run that `compare` fails part way, with what it had rendered.
 A run that takes results from the store publishes them in its own store, so the newest store holds what the run judged, but for what that limit leaves out, and the expiry starts anew.
 
 ### UI-WEB-648 — The store holds only what its run judged, adds no second copy of a picture to the artifact, and is bounded
@@ -94,10 +94,10 @@ The push to the default branch never ends early, so its Storybook build and its 
 
 ### UI-WEB-655 — The job log says how many pictures were rendered and how many were taken from the store, from which pipeline, or why the store was not used
 - **kind:** req
-- **depends:** UI-WEB-645, UI-WEB-650, UI-WEB-651, UI-WEB-652
+- **depends:** UI-WEB-645, UI-WEB-650, UI-WEB-651, UI-WEB-652, UI-WEB-700, UI-WEB-701
 
 A run of `ui-web-screenshots` prints the number of pictures it rendered and the number it took from the store, with the pipeline the store came from and whether that is the merge request's or the default branch's. A run that used no store prints the reason, `off` and the release run included.
-When the whole source tree entered keys, the log names the first cause, so a project can see why a small change renders everything. These lines go to the log and change no finding, no file and no exit code.
+When the whole source tree entered keys, the log names the first cause, so a project can see why a small change renders everything. These lines go to the log and change no finding, no file and no exit code. A run ended by a signal prints the line of UI-WEB-700 and the store lines of UI-WEB-701 instead.
 
 ### UI-WEB-681 — What the screenshot and accessibility jobs publish stays within one limit, and only entries of the store are left out for it
 - **kind:** req

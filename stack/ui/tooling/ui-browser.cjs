@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { AsyncLocalStorage } = require('async_hooks');
 const vm = require('vm');
 const { pathToFileURL } = require('url');
 
@@ -70,10 +71,63 @@ function loadPlaywright() {
 // remove it. The regression test is tests/ui-browser-render-determinism.test.sh.
 const DETERMINISM_ARGS = ['--disable-gpu-rasterization', '--disable-partial-raster'];
 
+// UI-WA-118, UI-WEB-700: a browser, or a page process of one, that went away without the run closing it. One flag for the process: a run
+// starts with `resetLost`, and nothing of it that was open when the flag rose is judged or kept.
+class LostError extends BrowserError {}
+let lost = false;
+// Whether this run has a browser at all: without one there is no event to wait for.
+let watching = false;
+// A call of the driver that was running while the browser or a page was lost may never settle; the run is then given up after this long.
+const ABANDON_MS = 10000;
+let abandon = null;
+let abandoned = false;
+let onLost = [];
+const resetLost = () => { lost = false; watching = false; abandoned = false; onLost = []; };
+const browserLost = () => lost;
+const abandonedRun = () => abandoned;
+function markLost() {
+  if (lost) return;
+  lost = true;
+  onLost.splice(0).forEach((then) => then());
+}
+
+// `work`, or nothing once it has not settled ABANDON_MS after the browser was lost. Without this a call that never settles leaves a
+// process with nothing to wait for, which ends with exit 0.
+function unlessLost(work) {
+  return new Promise((resolve, reject) => {
+    const give = () => { abandon = setTimeout(() => { abandoned = true; resolve(); }, ABANDON_MS); };
+    if (lost) give(); else onLost.push(give);
+    const done = () => { clearTimeout(abandon); onLost = []; };
+    work.then((value) => { done(); resolve(value); }, (e) => { done(); reject(e); });
+  });
+}
+// How long a failure waits for the event that says why: the call that lost its page may be rejected before it arrives.
+const LOST_WAIT_MS = 500;
+
+// Throws LostError once the browser is lost. `failed` is true after a call that failed or gave a failed result.
+async function stopIfLost(failed = false) {
+  for (const until = Date.now() + LOST_WAIT_MS; failed && watching && !lost && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (lost) throw new LostError('the browser was lost');
+}
+
+function watchBrowser(browser) {
+  // A stand-in of a test has no events.
+  if (typeof browser.on !== 'function') return browser;
+  watching = true;
+  let closing = false;
+  const close = browser.close.bind(browser);
+  browser.close = (...args) => { closing = true; return close(...args); };
+  browser.on('disconnected', () => { if (!closing) markLost(); });
+  return browser;
+}
+
 async function launch() {
   const playwright = loadPlaywright();
+  // Under a run record (the CI jobs) a signal ends this process as any other, so the job script sees it: the handlers of the library
+  // would close the browser and leave the run to fail as one that lost it. The browser ends with the pipe to it.
+  const signals = process.env.UI_RUN_RECORD ? { handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false } : {};
   try {
-    return await playwright.chromium.launch({ headless: true, args: DETERMINISM_ARGS });
+    return watchBrowser(await playwright.chromium.launch({ headless: true, args: DETERMINISM_ARGS, ...signals }));
   } catch (e) {
     throw new BrowserError(`the browser cannot start: ${String(e.message).split('\n')[0]}; ${INSTALL_HINT}`);
   }
@@ -87,6 +141,7 @@ async function launch() {
 async function newContext(browser, viewport, options) {
   const o = options || {};
   const context = await browser.newContext({ viewport, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  if (typeof context.on === 'function') context.on('page', (page) => page.on('crash', markLost));
   await context.route('**/*', (route) => {
     const url = route.request().url();
     let origin = null;
@@ -101,6 +156,131 @@ async function newContext(browser, viewport, options) {
     }
   });
   return context;
+}
+
+// ---- a page that froze (UI-LAY-18, UI-LAY-19) -------------------------------------------------------------------------------
+// One place for the limit of a call to a page: `limitPage` wraps the calls of a page and of everything it gives (frames, handles,
+// locators, the keyboard, its context), so a script calls them as before. It is here, and not with the second attempt
+// (ui-open.cjs), because the pool of pages and the waits of this module need it.
+
+// A state whose page did not open in time (UI-LAY-15). `word` is the cause word of its finding line.
+class NotOpenedError extends BrowserError {
+  get word() { return 'open'; }
+}
+
+// UI-LAY-18: a page gave no answer to one call. A kind of the above: it takes the same second attempt, finding line and stop.
+class FrozenError extends NotOpenedError {
+  get word() { return 'frozen'; }
+}
+
+// The calls that have no limit of their own and get the one given. Not here: navigation and every `wait*`, `click` and `fill`,
+// which are given a timeout by the caller and have an outcome of their own.
+const LIMITED_CALLS = ['evaluate', 'evaluateHandle', 'evaluateAll', '$', '$$', '$eval', '$$eval', 'screenshot', 'setViewportSize',
+  'addStyleTag', 'addScriptTag', 'addInitScript', 'setContent', 'content', 'title', 'emulateMedia',
+  'press', 'type', 'insertText', 'down', 'up', 'move', 'wheel', 'hover', 'focus', 'blur', 'check', 'uncheck', 'selectOption', 'dispatchEvent',
+  'getAttribute', 'textContent', 'innerText', 'innerHTML', 'inputValue', 'isVisible', 'isHidden', 'isChecked', 'isEnabled', 'isDisabled',
+  'isEditable', 'count', 'all', 'allTextContents', 'allInnerTexts', 'boundingBox', 'scrollIntoViewIfNeeded',
+  'frameElement', 'contentFrame', 'ownerFrame', 'elementHandle', 'elementHandles', 'jsonValue', 'getProperty', 'getProperties'];
+// The calls whose result is a further part of the same page, which is limited likewise.
+const PARTS_OF_A_PAGE = ['mainFrame', 'frames', 'childFrames', 'parentFrame', 'frame', 'locator', 'first', 'last', 'nth', 'filter', 'asElement',
+  'context', 'newPage', '$', '$$', 'evaluateHandle', 'frameElement', 'contentFrame', 'ownerFrame', 'elementHandle', 'elementHandles', 'waitForSelector'];
+
+// The calls that wait for a condition of the page (an element that is there, visible, stable or enabled, a load) and end by a
+// time-out of their own: one that is still unanswered, or has timed out, says nothing about the page. Every call of LIMITED_CALLS
+// made on a locator waits for its element too, its `evaluate` included. The keyboard and the mouse wait for nothing.
+const CONDITION_CALLS = ['screenshot', 'setContent', 'addScriptTag', 'hover', 'focus', 'blur', 'press', 'type', 'check', 'uncheck', 'selectOption',
+  'dispatchEvent', 'getAttribute', 'textContent', 'innerText', 'innerHTML', 'inputValue', 'isChecked', 'isEnabled', 'isDisabled', 'isEditable',
+  'boundingBox', 'scrollIntoViewIfNeeded', 'elementHandle'];
+const LOCATOR_EVALUATIONS = ['evaluate', 'evaluateHandle'];
+// How long the page has to answer the short call that tells a page that froze from a condition it does not meet.
+const PROBE_MS = 5000;
+
+const latches = new WeakMap();
+const ownLimit = new AsyncLocalStorage();
+
+// The calls that `fn` makes are not limited here: the caller bounds them and has an outcome of its own for one that is not answered.
+// A call it gives up is therefore never held against the page.
+const underOwnLimit = (fn) => ownLimit.run(true, fn);
+
+const frozenError = (ms) => new FrozenError(`a page gave no answer to a call within ${ms / 1000} s`);
+
+// True when the page gives no answer to a short call. A call that fails is an answer.
+async function silent(latch) {
+  if (latch.ask === undefined) return true;
+  return (await raceDeadline(latch.ask().catch(() => {}), Date.now() + Math.min(latch.ms, PROBE_MS))) === EXPIRED;
+}
+
+function limitOne(target, latch, input = false) {
+  if (Array.isArray(target)) { for (const one of target) limitOne(one, latch); return target; }
+  if (target === null || typeof target !== 'object' || latches.has(target)) return target;
+  latches.set(target, latch);
+  const locator = typeof target.nth === 'function';
+  for (const name of new Set([...LIMITED_CALLS, ...PARTS_OF_A_PAGE])) {
+    const original = target[name];
+    if (typeof original !== 'function') continue;
+    const limited = LIMITED_CALLS.includes(name);
+    const gives = PARTS_OF_A_PAGE.includes(name) ? (value) => limitOne(value, latch) : (value) => value;
+    const waits = !input && (CONDITION_CALLS.includes(name) || (locator && LOCATOR_EVALUATIONS.includes(name)));
+    target[name] = function call(...args) {
+      // A page that froze gets no other call (UI-LAY-19): a `finally` that restores a viewport ends at once.
+      if (limited && latch.frozen) return Promise.reject(frozenError(latch.ms));
+      const result = original.apply(this, args);
+      if (result === null || typeof result !== 'object' || typeof result.then !== 'function') return gives(result);
+      if (!limited || ownLimit.getStore() === true) return result.then(gives);
+      return new Promise((resolve, reject) => {
+        let ended = false;
+        const give = () => {
+          latch.frozen = true;
+          reject(frozenError(latch.ms));
+        };
+        // Not holding the process alive by itself: the connection to the browser does. A call that waits for a condition and runs
+        // into the limit on a page that answers is left to end by its own time-out.
+        const timer = setTimeout(async () => {
+          if (!waits || (await silent(latch) && !ended)) give();
+        }, latch.ms);
+        timer.unref();
+        // Both outcomes are read here, so one that comes after the limit is never an unhandled rejection.
+        result.then((value) => { ended = true; clearTimeout(timer); resolve(gives(value)); }, async (e) => {
+          ended = true;
+          clearTimeout(timer);
+          // Playwright's own time-out of a call is the silence of the page only when the page is silent to another call too.
+          if (e && e.name === 'TimeoutError' && waits && await silent(latch)) give(); else reject(e);
+        });
+      });
+    };
+  }
+  for (const name of ['keyboard', 'mouse']) limitOne(target[name] === undefined ? null : target[name], latch, true);
+  return target;
+}
+
+// UI-LAY-18: the page, with a limit of `ms` for each call to it. Returns the same object.
+const limitPage = (page, ms) => {
+  // The call that asks whether the page answers, taken before it is wrapped.
+  const { evaluate } = page;
+  return limitOne(page, { ms, frozen: false, ask: typeof evaluate === 'function' ? () => evaluate.call(page, () => 1) : undefined });
+};
+
+const hasFrozen = (page) => latches.has(page) && latches.get(page).frozen;
+
+// Marks the page frozen, for a silence that is not one of the calls above (the load of a sample), and returns the error of it.
+function freeze(page) {
+  const latch = latches.get(page);
+  latch.frozen = true;
+  return frozenError(latch.ms);
+}
+
+// Runs `fn`, which works on `page`: when the page froze meanwhile it ends in a FrozenError that says `what` froze, whatever `fn`
+// made of the error of the call, so no `catch` on the way turns a frozen page into another outcome.
+async function answered(page, what, fn) {
+  const froze = () => new FrozenError(`${what} froze: a page gave no answer to a call within ${latches.get(page).ms / 1000} s`);
+  let result;
+  try {
+    result = await fn();
+  } catch (e) {
+    throw hasFrozen(page) ? froze() : e;
+  }
+  if (hasFrozen(page)) throw froze();
+  return result;
 }
 
 // Fonts and images are loaded, and the determinism CSS is in place, before anything is measured.
@@ -276,7 +456,12 @@ async function raceDeadline(promise, deadline) {
 // The page keeps only counts of its mutations and long tasks, in a property that is not enumerable. A navigation discards it: it is installed
 // again and the count of quiet starts again. A look that fails throws the error of the browser; with `retryErrors` (the wait of a screen,
 // whose page may be navigating, so that the look finds no context) the count starts again and the wait goes on to its deadline.
-async function waitQuiet(page, quietMs, deadline, { requests, retryErrors = false } = {}) {
+// Bounded by its own deadline, so its looks are under no limit of a call (UI-LAY-18).
+function waitQuiet(page, quietMs, deadline, options) {
+  return underOwnLimit(() => quietWithin(page, quietMs, deadline, options));
+}
+
+async function quietWithin(page, quietMs, deadline, { requests, retryErrors = false } = {}) {
   let quiet = 0;
   let previous = null;
   let seen;
@@ -589,8 +774,10 @@ function serveStatic(dir) {
 // page in a browser context of its own (newContext, `options` as there); at most `size` pages exist, and a call that finds all of
 // them busy waits for one. A page serves one call at a time and is reused by the next, as the one page of the serial code was.
 // `warm()` makes the first page at once, so a context that cannot be made fails where the serial code failed. The contexts close
-// with the browser.
-function pagePool(browser, viewport, size, options) {
+// with the browser. `use(fn, retire)`: when `fn` throws, `retire(error, context)` says whether its page is gone (it has then closed
+// the context); such a page is never used again, and a later call makes a new one (UI-LAY-15). `callTimeoutMs` (optional) limits each
+// call to a page (UI-LAY-18); a page that froze ends the call in a FrozenError.
+function pagePool(browser, viewport, size, options, callTimeoutMs) {
   const slots = [];
   const idle = [];
   const waiting = [];
@@ -601,6 +788,7 @@ function pagePool(browser, viewport, size, options) {
       // Through the exports, as the renderers call it: a test stand-in for the browser replaces the exported functions.
       slot.context = await module.exports.newContext(browser, viewport, options);
       slot.page = await slot.context.newPage();
+      if (callTimeoutMs !== undefined) limitPage(slot.page, callTimeoutMs);
     } catch (e) {
       slots.splice(slots.indexOf(slot), 1);
       // A call may be waiting for the capacity this failed page held: let it try again.
@@ -622,9 +810,22 @@ function pagePool(browser, viewport, size, options) {
     const w = waiting.shift();
     if (w) w(slot); else idle.push(slot);
   };
-  const use = async (fn) => {
+  const drop = (slot) => {
+    slots.splice(slots.indexOf(slot), 1);
+    const w = waiting.shift();
+    if (w) w(null);
+  };
+  const use = async (fn, retire) => {
     const slot = await acquire();
-    try { return await fn(slot.page); } finally { release(slot); }
+    let gone = false;
+    try {
+      return await answered(slot.page, 'a page', () => fn(slot.page));
+    } catch (e) {
+      gone = retire !== undefined && await retire(e, slot.context);
+      throw e;
+    } finally {
+      if (gone) drop(slot); else release(slot);
+    }
   };
   return { use, warm: () => use(async () => {}) };
 }
@@ -644,4 +845,4 @@ function lazyServer(dir) {
   };
 }
 
-module.exports = { IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, EXPIRED, raceDeadline, waitQuiet, shootRoot, shootPage, serveStatic, pagePool, lazyServer, ZERO_SIZE_ROOT };
+module.exports = { LostError, unlessLost, abandonedRun, resetLost, browserLost, stopIfLost, NotOpenedError, FrozenError, LIMITED_CALLS, PARTS_OF_A_PAGE, limitPage, silent: (page) => silent(latches.get(page)), underOwnLimit, hasFrozen, freeze, answered, IMAGE_WAIT_MS, STORY_TIMEOUT_MS, ROOT_WAIT_MS, BrowserError, launch, newContext, settle, findRoot, waitForRoot, waitForStoryRendered, EXPIRED, raceDeadline, waitQuiet, shootRoot, shootPage, serveStatic, pagePool, lazyServer, ZERO_SIZE_ROOT };

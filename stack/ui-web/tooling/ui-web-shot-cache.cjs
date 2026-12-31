@@ -16,7 +16,8 @@
 //
 // API
 //   wrap(real, {out, store: 'read' | 'write', storeDir, trial}) -> {create(options)}, a renderer module in the shape of
-//   ui-web-renderer.cjs. `out` is the directory `compare` writes to. With `trial` nothing may be rendered: the first call that would
+//   ui-web-renderer.cjs. A call adds the names of the entries it keeps to `ids`, an array in its options, and `forget(ids)` takes
+//   those entries and the list of stories out of the store the run publishes: the engine's renders after the stop of UI-LAY-17. `out` is the directory `compare` writes to. With `trial` nothing may be rendered: the first call that would
 //   render ends the process with exit 75, and a run that got to its end leaves <storeDir>/trial-done.
 
 'use strict';
@@ -27,6 +28,8 @@ const crypto = require('crypto');
 const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { createKeyer } = require('./ui-web-shot-key.cjs');
 const store = require('./ui-web-shot-store.cjs');
+const records = require('../../ui/tooling/ui-run-record.cjs');
+const { browserLost } = require('../../ui/tooling/ui-browser.cjs');
 
 const LABEL = 'ui-web-screenshots';
 const NEEDS_BUILD = 75;
@@ -121,6 +124,8 @@ async function create(real, context, options) {
       });
     } catch (e) { log(`no store is published: ${firstLine(e)}`); }
   }
+  // UI-WEB-701: what the job script needs to publish the store of a run that was ended.
+  if (writer !== null && options.run) options.run.store({ key: store.FORMAT, publish: true, source: context.out, push: context.store === 'write', storybook: options.storybookDir });
 
   let renderer = null;
   const start = () => {
@@ -150,8 +155,9 @@ async function create(real, context, options) {
     if (info) params.set(storyId, { ds: info.ds || null, screen: info.screen || null, state: info.state || null });
   };
   const keep = (entry) => {
-    if (writer === null) return;
-    try { writer.add(entry); } catch (e) { log(`a picture is not kept: ${firstLine(e)}`); }
+    // UI-WEB-700: nothing of a render that was open when the browser was lost.
+    if (writer === null || browserLost()) return;
+    try { if (writer.add(entry)) records.keep(writer.stage(entry)); } catch (e) { log(`a picture is not kept: ${firstLine(e)}`); }
   };
   // UI-WEB-644: what the page did decides whether its render may be kept.
   const clean = (report, keyed, page) => !report.unsettled && (report.outside || []).length === 0 && (report.files || []).every((file) => {
@@ -236,9 +242,47 @@ async function create(real, context, options) {
     return make(folder === null ? null : `${folder}/composed.html`, html, `composed ${digest}`);
   };
 
+  let stopped = false;
+  let published = false;
+  // The store and the lines of the log, once: at the end of the run, or ahead of a close that never comes.
+  const publish = () => {
+    if (published) return;
+    published = true;
+    if (writer !== null) {
+      try {
+        let stories = null;
+        if (!stopped && fileOfStory('') === null && index.size > 0) {
+          stories = {
+            files: keyer.stories().files.map((f) => [f, keyer.story(f, { storyId: f }).key]),
+            list: [...index].map(([id, importPath]) => ({ id, importPath, params: params.get(id) || null })),
+          };
+        }
+        writer.setStories(stories);
+        const done = writer.finish();
+        const limited = store.limitLine(done);
+        if (limited !== null) log(limited);
+        log(`published ${done.entries} entries, ${done.bytes} bytes`);
+      } catch (e) {
+        log(`no store is published: ${firstLine(e)}`);
+      }
+    }
+    const source = kept === null ? `; no store was used: ${reason}` : ` taken from pipeline ${kept.from.pipeline} of ${kept.from.where}`;
+    log(`${counts.rendered} pictures rendered, ${counts.taken}${kept === null ? ' taken' : ''}${source}`);
+    const whole = keyer === null ? null : keyer.firstWhole();
+    if (whole !== null) log(`the whole source tree is in keys: ${whole}`);
+  };
+  const named = (more, id) => {
+    if (more && more.ids) more.ids.push(id);
+    return id;
+  };
   return {
+    publish,
+    forget(ids) {
+      stopped = true;
+      if (writer !== null) for (const id of ids) writer.remove(id);
+    },
     sample: (file, elementId, more = {}) => pageCall(file, (rel, html, name) => {
-      const id = `sample:${name}:${elementId}:${JSON.stringify(more.shotOutset || null)}`;
+      const id = named(more, `sample:${name}:${elementId}:${JSON.stringify(more.shotOutset || null)}`);
       return once(id, async () => {
         const again = written(id);
         if (again !== null) return again.png;
@@ -250,7 +294,7 @@ async function create(real, context, options) {
           return held.png;
         }
         const report = {};
-        const picture = await (await rendererNow()).sample(file, elementId, { ...more, report });
+        const picture = await (await rendererNow()).sample(file, elementId, { shotOutset: more.shotOutset, report });
         if (Buffer.isBuffer(picture)) {
           counts.rendered++;
           if (key !== null && clean(report, key, file)) keep({ id, key: key.key, kind: 'sample', png: picture });
@@ -258,8 +302,8 @@ async function create(real, context, options) {
         return picture;
       });
     }),
-    story: (storyId) => storyCall('story', `story:${storyId}`, storyId, null, (r, report) => r.story(storyId, { report })),
-    screenStory: (storyId, width) => storyCall('screen', `screen:${storyId}@${width}`, storyId, width, async (r, report) => {
+    story: (storyId, more) => storyCall('story', named(more, `story:${storyId}`), storyId, null, (r, report) => r.story(storyId, { report })),
+    screenStory: (storyId, width, more) => storyCall('screen', named(more, `screen:${storyId}@${width}`), storyId, width, async (r, report) => {
       const result = await r.screenStory(storyId, width, { report });
       // A side of a drift pair that could not be read is not kept (UI-WEB-316, UI-WEB-644).
       if (result && result.png && !(result.geometry && result.geometry.drift)) report.unsettled = true;
@@ -267,7 +311,7 @@ async function create(real, context, options) {
     }),
     storyParams: (storyId, more) => {
       const geometry = Boolean(more && more.geometry);
-      return storyCall('params', `params:${storyId}:${geometry}`, storyId, null, (r, report) => r.storyParams(storyId, { geometry, report }));
+      return storyCall('params', named(more, `params:${storyId}:${geometry}`), storyId, null, (r, report) => r.storyParams(storyId, { geometry, report }));
     },
     async allStoryParams(storyIds) {
       if (kept !== null && keyer !== null) {
@@ -284,8 +328,8 @@ async function create(real, context, options) {
       for (const id of storyIds) seen(id, all && all[id]);
       return all;
     },
-    sampleSnapshot: (file, width) => pageCall(file, (rel, html, name) => {
-      const id = `snapshot:${name}@${width}`;
+    sampleSnapshot: (file, width, more) => pageCall(file, (rel, html, name) => {
+      const id = named(more, `snapshot:${name}@${width}`);
       return once(id, async () => {
         const again = written(id);
         if (again !== null) return again.data;
@@ -306,31 +350,30 @@ async function create(real, context, options) {
     }),
     async close() {
       if (renderer !== null) await (await renderer).close();
-      if (writer !== null) {
-        try {
-          let stories = null;
-          if (fileOfStory('') === null && index.size > 0) {
-            stories = {
-              files: keyer.stories().files.map((f) => [f, keyer.story(f, { storyId: f }).key]),
-              list: [...index].map(([id, importPath]) => ({ id, importPath, params: params.get(id) || null })),
-            };
-          }
-          writer.setStories(stories);
-          const done = writer.finish();
-          const limited = store.limitLine(done);
-          if (limited !== null) log(limited);
-          log(`published ${done.entries} entries, ${done.bytes} bytes`);
-        } catch (e) {
-          log(`no store is published: ${firstLine(e)}`);
-        }
-      }
-      const source = kept === null ? `; no store was used: ${reason}` : ` taken from pipeline ${kept.from.pipeline} of ${kept.from.where}`;
-      log(`${counts.rendered} pictures rendered, ${counts.taken}${kept === null ? ' taken' : ''}${source}`);
-      const whole = keyer === null ? null : keyer.firstWhole();
-      if (whole !== null) log(`the whole source tree is in keys: ${whole}`);
+      publish();
       if (context.trial) fs.writeFileSync(path.join(context.storeDir, 'trial-done'), '');
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// The store of a run that was ended (UI-WEB-701)
+// ---------------------------------------------------------------------------
+
+// `id` tells this run's record from another; `out` is the output directory of the job.
+function rebuild({ record, id, out }) {
+  const read = records.read(record, id, LABEL);
+  const head = read === null ? undefined : read.lines.find((l) => l.store);
+  if (head === undefined || head.store.key !== store.FORMAT || head.store.publish !== true) return;
+  // UI-LAY-17: what follows the stop, as the last end of a render after it says.
+  const last = read.lines.filter((l) => Array.isArray(l.forget)).pop();
+  const forgotten = new Set(last === undefined ? [] : last.forget);
+  const entries = read.lines.flatMap((l) => (Array.isArray(l.kept) ? l.kept : [])).filter((e) => e && !forgotten.has(e.id));
+  const published = store.rebuild(out, entries, { source: head.store.source, limit: store.limitOf(process.env), also: head.store.push ? [head.store.storybook] : [] });
+  if (published === null) return;
+  const limited = store.limitLine(published);
+  if (limited !== null) log(limited);
+  log(`published ${published.entries} entries, ${published.bytes} bytes`);
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +410,7 @@ function indexCommand(o) {
 
 async function main(argv) {
   const command = argv[0];
-  const o = { mode: null, dir: null, out: null, root: process.cwd() };
+  const o = { mode: null, dir: null, out: null, root: process.cwd(), record: null, id: null };
   for (let i = 1; i + 1 < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
     if (!(name in o)) break;
@@ -377,6 +420,10 @@ async function main(argv) {
     await fetchCommand(o);
     return 0;
   }
+  if (command === 'rebuild' && o.record !== null && o.id !== null && o.out !== null) {
+    rebuild(o);
+    return 0;
+  }
   if (command === 'index' && o.dir !== null && o.out !== null) {
     let why;
     try { why = indexCommand(o); } catch (e) { why = `the list cannot be checked (${firstLine(e)})`; }
@@ -384,7 +431,7 @@ async function main(argv) {
     process.stderr.write(`${LABEL}: the run installs and builds: ${why}\n`);
     return NEEDS_BUILD;
   }
-  process.stderr.write('usage: ui-web-shot-cache.cjs fetch --mode mr|push|full --dir <dir> | index --dir <dir> --out <dir> [--root <dir>]\n');
+  process.stderr.write('usage: ui-web-shot-cache.cjs fetch --mode mr|push|full --dir <dir> | index --dir <dir> --out <dir> [--root <dir>] | rebuild --record <file> --id <id> --out <dir>\n');
   return 2;
 }
 

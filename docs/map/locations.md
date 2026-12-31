@@ -22,7 +22,7 @@ What the files are and how they are produced and seeded: VEN-CORE-1, VEN-CORE-2,
 - **kind:** info
 - **depends:** VEN-SEAM-3, VEN-SYNC-14, VEN-SYNC-15, VEN-BOOT-15, VEN-SEAM-15, VEN-SEAM-16
 
-`core/commands/<name>.md` holds `/dispatch`, `/close`, `/turnkey`, `/release-turnkey` and `/onboard`; `tooling/commands/<name>.md` holds `/sync-instructions` and `/sync-instructions-turnkey`. What they are: VEN-SEAM-3, VEN-SYNC-14, VEN-SYNC-15; where they land in a consumer: VEN-BOOT-15; constraints on a command body: VEN-SEAM-15, VEN-SEAM-16.
+`core/commands/<name>.md` holds `/dispatch`, `/close`, `/turnkey`, `/release-turnkey`, `/onboard` and `/neighbour`; `tooling/commands/<name>.md` holds `/sync-instructions` and `/sync-instructions-turnkey`. What they are: VEN-SEAM-3, VEN-SYNC-14, VEN-SYNC-15; where they land in a consumer: VEN-BOOT-15; constraints on a command body: VEN-SEAM-15, VEN-SEAM-16.
 
 ### MAP-LOC-4 — An MCP tool named x_y is the file tooling/mcp-gitlab/tools/x-y.cjs
 - **kind:** req

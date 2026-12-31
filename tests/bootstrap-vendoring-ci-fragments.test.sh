@@ -317,6 +317,12 @@ assert_eq "HOOKRT-8: subagent-token-journal wired on SubagentStop" "yes" "$([ -n
 ' "$SETTINGS")" ] && echo yes || echo no)"
 assert_eq "HOOKRT-8: version-check wired on SessionStart startup" "startup" "$(wired SessionStart version-check.cjs)"
 assert_eq "HOOKRT-8: parked-tasks wired on SessionStart startup|clear" "startup|clear" "$(wired SessionStart parked-tasks.cjs)"
+assert_eq "HOOKRT-8: session-name wired on UserPromptSubmit, once, without a matcher" "no-matcher" "$(node -e '
+  const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const hits = (s.hooks.UserPromptSubmit || []).filter((g) =>
+    (g.hooks || []).some((h) => (h.command || "").includes(".claude/tooling/hooks/session-name.cjs")));
+  process.stdout.write(hits.length === 1 && hits[0].matcher === undefined ? "no-matcher" : JSON.stringify(hits));
+' "$SETTINGS")"
 assert_eq "HOOKRT-8: gitlab-fence NOT wired without a committed .mcp.json" "" "$(wired PreToolUse gitlab-fence.cjs)"
 assert_eq "HOOKRT-8: gitlab-secrets-file-fence NOT wired without a committed .mcp.json" "" "$(wired PreToolUse gitlab-secrets-file-fence.cjs)"
 assert_eq "HOOKRT-9: after-command-hints under PostToolUse on Bash|PowerShell" "Bash|PowerShell" "$(wired PostToolUse after-command-hints.cjs)"

@@ -526,4 +526,25 @@ const adoptBaselines = (root) => fx.adopt(root, path.join(root, 'result'));
   eq('UI-WEB-63 NO-ROOT stays failing next to a debt line', true, out(noRoot).includes('NO-ROOT src/card/card.stories.tsx DS-CARD default') && noRoot.status === 1);
 }
 
+{
+  // UI-RN-77: a sample is a story of the build; one that does not open is a STORY-FAILED line of its file, and ends its state
+  const root = compareProject({ 'btn--hover': null });
+  const sample = 'src/ui/base/controls/btn/design/samples/hover.sample.tsx';
+  const index = JSON.parse(fs.readFileSync(path.join(root, 'storybook-static/index.json'), 'utf8'));
+  index.entries['sample--btn-hover'] = { type: 'story', id: 'sample--btn-hover', name: sample, title: 'samples', importPath: './.ui-rn-samples/samples.stories.tsx' };
+  put(root, 'storybook-static/index.json', index);
+  const hang = (n) => put(root, sample, `export default () => <View testID="DS-BTN@1" data-fake="200,0,0" data-hang="${n}" />;\n`);
+  const late = (n, workers) => { hang(n); fs.rmSync(path.join(root, 'result'), { recursive: true, force: true }); return compare(root, [], { UI_RENDER_WORKERS: String(workers) }); };
+  const once = late(1, 1);
+  eq('UI-RN-77 a sample that opens at the second attempt is judged as any other', true, out(once).includes('MISSING-BASELINE DS-BTN hover') && !out(once).includes('STORY-FAILED'));
+  eq('UI-RN-77 UI-WEB-688 and takes one line with the name of the command', 'ui-rn-screenshots: story sample--btn-hover opened at the second attempt', once.stderr.trim());
+  const one = late(-1, 1);
+  eq('UI-RN-20 UI-RN-77 UI-WEB-686 a sample that never opens names its file and its story, and nothing of the state is judged', true,
+    out(one).split('\n').includes(`STORY-FAILED ${sample} sample--btn-hover open`) && !/(MISSING-STORY|MISSING-BASELINE|NO-ROOT)[^\n]*(hover)/.test(out(one)));
+  eq('UI-RN-77 the other states are compared', true, out(one).includes('MISSING-BASELINE DS-BTN default') && out(one).includes('MISSING-BASELINE DS-CARD default'));
+  eq('UI-RN-77 no stack trace', '', one.stderr.trim());
+  const four = late(-1, 4);
+  eq('UI-LAY-9 UI-RN-77 with 4 workers the findings are those of 1', `${one.status}|${out(one)}`, `${four.status}|${out(four)}`);
+}
+
 finish('select picks the elements of the affected components and of the changed element files (styles.ts, sample.tsx, config, baselines) and skips on an empty set, refuses a config that would screenshot too little, compare finds MISSING-BASELINE / STALE-BASELINE / MISMATCH / MISSING-STORY / NO-ROOT in byte order over the react-native-web set only and never writes into the baselines directory, the only renderer seam is the flag, and the sample stories are generated from the palette');

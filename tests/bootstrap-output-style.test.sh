@@ -7,7 +7,8 @@
 # vendors the COMMITTED state of core/ and tooling/) into throwaway targets, and pins:
 #
 #   1. key absent            -> "outputStyle": "architect" is set, the style file is vendored with its
-#                               frontmatter intact, and no warning is printed;
+#                               frontmatter intact, with the /neighbour command it points to, and no
+#                               warning is printed;
 #   2. key == "architect"    -> left untouched (file byte-identical across the run), no warning;
 #   3. key == another style  -> left untouched, and a loud warning naming the Architect core as NOT active,
 #                               the value found and both ways out comes after the wiring output (end-of-run block);
@@ -91,6 +92,10 @@ if [ -f "$STYLE" ]; then
   grep -q '^keep-coding-instructions: true$' "$STYLE" || fail "absent: default prompt kept" "no 'keep-coding-instructions: true' line"
   grep -q '^# Role: Architect' "$STYLE" || fail "absent: the whole core is the body" "no '# Role: Architect' heading"
 fi
+# The vendored copy is the source plus the one VENDORED header line bootstrap.sh inserts after the frontmatter.
+cmp -s <(sed '/^<!-- VENDORED from agent-core@/d' "$TARGET/.claude/commands/neighbour.md") <(git -C "$REPO_ROOT" show HEAD:core/commands/neighbour.md) \
+  || fail "absent: /neighbour vendored" ".claude/commands/neighbour.md is missing or differs from the source"
+grep -qF 'run `/neighbour`' "$STYLE" || fail "absent: the Architect core points to /neighbour" "no pointer in $STYLE"
 [ ! -e "$TARGET/.claude/tooling/hooks/architect-default.txt" ] \
   || fail "absent: no payload file vendored" "architect-default.txt is still vendored"
 HOOK_TEXT="$(json_get "$TARGET/.claude/settings.json" 's.hooks')"

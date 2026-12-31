@@ -51,5 +51,6 @@ Deselecting a layer on a re-vendor does not remove the files it declared, so the
 - **kind:** req
 - **depends:** VEN-PFILE-1, VEN-PFILE-6, VEN-ROLE-13
 
-The drift guard, the self-checks of `apply.sh` and `sync-instructions.sh`, the preflight and any other check that classifies a path under `.claude/` take a layer's project-owned files from the manifests of the selected layers (VEN-PFILE-1) and name none of them in code.
+The drift guard, the self-checks of `apply.sh` and `sync-instructions.sh`, the preflight and any other check that classifies a path under `.claude/` take the project-owned files a layer declares from the manifests of the selected layers (VEN-PFILE-1) and name none of those in code.
 A layer that declares a new file in its manifest is covered by all of them without editing any of them.
+A test of agent-core derives the `.claude/*.json` files that the vendored scripts read as configuration and fails on one that is neither project-owned for the drift guard, nor vendored, nor declared by a layer. A git-ignored runtime or cache file may stand on a short list of exceptions, each with its reason.

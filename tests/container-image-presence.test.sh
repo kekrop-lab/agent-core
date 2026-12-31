@@ -119,7 +119,8 @@ http.get(url, { headers }, (res) => {
     }
     const body = Buffer.concat(chunks);
     if (out === '-') process.stdout.write(body);
-    else if (out && out !== '/dev/null') fs.writeFileSync(out, body);
+    // MSYS rewrites /dev/null to nul in the argv of a Windows program: both mean "no file"
+    else if (out && out !== '/dev/null' && out !== 'nul') fs.writeFileSync(out, body);
   });
 }).on('error', (e) => {
   process.stderr.write(`wget: can't connect to remote host: ${e.message}\n`);

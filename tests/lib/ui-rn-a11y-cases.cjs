@@ -1136,6 +1136,7 @@ async function jobCases() {
       // The job body sources the application-root helper of stack/ui (UI-ROOT-30).
       fs.mkdirSync(path.join(dir, '.claude/stack/ui/tooling'), { recursive: true });
       fs.copyFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(dir, '.claude/stack/ui/tooling/ui-app-root.sh'));
+      fs.copyFileSync(path.join(fx.repo, 'stack', 'ui', 'tooling', 'ui-run-ended.sh'), path.join(dir, '.claude/stack/ui/tooling/ui-run-ended.sh'));
       const bin = stubs(dir);
       const log = path.join(dir, 'stub.log');
       const r = cp.spawnSync('sh', ['.claude/stack/ui-react-native/tooling/ui-rn-a11y-job.sh', 'install'], {

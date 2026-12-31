@@ -77,6 +77,7 @@ const { deriveSessionId } = require('./lib/session-id.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
 const { summarizeCap } = require('./lib/round-boundary.cjs');
 // agent-core Task #811: the declared model is checked against the role's pinned model (REP-DISP-19/21).
+const { historiesFor } = require('./lib/agent-history.cjs');
 const modelPin = require('./lib/model-pin.cjs');
 
 module.exports = {
@@ -139,7 +140,7 @@ module.exports = {
           session_id: { type: 'string' },
           // #703: a rework round that only merges the default branch into the Task branch — never counted
           // against the rework cap. Only legal with kind "rework" (validateDispatchEntry).
-          mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch (a resumed session): recorded like any round, never counted against the rework cap. Omit otherwise.' },
+          mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch: recorded like any round, never counted against the rework cap. Omit otherwise.' },
           // Flat, directly on the dispatch entry — never nested under a
           // `tokens` sub-object — matching the report schema core
           // and the shipped kekrop-task-report-1.schema.json exactly. All
@@ -280,6 +281,7 @@ module.exports = {
       noteId: found.note.id,
       report,
       closedSeqs,
+      closedHistories: historiesFor(report.dispatches, closedSeqs),
       tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
       modelVerification: modelCheck.verification,
       modelCorrectedSeqs: tokenSplitSweep.modelCorrectedSeqs,

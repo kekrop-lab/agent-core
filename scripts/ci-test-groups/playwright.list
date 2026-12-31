@@ -9,9 +9,13 @@ sh tests/ui-web-a11y-late-look-browser.test.sh
 sh tests/ui-web-a11y-unscanned-browser.test.sh
 sh tests/ui-web-a11y-walk-start-browser.test.sh
 sh tests/ui-web-a11y-stories-browser.test.sh
+sh tests/ui-a11y-open-browser.test.sh
+sh tests/ui-screenshots-open-browser.test.sh
+sh tests/ui-frozen-browser.test.sh
 sh tests/ui-web-a11y-settle-browser.test.sh
 sh tests/ui-web-a11y-store-browser.test.sh
 sh tests/ui-web-a11y-store-requests-browser.test.sh
+sh tests/ui-web-a11y-lost-browser.test.sh
 sh tests/ui-a11y-job-stop.test.sh
 sh tests/ui-web-icons-browser.test.sh
 sh tests/ui-rn-a11y-browser.test.sh
@@ -35,6 +39,7 @@ sh tests/ui-board-workers-browser.test.sh
 sh tests/ui-web-ondemand-browser.test.sh
 sh tests/ui-board-offset-restore.test.sh
 sh tests/ui-board-offset-empty-storage.test.sh
+sh tests/ui-board-offset-stale-storage.test.sh
 sh tests/ui-board-combinations-browser.test.sh
 sh tests/ui-board-changes-browser.test.sh
 sh tests/ui-web-stylelint-real.test.sh

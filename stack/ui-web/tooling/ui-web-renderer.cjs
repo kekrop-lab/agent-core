@@ -34,6 +34,9 @@
 // width), which the call fills when it succeeds (UI-WEB-644): `files` the absolute paths the page loaded from the file system, `outside` the
 // addresses it asked for beyond those, the built Storybook and `data:`, and `unsettled` whether the settle gave up on a picture.
 // `shotOutsetOf(ds, state)` (optional, create's argument) gives the `shotOutset` of a story once its `ds` and `state` are read (UI-WEB-296).
+// `openInTime` (optional, create's argument; the screenshot compare sets it, the board does not) makes a navigation or a marker wait that
+// runs into its limit throw ui-open.cjs's NotOpenedError with the `storyId`, and the page of that call is closed and not used again
+// (UI-LAY-15, UI-WEB-685). A sample is a file and is not under this rule.
 // `workers` (optional, default 1) is the most calls the renderer serves at once: each runs on a page of its own, in a browser context
 // of its own, all of the one browser (UI-LAY-8, UI-LAY-10). The caller never has more calls in flight than that.
 // `ui-web-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison
@@ -48,6 +51,7 @@
 
 const { pathToFileURL, fileURLToPath } = require('url');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
+const opening = require('../../ui/tooling/ui-open.cjs');
 const { snapshotInPage } = require('./ui-web-geometry.cjs');
 
 const { STORY_TIMEOUT_MS } = browserLib;
@@ -63,16 +67,20 @@ const SHOT_OUTSET_PX = 8;
 const NO_OUTSET = { top: 0, right: 0, bottom: 0, left: 0 };
 
 // `storyTimeoutMs` is the bound of the waits for the completed render and the quiet DOM (UI-WEB-302); a test passes a short one.
-async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () => NO_OUTSET, storyTimeoutMs = STORY_TIMEOUT_MS }) {
+// `navigationTimeoutMs` and `markerTimeoutMs` are the limits of UI-LAY-15, the fixed ones unless a test passes short ones.
+async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () => NO_OUTSET, storyTimeoutMs = STORY_TIMEOUT_MS, openInTime = false, navigationTimeoutMs = opening.NAVIGATION_TIMEOUT_MS, markerTimeoutMs = STORY_TIMEOUT_MS, callTimeoutMs = opening.CALL_TIMEOUT_MS }) {
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
   try {
     // A call takes a free page for its whole duration, so a story is opened one at a time on a page, as on the one page of the
     // serial renderer; with workers = 1 there is that one page.
-    const pool = browserLib.pagePool(browser, viewport, workers);
+    // UI-LAY-18: the limit of a call is that of `compare`; the board (UI-BRD) keeps its behaviour.
+    const pool = browserLib.pagePool(browser, viewport, workers, undefined, openInTime ? callTimeoutMs : undefined);
     await pool.warm();
     // What the page of one call asks for, read into `report` (UI-WEB-644). Without one nothing is watched.
-    const use = (report, fn) => pool.use(async (page) => {
+    const retire = (storyId) => (openInTime ? opening.retireHung('ui-web-screenshots', storyId) : undefined);
+    // `storyId` names the story of a call, for the finding line of one whose page froze; a sample of the web has none.
+    const use = (report, fn, storyId) => pool.use(async (page) => {
       if (!report) return fn(page);
       const asked = [];
       const watch = (request) => asked.push(request.url());
@@ -87,7 +95,15 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
       } finally {
         page.off('request', watch);
       }
+    }, retire(storyId)).catch((e) => {
+      if (e instanceof opening.FrozenError && storyId !== undefined) e.storyId = storyId;
+      throw e;
     });
+    // The load of a sample, which never ends when its own script does not return (UI-LAY-18).
+    const open = (page, file) => {
+      const url = pathToFileURL(file).href;
+      return openInTime ? opening.loaded(page.goto(url, { timeout: callTimeoutMs }), page) : page.goto(url);
+    };
     // The addresses the built Storybook was served from.
     const origins = new Set();
     // Opens the story page and returns once Storybook shows the story; a story that failed to render is a BrowserError.
@@ -96,9 +112,11 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
     const show = async (page, storyId, { lookup = false } = {}) => {
       const { url } = await server.get();
       origins.add(url);
-      await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`, lookup ? { waitUntil: 'domcontentloaded' } : undefined);
+      const opened = (promise) => (openInTime ? opening.reachedStory(promise, storyId) : promise);
+      await opened(page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`,
+        { ...(lookup ? { waitUntil: 'domcontentloaded' } : {}), ...(openInTime ? { timeout: navigationTimeoutMs } : {}) }));
       // Storybook marks the body when the story is shown or when it failed to render.
-      await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
+      await opened(page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: openInTime ? markerTimeoutMs : STORY_TIMEOUT_MS }));
       if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
       // sb-show-main only says that Storybook started to mount the story: an asynchronous render has not necessarily run the preview
       // decorators yet, so the body attributes may still be missing. Content in the story container is the signal that this story
@@ -116,7 +134,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
     };
     return {
       sample: (file, id, { shotOutset = NO_OUTSET, report } = {}) => use(report, async (page) => {
-        await page.goto(pathToFileURL(file).href);
+        await open(page, file);
         await browserLib.settle(page, { hideToggle: true });
         return browserLib.shootRoot(page, id, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutset, settle: { hideToggle: true } });
       }),
@@ -126,8 +144,9 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         await page.setViewportSize({ width, height: viewport.height });
         try {
           try {
-            await page.goto(pathToFileURL(file).href);
+            await open(page, file);
           } catch (e) {
+            if (e instanceof opening.FrozenError) throw e;
             const failure = new browserLib.BrowserError(`the sample ${file} cannot be loaded: ${String(e.message).split('\n')[0]}`);
             failure.reason = 'unreadable';
             throw failure;
@@ -172,7 +191,7 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           }
         }
         return { ...params, geometry: snapshot };
-      }),
+      }, storyId),
       // UI-WEB-292: the parameters of all stories from the preview's own store, on one page and with no story opened. `extract` loads the story
       // files of the build and returns the prepared stories, so the parameters are the merged ones (the preview's, the file's and the
       // story's) that the preview decorator sees: a `screen` that a file takes from a default or from an imported object is read as the
@@ -180,7 +199,9 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
       allStoryParams: (storyIds) => pool.use(async (page) => {
         const { url } = await server.get();
         // The bound of the object is counted from the load event (UI-WEB-297), so the page is waited for to load first.
-        await page.goto(`${url}/iframe.html?viewMode=story`, { waitUntil: 'load' });
+        const preview = `${url}/iframe.html?viewMode=story`;
+        // UI-WEB-692: with no answer it is a failed call, whose page is closed and not used again (the pool retires it).
+        await (openInTime ? opening.loaded(page.goto(preview, { waitUntil: 'load', timeout: callTimeoutMs }), page) : page.goto(preview, { waitUntil: 'load' }));
         try {
           // The preview object of Storybook 10 exists from the start of its bundle and offers `extract` as a method; its store is
           // initialised a moment later, and `extract` before that is an error of the preview. A preview with no object is known after
@@ -220,12 +241,13 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         } catch (e) {
           throw new browserLib.BrowserError(`the call to the preview of Storybook failed: ${String(e.message).split('\n')[0]}`);
         }
-      }),
+      }, retire()),
       // UI-WEB-282: a state story of a screen or a layout in a window of the given width (the height is that of the viewport): the story is
       // settled, its geometry read and the whole page shot, from the top to the end of the document. The page goes back to the viewport
       // before the call ends, because the pool hands it to the next call. A story that is no state story of a screen has no image.
       screenStory: (storyId, width, { report } = {}) => use(report, async (page) => {
         await page.setViewportSize({ width, height: viewport.height });
+        let notOpened = false;
         try {
           await show(page, storyId);
           const params = await page.evaluate(() => ({
@@ -237,10 +259,14 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
           const geometry = await page.evaluate(snapshotInPage);
           const png = await browserLib.shootPage(page, { settleOptions: { hideToggle: true } });
           return { ...params, png, geometry };
+        } catch (e) {
+          notOpened = e instanceof opening.NotOpenedError;
+          throw e;
         } finally {
-          await page.setViewportSize({ width: viewport.width, height: viewport.height });
+          // UI-LAY-15: a page that did not open is closed, not reused. Its main thread may be busy, and setViewportSize waits for it.
+          if (!notOpened) await page.setViewportSize({ width: viewport.width, height: viewport.height });
         }
-      }),
+      }, storyId),
       story: (storyId, { report } = {}) => use(report, async (page) => {
         const { rootWaitMs } = await show(page, storyId);
         const params = await page.evaluate(() => ({
@@ -255,10 +281,12 @@ async function create({ viewport, storybookDir, workers = 1, shotOutsetOf = () =
         if ((await browserLib.waitForRoot(page, params.ds, undefined, { hideToggle: true, rootWaitMs })) === null) return { ds: params.ds, screen: null, state: params.state, png: null, geometry: null };
         const geometry = await page.evaluate(snapshotInPage);
         return { ds: params.ds, screen: null, state: params.state, png: await browserLib.shootRoot(page, params.ds, undefined, SHOT_OUTSET_PX, { extent: true, extra: shotOutsetOf(params.ds, params.state), settle: { hideToggle: true } }), geometry };
-      }),
+      }, storyId),
       async close() {
         await server.close();
-        await browser.close();
+        // The board, which does not switch the rule on, closes as before.
+        if (openInTime) await opening.closeBrowser(browser);
+        else await browser.close();
       },
     };
   } catch (e) {

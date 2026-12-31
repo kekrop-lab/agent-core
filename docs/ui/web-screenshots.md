@@ -66,10 +66,10 @@ Its sample file is a sample of its own `states` only, never a sample of the base
 
 ### UI-WEB-30 — Findings are printed one per line in a fixed order, and a clean run prints one OK line
 - **kind:** req
-- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284, UI-WEB-298, UI-WEB-568, UI-WEB-570
+- **depends:** UI-WEB-27, UI-WEB-28, UI-WEB-29, UI-WEB-62, UI-WEB-99, UI-WEB-125, UI-WEB-267, UI-WEB-268, UI-WEB-270, UI-WEB-271, UI-WEB-277, UI-WEB-284, UI-WEB-298, UI-WEB-568, UI-WEB-570, UI-WEB-686
 
-The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screen and layout states: UI-WEB-284. Also UI-WEB-568, UI-WEB-570.
-All are printed, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N the number of images compared, and exit 0. Exit 2 is a usage error or a bad config, or a `shotOutset` that UI-WEB-298 calls invalid.
+The findings of `compare` are `MISSING-BASELINE <ID> <state>`, `STALE-BASELINE <ID> <state>` (the sample's rendering differs from the baseline beyond the tolerance of UI-WEB-28; the end of the line is UI-WEB-271), `MISMATCH <component> <ID> <state>` (the story's image differs from the baseline), `MISSING-STORY <component> <ID> <state>`, `NO-ROOT <file> <ID> <state>`, `MISSING-SAMPLE <ID> <state>` (UI-WEB-99), `UNDECLARED-STATE <file> <entity> <state>` (UI-WEB-125), `UNCOMPOSABLE-COMBINATION <ID> <token> <reason>` (UI-WEB-270) and `GEOMETRY <rule> <file> <entity> <state> <detail>` (UI-WEB-277). For a combination (UI-WEB-267) `<state>` is its token (UI-WEB-268). Screens, layouts: UI-WEB-284. Also UI-WEB-568, UI-WEB-570, UI-WEB-686.
+All print, sorted by line text in byte order, with exit 1. With none the output is `ui-web-screenshots: OK (<N> images)`, N the number of images compared, and exit 0. Exit 2 is a usage error or a bad config, or a `shotOutset` that UI-WEB-298 calls invalid.
 ### UI-WEB-290 — In a run without `--release` two findings of UI-WEB-30 are printed as non-failing debt lines
 - **kind:** req
 - **depends:** UI-WEB-30, UI-WEB-62
@@ -161,10 +161,10 @@ The artifact is the directory the job's `compare` run writes to, published on a 
 
 ### UI-WEB-128 — On a default-branch pipeline `ui-web-screenshots` also publishes the Storybook it built, with the expiry of its other artifacts
 - **kind:** req
-- **depends:** UI-BRD-50, UI-WEB-33, UI-WEB-68
+- **depends:** UI-BRD-50, UI-WEB-33, UI-WEB-68, UI-WEB-697
 
 On a push to the default branch the job's artifacts also hold `storybook-static`, the build of UI-WEB-33, on a green job and on a red one alike; the board job of the same pipeline takes it (UI-BRD-50). The build shares the one expiry of the job's artifacts, the 14 days of the `--out` directory of UI-WEB-68, because GitLab keeps one expiry per job's artifacts. A merge request pipeline and a release pipeline publish no Storybook build: the job removes `storybook-static` when it ends in every mode except that push, whatever the outcome.
-The job builds this Storybook with or without this rule in the same way, so the rule changes no result of `compare`.
+The job builds this Storybook with or without this rule in the same way, so the rule changes no result of `compare`. With `storybookSourceMaps` false the published build holds no source map (UI-WEB-697).
 
 ### UI-WEB-129 — On a default-branch pipeline a `ui-web-screenshots` that builds no Storybook because there is nothing to compare leaves the marker `no-storybook.txt` in its `--out` directory
 - **kind:** req
@@ -213,9 +213,9 @@ A `MISMATCH` is cleared by changing the component, never by replacing a baseline
 
 ### UI-WEB-39 — A change to the web config or to a baseline file also selects elements
 - **kind:** req
-- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31, UI-SCB-3, UI-WEB-286
+- **depends:** UI-AFF-19, UI-WEB-3, UI-WEB-25, UI-WEB-31, UI-SCB-3, UI-WEB-286, UI-WEB-699
 
-A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport` or `style` can alter every image, and nothing else sees the change.
+A changed `.claude/ui-web.json` (UI-WEB-3) selects every element of the palette, like a configuration file of the affected selection (UI-AFF-19): a new `viewport` or `style` can alter every image, and nothing else sees the change. A change of `storybookSourceMaps` alone selects nothing (UI-WEB-699).
 A file changed in the `design/` subfolder of an entity, a baseline of UI-WEB-25 included, selects the element of that entity as UI-SCB-3 says, so a commit of baselines is itself verified. The same changed config also selects every screen and layout (UI-WEB-286). Both rules apply to `select --target` and are read from the files that differ from the target.
 
 ### UI-WEB-41 — The `--renderer <module>` flag of `compare` replaces the browser for the layer's own tests, and nothing else can
@@ -331,7 +331,7 @@ The key `baselines` of the old layout is an unknown key of `.claude/ui-web.json`
 - **depends:** UI-WEB-3, UI-BRD-77, UI-BRD-36, UI-WEB-281
 
 `boardWidths` is the list of widths, in CSS pixels, of the board's width switch of the web pages. Only `ui-board.cjs build` reads it and checks its shape, as UI-BRD-77 says and with the exit 2 of UI-BRD-36; it has no default.
-The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. The key `screenWidths` (UI-WEB-281) is likewise accepted by every job but the screenshot job. Every other key that is not one of the eight of UI-WEB-3 stays an unknown key, a key `embedCleanup` left in the file included.
+The screenshot, accessibility and embed jobs load the same file and take no meaning from the key: a file with `boardWidths` does not make them fail, whatever its value. The key `screenWidths` (UI-WEB-281) is likewise accepted by every job but the screenshot job. Every other key that is not one of the nine of UI-WEB-3 stays an unknown key, a key `embedCleanup` left in the file included.
 
 ### UI-WEB-132 — `compare` renders the samples and the stories with up to `UI_RENDER_WORKERS` pages of one browser, and its findings, files and exit code are those of the serial run
 - **kind:** req

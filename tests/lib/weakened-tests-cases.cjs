@@ -416,13 +416,15 @@ eq('TOOL-TEST-5 an added case is never compared', '', short(findingsOf({ 'a.test
 // ---- TOOL-TEST-7, TOOL-TEST-11: no input makes the reader exponential -------------------------------------------------------------
 // The work of a file is counted by the reader itself: tokens and characters read, a second time included.
 {
+  const cpuMs = ({ user, system }) => (user + system) / 1000;
   const measure = (name, text) => {
     const stats = {};
-    const start = Date.now();
+    // CPU time, not wall-clock time: a loaded machine stretches the latter without the reader doing more
+    const start = process.cpuUsage();
     let outcome = 'read';
     try { readTestFile(name, Buffer.from(text), CONFIG, stats); } catch (e) { outcome = e.constructor.name === 'Unreadable' || e.name === 'Error' ? 'unreadable' : e.constructor.name; if (!e.line) outcome = `unexpected ${e.message}`; }
     // per byte above the floor every file is allowed
-    return { outcome, perByte: (stats.work - 100000) / text.length, own: stats.work / text.length, ms: Date.now() - start };
+    return { outcome, perByte: (stats.work - 100000) / text.length, own: stats.work / text.length, ms: cpuMs(process.cpuUsage(start)) };
   };
   // ordinary text of the two forms the reviewer measured: read, at a few units per byte
   const many = (piece, count) => piece.repeat(count);

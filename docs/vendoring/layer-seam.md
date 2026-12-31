@@ -12,8 +12,9 @@ The templates themselves are vendored like any other core file, under `.claude/t
 
 ### VEN-SEAM-3 — Core commands are portable prose that lands under .claude/commands/
 - **kind:** info
+- **depends:** PROC-PLATFORM-11
 
-`core/commands/` ships `dispatch.md`, `close.md`, `turnkey.md` and `release-turnkey.md` (the four human gates of orchestrated dispatch; each is a short pointer, what a gate authorizes lives once in the Architect core) and `onboard.md` (a one-time interview that fills `project_params.md`, the seven `project_patterns.md` files and `AGENTS.md` Part 2 section 1).
+`core/commands/` ships `dispatch.md`, `close.md`, `turnkey.md` and `release-turnkey.md` (the four human gates of orchestrated dispatch; each is a short pointer, what a gate authorizes lives once in the Architect core), `onboard.md` (a one-time interview that fills `project_params.md`, the seven `project_patterns.md` files and `AGENTS.md` Part 2 section 1) and `neighbour.md` (how the Architect talks to a neighbouring project, PROC-PLATFORM-11).
 They ship with core, not tooling, because they are prose, not machinery, and land at `.claude/commands/` through the ordinary `core/` prefix strip.
 
 ### VEN-SEAM-4 — The tooling layer is the executable layer vendored unconditionally with core
@@ -76,9 +77,10 @@ That makes "not vendored" true by construction: the copy loop maps every file of
 
 ### VEN-SEAM-13 — apply.sh prints the adoption notes of the version range it applies
 - **kind:** req
+- **depends:** VEN-SYNC-22
 
 `apply.sh` collects every `adoption/vX.Y.Z.md` strictly newer than the target's previous pin and up to and including the tag being applied, oldest first, and prints them to stdout between `ADOPTION_NOTES_BEGIN_MARKER` and `ADOPTION_NOTES_END_MARKER`, only once there is something to commit.
-A first vendor with no previous pin, and an idempotent re-press where the pin already equals the tag, both print nothing.
+A first vendor with no previous pin, and an idempotent re-press where the pin already equals the tag, both print nothing. A caller that reports for a bump merge request gives the earlier pin itself (VEN-SYNC-22): the range then starts there and is printed with or without a commit.
 
 ### VEN-SEAM-14 — Project-specific content is never vendored and is seeded once from templates
 - **kind:** info

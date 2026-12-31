@@ -25,7 +25,7 @@
 //     data(id)                  -> what an entry says before its key is known (a key may depend on it); undefined with no sound entry
 //     get(id, key)              -> {data, png: Buffer | null}, or null when the entry is absent, of another key or does not check
 //   bind({format, variable, job, extension, kinds, validEntry, readable}) -> {FORMAT, modeOf, findStore, openStore, createWriter}
-//   createWriter(out, {limit, within, also}) -> {add(entry), read(id), setStories(stories), finish()}
+//   createWriter(out, {limit, within, also}) -> {add(entry), read(id), remove(id), setStories(stories), finish()}
 //     limit  the bytes all files of `within` (default `out`) and of the directories `also` may have together (UI-WEB-681); none when absent
 //     add({id, key, kind, data, png}) `png` the picture or null
 //     read(id)                  -> {data, png: Buffer | null} of an entry added, the picture read from disk; null when there is none
@@ -397,12 +397,23 @@ function treeBytes(dir, skip) {
   return sum;
 }
 
-function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX_STORE, maxPicture = MAX_PICTURE, limit = Infinity, within = out, also = [] } = {}) {
+// `reuse` keeps the files an earlier writer of the same run left in the store, for the rebuild of a run that was ended.
+function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX_STORE, maxPicture = MAX_PICTURE, limit = Infinity, within = out, also = [], reuse = false, gone = [] } = {}) {
+  // `gone`: folders the job removes before it ends. Nothing in them is named by the store or counted.
+  const removed = gone.map((d) => path.resolve(d));
+  const isGone = (file) => removed.some((d) => file === d || file.startsWith(`${d}${path.sep}`));
   const dir = path.join(out, 'store');
-  fs.rmSync(dir, { recursive: true, force: true });
+  if (!reuse) fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const entries = new Map();
   const counted = new Set();
+  // The files of the store this writer has written whole.
+  const written = new Set();
+  const put = (where, picture) => {
+    if (written.has(where)) return;
+    fs.writeFileSync(path.join(out, ...where.split('/')), picture);
+    written.add(where);
+  };
   let bytes = 0;
   let stories = null;
   // The pictures of the output directory besides the store, by their checksum.
@@ -411,7 +422,7 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
     const walk = (rel) => {
       for (const e of fs.readdirSync(path.join(out, rel), { withFileTypes: true })) {
         const child = rel === '' ? e.name : `${rel}/${e.name}`;
-        if (e.isDirectory()) { if (child !== 'store') walk(child); } else if (e.isFile() && e.name.endsWith(extension)) {
+        if (e.isDirectory()) { if (child !== 'store' && !isGone(path.resolve(out, child))) walk(child); } else if (e.isFile() && e.name.endsWith(extension)) {
           const digest = sha(fs.readFileSync(path.join(out, child)));
           if (!found.has(digest)) found.set(digest, child);
         }
@@ -429,7 +440,7 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
         const where = `store/${digest}${extension}`;
         const size = counted.has(where) ? 0 : picture.length;
         if (bytes + size > maxStore) return false;
-        fs.writeFileSync(path.join(out, ...where.split('/')), picture);
+        put(where, picture);
         counted.add(where);
         bytes += size;
         held = { path: where, sha256: digest, bytes: picture.length };
@@ -439,6 +450,23 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
       if (!validEntry(entry)) return false;
       entries.set(id, entry);
       return true;
+    },
+    // Writes the file of an entry that is not yet part of the store, and returns the entry as a run record holds it, its picture by
+    // checksum and size; null for one that would not be read back.
+    stage({ id, key, kind, data = null, png: picture = null }) {
+      let held = null;
+      if (picture !== null) {
+        if (picture.length > maxPicture) return null;
+        const digest = sha(picture);
+        held = { path: `store/${digest}${extension}`, sha256: digest, bytes: picture.length };
+      }
+      if (!validEntry({ id, key, kind, data, picture: held })) return null;
+      if (held !== null) put(held.path, picture);
+      return { id, key, kind, data, picture: held === null ? null : { sha256: held.sha256, bytes: held.bytes } };
+    },
+    // Takes an entry back; `finish` removes a picture that no entry names.
+    remove(id) {
+      entries.delete(id);
     },
     // The writer holds no picture: each is on disk from the moment it is added.
     read(id) {
@@ -450,7 +478,7 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
       stories = validStories(value) ? value : null;
     },
     finish() {
-      const list = [...entries.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      let list = [...entries.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       const held = elsewhere();
       for (const e of list) {
         const at = e.picture === null ? undefined : held.get(e.picture.sha256);
@@ -458,6 +486,10 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
         fs.rmSync(path.join(out, ...e.picture.path.split('/')), { force: true });
         e.picture = { ...e.picture, path: at };
       }
+      // Whatever named it, an entry whose picture will not be there for the next run is not published.
+      const there = (e) => e.picture === null || (!isGone(path.resolve(out, e.picture.path)) && fs.existsSync(path.join(out, ...e.picture.path.split('/'))));
+      for (const e of list) if (!there(e)) entries.delete(e.id);
+      list = list.filter((e) => entries.has(e.id));
       // A picture no entry names, of a refused or replaced entry, is no part of the store and would count against the limit.
       const named = new Set(list.map((e) => (e.picture === null ? null : e.picture.path)));
       for (const name of fs.readdirSync(dir)) if (!named.has(`store/${name}`)) fs.rmSync(path.join(dir, name), { force: true });
@@ -492,7 +524,8 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
       }
       const order = [...groups.values()].sort((a, b) => b.frees / b.entries.length - a.frees / a.entries.length || Buffer.compare(a.least, b.least));
       // UI-WEB-681: what the artifact holds besides this store.
-      const other = limit === Infinity ? 0 : [within, ...also].reduce((sum, d) => sum + treeBytes(d, path.resolve(dir)), 0);
+      const bytesOf = (folders) => folders.reduce((sum, d) => sum + treeBytes(d, path.resolve(dir)), 0);
+      const other = limit === Infinity ? 0 : bytesOf([within, ...also]) - bytesOf(removed);
       const over = other > limit;
       // UI-WEB-648: the bound is of the store as it is read, its list included.
       const readable = () => read + listed <= maxStore && listed <= MAX_MANIFEST;
@@ -536,6 +569,46 @@ function createWriterOf({ FORMAT, extension, validEntry }, out, { maxStore = MAX
   };
 }
 
+// The store of a run that was ended (UI-WA-117, UI-WEB-701), from the entries of its run record as `stage` gave them. The bytes of a
+// picture are taken by checksum from the store folder of `source` or from any picture of it (a run that died in `finish` may have dropped
+// one in favour of an identical file). An entry whose bytes are not found whole is dropped. With nothing to keep nothing is published, so
+// an earlier store is still found (UI-WEB-645): the result is then null, else that of `finish`.
+function rebuildOf(spec, out, records, { source = out, ...options } = {}) {
+  const found = new Map();
+  const walk = (dir) => {
+    let listed;
+    try { listed = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of listed) {
+      const file = path.join(dir, e.name);
+      if (e.isDirectory()) walk(file);
+      else if (e.isFile() && e.name.endsWith(spec.extension)) found.set(sha(fs.readFileSync(file)), file);
+    }
+  };
+  walk(source);
+  const entries = new Map();
+  for (const r of records) {
+    if (!isObject(r) || typeof r.id !== 'string') continue;
+    if (r.picture === null) entries.set(r.id, { ...r, png: null });
+    else if (isObject(r.picture) && found.has(r.picture.sha256)) entries.set(r.id, { ...r, png: found.get(r.picture.sha256) });
+  }
+  if (entries.size === 0) return null;
+  // The files are read one at a time, when they are added.
+  // A source other than `out` is a scratch folder of the job (the try with the store alone), removed after this.
+  const gone = path.resolve(source) === path.resolve(out) ? [] : [source];
+  const writer = createWriterOf(spec, out, { ...options, gone, reuse: true });
+  let added = 0;
+  for (const e of entries.values()) {
+    const picture = e.png === null ? null : fs.readFileSync(e.png);
+    if (picture !== null && (picture.length !== e.picture.bytes || !spec.readable(picture))) continue;
+    if (writer.add({ id: e.id, key: e.key, kind: e.kind, data: e.data, png: picture })) added++;
+  }
+  if (added === 0) {
+    fs.rmSync(path.join(out, 'store'), { recursive: true, force: true });
+    return null;
+  }
+  return writer.finish();
+}
+
 function bind({ format, variable, job, extension, kinds, validEntry, readable }) {
   const spec = { FORMAT: format, JOB: job, OUT_IN_ARCHIVE: `${job}/`, extension, readable, validEntry: (e) => wellFormed(e, kinds) && validEntry(e) };
   return {
@@ -544,6 +617,7 @@ function bind({ format, variable, job, extension, kinds, validEntry, readable })
     findStore: (options) => findStoreOf(spec, options),
     openStore: (archive) => openStoreOf(spec, archive),
     createWriter: (out, options) => createWriterOf(spec, out, options),
+    rebuild: (out, records, options) => rebuildOf(spec, out, records, options),
   };
 }
 

@@ -183,6 +183,18 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tooling/hooks/session-name.cjs\"",
+            "statusMessage": "session-name (name the session <project> · <topic>)"
+          }
+        ]
+      }
+    ],
     "SessionStart": [
       {
         "matcher": "startup",

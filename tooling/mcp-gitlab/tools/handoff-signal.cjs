@@ -333,6 +333,10 @@ const HANDOFF_LABEL_BY_KIND = {
 // plain fallback VALUE for the "kind" argument, never a file/output path,
 // and its own quoted RHS was a false positive there (rework round 1, #567).
 const FALLBACK_KIND = 'done';
+// MCP-STAT-22: asked in the result, not in a role text — the notes are written while the history is still cached.
+const NOTES_REQUEST =
+  'End your final message with your notes of this round: what you decided and why, and what you tried and dropped, ' +
+  'in a few lines. Write no notes when there is nothing. They are allowed after a status line your contract fixes.';
 
 /**
  * #568, widened by agent-core Task #603, redesigned by agent-core Task #610
@@ -723,7 +727,7 @@ module.exports = {
 
       const { labelTitles } = wi.parseWidgets(node);
       if (labelTitles.includes(label)) {
-        return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: true });
+        return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: true, notesRequest: NOTES_REQUEST });
       }
 
       // agent-core Task #610 rework round 4 (superseding round 3's own
@@ -787,7 +791,16 @@ module.exports = {
             'close-time billing then retries).',
         );
       }
-      return ctxLib.textResult({ iid: a.taskIid, kind, label, alreadySignalled: false, spentTime, tokenSplitSweep, nextSteps });
+      return ctxLib.textResult({
+        iid: a.taskIid,
+        kind,
+        label,
+        alreadySignalled: false,
+        spentTime,
+        tokenSplitSweep,
+        nextSteps,
+        notesRequest: NOTES_REQUEST,
+      });
     });
   },
 };

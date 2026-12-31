@@ -47,6 +47,9 @@
 # POSIX sh only (BusyBox-safe). The Playwright version is the one of the table in ../README.md.
 set -eu
 
+# Sourced first: ui-app-root.sh changes the directory, and $0 may be relative to the one the job started in.
+# shellcheck disable=SC1091
+. "$(dirname "$0")/../../ui/tooling/ui-run-ended.sh"
 # shellcheck disable=SC1091  # sourced from the layer folder next to this one
 . "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
@@ -56,6 +59,7 @@ LABEL="${UI_WEB_JOB_LABEL:-ui-web-screenshots}"
 OUT=ui-web-screenshots
 TOOL=.claude/stack/ui-web/tooling/ui-web-screenshots.cjs
 CACHE=.claude/stack/ui-web/tooling/ui-web-shot-cache.cjs
+SOURCE_MAPS=.claude/stack/ui/tooling/ui-source-maps.cjs
 # The Storybook build command (UI-WEB-33): the consumer's non-empty UI_WEB_STORYBOOK_BUILD as written; else the
 # build script a vendored platform layer supplies under `storybookBuild` of its layer.json (UI-WEB-573..577); else the
 # bare command. The fragment sets no default of its own, so an empty or unset variable falls through to the next rule.
@@ -288,7 +292,10 @@ case "$mode" in
     find_lockfile
     phase install install_and_check
     phase build build_storybook
-    phase render node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT"
+    phase render ui_run_watch ui-web-screenshots node "$TOOL" compare --elements "$OUT/elements.txt" --out "$OUT"
+    # UI-WEB-700: the line only; the on-demand job keeps nothing.
+    ui_run_ended
+    ui_run_return
     exit 0
     ;;
   mr)
@@ -335,10 +342,21 @@ esac
 # build when the job ends, whatever the outcome, so the listed path matches nothing there.
 # The directory holds the store found for this run; nothing of it is published.
 store_dir=""
+# The one push build that is stored, once: without its source maps when .claude/ui-web.json says so (UI-WEB-697).
+maps_stripped=""
+strip_source_maps() {
+  if [ -z "${maps_stripped:-}" ] && [ -d storybook-static ]; then
+    maps_stripped=1
+    node "$SOURCE_MAPS" --config .claude/ui-web.json --label "$LABEL" storybook-static
+  fi
+}
 # The trap reads nothing it cannot do without: a variable that is not set yet is nothing to clean up, never a failure of its own.
 cleanup() {
   if [ -n "${mode:-}" ] && [ "$mode" != push ]; then
     rm -rf storybook-static
+  else
+    # What a failed build left over is stored as well (UI-WEB-697); the status of the run stays what it was.
+    strip_source_maps || :
   fi
   if [ -n "${store_dir:-}" ]; then
     rm -rf "$store_dir"
@@ -396,8 +414,14 @@ if [ "$mode" = mr ] && grep -q '"archive"' "$store_dir/from.json" && node "$CACH
   find_lockfile
   trial_rc=0
   # shellcheck disable=SC2086  # store_args is whole words without blanks
-  node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT/.trial" --storybook "$store_dir/storybook" \
-    $store_args --trial > "$store_dir/stdout" 2> "$store_dir/stderr" || trial_rc=$?
+  ui_run_watch ui-web-screenshots node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT/.trial" --storybook "$store_dir/storybook" \
+    $store_args --trial > "$store_dir/stdout" 2> "$store_dir/stderr"
+  if [ "$ui_run_status" -gt 128 ]; then
+    cat "$store_dir/stderr" >&2
+  fi
+  # UI-WEB-701: what the try took goes to the store of the job, not to one in the folder of the try.
+  ui_run_ended "$CACHE" "$OUT"
+  ui_run_return || trial_rc=$?
   if [ -f "$store_dir/trial-done" ]; then
     mkdir -p "$OUT/.trial"
     cp -R "$OUT/.trial/." "$OUT/"
@@ -420,12 +444,18 @@ fi
 install_dependencies
 require_storybook
 build_storybook
+# Before compare, so the artifact limit (UI-WEB-681) is counted without the maps.
+if [ "$mode" = push ]; then
+  strip_source_maps
+fi
 if [ "$mode" = full ]; then
   echo "$LABEL: store: not used: the release run renders everything and publishes no store" >&2
 fi
 compare_rc=0
 # shellcheck disable=SC2086  # compare_args is empty or the one word --release, store_args whole words without blanks
-node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args $store_args || compare_rc=$?
+ui_run_watch ui-web-screenshots node "$TOOL" compare --elements "$OUT/elements.txt" --screens "$OUT/screens.txt" --out "$OUT" $compare_args $store_args
+ui_run_ended "$CACHE" "$OUT"
+ui_run_return || compare_rc=$?
 if [ "$compare_rc" -ne 0 ]; then
   exit "$compare_rc"
 fi

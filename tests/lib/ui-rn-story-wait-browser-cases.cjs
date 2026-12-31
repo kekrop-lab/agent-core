@@ -23,6 +23,7 @@ const png = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-png.cjs'));
 const browserLib = require(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-browser.cjs'));
 const renderer = require(path.join(REPO, 'stack', 'ui-react-native', 'tooling', 'ui-rn-renderer.cjs'));
 const GATE = path.join(REPO, 'stack', 'ui-react-native', 'tooling', 'ui-rn-a11y.cjs');
+const ROOT_WAIT_HOOK = path.join(__dirname, 'root-wait-hook.cjs');
 
 function available(name) {
   for (const attempt of [() => require(name), () => require(require.resolve(name, { paths: [process.cwd()] }))]) {
@@ -36,7 +37,7 @@ const BOUND_MS = 2000;
 // The gate as a child process: the exit status and both streams. A run that has not ended in `limitMs` is killed, so a gate that hangs fails its case.
 function gate(args, env, limitMs) {
   return new Promise((resolve) => {
-    const child = cp.spawn(process.execPath, [GATE, ...args], { env: Object.assign({}, process.env, env || {}) });
+    const child = cp.spawn(process.execPath, ['-r', ROOT_WAIT_HOOK, GATE, ...args], { env: Object.assign({}, process.env, env || {}) });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); }, limitMs);
@@ -190,10 +191,10 @@ async function main() {
       states: [{ name: 'default', sample: 'src/ui/base/controls/btn/design/samples/default.sample.tsx' }],
     }));
     let n = 0;
-    const scan = (storyId) => {
+    const scan = (storyId, env) => {
       put(sb, 'index.json', indexOf([storyId]));
       n += 1;
-      return gate(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, `out-wait-${n}`)], { UI_RN_APP_URL: server.url }, 120000);
+      return gate(['scan', '--root', root, '--elements', path.join(root, 'btn.txt'), '--out', path.join(root, `out-wait-${n}`)], Object.assign({ UI_RN_APP_URL: server.url }, env), 120000);
     };
     const late1 = await scan('late--still');
     const late2 = await scan('late--still');
@@ -212,23 +213,21 @@ async function main() {
     check('UI-WA-56 UI-RNA-56 one message on standard error names the story, no OK line',
       errored.stderr.trim() === 'ui-rn-a11y: the story phase--errored failed to render or its play function threw' && !/OK/.test(errored.stdout), errored.stderr + errored.stdout);
 
-    const plainStarted = Date.now();
     const plain = await scan('plain--static');
     check('UI-WA-56 a page with no render phase skips only that wait and is scanned', plain.status === 0 && plain.stdout.trim() === 'ui-rn-a11y: OK (2 states)', plain.stdout + plain.stderr);
-    const plainMs = Date.now() - plainStarted;
 
     // An empty container is no failure of the waits: the story is NO-ROOT after the ONE 10 s the content wait and the root wait share
-    // (UI-WA-55). A hand-off of the left-over bound from openStory to checkRoot that broke would cost 10 s + 10 s. The scan includes the
-    // start of the browser and the screen, so the story part is read against the scan of a story that is there at once. The shared 10 s
-    // starts before parts of the scan the baseline also spends (a correct run measured ~5.3 s over it), so only an upper bound holds:
-    // a double wait adds a full 10 s on top of that (~15 s), which the bound still fails.
-    const emptyStarted = Date.now();
-    const empty = await scan('empty--container');
-    const emptyMs = Date.now() - emptyStarted;
+    // (UI-WA-55). Judged by what the root wait of the scan was handed, not by how long a run took: the content wait used the whole
+    // bound, so next to nothing is left. A hand-off of the left-over from openStory to checkRoot that broke hands over nothing, and
+    // the root wait would then take 10 s of its own.
+    const rootWaits = path.join(root, 'root-waits.log');
+    const empty = await scan('empty--container', { UI_ROOT_WAIT_LOG: rootWaits });
     eq('UI-WA-55 UI-RNA-56 a story whose container stays empty is a NO-ROOT finding, not a failed render (exit)', 1, empty.status);
     check('UI-WA-55 UI-RNA-56 a story whose container stays empty is the one NO-ROOT line of its element and state, and no message on standard error',
       /^NO-ROOT \S*src\/btn\/btn\.stories\.tsx DS-BTN default$/.test(empty.stdout.trim()) && empty.stderr.trim() === '', empty.stdout + empty.stderr);
-    check('UI-WA-55 the content wait and the root wait of a story whose container stays empty share one 10 s', emptyMs - plainMs < 12000, `${emptyMs - plainMs} ms over the scan of a story that is there at once`);
+    const handed = fs.existsSync(rootWaits) ? fs.readFileSync(rootWaits, 'utf8').trim() : 'no root wait';
+    check('UI-WA-55 the content wait and the root wait of a story whose container stays empty share one 10 s', /^\d+$/.test(handed) && Number(handed) <= 1000,
+      `the root wait was handed: ${handed}`);
   } finally {
     await server.close();
   }

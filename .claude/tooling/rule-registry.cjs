@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 'use strict';
 /*
  * rule-registry — the declared universe of rule ids the rule-hit journal
@@ -103,6 +103,7 @@ const ROUND_REFUSALS = [
 ];
 const TOOL_REFUSALS = {
   mr_merge: [
+    'already-running',
     'approval',
     'barrier',
     'barrier-broken',
@@ -110,6 +111,7 @@ const TOOL_REFUSALS = {
     'barrier-not-started',
     'barrier-running',
     'branch-currency',
+    'call-budget',
     'closing-keyword',
     'mr-state',
     'not-applicable-diff',
@@ -187,6 +189,7 @@ const PROCEDURAL = {
   ],
   'version-check': ['pin-behind-latest'],
   mr_merge: [
+    'already-running',
     'approval',
     'barrier',
     'barrier-broken',
@@ -194,6 +197,7 @@ const PROCEDURAL = {
     'barrier-not-started',
     'barrier-running',
     'branch-currency',
+    'call-budget',
     'closing-keyword',
     'mr-state',
     'not-applicable-diff',

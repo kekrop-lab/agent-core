@@ -35,6 +35,7 @@ const cp = require('child_process');
 const linkage = require('./ui-linkage.cjs');
 const entities = require('./ui-entities.cjs');
 const uiRoot = require('./ui-root.cjs');
+const { withoutSwitchChanges } = require('./ui-source-maps.cjs');
 const { createHelpers } = require('./ui-story-helpers.cjs');
 const { createScreenWalk } = require('./ui-screen-walk.cjs');
 
@@ -117,7 +118,8 @@ function changedPaths(root, target, alsoOutside = []) {
   }
   const paths = diff.stdout.split('\0').filter((p) => p !== '');
   const repoRoot = uiRoot.repoRootOf(root);
-  if (repoRoot === root) return paths;
+  // UI-WEB-699: a layer config file whose change is its source-map switch alone is no changed path of any selection.
+  if (repoRoot === root) return withoutSwitchChanges(root, target, paths);
   // UI-ROOT-10: the layout file and the two configuration files lie in the repository root, outside the application
   // root that --relative limits the listing to; a change to one of them is a configuration change (a full run),
   // listed relative to the repository root. A path of the application that is spelled like one of them is no such file.
@@ -126,7 +128,7 @@ function changedPaths(root, target, alsoOutside = []) {
   if (extra.status !== 0) {
     throw new FailError(`git diff against ${JSON.stringify(target)} failed: ${extra.stderr.trim()}`);
   }
-  return [...paths.filter((p) => !outside.includes(p)), ...extra.stdout.split('\0').filter((p) => p !== '')];
+  return [...paths.filter((p) => !outside.includes(p)), ...withoutSwitchChanges(repoRoot, target, extra.stdout.split('\0').filter((p) => p !== ''))];
 }
 
 // ---------------------------------------------------------------------------

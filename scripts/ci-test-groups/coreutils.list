@@ -3,6 +3,7 @@ bash tests/bootstrap-docs-layer.test.sh
 bash tests/vendoring-bootstrap.test.sh
 bash tests/vendoring-sync-provision.test.sh
 bash tests/drift-seeded-project-files.test.sh
+sh tests/drift-config-files.test.sh
 bash tests/layer-roles-bootstrap.test.sh
 bash tests/layer-kinds.test.sh
 bash tests/ui-layer.test.sh

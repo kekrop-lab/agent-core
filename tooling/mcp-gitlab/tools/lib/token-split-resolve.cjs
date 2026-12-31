@@ -1403,6 +1403,7 @@ module.exports = {
   journalEntriesForAgent,
   transcriptMatchesForTask,
   transcriptPathsForAgent,
+  transcriptPathForEntry,
   isUnmeasured,
   resolveTokenSplit,
   applySweepToReport,

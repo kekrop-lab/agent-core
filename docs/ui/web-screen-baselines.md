@@ -38,10 +38,10 @@ The Designer commits a proposed baseline as `design/baselines/<state>@<width>.pn
 
 ### UI-WEB-286 — A merge request run selects a screen or a layout whose own files changed or that uses an element of the run
 - **kind:** req
-- **depends:** UI-BRD-8, UI-ENT-3, UI-SCB-3, UI-SCK-2, UI-STP-6, UI-WEB-31, UI-SCK-43, UI-WEB-39, UI-WEB-287
+- **depends:** UI-BRD-8, UI-ENT-3, UI-SCB-3, UI-SCK-2, UI-STP-6, UI-WEB-31, UI-SCK-43, UI-WEB-39, UI-WEB-287, UI-WEB-699
 
 A screen or a layout (UI-ENT-3) is selected when a file is added, changed, deleted or renamed in its entity folder, its `design/` subfolder and baselines included. It is also selected when it uses an element of the run (UI-WEB-31), directly or through any chain of `uses` of the composition record (UI-SCK-2), so a screen that uses a block that uses the element is selected too (with no composition adapter, UI-SCK-43 applies instead); "used in" of UI-BRD-8 is the inverse of that relation.
-A changed `.claude/ui-web.json` selects every screen and layout, as it selects every element (UI-WEB-39). A path in the `design/` subfolder of a screen or a layout still selects no element (UI-SCB-3).
+A changed `.claude/ui-web.json` selects every screen and layout, as it selects every element (UI-WEB-39), but for the change of UI-WEB-699. A path in the `design/` subfolder of a screen or a layout still selects no element (UI-SCB-3).
 A selected layout also selects every screen that names it in `layout` (UI-STP-6), because a screen story renders the screen inside its layout. A changed screen selects no layout (UI-WEB-287).
 
 ### UI-WEB-287 — The release run and a full run select every screen and layout, and a changed screen selects no layout
@@ -64,25 +64,25 @@ The on-demand job names elements and compares no screen or layout (UI-WEB-139).
 
 The time the screen comparison adds to `ui-web-screenshots` and `ui-web-screenshots-release` grows with the number of selected state stories times the number of widths of UI-WEB-281. The layer sets no limit, no sampling and no cap on widths or screens to hold the job to a bound; a project that finds the job too slow chooses fewer widths in `screenWidths`.
 
-### UI-WEB-291 — An unreadable web config, a key outside the eight or a value of the wrong type or shape is a usage error
+### UI-WEB-291 — An unreadable web config, a key outside the nine or a value of the wrong type or shape is a usage error
 - **kind:** req
 - **depends:** UI-WEB-3
 
-An unreadable file, a key other than the eight of UI-WEB-3 or a value of the wrong type or shape (a tolerance out of range too) is a usage error: exit 2 with one message naming the key; so is `embedCleanup`.
+An unreadable file, a key other than the nine of UI-WEB-3 or a value of the wrong type or shape (a tolerance out of range too) is a usage error: exit 2 with one message naming the key; so is `embedCleanup`.
 
 ### UI-WEB-292 — The screenshot job reads the `ds`, `screen` and `state` of all stories in one call to the Storybook preview on one page, and opens no story to find the state stories
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-34, UI-WEB-123, UI-WEB-126, UI-WEB-282, UI-WEB-286, UI-WEB-653
+- **depends:** UI-BRD-24, UI-WEB-34, UI-WEB-123, UI-WEB-126, UI-WEB-282, UI-WEB-286, UI-WEB-653, UI-WEB-685
 
 When a building run needs the parameters of the stories (UI-WEB-126, UI-WEB-282), `compare` reads the `ds`, `screen` and `state` parameters of every story entry of the built Storybook's `index.json` in one call to the preview of Storybook, `window.__STORYBOOK_PREVIEW__.extract({ includeDocsOnly: true })` on the `iframe.html` of the build (Storybook 10.x), on one page of the browser it already starts, and navigates to no story for it. A story with `ds` is an element story and a story with `screen`, no `ds` and a string `state` is a state story, as UI-BRD-24 reads them.
 The merge request run and the release run (UI-WEB-34) use this one lookup. The stories found, the screens and layouts compared and the findings are the same as when each story is opened and its body read (UI-WEB-123).
-A failure of the call itself, or a preview without it, gives a lookup that opens every story and says so; a story that does not load in the preview is a failure of the run like a story that does not render.
+A failure of the call itself, or a preview without it, gives a lookup that opens every story and says so; an opened story that does not load in the preview fails the run like one that does not render.
 
 ### UI-WEB-293 — Where the one call of UI-WEB-292 is unavailable or fails, the job opens every story and prints one line saying so
 - **kind:** req
-- **depends:** UI-BRD-24, UI-WEB-292, UI-WEB-297
+- **depends:** UI-BRD-24, UI-WEB-292, UI-WEB-297, UI-WEB-686
 
-When the preview of the Storybook version of the build offers no call of UI-WEB-292, or the call itself fails, `compare` finds the state stories by opening every story entry of the build's `index.json` and reading its body as UI-BRD-24 reads it, in byte order of the story id. It filters no story by the text of its story file, so the stories found, the screens and layouts compared and the findings are those of UI-WEB-292. A preview whose object is absent within the bound of UI-WEB-297 is such a preview, and the lookup that opens every story follows at once.
+When the preview of the Storybook version of the build offers no call of UI-WEB-292, or the call itself fails, `compare` finds the state stories by opening every story entry of the build's `index.json` and reading its body as UI-BRD-24 reads it, in byte order of the story id. It filters no story by the text of its story file, so the stories found, the screens and layouts compared and the findings are those of UI-WEB-292, but for those of a story that does not open in time (UI-WEB-686). A preview whose object is absent within the bound of UI-WEB-297 is such a preview, and the lookup that opens every story follows at once.
 Before it opens the first story it writes one line `ui-web-screenshots: slow story lookup, every story is opened: <reason>` to standard error, with the cause as `<reason>`, and nothing else about it; a run that uses the one call writes no such line.
 
 ### UI-WEB-294 — The lookup of the state stories takes at most 5 s on a Storybook of about 870 stories, and at most about 2 minutes on one of about 8700

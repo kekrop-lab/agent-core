@@ -260,6 +260,7 @@ async function main() {
   // The job body sources the application-root helper of stack/ui (UI-ROOT-30).
   fs.mkdirSync(path.join(clone, '.claude', 'stack', 'ui', 'tooling'), { recursive: true });
   fs.copyFileSync(path.join(path.dirname(JOB_SCRIPT), '..', '..', 'ui', 'tooling', 'ui-app-root.sh'), path.join(clone, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
+  fs.copyFileSync(path.join(path.dirname(JOB_SCRIPT), '..', '..', 'ui', 'tooling', 'ui-run-ended.sh'), path.join(clone, '.claude', 'stack', 'ui', 'tooling', 'ui-run-ended.sh'));
   put(clone, '.claude/stack/ui-web/tooling/ui-web-board-before.cjs', "process.stdout.write(process.env.FIND_ANSWER + '\\n'); require('fs').writeFileSync(process.env.FINDER_LOG, JSON.stringify(process.argv.slice(2)));\n");
   put(clone, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').writeFileSync(process.env.BOARD_LOG, JSON.stringify(process.argv.slice(2)));\n");
   const logs = path.join(parent, 'logs');

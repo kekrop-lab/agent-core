@@ -58,7 +58,7 @@ Re-testing through the live Bash tool in the same session would run the pre-edit
 - **kind:** req
 - **depends:** TOOL-PSG-8
 
-With the `tooling` layer selected, `bootstrap.sh` upserts into `.claude/settings.json`: `session-hygiene` (Skill), `bash-host-guard` (Bash), `glab-identity`, `commit-message-guard`, `commit-identity-guard`, `git-bans-guard`, `script-allowlist-guard`, `push-credential-guard` (these six on Bash|PowerShell, TOOL-PSG-8), `vendored-file-write-fence` (Write|Edit), `dispatch-guard` (Agent), `subagent-token-journal` (SubagentStop), `version-check` (SessionStart, startup) and `parked-tasks` (SessionStart, startup|clear).
+With the `tooling` layer selected, `bootstrap.sh` upserts into `.claude/settings.json`: `session-hygiene` (Skill), `bash-host-guard` (Bash), `glab-identity`, `commit-message-guard`, `commit-identity-guard`, `git-bans-guard`, `script-allowlist-guard`, `push-credential-guard` (these six on Bash|PowerShell, TOOL-PSG-8), `vendored-file-write-fence` (Write|Edit), `dispatch-guard` (Agent), `subagent-token-journal` (SubagentStop), `version-check` (SessionStart, startup), `parked-tasks` (SessionStart, startup|clear) and `session-name` (UserPromptSubmit).
 `gitlab-fence.cjs` and `gitlab-secrets-file-fence.cjs` are wired only when the target has a committed `.mcp.json` naming a determinable GitLab host; otherwise a previously wired entry is removed on the same run.
 A stale `PreToolUse` entry of the removed `worktree-isolation-guard.cjs` is dropped on a re-sync, logging `hook wiring: removed the PreToolUse entry of worktree-isolation-guard.cjs`.
 

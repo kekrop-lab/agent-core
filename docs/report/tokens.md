@@ -62,8 +62,9 @@ It emits raw counts (the five fields and each agent's first and last timestamp) 
 
 ### REP-TOKEN-12 — Without a windows file a resumed agent's rounds collapse into one summed record
 - **kind:** info
+- **depends:** PROC-PLATFORM-6
 
-Resuming a role's sub-session across rounds is the norm, so one `agentId` can span several rounds in one transcript with no internal boundary.
+A later round is often a resume of the same sub-session (PROC-PLATFORM-6), so one `agentId` can span several rounds in one transcript with no internal boundary.
 The single mined record then carries the summed usage under the last label, which fills the first same-`(role, kind)` position with an inflated sum and leaves later ones `null`; a report alone cannot show this.
 Decision: keep `agentId` attribution as the default and mark the limit, rather than rewrite the miner to time-window slicing, which adds a boundary-misattribution failure mode with no per-message ground truth to verify against.
 
@@ -111,3 +112,25 @@ A trailing line without its newline is not counted until the newline arrives. A 
 
 A cold read opens the transcript once; a warm sweep over an unchanged transcript opens it zero times, counted by the module's test-only open counter and not inferred from timing, and returns the cold answer. Ten consecutive warm sweeps are identical to one.
 Deleting the sidecar changes nothing but cost: the answer is the same and a real open is paid again. `bucketAgentMessagesCached` returns the same `byWindow` and `unbucketed` as the uncached `bucketAgentMessages` over the same transcript and windows.
+
+### REP-TOKEN-21 — An agent's history is the context of its last model request
+- **kind:** req
+- **depends:** MCP-REP-8
+
+The history of a `dispatches[]` entry's agent is input plus cache read plus cache write of the last model request in its local sub-agent transcript, never a sum over requests; a record with all three at zero is not a request.
+The transcript is found as the token split finds an entry's own agent: by the entry's `agent_id`, through the journal's `agent_transcript_path` for that agent or the `agent-<id>.jsonl` file of the entry's own session under the transcript root (MCP-REP-8). Exactly one existing file is required; none or several is not measurable.
+
+### REP-TOKEN-22 — A history record gives the size, the threshold and where the next round goes
+- **kind:** req
+- **depends:** PROC-PLATFORM-6, REP-TOKEN-21
+
+The record is `{seq, role, agentId, historyTokens, thresholdTokens, nextRound, unmeasuredReason}`: the entry's `seq`, `role` and `agent_id`, the history (REP-TOKEN-21), the constant `300000` with no setting to change it, and `nextRound`, `"resume"` for a history of at most the threshold and `"fresh"` above it (PROC-PLATFORM-6).
+When the history cannot be measured (no readable report, no entry, no `agent_id`, not exactly one transcript, no request in it), `historyTokens` is `null`, `nextRound` is `"resume"` and `unmeasuredReason` says why in words; a value the report does not give (`seq`, `role`, `agentId`) is `null`. A measured record has `unmeasuredReason: null`.
+
+### REP-TOKEN-23 — The measurement script's rounds: first, resumed, and later ones done fresh
+- **kind:** req
+- **depends:** SCR-17
+
+A transcript counts when `agentType` in its `agent-<id>.meta.json` is `coder`, `tech-writer`, `reviewer` or `devops`. Its first user prompt opens round 1; each later one starting `The coordinator sent a message` opens the next. Tool results, compaction summaries, notifications and reminders open none; a round with no request is not counted.
+Merge-only is judged without that header line or backticks, case ignored: the prompt's first 260 characters hold `merge-only`, `merge only`, `mergeOnly`, `merge round` or `only merges the default branch`, not after `not` or `not a`. Or all of: no line starts `Rework round <number>`; a sentence in those characters starts with merging `master`, `main`, the default branch or `it` (`the`, `current`, `origin/`, `git`, a leading `fetch` allowed) and holds no `then` or `first`; the prompt says `nothing else` or `no other change`.
+Round 1 with a `Rework round <number>` line, or merge-only, is a later round done fresh; later prompts open resumed rounds.

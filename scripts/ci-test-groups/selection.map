@@ -47,6 +47,7 @@ group tests-maven-jdk25     scripts/ci-test-groups/maven-jdk25.list
 group agent-layers-sync-test scripts/ci-test-groups/agent-layers-sync.list
 group tests-playwright      scripts/ci-test-groups/playwright.list
 group tests-eslint          scripts/ci-test-groups/eslint.list
+group tests-readers         scripts/ci-test-groups/readers.list
 
 # Always selected: they read the live tree broadly (.claude/settings.json and the hook wiring in
 # ui-translator-layer, drift-seeded-project-files over every layer, ...), so no watch set is trusted.
@@ -68,7 +69,8 @@ watch tests-core core/* tooling/* scripts/* tests/* docs/* adoption/* .claude/* 
 # tests-core-coreutils: always selected (see `always`); no watch line of its own. Its tests really install
 # layers with bootstrap.sh into a scratch consumer and also read .claude/settings.json and the hook wiring.
 
-# tests-core-curl: the identity/tracker provisioning scripts (tooling/provision-*.sh) against fakes.
+# tests-core-curl: the tests that need curl: the identity/tracker provisioning scripts (tooling/provision-*.sh)
+# against fakes, and the sync script against its local HTTP fixture.
 watch tests-core-curl tooling/*
 
 # tests-alpine: the drift guard, the publish script and the header stamp, on a bare alpine.
@@ -104,7 +106,7 @@ watch tests-playwright stack/ui/tooling/prettier.config.cjs stack/angular/layer.
 # #1198: tests/ui-board-browser.test.sh builds a board with stack/ui/tooling/ui-board.cjs (which requires ui-entities.cjs, ui-board-delta.cjs, ui-board-changes.cjs -> ui-affected.cjs, ui-composition.cjs -> ui-linkage.cjs, and
 # ui-files.cjs) and opens it in a real browser through ui-browser.cjs, so a change to one of them runs this group.
 watch tests-playwright stack/ui/tooling/ui-board.cjs stack/ui/tooling/ui-board-changes.cjs stack/ui/tooling/ui-board-delta.cjs stack/ui/tooling/ui-board-story-cache.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-story-helpers.cjs stack/ui/tooling/ui-screen-walk.cjs stack/ui/tooling/ui-story-parameters.cjs stack/ui/tooling/ui-board-reporter.js stack/ui/tooling/ui-composition.cjs stack/angular/tooling/ui-angular-composition.cjs stack/ui/tooling/ui-entities.cjs
-watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-story-helpers.cjs stack/ui/tooling/ui-screen-walk.cjs stack/ui/tooling/ui-story-parameters.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js
+watch tests-playwright stack/ui-react-native/tooling/* stack/ui/tooling/ui-a11y-core.cjs stack/ui/tooling/ui-a11y-fixtures.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-browser.cjs stack/ui/tooling/ui-png.cjs stack/ui-web/tooling/* stack/ui/tooling/ui-screenshots-core.cjs stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-story-helpers.cjs stack/ui/tooling/ui-screen-walk.cjs stack/ui/tooling/ui-story-parameters.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-determinism.js stack/ui/tooling/ui-open.cjs stack/ui/tooling/ui-workers.cjs
 # #1376: tests/ui-story-play-failure-browser.test.sh pins the Storybook version of the two layer READMEs (the table row of versions), so a change to one of them runs this group.
 watch tests-playwright stack/ui-web/README.md stack/ui-react-native/README.md
 
@@ -127,3 +129,14 @@ watch tests-eslint stack/ui-react-native/tooling/eslint.config.cjs stack/ui-reac
 # runs both groups instead of falling back to all groups.
 watch tests-playwright stack/ui/tooling/ui-root.cjs tooling/project-layout.cjs
 watch tests-eslint stack/ui/tooling/ui-root.cjs tooling/project-layout.cjs
+
+# tests-readers (one test, CI-only, the parsers and corpora of the image agent-core-own-parsers): tests/reader-parity.test.sh ->
+# tests/lib/reader-parity-cases.cjs compares the readers of scripts and styles with the TypeScript and Sass parsers, and the reader of test files with
+# the TypeScript parser on the tests of Jest, and the entry files of manifests with esbuild. Watched: the readers
+# with everything they require (the test fails when a file it loaded is in no line here), the test (claimed by its list), its list of
+# known differences and its image. .gitlab-ci.yml, scripts/ci-* and tests/lib/* are `all` paths.
+watch tests-readers stack/ui/tooling/ui-linkage.cjs stack/ui/tooling/ui-screen-walk.cjs stack/ui/tooling/ui-story-parameters.cjs stack/ui/tooling/ui-story-helpers.cjs
+watch tests-readers stack/ui-web/tooling/ui-web-shot-key.cjs stack/ui-web/tooling/ui-web-sample-script.cjs stack/ui-web/tooling/ui-web-config.cjs stack/angular/tooling/ui-angular-shot-key.cjs
+watch tests-readers stack/ui/tooling/ui-affected.cjs stack/ui/tooling/ui-entities.cjs stack/ui/tooling/ui-root.cjs stack/ui/tooling/ui-files.cjs stack/ui/tooling/ui-screens.cjs stack/ui/tooling/ui-png.cjs stack/ui/tooling/ui-source-maps.cjs tooling/project-layout.cjs
+watch tests-readers tooling/weakened-tests.cjs tooling/weakened-tests-read.cjs
+watch tests-readers tests/reader-parity-known.json scripts/docker/agent-core-own-parsers/*

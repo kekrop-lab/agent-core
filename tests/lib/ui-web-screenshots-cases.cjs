@@ -787,6 +787,9 @@ const pixel = (file) => Array.from(png.decode(fs.readFileSync(file)).rows[0].sub
   check('UI-WEB-127 the web profile switches it on', fs.readFileSync(SCRIPT, 'utf8').includes('undeclaredState: true'));
 }
 
+// A story that does not open in time (UI-WEB-685..689): the cases register on the counters of this file
+require('./ui-web-screenshots-open-cases.cjs');
+
 // SAMPLE-DRIFT (UI-WEB-305..317): the cases register on the counters of this file
 require('./ui-web-sample-drift-cases.cjs');
 

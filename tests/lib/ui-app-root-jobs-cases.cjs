@@ -37,7 +37,7 @@ function project(layer, opts) {
   const L = LAYERS[layer];
   fs.mkdirSync(path.join(root, '.git'));
   fs.mkdirSync(path.join(root, '.claude', 'stack', 'ui', 'tooling'), { recursive: true });
-  for (const f of ['ui-app-root.sh', 'ui-playwright-preflight.sh']) fs.copyFileSync(path.join(REPO, 'stack', 'ui', 'tooling', f), path.join(root, '.claude', 'stack', 'ui', 'tooling', f));
+  for (const f of ['ui-app-root.sh', 'ui-run-ended.sh', 'ui-playwright-preflight.sh']) fs.copyFileSync(path.join(REPO, 'stack', 'ui', 'tooling', f), path.join(root, '.claude', 'stack', 'ui', 'tooling', f));
   put(root, `.claude/stack/${L.dir}/tooling/${L.script}`, fs.readFileSync(path.join(REPO, 'stack', L.dir, 'tooling', L.script)));
   if (o.reader !== false) put(root, '.claude/tooling/project-layout.cjs', fs.readFileSync(path.join(REPO, 'tooling', 'project-layout.cjs')));
   if (o.appRoot) fs.mkdirSync(path.join(root, ...o.appRoot.split('/')), { recursive: true });

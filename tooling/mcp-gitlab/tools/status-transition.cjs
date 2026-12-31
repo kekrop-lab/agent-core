@@ -165,6 +165,7 @@ const assigneeLib = require('./lib/assignee.cjs');
 const admissibility = require('./lib/admissibility.cjs');
 const reworkCap = require('./lib/rework-cap.cjs');
 const modelPin = require('./lib/model-pin.cjs');
+const { historiesFor } = require('./lib/agent-history.cjs');
 const factsLayer = require('./lib/facts-layer.cjs');
 const continuity = require('./lib/work-continuity.cjs');
 
@@ -336,6 +337,8 @@ module.exports = {
       // way as tokenSplitResolvedSeqs.
       let sessionIdWarning = null;
       let reworkCapEcho = null;
+      // MCP-STAT-21: the entries the round open below closed.
+      let closed = { dispatches: [], seqs: [] };
       // #811: the declared-model check's verdict and the transcript-model sweep, echoed like the other sweep results.
       let modelEcho = { modelVerification: null, modelCorrectedSeqs: [], modelUnverifiedSeqs: [] };
       if (itemType === 'task' && policy.isDispatchableTaskStatus(itemType, a.to)) {
@@ -347,6 +350,7 @@ module.exports = {
         });
         if (!openResult.ok) return ctxLib.refusedResult(openResult.reason, openResult);
         reworkCapEcho = openResult.reworkCap || null;
+        closed = { dispatches: openResult.report.dispatches, seqs: openResult.closedSeqs };
         modelEcho = {
           modelVerification: openResult.modelVerification || null,
           modelCorrectedSeqs: openResult.modelCorrectedSeqs || [],
@@ -403,6 +407,7 @@ module.exports = {
         modelVerification: modelEcho.modelVerification,
         modelCorrectedSeqs: modelEcho.modelCorrectedSeqs,
         modelUnverifiedSeqs: modelEcho.modelUnverifiedSeqs,
+        closedHistories: historiesFor(closed.dispatches, closed.seqs),
       });
     });
   },

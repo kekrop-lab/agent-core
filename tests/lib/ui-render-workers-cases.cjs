@@ -146,8 +146,11 @@ function digest(dir) {
       const want = n === null ? 4 : Number(n);
       eq(`UI-WEB-133 UI-LAY-9 the findings, the lines on both streams and the exit code are the serial ones with ${n === null ? 'the default' : n} workers, the calls answering out of order`, JSON.stringify([one.r.status, one.r.stdout, one.r.stderr]), JSON.stringify([many.r.status, many.r.stdout, many.r.stderr]));
       eq(`UI-WEB-133 UI-LAY-9 the files written, names and bytes, are the serial ones with ${n === null ? 'the default' : n} workers`, one.files, many.files);
-      const expectedMax = Math.min(want, 4);
-      eq(`UI-WEB-132 UI-LAY-8 UI-LAY-10 with ${n === null ? 'the variable unset (4)' : n} workers the renderer gets that count, never has more calls in flight, and a story several states match is rendered once (the same 8 calls)`, `max ${expectedMax} calls 8 workers ${want}`, (many.log || []).join('|'));
+      // The stories of a state enter the list when its own sample is done, so beyond the 4 samples that start at once
+      // the calls in flight depend on timing: from min(workers, 4) to the count of workers, which pins the value for 2 and 4 workers.
+      const [, inFlight, rest] = /^max (\d+) (.*)$/.exec((many.log || []).join('|')) || [];
+      const least = Math.min(want, 4);
+      check(`UI-WEB-132 UI-LAY-8 UI-LAY-10 with ${n === null ? 'the variable unset (4)' : n} workers the renderer gets that count, has ${least} to ${want} calls in flight and never more, and a story several states match is rendered once (the same 8 calls)`, Number(inFlight) >= least && Number(inFlight) <= want && rest === `calls 8 workers ${want}`, (many.log || []).join('|'));
     }
     // a run without --release: the same findings but the UNDECLARED-STATE of a story no run opened, and one call fewer
     const plain1 = compareRun(WEB_SHOTS, root, '1', 'plain1');

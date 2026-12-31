@@ -56,4 +56,4 @@ const gate = core.bind({
 
 if (require.main === module) gate.main();
 
-module.exports = { runScan: gate.runScan, renderScan: gate.renderScan, resultLines: gate.resultLines, signature: gate.signature, TAGS: gate.TAGS, MAX_TABS: gate.MAX_TABS };
+module.exports = { runScan: gate.runScan, renderScan: gate.renderScan, resultLines: gate.resultLines, signature: gate.signature, TAGS: gate.TAGS, MAX_TABS: gate.MAX_TABS, selfTest: gate.selfTest };

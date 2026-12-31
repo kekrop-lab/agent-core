@@ -114,3 +114,10 @@ The config of the head is the one applied, so a merge request that narrows or re
 `tooling-weakened-tests` runs in the stage the sync gives `instructions-drift` in the same file (VEN-WIRE-4, VEN-WIRE-14), whatever the project calls its stages: the managed block defines a hidden job with that stage, and the fragment of the job extends it and names no stage, so its text is copied unchanged. So a project whose own `stages:` has no `verify` syncs the layers `core,tooling` and gets a valid CI file without a change of its own.
 Its `needs` names only the job that builds the base image (TOOL-IMG-14), which the managed block defines in every project (VEN-WIRE-2).
 The CI fragments of the other layers keep their own stage, and the sync refuses one that the project's `stages:` lacks as before.
+
+### TOOL-TEST-17 — `.claude/weakened-tests.json` is project-owned: `bootstrap.sh` never writes, seeds or lists it, and the drift guard does not report it as an extra file
+- **kind:** req
+- **depends:** TOOL-TEST-1, VEN-PFILE-6, VEN-PFILE-7, VEN-SEED-6
+
+The project writes the file, by hand or with the editing tools of a session. No layer declares it and no template exists for it. `bootstrap.sh` neither creates, rewrites nor removes it and `.claude/instructions.yml` does not list it.
+Committed or untracked, with any layer selection (`core` and `tooling` alone included), the file at exactly this path is not file-list drift. A file of the same name deeper under `.claude/` gets no exemption from its name.

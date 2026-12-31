@@ -2,7 +2,7 @@
   "tokenRatio": 4,
   "budgets": {
     "universal": 8303,
-    "architect": 19914,
+    "architect": 20022,
     "coder": 7764,
     "devops": 6730,
     "qa": 7436,

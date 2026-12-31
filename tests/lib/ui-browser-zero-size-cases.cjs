@@ -76,6 +76,11 @@ async function main() {
 
     await page.setContent(root('display:none'));
     eq('UI-WEB-570 the box capture of a root that is not rendered has no box: the finding', 'zero-size', await outcome(box));
+    // Under the limit of a call, as `compare` of React Native has it: the finding, well before the limit, and no frozen page.
+    const limited = browserLib.limitPage(await context.newPage(), 30000);
+    await limited.setContent(root('width:20px;height:0'));
+    eq('UI-WEB-570 UI-LAY-18 under the limit of a call a root of zero size is the finding', 'zero-size', await outcome(() => browserLib.shootRoot(limited, 'DS-X')));
+    eq('UI-LAY-18 a page with a root of zero size has not frozen', false, browserLib.hasFrozen(limited));
     check('UI-WEB-570 no root at all is still no root', (await outcome(() => browserLib.shootRoot(page, 'DS-NONE'))) === 'no root');
   } finally {
     await browser.close();

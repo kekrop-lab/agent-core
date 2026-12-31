@@ -42,10 +42,10 @@ Rendering is made deterministic and two images are equal as UI-WEB-28 defines it
 
 ### UI-RN-20 — A run compares each sample with its baseline and each state story with the same baseline, and prints one finding per line
 - **kind:** req
-- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-WEB-99, UI-WEB-125, UI-WEB-126, UI-RN-21, UI-WEB-568, UI-WEB-570
+- **depends:** UI-RN-15, UI-RN-18, UI-RN-19, UI-WEB-29, UI-WEB-30, UI-WEB-53, UI-WEB-61, UI-WEB-99, UI-WEB-125, UI-WEB-126, UI-RN-21, UI-WEB-568, UI-WEB-570, UI-RN-77
 
 `compare` takes the elements that `select` printed (UI-RN-21) and compares, for each state, the rendering of the sample and the image of each state story with the baseline, by the same rules as UI-WEB-29, the images being equal as UI-RN-19 says.
-The findings are only `MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, `MISSING-SAMPLE` (UI-WEB-99), `NO-VISUAL-STORY` (UI-WEB-568) and `ZERO-SIZE-ROOT` (UI-WEB-570), named and ordered as in UI-WEB-30 (no `UNDECLARED-STATE` of UI-WEB-125: UI-WEB-126), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
+The findings are only `MISSING-BASELINE`, `STALE-BASELINE`, `MISMATCH`, `MISSING-STORY`, `NO-ROOT`, `MISSING-SAMPLE` (UI-WEB-99), `NO-VISUAL-STORY` (UI-WEB-568), `ZERO-SIZE-ROOT` (UI-WEB-570) and `STORY-FAILED` (UI-RN-77), named and ordered as in UI-WEB-30 (no `UNDECLARED-STATE` of UI-WEB-125: UI-WEB-126), the `STALE-BASELINE` line ending with ` max-delta=<D> pixels=<K>` as UI-WEB-30 says, and the non-failing `DEBT-MISMATCH` and `DEBT-MISSING-STORY` lines of UI-WEB-53 and UI-WEB-61, which the run without `--release` prints in place of a `MISMATCH` or a `MISSING-STORY` of a component declaring an older version of the element; a clean run prints `ui-rn-screenshots: OK (<N> images)` and exits 0, exit 2 being a usage error or a bad config.
 
 ### UI-RN-76 — The React Native screenshot check enumerates no state for a state an element drops, as UI-WEB-440 says for the web check
 - **kind:** req
@@ -230,6 +230,14 @@ When the lockfile chose `pnpm` or `yarn`, the job runs that tool and installs no
 
 The image of `UI_RN_IMAGE` carries `playwright@<version>` of UI-RN-35 (TOOL-IMG-4) and neither Storybook nor react-native-web. After the dependency install of UI-RN-48 the job runs no `npm install`, `pnpm add` or `yarn add`, with or without `UI_RN_INSTALL` (UI-RN-49), by the rule of UI-WEB-44; their versions are the ones the consumer's lockfile gives, and the layer pins none for CI.
 When the dependency tree has no `storybook` or no `react-native-web` package, the job stops before the Storybook build with exit 2 and one line on standard error that names the missing package and says to add it to the project's dependencies.
+
+### UI-RN-79 — With `storybookSourceMaps` false in `.claude/ui-react-native.json` the React Native board jobs store no source maps
+- **kind:** req
+- **depends:** UI-BRD-17, UI-BRD-18, UI-BRD-72, UI-RN-3, UI-WEB-697, UI-WEB-698, UI-WEB-699
+
+`storybookSourceMaps` is a boolean key of `.claude/ui-react-native.json`, default `true`: the maps stay.
+With `false`, `ui-react-native-board` and `ui-react-native-board-release` leave the maps of UI-WEB-698, and their reference comments, out of `storybook/` in the `ui-board/` they store, and print the line of UI-WEB-697. No other React Native job stores a Storybook build.
+Each file's key acts on its own layer's jobs alone: that of `.claude/ui-web.json` (UI-WEB-697) does nothing here.
 
 ### UI-RN-72 — `ui-rn-screenshots.cjs` renders through the shared engine with up to `UI_RENDER_WORKERS` pages of one browser, each story in a context of its own
 - **kind:** req

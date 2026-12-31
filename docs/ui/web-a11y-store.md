@@ -48,9 +48,9 @@ The raw file of a kept result is that of the scan that made it, so the time and 
 
 ### UI-WA-102 — A state that failed, timed out, did not settle or was not scanned and walked completely is never kept
 - **kind:** req
-- **depends:** UI-WA-11, UI-WA-47, UI-WA-48, UI-WA-56, UI-WA-83, UI-WA-85, UI-WA-100, UI-WEB-644, UI-WEB-302
+- **depends:** UI-WA-11, UI-WA-47, UI-WA-48, UI-WA-56, UI-WA-83, UI-WA-85, UI-WA-100, UI-WEB-644, UI-WEB-302, UI-LAY-16, UI-LAY-19
 
-Nothing is kept of a story that fails to render (UI-WA-56) or has no root of non-zero size, of a `SCREEN-FAILED` screen (UI-WA-48, one that did not settle of UI-WA-47 included) or a missing dialog, of a walk cut off at its cap (UI-WA-11), of a state with a frame left out (UI-WA-83, UI-WA-85), or of one whose bounded wait ran out, as the wait for content (UI-WEB-302) of a story with nothing in its story container, its content only in a portal. The next run scans it again.
+Nothing is kept of a state not opened or frozen (UI-LAY-16, UI-LAY-19), of a story that fails to render (UI-WA-56) or has no root of non-zero size, of a `SCREEN-FAILED` screen (UI-WA-48, one that did not settle of UI-WA-47 included) or a missing dialog, of a walk cut off at its cap (UI-WA-11), of a state with a frame left out (UI-WA-83, UI-WA-85), or of one whose bounded wait ran out, as the wait for content (UI-WEB-302) of a story with nothing in its story container, its content only in a portal. The next run scans it again.
 A story is kept only when its page asked for nothing but its Storybook server and `data:` or `blob:` URLs, narrower than UI-WEB-644, and started no shared worker, WebRTC connection or WebTransport.
 Setting up the watch of a state, judging its requests and closing a browser context have a limit of 15 s each. A state that runs into one is not kept, the log says so and its findings still count; after a context that did not close, the next screen gets a new browser.
 
@@ -85,9 +85,9 @@ A run that scans at least one story state or screen state runs `self-test` (UI-W
 
 ### UI-WA-107 — The job log says how many states were scanned and how many taken from the store, from which pipeline, or why no store was used
 - **kind:** req
-- **depends:** UI-WA-96, UI-WA-100, UI-WA-103, UI-WA-104, UI-WA-110, UI-WEB-648, UI-WEB-655, UI-WA-4, UI-WA-102, UI-WEB-684
+- **depends:** UI-WA-96, UI-WA-100, UI-WA-103, UI-WA-104, UI-WA-110, UI-WEB-648, UI-WEB-655, UI-WA-4, UI-WA-102, UI-WEB-684, UI-WA-116, UI-WA-117
 
-A run of `ui-web-a11y` and `ui-web-a11y-release` prints, as UI-WEB-655 does for pictures, the number of states it scanned, screen states included, and the number it took from the store, with the pipeline and whether that is the merge request's or the default branch's; a run that used no store prints the reason, `off` and the release run included. A run with keys also names the first cause that put the whole source tree into story keys, each screen whose key holds the whole tree (UI-WA-110) or that UI-WA-100 or UI-WA-102 does not keep, with why, and the entries and size of the store it publishes (UI-WEB-648), with the line of UI-WEB-684 when the limit on the artifact applies. The lines go to the log and change no finding, file or exit code. A run that ends at UI-WA-4 prints none of them.
+A run of `ui-web-a11y` and `ui-web-a11y-release` prints, as UI-WEB-655 does for pictures, the number of states it scanned, screen states included, and the number it took from the store, with the pipeline and whether that is the merge request's or the default branch's; a run that used no store prints the reason, `off` and the release run included. A run with keys also names the first cause that put the whole source tree into story keys, each screen whose key holds the whole tree (UI-WA-110) or that UI-WA-100 or UI-WA-102 does not keep, with why, and the entries and size of the store it publishes (UI-WEB-648), with the line of UI-WEB-684 when the limit on the artifact applies. The lines go to the log and change no finding, file or exit code. A run that ends at UI-WA-4 prints none of them; one ended by a signal prints the line of UI-WA-116 and the store lines of UI-WA-117.
 
 ### UI-WA-108 — The React Native accessibility job keeps and reads no results
 - **kind:** req

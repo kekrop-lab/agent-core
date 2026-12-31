@@ -29,11 +29,38 @@ What remains is the fossilizing-prompt-file failure the README names as the reas
 The prohibition-mechanism audit measured sentence by sentence across the vendored surfaces: a majority of the tracker-mutation and role-authority prohibitions are enforced by a hook or by the MCP server's own `ROLE_TOOL_MATRIX`, and the rows left as prose are those that no mechanism can reach (a content-quality judgment, a timing discretion).
 Without the hooks every enforced row reverts to prose an agent could ignore.
 
-### PROC-PLATFORM-6 — Resuming a Task's sub-session is the norm, a fresh one is the fallback, and only the tracker crosses sub-sessions
+### PROC-PLATFORM-6 — A later round resumes its sub-session up to 300k tokens of history and takes a fresh one above that
 - **kind:** info
+- **depends:** REP-DISP-18, REP-TOKEN-21, REP-TOKEN-22
 
-Resuming the same sub-session across a Task's later rounds is preferred because a fresh dispatch pays the full role-load cost again; a fresh sub-session is used only when resuming is impossible.
-A resumed round remembers its earlier rounds on that Task, which carries the risk of anchoring (defending a position already argued). Everything outside one Task's resumed chain is memory-less: a different role or a different Task's sub-session inherits neither another sub-session's nor the Architect's context, so the tracker is the only channel between them.
+A later round of a Task goes to its existing sub-session while that one's history (REP-TOKEN-21) is at most 300k tokens, and to a fresh one above that, because a resumed agent reads its whole history again at every call. A history that cannot be measured: resume (REP-TOKEN-22). A round that only merges the default branch always goes to a fresh one, as does any round when resuming is impossible. The Reviewer follows the same rule, and no tool refuses a round because of it.
+A fresh later round is a `rework` entry with the new agent id; the rework cap counts it like any other, and `mergeOnly` keeps its meaning (REP-DISP-18).
+A resumed round remembers its earlier rounds, which carries the risk of anchoring (defending a position already argued). Everything else is memory-less: a sub-session inherits neither another one's nor the Architect's context, so the tracker and the dispatch prompt are the only channels between them.
+
+### PROC-PLATFORM-17 — Later rounds are most of the sub-session cost and grow dearer with the history
+- **kind:** info
+- **depends:** PROC-PLATFORM-6, SCR-18
+
+Over the local sub-session transcripts of three projects (Coder, Tech-Writer, Reviewer, DevOps; 850, 147 and 1190 files), cost in plain-input units (SCR-18); how the usage limit counts is not known. Values are per project, in one order.
+Share of the cost of all sub-sessions: later rounds 51, 51, 74 %; later rounds starting above 400k of history 13, 17, 43 %.
+Coder median, first round: 1200k, 2560k, 469k. Later round starting at 100k to 200k: 439k, 390k, 388k; 200k to 400k: 888k, 1323k, 880k; above 400k: 1567k, 2499k, 1863k.
+Coder, one call, history below 100k / above 400k: 22k/103k, 23k/112k, 25k/122k.
+Merge-only rounds in one project: 135k fresh (26 rounds), 480k resumed (161); not chosen at random, so a hint and no proof. All of them are 3 to 4 % of the cost.
+
+### PROC-PLATFORM-18 — A fresh sub-session is given the Task, the branch, the merge request and the notes of the rounds before
+- **kind:** info
+- **depends:** MCP-STAT-22, PROC-PLATFORM-6, REP-TOKEN-23
+
+The dispatch prompt of a fresh sub-session that takes over a later round names the Task, the branch, the merge request with its open threads, and the notes of the earlier rounds, which the Architect passes on literally. The fresh one reads the facts and the diff itself.
+That prompt carries a line starting `Rework round N:`, N being the round's number, by which the measurement knows a later round done fresh (REP-TOKEN-23); the prompt of a merge-only round carries the word `merge-only`.
+A role ends each round with its notes: what it decided and why, and what it tried and dropped, a few lines, none when there is nothing (MCP-STAT-22). They are written in the round itself, while its history is still cached: an old sub-session is not woken only for them, which would cost what the rule of PROC-PLATFORM-6 saves.
+
+### PROC-PLATFORM-19 — A fresh sub-session works on the Task branch without losing unpushed work of the old worktree
+- **kind:** info
+- **depends:** PROC-PLATFORM-6
+
+The old sub-session's worktree may still hold the branch or unpushed work, and the harness refuses an isolated sub-session a git command run in another worktree. So before it spawns a fresh one, the Architect, who is not isolated, looks at the old worktree: its uncommitted and untracked files and the commits its branch holds beyond the remote Task branch. With anything there, the Architect has the old sub-session push it, or saves it, before the fresh one starts.
+The fresh one does only what works from its own worktree: it starts from the remote Task branch on a local branch of its own and pushes `HEAD` to the Task branch. Nothing removes or resets the old worktree, so nothing unpushed there is lost.
 
 ### PROC-PLATFORM-7 — One role per session is enforced by session-hygiene.cjs
 - **kind:** info

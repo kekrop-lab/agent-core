@@ -375,9 +375,38 @@ const isP = (tk, v) => tk !== undefined && tk.t === 'p' && tk.v === v;
 const isId = (tk, v) => tk !== undefined && tk.t === 'id' && (v === undefined || tk.v === v);
 const isDot = (tk) => isP(tk, '.') || isP(tk, '?.');
 
-// The token after the `<...>` of a type argument list that starts at `at`, or `at` when there is none before a `(`.
-function afterTypeArguments(tokens, at) {
-  if (!isP(tokens[at], '<')) return at;
+// punctuators that no type holds: with one of them inside, a `<` compares or shifts
+const NOT_IN_TYPE = new Set(['&&', '||', '??', '==', '===', '!=', '!==', '!', '<=', '>=', '?.', '++', '--', '*', '**', '/', '%',
+  '^', '+=', '-=', '*=', '/=', '%=', '**=', '&=', '|=', '^=', '&&=', '||=', '??=']);
+const typeLists = new WeakMap(); // tokens -> (index of a `<` -> index of the `>` that closes it)
+
+// Every `<...>` of a file that may be a list of types, found in one pass so that the time stays linear however many
+// `<` never close. A `;` ends only the lists since the last bracket: it also separates the members of an object type.
+function typeListsOf(tokens) {
+  let closes = typeLists.get(tokens);
+  if (closes !== undefined) return closes;
+  closes = new Map();
+  const open = []; // the `<` and brackets not closed yet: a `<` as its index, a bracket as -1
+  const inList = () => open.length > 0 && open[open.length - 1] >= 0;
+  const dropLists = () => { while (inList()) open.pop(); };
+  tokens.forEach((tk, i) => {
+    if (tk.t !== 'p') return;
+    if (tk.v === '<') open.push(i);
+    else if (tk.v === '>') {
+      if (inList()) closes.set(open.pop(), i);
+    } else if (Object.prototype.hasOwnProperty.call(OPENERS, tk.v)) open.push(-1);
+    else if (tk.v === ')' || tk.v === ']' || tk.v === '}' || tk.v === '`)') {
+      dropLists();
+      open.pop();
+    } else if (tk.v === ';') dropLists();
+    else if (NOT_IN_TYPE.has(tk.v)) open.length = 0;
+  });
+  typeLists.set(tokens, closes);
+  return closes;
+}
+
+// The `(` after a short `<...>` that starts at the `<` at `at`, or `at`. It does not ask what stands between the two.
+function afterShortTypeArguments(tokens, at) {
   let depth = 0;
   let brackets = 0;
   for (let i = at; i < tokens.length && i < at + 100; i++) {
@@ -390,6 +419,17 @@ function afterTypeArguments(tokens, at) {
     if (depth === 0) return isP(tokens[i + 1], '(') ? i + 1 : at;
   }
   return at;
+}
+
+// The token after the `<...>` of a type argument list that starts at `at`, a `(` or the template of a tagged call, or
+// `at` when there is no such list.
+function afterTypeArguments(tokens, at) {
+  if (!isP(tokens[at], '<')) return at;
+  const short = afterShortTypeArguments(tokens, at);
+  if (short !== at) return short;
+  const close = typeListsOf(tokens).get(at);
+  if (close === undefined) return at;
+  return isP(tokens[close + 1], '(') || isP(tokens[close + 1], '`(') ? close + 1 : at;
 }
 
 const matchesName = (name, patterns) => patterns.some((p) => (p.endsWith('*') ? name.startsWith(p.slice(0, -1)) : name === p));
@@ -475,10 +515,12 @@ function testCallAt(tokens, match, i, config) {
       pos += 2;
       continue;
     }
-    if (!taken && isP(tokens[pos], '`(')) { pos = match[pos] + 1; taken = true; continue; }
     const open = afterTypeArguments(tokens, pos);
+    if (!taken && isP(tokens[open], '`(')) { pos = match[open] + 1; taken = true; continue; }
     if (!isP(tokens[open], '(')) return null;
-    if (!taken && (isP(tokens[match[open] + 1], '(') || isDot(tokens[match[open] + 1]) || isP(tokens[match[open] + 1], '`('))) {
+    const next = match[open] + 1;
+    // the call of a table may carry type arguments of its own: `each([...])<T>('name', ...)`
+    if (!taken && (isP(tokens[afterTypeArguments(tokens, next)], '(') || isDot(tokens[next]) || isP(tokens[next], '`('))) {
       ownArgument(open);
       pos = match[open] + 1;
       taken = true;

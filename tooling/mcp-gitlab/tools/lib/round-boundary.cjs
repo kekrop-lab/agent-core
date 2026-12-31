@@ -149,7 +149,7 @@ const DISPATCH_DECLARATION_SCHEMA = {
     session_id: { type: 'string' },
     // #703: a rework round that only merges the default branch into the Task branch — recorded, never counted
     // against the rework cap (rework-cap.cjs's header).
-    mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch (a resumed session): recorded like any round, never counted against the rework cap. Omit otherwise.' },
+    mergeOnly: { type: 'boolean', description: 'true ONLY for a "rework" round that merely merges the default branch into the Task branch: recorded like any round, never counted against the rework cap. Omit otherwise.' },
   },
   // #613: "session_id" deliberately NOT in this list — see this schema's
   // own description above.

@@ -30,3 +30,20 @@ When the manifests are read (UI-WEB-577) and two layers under `.claude/stack/` d
 
 In `ui-web-screenshots.yml`, `ui-web-a11y.yml` and `ui-web-board.yml` of `.claude/stack/ui-web/ci/`, every `rules:` entry that has an input list names `.claude/stack/**/*` in its machinery part, not overridable. A change of a file of any vendored layer therefore starts the job, the build script and every other file of a platform layer included, and no fragment names a framework layer.
 The cost: these jobs also start for a change in a layer they do not read, such as `stack/docs` or `stack/java`. Vendored files change only by a sync, so those extra starts come only with one.
+
+### UI-WEB-697 — With `storybookSourceMaps` false in `.claude/ui-web.json` no Storybook build a web CI job stores holds source maps
+- **kind:** req
+- **depends:** UI-BRD-17, UI-BRD-50, UI-BRD-72, UI-BRD-98, UI-WEB-3, UI-WEB-128, UI-WEB-681, UI-WEB-698, UI-WEB-699
+
+`storybookSourceMaps` is a boolean key of `.claude/ui-web.json`. Its default is `true`: the maps stay, as without the key.
+With `false` the maps of UI-WEB-698 are left out of `storybook-static` that `ui-web-screenshots` stores on a default-branch push (UI-WEB-128), green or red, a failed build's leftover included, and of `storybook/` and `storybook-before/` in the `ui-board/` of `ui-web-board` and `ui-web-board-release`, a before build stored with maps included. No other web job stores a build.
+The finished build is changed, never a build configuration, and UI-WEB-681 counts it without the maps. The default-branch board (UI-BRD-50) and the before side (UI-BRD-98) work from such a build as from any other.
+A job that stores a build prints one line, also for none found: `<job>: source maps left out of the Storybook build: <N> files, <M> MB`, M what the stored builds lost, in MB of 1048576 bytes with one decimal.
+
+### UI-WEB-698 — A source map left out is a Source Map file of a script or stylesheet of the build, and its reference comment goes with it
+- **kind:** req
+- **depends:** UI-WEB-697
+
+A map is a file of the build that holds a Source Map (a JSON object, after an optional `)]}'` line, with `version` 3 and either `mappings` and `sources`, or `sections`) and that a `.js`, `.mjs`, `.cjs` or `.css` file of the build names in its reference comment, or that lies beside such a file under its name plus `.map`. Every other file stays, a project's file that only ends in `.map` included.
+A reference comment is a `sourceMappingURL` comment that ends its file. It is removed when it names a removed map or is itself an inline `data:` map; any other stays.
+Given up: a script error or a style rule in the published Storybook or on a board shows the built code, not the source. A map that a script carries inside one of its own strings stays.

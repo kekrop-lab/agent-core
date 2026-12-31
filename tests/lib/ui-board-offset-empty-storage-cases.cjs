@@ -85,6 +85,18 @@ async function main() {
         return { context, page };
       };
       const offset = (page) => page.evaluate(() => document.querySelector('nav').scrollTop);
+      // For an offset that travels by storage alone: the new document may get a storage without the last write for as long as it
+      // lives (not the board's doing), and a reload sees it. A reload of a tree nobody moved writes nothing, so an offset that was
+      // never stored stays missing however often the page is reloaded. A reload also shows a name written while a page was left,
+      // so this reads that the offset was stored on leaving, not by which copy it arrived.
+      const storedOffset = async (page, want) => {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          await page.waitForFunction((v) => document.querySelector('nav').scrollTop === v, want, { timeout: 2000 }).catch(() => {});
+          if (await offset(page) === want) break;
+          await page.reload();
+        }
+        return offset(page);
+      };
       const scrollTree = (page, to) => page.evaluate((v) => { document.querySelector('nav').scrollTop = v; }, to);
       // A DOM click: the click of the driver would scroll the link into view first, which moves the tree itself.
       const openEntry = async (page, n, want) => {
@@ -116,8 +128,7 @@ async function main() {
         await openEntry(page, 1, 0);
         await scrollTree(page, 120);
         await Promise.all([page.waitForNavigation(), page.evaluate(() => { window.location.href = document.querySelectorAll('nav a[href]')[2].href; })]);
-        await page.waitForFunction(() => document.querySelector('nav').scrollTop === 120, null, { timeout: 3000 }).catch(() => {});
-        eq(`UI-BRD-32 ${where}: a page left with no click before the scroll event of the tree passes the offset on`, 120, await offset(page));
+        eq(`UI-BRD-32 ${where}: a page left with no click before the scroll event of the tree passes the offset on`, 120, await storedOffset(page, 120));
         await context.close();
       }
 
@@ -134,20 +145,24 @@ async function main() {
         await context.close();
       }
 
-      // What storage answers counts before what the tab carries.
+      // The newer copy in storage counts before what the tab carries. It is written in the document that reads it, before its page
+      // script: a write made by hand in one document is not always seen by the next one.
       {
         const { context, page } = await tab(null);
         await scrollTree(page, 120);
         eq(`UI-BRD-32 ${where}: the offset is kept`, 120, await openEntry(page, 1, 120));
-        await page.evaluate((key) => window.sessionStorage.setItem(key, '60'), KEY);
+        const seed = async (n, copy) => page.addInitScript(([key, href, value]) => {
+          if (window === window.top && window.location.href === href) window.sessionStorage.setItem(key, value);
+        }, [KEY, await page.evaluate((i) => document.querySelectorAll('nav a[href]')[i].href, n), copy]);
+        await seed(2, '1000:60');
         eq(`UI-BRD-32 ${where}: the offset in storage is the one put back`, 60, await openEntry(page, 2, 60));
         const name = () => page.evaluate(() => window.name);
-        eq(`UI-BRD-32 ${where}: the offset put back from storage is carried in the name of the tab`, `${KEY}=60`, await name());
+        eq(`UI-BRD-32 ${where}: the offset put back from storage is carried in the name of the tab`, `${KEY}=1000:60`, await name());
         // what is carried is the value read, not where a tree too short for it stops
-        await page.evaluate((key) => window.sessionStorage.setItem(key, '9000'), KEY);
+        await seed(3, '2000:9000');
         await openEntry(page, 3, 9000);
         check(`UI-BRD-32 ${where}: the tree cannot scroll to the value read`, (await offset(page)) < 9000);
-        eq(`UI-BRD-32 ${where}: the name of the tab keeps the value read, not the clamped one`, `${KEY}=9000`, await name());
+        eq(`UI-BRD-32 ${where}: the name of the tab keeps the value read, not the clamped one`, `${KEY}=2000:9000`, await name());
         await context.close();
       }
 
@@ -156,7 +171,8 @@ async function main() {
         const { context, page } = await tab(null);
         await page.evaluate(() => { window.name = 'a-name-given-by-the-opener'; });
         await scrollTree(page, 120);
-        eq(`UI-BRD-32 ${where}: a tab with a name of its own keeps the offset too`, 120, await openEntry(page, 1, 120));
+        await openEntry(page, 1, 120);
+        eq(`UI-BRD-32 ${where}: a tab with a name of its own keeps the offset too`, 120, await storedOffset(page, 120));
         eq(`UI-BRD-32 ${where}: and keeps its name`, 'a-name-given-by-the-opener', await page.evaluate(() => window.name));
         await context.close();
       }

@@ -31,7 +31,7 @@ contributions). Reading this on the GitHub mirror? Go there.
 | [2. Getting to a working setup](#2-getting-to-a-working-setup) | Someone installing it. **Everything mandatory, in mandatory order** — Step 1 to Step 8, then an explicit "this works now". Read only this chapter to install. |
 | [3. The CI sync button](#3-the-ci-sync-button) | Someone who wants re-vendoring to happen from a button in GitLab instead of a local command. One optional capability; skippable in full. |
 | [4. What now happens by itself](#4-what-now-happens-by-itself) | Someone who has installed it and wants to know what the machinery will do unprompted — the red pipeline that is a feature, the stale-pin warning, the refused second role. Nothing to set up here. |
-| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at the facts in `docs/vendoring/` (`VEN-BOOT-*`), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the seven vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
+| [5. Reference](#5-reference) | Someone debugging, extending, or asking "which files are mine and which must I not touch". Points at the facts in `docs/vendoring/` (`VEN-BOOT-*`), where the `bootstrap.sh` invocation contract lives, and carries a [command index](#command-index) naming the vendored slash commands. **Nobody should need this chapter to install** — if you do, chapter 2 is at fault. |
 | [6. Contribution rule](#6-contribution-rule) | Anyone who found a broken or ambiguous instruction while working in a consumer project. |
 | [7. License](#7-license) | — |
 
@@ -211,7 +211,7 @@ page vendors `vX.Y.Z` and can vendor nothing else. That is how "which version am
 itself — a release artifact is pinned by construction, and vendoring is never done off a branch tip.
 
 ```sh
-TAG=v2.70.0   # the release you are vendoring — the repository's Releases page lists them
+TAG=v2.71.0   # the release you are vendoring — the repository's Releases page lists them
 curl -fLO "https://gitlab.com/kekrop-lab/agent-core/instructions/-/releases/$TAG/downloads/install.sh"
 ```
 
@@ -374,7 +374,7 @@ What `bootstrap.sh` wrote is exactly four things, and it is worth knowing their 
    fragment(s) (`<layer>/ci/*.yml`, spliced in verbatim; see
    facts `VEN-WIRE-2` and `VEN-WIRE-3`). Your own jobs are
    outside it and untouched.
-4. **`.claude/settings.json`** — seventeen hook entries (the two GitLab fences only where `.mcp.json` is committed) pointing at the vendored `.claude/tooling/hooks/`
+4. **`.claude/settings.json`** — the hook entries (the two GitLab fences only where `.mcp.json` is committed) pointing at the vendored `.claude/tooling/hooks/`
    scripts, plus the two notification keys, `agentPushNotifEnabled` and `inputNeededNotifEnabled`, set to
    `true`, and the `model` key set to `"opus"`, each only when the key was absent. A `subagentStatusLine`
    key is removed only when its command is exactly the one agent-core used to ship. Every other key in
@@ -962,6 +962,12 @@ your *next* session even if this one could not confirm it live. The one honest g
 run on a fresh checkout, with no cache yet and a slow network, is still silent — from the next session on,
 it reports correctly.
 
+### A session is named after its project and topic
+
+A `UserPromptSubmit` hook (`session-name.cjs`) renames a session to `<project> · <topic>`: the folder name of
+the repository's main checkout, then the title Claude Code made for the session. It acts from the first prompt
+after that title exists. A name you gave (`--name`, `/rename`) is never changed.
+
 ### A second role in one chat is refused
 
 A `PreToolUse` hook (`session-hygiene.cjs`, matched on the `Skill` tool) **denies the tool call
@@ -1095,13 +1101,16 @@ there, and the sync records the value so that the drift guard fails when the fil
 
 ### Command index
 
-The seven vendored slash commands you can run. Five come from the always-selected `core` layer (four
-dispatch/close gates plus the onboarding interview); the two sync commands come from the optional
-`tooling` layer (a consumer that did not select `tooling` has only the five):
+The eight vendored slash commands you can run. Six come from the always-selected `core` layer (four
+dispatch/close gates, the onboarding interview and `/neighbour`); the two sync commands come from the optional
+`tooling` layer (a consumer that did not select `tooling` has only the six):
 
 * **`/onboard`** — interview a freshly-bootstrapped consumer and fill `project_params.md`, the seven
   `project_patterns.md` files and `AGENTS.md#global-directives` (README chapter 2, Steps 5-6): infers what it
   safely can, asks only what no repository can answer on its own, never invents a value.
+* **`/neighbour`** — ask, tell or request something of a neighbouring project; the Architect also takes it up by
+  itself from plain words. It needs the `tooling` layer. Sessions in different permission modes hold each other's
+  messages for approval; the setting is `crossSessionInbound`.
 * **`/dispatch`** — authorize a dispatch round over already-agreed work.
 * **`/close`** — authorize closing a Task after it is complete.
 * **`/turnkey`** — combine dispatch and close into one round, removing the human pause between dispatch and close.

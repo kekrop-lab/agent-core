@@ -3,3 +3,4 @@ bash tests/provision-identities-expiry.test.sh
 bash tests/layer-role-provision.test.sh
 bash tests/requirements-analyst-provision.test.sh
 bash tests/verified-tree-probe.test.sh
+bash tests/sync-bump-branch-script.test.sh

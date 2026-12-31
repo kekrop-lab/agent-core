@@ -156,7 +156,7 @@ CASES=$((CASES + 1))
 case "$JOBS" in *'check-image-tags:'*) ;; *) fail "real/guard-job" "no job check-image-tags" ;; esac
 n="$(printf '%s\n' "$JOBS" | grep -c '^  needs: \[check-image-tags\]$' || true)"
 CASES=$((CASES + 1))
-[ "$n" = 9 ] || fail "real/needs" "$n build jobs name check-image-tags in needs, expected 9"
+[ "$n" = 10 ] || fail "real/needs" "$n build jobs name check-image-tags in needs, expected 10"
 CASES=$((CASES + 1))
 printf '%s\n' "$JOBS" | sed -n '/^check-image-tags:/,/^$/p' | grep -q '^  stage: \.pre$' || fail "real/guard-stage" "check-image-tags is not in .pre"
 

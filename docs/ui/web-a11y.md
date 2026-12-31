@@ -52,9 +52,9 @@ The command is `node .claude/stack/ui-web/tooling/ui-web-a11y.cjs scan --element
 
 ### UI-WA-8 — The exit codes are 0 clean, 1 findings or a failed run, 2 a usage error or a bad config
 - **kind:** req
-- **depends:** UI-WA-7, UI-WEB-3, UI-WEB-30, UI-SCB-2
+- **depends:** UI-WA-7, UI-WEB-3, UI-WEB-30, UI-SCB-2, UI-LAY-16, UI-LAY-17, UI-LAY-19, UI-WA-48, UI-WA-111, UI-WA-113, UI-WA-114
 
-`scan` and `self-test` exit 0 when clean, and 1 when there is at least one finding, when the browser cannot start, when a story fails to render, or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. They exit 2 on a usage error or a bad config (UI-WEB-3), including an `--out` inside the `design/baselines` folder of an entity (UI-SCB-2).
+`scan` and `self-test` exit 0 when clean, and 1 when there is at least one finding, when the browser cannot start, when a story fails to render, or when the built Storybook has no readable `index.json`; the last three print one message line to standard error and no OK line. A story or screen state that did not open twice is a finding (UI-WA-111, UI-WA-48) and the run goes on (UI-LAY-16); so is one that froze twice (UI-WA-113). The stop of UI-LAY-17 exits 1 too, and a frozen page ends `self-test` with exit 1 (UI-WA-114). They exit 2 on a usage error or a bad config (UI-WEB-3), including an `--out` inside the `design/baselines` folder of an entity (UI-SCB-2).
 The job passes the exit status through, so a status other than 0 turns it red. Neither command has an option or reads a variable that skips a check or substitutes a stub browser.
 
 ### UI-WA-9 — The keyboard walk presses Tab and judges each element focus lands on
@@ -153,11 +153,11 @@ Four more lines have the same fields: UI-WA-33, UI-WA-35, UI-WA-36, UI-WA-37.
 A screen that could not be checked is a `SCREEN-FAILED` line (UI-WA-48).
 The state of a line is the screen id alone for an entry without `states`; for a named state it is `<id>/<state-name>` (UI-WA-32).
 
-### UI-WA-48 — A screen that could not be checked is a `SCREEN-FAILED` line with `status`, `settle`, `step`, `setup` or `dialog`
+### UI-WA-48 — A screen that could not be checked is a `SCREEN-FAILED` line with `status`, `settle`, `step`, `setup`, `dialog`, `open` or `frozen`
 - **kind:** req
-- **depends:** UI-WA-19, UI-WA-20, UI-WA-30, UI-WA-33, UI-WA-47
+- **depends:** UI-WA-19, UI-WA-20, UI-WA-30, UI-WA-33, UI-WA-47, UI-LAY-16, UI-LAY-19
 
-A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle` (a state with no `setup` that did not settle, UI-WA-19), `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30) or `SCREEN-FAILED - screen <id> dialog` (UI-WA-33). The lines are sorted with all others and the exit is 1. The state of a line is written as UI-WA-20 says.
+A screen that could not be checked is `SCREEN-FAILED - screen <id> status <n>`, `SCREEN-FAILED - screen <id> settle` (a state with no `setup` that did not settle, UI-WA-19), `SCREEN-FAILED - screen <id> step <i>`, the step counted from 1, `SCREEN-FAILED - screen <id> setup` (UI-WA-30), `SCREEN-FAILED - screen <id> dialog` (UI-WA-33) or `SCREEN-FAILED - screen <id> open` (a screen state that did not open twice, UI-LAY-16) or `SCREEN-FAILED - screen <id> frozen` (a screen state that froze twice, UI-LAY-19). The lines are sorted with all others and the exit is 1. The state of a line is written as UI-WA-20 says.
 
 ### UI-WA-21 — A merge request run selects the listed screens its changes can reach, and a push and a release run select every listed screen
 - **kind:** req

@@ -639,7 +639,7 @@ IS the defect, held to ordinary severity rules like any real bug.
 ## 11. Orchestrated Dispatch (sub-session pipeline) **(number is a contract — keep)**
 
 The binding contract for dispatching execution roles into sub-sessions — a fresh one at first dispatch,
-resumed across that same Task's later rounds where possible (see "Mechanic" below). Dispatch is an
+for a later round of the same Task resumed or fresh by the length of its history (see "Mechanic" below). Dispatch is an
 **option**; the manual `/clear`-per-role flow stays valid.
 
 * **Human gates — four slash commands.** `/dispatch` authorizes dispatch; `/close` the final close;
@@ -657,37 +657,43 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
      STRICTLY PROHIBITED** (it silently overturns that decision and roughly doubles limit consumption for
      an upgrade); if a slice warrants a different model, stop and ask the user, dispatching only per their
      answer, or per a concrete criterion the user has already recorded in `workflow_overrides.md#dispatch-override`.
-  2. **Resuming a role's own already-dispatched sub-session across the rounds of the SAME Task is the
-     norm, not a deviation.** It is not the case the rule above forbids: the role inherits its own prior
-     turn, never the Architect's, so nothing about "never inherits the Architect's context" is touched by
-     continuing a round-2 message inside the same sub-session that did round 1. Prefer it over a fresh
-     dispatch per round. The reason is economic and measured, not stylistic: a rework round resumed inside
-     the existing sub-session has cost on the order of tens of thousands of tokens, while a fresh dispatch
-     pays the full role-load/auth/contract-reading cost again on **every** round — an order of magnitude
-     more, before the round's own work even starts. Three costs come with this choice and are recorded, not
-     hidden, because a real trade was made: **anchoring** — a resumed agent can defend the position it
-     already argued in an earlier round, moving only under successive outside pressure rather than
-     re-deriving its own answer fresh — **invisible compaction** — a long-lived sub-session may
-     compact its own context mid-run, and the orchestrating Architect has no way to see that this
-     happened; a role that has silently lost detail looks identical to one that never had it — and
-     **lost isolation**, a third cost this section used to omit entirely. The harness call
-     that resumes a sub-session takes only an addressee, a message and a label — no `isolation`
-     argument exists on it at all, unlike the spawn call that opens a Task's first round (below). A
-     resumed round therefore cannot be confirmed as re-entering the worktree its first round may have
-     had — it runs in whatever checkout the harness leaves it in, and that outcome is not guaranteed
-     either way: a live multi-round run has measured BOTH, one round apart on the same Task — a resumed
-     session that kept its own worktree, and a later resumed session that silently fell back to the
-     shared main checkout instead, with no error and no refusal either time. This is a harness fact
-     about the resume call itself, not an Architect choice or an omission fixable by passing anything —
-     treat every resumed round as unconfirmed for scheduling purposes (below), never as inheriting its
-     first round's isolation either way; see "Isolation defaults..." below for the same gap stated from
-     the spawn side, and the round loop's shared-checkout check for how a role landing in the shared
-     checkout unnoticed is caught.
-  3. **A fresh sub-session is the documented fallback for when resumption is genuinely impossible** — the
-     prior sub-session's process is gone, or the harness offers no way to resume it — never a default
-     reached for out of caution about point 2's costs. Do not treat a resumable session as unresumable
-     merely because anchoring or compaction is a risk; those costs are the reason to watch the resumed
-     round's own output, not a reason to discard the cheaper path.
+  2. **A later round of a Task goes to the role's existing sub-session while that one's history is at most
+     300k tokens, and to a fresh one above that**, because a resumed agent reads its whole history again at
+     every call: measured 2026-12-28 on three projects, later rounds were 51 to 74 % of the sub-session cost
+     and one Coder call cost about 22k plain-input units below 100k of history against over 100k above 400k.
+     A round that only merges the default branch always goes to a fresh one, as does any round when resuming
+     is impossible; a history that cannot be measured means resume. The Reviewer follows the same rule, and
+     no tool refuses a round because of it. The history is the context of the agent's last model request.
+     The tools show it with the direction as `nextRound` (`resume` or `fresh`): `handoff_accept` in
+     `agentHistory`; `status_transition`, `report_append_dispatch` and `report_patch_dispatch` in
+     `closedHistories`, one record per entry the call closed. Resuming is not what rule 1 forbids: the role
+     inherits its own prior turn, never the Architect's. Three costs of a resumed round are recorded, not
+     hidden: **anchoring** (a resumed agent can defend the position it already argued instead of re-deriving
+     its answer; watch its output), **invisible compaction** (a long-lived sub-session may compact its own
+     context and the Architect cannot see it) and **lost isolation**. The harness call that resumes a
+     sub-session takes only an addressee, a message and a label, no `isolation` argument, unlike the spawn
+     call. A resumed round therefore runs in whatever checkout the harness leaves it in: a live multi-round
+     run measured BOTH, one round apart on the same Task, a session that kept its own worktree and one that
+     silently fell back to the shared main checkout, with no error either time. Treat every resumed round as
+     unconfirmed for scheduling purposes (below); see "Isolation defaults..." below and the round loop's
+     shared-checkout check.
+  3. **A fresh sub-session for a later round is told what it takes over.** Its prompt names the Task, the
+     branch, the merge request with its open threads and the notes of the earlier rounds, passed on
+     literally, and carries a line starting `Rework round N:` (a merge-only one carries the word `merge-only`);
+     the fresh one reads the facts and the diff itself. The notes are what a role decided and why, and what
+     it tried and dropped, a few lines, none when there is nothing; `handoff_signal` asks for them at the
+     end of each round, so an old sub-session is not woken only for them. The round is recorded as a
+     `rework` entry with the new agent id: the rework cap counts it as any other, and `mergeOnly` keeps its
+     meaning. The old worktree may still hold unpushed work, and the harness refuses an isolated sub-session
+     a git command run in another worktree, so **the Architect, who is not isolated, checks it before
+     spawning the fresh one**: `git for-each-ref refs/heads --format='%(refname:short) %(worktreepath)'`
+     finds that worktree and its branch; after `git fetch origin`,
+     `git log --oneline origin/<task-branch>..<old-local-branch>` lists unpushed commits and
+     `git --no-optional-locks -C <old-worktree> status --porcelain` uncommitted and untracked files. With
+     anything there, it has the old sub-session push it, or saves it, before the fresh one starts; nothing
+     removes or resets the old worktree. The fresh one works only from its own worktree: `git fetch origin`,
+     `git checkout -b <local-name> origin/<task-branch>` (a plain checkout of the branch fails while the old
+     worktree holds it), then `git push <role-remote> HEAD:<task-branch>`.
   **Blocking by default, either way:** spawn or resume, wait for the final message, then drive the next
   `status::*` transition.
 * **A dispatched execution role's final message is its last act** (the no-background-process rule is
@@ -884,12 +890,10 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
   it. **This default has no lever to reapply on a resumed round** — "Mechanic" point 2 above states the
   reason (the resume call itself accepts no `isolation` argument), and it is not a gap this default can
   be widened to close: a resumed round's isolation cannot be confirmed one way or the other, full stop,
-  by harness limitation rather than choice, for as long as this project resumes rather than re-spawns
-  per round — no lever exists to pass, whatever the checkout it actually happens to land in turns out
-  to be. Nothing here is asking a Task to
-  be re-dispatched fresh every round instead — that would trade this cost for the order-of-magnitude one
-  point 2 already recorded; the honest fix is catching it (the round loop's shared-checkout check,
-  below), not pretending isolation still holds where the harness gives it no way to.
+  by harness limitation rather than choice — no lever exists to pass, whatever the checkout it actually
+  happens to land in turns out to be. A later round goes fresh only by "Mechanic" point 2's rule, not
+  for isolation; the honest fix is catching it (the round loop's shared-checkout check, below), not
+  pretending isolation still holds where the harness gives it no way to.
   * **Cost, stated once:** a fresh worktree has no build output, so a project with a heavy build pays a full
     build per dispatch instead of an incremental one (a Maven/Gradle/npm-style dependency cache stays
     machine-global and is not lost). There is no opt-out: isolation is not traded for build time.
@@ -943,9 +947,8 @@ resumed across that same Task's later rounds where possible (see "Mechanic" belo
     one spawn call, never a Task's whole run.** It lapses the instant that Task's own sub-session is resumed for a
     later round — a rework round, or a further stage the same role's sub-session is asked to continue —
     because the resume call carries no `isolation` argument to confirm in the first place ("Mechanic"
-    point 2, "Isolation defaults..." above). Treat a Task past its first round of a given role's
-    dispatch as running in the shared checkout for scheduling purposes, whatever its first round
-    confirmed; the shared-checkout check below is the actual backstop for exactly this gap, not this
+    point 2, "Isolation defaults..." above). Treat a resumed round as running in the shared checkout for
+    scheduling purposes, whatever its first round confirmed (a fresh later round is a spawn like any other); the shared-checkout check below is the actual backstop for exactly this gap, not this
     confirmation step.
   * Where a project's gate command is broader than a Task's own surface (a reactor-wide build, a full
     test suite), every item in a run contends for whatever that gate touches — the common case, not an

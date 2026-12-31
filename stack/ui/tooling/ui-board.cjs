@@ -51,6 +51,7 @@ const entities = require('./ui-entities.cjs');
 const composition = require('./ui-composition.cjs');
 const { isInside } = require('./ui-files.cjs');
 const uiRoot = require('./ui-root.cjs');
+const { SWITCH_KEY, switchError } = require('./ui-source-maps.cjs');
 // Loads no Playwright by itself: the browser starts only in launch(), which the board reaches through the web renderer.
 const { BrowserError } = require('./ui-browser.cjs');
 const { readWorkerCount, runPool } = require('./ui-workers.cjs');
@@ -491,6 +492,8 @@ function readWidths(root) {
     let raw;
     try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new UsageError(`${v.file} is unreadable: ${e.message}`); }
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError(`${v.file} must be a JSON object`);
+    const switchComplaint = raw[SWITCH_KEY] === undefined ? null : switchError(v.file, raw[SWITCH_KEY]);
+    if (switchComplaint !== null) throw new UsageError(switchComplaint);
     if (raw.viewport === undefined) continue;
     const m = typeof raw.viewport === 'string' ? /^([1-9][0-9]*)x([1-9][0-9]*)$/.exec(raw.viewport) : null;
     if (m === null) throw new UsageError(`${v.file}: key "viewport" must be "<width>x<height>" in whole pixels, got ${JSON.stringify(raw.viewport)}`);
@@ -567,8 +570,8 @@ function renderTree(nodes, fromFile, currentPath, marks) {
 
 // The one page script of the board (UI-BRD-32, UI-BRD-33, UI-BRD-7): the same text on every page, which is why the page holds
 // no client-side state. Plain ES5 with no dependency, so it runs from file://.
-//  - the tree: its scroll offset is kept in sessionStorage, with a copy in the name of the tab, and put back when the next page
-//    opens; no kept offset leaves the top.
+//  - the tree: its scroll offset is kept in sessionStorage, with a copy in the name of the tab, and the newer of the two is put back
+//    when the next page opens; no kept offset leaves the top.
 //  - the state switcher: shows the panel of the pressed state and hides the others; a button never navigates, so the page does
 //    not scroll (the scroll position is put back anyway, since a hidden tall panel can move it).
 //  - the width switch: sets the width of the frames of the shown panel; until a width is chosen the panel's own platform counts.
@@ -591,29 +594,45 @@ const PAGE_SCRIPT = `(function () {
     // a clamped restore never replaces the kept offset.
     var known = nav.scrollTop;
     // The offset is written to sessionStorage and into the name of the tab. A Chromium on a loaded machine now and then gives a new
-    // page an empty sessionStorage for as long as that page lives, although the value was written long before (a reload sees it
-    // again), so waiting or reading twice does not help; the name stays with the tab from page to page. A name somebody else gave
-    // the tab is left alone.
+    // page an empty sessionStorage, or one without the last write, for as long as that page lives (a reload sees it), so waiting or
+    // reading twice does not help; the name stays with the tab from page to page. Each write therefore carries an order number, one
+    // above the highest of both copies, read again before the write (a page back from the back/forward cache does not run this
+    // script again, and later pages have written since), and of what the page has seen. Both copies are "order:offset" and the
+    // page takes the higher one. On a tie the name wins: two writes get one number only when the second page did not see the first
+    // in storage. A copy of any other form, or with more digits than a number holds exactly, is ignored, and the count starts
+    // again after the highest one read. A name somebody else gave the tab is left alone.
     var NAME = KEY + '=';
+    var latest = 0;
+    var HIGHEST = 999999999999999;
     function ownName() { return String(window.name || '').indexOf(NAME) === 0; }
-    function carry(value) {
-      if (!window.name || ownName()) window.name = NAME + value;
+    function parse(text) {
+      var found = /^([0-9]{1,15}):(-?[0-9]+(?:[.][0-9]+)?)$/.exec(text || '');
+      return found ? { order: Number(found[1]), offset: found[2] } : null;
     }
-    function keep(value) {
-      try { window.sessionStorage.setItem(KEY, value); } catch (e) { /* no storage: the name of the tab has it */ }
-      carry(value);
+    function carry(copy) {
+      if (!window.name || ownName()) window.name = NAME + copy;
+    }
+    function keep(offset) {
+      read();
+      latest = latest < HIGHEST ? latest + 1 : 1;
+      var copy = latest + ':' + offset;
+      try { window.sessionStorage.setItem(KEY, copy); } catch (e) { /* no storage: the name of the tab has it */ }
+      carry(copy);
     }
     function read() {
-      var kept = null;
-      try { kept = window.sessionStorage.getItem(KEY); } catch (e) { /* no storage */ }
-      if (kept === null && ownName()) kept = window.name.slice(NAME.length);
-      return kept;
+      var stored = null;
+      try { stored = parse(window.sessionStorage.getItem(KEY)); } catch (e) { /* no storage */ }
+      var named = ownName() ? parse(window.name.slice(NAME.length)) : null;
+      var newer = stored !== null && (named === null || stored.order > named.order) ? stored : named;
+      if (newer !== null) latest = Math.max(latest, newer.order);
+      return newer;
     }
     function restore() {
-      var kept = read();
-      if (kept === null) return;
+      var copy = read();
+      if (copy === null) return;
+      var kept = copy.offset;
       // the value read, not where the tree ends up: the browser may clamp that
-      carry(kept);
+      carry(copy.order + ':' + kept);
       restoring = true;
       nav.scrollTop = Number(kept);
       known = nav.scrollTop;

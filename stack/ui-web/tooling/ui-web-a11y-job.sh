@@ -40,6 +40,9 @@
 # POSIX sh only (BusyBox-safe).
 set -eu
 
+# Sourced first: ui-app-root.sh changes the directory, and $0 may be relative to the one the job started in.
+# shellcheck disable=SC1091
+. "$(dirname "$0")/../../ui/tooling/ui-run-ended.sh"
 # shellcheck disable=SC1091  # sourced from the layer folder next to this one
 . "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
@@ -352,8 +355,11 @@ if [ "$APP" = yes ]; then
 fi
 # UI-WA-13: a harness that passes everything turns the job red here, before any result is trusted. A run that takes every result from the
 # store has none to trust (UI-WA-106).
+# UI-WA-116: a self-test or a scan ended by a signal gets one line; a TERM to this shell alone waits for it (UI-WA-119).
 if [ "$SCAN" = yes ]; then
-  node "$TOOL" self-test
+  ui_run_watch ui-web-a11y node "$TOOL" self-test
+  ui_run_ended
+  ui_run_return
 fi
 if [ "$SCAN_SCREENS" -lt "$SCREENS" ]; then
   # UI-WA-93: scan opens these screens only; it still judges the routes over every listed one (UI-WA-95).
@@ -361,8 +367,11 @@ if [ "$SCAN_SCREENS" -lt "$SCREENS" ]; then
 fi
 if [ "$ROUTES_ON" = yes ]; then
   # shellcheck disable=SC2086  # scan_args and store_args are words without spaces
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt" $scan_args $store_args
+  ui_run_watch ui-web-a11y node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt" $scan_args $store_args
 else
   # shellcheck disable=SC2086  # scan_args and store_args are words without spaces
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" $scan_args $store_args
+  ui_run_watch ui-web-a11y node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" $scan_args $store_args
 fi
+# UI-WA-117: the store of an ended run is built from its record, before the trap looks for its list.
+ui_run_ended "$CACHE" "$OUT"
+ui_run_return

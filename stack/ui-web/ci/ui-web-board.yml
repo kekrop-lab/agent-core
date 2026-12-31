@@ -238,6 +238,8 @@ ui-web-board:
     # The marker of the screenshot job (no Storybook was built because nothing needs comparing, UI-WEB-129, UI-BRD-57): the reuse step already
     # printed the reason and exited 0, so no board is built and no artifact written.
     - '[ -f ui-web-screenshots/no-storybook.txt ] || [ -n "$UI_WEB_BOARD_CHANGES" ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG'
+    # With `storybookSourceMaps` false in .claude/ui-web.json the stored copies of the builds lose their source maps (UI-WEB-697).
+    - node .claude/stack/ui/tooling/ui-source-maps.cjs --config .claude/ui-web.json --label ui-web-board ui-board/storybook ui-board/storybook-before
 
 # ui-web-board-release — the board of a release, automatic on a push of chore/release-vX.Y.Z and of a vX.Y.Z tag (UI-BRD-72), like
 # ui-web-screenshots-release (UI-WEB-34): no input filter, no `when`, no `allow_failure`, so a failed build fails the job. It builds its own
@@ -259,3 +261,4 @@ ui-web-board-release:
     - UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh install
     - UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build
     - node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT"
+    - node .claude/stack/ui/tooling/ui-source-maps.cjs --config .claude/ui-web.json --label ui-web-board-release ui-board/storybook ui-board/storybook-before

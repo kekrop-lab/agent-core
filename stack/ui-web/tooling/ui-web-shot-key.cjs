@@ -5,7 +5,8 @@
 // stylesheets and markup, the judgement of the build configuration, and the environment of the render.
 //
 // Deliberately NOT here: the store (ui-web-shot-store.cjs), which render a run needs (the engine), a second scan of imports of scripts
-// (ui-linkage.cjs), the reading of a tsconfig chain (ui-linkage.cjs) and the token reader (ui-story-parameters.cjs).
+// (ui-linkage.cjs), the reading of a tsconfig chain (ui-linkage.cjs), the token reader (ui-story-parameters.cjs), and what of a page is
+// a comment or a script and the judging of the scripts of a sample page (ui-web-sample-script.cjs).
 //
 // The one rule of this file: what it cannot tell widens the key, never narrows it (UI-WEB-631). Every form it accepts as harmless is
 // on a closed list; whatever is not on it puts the content of the whole source tree into the key (UI-WEB-637, UI-WEB-638).
@@ -43,6 +44,8 @@ const { discover } = require('../../ui/tooling/ui-entities.cjs');
 const { blankSureComments } = require('../../ui/tooling/ui-screen-walk.cjs');
 const { tokenize, brackets } = require('../../ui/tooling/ui-story-parameters.cjs');
 const webConfig = require('./ui-web-config.cjs');
+const { readPage, judgeScript } = require('./ui-web-sample-script.cjs');
+const sourceMaps = require('../../ui/tooling/ui-source-maps.cjs');
 
 const { cmp } = linkage;
 const FORMAT = 'ui-web-shot-key/1';
@@ -103,7 +106,7 @@ target-counters target-text running string-set content type calc-size sibling-in
 color-contrast contrast-color device-cmyk ray superellipse`.split(/\s+/));
 const QUERIES = new Set(['', 'raw', 'url', 'inline', 'no-inline', 'worker']);
 // UI-WEB-640: the settings of the layer that only judge a picture, and the widths, which are part of the key of their own renders.
-const NOT_IN_KEY = new Set(['channelTolerance', 'pixelTolerance', 'screenWidths']);
+const NOT_IN_KEY = new Set(['channelTolerance', 'pixelTolerance', 'screenWidths', sourceMaps.SWITCH_KEY]);
 
 // ---------------------------------------------------------------------------
 // The known set-ups (UI-WEB-637)
@@ -487,6 +490,12 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
   const inApp = (rel) => path.posix.normalize(app === '' ? rel : `${app}/${rel}`);
   const abs = (rel) => path.join(repo, ...rel.split('/'));
   const tree = listTree(repo, notSource);
+  // UI-WEB-699: a layer config file with nothing but the source-map switch is in no key, as an absent one.
+  for (const rel of sourceMaps.LAYER_CONFIGS) {
+    try {
+      if (tree.has(rel) && sourceMaps.holdsNoOtherKey(fs.readFileSync(path.join(repo, ...rel.split('/')), 'utf8'))) tree.delete(rel);
+    } catch (_) { /* a file that cannot be read stays and is judged by what reads it */ }
+  }
   const treeFiles = [...tree.keys()].sort(cmp);
   const filesUnder = (dir) => treeFiles.filter((f) => under(f, dir));
 
@@ -499,6 +508,7 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       if (entry !== undefined && entry.kind === 'module') h = `module:${entry.object}`;
       else if (fs.lstatSync(abs(rel)).isSymbolicLink()) h = `link:${fs.readlinkSync(abs(rel))}`;
       else if (rel === webConfig.CONFIG_REL) h = sha(profile.settings(fs.readFileSync(abs(rel), 'utf8')));
+      else if (rel === sourceMaps.RN_CONFIG) h = sha(sourceMaps.keyedSettings(fs.readFileSync(abs(rel), 'utf8')));
       else h = sha(fs.readFileSync(abs(rel)));
     } catch (_) { h = 'absent'; }
     hashes.set(rel, h);
@@ -584,7 +594,7 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
 
   // ---- the references of one file -------------------------------------------------------------------------------------
   // Every tree file a path may stand for, for any bundler the layer covers: the file, its extensions and platform variants, its index
-  // files, and what the manifest of a folder names; for a stylesheet also the partials of Sass. So the order a bundler tries them in does
+  // files, and what the manifest of a folder names; for a stylesheet also the partials and import-only files of Sass. So the order a bundler tries them in does
   // not matter. A manifest of a folder that cannot be read is said to `out`, which widens (UI-WEB-632, UI-WEB-638).
   // Every path a file of the tree can be named by: itself, without one or two endings, without the `_` of a partial, and its folders.
   // A path outside this set stands for no file, so nothing is tried for it: most strings of a project name none.
@@ -609,6 +619,17 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
     }
     return nameable.has(clean) || nameable.has(clean.replace(/\.(?:js|jsx|mjs|cjs)$/, ''));
   };
+  // Sass loads an import-only file (`x.import.scss`) for `@import` in place of the normal file of that name, so it can win too
+  // (UI-WEB-632). A reference that writes its extension has the import-only file of that extension; one without has that of any
+  // extension, and those of a folder's index.
+  const importOnly = (p) => {
+    const written = /\.(?:scss|sass|css)$/.exec(p);
+    const name = written === null ? p : p.slice(0, written.index);
+    const names = [name, path.posix.join(path.posix.dirname(name), `_${path.posix.basename(name)}`)];
+    if (written !== null) return names.map((n) => `${n}.import${written[0]}`);
+    names.push(`${name}/index`, `${name}/_index`);
+    return names.flatMap((n) => ['.scss', '.sass', '.css'].map((x) => `${n}.import${x}`));
+  };
   const candidates = (p, out = null, style = false, seen = new Set()) => {
     const clean = p === '.' ? '' : p.replace(/\/+$/, '');
     if (clean === '..' || clean.startsWith('../') || seen.has(clean)) return [];
@@ -632,6 +653,7 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       const partial = path.posix.join(path.posix.dirname(clean), `_${path.posix.basename(clean)}`);
       add(partial);
       for (const x of STYLE_EXTS) for (const n of [clean + x, partial + x, `${clean}/index${x}`, `${clean}/_index${x}`]) add(n);
+      for (const n of importOnly(clean)) add(n);
     }
     const manifest = under1('package.json');
     if (clean !== '' && clean !== app && tree.has(manifest)) {
@@ -716,7 +738,8 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
   };
 
   // One specifier of an import of a script.
-  const moduleRef = (out, from, written) => {
+  // `mapped` holds the names the maps have already put in the place of another on this way, so a cycle of maps ends.
+  const moduleRef = (out, from, written, mapped = new Set()) => {
     // Harmless: the network is never kept (UI-WEB-644), `data:` is in the text that names it, `node:` is the runtime.
     if (/^(?:https?:|data:|node:)/.test(written) || written.startsWith('//')) return undefined;
     if (written.includes('!') || written.startsWith('virtual:') || written.startsWith('#') || written.includes('\0')) return lost(out, from, written, 'is loaded by a loader or a virtual module');
@@ -736,7 +759,14 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       return undefined;
     }
     // What a map of a manifest that applies to the importer puts in the place of this package.
-    for (const m of manifestsOf(from)) out.targets.push(...(m.packages.get(packageName(spec)) || []), ...(m.packages.get(spec) || []));
+    for (const m of manifestsOf(from)) {
+      out.targets.push(...(m.packages.get(packageName(spec)) || []), ...(m.packages.get(spec) || []));
+      for (const other of [...(m.named.get(packageName(spec)) || []), ...(m.named.get(spec) || [])]) {
+        if (mapped.has(other)) continue;
+        mapped.add(other);
+        moduleRef(out, from, other, mapped);
+      }
+    }
     let claimed = false;
     let found = false;
     for (const m of mappings) {
@@ -751,11 +781,12 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
     }
     if (found) return undefined;
     if (claimed) return lost(out, from, written);
-    // Harmless: a module of the runtime that no path mapping of the project claims.
-    if (builtinModules.includes(packageName(spec))) return undefined;
     const name = packageName(spec);
     if (scan.packages.has(name)) return packageFiles(out, from, written, name);
     if (declared.has(name)) return /^(?:file|link|portal|workspace):/.test(declared.get(name)) ? lost(out, from, written, 'is a package of the repository that cannot be found') : undefined;
+    // Harmless: a module of the runtime that no path mapping of the project claims and no package of the repository has the name of,
+    // asked last because a bundler loads such a package in its place (UI-WEB-636).
+    if (builtinModules.includes(name)) return undefined;
     return lost(out, from, written);
   };
 
@@ -776,6 +807,7 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       const found = all.map((x) => inApp(x.slice(1))).filter((p) => tree.has(p));
       if (found.length === 0) return missing(out, from, written, inApp(spec.slice(1)));
       out.targets.push(...found);
+      if (importing) out.targets.push(...found.flatMap(importOnly).filter((p) => tree.has(p)));
       return undefined;
     }
     const bases = [path.posix.dirname(from), ...(importing ? [...includePaths, app === '' ? '.' : app] : [])];
@@ -945,6 +977,109 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
     while ((m = strings.exec(code)) !== null) loose(out, from, m[1] !== undefined ? m[1] : m[2], { bases, style: true });
   };
 
+  // The `<style>` elements of a page as the expression `<style\b[^>]*>([\s\S]*?)<\/style` finds them, in one pass: the expression
+  // reads the rest of the page again for every `<style` that nothing ends.
+  const styleElements = (page) => {
+    const found = [];
+    const start = /<style\b/gi;
+    const close = /<\/style/gi;
+    let m;
+    while ((m = start.exec(page)) !== null) {
+      const end = page.indexOf('>', start.lastIndex);
+      if (end === -1) break;
+      close.lastIndex = end + 1;
+      const stop = close.exec(page);
+      if (stop === null) break;
+      found.push({ from: end + 1, to: stop.index });
+      start.lastIndex = close.lastIndex;
+    }
+    return found;
+  };
+
+  // The start tags of a text as the expression `<name (text | "..." | '...')* >` finds them, [name, what stands behind it], in one
+  // pass: where each position ends is computed once, from the back.
+  const startTags = (page) => {
+    const stops = new Int32Array(page.length + 1).fill(-1);
+    let quote = -1;
+    let apostrophe = -1;
+    for (let k = page.length - 1; k >= 0; k--) {
+      const c = page[k];
+      if (c === '>') stops[k] = k;
+      else if (c === '"') {
+        if (quote !== -1) stops[k] = stops[quote + 1];
+        quote = k;
+      } else if (c === '\'') {
+        if (apostrophe !== -1) stops[k] = stops[apostrophe + 1];
+        apostrophe = k;
+      } else stops[k] = stops[k + 1];
+    }
+    const found = [];
+    const name = /<([A-Za-z][\w:-]*)/g;
+    let m;
+    while ((m = name.exec(page)) !== null) {
+      const stop = stops[name.lastIndex];
+      if (stop === -1) continue;
+      found.push([m[1], page.slice(name.lastIndex, stop)]);
+      name.lastIndex = stop + 1;
+    }
+    return found;
+  };
+
+  // UI-WEB-693: the scripts of a sample page. Each is read as loading nothing, or the key widens. Returns the page without their text.
+  const sampleScripts = (out, from, text, decode) => {
+    const page = readPage(text);
+    if (page.doubt !== null) lost(out, from, '<script>', `is in a page that is not read with certainty: ${page.doubt}`);
+    const folder = path.posix.dirname(from);
+    const judged = (code, scriptFolder, where) => {
+      const read = judgeScript(code);
+      if (read.doubt !== null) return lost(out, from, where, `runs a script that is not read as loading nothing: ${read.doubt}`);
+      // UI-WEB-679: a string that names a file, seen from the page or from the script, is a reference.
+      for (const value of read.strings) loose(out, from, value, { bases: [folder, scriptFolder] });
+      return undefined;
+    };
+    for (const { attributes, text: code } of page.scripts) {
+      const other = [...attributes.keys()].find((name) => !/^(?:src|type|defer|async|id|nonce|nomodule|crossorigin|data-[\w.-]*)$/.test(name));
+      if (other !== undefined) lost(out, from, other, 'is an attribute of a script that is not read');
+      const type = decode(attributes.get('type') || '').trim().toLowerCase();
+      if (!['', 'module', 'text/javascript', 'application/javascript'].includes(type)) lost(out, from, type, 'is a type of script that is not read');
+      else if (code.trim() !== '') judged(code, folder, '<script>');
+      if (!attributes.has('src')) continue;
+      const written = decode(attributes.get('src')).trim();
+      // A character reference that is not decoded here names another file in the browser.
+      if (/&(?:#|[a-z][a-z0-9]*;)/i.test(written)) lost(out, from, written, 'is a script address that is not read');
+      // The file the browser takes: no query, no fragment, percent encoding read. Every other spelling found is judged too.
+      let actual = null;
+      try { actual = decodeURIComponent(written.split('?')[0].split('#')[0]); } catch (_) { actual = null; }
+      const found = actual === null || actual === '' || /^(?:[a-z][\w+.-]*:|[/\\])/i.test(written) || !tree.has(path.posix.join(folder, actual))
+        ? [] : [...new Set(spellings(written).map((x) => path.posix.join(folder, x)).filter((p) => tree.has(p)))];
+      if (found.length === 0) lost(out, from, written, 'is a script that is no file of the source tree');
+      for (const file of found) {
+        out.targets.push(file);
+        const script = tree.get(file).kind === 'file' ? readText(file) : null;
+        if (script === null) lost(out, from, written, 'is a script that cannot be read');
+        else judged(script, path.posix.dirname(file), written);
+      }
+    }
+    return page.markup;
+  };
+
+  // UI-WEB-633: the texts of a page that are searched for elements: the page without what is surely a comment, and apart from it the
+  // content of each element that holds text, so that nothing in one hides or swallows what follows. The page with every `<!--` to
+  // `-->` blanked is searched too: what it finds, a reference inside such an element included, stays in the key.
+  const viewsOf = (text) => {
+    const { comments, texts } = readPage(text);
+    // A `<style>` stays in place for its stylesheet; its content is never searched for elements.
+    const apart = texts.filter((t) => t.tag !== 'style' && t.to > t.from);
+    let clean = '';
+    let kept = 0;
+    for (const [from, to] of [...comments, ...apart.map((t) => [t.from, t.to])].sort((a, b) => a[0] - b[0])) {
+      clean += `${text.slice(kept, from)} `;
+      kept = to;
+    }
+    clean += text.slice(kept);
+    return new Set([text.replace(/<!--[\s\S]*?(?:-->|$)/g, ' '), clean, ...apart.map((t) => text.slice(t.from, t.to))]);
+  };
+
   // The references of a page or an SVG file, as a browser that reads it from the checkout loads them. `kind` 'head' is an HTML entry file
   // of Storybook, whose addresses are read from the built Storybook: its own folder, the application root or a static directory.
   // 'template' is markup a script names, which a build loads nothing through: only the strings that name a file count.
@@ -977,40 +1112,63 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       out.targets.push(...found);
       return undefined;
     };
-    const page = text.replace(/<!--[\s\S]*?(?:-->|$)/g, ' ');
-    let m;
-    const styles = /<style\b[^>]*>([\s\S]*?)<\/style/gi;
-    while ((m = styles.exec(page)) !== null) styleRefs(out, from, m[1]);
-    if (/<\?xml-stylesheet/i.test(page) && kind !== 'template') lost(out, from, '<?xml-stylesheet', 'is not read');
-    const tags = /<([A-Za-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
-    while ((m = tags.exec(page.replace(/(<style\b[^>]*>)[\s\S]*?(<\/style)/gi, '$1$2'))) !== null) {
-      const tag = m[1].toLowerCase();
-      if (tag === 'script' && kind !== 'template') lost(out, from, '<script>', 'runs a script');
-      const attributes = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-      let a;
-      while ((a = attributes.exec(m[2])) !== null) {
-        const name = a[1].toLowerCase();
-        const value = a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : '';
-        // Whatever the attribute: a value that names a file of the tree is a reference.
-        loose(out, from, decode(value).trim(), { bases });
-        // A list of paths in one attribute.
-        const listed = decode(value).split(/[\s,]+/);
-        if (listed.length > 1) for (const one of listed) if (/[./]/.test(one)) loose(out, from, one, { bases });
-        for (const quoted of decode(value).match(/"[^"]*"|'[^']*'/g) || []) loose(out, from, quoted.slice(1, -1), { bases });
-        if (kind === 'template') {
-          // A stylesheet a component template links is compiled with the component.
-          if (name === 'href' && tag === 'link' && /rel\s*=\s*["']?stylesheet/i.test(m[2])) styleRef(out, from, decode(value).trim(), true);
-          else if (name === 'style') styleRefs(out, from, decode(value));
-          continue;
-        }
-        if (name.startsWith('on') || name === 'srcdoc') lost(out, from, name, 'runs a script or holds a page of its own');
+    // A script of a sample page is read; in an SVG file, and in every page that is no sample render, it widens.
+    const read = kind === 'page' && out.page === true && MARKUP_RE.test(from);
+    const views = viewsOf(read ? sampleScripts(out, from, text, decode) : text);
+    // What one attribute loads or runs. `linksStyle`: its element is a link of a stylesheet.
+    const attribute = (tag, name, value, linksStyle) => {
+      // Whatever the attribute: a value that names a file of the tree is a reference.
+      loose(out, from, decode(value).trim(), { bases });
+      // A list of paths in one attribute.
+      const listed = decode(value).split(/[\s,]+/);
+      if (listed.length > 1) for (const one of listed) if (/[./]/.test(one)) loose(out, from, one, { bases });
+      for (const quoted of decode(value).match(/"[^"]*"|'[^']*'/g) || []) loose(out, from, quoted.slice(1, -1), { bases });
+      if (kind === 'template') {
+        // A stylesheet a component template links is compiled with the component.
+        if (name === 'href' && tag === 'link' && linksStyle) styleRef(out, from, decode(value).trim(), true);
         else if (name === 'style') styleRefs(out, from, decode(value));
-        else if (name === 'srcset' || name === 'imagesrcset') for (const part of value.split(/,\s+|,(?=\S*\s)/)) load(part.trim().split(/\s+/)[0].replace(/,$/, ''));
-        else if (['src', 'xlink:href', 'poster', 'background'].includes(name) || (name === 'href' && !['a', 'area', 'base'].includes(tag)) || (name === 'data' && tag === 'object')) load(value);
-        else if (name === 'href' && tag === 'base') lost(out, from, '<base href>', 'moves every reference');
-        else if (name === 'xml:base') lost(out, from, name, 'moves every reference');
-        else if (name === 'http-equiv' && /refresh/i.test(value)) lost(out, from, '<meta refresh>', 'loads another page');
-        else if (/url\(/i.test(value)) styleRefs(out, from, decode(value));
+        return;
+      }
+      if (name.startsWith('on') || name === 'srcdoc') lost(out, from, name, 'runs a script or holds a page of its own');
+      else if (name === 'style') styleRefs(out, from, decode(value));
+      else if (name === 'srcset' || name === 'imagesrcset') for (const part of value.split(/,\s+|,(?=\S*\s)/)) load(part.trim().split(/\s+/)[0].replace(/,$/, ''));
+      else if (['src', 'xlink:href', 'poster', 'background'].includes(name) || (name === 'href' && !['a', 'area', 'base'].includes(tag)) || (name === 'data' && tag === 'object')) load(value);
+      else if (name === 'href' && tag === 'base') lost(out, from, '<base href>', 'moves every reference');
+      else if (name === 'xml:base') lost(out, from, name, 'moves every reference');
+      else if (name === 'http-equiv' && /refresh/i.test(value)) lost(out, from, '<meta refresh>', 'loads another page');
+      else if (/url\(/i.test(value)) styleRefs(out, from, decode(value));
+    };
+    const searched = (page) => {
+      const styles = styleElements(page);
+      for (const style of styles) styleRefs(out, from, page.slice(style.from, style.to));
+      if (/<\?xml-stylesheet/i.test(page) && kind !== 'template') lost(out, from, '<?xml-stylesheet', 'is not read');
+      // The elements are searched without the content of the style elements.
+      let unstyled = '';
+      let kept = 0;
+      for (const style of styles) {
+        unstyled += page.slice(kept, style.from);
+        kept = style.to;
+      }
+      unstyled += page.slice(kept);
+      for (const [name, rest] of startTags(unstyled)) {
+        const tag = name.toLowerCase();
+        // `svg:script` in an SVG file runs too.
+        if (tag.slice(tag.lastIndexOf(':') + 1) === 'script' && kind !== 'template' && !read) lost(out, from, '<script>', 'runs a script');
+        const linksStyle = /rel\s*=\s*["']?stylesheet/i.test(rest);
+        const attributes = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let a;
+        while ((a = attributes.exec(rest)) !== null) attribute(tag, a[1].toLowerCase(), a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : '', linksStyle);
+      }
+    };
+    for (const view of views) searched(view);
+    // UI-WEB-633, UI-WEB-693: a sample page is also read tag by tag as a browser splits it, which finds what the expressions miss
+    // behind a quote inside a value. Both readings are in the key.
+    if (read) {
+      const { tags, texts } = readPage(text);
+      for (const style of texts) if (style.tag === 'style') styleRefs(out, from, text.slice(style.from, style.to));
+      for (const { tag, attributes } of tags) {
+        const linksStyle = /^stylesheet/i.test(attributes.get('rel') || '');
+        for (const [name, value] of attributes) attribute(tag, name, value, linksStyle);
       }
     }
   };
@@ -1148,14 +1306,15 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
   const mapsOf = (manifest) => {
     let read = manifestMaps.get(manifest);
     if (read !== undefined) return read;
-    read = { edges: new Map(), packages: new Map(), cause: null };
+    // `swaps` (by file) and `named` (by specifier) hold the targets that are names of packages: resolved as an import of that name.
+    read = { edges: new Map(), packages: new Map(), swaps: new Map(), named: new Map(), cause: null };
     manifestMaps.set(manifest, read);
     const folder = path.posix.dirname(manifest) === '.' ? '' : path.posix.dirname(manifest);
     const json = readJson(manifest);
     if (!isObject(json)) { read.cause = `${manifest} cannot be read`; return read; }
     const why = (text) => { if (read.cause === null) read.cause = `${manifest}: ${text}`; };
     const filesAt = (written) => [...new Set(spellings(written).flatMap((x) => candidates(path.posix.join(folder, x))))];
-    const edge = (a, b) => { if (!read.edges.has(a)) read.edges.set(a, new Set()); read.edges.get(a).add(b); };
+    const add = (map, a, b) => { if (!map.has(a)) map.set(a, new Set()); map.get(a).add(b); };
     // `exports` and `imports` of the manifest of the application and of the repository act on an import of the package by its own name
     // and on a `#` import, and each widens where it is met.
     const own = manifest === 'package.json' || manifest === inApp('package.json');
@@ -1175,15 +1334,19 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
           const relative = leaf.startsWith('.') || leaf.startsWith('/');
           const values = relative || filesAt(leaf).length > 0 ? filesAt(leaf.replace(/^\//, './')) : [];
           if (relative && values.length === 0) why(`"${field}" names ${JSON.stringify(leaf)}, which is no file of the source tree`);
+          // A bare target of `browser` or `alias` is a name a bundler resolves, also where a file of the folder has that name too.
+          const name = !subpaths && !relative && (values.length === 0 || scan.packages.has(packageName(leaf))) ? leaf : null;
           // A key that is a path, a bare name of a package, or a subpath or a condition of `imports` and `exports`.
           const keys = key.startsWith('.') || key.startsWith('/') ? filesAt(key.replace(/^\//, './')) : [];
           if (!key.startsWith('.') && !key.startsWith('#') && !key.startsWith('/')) {
+            if (name !== null) add(read.named, key, name);
             const files = filesAt(key);
             if (files.length > 0 && !subpaths) keys.push(...files);
             else if (values.length > 0) read.packages.set(key, [...(read.packages.get(key) || []), ...values]);
           }
           for (const a of keys) {
-            for (const b of values) { edge(a, b); edge(b, a); }
+            for (const b of values) { add(read.edges, a, b); add(read.edges, b, a); }
+            if (name !== null) add(read.swaps, a, name);
           }
         }
       }
@@ -1216,7 +1379,8 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
     else {
       const text = readText(file);
       if (text === null) out.causes.push(`${file} cannot be read`);
-      else if (SCRIPT_RE.test(file)) scriptRefs(out, file, text);
+      // A page runs a script by a script element alone, and that one is judged where the element is read (UI-WEB-693).
+      else if (SCRIPT_RE.test(file)) { if (!asPage) scriptRefs(out, file, text); }
       else if (STYLE_RE.test(file)) styleRefs(out, file, text);
       else if (MARKUP_RE.test(file)) markupRefs(out, file, text, asPage ? 'page' : file.split('/').includes(STORYBOOK) && HTML_ENTRIES.includes(path.posix.basename(file)) ? 'head' : 'template');
       else if (SVG_RE.test(file)) markupRefs(out, file, text);
@@ -1253,6 +1417,12 @@ function createKeyer({ root, env = process.env, versions = null, profile = SHOTS
       for (const manifest of manifestsOf(file)) {
         if (cause === null && manifest.cause !== null) cause = manifest.cause;
         for (const t of manifest.edges.get(file) || []) visit(t, page);
+        for (const name of manifest.swaps.get(file) || []) {
+          const swapped = { targets: [], causes: [], absent: [], page };
+          moduleRef(swapped, file, name);
+          if (cause === null && swapped.causes.length > 0) cause = swapped.causes[0];
+          for (const t of swapped.targets) visit(t, page);
+        }
       }
     }
     return { files, absent, cause };

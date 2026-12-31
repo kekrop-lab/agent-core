@@ -11,7 +11,7 @@
 #     the same file with its section 0 only inside an HTML comment, a filled module map); silent when
 #     the project declared no modules (an active section 0, or "noModules": true), when the map still
 #     holds only placeholders, and when the layer is selected; and the dangling `@module-lifecycle.md`
-#     import in both layer states. Also asserts the call is the last statement of the script.
+#     import in both layer states. Also asserts the call is there once, after the wiring of .mcp.json.
 #   Part B — three REAL `bootstrap.sh --tag HEAD --source <repo>` runs against scratch targets (a real
 #     run is slow, so only the end-to-end claims are made this way): a fresh consumer WITHOUT the layer
 #     receives no module-lifecycle file, no override file and no module text in its AGENTS.md; a planted
@@ -71,8 +71,15 @@ eval "$FUNC_TEXT"
 
 assert_eq "A0 the check is called exactly once" "1" "$(grep -c '^warn_modules_layer_state$' "$BOOTSTRAP_SH")"
 # Position, not "last": other end-of-run notices may sit between wire_mcp_json and this call.
-CALL_LINE="$(grep -n '^warn_modules_layer_state$' "$BOOTSTRAP_SH" | cut -d: -f1)"
-WIRE_LINE="$(grep -n '^wire_mcp_json$' "$BOOTSTRAP_SH" | cut -d: -f1)"
+# line_of <pattern>: the number of the line of bootstrap.sh it matches. A line it cannot find is a named failure.
+line_of() {
+  local found
+  found="$(grep -n "$1" "$BOOTSTRAP_SH" | cut -d: -f1)" || true
+  [ -n "$found" ] || { echo "ERROR: A0: no line of bootstrap.sh matches $1" >&2; return 1; }
+  printf '%s\n' "$found"
+}
+CALL_LINE="$(line_of '^warn_modules_layer_state$')"
+WIRE_LINE="$(line_of '^journaled \.mcp\.json wire_mcp_json$')"
 assert_eq "A0 the call comes after wire_mcp_json" "yes" "$([ "$CALL_LINE" -gt "$WIRE_LINE" ] && echo yes || echo no)"
 
 # scenario <name>: a scratch target with a minimal .claude/ tree; sets TARGET.

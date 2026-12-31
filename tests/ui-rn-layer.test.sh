@@ -80,7 +80,7 @@ for f in $FILES; do
   assert_eq "UI-RN-28 vendored .claude/stack/ui-react-native/$f" "yes" "$(exists "$T/.claude/stack/ui-react-native/$f")"
   assert_eq "UI-RN-28 manifest lists ui-react-native/$f" "1" "$(grep -c "\.claude/stack/ui-react-native/$f\$" "$T/.claude/instructions.yml" || true)"
 done
-for f in palette.md locale.md tooling/ui-linkage.cjs tooling/ui-affected.cjs tooling/ui-locale.cjs tooling/ui-pseudo-locale.js tooling/ui-png.cjs tooling/ui-browser.cjs tooling/ui-files.cjs tooling/ui-tokens-source.cjs tooling/ui-screenshots-core.cjs tooling/ui-a11y-core.cjs tooling/ui-a11y-fixtures.cjs tooling/ui-screens.cjs tooling/ui-playwright-preflight.sh ci/ui-linkage.yml ci/ui-locale.yml; do
+for f in palette.md locale.md tooling/ui-linkage.cjs tooling/ui-affected.cjs tooling/ui-locale.cjs tooling/ui-pseudo-locale.js tooling/ui-png.cjs tooling/ui-browser.cjs tooling/ui-files.cjs tooling/ui-tokens-source.cjs tooling/ui-screenshots-core.cjs tooling/ui-a11y-core.cjs tooling/ui-a11y-fixtures.cjs tooling/ui-open.cjs tooling/ui-screens.cjs tooling/ui-playwright-preflight.sh ci/ui-linkage.yml ci/ui-locale.yml; do
   assert_eq "UI-RN-2 stack/ui is vendored with the React Native layer: $f" "yes" "$(exists "$T/.claude/stack/ui/$f")"
 done
 assert_eq "UI-RN-2 the layers line records the effective set" "1" "$(grep -c '^# layers:.*stack/ui-react-native' "$T/.claude/instructions.yml" || true)"

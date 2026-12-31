@@ -142,7 +142,7 @@ const IMAGES = {
   'agent-core-ci': { job: 'build-image-ci', dockerfile: 'Dockerfile.ci', tagRe: /^[1-9][0-9]*$/ },
 };
 // the own-job images (TOOL-IMG-11): internal, named `agent-core-own-<purpose>`, built from scripts/docker/<name>/Dockerfile
-const OWN = ['coreutils', 'curl', 'alpine', 'publish', 'eslint'];
+const OWN = ['coreutils', 'curl', 'alpine', 'publish', 'eslint', 'parsers'];
 for (const purpose of OWN) {
   const name = `agent-core-own-${purpose}`;
   IMAGES[name] = { job: `build-image-own-${purpose}`, dockerfile: `scripts/docker/${name}/Dockerfile`, tagRe: /^[1-9][0-9]*$/ };
@@ -283,6 +283,7 @@ const projectOwned = (text) => stripComments(text.replace(/^# >>> agent-core man
     'tests-core-coreutils': ownRef('coreutils'), 'revendor-rehearsal': ownRef('coreutils'),
     'tests-core-curl': ownRef('curl'), 'verified-tree-probe': ownRef('curl'),
     'tests-alpine': ownRef('alpine'), 'publish-release': ownRef('publish'), 'tests-eslint': ownRef('eslint'),
+    'tests-readers': ownRef('parsers'),
   };
   for (const [job, image] of Object.entries(EXPECT)) eq(`TOOL-LCI-4 ${job} runs on ${image}`, image, jobImage(job));
   // no job of the repository's own CI runs on a bare public alpine or node image that it then fills at run time

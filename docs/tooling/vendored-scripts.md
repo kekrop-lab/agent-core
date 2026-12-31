@@ -1,10 +1,10 @@
 ### TLS-1 — `tooling/apply.sh` refuses a bad layer set, checks the staged tree and reports notes and restarts beyond the branch-and-commit contract
 - **kind:** req
-- **depends:** VEN-SYNC-2, VEN-SYNC-3
+- **depends:** VEN-SYNC-2, VEN-SYNC-3, VEN-SYNC-22, VEN-SYNC-27
 
-Classified vendoring-engine, called only from a trampoline with `--target`, `--tag`, `--layers` or `AGENT_CORE_LAYERS`, `--source`, `--source-url`. Branch, clean tree, delegation and the no-push rule are VEN-SYNC-2 and VEN-SYNC-3.
+Classified vendoring-engine, called from a trampoline or by hand, with `--target`, `--tag`, `--layers` or `AGENT_CORE_LAYERS`, `--source`, `--source-url`. Branch, clean tree, delegation and the no-push rule are VEN-SYNC-2 and VEN-SYNC-3.
 It refuses, before any write, a layer set that is malformed (charset, empty entries, glob characters) or names a layer the tag does not ship. It runs the drift guard on the staged tree, so a new vendored file does not fail it. After the commit it prints the adoption notes of the version range between `ADOPTION_NOTES_BEGIN_MARKER` and `ADOPTION_NOTES_END_MARKER` (nothing on a first vendor or an unchanged pin); a note containing a marker line is replaced by an OMITTED placeholder, detail on stderr.
-When the commit changed a loaded MCP server, hook, `settings.json` or `.mcp.json` file it prints a restart notice between `RESTART_NOTICE_BEGIN_MARKER` and `RESTART_NOTICE_END_MARKER`. An up-to-date target exits silently.
+When the commit changed a loaded MCP server, hook, `settings.json` or `.mcp.json` file it prints a restart notice between `RESTART_NOTICE_BEGIN_MARKER` and `RESTART_NOTICE_END_MARKER`. An up-to-date target exits silently, except for a VEN-SYNC-22 report.
 
 ### TLS-2 — `tooling/deep-equal.cjs` is the by-value JSON comparison library of the settings and `.mcp.json` merge steps
 - **kind:** info
@@ -87,11 +87,11 @@ It only decides what the report can call "never hit": a tool rule missing here i
 
 ### TLS-15 — `tooling/sync-instructions.sh` resolves its credential, reports new layers and stops before the push in dry-run, beyond the sync-button contract
 - **kind:** req
-- **depends:** VEN-SYNC-7, VEN-SYNC-8, VEN-SYNC-9, VEN-SYNC-10
+- **depends:** VEN-SYNC-7, VEN-SYNC-8, VEN-SYNC-9, VEN-SYNC-10, VEN-SYNC-20, VEN-SYNC-22, VEN-SYNC-29, VEN-SYNC-30
 
-Classified hybrid: the manual CI job `sync-instructions` and `/sync-instructions` run the same script. Tag, layer set, up-to-date exit, one bump MR and the adoption links are VEN-SYNC-7 to VEN-SYNC-10.
-Token: `AGENT_CORE_SYNC_TOKEN` first, never `CI_JOB_TOKEN`; when unset, `architect.pat` then `agent.pat` under the main worktree's `.claude/secrets/gitlab/`; neither: it fails with a message. The token is put into the clone URL only when the manifest's source host equals the consumer's own CI host. `AGENT_CORE_CI_SERVER_URL` rewrites that host and the push and API bases.
-A layer that exists at the target tag, not at the previous pin, and is not in `# layers:` is printed between `NEW_LAYERS_BEGIN_MARKER` and `NEW_LAYERS_END_MARKER` and put into the MR description. `AGENT_CORE_SYNC_DRY_RUN` needs no token and exits before the push and the MR call.
+Classified hybrid: the manual CI job `sync-instructions` and `/sync-instructions` run the same script. Tag, layer set, endings, one bump MR and the adoption links are VEN-SYNC-7 to VEN-SYNC-10; the wait for the pushed branch is VEN-SYNC-20.
+Token: `AGENT_CORE_SYNC_TOKEN` first, never `CI_JOB_TOKEN`; when unset, `architect.pat` then `agent.pat` under the main worktree's `.claude/secrets/gitlab/`; neither: it fails with a message. How the token reaches `git` and `curl`, and which host gets it, are VEN-SYNC-29 and VEN-SYNC-30. `AGENT_CORE_CI_SERVER_URL` rewrites that host and the push and API bases.
+A new layer (VEN-SYNC-22) is printed between `NEW_LAYERS_BEGIN_MARKER` and `NEW_LAYERS_END_MARKER` and put into the MR description. `AGENT_CORE_SYNC_DRY_RUN` needs no token and exits before the push and the MR call.
 
 ### TLS-16 — `tooling/task-cleanup.sh` removes a merged Task's worktrees and branches once, at close
 - **kind:** req

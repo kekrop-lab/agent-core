@@ -96,3 +96,16 @@ Applies to every Node harness a `tests/*.test.sh` runs: a standalone `tests/lib/
 - **depends:** SCR-15
 
 Consequently, when a `tests/*.test.sh` ends non-zero because its Node harness stopped before its own summary (SCR-15), the CI group that runs that test through `scripts/ci-run-test-group.sh` is red too and does not print its `OK: test group` line. The requirement holds for the whole class of harnesses and every shape, not for one file, and does not depend on the group runner reading anything but the exit status.
+
+### SCR-17 — `scripts/measure-dispatch-cost.cjs` prints the cost of first and later rounds from local transcripts
+- **kind:** req
+
+`node scripts/measure-dispatch-cost.cjs <project-dir>...` reads every `agent-<id>.jsonl` at any depth under each named local Claude Code project directory and prints one Markdown table with a column per argument, headed `project 1`, `project 2` and so on in argument order. Project-owned, never vendored; it writes nothing and uses no network.
+The table carries no text of a transcript and no path or project name. With no argument, or an argument that is not a directory, the script prints its usage and exits 2; otherwise it exits 0.
+
+### SCR-18 — The rows of the cost table and how each is computed
+- **kind:** req
+- **depends:** REP-TOKEN-23, SCR-17
+
+Rounds are those of REP-TOKEN-23. A request (one message id, its largest output) costs input + 0.1 × cache read + 2 × cache write + 5 × output; a round's history is input + cache read + cache write of its first request. Rows: all rounds (count; cost); later rounds' share of that cost; the share of later rounds starting above 400k; Coder median cost of a first round; of a later round done fresh, merge-only ones left out; of a resumed round starting at 100k to 200k, 200k to 400k, above 400k; Coder median cost of one call (round cost ÷ requests), resumed rounds below 100k and above 400k; merge-only median cost and count over all four roles, fresh, then resumed.
+A band includes its lower bound; an even median takes the upper value. Costs print in thousands as `k`, shares in whole percent, a cell with no rounds as `-`.

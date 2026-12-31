@@ -27,6 +27,7 @@
 #   VEN-SYNC-2 (apply.sh works on chore/agent-core-<tag> and refuses a dirty working tree)
 #   VEN-SYNC-3 (apply.sh delegates vendoring, commits with the pin and layer set, never pushes)
 #   VEN-SEAM-13 (apply.sh prints the adoption notes of the applied range, oldest first, or nothing)
+#   VEN-SYNC-22 (apply.sh reports the range and the restart notice from the pin and commit the caller names)
 #   TLS-1 (docs/tooling) - apply.sh refuses a bad layer set, prints adoption notes (OMITTED on a marker collision) and stays silent when up to date
 # Usage: bash tests/sync-instructions-layer-argument.test.sh
 # Optional: SYNC=<path to a sync-instructions.sh> to run an older copy.
@@ -343,6 +344,42 @@ run_apply "$C6"
 assert_eq "repress/exit" 0 "$RC"
 assert_eq "repress/no-commit" "$BEFORE7" "$(git -C "$C6" rev-parse HEAD)"
 assert_absent "repress/no-notes-block" "$NOTES_BEGIN" "$OUT"
+
+# case 7b (VEN-SEAM-13, VEN-SYNC-22): a caller reporting for a bump MR names the earlier pin itself; the range starts
+# there and is printed without a commit. An empty pin means no range.
+AGENT_CORE_REPORT_FROM=v1.0.5 run_apply "$C6"
+assert_eq "report/exit" 0 "$RC"
+assert_eq "report/no-commit" "$BEFORE7" "$(git -C "$C6" rev-parse HEAD)"
+assert_contains "report/begin-marker" "$NOTES_BEGIN" "$OUT"
+assert_contains "report/in-range" "note text of v1.1.0" "$OUT"
+assert_absent "report/given-pin-excluded" "note text of v1.0.5" "$OUT"
+AGENT_CORE_REPORT_FROM= run_apply "$C6"
+assert_eq "report/empty-pin-exit" 0 "$RC"
+assert_absent "report/empty-pin-no-notes-block" "$NOTES_BEGIN" "$OUT"
+# TLS-1, VEN-SYNC-22: the restart notice lists what merging the branch into the given commit would change.
+C7B="$(fresh_consumer restart)"
+BASE7B="$(git -C "$C7B" rev-parse HEAD)"
+run_apply "$C7B"
+mkdir -p "$C7B/.claude/tooling/hooks"
+echo hook > "$C7B/.claude/tooling/hooks/x.cjs"
+git -C "$C7B" add -A
+git -C "$C7B" "${GIT_ID[@]}" commit -q -m hook
+AGENT_CORE_REPORT_FROM=v1.0.0 AGENT_CORE_REPORT_BASE="$BASE7B" run_apply "$C7B"
+assert_eq "report-restart/exit" 0 "$RC"
+assert_contains "report-restart/lists-file" "- .claude/tooling/hooks/x.cjs" "$OUT"
+# the same on a git before 2.38, which has no `merge-tree --write-tree`
+mkdir -p "$WORK_DIR/old-git"
+cat > "$WORK_DIR/old-git/git" <<'STUB'
+#!/bin/sh
+case " $* " in *" merge-tree --write-tree "*) : > "$OLD_GIT_HIT"; exit 128 ;; esac
+exec "$REAL_GIT" "$@"
+STUB
+chmod +x "$WORK_DIR/old-git/git"
+REAL_GIT="$(command -v git)" OLD_GIT_HIT="$WORK_DIR/old-git/hit" PATH="$WORK_DIR/old-git:$PATH" \
+  AGENT_CORE_REPORT_FROM=v1.0.0 AGENT_CORE_REPORT_BASE="$BASE7B" run_apply "$C7B"
+assert_eq "report-restart-old-git/exit" 0 "$RC"
+[ -e "$WORK_DIR/old-git/hit" ] || fail "report-restart-old-git/stub" "the stub never refused merge-tree --write-tree"
+assert_contains "report-restart-old-git/lists-file" "- .claude/tooling/hooks/x.cjs" "$OUT"
 
 # case 8: a first vendor (no previous pin) prints no notes block either
 C8="$WORK_DIR/consumer-first"

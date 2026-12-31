@@ -37,7 +37,19 @@ function available(name) {
 }
 
 const treeOffset = (page) => page.evaluate(() => document.querySelector('nav').scrollTop);
-const kept = (page) => page.evaluate((key) => window.sessionStorage.getItem(key), KEY);
+// The kept offset as the page script takes it: the newer of the copy in storage and the copy in the name of the tab. Storage alone
+// is not enough to read it: a new document now and then gets one without the last write.
+const kept = (page) => page.evaluate((key) => {
+  const copies = [window.sessionStorage.getItem(key), window.name.slice(`${key}=`.length)]
+    .map((text) => /^(\d+):(.+)$/.exec(text || '')).filter((found) => found !== null)
+    .sort((a, b) => Number(b[1]) - Number(a[1]));
+  return copies.length === 0 ? null : copies[0][2];
+}, KEY);
+// Both copies, as a write of the page script leaves them.
+const putKept = (page) => page.evaluate(([key, copy]) => {
+  window.sessionStorage.setItem(key, copy);
+  window.name = `${key}=${copy}`;
+}, [KEY, `1:${KEPT}`]);
 const reachOf = (page) => page.evaluate(() => { const n = document.querySelector('nav'); return n.scrollHeight - n.clientHeight; });
 
 // A page whose route hands out each page of the board changed by `shape(html, style)` and the stylesheet `lateCss` once the test lets it.
@@ -96,7 +108,7 @@ async function main() {
   const entries = (n) => '<p>further entry</p>'.repeat(n);
   const seed = async (page) => {
     await page.goto(`${server.url}/index.html`);
-    await page.evaluate(([key, value]) => window.sessionStorage.setItem(key, value), [KEY, String(KEPT)]);
+    await putKept(page);
   };
   try {
     // --- full clamp: the stylesheet is late as a whole
@@ -167,8 +179,9 @@ async function main() {
         lateCss: '/* nothing but a reason for the load to wait */',
         shape: (html) => html.replace('<style>', `${LATE_LINK}<style>`).replace('</nav>', `${entries(80)}</nav>`),
       });
-      // From the moment the user scrolls, storage keeps the kept offset: the restore on load then reads KEPT, so a restore that
-      // ignores where the user left the tree moves it, and nothing but the page's own rule can tell the two apart.
+      // From the moment the user scrolls, both copies keep the kept offset (storage refuses the write, the name is put back below):
+      // the restore on load then reads KEPT, so a restore that ignores where the user left the tree moves it, and nothing but the
+      // page's own rule can tell the two apart.
       await page.addInitScript(([key]) => {
         const set = Storage.prototype.setItem;
         Storage.prototype.setItem = function (k, v) { if (k === key && window.__holdStorage) return undefined; return set.call(this, k, v); };
@@ -188,6 +201,7 @@ async function main() {
         nav.scrollTop = 40;
       });
       await page.waitForFunction(() => window.__userScrolled === true, null, { timeout: 5000 });
+      await page.evaluate(([key, copy]) => { window.name = `${key}=${copy}`; }, [KEY, `1:${KEPT}`]);
       release();
       await page.waitForLoadState('load');
       // a restore on load would have moved the tree by now

@@ -54,10 +54,11 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
     '[ -n "$UI_WEB_BOARD_REUSE_BUILD" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh build',
     '[ -f ui-web-screenshots/no-storybook.txt ] || [ -z "$UI_WEB_BOARD_CHANGES" ] || UI_WEB_JOB_LABEL=ui-web-board sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh board-changes',
     '[ -f ui-web-screenshots/no-storybook.txt ] || [ -n "$UI_WEB_BOARD_CHANGES" ] || node .claude/stack/ui/tooling/ui-board.cjs build --storybook storybook-static --build-time "$CI_PIPELINE_CREATED_AT" $UI_WEB_BOARD_STORY_CACHE_ARG',
+    'node .claude/stack/ui/tooling/ui-source-maps.cjs --config .claude/ui-web.json --label ui-web-board ui-board/storybook ui-board/storybook-before',
   ]), JSON.stringify(job.script));
   eq('UI-BRD-17 it is interruptible', true, job.interruptible);
   check('UI-BRD-17 UI-BRD-70 UI-BRD-71 it has no job-level allow_failure: only the manual rule of the merge request carries one, and the push rule is automatic and blocking', job.allow_failure === undefined && job.rules.map((r) => r.allow_failure).join() === ',true,');
-  check('UI-BRD-30 the script names no package manager and no Storybook command itself: the install and the build are the job script\'s', !/\b(?:npm|pnpm|yarn|storybook|apk|apt-get|pip)\b/.test(job.script.join('\n').replace(/\.claude\/stack\/[a-z-]+\/tooling\/[a-z-]+\.[a-z]+|--storybook storybook-static|ui-web-screenshots\/no-storybook\.txt/g, '')));
+  check('UI-BRD-30 the script names no package manager and no Storybook command itself: the install and the build are the job script\'s', !/\b(?:npm|pnpm|yarn|storybook|apk|apt-get|pip)\b/.test(job.script.join('\n').replace(/\.claude\/stack\/[a-z-]+\/tooling\/[a-z-]+\.[a-z]+|--storybook storybook-static|ui-web-screenshots\/no-storybook\.txt|ui-board\/storybook(?:-before)?/g, '')));
   eq('UI-BRD-30 on a merge request it waits for the build of the web image and for nothing else: no needs on ui-web-screenshots and no artifact of it', JSON.stringify([['ui-web-image-build'], undefined, undefined]), JSON.stringify([[].concat(job.needs), job.dependencies, job.rules[0].needs]));
   check('UI-BRD-30 the fragment names the screenshot job only in comments, in the job script it runs and in the `needs` of the rule of the default branch', strip(read('stack', 'ui-web', 'ci', 'ui-web-board.yml')).match(/ui-web-screenshots\b(?!-job\.sh|\/no-storybook)/g).length === 1 && JSON.stringify(job.rules[2].needs).includes('ui-web-screenshots'));
   eq('UI-BRD-17 it extends its defaults, then the project hook (VEN-SEAM-10)', JSON.stringify(['.ui-web-board-defaults', '.ui-web-board-project']), JSON.stringify(job.extends));
@@ -87,6 +88,7 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   const dir = tmp('ui-board-default-branch');
   put(dir, '.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh', '#!/bin/sh\necho "job $UI_WEB_JOB_LABEL $1" >> "$STUB_LOG"\n');
   put(dir, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').appendFileSync(process.env.STUB_LOG, 'board ' + process.argv.slice(2).join(' ') + '\\n');\n");
+  put(dir, '.claude/stack/ui/tooling/ui-source-maps.cjs', '');
   // The script as the runner runs it: each line in its own shell, with the variables of the job (the defaults, then the rule that holds it).
   const play = (variables) => {
     const log = path.join(dir, 'stub.log');
@@ -96,20 +98,22 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
     return { statuses, calls: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [] };
   };
   const onMr = play({});
-  eq('UI-BRD-30 UI-BRD-17 UI-BRD-74 a merge request runs the preflight, the install, the Storybook build and the board with the build time of the pipeline and no cache', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([onMr.statuses, onMr.calls]));
+  eq('UI-BRD-30 UI-BRD-17 UI-BRD-74 a merge request runs the preflight, the install, the Storybook build and the board with the build time of the pipeline and no cache', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([onMr.statuses, onMr.calls]));
   // UI-BRD-95: on a merge request the rule sets the variable, and then the mode board-changes of the job script replaces the plain build of the board
   for (const i of [0, 1]) {
     const withChanges = play(job.rules[i].variables);
-    eq('UI-BRD-95 UI-BRD-17 a merge request rule runs the preflight, the install, the Storybook build and then the board-changes mode of the job script: the changes page, and not the plain board build (rule ' + i + ')', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', 'job ui-web-board board-changes']]), JSON.stringify([withChanges.statuses, withChanges.calls]));
+    eq('UI-BRD-95 UI-BRD-17 a merge request rule runs the preflight, the install, the Storybook build and then the board-changes mode of the job script: the changes page, and not the plain board build (rule ' + i + ')', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board install', 'job ui-web-board build', 'job ui-web-board board-changes']]), JSON.stringify([withChanges.statuses, withChanges.calls]));
   }
   const onDefault = play(job.rules[2].variables);
-  eq('UI-BRD-50 UI-BRD-51 the default branch runs the preflight, the check of the published build and the board with the story cache: no install and no Storybook build', JSON.stringify([[0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board reuse', `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json`]]), JSON.stringify([onDefault.statuses, onDefault.calls]));
+  eq('UI-BRD-50 UI-BRD-51 the default branch runs the preflight, the check of the published build and the board with the story cache: no install and no Storybook build', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], ['job ui-web-board preflight', 'job ui-web-board reuse', `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json`]]), JSON.stringify([onDefault.statuses, onDefault.calls]));
   // UI-BRD-57: the script on the real job script, with the board stood in for, over the three states of the artifacts of the screenshot job
   const real = tmp('ui-board-marker');
   fs.cpSync(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), path.join(real, '.claude', 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), { recursive: true });
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'), path.join(real, '.claude', 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'));
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(real, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
+  fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-run-ended.sh'), path.join(real, '.claude', 'stack', 'ui', 'tooling', 'ui-run-ended.sh'));
   put(real, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').appendFileSync(process.env.STUB_LOG, 'board ' + process.argv.slice(2).join(' ') + '\\n');\n");
+  put(real, '.claude/stack/ui/tooling/ui-source-maps.cjs', '');
   const playReal = () => {
     const log = path.join(real, 'stub.log');
     fs.rmSync(log, { force: true });
@@ -119,13 +123,13 @@ const webJob = (hook) => ev.resolveJob(WEB, 'ui-web-board', hook ? { '.ui-web-bo
   };
   put(real, 'ui-web-screenshots/no-storybook.txt', 'no Storybook was built: no element needs comparing (x)\nsecond line\n');
   const marked = playReal();
-  eq('UI-BRD-57 with the marker the job ends 0 after one line naming the reason, runs no install, no build and no board', JSON.stringify([[0, 0, 0, 0, 0, 0], 'ui-web-board: no board built: no Storybook was built: no element needs comparing (x)\n', '', '']), JSON.stringify([marked.statuses, marked.stdout, marked.stderr, marked.calls]));
+  eq('UI-BRD-57 with the marker the job ends 0 after one line naming the reason, runs no install, no build and no board', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], 'ui-web-board: no board built: no Storybook was built: no element needs comparing (x)\n', '', '']), JSON.stringify([marked.statuses, marked.stdout, marked.stderr, marked.calls]));
   check('UI-BRD-57 and writes no board', !fs.existsSync(path.join(real, 'ui-board')));
   put(real, 'storybook-static/index.json', '{"v":5,"entries":{}}');
-  eq('UI-BRD-57 the marker wins over a build that is also there: the board is not built', JSON.stringify([[0, 0, 0, 0, 0, 0], '']), JSON.stringify([playReal().statuses, playReal().calls]));
+  eq('UI-BRD-57 the marker wins over a build that is also there: the board is not built', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], '']), JSON.stringify([playReal().statuses, playReal().calls]));
   fs.rmSync(path.join(real, 'ui-web-screenshots'), { recursive: true });
   const built = playReal();
-  eq('UI-BRD-57 UI-BRD-50 with no marker and a build the board is built on it, with the build time and the story cache', JSON.stringify([[0, 0, 0, 0, 0, 0], `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json\n`]), JSON.stringify([built.statuses, built.calls]));
+  eq('UI-BRD-57 UI-BRD-50 with no marker and a build the board is built on it, with the build time and the story cache', JSON.stringify([[0, 0, 0, 0, 0, 0, 0], `board build --storybook storybook-static --build-time ${BUILD_TIME} --story-cache .ui-board-cache/story-map.json\n`]), JSON.stringify([built.statuses, built.calls]));
   fs.rmSync(path.join(real, 'storybook-static'), { recursive: true });
   const none = playReal();
   eq('UI-BRD-57 with no marker and no build the reuse step is exit 2 naming the missing build, as before', JSON.stringify([2, true]), JSON.stringify([none.statuses[1], /the Storybook build of ui-web-screenshots is missing/.test(none.stderr)]));
@@ -342,7 +346,7 @@ for (const P of PLATFORMS) {
   // UI-BRD-74: the build time
   const lines = relJob.script.concat(boardJob.script);
   check(`UI-BRD-74 ${tag}: the scripts of the release job and of the board job end their board build with the creation time of the pipeline`, P.name === 'web'
-    ? [relJob.script, boardJob.script].every((sc) => /ui-board\.cjs build [^\n]*--build-time "\$CI_PIPELINE_CREATED_AT"/.test(sc[sc.length - 1]))
+    ? [relJob.script, boardJob.script].every((sc) => /ui-board\.cjs build [^\n]*--build-time "\$CI_PIPELINE_CREATED_AT"/.test(sc.filter((l) => !l.includes('ui-source-maps.cjs')).pop()))
     : /build --storybook storybook-static \$\{CI_PIPELINE_CREATED_AT:\+--build-time "\$CI_PIPELINE_CREATED_AT"\}/.test(read('stack', 'ui-react-native', 'tooling', 'ui-rn-board-job.sh')) && lines.every((l) => l === 'sh .claude/stack/ui-react-native/tooling/ui-rn-board-job.sh'));
 }
 
@@ -362,16 +366,18 @@ for (const P of PLATFORMS) {
   const dir = tmp('ui-board-release');
   put(dir, '.claude/stack/ui-web/tooling/ui-web-screenshots-job.sh', '#!/bin/sh\necho "job $UI_WEB_JOB_LABEL $1" >> "$STUB_LOG"\n');
   put(dir, '.claude/stack/ui/tooling/ui-board.cjs', "require('fs').appendFileSync(process.env.STUB_LOG, 'board ' + process.argv.slice(2).join(' ') + '\\n');\n");
+  put(dir, '.claude/stack/ui/tooling/ui-source-maps.cjs', '');
   const log = path.join(dir, 'stub.log');
   const env = Object.assign({}, process.env, defaults.variables, { STUB_LOG: log, CI_PIPELINE_CREATED_AT: BUILD_TIME });
   const statuses = job.script.map((line) => cp.spawnSync('sh', ['-c', line], { cwd: dir, env, encoding: 'utf8' }).status);
-  eq('UI-BRD-72 UI-BRD-30 UI-BRD-74 the web release job runs the preflight, the install, the Storybook build and then the board with the build time of the pipeline: no reuse of a build, no story cache', JSON.stringify([[0, 0, 0, 0], ['job ui-web-board-release preflight', 'job ui-web-board-release install', 'job ui-web-board-release build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([statuses, fs.readFileSync(log, 'utf8').trim().split('\n')]));
+  eq('UI-BRD-72 UI-BRD-30 UI-BRD-74 the web release job runs the preflight, the install, the Storybook build and then the board with the build time of the pipeline: no reuse of a build, no story cache', JSON.stringify([[0, 0, 0, 0, 0], ['job ui-web-board-release preflight', 'job ui-web-board-release install', 'job ui-web-board-release build', `board build --storybook storybook-static --build-time ${BUILD_TIME}`]]), JSON.stringify([statuses, fs.readFileSync(log, 'utf8').trim().split('\n')]));
   eq('UI-BRD-72 UI-WEB-49 UI-WEB-134 the first line of the web release job is the version preflight, as for the board job', 'UI_WEB_JOB_LABEL=ui-web-board-release sh .claude/stack/ui-web/tooling/ui-web-screenshots-job.sh preflight', job.script[0]);
   // The preflight of the script itself: the release label prefixes its refusal, and the mode that runs it alone installs and builds nothing
   const pre = tmp('ui-board-release-preflight');
   fs.mkdirSync(path.join(pre, '.claude', 'stack', 'ui', 'tooling'), { recursive: true });
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-playwright-preflight.sh'));
   fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-app-root.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-app-root.sh'));
+  fs.cpSync(path.join(REPO, 'stack', 'ui', 'tooling', 'ui-run-ended.sh'), path.join(pre, '.claude', 'stack', 'ui', 'tooling', 'ui-run-ended.sh'));
   const bad = cp.spawnSync('sh', [path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'), 'preflight'], { cwd: pre, encoding: 'utf8', env: Object.assign({}, process.env, { UI_WEB_JOB_LABEL: 'ui-web-board-release', CI_JOB_IMAGE: 'x/playwright:v0.0.1', UI_WEB_IMAGE: '' }) });
   eq('UI-WEB-134 UI-WEB-49 the mode preflight of the job script runs the version check alone: a mismatch is exit 2 under the label of the release job, with nothing installed', JSON.stringify([2, true]), JSON.stringify([bad.status, /^ui-web-board-release: /.test(bad.stderr)]));
   const src = readText(path.join(REPO, 'stack', 'ui-web', 'tooling', 'ui-web-screenshots-job.sh'));
@@ -447,6 +453,33 @@ function runJob(root, env) {
   put(yarn, 'yarn.lock', '');
   const y = runJob(yarn);
   eq('UI-BRD-18 the lockfile names the tool, as for the screenshot job', JSON.stringify([0, ['yarn install --frozen-lockfile', 'build samples=1 composed=1']]), JSON.stringify([y.status, y.calls]));
+}
+
+// ---- UI-RN-79, UI-WEB-697: the maps of the stored builds
+{
+  const root = jobRoot();
+  put(root, 'maps-build.cjs', [
+    `require(${JSON.stringify(FAKE_BUILD)});`,
+    "const fs = require('fs');",
+    "fs.writeFileSync('storybook-static/a.js', 'a();\\n//# sourceMappingURL=a.js.map\\n');",
+    "fs.writeFileSync('storybook-static/a.js.map', '{\"version\":3,\"sources\":[],\"mappings\":\"\"}');",
+  ].join('\n'));
+  const stored = () => fs.existsSync(path.join(root, 'ui-board', 'storybook', 'a.js.map'));
+  const env = { UI_RN_STORYBOOK_BUILD: 'node maps-build.cjs', CI_JOB_NAME: 'ui-react-native-board-release' };
+  put(root, '.claude/ui-web.json', { storybookSourceMaps: false });
+  const web = runJob(root, env);
+  eq('UI-RN-79 the web file does nothing for the React Native board job: the map is stored', JSON.stringify([0, true, false]), JSON.stringify([web.status, stored(), web.stdout.includes('source maps')]));
+  fs.rmSync(path.join(root, 'ui-board'), { recursive: true, force: true });
+  put(root, '.claude/ui-react-native.json', { storybookSourceMaps: false });
+  const off = runJob(root, env);
+  eq('UI-RN-79 with the key false the React Native board job stores storybook/ without the map and prints the line under its job name', JSON.stringify([0, false, true]),
+    JSON.stringify([off.status, stored(), off.stdout.includes('ui-react-native-board-release: source maps left out of the Storybook build: 1 files, 0.0 MB')]));
+  const strip = (label) => `node .claude/stack/ui/tooling/ui-source-maps.cjs --config .claude/ui-web.json --label ${label} ui-board/storybook ui-board/storybook-before`;
+  const yml = read('stack', 'ui-web', 'ci', 'ui-web-board.yml').split('\n').filter((l) => /^\s+- /.test(l)).map((l) => l.trim().slice(2));
+  for (const label of ['ui-web-board', 'ui-web-board-release']) {
+    const at = yml.indexOf(strip(label));
+    check(`UI-WEB-697 the job ${label} strips both stored builds after its board build`, at > 0 && yml.slice(0, at).some((l) => /ui-board\.cjs build/.test(l)), yml.join('\n'));
+  }
 }
 
 finish('the four board jobs have the shape, the rules (manual and never blocking on a merge request unless opted in, the default branch per platform, automatic release jobs on a release branch and tag only), the build time, the artifact and the input lists of the facts, ui-web-board is a job of the web layer with no file-existence rule, the filter (tsconfig included) and the consumer override behave as for the other heavy jobs, and the body of ui-react-native-board installs, writes the stories, builds Storybook and then the board');

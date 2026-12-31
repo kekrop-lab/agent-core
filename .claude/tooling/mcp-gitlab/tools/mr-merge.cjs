@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * tools/mr-merge.cjs — the "mr_merge" tool (#256, child of the mcp-gitlab
  * server Issue #248). The merge gate as one refusable call: every applicable
@@ -214,6 +214,13 @@ const ctxLib = require('../context.cjs');
 const policy = require('../policy.cjs');
 const mergeGate = require('./lib/merge-gate.cjs');
 const pipelinePoll = require('./lib/pipeline-poll.cjs');
+const { createCall, createGate, CallStoppedError } = require('../call-context.cjs');
+
+// The call's total budget for changing anything, from its start (MCP-MR-58): half the 1800 s after which a client was
+// seen to abort a silent call, and far above a normal call, its pipeline wait included.
+const CALL_BUDGET_MS = 900 * 1000;
+// One run per MR in this process (MCP-MR-60): mrIid -> {startedAt, step, signal}.
+const runs = new Map();
 
 // Same un-drafting prefix mr-update.cjs/mr-create.cjs already recognise —
 // stripped (never merely matched) here, since this tool is the one place
@@ -257,8 +264,8 @@ module.exports = {
     'needed) and merge; otherwise it refuses naming the first failing leg and merges nothing. Source-branch ' +
     'removal and local cleanup are reported, never performed. ' +
     'A running or delayed head pipeline is waited on, never refused on sight (no argument skips the wait): ' +
-    'rule "pipeline-running" means it is still going or not created yet, and repeat-calling mr_merge is the normal way to drive ' +
-    'it to the end. A manual/blocked pipeline is refused at once as ' +
+    'rule "pipeline-running" means it is still going or not created yet, and calling again is normal, but only after ' +
+    'a call has returned. A manual/blocked pipeline is refused at once as ' +
     '"pipeline-awaiting-action", naming the jobs to play. ' +
     'review::not-applicable is checked, never taken on trust: it is refused when the MR touches executable ' +
     'logic (the project\'s reviewNotApplicable.logicPaths, else tooling/, core/, stack/, bootstrap.sh; the refusal ' +
@@ -281,7 +288,7 @@ module.exports = {
     required: ['mrIid', 'requireQaPassed'],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, call = createCall()) {
     const a = args || {};
 
     if (!Number.isInteger(a.mrIid) || a.mrIid <= 0) return refusal('args', '"mrIid" must be a positive integer.');
@@ -289,11 +296,35 @@ module.exports = {
       return refusal('args', '"requireQaPassed" is required and must be a boolean — this project\'s route is never assumed.');
     }
 
-    return ctxLib.asToolResult(async () => {
-      const { client, projectId } = ctxLib.getClient();
+    const other = runs.get(a.mrIid);
+    if (other !== undefined) {
+      // A cancelled run never gets a response, so "after it has returned" would name something no caller can see.
+      const next = other.signal.aborted
+        ? 'That call was cancelled and is still finishing a request already sent; it sends no further one. Call ' +
+          'again in a few seconds (a request can take up to 30 s).'
+        : 'Call again only after it has returned.';
+      return refusal(
+        'already-running',
+        `a mr_merge for MR !${a.mrIid} is already running in this server since ${other.startedAt}, current step: ` +
+          `${other.step}. ${next}`,
+        { startedAt: other.startedAt, step: other.step },
+      );
+    }
+    const run = { startedAt: new Date(call.startedAt).toISOString(), step: 'mr-state', signal: call.signal };
+    runs.set(a.mrIid, run);
+    const step = (name) => {
+      run.step = name;
+      call.progress(`mr_merge !${a.mrIid}: ${name}`);
+    };
+    // Every request goes through this gate, so no change can follow an abort or the budget (MCP-MR-57, -58).
+    const gate = createGate(call, { budgetMs: CALL_BUDGET_MS });
+
+    const merge = () => ctxLib.asToolResult(async () => {
+      const { client, projectId } = ctxLib.getClient({ beforeRequest: gate.beforeRequest });
       const basePath = ctxLib.projectPath(projectId, `/merge_requests/${a.mrIid}`);
 
       let mr;
+      step('mr-state');
       try {
         const res = await client.rest({ method: 'GET', path: basePath });
         mr = res.json;
@@ -309,6 +340,13 @@ module.exports = {
       // only orchestrates them, in the exact order and short-circuit-on-
       // first-failure shape it always used, and converts the first failing
       // result into this tool's own wire refusal.
+
+      // A merge sent before an abort cannot be taken back: the next call reports it, not an error (MCP-MR-59).
+      if (mr && mr.state === 'merged') {
+        return ctxLib.textResult(
+          `OK: mr_merge: !${a.mrIid} is already merged (merge_commit_sha: ${mr.merge_commit_sha}). This call changed nothing.`,
+        );
+      }
 
       // ---- leg: MR must still be open ---------------------------------
       const stateResult = mergeGate.evaluateMrStateLeg(mr, a.mrIid);
@@ -333,6 +371,7 @@ module.exports = {
       // head sha. Read-only; an API failure reading the branch pipelines
       // refuses. None yet (GitLab has not created the pipeline of a fresh
       // push): WAIT for one on the call-wide budget, then refuse retryably.
+      step('pipeline');
       const coveredResult = await mergeGate.resolveCoveredPipelines({ client, projectId, mr, mrIid: a.mrIid });
       if (!coveredResult.ok) return refusalFromLeg(coveredResult);
       let covered = coveredResult.covered;
@@ -345,7 +384,7 @@ module.exports = {
         if (grace.pastGrace) return refusalFromLeg(mergeGate.evaluateNoCoveredPipelineLeg(mr, a.mrIid, grace));
         const appeared = await mergeGate.waitForCoveredPipelines({
           client, projectId, mr, mrIid: a.mrIid, mrPath: basePath,
-          deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds, pushedAtMs,
+          deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds, pushedAtMs, call,
         });
         if (!appeared.ok) return refusalFromLeg(appeared);
         covered = appeared.covered;
@@ -359,6 +398,7 @@ module.exports = {
       // Before the barrier leg on purpose: that leg PLAYS an expensive CI
       // job, which must never be paid for on a stale branch that has to be
       // re-merged and re-piped anyway. Read-only; an API failure refuses.
+      step('branch-currency');
       const currencyResult = await mergeGate.evaluateBranchCurrencyLeg({ client, projectId, mr, mrIid: a.mrIid });
       if (!currencyResult.ok) return refusalFromLeg(currencyResult);
 
@@ -366,9 +406,10 @@ module.exports = {
       // Read-only; every leg is not-applicable unless .claude/docs-facts.json
       // exists at the MR base or head (MCP-MR-43). Before the barrier leg for the same reason the
       // currency leg is: a doc-first refusal must never cost a barrier run.
+      step('doc-first');
       const docFirstConfig = ctxLib.getProjectConfig();
       const docFirstLegs = await mergeGate.evaluateDocFirstLegs({
-        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming,
+        client, projectId, mr, mrIid: a.mrIid, naming: docFirstConfig.naming, call,
       });
       for (const docFirstLeg of docFirstLegs) {
         if (!docFirstLeg.result.ok) return refusalFromLeg(docFirstLeg.result);
@@ -389,9 +430,10 @@ module.exports = {
       // pipeline-status leg right after it.
       const barrierConfig = ctxLib.getProjectConfig().barrier;
       const barrierJobNames = barrierConfig && Array.isArray(barrierConfig.jobs) ? barrierConfig.jobs : [];
+      step('barrier');
       const barrierResult = await mergeGate.evaluateBarrierLeg({
         client, projectId, pipelines: covered, barrierJobNames, mrIid: a.mrIid, dryRun: false,
-        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds, call,
       });
       if (!barrierResult.ok) return refusalFromLeg(barrierResult);
       // Every declared job is green (or no barrier is declared) — fall
@@ -403,9 +445,10 @@ module.exports = {
       // instead of refusing — `evaluatePipelineStatusLegWait`, never the
       // plain synchronous `evaluatePipelineStatusLeg` mr_merge_checks still
       // uses (that dry run must never block — this Task's own §5).
+      step('pipeline status');
       const pipelineStatusResult = await mergeGate.evaluateCoveredPipelinesLegWait({
         client, projectId, covered, mrIid: a.mrIid,
-        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds,
+        deadlineMs: waitDeadlineMs, pollIntervalSeconds: waitPollIntervalSeconds, call,
       });
       if (!pipelineStatusResult.ok) return refusalFromLeg(pipelineStatusResult);
 
@@ -420,18 +463,21 @@ module.exports = {
       // #516: accepts review::approved OR review::not-applicable — see
       // merge-gate.cjs's own header for why the second one is a CHECKED
       // carve-out, never taken on trust.
+      step('approval');
       const approvalResult = mergeGate.evaluateApprovalLeg({ mr, requireQaPassed: a.requireQaPassed, isRevendorMr });
       if (!approvalResult.ok) return refusalFromLeg(approvalResult);
       const usedNotApplicable = approvalResult.usedNotApplicable === true;
 
       // ---- leg: review::not-applicable is CHECKED against the diff, never
       // taken on trust (#516) ----------------------------------------------
+      step('not-applicable-diff');
       const notApplicableDiffResult = await mergeGate.evaluateNotApplicableDiffLeg({
         client, projectId, mr, usedNotApplicable, mrIid: a.mrIid,
       });
       if (!notApplicableDiffResult.ok) return refusalFromLeg(notApplicableDiffResult);
 
       // ---- leg: a baseline change needs the Architect's "look accepted" record (stack/ui only; MCP-LOOK-4) ----
+      step('baseline-look-accepted');
       const lookAcceptedResult = await mergeGate.evaluateBaselineLookAcceptedLeg({ client, projectId, mr, mrIid: a.mrIid });
       if (!lookAcceptedResult.ok) return refusalFromLeg(lookAcceptedResult);
 
@@ -439,10 +485,12 @@ module.exports = {
       // New field read here? scripts/contract-check.cjs's violationsForRest* /
       // violationsForWorkItems* must be re-derived (see that file's own
       // header) — #292.
+      step('unresolved-threads');
       const unresolvedResult = await mergeGate.evaluateUnresolvedThreadsLeg({ client, basePath, mrIid: a.mrIid });
       if (!unresolvedResult.ok) return refusalFromLeg(unresolvedResult);
 
       // ---- leg: no closing keyword in EITHER channel ----------------------
+      step('closing-keyword');
       const closingKeywordResult = await mergeGate.evaluateClosingKeywordLeg({ client, basePath, mr, mrIid: a.mrIid });
       if (!closingKeywordResult.ok) return refusalFromLeg(closingKeywordResult);
 
@@ -463,6 +511,7 @@ module.exports = {
           return refusal('undraft', 'the un-drafted title would contain a NUL byte.');
         }
         let undraftRes;
+        step('un-draft');
         try {
           undraftRes = await client.rest({
             method: 'PUT',
@@ -483,6 +532,7 @@ module.exports = {
       }
 
       let mergeRes;
+      step('merge');
       try {
         mergeRes = await client.rest({ method: 'PUT', path: `${basePath}/merge`, body: { sha } });
       } catch (err) {
@@ -512,5 +562,16 @@ module.exports = {
         ],
       };
     });
+
+    try {
+      const result = await merge();
+      // The gate's refusal wins over whatever wording the code around the refused request gave it.
+      return gate.stopped === null ? result : refusal(gate.stopped.rule, gate.stopped.message);
+    } catch (err) {
+      if (err instanceof CallStoppedError) return refusal(err.rule, err.message);
+      throw err;
+    } finally {
+      runs.delete(a.mrIid);
+    }
   },
 };

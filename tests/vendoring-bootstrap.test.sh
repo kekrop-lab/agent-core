@@ -393,6 +393,24 @@ assert_eq "VEN-SEED-1 AGENTS.md: an existing file is byte-for-byte kept" "mine" 
 assert_has "VEN-SEED-1 AGENTS.md: reported as left untouched" "$OUT" "already exists — left untouched"
 
 # ================================ Part C - real end-to-end runs ===========================================
+# VEN-SYNC-26: apply.sh stages, restores and removes only paths of its SYNC_PATHS, and only what bootstrap.sh
+# named as written: a write that is outside the list, or not named, would silently not be committed.
+eval "$(grep -E '^SYNC_PATHS=' "$REPO_ROOT/tooling/apply.sh")"
+tree_of() { (cd "$1" && find . -path ./.git -prune -o -type f -print0 | xargs -0 -r sha256sum | sed 's/^\([0-9a-f]*\) [ *]\.\//\1\t/' | LC_ALL=C sort); }
+assert_written_named() { # <case> <target> <file of written paths>
+  local sum path covered sync_path
+  while IFS=$'\t' read -r sum path; do
+    [ -n "$path" ] || continue
+    covered=0
+    for sync_path in "${SYNC_PATHS[@]}"; do
+      case "$path" in "$sync_path"|"$sync_path"/*) covered=1 ;; esac
+    done
+    [ "$covered" = 1 ] || fail "VEN-SYNC-26 $1: written inside SYNC_PATHS" "$path"
+    assert_eq "VEN-SYNC-26 $1: $path is named as written" "$sum" \
+      "$(awk -F'\t' -v p="$path" '$2 == p && $1 != "kept" && $1 != "theirs" { last = $1 } END { print last }' "$3")"
+  done <<<"$(tree_of "$2" | LC_ALL=C comm -13 "$WORK_DIR/tree.before" -)"
+}
+
 # --- run A: a consumer that already owns files and wiring, vendoring three stack layers from a dirty source.
 # The GitLab coordinates are passed as flags: the consumer's own project_params.md below is a one-liner, and
 # reading coordinates out of it is not what this file is about.
@@ -422,11 +440,13 @@ cat > "$TA/.claude/settings.json" <<'JSON'
 JSON
 printf '{ "enabledPlugins": { "agent-row@skills-dir": false } }\n' > "$TA/.claude/settings.local.json"
 cp "$TA/.claude/settings.local.json" "$WORK_DIR/settings.local.before"
-run_bs "$TA" "$SRC" "${MCP_FLAGS[@]}" --layers stack/modules,stack/docs,stack/java --source-url "https://deploy:s3cret@example.invalid/ac/instructions.git"
+tree_of "$TA" > "$WORK_DIR/tree.before"
+AGENT_CORE_WRITTEN_FILE="$WORK_DIR/written.a" run_bs "$TA" "$SRC" "${MCP_FLAGS[@]}" --layers stack/modules,stack/docs,stack/java --source-url "https://deploy:s3cret@example.invalid/ac/instructions.git"
 assert_eq "run A: exit" "0" "$RC"
 [ "$RC" -eq 0 ] || fail "run A output" "$(printf '%s' "$OUT" | tail -n 15)"
 OUT_A="$OUT"
 MAN_A="$TA/.claude/instructions.yml"
+assert_written_named "run A" "$TA" "$WORK_DIR/written.a"
 
 # VEN-BOOT-4: --layers named stack layers only, core and tooling are there anyway
 assert_eq "VEN-BOOT-4 manifest records the full effective set" "core,tooling,stack/modules,stack/docs,stack/java" "$(layers_of "$TA")"

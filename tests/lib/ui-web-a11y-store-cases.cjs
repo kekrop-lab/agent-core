@@ -87,6 +87,8 @@ async function keyCases() {
   story('UI-WA-98 a changed host changes its own stories only', 'card--default card--mockup', { 'src/card/card.tsx': "// implements DS-CARD@1\nimport { Btn } from '../btn/btn';\nexport const Card = [Btn];\n" });
   story('UI-WA-98 the settings of a listed screen are in every story key', all, { '.claude/ui-web.json': { viewport: '640x480', screens: [{ id: 'home', path: '/home' }] } });
   story('UI-WA-98 UI-WA-38 allowEmpty only judges and is in no story key', '', { '.claude/ui-web.json': { viewport: '640x480', screens: [{ id: 'home', path: '/home', allowEmpty: true }, F.SCREENS[1], F.SCREENS[2]] } });
+  story('UI-WEB-699 storybookSourceMaps is in no story key', '', { '.claude/ui-web.json': { viewport: '640x480', storybookSourceMaps: false, screens: F.SCREENS } });
+  changed(root, { '.claude/ui-web.json': { viewport: '640x480', storybookSourceMaps: false, screens: F.SCREENS } }, () => eq('UI-WEB-699 nor in a screen key', '', differ(screens, keysOf(screenKeys(root)))));
   story('UI-WA-98 the tolerances are in no story key', '', { '.claude/ui-web.json': { viewport: '640x480', pixelTolerance: 0.5, screens: F.SCREENS } });
   story('UI-WA-98 the layers\' scan scripts are in every story key', all, { '.claude/stack/ui/tooling/ui-a11y-core.cjs': '// another scan\n' });
   story('UI-WA-98 a changed passport changes no story key by itself', '', { 'src/ui/base/controls/card/design/card.json': fs.readFileSync(path.join(root, 'src/ui/base/controls/card/design/card.json'), 'utf8').replace('"version":1', '"version":2') });

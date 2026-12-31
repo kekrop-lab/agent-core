@@ -24,6 +24,7 @@
 # Docs facts this file checks, named by ID:
 #   VEN-SEED-6 (seeded files are outside the drift guard)
 #   VEN-SYNC-4 (the guard reports no orphan on a correct tree)
+#   TOOL-TEST-17 (the project-written .claude/weakened-tests.json on the same trees, and across a re-sync)
 
 . "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/lib/mark-ran.sh"
 
@@ -67,6 +68,20 @@ done
 [ "$ALL" != "core,tooling" ] || { echo "ERROR: no stack/<name> layer found under $REPO_ROOT/stack" >&2; exit 1; }
 COMBOS="$COMBOS $ALL"
 
+commit_all() { # $1 = repository, $2 = message
+  (
+    cd "$1"
+    git add -A >/dev/null 2>&1
+    GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
+      git commit -q -m "$2" >/dev/null 2>&1
+  )
+}
+OWN_FILE=".claude/weakened-tests.json"
+OWN_TEXT='{ "testFiles": ["tests/**"] }'
+# The fixture is a valid config of the check, proved by the check's own reader.
+node -e 'require(require("path").resolve(process.argv[1])).parseConfig(process.argv[2])' "$REPO_ROOT/tooling/weakened-tests.cjs" "$OWN_TEXT" \
+  || { echo "ERROR: the fixture $OWN_TEXT is not a valid $OWN_FILE" >&2; exit 1; }
+
 n=0
 for layers in $COMBOS; do
   n=$((n + 1))
@@ -79,12 +94,7 @@ for layers in $COMBOS; do
     fail "bootstrap ($layers)" "rc=$RC: $(printf '%s' "$OUT" | tail -n 10)"
     continue
   fi
-  (
-    cd "$T"
-    git add -A >/dev/null 2>&1
-    GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
-      git commit -q -m seed >/dev/null 2>&1
-  )
+  commit_all "$T" seed
   # The seeded set: tracked files under .claude/ that the manifest does not list.
   MANIFEST_PATHS="$(awk 'NF >= 2 && $1 !~ /^#/ { print $2 }' "$T/.claude/instructions.yml" | sed 's|^\*||' | sort -u)"
   TRACKED="$(cd "$T" && git ls-files .claude | sort -u)"
@@ -97,6 +107,28 @@ for layers in $COMBOS; do
   GOUT="$(cd "$T" && sh "$DRIFT_SH" 2>&1)" || GRC=$?
   if [ "$GRC" -ne 0 ]; then
     fail "drift guard ($layers)" "exit $GRC; seeded set: $(printf '%s' "$SEEDED" | tr '\n' ' ') -- $(printf '%s' "$GOUT" | tail -n 12)"
+  fi
+
+  # A file the project writes itself, never seeded (TOOL-TEST-17): untracked, then committed.
+  if [ -e "$T/$OWN_FILE" ] || grep -q "$OWN_FILE" "$T/.claude/instructions.yml"; then
+    fail "own file ($layers)" "bootstrap.sh wrote or listed $OWN_FILE"
+  fi
+  printf '%s\n' "$OWN_TEXT" > "$T/$OWN_FILE"
+  for state in untracked committed; do
+    [ "$state" = untracked ] || commit_all "$T" own
+    GRC=0
+    GOUT="$(cd "$T" && sh "$DRIFT_SH" 2>&1)" || GRC=$?
+    [ "$GRC" -eq 0 ] || fail "own file $state ($layers)" "exit $GRC: $(printf '%s' "$GOUT" | tail -n 12)"
+  done
+  # Once is enough for a re-sync: it leaves the committed file as the project wrote it.
+  if [ "$n" -eq 1 ]; then
+    RC=0
+    OUT="$(bash "$BOOTSTRAP_SH" --target "$T" --layers "$layers" --tag HEAD --source "$REPO_ROOT" 2>&1)" || RC=$?
+    [ "$RC" -eq 0 ] || fail "re-sync with $OWN_FILE" "rc=$RC: $(printf '%s' "$OUT" | tail -n 10)"
+    [ "$(cat "$T/$OWN_FILE" 2>/dev/null)" = "$OWN_TEXT" ] || fail "re-sync with $OWN_FILE" "the file was changed or removed"
+    GRC=0
+    GOUT="$(cd "$T" && sh "$DRIFT_SH" 2>&1)" || GRC=$?
+    [ "$GRC" -eq 0 ] || fail "drift guard after re-sync" "exit $GRC: $(printf '%s' "$GOUT" | tail -n 12)"
   fi
 done
 

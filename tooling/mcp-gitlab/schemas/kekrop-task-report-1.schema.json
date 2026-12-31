@@ -145,7 +145,7 @@
           },
           "mergeOnly": {
             "type": "boolean",
-            "description": "Additive, optional (agent-core Task #703) — present and true ONLY on a 'rework' round that did nothing but merge the default branch into the Task branch (a resumed session). Such a round is recorded and timed like any other but is excluded from the rework-cap count (tools/lib/rework-cap.cjs). Never false; absent on every entry written before this field existed, no schema version bump."
+            "description": "Additive, optional (agent-core Task #703) — present and true ONLY on a 'rework' round that did nothing but merge the default branch into the Task branch. Such a round is recorded and timed like any other but is excluded from the rework-cap count (tools/lib/rework-cap.cjs). Never false; absent on every entry written before this field existed, no schema version bump."
           },
           "capOverride": {
             "type": "object",

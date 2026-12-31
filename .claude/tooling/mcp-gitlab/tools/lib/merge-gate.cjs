@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * tools/lib/merge-gate.cjs — the ONE evaluator behind both mr_merge and
  * mr_merge_checks (agent-core Task #630, child of Issue #628). Every leg
@@ -314,10 +314,12 @@ function evaluateNoCoveredPipelineLeg(mr, mrIid, grace) {
  * spent with nothing created — `fail` rule `"pipeline-running"` (retryable,
  * "call mr_merge again"), naming the head sha.
  */
-async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, deadlineMs, pollIntervalSeconds, pushedAtMs }) {
+async function waitForCoveredPipelines({ client, projectId, mr, mrIid, mrPath, deadlineMs, pollIntervalSeconds, pushedAtMs, call }) {
   const polled = await pipelinePoll.pollWithDeadline({
     deadlineMs,
     pollIntervalSeconds,
+    call,
+    waitingFor: `a pipeline of ${mr.sha}`,
     async poll() {
       let fresh;
       try {
@@ -453,7 +455,7 @@ async function evaluateCoveredPipelinesLeg({ client, projectId, covered, mrIid }
  * `mr_merge` again", never "the wait failed" and never confused with the
  * `awaiting-action` refusal above (that one is immediate, never a timeout).
  */
-async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds }) {
+async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds, call }) {
   const status = pipeline.status;
   const group = pipelinePoll.classifyPipelineStatus(status);
   if (group === 'success') {
@@ -468,7 +470,7 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
   }
 
   const waited = await pipelinePoll.waitForPipelineTerminal({
-    client, projectId, pipelineId: pipeline.id, deadlineMs, pollIntervalSeconds,
+    client, projectId, pipelineId: pipeline.id, deadlineMs, pollIntervalSeconds, call,
   });
   // The polled resource names its own URL; keep the listed one when it omits it.
   const polled = Object.assign({}, pipeline, { id: waited.pipelineId, webUrl: waited.webUrl || pipeline.webUrl || null });
@@ -505,10 +507,10 @@ async function evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIi
  * pipeline only the remainder). The first covered pipeline that does not end
  * `success` decides the refusal.
  */
-async function evaluateCoveredPipelinesLegWait({ client, projectId, covered, mrIid, deadlineMs, pollIntervalSeconds }) {
+async function evaluateCoveredPipelinesLegWait({ client, projectId, covered, mrIid, deadlineMs, pollIntervalSeconds, call }) {
   for (const pipeline of covered) {
     // eslint-disable-next-line no-await-in-loop -- sequential on purpose: one shared wait budget.
-    const result = await evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds });
+    const result = await evaluatePipelineStatusLegWait({ client, projectId, pipeline, mrIid, deadlineMs, pollIntervalSeconds, call });
     if (!result.ok) return result;
   }
   return ok('pipeline', {
@@ -566,7 +568,7 @@ const BARRIER_FAILED_STATUSES = ['failed', 'canceled', 'skipped'];
  * fail CLOSED and SAY SO, not fail silently toward whichever side happens
  * to be safer for the omission that triggered it.
  */
-async function evaluateBarrierLeg({ client, projectId, pipelines, barrierJobNames, mrIid, dryRun, deadlineMs, pollIntervalSeconds }) {
+async function evaluateBarrierLeg({ client, projectId, pipelines, barrierJobNames, mrIid, dryRun, deadlineMs, pollIntervalSeconds, call }) {
   if (typeof dryRun !== 'boolean') {
     throw new Error(
       `evaluateBarrierLeg(): "dryRun" is required and must be an explicit boolean (got ${JSON.stringify(dryRun)}) — ` +
@@ -851,6 +853,8 @@ async function evaluateBarrierLeg({ client, projectId, pipelines, barrierJobName
     const waited = await pipelinePoll.pollWithDeadline({
       deadlineMs,
       pollIntervalSeconds: pollIntervalSeconds || pipelinePoll.DEFAULT_POLL_INTERVAL_SECONDS,
+      call,
+      waitingFor: 'the declared barrier job(s)',
       poll: async () => {
         const r = await attempt();
         return { terminal: r.rule !== 'barrier-running', result: r };

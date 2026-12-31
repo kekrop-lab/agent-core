@@ -537,7 +537,7 @@ function scanJsx(text, watch = {}) {
 
 // The tokens of one `import` or `export` statement from `from` on, comments and line breaks between them skipped: names, strings
 // (`{string}`) and single characters. `next()` gives null at the end of the text or at an unterminated construct.
-function tokenReader(text, from) {
+function tokenReader(text, from, quoted = (at) => skipQuoted(text, at)) {
   let i = from;
   const next = () => {
     for (;;) {
@@ -548,7 +548,7 @@ function tokenReader(text, from) {
     }
     if (i >= text.length) return null;
     if (text[i] === '\'' || text[i] === '"') {
-      const e = skipQuoted(text, i);
+      const e = quoted(i);
       if (e < 0) return null;
       const string = text.slice(i + 1, e - 1);
       i = e;
@@ -570,6 +570,8 @@ function tokenReader(text, from) {
     i += token.length;
     return token;
   };
+  // the index behind the last token read
+  next.at = () => i;
   return next;
 }
 
@@ -661,41 +663,108 @@ function wordsInCode(text, word, plain) {
   return offsets;
 }
 
-// The specifier of the statement or call that starts with the word ending at `from`, or null. `kind` is 'side-effect'
-// (`import 'x'`), 'from' or 'call' (a dynamic import or a require call).
-function specifierAt(text, from, word) {
-  const next = tokenReader(text, from);
-  let token = next();
-  const called = () => {
-    const source = next();
-    return source !== null && typeof source === 'object' ? { source: source.string, kind: 'call' } : null;
+// The specifiers of the statements and calls of one text, as a function of the index where their first word ends and of that word. It
+// gives {source, kind} or null; `kind` is 'side-effect' (`import 'x'`), 'from' or 'call' (a dynamic import or a require call).
+// A clause is read up to `from`: names, `*`, commas and braces, with string names inside the braces and after `* as`. A file may hold
+// thousands of words that are followed by names and no `from`, so what a walk learned at a position is kept for every later walk that gets
+// there, and the text is read once.
+function specifierReader(text) {
+  const quoted = linkage.quoteEnds(text);
+  const tokens = new Map();
+  const read = (at) => {
+    let r = tokens.get(at);
+    if (r === undefined) {
+      const next = tokenReader(text, at, quoted);
+      const token = next();
+      r = { token, end: next.at() };
+      tokens.set(at, r);
+    }
+    return r;
   };
-  if (word === 'require') return token === '(' ? called() : null;
-  if (word === 'import') {
-    if (token !== null && typeof token === 'object') return { source: token.string, kind: 'side-effect' };
-    if (token === '(') return called();
-  }
-  // the clause up to `from`: names, `*`, commas and braces, with string names inside the braces
-  for (let depth = 0; token !== null; token = next()) {
-    if (token === '{') depth++;
-    else if (token === '}') depth--;
-    else if (typeof token === 'object') { if (depth === 0) return null; } else if (token === 'from' && depth === 0) {
-      const source = next();
-      if (source !== null && typeof source === 'object') return { source: source.string, kind: 'from' };
-      token = source;
-      if (token === null) return null;
-    } else if (token !== ',' && token !== '*' && !isName(token)) return null;
-  }
-  return null;
+  // a token that may stand in a clause beside the braces
+  const inClause = (token) => token !== null && (typeof token === 'object' || token === ',' || token === '*' || isName(token));
+
+  // Inside braces only the braces count. The function gives the index behind the `close` that has no `open` of its own from `start` on,
+  // or -1 when a token that stands in no clause comes first.
+  const leaver = (open, close) => {
+    const known = new Map();
+    return (start) => {
+      // one list of positions for each brace that is open; they all leave their level at the same place
+      const levels = [[]];
+      let at = start;
+      for (;;) {
+        let out = known.get(at);
+        if (out === undefined) {
+          levels[levels.length - 1].push(at);
+          const { token, end } = read(at);
+          if (token === open) { levels.push([]); at = end; continue; }
+          if (token === close) out = end;
+          else if (inClause(token)) { at = end; continue; }
+          else out = -1;
+        }
+        do { for (const p of levels.pop()) known.set(p, out); } while (out === -1 && levels.length > 0);
+        if (levels.length === 0) return out;
+        at = out;
+      }
+    };
+  };
+  const afterOpening = leaver('{', '}');
+  const afterClosing = leaver('}', '{');
+
+  // the clause from `start` outside every brace; kept apart by whether `as` stands before it, which lets a string follow
+  const clauses = [new Map(), new Map()];
+  const clause = (start) => {
+    const passed = [];
+    let at = start;
+    let afterAs = false;
+    let found = null;
+    for (;;) {
+      const known = clauses[Number(afterAs)];
+      if (known.has(at)) { found = known.get(at); break; }
+      passed.push([known, at]);
+      const { token, end } = read(at);
+      if (token === '{' || token === '}') {
+        at = token === '{' ? afterOpening(end) : afterClosing(end);
+        if (at === -1) break;
+        afterAs = false;
+      } else if (token === 'from') {
+        const source = read(end);
+        if (source.token !== null && typeof source.token === 'object') { found = { source: source.token.string, kind: 'from' }; break; }
+        if (source.token === null) break;
+        at = source.end;
+        afterAs = source.token === 'as';
+      } else if (inClause(token) && (typeof token !== 'object' || afterAs)) {
+        at = end;
+        afterAs = token === 'as';
+      } else break;
+    }
+    for (const [known, p] of passed) known.set(p, found);
+    return found;
+  };
+
+  const called = (at) => {
+    const { token } = read(at);
+    return token !== null && typeof token === 'object' ? { source: token.string, kind: 'call' } : null;
+  };
+  return (from, word) => {
+    const { token, end } = read(from);
+    if (word === 'require') return token === '(' ? called(end) : null;
+    if (word === 'import') {
+      if (token !== null && typeof token === 'object') return { source: token.string, kind: 'side-effect' };
+      if (token === '(') return called(end);
+    }
+    return clause(from);
+  };
 }
 
 // Every module specifier that stands in the code of a file (never one of a comment, a string or the text of an element),
 // type-only statements included: [{source, kind, offset}] in the order of the file.
 function moduleSpecifiers(text, plain) {
   const out = [];
+  const specifierAt = specifierReader(text);
   for (const word of ['import', 'export', 'require']) {
     for (const offset of wordsInCode(text, word, plain)) {
-      const found = specifierAt(text, offset, word);
+      const found = specifierAt(offset, word);
       if (found !== null) out.push({ ...found, offset: offset - word.length });
     }
   }

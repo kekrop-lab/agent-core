@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * mcp-gitlab/context.cjs — small shared helper the branches/tags/pipelines/
  * milestones/label-events tool modules (#257, child of the mcp-gitlab
@@ -149,9 +149,9 @@ function resolveContext() {
 }
 
 /** Builds a fresh GitLab client bound to this role's own PAT file, plus this project's numeric id and its configured repo::* label (or null — see file header). */
-function getClient() {
+function getClient({ beforeRequest } = {}) {
   const ctx = resolveContext();
-  const client = gitlab.createClient({ host: ctx.host, role: ctx.role, secretsDir: ctx.secretsDir });
+  const client = gitlab.createClient({ host: ctx.host, role: ctx.role, secretsDir: ctx.secretsDir, beforeRequest });
   return { client, projectId: ctx.projectId, repoLabel: ctx.repoLabel };
 }
 

@@ -243,28 +243,214 @@ function declarationsOf(text) {
 // scan reading a comment on purpose. The `from` must not follow a `.` or a word character, so
 // `Array.from('./x')` is no import. Relative and other specifiers are returned alike; the resolver
 // decides which one is an edge (UI-LNK-17, UI-LNK-19, UI-LNK-20).
-const FROM_RE = /\b(?:import|export)\b[^;'"`]*?(?<![\w$.])from\s*(['"])([^'"\n]+)\1/g;
+//
+// The read is linear in the length of the text. No form is searched to the end of the text from every keyword: a long commented-out list of
+// imports holds thousands of keywords with no quote and no semicolon behind them.
+
+// The keyword and the `from` with no quote, semicolon or backtick between them, read in one pass: each of those closes what a keyword opened.
+// The specifier behind a `from` is only looked at, and taken when a keyword is open: a text that no keyword leads to stays to be read.
+const FROM_SCAN_RE = /\b(?:import|export)\b|[;'"\x60]|(?<![\w$.])from(?=(\s*(['"])([^'"\n]+)\2))/g;
 const SIDE_EFFECT_RE = /(?<![\w$.])import\s*(['"])([^'"\n]+)\1/g;
 // A call argument may also be a template literal without a substitution: import(`./J`).
 const CALL_RE = /(?<![\w$.])(?:require|import)\s*\(\s*(['"`])((?:(?!\$\{)[^'"`\n])+)\1\s*\)/g;
 
 // The same forms with comments where TypeScript allows them: in the braces of an import, before the specifier, inside the parentheses (a
-// bundler hint). A comment may hold quotes and semicolons, which the forms above stop at. Every alternative is taken whole (a line comment
-// with its line end, a block comment to its first end), so the match cannot backtrack into one. These only add to what the forms above find.
-const LINE = String.raw`\/\/[^\n]*\n`;
-const BLOCK = String.raw`\/\*(?:[^*]|\*(?!\/))*\*\/`;
-const GAP = String.raw`(?:\s|${BLOCK}|${LINE})*`;
-const FROM_COMMENTED_RE = new RegExp(String.raw`\b(?:import|export)\b(?:${BLOCK}|${LINE}|[^;'"\x60/])*?(?<![\w$.])from${GAP}(['"])([^'"\n]+)\1`, 'g');
-const SIDE_EFFECT_COMMENTED_RE = new RegExp(String.raw`(?<![\w$.])import${GAP}(['"])([^'"\n]+)\1`, 'g');
-const CALL_COMMENTED_RE = new RegExp(String.raw`(?<![\w$.])(?:require|import)${GAP}\(${GAP}(['"\x60])((?:(?!\$\{)[^'"\x60\n])+)\1${GAP}[),]`, 'g');
+// bundler hint). A comment may hold quotes and semicolons, which the forms above stop at. These only add to what the forms above find.
+// The name of an import or export may be a string (ES2022), in the braces and after `* as`: a string is taken whole, to its own quote on its
+// line, and between the braces a brace or a semicolon can stand only inside a string or a comment.
+const KEYWORD_RE = /\b(?:import|export)\b/g;
+const IMPORT_RE = /(?<![\w$.])import/g;
+const LOADER_RE = /(?<![\w$.])(?:require|import)/g;
+const SPACE_RE = /\s/;
+const TYPE_RE = /type\b/y;
+const FROM_WORD_RE = /(?<![\w$.])from/y;
+const SPEC_RE = /(['"])([^'"\n]+)\1/y;
+const ARGUMENT_RE = /(['"\x60])((?:(?!\$\{)[^'"\x60\n])+)\1/y;
+const BINDING_RE = /[^\s{},;'"\x60/*=()]+/y;
+
+// Where the string that starts at a quote ends: the index behind its closing quote, -1 when its line or the text ends first. A backslash
+// takes the next character. A string that starts at an escaped quote inside another one ends where that one does, so the end is kept for
+// every such quote too, and no run of text is read once for each of them.
+function quoteEnds(text) {
+  // 0 is not read yet
+  const ends = new Int32Array(text.length);
+  return (start) => {
+    if (ends[start] !== 0) return ends[start];
+    const quote = text[start];
+    const shared = [start];
+    let end = -1;
+    for (let p = start + 1; p < text.length && text[p] !== '\n'; p++) {
+      if (text[p] === quote) { end = p + 1; break; }
+      if (text[p] !== '\\') continue;
+      p++;
+      if (text[p] !== quote) continue;
+      if (ends[p] !== 0) { end = ends[p]; break; }
+      shared.push(p);
+    }
+    for (const q of shared) ends[q] = end;
+    return end;
+  };
+}
+
+// The forms with comments. Each step is taken at one position and can end in one place only, so what was read at a position is kept and a
+// later keyword that reaches it does not read the text behind it again.
+function readWithComments(text, out) {
+  const n = text.length;
+  // the next `needle` at or behind `i`
+  const finder = (needle) => {
+    let asked = n + 1;
+    let at = -1;
+    return (i) => {
+      if (i < asked || (at !== -1 && i > at)) { asked = i; at = text.indexOf(needle, i); }
+      return at;
+    };
+  };
+  const blockClose = finder('*/');
+  const lineEnd = finder('\n');
+  // the end of the comment that starts at `i`, a line comment with its line end; -1 when none does
+  const commentEnd = (i) => {
+    if (text[i] !== '/') return -1;
+    if (text[i + 1] === '*') { const at = blockClose(i + 2); return at === -1 ? -1 : at + 2; }
+    if (text[i + 1] === '/') { const at = lineEnd(i + 2); return at === -1 ? -1 : at + 1; }
+    return -1;
+  };
+  // the end of the white space and comments from `i`; kept as end + 1, 0 being not read yet
+  const gaps = new Int32Array(n + 1);
+  const gapEnd = (i) => {
+    const passed = [];
+    let p = i;
+    while (gaps[p] === 0) {
+      const next = p < n && SPACE_RE.test(text[p]) ? p + 1 : commentEnd(p);
+      if (next === -1) { gaps[p] = p + 1; break; }
+      passed.push(p);
+      p = next;
+    }
+    for (const q of passed) gaps[q] = gaps[p];
+    return gaps[p] - 1;
+  };
+  const reader = (re) => {
+    const seen = new Map();
+    return (i) => {
+      let r = seen.get(i);
+      if (r === undefined) { re.lastIndex = i; r = re.exec(text); seen.set(i, r); }
+      return r;
+    };
+  };
+  const specAt = reader(SPEC_RE);
+  const argumentAt = reader(ARGUMENT_RE);
+  const nameEnd = quoteEnds(text);
+  const quotedEnd = (i) => (text[i] === '"' || text[i] === "'" ? nameEnd(i) : -1);
+  const bindingAt = reader(BINDING_RE);
+  const wordAt = (re, i) => { re.lastIndex = i; return re.test(text); };
+  // Each of these gives the end of what it read, or -1.
+  const specifier = (i) => {
+    const r = specAt(i);
+    if (r === null) return -1;
+    out.add(r[2]);
+    return i + r[0].length;
+  };
+  const fromClause = (i) => (wordAt(FROM_WORD_RE, i) ? specifier(gapEnd(i + 4)) : -1);
+  // steps from `p` until `exit` reads the rest; a position that once led nowhere is not walked again
+  const walker = (step, exit) => {
+    const dead = new Uint8Array(n + 1);
+    return (start) => {
+      for (let p = start; p !== -1 && dead[p] === 0; p = step(p)) {
+        const end = exit(p);
+        if (end !== -1) return end;
+        dead[p] = 1;
+      }
+      return -1;
+    };
+  };
+  // as a global regex: the next keyword is looked for behind the end of what the last one read
+  const each = (keyword, read) => {
+    keyword.lastIndex = 0;
+    while (keyword.exec(text) !== null) {
+      const end = read(keyword.lastIndex);
+      if (end !== -1) keyword.lastIndex = end;
+    }
+  };
+
+  const clause = walker((p) => {
+    if (p >= n || ';\'"\x60'.includes(text[p])) return -1;
+    return text[p] === '/' ? commentEnd(p) : p + 1;
+  }, fromClause);
+  each(KEYWORD_RE, clause);
+  each(IMPORT_RE, (k) => specifier(gapEnd(k)));
+  each(LOADER_RE, (k) => {
+    const open = gapEnd(k);
+    if (text[open] !== '(') return -1;
+    const at = gapEnd(open + 1);
+    const r = argumentAt(at);
+    if (r === null) return -1;
+    const close = gapEnd(at + r[0].length);
+    if (text[close] !== ')' && text[close] !== ',') return -1;
+    out.add(r[2]);
+    return close + 1;
+  });
+
+  // the places a clause can start behind the keyword: with the word `type` taken, and without
+  const clauseStarts = (k) => {
+    const at = gapEnd(k);
+    const bare = { at, spaced: at > k };
+    if (!wordAt(TYPE_RE, at)) return [bare];
+    const behind = gapEnd(at + 4);
+    return [{ at: behind, spaced: behind > at + 4 }, bare];
+  };
+  const braces = walker((p) => {
+    const c = text[p];
+    if (p >= n || c === '{' || c === '}' || c === ';' || c === '\x60') return -1;
+    if (c === '/') return commentEnd(p);
+    if (c !== '"' && c !== "'") return p + 1;
+    return nameEnd(p);
+  }, (p) => (text[p] === '}' ? fromClause(gapEnd(p + 1)) : -1));
+  each(KEYWORD_RE, (k) => {
+    for (const { at, spaced } of clauseStarts(k)) {
+      let open = at;
+      // a default binding stands behind white space or a comment, so no run of text is read from two keywords
+      const binding = spaced ? bindingAt(at) : null;
+      if (binding !== null) {
+        const comma = gapEnd(at + binding[0].length);
+        if (text[comma] !== ',') continue;
+        open = gapEnd(comma + 1);
+      }
+      const end = text[open] === '{' ? braces(open + 1) : -1;
+      if (end !== -1) return end;
+    }
+    return -1;
+  });
+  each(KEYWORD_RE, (k) => {
+    for (const { at } of clauseStarts(k)) {
+      if (text[at] !== '*') continue;
+      const as = gapEnd(at + 1);
+      if (!text.startsWith('as', as)) continue;
+      const quoted = gapEnd(as + 2);
+      const behind = quotedEnd(quoted);
+      const end = behind === -1 ? -1 : fromClause(gapEnd(behind));
+      if (end !== -1) return end;
+    }
+    return -1;
+  });
+}
 
 function specifiersOf(text) {
   const out = new Set();
-  for (const re of [FROM_RE, SIDE_EFFECT_RE, CALL_RE, FROM_COMMENTED_RE, SIDE_EFFECT_COMMENTED_RE, CALL_COMMENTED_RE]) {
+  FROM_SCAN_RE.lastIndex = 0;
+  let open = false;
+  let m;
+  while ((m = FROM_SCAN_RE.exec(text)) !== null) {
+    if (m[1] === undefined) open = m[0] !== 'from' && m[0].length > 1;
+    else if (open) {
+      out.add(m[3]);
+      FROM_SCAN_RE.lastIndex += m[1].length;
+      open = false;
+    }
+  }
+  for (const re of [SIDE_EFFECT_RE, CALL_RE]) {
     re.lastIndex = 0;
-    let m;
     while ((m = re.exec(text)) !== null) out.add(m[2]);
   }
+  readWithComments(text, out);
   return [...out];
 }
 
@@ -990,5 +1176,5 @@ function readPalette(root) {
 module.exports = {
   readPalette, malformedLines, cmp, UsageError, resolveDraft: entities.resolveDraft,
   buildMap, load, scanProject, tsconfigFamily, loadConfig, loadTsconfig, loadComponents, makeResolver, normalizeRel,
-  specifiersOf, nonLiteralLoads,
+  specifiersOf, nonLiteralLoads, quoteEnds,
 };

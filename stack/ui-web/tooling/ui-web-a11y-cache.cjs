@@ -17,6 +17,8 @@
 //       leaves in <dir> what the run decides by (UI-WA-99, UI-WEB-631): every key, the project as the findings are judged by it and, when
 //       no build is needed, the kept story list. `scan` reads that and computes no key, so what the install, the build or the start of the
 //       application writes changes no key and no decision. With --built it reads the index of the build and computes nothing.
+//   node ui-web-a11y-cache.cjs rebuild --record <file> --id <id> --out <dir>
+//       after a `scan` that a signal ended: publishes in <dir> the store of what the run record says was done and kept (UI-WA-117)
 
 'use strict';
 
@@ -28,8 +30,10 @@ const screensCore = require('../../ui/tooling/ui-screenshots-core.cjs');
 const a11y = require('../../ui/tooling/ui-a11y-core.cjs');
 const { raceDeadline, EXPIRED } = require('../../ui/tooling/ui-browser.cjs');
 const { statesOf } = require('../../ui/tooling/ui-screens.cjs');
+const { createStop } = require('../../ui/tooling/ui-open.cjs');
 const { createKeyer, NOT_IN_KEY, canonical, versionsOfTheJob } = require('./ui-web-shot-key.cjs');
 const shotStore = require('./ui-web-shot-store.cjs');
+const records = require('../../ui/tooling/ui-run-record.cjs');
 const { checkout, listDoubt, readIndex } = require('./ui-web-shot-cache.cjs');
 const { reach } = require('./ui-web-a11y-screens.cjs');
 const { loadConfig } = require('./ui-web-config.cjs');
@@ -337,6 +341,41 @@ function createKeeper({ root, out, storeDir, mode, env = process.env }) {
   };
   const screenKey = (id) => (Object.prototype.hasOwnProperty.call(screens, id) ? screens[id] : null);
 
+  // What the store keeps of a story, or null.
+  const storyEntry = (story, { params, result, state, taken, unkept, emulatesFocus }) => {
+    if (plan === null || unkept !== null) return null;
+    // A state with no root, a frame left out or a walk cut off is never kept (UI-WA-102).
+    if (state !== null && (result === null || (result.framesNotScanned || []).length > 0 || (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined))) return null;
+    try {
+      const data = { ds: params.ds || null, screen: null, state: params.state || null };
+      const key = keyFor(story, emulatesFocus);
+      if (key === null) return null;
+      // A taken story that this run does not check keeps the result the store holds for it.
+      const held = result !== null ? result : taken && kept !== null ? resultOf(kept.open.get(entryId.story(story.id), key)) : null;
+      return held === null ? { id: entryId.story(story.id), key, kind: 'params', data } : {
+        id: entryId.story(story.id), key, kind: 'story', data: { ...data, keyboard: held.keyboard },
+        png: Buffer.from(held.rawText !== undefined ? held.rawText : JSON.stringify(held.raw, null, 2)),
+      };
+    } catch (e) {
+      log(`a result is not kept: ${firstLine(e)}`);
+      return null;
+    }
+  };
+  // The same of a screen state.
+  const screenEntry = (id, result) => {
+    const keyed = screenKey(id);
+    if (keyed === null || result.failed !== undefined || result.unkept) return null;
+    // UI-WA-102: a dialog that was not found, a walk cut off and a frame left out are never kept.
+    const k = result.keyboard;
+    if (k.dialogMissing || (result.framesNotScanned || []).length > 0 || (k.cutOff !== null && k.cutOff !== undefined)) return null;
+    return { id: entryId.screen(id), key: keyed.key, kind: 'screen', data: { keyboard: k }, png: Buffer.from(result.rawText !== undefined ? result.rawText : JSON.stringify(result.raw, null, 2)) };
+  };
+  // UI-WA-117: writes the result file of an entry and gives what the run record holds of it.
+  const stage = (entry) => {
+    if (writer === null || entry === null) return null;
+    try { return writer.stage(entry); } catch (e) { log(`a result is not kept: ${firstLine(e)}`); return null; }
+  };
+
   return {
     counts,
     // What the engine judges by and lists the stories from, as the plan read them; null where it reads them itself.
@@ -363,37 +402,24 @@ function createKeeper({ root, out, storeDir, mode, env = process.env }) {
       return resultOf(kept.open.get(entryId.screen(id), keyed.key));
     },
     // `unchecked` is a story that stands for no state of the run: its `ds` and `state` alone are kept.
-    storyDone(story, { params, result, state, taken, unkept, emulatesFocus }) {
+    storyDone(story, facts) {
+      const { params, state, taken, unkept } = facts;
       seenParams.set(story.id, { ds: params.ds || null, screen: null, state: params.state || null });
       if (state !== null) counts[taken ? 'taken' : 'scanned'] += 1;
       if (plan !== null && state !== null && (unkept === a11y.UNWATCHED || unkept === a11y.UNJUDGED)) limitedStories.set(state, unkept);
-      if (plan === null || unkept !== null) return;
-      // A state with no root, a frame left out or a walk cut off is never kept (UI-WA-102).
-      if (state !== null && (result === null || (result.framesNotScanned || []).length > 0 || (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined))) return;
-      try {
-        const data = { ds: params.ds || null, screen: null, state: params.state || null };
-        const key = keyFor(story, emulatesFocus);
-        if (key === null) return;
-        // A taken story that this run does not check keeps the result the store holds for it.
-        const held = result !== null ? result : taken && kept !== null ? resultOf(kept.open.get(entryId.story(story.id), key)) : null;
-        add(held === null ? { id: entryId.story(story.id), key, kind: 'params', data } : {
-          id: entryId.story(story.id), key, kind: 'story', data: { ...data, keyboard: held.keyboard },
-          png: Buffer.from(held.rawText !== undefined ? held.rawText : JSON.stringify(held.raw, null, 2)),
-        });
-      } catch (e) {
-        log(`a result is not kept: ${firstLine(e)}`);
-      }
+      const entry = storyEntry(story, facts);
+      if (entry !== null) add(entry);
     },
     screenDone(id, { result, taken }) {
       counts[taken ? 'taken' : 'scanned'] += 1;
-      const keyed = screenKey(id);
-      if (keyed === null || result.failed !== undefined) return;
-      if (result.unkept) { unkeptScreens.set(id, result.unkept); return; }
-      // UI-WA-102: a dialog that was not found, a walk cut off and a frame left out are never kept.
-      const k = result.keyboard;
-      if (k.dialogMissing || (result.framesNotScanned || []).length > 0 || (k.cutOff !== null && k.cutOff !== undefined)) return;
-      add({ id: entryId.screen(id), key: keyed.key, kind: 'screen', data: { keyboard: k }, png: Buffer.from(result.rawText !== undefined ? result.rawText : JSON.stringify(result.raw, null, 2)) });
+      if (screenKey(id) !== null && result.failed === undefined && result.unkept) unkeptScreens.set(id, result.unkept);
+      const entry = screenEntry(id, result);
+      if (entry !== null) add(entry);
     },
+    stageStory: (story, facts) => stage(storyEntry(story, facts)),
+    stageScreen: (id, { result }) => stage(screenEntry(id, result)),
+    // UI-WA-117: what the job script needs to publish the store of a run that was ended.
+    head: () => ({ key: KEY_PROFILE.format, publish: writer !== null }),
     // What the driver watches the browser with, when a store is published.
     get keeping() {
       if (writer === null) return null;
@@ -437,6 +463,26 @@ function createKeeper({ root, out, storeDir, mode, env = process.env }) {
       if (published !== null) log(`published ${published.entries} entries, ${published.bytes} bytes`);
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// The store of a run that was ended (UI-WA-117)
+// ---------------------------------------------------------------------------
+
+// `id` tells this run's record from another; `out` is the output directory of the job.
+function rebuild({ record, id, out }) {
+  const read = records.read(record, id, LABEL);
+  const head = read === null ? undefined : read.lines.find((l) => l.store);
+  if (head === undefined || head.store.key !== KEY_PROFILE.format || head.store.publish !== true) return;
+  // UI-LAY-17: nothing of a state after the fifth one of the serial order that did not open.
+  const stop = createStop();
+  for (const l of read.lines) if (l.failed === true) stop.add(l.d);
+  const entries = read.lines.filter((l) => Array.isArray(l.kept) && l.d <= stop.last()).flatMap((l) => l.kept);
+  const published = store.rebuild(out, entries, { limit: shotStore.limitOf(process.env) });
+  if (published === null) return;
+  const limited = shotStore.limitLine(published);
+  if (limited !== null) log(limited);
+  log(`published ${published.entries} entries, ${published.bytes} bytes`);
 }
 
 // ---------------------------------------------------------------------------
@@ -553,12 +599,16 @@ function plan(o) {
 
 async function main(argv) {
   const command = argv[0];
-  const o = { mode: null, dir: null, elements: null, 'screen-ids': null, storybook: 'storybook-static', root: process.cwd(), built: false };
+  const o = { mode: null, dir: null, elements: null, 'screen-ids': null, storybook: 'storybook-static', root: process.cwd(), built: false, record: null, id: null, out: null };
   for (let i = 1; i < argv.length; i++) {
     const name = argv[i].replace(/^--/, '');
     if (name === 'built') o.built = true;
     else if (name in o && i + 1 < argv.length) o[name] = argv[++i];
-    else { o.dir = null; break; }
+    else { o.dir = null; o.record = null; break; }
+  }
+  if (command === 'rebuild' && o.record !== null && o.id !== null && o.out !== null) {
+    rebuild(o);
+    return 0;
   }
   if (command === 'fetch' && o.dir !== null && ['mr', 'push', 'full'].includes(o.mode)) {
     await fetchCommand(o);
@@ -569,7 +619,7 @@ async function main(argv) {
     process.stdout.write(['build', 'app', 'scan'].map((k) => `${k}=${todo[k] ? 'yes' : 'no'}\n`).join(''));
     return 0;
   }
-  process.stderr.write('usage: ui-web-a11y-cache.cjs fetch --mode mr|push|full --dir <dir> | plan --dir <dir> --elements <file> [--screen-ids <file>] [--storybook <dir>] [--built] [--root <dir>]\n');
+  process.stderr.write('usage: ui-web-a11y-cache.cjs fetch --mode mr|push|full --dir <dir> | plan --dir <dir> --elements <file> [--screen-ids <file>] [--storybook <dir>] [--built] [--root <dir>] | rebuild --record <file> --id <id> --out <dir>\n');
   return 2;
 }
 

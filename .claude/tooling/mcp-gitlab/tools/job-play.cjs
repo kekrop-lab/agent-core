@@ -1,4 +1,4 @@
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * tools/job-play.cjs — `job_play` (#427, child of the #426 audit). Plays
  * (starts) one manual job (`POST projects/:id/jobs/:job_id/play`) — the
@@ -75,6 +75,7 @@
 'use strict';
 
 const ctxLib = require('../context.cjs');
+const { createCall, sleep } = require('../call-context.cjs');
 
 // The two live-verified job statuses (see this file's own header) a job
 // actually sits in while waiting to be played: an ordinary manual job, and
@@ -90,11 +91,9 @@ const RETRY_BOUND_MS = 30000;
 const RETRY_FIRST_DELAY_MS = 1000;
 const RETRY_MAX_DELAY_MS = 5000;
 
-// Injectable so tests never wait (see setTimersForTest below).
-let timers = {
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-};
+// Injectable so tests never wait (see setTimersForTest below). An abort of `signal` ends the delay at once.
+const REAL_TIMERS = { now: () => Date.now(), sleep };
+let timers = REAL_TIMERS;
 
 function isUnplayable400(e) {
   return !!e && e.statusCode === 400 && /Unplayable Job/i.test(String(e.message));
@@ -103,10 +102,7 @@ function isUnplayable400(e) {
 module.exports = {
   // Test seam only: replaces the clock/sleep pair; call with no argument to restore.
   setTimersForTest(t) {
-    timers = t || {
-      now: () => Date.now(),
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    };
+    timers = t || REAL_TIMERS;
   },
   name: 'job_play',
   description:
@@ -120,7 +116,7 @@ module.exports = {
     required: ['jobId'],
     additionalProperties: false,
   },
-  async handler(args) {
+  async handler(args, call = createCall()) {
     const jobId = args && args.jobId;
     if (!Number.isInteger(jobId) || jobId <= 0) {
       return ctxLib.refusedResult('job_play requires a positive integer "jobId"');
@@ -157,7 +153,7 @@ module.exports = {
           if (!isUnplayable400(e)) throw e;
           const delay = Math.min(RETRY_FIRST_DELAY_MS * 2 ** retries, RETRY_MAX_DELAY_MS);
           if (timers.now() - startedAt + delay > RETRY_BOUND_MS) throw e;
-          await timers.sleep(delay);
+          await timers.sleep(delay, call.signal);
           // Re-read: a job that left manual/scheduled meanwhile is refused
           // as today, with no further POST.
           const nowRefusal = await precheck();

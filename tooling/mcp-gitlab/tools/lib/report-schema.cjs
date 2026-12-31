@@ -492,7 +492,7 @@ function validateDispatchEntry(entry) {
     if (entry.kind !== 'rework') {
       return refuse(
         'dispatch-merge-only',
-        '"mergeOnly": true is only meaningful on a "rework" round (a resumed session that only merges the default branch); an "initial" round is never merge-only',
+        '"mergeOnly": true is only meaningful on a "rework" round that only merges the default branch; an "initial" round is never merge-only',
         { kind: entry.kind },
       );
     }

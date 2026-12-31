@@ -187,6 +187,7 @@ const reworkCap = require('./lib/rework-cap.cjs');
 const modelPin = require('./lib/model-pin.cjs');
 const assigneeLib = require('./lib/assignee.cjs');
 const { markLoggedWindowsAndPersist } = require('./lib/logged-windows.cjs');
+const { lastEntryHistory } = require('./lib/agent-history.cjs');
 const { docFirstWarnings } = require('./lib/handoff-doc-first-warnings.cjs');
 
 // agent-core Task #610: the shape `handoff-signal.cjs`'s own result already
@@ -358,6 +359,9 @@ module.exports = {
         );
       }
 
+      // MCP-STAT-20: the round being accepted is the report's last entry BEFORE a round is opened below.
+      const agentHistory = await lastEntryHistory(client, projectId, a.iid);
+
       // ---- Round-declaration gate into a dispatchable stage (#558 — see
       // file header, and status-transition.cjs's own for the full
       // reasoning). Runs AFTER both checks above already passed, BEFORE
@@ -466,6 +470,7 @@ module.exports = {
         sessionIdWarning,
         timeLogMarking,
         warnings,
+        agentHistory,
       });
     });
   },

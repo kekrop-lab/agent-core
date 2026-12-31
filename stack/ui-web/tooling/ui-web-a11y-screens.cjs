@@ -25,6 +25,7 @@ const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { statesOf } = require('../../ui/tooling/ui-screens.cjs');
 const { createFileSelection } = require('../../ui/tooling/ui-screenshots-core.cjs');
 const { CONFIG_REL, ConfigError, loadConfig } = require('./ui-web-config.cjs');
+const sourceMaps = require('../../ui/tooling/ui-source-maps.cjs');
 
 const { cmp } = linkage;
 const TEST_FILE_RE = /\.(?:spec|test)\./;
@@ -119,7 +120,8 @@ function configured(root, rel, key, fallback) {
 function changedPaths(repoRoot, target) {
   const r = cp.spawnSync('git', ['-C', repoRoot, 'diff', '--name-only', '--no-renames', '--relative', '--ignore-submodules=none', '-z', `${target}...HEAD`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (r.error || r.status !== 0) throw new affected.FailError(`git diff against ${JSON.stringify(target)} failed: ${r.error ? r.error.message : r.stderr.trim()}`);
-  return r.stdout.split('\0').filter((p) => p !== '');
+  // UI-WEB-699, UI-WA-94: a layer config file whose change is its source-map switch alone is no changed path.
+  return sourceMaps.withoutSwitchChanges(repoRoot, target, r.stdout.split('\0').filter((p) => p !== ''));
 }
 
 // What a changed path is to the selection: (path relative to the repository root) -> null when the selection accounts for it, else the

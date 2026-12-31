@@ -62,11 +62,11 @@ Every `awk` run on foreign content (including the blank-line-collapsing pass) is
 Hook entries point at the vendored `.claude/tooling/hooks/` paths and are merged with `node` (a JSON parser, not `sed`), so every other key survives. An entry already wired at any non-canonical path (an older hand-copied `.claude/hooks/...` entry included) is left untouched and reported in one summary line, never migrated or duplicated. A file that is not valid JSON or not a JSON object is refused, never overwritten.
 No `subagentStatusLine` key is ever added or set; what happens to one the file holds is VEN-ROW-10 and VEN-ROW-11.
 
-### VEN-WIRE-10 — The wired hooks are PreToolUse guards, after-command hints and SessionStart notices
+### VEN-WIRE-10 — The wired hooks are PreToolUse guards, after-command hints, SessionStart notices and the session name
 - **kind:** info
 
 PreToolUse guards include `session-hygiene`, `glab-identity`, `bash-host-guard`, `commit-message-guard` (closing keyword in a commit message), `commit-identity-guard` (author not matching `project_params.md` section 7), `git-bans-guard` (repointing the push remote, credential-shaped arguments, force-push, `--no-verify`), `vendored-file-write-fence`, `script-allowlist-guard`, `push-credential-guard`, `gitlab-fence` and `gitlab-secrets-file-fence`.
-`after-command-hints.cjs` is wired on PostToolUse and PostToolUseFailure (`Bash|PowerShell`) as one table of pattern and hint rows. SessionStart runs `version-check.cjs` (pin versus latest tag) and `parked-tasks.cjs`. The set is whatever `bootstrap.sh` wires; this list is not exhaustive.
+`after-command-hints.cjs` is wired on PostToolUse and PostToolUseFailure (`Bash|PowerShell`) as one table of pattern and hint rows. SessionStart runs `version-check.cjs` (pin versus latest tag) and `parked-tasks.cjs`; UserPromptSubmit runs `session-name.cjs`. The set is whatever `bootstrap.sh` wires; this list is not exhaustive.
 
 ### VEN-WIRE-11 — No PreToolUse guard resolves the acting role, because a hook cannot tell which role is acting
 - **kind:** info

@@ -24,7 +24,7 @@
 #   agent-core-own-<purpose>   the `image:` of the own jobs whose tool set `agent-core-ci` does not match (TOOL-IMG-11):
 #                              own-coreutils (tests-core-coreutils, revendor-rehearsal), own-curl (tests-core-curl,
 #                              verified-tree-probe), own-alpine (tests-alpine), own-publish (publish-release), own-eslint
-#                              (tests-eslint); internal to this repository, named by no shipped file
+#                              (tests-eslint), own-parsers (tests-readers); internal to this repository, named by no shipped file
 # A test (tests/ci-tool-images.test.sh) keeps those references equal to the tags below.
 #
 # Tag reuse (TOOL-IMG-7): `check-image-tags` runs first in every merge request pipeline and FAILS when a Dockerfile differs
@@ -181,4 +181,20 @@ build-image-own-eslint:
       changes:
         paths:
           - 'scripts/docker/agent-core-own-eslint/**/*'
+        compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'
+
+build-image-own-parsers:
+  extends: .container-image-build
+  stage: .pre
+  needs: [check-image-tags]
+  variables:
+    IMAGE_BUILD_DOCKERFILE: "scripts/docker/agent-core-own-parsers/Dockerfile"
+    IMAGE_BUILD_CONTEXT: "$CI_PROJECT_DIR/scripts/docker/agent-core-own-parsers"
+    IMAGE_BUILD_IMAGE: "$CI_REGISTRY_IMAGE/agent-core-own-parsers"
+    IMAGE_BUILD_TAG: "2"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths:
+          - 'scripts/docker/agent-core-own-parsers/**/*'
         compare_to: 'refs/heads/$CI_DEFAULT_BRANCH'

@@ -134,6 +134,7 @@ const { errorResult, okResult, withClient } = require('./lib/handler-utils.cjs')
 // agent-core Task #602: every report-touching call also sweeps dispatches[]'s
 // own all-null entries — see tools/lib/token-split-resolve.cjs's own header.
 const { resolveTokenSplit, applySweepToReport } = require('./lib/token-split-resolve.cjs');
+const { historiesFor } = require('./lib/agent-history.cjs');
 
 module.exports = {
   name: 'report_patch_dispatch',
@@ -289,6 +290,11 @@ module.exports = {
     if (!persisted.ok) {
       return errorResult(`${persisted.rule}: ${persisted.reason} — ${JSON.stringify(persisted)}`);
     }
-    return okResult({ noteId: found.note.id, report, tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs });
+    return okResult({
+      noteId: found.note.id,
+      report,
+      closedHistories: historiesFor(report.dispatches, patch.close === true ? [seq] : []),
+      tokenSplitResolvedSeqs: tokenSplitSweep.resolvedSeqs,
+    });
   }),
 };

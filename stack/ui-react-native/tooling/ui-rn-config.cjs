@@ -15,6 +15,8 @@
 //              [{id, path, steps?}]; id is a lower-case slug, unique; path starts
 //              with "/"; a step is {click: "<CSS selector>"} or {press: "<key>"}   default []
 //   boardWidths  list of widths of the board's width switch; read and validated by ui-board.cjs only (UI-BRD-77), accepted and ignored here
+//   storybookSourceMaps  boolean: false leaves the source maps out of the Storybook build the board jobs store (UI-RN-79); default true.
+//              Every reader checks the type and takes no other meaning from it (ui-source-maps.cjs)
 // No key says where the entities, their style files, samples, baselines or screen components lie: all of them are
 // found through the entities (ui-entities.cjs, UI-RN-66). The keys `baselines` and `screenDirs` of the old layout are
 // refused with a message that names the migration section. Paths are relative to the application root, with "/" separators. Any
@@ -30,13 +32,14 @@ const uiRoot = require('../../ui/tooling/ui-root.cjs');
 const { discover, MIGRATION } = require('../../ui/tooling/ui-entities.cjs');
 const { parseScreens } = require('../../ui/tooling/ui-screens.cjs');
 const { toleranceKeyError } = require('../../ui/tooling/ui-png.cjs');
+const { SWITCH_KEY, switchError } = require('../../ui/tooling/ui-source-maps.cjs');
 
 const CONFIG_REL = '.claude/ui-react-native.json';
 const PATH_KEYS = ['style', 'tokens'];
 const TOLERANCE_KEYS = ['channelTolerance', 'pixelTolerance'];
 // Not read here: the board validates its shape (UI-BRD-77, UI-BRD-36); this reader only must not call it unknown.
 const BOARD_KEYS = ['boardWidths'];
-const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS];
+const KNOWN_KEYS = [...PATH_KEYS, 'viewport', 'screens', ...TOLERANCE_KEYS, ...BOARD_KEYS, SWITCH_KEY];
 // The keys of the old layout (UI-RN-66): the entities say where these things lie now, so a project that still has
 // one is not migrated.
 const OLD_LAYOUT_KEYS = ['baselines', 'screenDirs'];
@@ -82,6 +85,9 @@ function loadConfig(root) {
       cfg.screens = parseScreens(raw.screens, ConfigError, root, CONFIG_REL);
     } else if (BOARD_KEYS.includes(key)) {
       // Read and validated by ui-board.cjs only (UI-BRD-77): every other reader accepts the key and ignores its value.
+    } else if (key === SWITCH_KEY) {
+      const complaint = switchError(CONFIG_REL, raw[key]);
+      if (complaint !== null) throw new ConfigError(complaint);
     } else if (OLD_LAYOUT_KEYS.includes(key)) {
       throw new ConfigError(`config: unknown key "${key}" in ${CONFIG_REL}: it belongs to the old layout and is not read any more; remove it and migrate as described in ${MIGRATION}`);
     } else {

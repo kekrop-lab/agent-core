@@ -80,9 +80,9 @@ A pair that differs in several facts at one width gives one line for each, and n
 
 ### UI-WEB-316 — A sample or a story that cannot be rendered is the finding `SAMPLE-DRIFT <path> <state>@<width> render sample=<value> story=<value>`, followed by `: <message>` when a failed side has one
 - **kind:** req
-- **depends:** UI-WEB-305, UI-WEB-315
+- **depends:** UI-WEB-305, UI-WEB-315, UI-WEB-687
 
-A pair is a render failure at a width when its sample file cannot be read or loaded, when the story does not render, or when the snapshot of either cannot be taken. The pair is then neither compared nor skipped: the one `render` line is printed, with `ok` for the side that rendered and a one-word reason (`unreadable`, `no-root` or `error`) for the side that did not.
+A pair is a render failure at a width when its sample file cannot be read or loaded, when the opened story does not render, or when the snapshot of either cannot be taken. The pair is then neither compared nor skipped: the one `render` line is printed, with `ok` for the side that rendered and a one-word reason (`unreadable`, `no-root` or `error`) for the side that did not.
 The line is printed for the pair, once per width, whichever side failed.
 The values and their words do not change with a message.
 When a failed side has a message, the line ends with `: <message>` after the two values. It is the first non-empty line of that side's error, as it is (for the story: the story id and the first line of the `play` error). When both sides have one, the story's comes first, then the sample's, separated by `; `.

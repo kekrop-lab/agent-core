@@ -27,6 +27,8 @@
 //            (UI-WA-42); the job runs it before it starts the application.
 // self-test  runs the same checks on a broken and a clean fixture and on sixteen screens and fails unless the findings are
 //            exactly the expected ones.
+// A story or screen state that does not open in time is opened once more; failing again it is a finding and the run goes on, and
+// after 5 of them it stops (UI-LAY-15..17, ui-open.cjs).
 // Exit: 0 clean; 1 findings or a failed run (the browser cannot start, a story fails to render, no readable
 // index.json); 2 usage error or bad config. No option and no variable skips a check or substitutes a browser:
 // `runScan` takes its browser driver as a parameter for the tests of the layer, and the command line never
@@ -55,6 +57,8 @@ const png = require('./ui-png.cjs');
 const uiRoot = require('./ui-root.cjs');
 const browserLib = require('./ui-browser.cjs');
 const fixtures = require('./ui-a11y-fixtures.cjs');
+const opening = require('./ui-open.cjs');
+const records = require('./ui-run-record.cjs');
 
 // UI-WA-6: exactly these rule tags; best-practice and experimental rules are not run.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -82,7 +86,7 @@ const FRAME_SCAN_TIMEOUT_MS = 30000;
 const FRAME_PROBE_TIMEOUT_MS = 5000;
 const FOCUS_MARGIN = 8;
 const STEP_TIMEOUT_MS = 10000;
-const { STORY_TIMEOUT_MS, EXPIRED, raceDeadline } = browserLib;
+const { STORY_TIMEOUT_MS, EXPIRED, raceDeadline, underOwnLimit, limitPage, hasFrozen, answered } = browserLib;
 // UI-WA-28: the longest a `setup` script may take to settle.
 const SETUP_TIMEOUT_MS = 30000;
 // UI-WA-19: a state with no `setup` is scanned once the network is idle and the DOM has had no mutation for SETTLE_QUIET_MS, the
@@ -96,7 +100,7 @@ const SELF_TEST_VIEWPORT = { width: 1280, height: 800 };
 
 // UI-WA-102: the longest a browser context, a browser, its server or the watch of the kept results is waited for. A call of the browser
 // driver that never settles would hold the job until the limit of its CI job. A healthy close takes well under a second.
-const CLOSE_TIMEOUT_MS = 15000;
+const { CLOSE_TIMEOUT_MS } = opening;
 // Why a state that ran into that limit while its requests were watched is not kept. The log of a run that keeps results names it.
 const UNWATCHED = 'its requests could not be watched';
 const UNJUDGED = 'its requests could not be judged in time';
@@ -488,7 +492,7 @@ async function focusAgrees(page, silent, unanswering, answerMs, holders) {
   const hasFocus = async (frame) => {
     if (unanswering.has(frame) || (silent.has(frame) && frame.url() === '')) return null;
     try {
-      const answer = await raceDeadline(frame.evaluate(() => document.hasFocus()), Date.now() + answerMs);
+      const answer = await raceDeadline(underOwnLimit(() => frame.evaluate(() => document.hasFocus())), Date.now() + answerMs);
       if (answer !== EXPIRED) return answer;
       unanswering.add(frame);
     } catch (_) { /* gone or navigating */ }
@@ -529,7 +533,7 @@ async function awaitFocus(page, silent, unanswering, none, timeoutMs, holders = 
   for (let held = 0; ;) {
     let agrees = false;
     try {
-      agrees = await raceDeadline(focusAgrees(page, silent, unanswering, timeoutMs / 2, holders), deadline);
+      agrees = await raceDeadline(underOwnLimit(() => focusAgrees(page, silent, unanswering, timeoutMs / 2, holders)), deadline);
     } catch (_) { /* a frame is removed or navigating */ }
     held = agrees === true ? held + 1 : 0;
     if (held >= needed) return false;
@@ -574,7 +578,7 @@ async function awaitDraw(frames, draws, timeoutMs) {
       return true;
     };
     try {
-      const drawn = await raceDeadline(draw(), Date.now() + timeoutMs);
+      const drawn = await raceDeadline(underOwnLimit(draw), Date.now() + timeoutMs);
       if (drawn === EXPIRED) {
         draws.expired = true;
         draws.drawn.delete(frame);
@@ -602,7 +606,7 @@ async function readFrame(page, onReveal, silent, waits = newWaits()) {
     return Object.assign(await handle.evaluate(identifyInFrame), { handle });
   };
   try {
-    const found = await raceDeadline(read(), Date.now() + FRAME_READ_TIMEOUT_MS);
+    const found = await raceDeadline(underOwnLimit(read), Date.now() + FRAME_READ_TIMEOUT_MS);
     if (found === EXPIRED) lapse(waits, 'a frame did not say what has its focus in time');
     return found === EXPIRED ? null : found;
   } catch (_) {
@@ -615,7 +619,7 @@ async function readFrame(page, onReveal, silent, waits = newWaits()) {
 // the element of the frame that had it. A frame that is gone by now is left as it is: the next press reads it.
 async function focusInFrame(inner, waits) {
   try {
-    const done = await raceDeadline(inner.handle.evaluate((el) => el.focus({ preventScroll: true, focusVisible: true })), Date.now() + FRAME_READ_TIMEOUT_MS);
+    const done = await raceDeadline(underOwnLimit(() => inner.handle.evaluate((el) => el.focus({ preventScroll: true, focusVisible: true }))), Date.now() + FRAME_READ_TIMEOUT_MS);
     if (done === EXPIRED) lapse(waits, 'a frame did not take the focus back in time');
   } catch (_) { /* navigated or removed */ }
 }
@@ -975,7 +979,7 @@ async function walk(p, page, viewport, rootMark, { dialog = false, isScreen = fa
   if (typeof page.frames === 'function') {
     for (const frame of page.frames()) {
       try {
-        const lapsed = await raceDeadline(frame.evaluate(() => window.__uiA11yLapsed === true), Date.now() + FRAME_READ_TIMEOUT_MS);
+        const lapsed = await raceDeadline(underOwnLimit(() => frame.evaluate(() => window.__uiA11yLapsed === true)), Date.now() + FRAME_READ_TIMEOUT_MS);
         if (lapsed === true) lapse(waits, 'a smooth scroll did not come to rest in time');
         else if (lapsed === EXPIRED) lapse(waits, 'a frame did not answer in time');
       } catch (_) { /* the frame is gone */ }
@@ -1007,9 +1011,9 @@ function violationsOf(raw) {
   return violations;
 }
 
-// The value of the promise, or an error once `ms` have passed.
-async function answerWithin(promise, ms) {
-  const value = await raceDeadline(promise, Date.now() + ms);
+// The value of what `ask` asks the frame, or an error once `ms` have passed: a bound of its own (UI-WA-83), so no limit of a call.
+async function answerWithin(ask, ms) {
+  const value = await raceDeadline(underOwnLimit(ask), Date.now() + ms);
   if (value === EXPIRED) throw new SilentFrameError(`a frame did not answer within ${ms} ms`);
   return value;
 }
@@ -1035,7 +1039,7 @@ function frameBoundBuilder(AxeBuilder, page, leftOut, probeTimeoutMs, silent) {
   };
   // Null for success, else the error: a question that no one comes to read is never an unhandled rejection.
   const outcome = (work) => work.then(() => null, (e) => e);
-  const probe = (frame) => answerWithin(requireScripts(frame), probeTimeoutMs);
+  const probe = (frame) => answerWithin(() => requireScripts(frame), probeTimeoutMs);
   const children = () => page.frames().filter((frame) => frame !== page.mainFrame());
   const unloaded = () => Promise.resolve(new SilentFrameError('a lazy frame did not load'));
   const probed = new Map(children().map((frame) => [frame, silent.has(frame) ? unloaded() : outcome(probe(frame))]));
@@ -1048,8 +1052,8 @@ function frameBoundBuilder(AxeBuilder, page, leftOut, probeTimeoutMs, silent) {
   class FrameBoundBuilder extends AxeBuilder {
     // Not `super.inject`: it gives a frame 1 s of its own to take the source in and leaves out a frame that is only slow.
     async takeSource(frame) {
-      await answerWithin(frame.evaluate(this.script()), probeTimeoutMs);
-      await answerWithin(this.axeConfigure().then((configure) => frame.evaluate(configure)), probeTimeoutMs);
+      await answerWithin(() => frame.evaluate(this.script()), probeTimeoutMs);
+      await answerWithin(() => this.axeConfigure().then((configure) => frame.evaluate(configure)), probeTimeoutMs);
     }
 
     async prepare(frame) {
@@ -1079,7 +1083,7 @@ function frameBoundBuilder(AxeBuilder, page, leftOut, probeTimeoutMs, silent) {
     // A child frame is handed on as its two calls, each bounded.
     async runPartialRecursive(frame, context) {
       if (frame === page.mainFrame() || frame.bounded === true) return super.runPartialRecursive(frame, context);
-      const call = (method) => (...args) => failing(frame, answerWithin(frame[method](...args), FRAME_SCAN_TIMEOUT_MS));
+      const call = (method) => (...args) => failing(frame, answerWithin(() => frame[method](...args), FRAME_SCAN_TIMEOUT_MS));
       return super.runPartialRecursive({ bounded: true, evaluate: call('evaluate'), evaluateHandle: call('evaluateHandle') }, context);
     }
   }
@@ -1095,7 +1099,7 @@ async function frameTargets(p, page, rootMark, frames) {
   for (let frame of frames) {
     try {
       while (frame.parentFrame() !== null && frame.parentFrame() !== page.mainFrame()) frame = frame.parentFrame();
-      const element = await answerWithin(frame.frameElement(), FRAME_READ_TIMEOUT_MS);
+      const element = await answerWithin(() => frame.frameElement(), FRAME_READ_TIMEOUT_MS);
       targets.push(await page.evaluate((el) => window.__uiA11y.targetOfElement(el), element));
     } catch (_) { /* the frame is detached */ }
   }
@@ -1130,7 +1134,7 @@ async function loadLazyFrames(page, waits = newWaits()) {
       await visit(child);
     } catch (_) { /* the frame is gone */ }
   }));
-  const visited = await raceDeadline(visit(page.mainFrame()), Date.now() + FRAME_READ_TIMEOUT_MS);
+  const visited = await raceDeadline(underOwnLimit(() => visit(page.mainFrame())), Date.now() + FRAME_READ_TIMEOUT_MS);
   const silent = new Set(set.map((s) => s.child).filter((child) => child.url() === ''));
   if (visited === EXPIRED || silent.size > 0) lapse(waits, 'a lazy frame did not load in time');
   for (const { element, was } of set) {
@@ -1154,7 +1158,7 @@ async function settleStep(pg, waits = newWaits()) {
 // and a lazy one that is out of view never loads.
 async function settleLoaded(page, waits = newWaits()) {
   const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-  if ((await raceDeadline(settleStep(page, waits), deadline)) === EXPIRED || !(await browserLib.waitQuiet(page, SETTLE_QUIET_MS, deadline, { retryErrors: true }))) {
+  if ((await raceDeadline(underOwnLimit(() => settleStep(page, waits)), deadline)) === EXPIRED || !(await browserLib.waitQuiet(page, SETTLE_QUIET_MS, deadline, { retryErrors: true }))) {
     lapse(waits, 'the page did not come to rest in time');
   }
 }
@@ -1216,10 +1220,12 @@ async function tagDialog(page, selector, mark, timeoutMs = STEP_TIMEOUT_MS) {
   }
 }
 
+// openStory and checkScreen throw ui-open.cjs's NotOpenedError when the state does not open in time, with the page that hung
+// closed; `runScan` then calls them once more.
 // A driver is { openStory(storyId) -> {ds, state}, checkStory(ds, worker, {emulatesFocus}) -> result|null, checkUrl(url, ds) -> result|null,
 // checkScreen(baseUrl, screen) -> {failed}|result, close() }; a result is {violations: [{rule, target}], raw,
-// keyboard: {unreachable, notVisible, trap}}; takeBlocked() -> [{url, where}], the requests aborted since the last call
-// (UI-WA-24). `runScan` knows nothing else about the browser.
+// keyboard: {unreachable, notVisible, trap}}; takeBlocked() -> [{url, where, key}], the requests aborted since the last call
+// (UI-WA-24), `key` naming the story or screen state as `story <id>` or `screen <id>`. `runScan` knows nothing else about the browser.
 // appOrigin: the origin of the application's base URL, or null; its requests are allowed besides 127.0.0.1 and the local schemes.
 // True when the promise settles (either way) within `ms`; false on expiry. The timer is always cleared. A promise that
 // rejects counts as settled: the caller reads the failure from the promise itself.
@@ -1257,7 +1263,9 @@ function trackRequests(page) {
 // keeping: {story(context, server) -> {reset(), verdict()}, screen(context, id) -> {finish()}} — what a run that keeps results watches the
 // browser with (UI-WA-100, UI-WA-102); `verdict` and `finish` give why the state is not kept, or null. The result of a screen then has
 // that as `unkept`, and `storyUnkept` gives it for the story last opened.
-async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, frameProbeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, focusTimeoutMs = FRAME_READ_TIMEOUT_MS, workers = 1, keeping = null, closeTimeoutMs = CLOSE_TIMEOUT_MS }) {
+// navigationTimeoutMs and markerTimeoutMs: the limits of the navigation and of the wait for the marker of Storybook (UI-LAY-15),
+// the fixed ones unless a test of the driver narrows them.
+async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeoutMs = SETUP_TIMEOUT_MS, frameProbeTimeoutMs = FRAME_PROBE_TIMEOUT_MS, focusTimeoutMs = FRAME_READ_TIMEOUT_MS, workers = 1, keeping = null, closeTimeoutMs = CLOSE_TIMEOUT_MS, navigationTimeoutMs = opening.NAVIGATION_TIMEOUT_MS, markerTimeoutMs = STORY_TIMEOUT_MS, callTimeoutMs = opening.CALL_TIMEOUT_MS }) {
   const rootMarkAttr = `data-${p.name}-root`;
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
@@ -1282,14 +1290,14 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
     const pages = [];
     const makeWorker = async () => {
       const w = { label: { text: 'startup' } };
-      const context = await browserLib.newContext(browser, viewport, {
+      const context = await browserLib.newContext(await screenBrowser(), viewport, {
         allowOrigin: appOrigin || null,
         onBlocked: (url) => blocked.push({ url, label: w.label }),
       });
       w.context = context;
       const watch = keeping === null ? null : await bounded(keeping.story(context, async () => (await server.get()).url));
       w.watch = watch === EXPIRED ? null : watch;
-      w.page = await context.newPage();
+      w.page = limitPage(await context.newPage(), callTimeoutMs);
       w.waits = newWaits();
       return w;
     };
@@ -1300,7 +1308,46 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
       if (pages[worker] === undefined) pages[worker] = await makeWorker();
       return pages[worker];
     };
+    // UI-LAY-15: the page that hung is closed with its context and never used again; what it asked for is of no state.
+    const discard = async (worker, what) => {
+      const hung = pages[worker];
+      delete pages[worker];
+      if (!(await opening.closeHung(hung.context, closeTimeoutMs))) giveUp(`${what}: its browser context`);
+      blocked = blocked.filter((b) => b.label !== hung.label);
+    };
+    const showStory = async (w, storyId) => {
+      const { page } = w;
+      const { url } = await server.get();
+      w.waits = newWaits();
+      if (w.watch !== null) w.watch.reset();
+      await opening.reached(page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`, { timeout: navigationTimeoutMs }), `the story ${storyId}`);
+      // Storybook marks the body when the story is shown or when it failed to render.
+      await opening.reached(page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: markerTimeoutMs }), `the story ${storyId}`);
+      if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
+      // UI-WA-55: the story is waited for (content, completed render with its play, quiet DOM) before it is settled, scanned and walked;
+      // what is left of the 10 s shared with the root wait goes to checkStory.
+      const rendered = await browserLib.waitForStoryRendered(page, storyId);
+      w.rootWaitMs = rendered.rootWaitMs;
+      if (rendered.lapsed) lapse(w.waits, 'no content came in time');
+      if (await browserLib.settle(page, { hideToggle: true })) lapse(w.waits, 'an image did not load in time');
+      const params = await page.evaluate((attrs) => ({
+        ds: document.body.getAttribute(attrs.ds),
+        state: document.body.getAttribute(attrs.state),
+      }), p.storyAttrs);
+      if (params.ds && params.state) w.label.text = `${params.ds} ${params.state}`;
+      return params.ds && params.state ? params : { ds: null, state: null };
+    };
     // With `wait`, a root that is absent is waited for (UI-WEB-65, browserLib.waitForRoot); null only after that.
+    // UI-LAY-18, UI-LAY-19: what a driver call does with the page of a worker; a page that froze is closed and never used again.
+    const onPage = async (worker, what, fn) => {
+      const w = await workerOf(worker);
+      try {
+        return await answered(w.page, what, () => fn(w));
+      } catch (e) {
+        if (e instanceof opening.NotOpenedError) await discard(worker, what);
+        throw e;
+      }
+    };
     const checkRoot = async (w, ds, wait, story) => {
       const { page } = w;
       const { rootWaitMs } = w;
@@ -1315,45 +1362,34 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
     };
     return {
       async openStory(storyId, worker = 0) {
-        const w = await workerOf(worker);
-        const { page } = w;
-        const { url } = await server.get();
-        w.label = { text: `story ${storyId}` };
-        const label = w.label;
-        w.waits = newWaits();
-        if (w.watch !== null) w.watch.reset();
-        await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
-        // Storybook marks the body when the story is shown or when it failed to render.
-        await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
-        if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
-        // UI-WA-55: the story is waited for (content, completed render with its play, quiet DOM) before it is settled, scanned and walked;
-        // what is left of the 10 s shared with the root wait goes to checkStory.
-        const rendered = await browserLib.waitForStoryRendered(page, storyId);
-        w.rootWaitMs = rendered.rootWaitMs;
-        if (rendered.lapsed) lapse(w.waits, 'no content came in time');
-        if (await browserLib.settle(page, { hideToggle: true })) lapse(w.waits, 'an image did not load in time');
-        const params = await page.evaluate((attrs) => ({
-          ds: document.body.getAttribute(attrs.ds),
-          state: document.body.getAttribute(attrs.state),
-        }), p.storyAttrs);
-        if (params.ds && params.state) label.text = `${params.ds} ${params.state}`;
-        return params.ds && params.state ? params : { ds: null, state: null };
+        await workerOf(worker);
+        try {
+          return await onPage(worker, `story ${storyId}`, (w) => {
+            w.label = { text: `story ${storyId}`, key: `story ${storyId}` };
+            return showStory(w, storyId);
+          });
+        } catch (e) {
+          if (e instanceof browserLib.BrowserError) throw e;
+          // No error of an opening leaves a Node stack trace (UI-LAY-16).
+          throw new browserLib.BrowserError(`the story ${storyId} cannot be opened: ${String(e.message).split('\n')[0]}`);
+        }
       },
-      async checkStory(ds, worker = 0, story = {}) { return checkRoot(await workerOf(worker), ds, true, story); },
+      async checkStory(ds, worker = 0, story = {}) { return onPage(worker, `the story of ${ds}`, (w) => checkRoot(w, ds, true, story)); },
       async storyUnkept(worker = 0) {
         const w = await workerOf(worker);
         if (w.watch === null) return keeping === null ? 'nothing watches it' : UNWATCHED;
         if (w.waits.why !== null) return w.waits.why;
-        const verdict = await bounded(w.watch.verdict(w.page));
+        const verdict = await bounded(underOwnLimit(() => w.watch.verdict(w.page)));
         return verdict === EXPIRED ? UNJUDGED : verdict;
       },
       async checkUrl(url, ds) {
-        const w = await workerOf(0);
-        w.label = { text: `self-test ${ds}` };
-        w.waits = newWaits();
-        await w.page.goto(url);
-        await browserLib.settle(w.page, { hideToggle: true });
-        return checkRoot(w, ds);
+        return onPage(0, `self-test ${ds}`, async (w) => {
+          w.label = { text: `self-test ${ds}` };
+          w.waits = newWaits();
+          await w.page.goto(url);
+          await browserLib.settle(w.page, { hideToggle: true });
+          return checkRoot(w, ds);
+        });
       },
       async checkScreen(baseUrl, screen, worker) {
         if (worker !== undefined && pages[worker] !== undefined) {
@@ -1362,7 +1398,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
           // The page held the last story only; whatever it still requests is of no state of the run.
           if ((await bounded(idle.context.close().catch(() => {}))) === EXPIRED) giveUp(`the browser context of the stories before screen ${screen.id}`);
         }
-        const label = { text: `screen ${screen.id}` };
+        const label = { text: `screen ${screen.id}`, key: `screen ${screen.id}` };
         // UI-WA-27: every state gets a browser context of its own, so a cookie, web storage or service worker set by the
         // `setup` or the steps of one state never reaches the next state or screen. The same blocked-request rule applies.
         const stateContext = await browserLib.newContext(await screenBrowser(), viewport, {
@@ -1372,23 +1408,42 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
         const waits = newWaits();
         let watch = null;
         let judgedResult = null;
+        let hung = false;
         // UI-WA-100: the requests are judged before the context closes, which would end the ones still open.
         const judged = async (result) => {
           judgedResult = result;
           if (watch !== null && result.failed === undefined) result.unkept = waits.why !== null ? waits.why : await watch.finish();
           return result;
         };
+        let sp = null;
         try {
           if (keeping !== null) {
             const ready = await bounded(keeping.screen(stateContext, screen.id));
             watch = ready === EXPIRED ? { finish: async () => UNWATCHED } : ready;
           }
-          const sp = await stateContext.newPage();
+          sp = limitPage(await stateContext.newPage(), callTimeoutMs);
+          return await answered(sp, `the screen ${screen.id}`, scanState);
+        } catch (e) {
+          hung = hung || e instanceof opening.NotOpenedError;
+          throw e;
+        } finally {
+          // A result that was read stays a finding of the run; it is only not kept.
+          const closing = stateContext.close();
+          // A page that hung may not let its context close cleanly; that must not replace the reason the state did not open.
+          if ((await bounded(hung ? closing.catch(() => {}) : closing)) === EXPIRED) {
+            giveUp(`screen ${screen.id}: its browser context`);
+            if (judgedResult !== null) judgedResult.unkept = 'its browser context did not close in time';
+          }
+          // As for a story (discard): the page that hung leaves no line of its requests.
+          if (hung) blocked = blocked.filter((b) => b.label !== label);
+        }
+        async function scanState() {
           const requests = trackRequests(sp);
           let response;
           try {
-            response = await sp.goto(`${baseUrl}${screen.path}`, { waitUntil: 'load' });
+            response = await opening.reached(sp.goto(`${baseUrl}${screen.path}`, { waitUntil: 'load', timeout: navigationTimeoutMs }), `the screen ${screen.id}`);
           } catch (e) {
+            if (e instanceof opening.NotOpenedError) throw e;
             // No answer at all is a failed run, not a status: the application is not what the config says it is.
             throw new browserLib.BrowserError(`the screen ${screen.id} cannot be opened at ${baseUrl}${screen.path}: ${String(e.message).split('\n')[0]}`);
           }
@@ -1398,7 +1453,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
           // the start ends as the same finding. A setup is the declared readiness and skips the wait.
           if (screen.setup === null || screen.setup === undefined) {
             const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-            const images = await raceDeadline(browserLib.settle(sp), deadline);
+            const images = await raceDeadline(underOwnLimit(() => browserLib.settle(sp)), deadline);
             if (images === EXPIRED || !(await browserLib.waitQuiet(sp, SETTLE_QUIET_MS, deadline, { requests, retryErrors: true }))) return { failed: 'settle' };
             if (images) lapse(waits, 'an image did not load in time');
           } else if (await browserLib.settle(sp)) {
@@ -1410,7 +1465,7 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
           if (screen.setup !== null && screen.setup !== undefined) {
             const arg = { screen: screen.screen, state: screen.state, path: screen.path };
             let error = null;
-            const run = sp.evaluate(`(async function () {\n${screen.setup}\n}).call(undefined, ${JSON.stringify(arg)})`).catch((e) => { error = e; });
+            const run = underOwnLimit(() => sp.evaluate(`(async function () {\n${screen.setup}\n}).call(undefined, ${JSON.stringify(arg)})`)).catch((e) => { error = e; });
             // UI-WA-30: a script that does not settle in time is the same finding as one that throws. It stays pending in
             // the page; closing the context below ends it.
             if (!(await settlesWithin(run, setupTimeoutMs)) || error !== null) return { failed: 'setup' };
@@ -1454,16 +1509,10 @@ async function createDriver(p, { viewport, storybookDir, appOrigin, setupTimeout
           if (left) await sp.evaluate(() => window.__uiA11y.removeAside()).catch(() => {});
           if (await sp.locator(`[${dialogMark}]`).first().isVisible()) result.keyboard.escapeNotClosed = dialogTarget;
           return await judged(result);
-        } finally {
-          // A result that was read stays a finding of the run; it is only not kept.
-          if ((await bounded(stateContext.close())) === EXPIRED) {
-            giveUp(`screen ${screen.id}: its browser context`);
-            if (judgedResult !== null) judgedResult.unkept = 'its browser context did not close in time';
-          }
         }
       },
       takeBlocked() {
-        const taken = blocked.map((b) => ({ url: b.url, where: b.label.text }));
+        const taken = blocked.map((b) => ({ url: b.url, where: b.label.text, key: b.label.key }));
         blocked = [];
         return taken;
       },
@@ -1599,6 +1648,23 @@ const rawTextOf = (result) => (result.rawText !== undefined ? result.rawText : J
 // Returns {lines, count}: the sorted finding lines and the number of states (stories and screens) checked.
 // o.workers: the page count of UI-LAY-8 (the command reads it from the environment; a caller that passes none gets the serial run).
 async function runScan(p, o, createDriverFn) {
+  browserLib.resetLost();
+  const run = records.createRun(p.name);
+  let failure = null;
+  let result = null;
+  try { result = await browserLib.unlessLost(scanStates(p, o, createDriverFn, run)); } catch (e) { failure = { e }; }
+  // UI-WA-118: whatever the run ran into after its browser was lost, it is that loss: one line, and no findings.
+  if (browserLib.browserLost()) {
+    // UI-WA-117: a run given up never reaches the end of its scan.
+    if (browserLib.abandonedRun()) run.publish();
+    process.stderr.write(`${run.line(records.LOST)}\n`);
+    throw new browserLib.LostError('the browser was lost');
+  }
+  if (failure !== null) throw failure.e;
+  return result;
+}
+
+async function scanStates(p, o, createDriverFn, run) {
   const cfg = p.loadConfig(o.root);
   const outDir = uiRoot.dirPath(o.root, o.out);
   // UI-RNA-12, UI-SCB-2: the gate writes to --out too, so it refuses the baselines folder of any entity as compare does.
@@ -1623,6 +1689,7 @@ async function runScan(p, o, createDriverFn) {
   }
   // The kept results of a web run (UI-WA-97): what it takes is not scanned, so the browser starts at the first state it lacks.
   const keeper = o.keeper || null;
+  if (keeper !== null && keeper.head) run.store(keeper.head());
   let project = null;
   if (ids.length > 0) {
     // UI-WA-99: a run that keeps results judges by the project as it was read with the keys, before anything of the run wrote.
@@ -1642,6 +1709,13 @@ async function runScan(p, o, createDriverFn) {
     return started;
   };
   if (opens && keeper === null) await getDriver();
+  // UI-WA-103: the store is published once, by the end of the run or, for one given up, ahead of it.
+  let published = false;
+  const publish = () => {
+    if (keeper === null || published) return;
+    published = true;
+    keeper.finish(uiRoot.dirPath(o.root, o.storybook, o.root));
+  };
   try {
     // The work in the serial order: every story of the components of the run's elements, then every state of every listed screen.
     // Up to `workers` items run at once, each story on the page of one worker and each screen state in a fresh context of its own
@@ -1666,8 +1740,37 @@ async function runScan(p, o, createDriverFn) {
       }
       for (const state of statesOf(screen)) work.push({ screen, state, setup });
     }
-    const runStory = async ({ story, component }, worker) => {
-      const out = { findings: [], count: 0, cutOff: null, covered: null, frames: [] };
+    // What an item writes is held back in `out`: `effects` (the files and the store) and `notes` (standard error) are carried out in
+    // the serial order, and never for a state after the stop of UI-LAY-17.
+    const newOut = () => ({ findings: [], count: 0, cutOff: null, covered: null, frames: [], effects: [], notes: [], notOpened: null, word: null, unsure: null, failed: false, kept: [] });
+    // UI-WA-117: what may be kept of a state goes to the run record when the state is done, not at its commit in the serial order.
+    const recorded = (out, entry) => { if (entry !== null) out.kept.push(entry); };
+    // UI-LAY-15, UI-LAY-16, UI-LAY-19: what `attempt(out)` writes is what one attempt of the whole state found. A state whose two
+    // attempts failed has only the finding that `failed(out, word)` writes; nothing of a failed attempt is judged or kept.
+    const twice = async (state, attempt, failed) => {
+      const opened = await opening.openTwice(async () => {
+        const out = newOut();
+        try {
+          await attempt(out);
+        } catch (e) {
+          // UI-WA-118: a state open when the browser was lost is not tried again.
+          await browserLib.stopIfLost(true);
+          throw e;
+        }
+        await browserLib.stopIfLost(out.failed);
+        return out;
+      });
+      if (opened.failed) {
+        const out = newOut();
+        out.notOpened = state;
+        out.word = opened.word;
+        failed(out, opened.word);
+        return out;
+      }
+      if (opened.second) opened.value.notes.push(opening.secondAttemptText(state, opened.second));
+      return opened.value;
+    };
+    const runStory = ({ story, component }, worker) => twice(`story ${story.id}`, async (out) => {
       // UI-WA-101: a kept story answers for its `ds` and `state`, and for the result when this run needs one and it has one.
       const held = keeper === null ? null : keeper.story(story, (params) => emulatesFocusOf(p, palette, params));
       const open = async () => (await getDriver()).openStory(story.id, worker);
@@ -1677,15 +1780,19 @@ async function runScan(p, o, createDriverFn) {
         if (keeper === null) return;
         const unkept = taken || result === null || (result.framesNotScanned || []).length > 0 || result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined
           ? null : await (await getDriver()).storyUnkept(worker);
-        keeper.storyDone(story, { params, result, state, taken, unkept, emulatesFocus: emulatesFocusOf(p, palette, params) });
+        const facts = { params, result, state, taken, unkept, emulatesFocus: emulatesFocusOf(p, palette, params) };
+        if (run.recording() && keeper.stageStory) recorded(out, keeper.stageStory(story, facts));
+        out.effects.push(() => keeper.storyDone(story, facts));
       };
       if (judged === null || judged.lines !== undefined) {
         if (judged !== null) out.findings.push(...judged.lines);
         if (keeper !== null) {
           const unkept = held !== null ? null : await (await getDriver()).storyUnkept(worker);
-          keeper.storyDone(story, { params, result: null, state: null, taken: held !== null, unkept, emulatesFocus: emulatesFocusOf(p, palette, params) });
+          const facts = { params, result: null, state: null, taken: held !== null, unkept, emulatesFocus: emulatesFocusOf(p, palette, params) };
+          if (run.recording() && keeper.stageStory) recorded(out, keeper.stageStory(story, facts));
+          out.effects.push(() => keeper.storyDone(story, facts));
         }
-        return out;
+        return;
       }
       const { state, combination, emulatesFocus } = judged;
       // A combination covers no state: it has no MISSING-STORY of its own (UI-WEB-269).
@@ -1699,31 +1806,96 @@ async function runScan(p, o, createDriverFn) {
         result = await driver.checkStory(params.ds, worker, { emulatesFocus });
       }
       await done(result, taken, `${params.ds} ${state}`);
-      if (result === null) { out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${state}`); return out; }
+      if (result === null) { out.failed = true; out.findings.push(`NO-ROOT ${story.importPath} ${params.ds} ${state}`); return; }
       out.count = 1;
       out.findings.push(...resultLines(`${component} ${params.ds} ${state}`, result));
       out.frames = (result.framesNotScanned || []).map((target) => `${params.ds} ${state} ${target}`);
       if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `${params.ds} ${state} ${result.keyboard.cutOff}`;
-      core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${state}.json`]), rawTextOf(result));
-      return out;
-    };
-    const runScreen = async ({ screen, state, setup }, worker) => {
-      const out = { findings: [], count: 1, cutOff: null, covered: null, frames: [] };
+      out.effects.push(() => core.write(artifactFile(outDir, [...component.split('/'), params.ds, `${state}.json`]), rawTextOf(result)));
+    }, (out, word) => {
+      // UI-WA-111: a story that did not open may be the one that looks missing, so its component gets no such line.
+      out.findings.push(`STORY-FAILED ${component} ${story.id} ${word}`);
+      out.unsure = component;
+    });
+    const runScreen = ({ screen, state, setup }, worker) => {
       // UI-WA-32: `id` is what a finding writes for the screen: the bare id, or <id>/<state-name>.
       const id = state.name === null ? screen.id : `${screen.id}/${state.name}`;
+      return twice(`screen ${id}`, async (out) => {
       let result = keeper === null ? null : keeper.screen(id);
       const taken = result !== null;
       if (!taken) result = await (await getDriver()).checkScreen(baseUrl, { id, screen: screen.id, state: state.name, path: state.path, steps: state.steps, setup, dialog: state.dialog, allowEmpty: state.allowEmpty === true }, worker);
-      if (keeper !== null) keeper.screenDone(id, { result, taken });
-      if (result.failed !== undefined) { out.findings.push(`SCREEN-FAILED - screen ${id} ${result.failed}`); return out; }
+      out.count = 1;
+      if (run.recording() && keeper !== null && keeper.stageScreen) recorded(out, keeper.stageScreen(id, { result, taken }));
+      if (keeper !== null) out.effects.push(() => keeper.screenDone(id, { result, taken }));
+      if (result.failed !== undefined) { out.failed = true; out.findings.push(`SCREEN-FAILED - screen ${id} ${result.failed}`); return; }
       out.findings.push(...resultLines(`- screen ${id}`, result, { dialog: state.dialog, allowEmpty: state.allowEmpty === true }));
       out.frames = (result.framesNotScanned || []).map((target) => `screen ${id} ${target}`);
       if (result.keyboard.cutOff !== null && result.keyboard.cutOff !== undefined) out.cutOff = `screen ${id} ${result.keyboard.cutOff}`;
-      core.write(artifactFile(outDir, state.name === null ? ['screens', `${screen.id}.json`] : ['screens', screen.id, `${state.name}.json`]), rawTextOf(result));
-      return out;
+      out.effects.push(() => core.write(artifactFile(outDir, state.name === null ? ['screens', `${screen.id}.json`] : ['screens', screen.id, `${state.name}.json`]), rawTextOf(result)));
+      }, (out, word) => out.findings.push(`SCREEN-FAILED - screen ${id} ${word}`));
     };
-    const done = await runPool(work.length, workers, (i, worker) => (work[i].story !== undefined ? runStory(work[i], worker) : runScreen(work[i], worker)));
-    for (const r of done) {
+    // Each slot is {out} or {error} once its item has finished; `next` is the first one not yet carried out.
+    const slots = new Array(work.length);
+    const stop = opening.createStop();
+    let errored = false;
+    let next = 0;
+    const commit = (out) => { for (const effect of out.effects) effect(); };
+    const say = (text) => process.stderr.write(`${p.name}: ${text}\n`);
+    const commitInOrder = () => {
+      while (next <= stop.last() && slots[next] !== undefined && slots[next].out !== undefined) {
+        const { out } = slots[next++];
+        commit(out);
+        out.notes.forEach(say);
+      }
+    };
+    // A state as UI-WA-112 names it.
+    const nameOf = (item) => (item.story !== undefined ? `story ${item.story.id}` : `screen ${item.state.name === null ? item.screen.id : `${item.screen.id}/${item.state.name}`}`);
+    let done = 0;
+    run.total(work.length);
+    // What is finished and not carried out yet waits for a state before it.
+    const commitFinished = () => {
+      for (; next < work.length && next <= stop.last(); next++) {
+        const slot = slots[next];
+        if (slot !== undefined && slot.out !== undefined) commit(slot.out);
+      }
+    };
+    run.onAbandon(() => {
+      commitFinished();
+      publish();
+    });
+    await runPool(work.length, workers, async (i, worker) => {
+      try {
+        await browserLib.stopIfLost();
+        run.begin(i, nameOf(work[i]));
+        const out = work[i].story !== undefined ? await runStory(work[i], worker) : await runScreen(work[i], worker);
+        slots[i] = { out };
+        if (out.notOpened !== null) stop.add(i);
+        run.end(i, { failed: out.notOpened !== null, kept: out.kept }, ++done);
+      } catch (e) {
+        slots[i] = { error: e };
+        errored = true;
+      }
+      commitInOrder();
+    }, () => errored || stop.certain());
+    // UI-WA-118: what was done before the loss is published; the failure itself is raised by the caller.
+    if (browserLib.browserLost()) {
+      commitFinished();
+      throw new browserLib.LostError('the browser was lost');
+    }
+    // The failure of the serial order (UI-LAY-10), unless the serial run had stopped before it. What was finished behind it is still
+    // published (UI-WA-103).
+    const failure = slots.findIndex((slot) => slot !== undefined && slot.out === undefined);
+    if (failure !== -1 && failure < stop.last()) {
+      slots.forEach((slot, i) => { if (i > failure && i <= stop.last() && slot !== undefined && slot.out !== undefined) commit(slot.out); });
+      throw slots[failure].error;
+    }
+    const stopped = stop.certain();
+    const checked = stopped ? stop.last() + 1 : work.length;
+    if (stopped) say(opening.stoppedText(stop.indexes().map((i) => slots[i].out.notOpened), work.length - checked, stop.indexes().some((i) => slots[i].out.word === 'frozen')));
+    const unsure = new Set(work.slice(checked).filter((item) => item.story !== undefined).map((item) => item.component));
+    const dropped = new Set(work.slice(checked).map(nameOf));
+    for (const { out: r } of slots.slice(0, checked)) {
+      if (r.unsure !== null) unsure.add(r.unsure);
       findings.push(...r.findings);
       count += r.count;
       if (r.cutOff !== null) cutOffs.push(r.cutOff);
@@ -1735,14 +1907,14 @@ async function runScan(p, o, createDriverFn) {
         for (const state of palette.get(id).states) {
           if (state.noVisual) continue; // UI-WA-67: no story is expected
           for (const component of (map.elements[id] || { components: [] }).components) {
-            if (!covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
+            if (!unsure.has(component) && !covered.has(`${component}\n${id}\n${state.name}`)) findings.push(core.debtMissingStory(map, component, id, state.name, o.release) || `MISSING-STORY ${component} ${id} ${state.name}`);
           }
         }
       }
     }
     // UI-WA-24: the aborted requests are part of the artifact, one line each: <url> <where>.
     const driver = started === null ? null : await started;
-    const blocked = driver !== null && typeof driver.takeBlocked === 'function' ? driver.takeBlocked() : [];
+    const blocked = (driver !== null && typeof driver.takeBlocked === 'function' ? driver.takeBlocked() : []).filter((b) => !dropped.has(b.key));
     core.write(path.join(outDir, BLOCKED_FILE), sortedUnique(blocked.map((b) => `${b.url} ${b.where}`)).map((l) => `${l}\n`).join(''));
     // UI-WA-26: a walk cut off at the cap is no finding but never silent; the file exists only when one was.
     fs.rmSync(path.join(outDir, CUT_OFF_FILE), { force: true });
@@ -1752,7 +1924,7 @@ async function runScan(p, o, createDriverFn) {
     if (framesLeftOut.length > 0) core.write(path.join(outDir, FRAMES_FILE), sortedUnique(framesLeftOut).map((l) => `${l}\n`).join(''));
   } finally {
     // UI-WA-103: a red or failing run publishes what it scanned or took.
-    if (keeper !== null) keeper.finish(uiRoot.dirPath(o.root, o.storybook, o.root));
+    publish();
     if (started !== null) await started.then((driver) => driver.close(), () => {});
   }
   // how many listed screens `--screen-ids` kept from this run, null without the option
@@ -1816,9 +1988,26 @@ const signature = (line) => {
   return f[0] === 'AXE' ? `AXE ${f[4]}` : f[0];
 };
 
-async function cmdSelfTest(p) {
+// `createDriverFn` is the driver, a test gives one with a short limit of a call or one whose page froze (UI-WA-114). A page that
+// froze ends the self-test through `main`, with the message of the error: there is no second attempt.
+async function cmdSelfTest(p, createDriverFn = (options) => createDriver(p, options)) {
+  browserLib.resetLost();
+  const lost = () => {
+    process.stderr.write(`${records.createRun(p.name, {}).line(records.LOST)}\n`);
+    return 1;
+  };
+  let failure = null;
+  let status = 1;
+  try { status = await browserLib.unlessLost(selfTest(p, createDriverFn)); } catch (e) { failure = { e }; }
+  // UI-WA-118: a lost browser gives no line of the expectations that failed with it.
+  if (browserLib.browserLost()) return lost();
+  if (failure !== null) throw failure.e;
+  return status;
+}
+
+async function selfTest(p, createDriverFn) {
   // The browser first: a machine that cannot start one leaves no scratch directory behind.
-  const driver = await createDriver(p, { viewport: SELF_TEST_VIEWPORT, storybookDir: os.tmpdir() });
+  const driver = await createDriverFn({ viewport: SELF_TEST_VIEWPORT, storybookDir: os.tmpdir() });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${p.name}-selftest-`));
   let server = null;
   const got = {};
@@ -1866,6 +2055,7 @@ async function cmdSelfTest(p) {
       problems.push(`${p.name}: self-test ${label}: expected [${expected.join(', ')}], got [${actual.join(', ')}]`);
     }
   }
+  await browserLib.stopIfLost(problems.length > 0);
   if (problems.length > 0) {
     process.stdout.write(problems.join('\n') + '\n');
     return 1;
@@ -1923,7 +2113,10 @@ async function main(p) {
     const o = parseArgs(process.argv.slice(2), p);
     process.exitCode = o.command === 'scan' ? await cmdScan(p, o) : o.command === 'check-routes' ? cmdCheckRoutes(o) : await cmdSelfTest(p);
   } catch (e) {
-    if (e instanceof UsageError || e instanceof p.ConfigError) {
+    if (e instanceof browserLib.LostError) {
+      // Its one line is out already.
+      process.exitCode = 1;
+    } else if (e instanceof UsageError || e instanceof p.ConfigError) {
       process.stderr.write(`${p.name}: ${e.message}\n`);
       process.exitCode = 2;
     } else if (e instanceof core.FailError || e instanceof browserLib.BrowserError) {
@@ -1940,7 +2133,7 @@ async function main(p) {
     // What was given up may keep the process alive, after a failed run as after any other: it ends, with the exit code of the run, once
     // what it printed is out. The browsers it started end with it. Not at once: Node first reports a rejection that nothing reads, which
     // ends the process with 1 by itself; an exit ahead of it would end it with the code of a run that did not fail.
-    if (gaveUp) setImmediate(() => process.stdout.write('', () => process.stderr.write('', () => process.exit())));
+    if (gaveUp || browserLib.abandonedRun()) setImmediate(() => process.stdout.write('', () => process.stderr.write('', () => process.exit())));
   }
 }
 
@@ -1950,6 +2143,7 @@ function bind(p) {
     runScan: (o, createDriverFn) => runScan(p, o, createDriverFn),
     renderScan: (result) => renderScan(p, result),
     main: () => main(p),
+    selfTest: (createDriverFn) => cmdSelfTest(p, createDriverFn),
     resultLines, signature, TAGS, MAX_TABS,
   };
 }

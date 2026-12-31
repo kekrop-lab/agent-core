@@ -240,6 +240,7 @@ $(sed -n "$((REAL_CALL_LINE + 1))p" "$BOOTSTRAP_SH")"
   out="$(TARGET="$target" bash -c '
     set -eu
     . "'"$PART_C_FILE"'"
+    journaled() { shift; "$@"; } # bootstrap.sh wraps the call to record the write; not under test here
     '"$call_line"'
   ' 2>&1)" && rc=0 || rc=$?
   printf '%s' "$rc" > "$LAST_SEED_EXIT_FILE"

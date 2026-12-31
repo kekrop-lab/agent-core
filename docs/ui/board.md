@@ -144,10 +144,10 @@ A story with `screen` and no `ds` is no element story, so the accessibility jobs
 
 ### UI-BRD-34 — Finding stories needs the browser of `UI_WEB_IMAGE`; a browser that cannot start and, in the fallback lookup, a story that does not render are exit 2
 - **kind:** req
-- **depends:** UI-BRD-3, UI-BRD-24, UI-BRD-48, UI-WEB-35, UI-WEB-65
+- **depends:** UI-BRD-3, UI-BRD-24, UI-BRD-48, UI-WEB-35, UI-WEB-65, UI-WEB-685
 
 The browser starts only when `--storybook` is given and the root has a web state; a board with no web state, or with no `--storybook`, stays browserless. The image `UI_WEB_IMAGE` carries it.
-A browser that cannot start, or, in the fallback lookup of UI-BRD-24 (the one call renders no story, UI-BRD-48), a story that Storybook reports as failed to render or that shows neither its content nor an error within the renderer's own bound (a bound on the render of the story, not on the settling of fonts, images or the DOM, which this lookup does not wait for), is exit 2 with one message on standard error naming the story id, and nothing is written. The screenshot job fails its run in these cases as well, with exit 1, which the board does not have (UI-BRD-3).
+A browser that cannot start, or, in the fallback lookup of UI-BRD-24 (the one call renders no story, UI-BRD-48), a story that Storybook reports as failed to render or that shows neither its content nor an error within the renderer's own bound (a bound on the render of the story, not on the settling of fonts, images or the DOM, which this lookup does not wait for), is exit 2 with one message on standard error naming the story id, and nothing is written. The screenshot job fails its run in these cases as well, with exit 1, which the board does not have (UI-BRD-3), save for a story not opened in time (UI-WEB-685).
 The board waits for no root element: a story whose root is absent (`NO-ROOT`, UI-WEB-65) is still the story of its state, and judging it is the screenshot job's.
 
 ### UI-BRD-27 — `--storybook` names the consumer's built Storybook for both platforms, and the board copies it below `storybook/`

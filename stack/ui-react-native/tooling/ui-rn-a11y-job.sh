@@ -37,6 +37,9 @@
 # POSIX sh only (BusyBox-safe).
 set -eu
 
+# Sourced first: ui-app-root.sh changes the directory, and $0 may be relative to the one the job started in.
+# shellcheck disable=SC1091
+. "$(dirname "$0")/../../ui/tooling/ui-run-ended.sh"
 # shellcheck disable=SC1091  # sourced from the layer folder next to this one
 . "$(dirname "$0")/../../ui/tooling/ui-app-root.sh"
 
@@ -277,11 +280,16 @@ if [ "$SCREENS" -gt 0 ]; then
   wait_for_app
 fi
 # UI-RNA-19: a harness that passes everything turns the job red here, before any result is trusted.
-node "$TOOL" self-test
+# UI-RNA-61: a self-test or a scan ended by a signal gets one line; the job keeps no results, so no store is built.
+ui_run_watch ui-rn-a11y node "$TOOL" self-test
+ui_run_ended
+ui_run_return
 if [ "$ROUTES_ON" = yes ]; then
   # shellcheck disable=SC2086  # scan_args is empty or the one word --release
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt" $scan_args
+  ui_run_watch ui-rn-a11y node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" --routes "$ROUTES_DIR/routes.txt" $scan_args
 else
   # shellcheck disable=SC2086  # scan_args is empty or the one word --release
-  node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" $scan_args
+  ui_run_watch ui-rn-a11y node "$TOOL" scan --elements "$OUT/elements.txt" --out "$OUT" $scan_args
 fi
+ui_run_ended
+ui_run_return

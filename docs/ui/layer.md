@@ -68,7 +68,56 @@ The timeouts, the waits and the settle rules are unchanged and apply to each sto
 
 ### UI-LAY-10 — At most `UI_RENDER_WORKERS` stories or states are in the browser at once, each worker keeps the isolation of the serial code, and a failed run names the same story or state
 - **kind:** req
-- **depends:** UI-LAY-8, UI-LAY-9, UI-WA-27, UI-WEB-671
+- **depends:** UI-LAY-8, UI-LAY-9, UI-LAY-16, UI-WA-27, UI-WEB-671, UI-LAY-17
 
 At most `UI_RENDER_WORKERS` stories or states are in the browser at any moment, and every page lives in a browser context of its own, closed with the browser. Each worker keeps the isolation the serial code gave it: a state that was opened in a fresh browser context of its own (UI-WA-27) is still opened in one, and a story that was opened on the one page of the run is opened on the page of its worker, one story at a time on that page.
-A run that fails because a story or screen cannot be opened (the run-level error of its script, not a finding) names the one the serial run named: when pages fail, the failing story or state first in the serial order. After a failure nothing later in the serial order starts, those in flight finish, then the error is reported, so the message is the same for every legal value. Only the screenshot compare still starts earlier renders (UI-WEB-671), as one may be the failure the serial run names; the board and the accessibility scan start nothing more.
+A run that fails because a story or screen cannot be opened (its script's run-level error, not a UI-LAY-16 finding) names the one the serial run named: when pages fail, the failing story or state first in the serial order. After a failure nothing later in the serial order starts, those in flight finish, then the error is reported, so the message is the same for every legal value. Only the screenshot compare still starts earlier renders (UI-WEB-671), as one may set the serial run's failure or stop; the board and the accessibility scan start nothing more.
+
+### UI-LAY-15 — A story or screen state that does not open in time is opened once more, in a new page of a new browser context
+- **kind:** req
+- **depends:** UI-LAY-9, UI-LAY-10, UI-LAY-16, UI-LAY-17, UI-WA-102, UI-WEB-292, UI-WEB-685
+
+This rule and those of UI-LAY-16 and UI-LAY-17 are followed by the accessibility scan and the screenshot compare (UI-WEB-685) of the web and of React Native; the board and the one call of UI-WEB-292 do not follow them.
+A story or screen state is not opened in time when its navigation, or the wait for the marker Storybook puts on the body of a shown or failed story (`sb-show-main` or `sb-show-errordisplay`), runs into its limit. The limit of the navigation is a fixed 30 s of the shared code, that of the marker wait is the story timeout; neither is an environment variable or a config key.
+Such a state is opened once more, in a new page of a new browser context, with the same limits. The page that hung is closed with its context, under the 15 s of UI-WA-102, and is never used again; a worker whose page it was goes on with a new one. A state that opens at the second attempt is judged as any other, and one line on standard error says that it took two.
+
+### UI-LAY-16 — A state that did not open twice gets a finding line of its own, and the run goes on
+- **kind:** req
+- **depends:** UI-LAY-9, UI-LAY-15, UI-LAY-17, UI-LAY-19
+
+A story or screen state whose second attempt (UI-LAY-15) does not open in time either is no failure of the run: the other stories and states are still opened and checked. It gets one finding line that says it did not open, apart from the lines of what a check found in an opened state, so the exit code is 1. Nothing of it is judged, written or kept; what the run scanned or took besides it is written and published.
+The result is that of the run with one worker (UI-LAY-9), the lines on standard error in the serial order included.
+Apart from a frozen state (UI-LAY-19), every other failure ends the run as before: a story reported as failed to render, a failing `play`, a story that never goes quiet and a navigation refused at once (no server, a bad address). Such an end is exit 1 with a message on standard error; no error of an opening leaves a Node stack trace.
+
+### UI-LAY-17 — After 5 states that did not open or froze twice the run stops, counted in the serial order
+- **kind:** req
+- **depends:** UI-LAY-9, UI-LAY-10, UI-LAY-16, UI-LAY-19
+
+The fifth story or screen state of the serial order that did not open twice (UI-LAY-16) or froze (UI-LAY-19), both counted together, stops the run, so a dead application or server does not hold the runner for every state left. 5 is a fixed constant, with no environment variable and no config key.
+Nothing of a state after that fifth one in the serial order is printed, written or kept, whatever `UI_RENDER_WORKERS` is (UI-LAY-9): once the stop is certain no state after the fifth is started, and what a worker had already done of a later one is dropped.
+The run exits 1. It prints the findings it has of the states up to the stop, and one message on standard error names the five and says how many stories and screen states of the serial order after the fifth were not checked.
+
+### UI-LAY-18 — A page that stops answering has frozen, the limit of one call to it being 30 s
+- **kind:** req
+- **depends:** UI-LAY-15, UI-LAY-19, UI-WA-11, UI-WA-30, UI-WA-47, UI-WA-48, UI-WA-83, UI-WEB-28, UI-WEB-303
+
+In the scan and the compare of the web and of React Native, each call to an open page of a built Storybook, a served screen or a sample (in a document or frame, as the settle of UI-WEB-28, a viewport change, input, a picture) has a limit: a fixed 30 s of the shared code, with no environment variable and no config key. A page that does not answer a call within it has frozen.
+A call that waits for a condition of the page (an element visible or ready, a sample or preview loaded) makes a freeze after the limit only if the page does not answer a short call either, within up to 5 s more; else it ends with its own time-out.
+The limit bounds one call, not a state: a long keyboard walk (UI-WA-11) that is answered is never cut, and a page busy for some seconds is judged as usual.
+Navigation and the marker wait are UI-LAY-15. A wait with its own limit and outcome keeps both (UI-WEB-303; a screen: UI-WA-47, UI-WA-30, UI-WA-48; a frame: UI-WA-83); a later call is under this rule.
+
+### UI-LAY-19 — A frozen state is tried once more in a new page, then is a `frozen` finding line and counts toward the stop
+- **kind:** req
+- **depends:** UI-LAY-9, UI-LAY-15, UI-LAY-16, UI-LAY-17, UI-LAY-18, UI-WA-102, UI-WEB-691
+
+A story, screen state or sample (a state here and in UI-LAY-17) whose page froze (UI-LAY-18) is tried once more from the start, in a new page of a new browser context, with the same limits. It has two attempts in all, not opening (UI-LAY-15) and freezing counted alike; the second decides.
+The frozen page is closed with its context, under the 15 s of UI-WA-102, gets no other call and is not used again; its worker goes on with a new one. No browser process of the run is left behind at its end.
+Nothing of a frozen attempt is judged, written, published or kept, what was read before the freeze included. A second attempt that answers is treated as any other.
+A state whose second attempt freezes gets the one line of UI-LAY-16 with `frozen` in place of `open` (a web sample: UI-WEB-691), the run goes on and exits 1, and it counts toward the stop of UI-LAY-17. The result is that of the run with one worker (UI-LAY-9).
+
+### UI-LAY-20 — Standard error says that a frozen state answered at the second attempt, and that states froze when the run stops
+- **kind:** req
+- **depends:** UI-LAY-15, UI-LAY-17, UI-LAY-19
+
+A state whose first attempt froze (UI-LAY-19) and whose second answered gives the line `<command>: <state> answered at the second attempt`; one whose first attempt did not open keeps the words `opened at the second attempt` (UI-LAY-15).
+Where at least one of the five states of the stop of UI-LAY-17 froze, its line reads `did not open or froze` where it otherwise reads `did not open`: `<command>: stopped after 5 states that did not open or froze: <state>, <state>, <state>, <state>, <state>; <N> not checked`.

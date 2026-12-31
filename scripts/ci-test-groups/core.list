@@ -2,6 +2,7 @@ sh tests/closing-keyword-guard.test.sh
 sh tests/hook-tokenizers.test.sh
 sh tests/version-check.test.sh
 sh tests/parked-tasks.test.sh
+sh tests/session-name-hook.test.sh
 sh tests/git-bans-guard.test.sh
 sh tests/kill-by-name-guard.test.sh
 sh tests/commit-identity-guard.test.sh
@@ -26,6 +27,7 @@ bash tests/qodana-local.test.sh
 bash tests/qodana-local-dash-names.test.sh
 bash tests/sync-instructions-layer-argument.test.sh
 bash tests/sync-restart-notice.test.sh
+bash tests/sync-bump-branch.test.sh
 bash tests/pipefail-early-reader.test.sh
 bash tests/text-match-helpers.test.sh
 sh tests/docs-facts.test.sh
@@ -63,6 +65,8 @@ bash tests/bootstrap-vendored-json-parses.test.sh
 sh tests/generated-ci-job-deps.test.sh
 sh tests/check-tests-wired.test.sh
 sh tests/check-contract-coverage.test.sh
+sh tests/neighbour.test.sh
+sh tests/neighbour-command.test.sh
 sh tests/post-mr-note.test.sh
 bash tests/repo-scripts.test.sh
 bash tests/contract-check-mr-discovery.test.sh
@@ -110,6 +114,7 @@ bash tests/layer-role-mcp-wiring.test.sh
 bash tests/layer-role-guards.test.sh
 sh tests/ui-linkage-check.test.sh
 sh tests/ui-linkage-map.test.sh
+sh tests/ui-linkage-quoted-names.test.sh
 sh tests/ui-entities.test.sh
 sh tests/ui-structure-composition.test.sh
 sh tests/ui-composition-adapters.test.sh
@@ -121,10 +126,12 @@ sh tests/ui-structure.test.sh
 sh tests/ui-board.test.sh
 sh tests/ui-board-delta.test.sh
 sh tests/ui-board-incremental.test.sh
+sh tests/ui-board-fingerprint.test.sh
 sh tests/ui-board-combinations.test.sh
 sh tests/ui-board-changes.test.sh
 sh tests/ui-web-board-before.test.sh
 sh tests/ui-board-ci.test.sh
+sh tests/ui-source-maps.test.sh
 bash tests/layer-requires-resolve.test.sh
 sh tests/ui-affected.test.sh
 sh tests/ui-story-helpers.test.sh
@@ -156,6 +163,8 @@ sh tests/ui-web-ondemand-install.test.sh
 sh tests/rn-java-ci-rules.test.sh
 sh tests/ui-render-workers.test.sh
 sh tests/ui-web-a11y.test.sh
+sh tests/ui-a11y-open.test.sh
+sh tests/ui-frozen.test.sh
 sh tests/ui-web-a11y-screens.test.sh
 sh tests/ui-web-a11y-store.test.sh
 sh tests/ui-rn-a11y.test.sh
@@ -204,6 +213,7 @@ sh tests/java-verify-cache.test.sh
 sh tests/ui-deps-cache.test.sh
 sh tests/ci-tool-images.test.sh
 sh tests/weakened-tests.test.sh
+sh tests/weakened-tests-type-args.test.sh
 sh tests/check-image-tags.test.sh
 sh tests/container-image-presence.test.sh
 bash tests/layer-checks.test.sh
@@ -212,3 +222,5 @@ sh tests/ui-app-root-ci.test.sh
 sh tests/ui-app-root-jobs.test.sh
 bash tests/ui-app-root-block.test.sh
 sh tests/agent-row-mod.test.sh
+sh tests/ui-run-ended.test.sh
+sh tests/measure-dispatch-cost.test.sh

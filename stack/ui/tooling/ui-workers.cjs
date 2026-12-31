@@ -27,13 +27,13 @@ function readWorkerCount(env, ErrorClass) {
 // index order, one per free worker, and a worker runs one item at a time (`worker` is its number from 0, the page it owns).
 // After the first failure no new item is started and the ones in flight finish; the error thrown is the one of the failed item
 // with the lowest index, which is the one the serial run would have reached first: every item below a failed index was started
-// before it, so it has finished by then.
-async function runPool(count, workers, fn) {
+// before it, so it has finished by then. `halted` (optional) says true once no further item may start for a reason of the caller.
+async function runPool(count, workers, fn, halted = () => false) {
   const results = new Array(count);
   const failures = [];
   let next = 0;
   const loop = async (worker) => {
-    while (failures.length === 0 && next < count) {
+    while (failures.length === 0 && !halted() && next < count) {
       const i = next++;
       try {
         results[i] = await fn(i, worker);
@@ -52,7 +52,9 @@ async function runPool(count, workers, fn) {
 // jobs in flight, each free worker taking the earliest job left, so one worker runs them in the serial order. After a failure (a job that
 // threw, or `fail(pos, error)`) only the jobs before the failed place still start: the serial run would have run them before it got there,
 // so one of them may hold the failure it names. Nothing after that place starts, and drain throws the earliest failure.
-function createQueue() {
+// `bound` (optional) is the last place that may still start or fail the run, read at each use: a caller that has stopped the run
+// lowers it, and a job or a failure after it counts no more.
+function createQueue(bound = () => Infinity) {
   const pending = new Set();
   const failures = [];
   let running = 0;
@@ -65,7 +67,7 @@ function createQueue() {
   const take = () => {
     const end = failures.reduce((min, f) => Math.min(min, f.at.pos), Infinity);
     let best = null;
-    for (const job of pending) if (job.pos < end && (best === null || job.pos < best.pos)) best = job;
+    for (const job of pending) if (job.pos < end && job.pos <= bound() && (best === null || job.pos < best.pos)) best = job;
     return best;
   };
   const loop = async () => {
@@ -88,6 +90,8 @@ function createQueue() {
       wake();
     }
   };
+  const real = () => failures.filter((f) => f.at.pos <= bound());
+  const earliest = () => real().reduce((a, b) => (b.at.pos < a.at.pos ? b : a));
   return {
     add(pos, run) {
       const job = { pos, run };
@@ -103,8 +107,10 @@ function createQueue() {
     },
     async drain(workers) {
       await Promise.all(Array.from({ length: workers }, loop));
-      if (failures.length > 0) throw failures.reduce((a, b) => (b.at.pos < a.at.pos ? b : a)).error;
+      if (real().length > 0) throw earliest().error;
     },
+    // The place of the failure that drain threw.
+    failedAt: () => (real().length > 0 ? earliest().at.pos : Infinity),
   };
 }
 

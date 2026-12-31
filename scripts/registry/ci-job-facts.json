@@ -154,6 +154,17 @@
     "successSignature": null
   },
   {
+    "job": "tests-readers",
+    "stage": "verify",
+    "image": "$CI_REGISTRY_IMAGE/agent-core-own-parsers:2",
+    "installs": [],
+    "rules": "mr-tag-or-release-branch",
+    "command": [
+      "bash scripts/ci-run-test-group.sh tests-readers scripts/ci-test-groups/readers.list"
+    ],
+    "successSignature": null
+  },
+  {
     "job": "tests-maven",
     "stage": "verify",
     "image": "maven:3.9-eclipse-temurin-17",

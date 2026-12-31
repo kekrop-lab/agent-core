@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// VENDORED from agent-core@v2.69.0 — do not edit here; open a task in agent-core
+// VENDORED from agent-core@v2.70.0 — do not edit here; open a task in agent-core
 /*
  * gitlab.cjs — the GitLab HTTP client, and the one place a token exists
  * (#251, child of the mcp-gitlab server Issue #248). Node, `.cjs`, stdlib
@@ -702,6 +702,8 @@ async function restRequest(ctx, { method, path: reqPath, query, body, verify } =
 
   let lastErr;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    // Directly before the send, a retry included: the caller's gate may refuse it (call-context.cjs).
+    if (ctx.beforeRequest) ctx.beforeRequest(isMutation);
     let res;
     try {
       res = await httpRequestBuffer({
@@ -766,6 +768,7 @@ async function downloadRequest(ctx, { path: reqPath, destFile } = {}) {
   }
   const normalizedPath = reqPath.startsWith('/') ? reqPath : `/${reqPath}`;
   const target = new URL(`${ctx.baseUrl.origin}/api/v4${normalizedPath}`);
+  if (ctx.beforeRequest) ctx.beforeRequest(false);
   try {
     const res = await httpDownload({ url: target, headers: { 'PRIVATE-TOKEN': ctx.token }, destFile, timeoutMs: ctx.timeoutMs });
     return scrubDeep({ statusCode: res.statusCode, bytes: res.bytes, text: res.bodyText }, ctx.token);
@@ -926,6 +929,8 @@ async function graphqlRequest(ctx, { query, variables, verify } = {}) {
     'Content-Length': String(bodyBuffer.length),
   };
 
+  // Anything but a plain query counts as a change, so a new document shape is refused rather than let through.
+  if (ctx.beforeRequest) ctx.beforeRequest(!/^\s*(query\b|\{)/.test(query));
   let res;
   try {
     res = await httpRequestBuffer({ url: target, method: 'POST', headers, bodyBuffer, timeoutMs: ctx.timeoutMs });
@@ -979,9 +984,10 @@ async function graphqlRequest(ctx, { query, variables, verify } = {}) {
  * request. The token is read once, here, and lives only in the closure
  * (`ctx`) the two returned methods share — it is never a property of the
  * object this function returns, and no caller can pass a different token
- * into `rest()`/`graphql()` later.
+ * into `rest()`/`graphql()` later. `beforeRequest(changes)`, when given, is
+ * called directly before every request is sent and stops it by throwing.
  */
-function createClient({ host, role, secretsDir, timeoutMs } = {}) {
+function createClient({ host, role, secretsDir, timeoutMs, beforeRequest } = {}) {
   if (!host || typeof host !== 'string') {
     throw new GitlabRequestError('createClient() requires a "host" (base URL, e.g. http://localhost:8929)');
   }
@@ -996,6 +1002,7 @@ function createClient({ host, role, secretsDir, timeoutMs } = {}) {
     baseUrl: new URL(host),
     token,
     timeoutMs: timeoutMs || DEFAULT_TIMEOUT_MS,
+    beforeRequest,
   };
 
   return Object.freeze({

@@ -10,6 +10,8 @@
 //   close()
 // `workers` (optional, default 1) is the most calls the renderer serves at once, each on a page of its own in a browser context of its
 // own, all of the one browser (UI-LAY-8, UI-RN-72); the caller never has more calls in flight than that.
+// A navigation or a marker wait that runs into its limit is ui-open.cjs's NotOpenedError with the `storyId`, and the page of that call
+// is closed and not used again (UI-LAY-15, UI-RN-77); a sample is a story here, so this holds for it too.
 // `ui-rn-screenshots.cjs compare --renderer <module>` replaces this module, which is how the comparison logic is
 // run without a browser. The flag is for the layer's own tests only; no environment variable selects a renderer
 // and the CI jobs never pass the flag.
@@ -26,6 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const browserLib = require('../../ui/tooling/ui-browser.cjs');
+const opening = require('../../ui/tooling/ui-open.cjs');
 
 const { STORY_TIMEOUT_MS } = browserLib;
 const TESTID = 'data-testid';
@@ -40,35 +43,46 @@ function sampleStoryId(storybookDir, rel) {
 }
 
 // `storyTimeoutMs` is the bound of the waits for the completed render and the quiet DOM of a story (UI-RN-74); a test passes a short one.
-async function create({ viewport, storybookDir, root, workers = 1, storyTimeoutMs = STORY_TIMEOUT_MS }) {
+// `navigationTimeoutMs` and `markerTimeoutMs` are the limits of UI-LAY-15, the fixed ones unless a test passes short ones.
+async function create({ viewport, storybookDir, root, workers = 1, storyTimeoutMs = STORY_TIMEOUT_MS, navigationTimeoutMs = opening.NAVIGATION_TIMEOUT_MS, markerTimeoutMs = STORY_TIMEOUT_MS, openInTime = false, callTimeoutMs = opening.CALL_TIMEOUT_MS }) {
   const browser = await browserLib.launch();
   const server = browserLib.lazyServer(storybookDir);
   try {
     // UI-LAY-8, UI-RN-72: up to `workers` calls at once, each on a page of its own in a browser context of its own; a call keeps its
     // page for its whole duration, so a story is opened one at a time on a page. With 1 it is the one page of the serial renderer.
-    const pool = browserLib.pagePool(browser, viewport, workers);
+    // UI-LAY-18: the limit of a call is that of `compare`; the board (UI-BRD) keeps its behaviour.
+    const pool = browserLib.pagePool(browser, viewport, workers, undefined, openInTime ? callTimeoutMs : undefined);
     await pool.warm();
     const show = async (page, storyId) => {
       const { url } = await server.get();
-      await page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`);
+      await opening.reachedStory(page.goto(`${url}/iframe.html?id=${encodeURIComponent(storyId)}&viewMode=story`, { timeout: navigationTimeoutMs }), storyId);
       // Storybook marks the body when the story is shown or when it failed to render.
-      await page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: STORY_TIMEOUT_MS });
+      await opening.reachedStory(page.waitForSelector('body.sb-show-main, body.sb-show-errordisplay', { state: 'attached', timeout: markerTimeoutMs }), storyId);
       if ((await page.$('body.sb-show-errordisplay')) !== null) throw new browserLib.BrowserError(`the story ${storyId} failed to render`);
       // UI-RN-74: the wait for the story to have rendered and played, shared with the web layer and the a11y story scan (UI-WEB-302).
       await browserLib.waitForStoryRendered(page, storyId, { storyTimeoutMs });
       await browserLib.settle(page, { hideToggle: true });
     };
+    const use = (storyId, fn) => pool.use(fn, opening.retireHung('ui-rn-screenshots', storyId)).catch((e) => {
+      // For the finding line of a story whose page froze.
+      if (e instanceof opening.FrozenError) e.storyId = storyId;
+      throw e;
+    });
     return {
+      // UI-RN-80: a sample is named as its story; null where the build has none.
+      sampleStory(file) {
+        try { return sampleStoryId(storybookDir, path.relative(root, file).split(path.sep).join('/')); } catch (_) { return null; }
+      },
       sample(file, id) {
         const rel = path.relative(root, file).split(path.sep).join('/');
         const storyId = sampleStoryId(storybookDir, rel);
         if (storyId === null) return Promise.reject(new browserLib.BrowserError(`the built Storybook has no story for the sample ${rel}; run ui-rn-samples.cjs before the Storybook build`));
-        return pool.use(async (page) => {
+        return use(storyId, async (page) => {
           await show(page, storyId);
           return browserLib.shootRoot(page, id, TESTID);
         });
       },
-      story: (storyId) => pool.use(async (page) => {
+      story: (storyId) => use(storyId, async (page) => {
         await show(page, storyId);
         const params = await page.evaluate(() => ({
           ds: document.body.getAttribute('data-ui-rn-ds'),
@@ -79,7 +93,8 @@ async function create({ viewport, storybookDir, root, workers = 1, storyTimeoutM
       }),
       async close() {
         await server.close();
-        await browser.close();
+        if (openInTime) await opening.closeBrowser(browser);
+        else await browser.close();
       },
     };
   } catch (e) {

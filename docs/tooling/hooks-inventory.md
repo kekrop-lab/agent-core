@@ -296,3 +296,40 @@ The lookups `command -v`, `command -V`, `which` and `type` are read-only and unt
 
 `command-resolve.cjs` skips `then`, `do`, `else`, `elif`, `if`, `while`, `until`, `!`, `{` and `time` (also `time -p`) in front of the command word, so a command after one of them (`if x; then git push --force; fi`) is judged as the plain command.
 Every guard that resolves a segment through it sees the same command, so the force-push, hook-skipping, remote-repoint and credential legs of `git-bans-guard.cjs` and the kill-by-name leg cover these shapes alike.
+
+### TOOL-HOOKS-41 — The session-name hook names the project by the folder of the main checkout
+- **kind:** req
+
+`session-name.cjs` (UserPromptSubmit) names a session after its project and topic. The project is the folder name of the repository's main checkout, also when the session runs in a linked worktree or in a subfolder of a checkout; it is never the folder name of the worktree or of the subfolder.
+A submodule is a repository of its own, so the project there is the submodule's checkout folder.
+Outside a git repository there is no project, and the hook sets no name. The same holds in a linked worktree of a repository whose main checkout cannot be read from its files: a bare one, or one with a separate git directory and no `core.worktree`.
+
+### TOOL-HOOKS-42 — A session is named `<project> · <topic>` once a topic exists
+- **kind:** req
+- **depends:** TOOL-HOOKS-41, TOOL-HOOKS-43
+
+The name is the project (TOOL-HOOKS-41), a space, a middle dot, a space and the topic. The topic is the title the harness made for the session, never the first words of a message.
+The topic is that title cleaned, with white space collapsed and control and format characters dropped, and cut to 80 characters; a title that is empty after that is no topic.
+The hook sets no name before a topic exists, because the harness makes no title of its own once a name is set. The topic appears after the first prompt, so a session with a single prompt is not renamed.
+A name of the hook's own (TOOL-HOOKS-43) follows a later topic of the harness if one appears; in the harness as measured none does, so the name keeps its first topic. The project prefix is never doubled, also when the prompt is a message of another session.
+
+### TOOL-HOOKS-43 — The session-name hook never changes a name the user gave
+- **kind:** req
+- **depends:** TOOL-HOOKS-41
+
+A title of the harness is the one the harness made itself; it is the source of the topic and is never taken for a name of the user.
+The hook's own name is only the one it last gave this session, which it remembers beside the session transcript, outside the project.
+Every other name that was set, by `--name` or `/rename`, is the user's and stays unchanged, also one that is the project (TOOL-HOOKS-41) alone or `<project> · <topic>`.
+
+### TOOL-HOOKS-44 — The session-name hook never blocks or delays a prompt
+- **kind:** req
+- **depends:** TOOL-HOOKS-42
+
+The hook reads only a bounded part of the session transcript, so a very large transcript does not delay the prompt.
+On any failure, an unreadable or broken transcript included, it sets no name, writes no refusal and exits 0.
+
+### TOOL-HOOKS-45 — Two sessions of one project may carry one name
+- **kind:** info
+- **depends:** TOOL-HOOKS-42
+
+The name (TOOL-HOOKS-42) is not unique: two sessions of one project with one topic carry the same one. This is accepted, because a neighbouring session is found by its folder and not by its name.

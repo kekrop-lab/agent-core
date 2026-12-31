@@ -104,6 +104,7 @@
     "script": "tooling/sync-instructions.sh",
     "executionContext": "hybrid",
     "endpoints": [
+      "GET /projects/:id/repository/branches/:branch (wait for the pushed bump branch)",
       "GET /projects/:id/merge_requests (search for an existing sync MR)",
       "POST /projects/:id/merge_requests (create)"
     ],
